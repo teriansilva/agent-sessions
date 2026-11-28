@@ -44,7 +44,8 @@ test("a project lists its own clusters, its missions with their count in it, and
   expect(within(nodes).getByRole("button", { name: /Not clustered\s*1/ })).toBeVisible();
   // Another project's cluster is not listed here.
   expect(within(nodes).queryByRole("button", { name: /Billing/ })).toBeNull();
-  expect(within(nodes).getByRole("button", { name: /All sessions\s*7/ })).toBeVisible();
+  // No "All sessions" node: the tree is the tag field's dropdown, and the empty field says it.
+  expect(within(nodes).queryByRole("button", { name: /All sessions/ })).toBeNull();
 });
 
 // The patch a pick writes (#2438): the canonical arrays, and the old scalars cleared.
@@ -55,7 +56,7 @@ const picks = (projects: string[], clusters: string[], cluster = "") => ({
   cluster,
 });
 
-test("a project or cluster node toggles a tag; mission, Not clustered and All replace the pick (#2438)", async () => {
+test("a project or cluster node toggles a tag; mission and Not clustered replace the pick (#2438)", async () => {
   // A state saved before #2438: the old scalar `project` reads as one project tag.
   const onChange = tree({ filters: { ...EMPTY, project: "p-a", mission: "msn_1" } });
   const [alpha, beta] = screen.getAllByTestId("project-node");
@@ -82,8 +83,6 @@ test("a project or cluster node toggles a tag; mission, Not clustered and All re
   expect(onChange).toHaveBeenLastCalledWith({ ...picks(["p-a"], []), mission: "msn_1" });
   await userEvent.click(screen.getAllByTestId("cluster-none-node")[0]);
   expect(onChange).toHaveBeenLastCalledWith({ ...picks(["p-a"], [], "none"), mission: "" });
-  await userEvent.click(screen.getByRole("button", { name: /All sessions/ }));
-  expect(onChange).toHaveBeenLastCalledWith({ ...picks([], []), mission: "" });
 });
 
 test("picking a project drops its own cluster tags and leaves other projects' alone (#2438)", async () => {
@@ -173,7 +172,27 @@ test("a project with nothing to group says when HQ will", () => {
   expect(notes.filter((n) => !n.closest("[hidden]"))).toHaveLength(1);
 });
 
-test("a failed cluster filter is said", () => {
-  tree({ filterUnavailable: true });
-  expect(screen.getByText(/The cluster filter could not be applied/)).toBeVisible();
+test("typing narrows the tree: a name match keeps its project whole, a child match unfolds to it", () => {
+  // "login" matches only alpha's cluster: alpha stays, unfolded, showing just that cluster.
+  tree({ query: "LOGIN" });
+  expect(screen.getAllByTestId("project-node")).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Fold alpha" })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", { name: /Login flow\s*3/ })).toBeVisible();
+  expect(screen.queryByTestId("cluster-mission-node")).toBeNull();
+  expect(screen.queryByTestId("cluster-none-node")).toBeNull();
+  cleanup();
+  // A project's own name matches: it keeps every node under it, folded as usual.
+  tree({ query: "bet" });
+  expect(screen.getAllByTestId("project-node")).toHaveLength(1);
+  expect(screen.getByTestId("project-node")).toHaveTextContent("beta");
+  expect(screen.getByRole("button", { name: "Unfold beta" })).toBeInTheDocument();
+  cleanup();
+  // A mission matches under both projects it touches.
+  tree({ query: "release" });
+  expect(screen.getAllByTestId("project-node")).toHaveLength(2);
+  expect(screen.getAllByTestId("cluster-mission-node")).toHaveLength(2);
+  cleanup();
+  tree({ query: "zzz" });
+  expect(screen.queryByTestId("project-node")).toBeNull();
+  expect(screen.getByTestId("project-tree-empty")).toHaveTextContent("No project or cluster matches “zzz”.");
 });

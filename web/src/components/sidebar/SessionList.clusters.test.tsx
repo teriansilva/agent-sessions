@@ -116,6 +116,9 @@ beforeEach(() => {
 });
 
 const lastQuery = () => vi.mocked(api.sessions).mock.calls.at(-1)![0]!;
+// The tree is the tag field's dropdown (#2449): pressing the field opens it.
+const scopeInput = () => screen.getByRole("textbox", { name: "Find a project or cluster" });
+const openScope = () => userEvent.click(scopeInput());
 
 test("a clustered row shows its cluster; a mission-held or loose row does not", async () => {
   list();
@@ -132,6 +135,7 @@ test("a clustered row shows its cluster; a mission-held or loose row does not", 
 test("selecting a cluster in the tree filters the list by it and shows its head", async () => {
   list();
   await screen.findByText("Fix the login redirect");
+  await openScope();
   await userEvent.click(screen.getByRole("button", { name: "Unfold alpha" }));
   await userEvent.click(screen.getAllByTestId("cluster-node")[0]);
   // A cluster tag (#2438) asks for the cluster alone: it lies inside its project, so the server's
@@ -159,6 +163,7 @@ test("picking another project in the tree adds it beside the cluster, and the he
   await screen.findByText("Fix the login redirect");
   // The tree is the project filter (#2187): there is no dropdown beside it.
   expect(screen.queryByRole("combobox", { name: "Filter by project" })).toBeNull();
+  await openScope();
   await userEvent.click(screen.getByRole("button", { name: "Unfold alpha" }));
   await userEvent.click(screen.getAllByTestId("cluster-node")[0]);
   await waitFor(() => expect(lastQuery()).toMatchObject({ cluster: TC }));
@@ -175,6 +180,7 @@ test("picking another project in the tree adds it beside the cluster, and the he
 test("cluster, then a mission from the dropdown, then Clear: every step names a true scope (#2187)", async () => {
   list();
   await screen.findByText("Fix the login redirect");
+  await openScope();
   await userEvent.click(screen.getByRole("button", { name: "Unfold alpha" }));
   await userEvent.click(screen.getAllByTestId("cluster-node")[0]);
   await waitFor(() => expect(lastQuery()).toMatchObject({ cluster: TC }));
@@ -189,7 +195,9 @@ test("cluster, then a mission from the dropdown, then Clear: every step names a 
   expect(lastQuery().project).toBeUndefined();
   expect(lastQuery().cluster).toBeUndefined();
   expect(screen.queryByTestId("filters-scope")).toBeNull();
-  expect(screen.getByRole("button", { name: /^All sessions/ })).toHaveAttribute("aria-current", "true");
+  // "All" is said once: by the empty field (#2449).
+  expect(screen.queryAllByTestId("scope-chip")).toHaveLength(0);
+  expect(scopeInput()).toHaveAttribute("placeholder", "All projects");
 });
 
 test("a mission node, then a cluster or another project's tag: the mission gives way (#2438 review)", async () => {
@@ -206,6 +214,7 @@ test("a mission node, then a cluster or another project's tag: the mission gives
   );
   list();
   await screen.findByText("Fix the login redirect");
+  await openScope();
   await userEvent.click(screen.getByRole("button", { name: "Unfold alpha" }));
   const missionNode = () => screen.getAllByTestId("cluster-mission-node")[0];
   await userEvent.click(missionNode());
@@ -217,9 +226,8 @@ test("a mission node, then a cluster or another project's tag: the mission gives
   // The tag field is the other way in: another project's tag clears the mission too.
   await userEvent.click(missionNode());
   await waitFor(() => expect(lastQuery()).toMatchObject({ mission: "msn_1" }));
-  const input = screen.getByRole("combobox", { name: "Add a project or cluster" });
-  await userEvent.click(input);
-  await userEvent.type(input, "beta{Enter}");
+  await userEvent.click(scopeInput());
+  await userEvent.type(scopeInput(), "beta{Enter}");
   await waitFor(() => expect(lastQuery().project).toEqual(["p-a", "p-b"]));
   expect(lastQuery().mission).toBeUndefined();
 });
@@ -261,14 +269,19 @@ test("folded and reloaded with a project the facets do not list, the header stil
 test("the project tree sits inside the Filters fold, with no fold of its own (#2187)", async () => {
   list();
   await screen.findByText("Fix the login redirect");
+  // Closed, the filter is the field alone: the tree mounts only as its dropdown (#2449).
+  expect(screen.queryByTestId("project-tree")).toBeNull();
+  await openScope();
   const toggle = screen.getByTestId("filters-toggle");
   const body = document.getElementById(toggle.getAttribute("aria-controls")!)!;
   expect(body).toContainElement(screen.getByTestId("project-tree"));
   expect(screen.queryByTestId("cluster-tree-toggle")).toBeNull();
   await userEvent.click(toggle);
-  // Folding Filters folds the tree with it: there is one fold.
+  // Folding Filters folds the field with it: there is one fold (and the press, outside the
+  // dropdown, closes it).
   expect(body).toHaveAttribute("hidden");
-  expect(screen.getByTestId("project-tree")).not.toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Find a project or cluster", hidden: true })).not.toBeVisible();
+  await waitFor(() => expect(screen.queryByTestId("project-tree")).toBeNull());
 });
 
 test("with clusters off the tree has no clusters, there is no menu item, and a cluster filter from this visit is cleared", async () => {
@@ -283,6 +296,7 @@ test("with clusters off the tree has no clusters, there is no menu item, and a c
   await screen.findByText("Fix the login redirect");
   expect(vi.mocked(api.sessions).mock.calls[0][0]).toMatchObject({ cluster: TC });
   // The tree stays: it is the project filter (#2187). Only the clusters in it go.
+  await openScope();
   expect(screen.getByTestId("project-tree")).toBeInTheDocument();
   expect(screen.queryByTestId("cluster-node")).toBeNull();
   expect(screen.queryByTestId("cluster-none-node")).toBeNull();
@@ -298,6 +312,8 @@ test("a cluster picked this visit widens to its project once clusters are off, t
   const memory = new Map<string, unknown>();
   const on = list(SETTINGS, memory);
   await screen.findByText("Fix the login redirect");
+  await openScope();
+  await userEvent.click(screen.getByRole("button", { name: "Unfold alpha" }));
   await userEvent.click(screen.getAllByTestId("cluster-node")[0]);
   await waitFor(() => expect(lastQuery().cluster).toBe(TC));
   expect(lastQuery().project).toBeUndefined();
@@ -343,6 +359,7 @@ test("an older server (no clusters block) shows nothing of clusters", async () =
   list(null);
   await screen.findByText("Fix the login redirect");
   // The project tree is still the project filter (#2187); nothing in it is about clusters.
+  await openScope();
   expect(screen.getByTestId("project-tree")).toBeInTheDocument();
   expect(screen.queryByTestId("cluster-node")).toBeNull();
   expect(screen.queryByTestId("cluster-none-node")).toBeNull();
@@ -452,12 +469,14 @@ test("a mission-held session and one whose membership is unknown are not offered
   }
 });
 
-test("a cluster filter the server could not apply is said in the tree", async () => {
+test("a cluster filter the server could not apply is said under the field, closed or open", async () => {
   vi.mocked(api.sessions).mockResolvedValue(
     page([], { cluster_filter_unavailable: true, facets: { projects: [{ ...PROJECT, count: 3 }], engines: [] } }),
   );
   list();
+  // Said while the dropdown is closed: a pick that is not applied must not hide behind a click.
   expect(await screen.findByText(/The cluster filter could not be applied/)).toBeVisible();
+  await openScope();
   expect(screen.getByText(/Clusters are unavailable right now/)).toBeVisible();
 });
 
@@ -465,6 +484,7 @@ test("dissolving the picked cluster from its head puts its project in its place 
   vi.mocked(api.dissolveCluster).mockResolvedValue({ ok: true });
   list();
   await screen.findByText("Fix the login redirect");
+  await openScope();
   await userEvent.click(screen.getByRole("button", { name: "Unfold alpha" }));
   await userEvent.click(screen.getAllByTestId("cluster-node")[0]);
   await waitFor(() => expect(lastQuery()).toMatchObject({ cluster: TC }));

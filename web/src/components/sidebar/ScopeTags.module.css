@@ -115,58 +115,51 @@
   color: var(--text-3);
   letter-spacing: 0.04em;
 }
-/* The suggestions: in the flow under the field (no overlay), capped, scrolling inside the cap. */
-.list {
-  max-height: min(40vh, 260px);
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-  border: 1px solid var(--hud-dim);
-  background: var(--bg-2);
-}
-.option {
-  display: flex;
+/* The chevron: says the field is a dropdown, and opens / closes it. */
+.toggle {
+  flex: 0 0 26px;
+  display: inline-flex;
   align-items: center;
-  gap: var(--sp-2);
-  min-height: 30px;
-  padding: 2px var(--sp-2);
-  border-left: 2px solid transparent;
-  color: var(--text-2);
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-3);
   cursor: pointer;
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: var(--fs-meta);
 }
-.activeOpt {
-  border-left-color: var(--accent);
-  background: var(--hud-tint);
+.toggle:hover {
   color: var(--text-1);
 }
-.optText {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.toggle:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
 }
-.count {
-  flex: none;
-  font-size: var(--fs-micro);
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
+.toggleChev {
+  transition: transform var(--t-fast) var(--ease-out);
 }
-.check {
-  flex: 0 0 14px;
-  display: inline-flex;
-  color: var(--hud-text);
+.toggle[aria-expanded="true"] .toggleChev {
+  transform: rotate(180deg);
 }
-.empty {
-  padding: var(--sp-2);
+/* The dropdown: the project tree, in the flow under the field (no overlay). The tree caps its
+ * own height and scrolls inside the cap (Clusters.module.css `.nodes`). */
+.drop {
+  padding: 2px 0;
+  border: 1px solid var(--hud-dim);
+  border-top: 0;
+  background: var(--bg-2);
+}
+.note {
+  margin: 0;
+  padding: var(--sp-1) 2px;
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: var(--fs-meta);
+  font-size: var(--fs-label);
+  line-height: 1.5;
   color: var(--text-3);
 }
-
 /* TOUCH FLOOR (docs/design.md section 8): a finger's targets are 44 px, and a phone must not zoom
  * into the input, so it takes `--fs-input` (16 px). */
 @media (pointer: coarse), (max-width: 800px) {
@@ -186,7 +179,9 @@
     min-height: 44px;
     font-size: var(--fs-input);
   }
-  .option {
-    min-height: 44px;
+  .toggle {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
   }
 }

@@ -198,7 +198,18 @@ const rowTitles = (page: Page) =>
     links.map((a) => a.querySelector("div[title]")?.getAttribute("title") ?? ""),
   );
 
+/** The tree is the project field's dropdown (#2449): pressing the field opens it. A press outside
+ *  it (the cluster head, a row's menu) closes it, so a step after one opens it again. */
+async function openTree(page: Page) {
+  const tree = sidebar(page).getByTestId("project-tree");
+  if ((await tree.count()) === 0)
+    await sidebar(page).getByRole("textbox", { name: "Find a project or cluster" }).click();
+  await expect(tree).toBeVisible();
+  return tree;
+}
+
 async function selectCluster(page: Page, name: RegExp) {
+  await openTree(page);
   await sidebar(page).getByRole("button", { name: "Unfold alpha" }).click();
   await sidebar(page).getByTestId("cluster-node").filter({ hasText: name }).click();
 }
@@ -260,6 +271,7 @@ test("renaming a cluster keeps the title; Let HQ rename hands it back", async ({
     body: { title: "Auth and sessions" },
   });
   // The tree and the rows' chips follow from the server's next read, not a local patch.
+  await openTree(page);
   await expect(
     sidebar(page).getByTestId("cluster-node").filter({ hasText: "Auth and sessions" }),
   ).toContainText(/Kept/i);
@@ -324,6 +336,7 @@ test("the tree, the head and the picker meet the touch floor and fit the sidebar
   );
   const controls = [
     sidebar(page).getByTestId("filters-toggle"),
+    sidebar(page).getByTestId("scope-toggle"),
     sidebar(page).getByRole("button", { name: "Fold alpha" }),
     sidebar(page).getByTestId("cluster-node").first(),
     sidebar(page).getByTestId("cluster-none-node"),
@@ -373,8 +386,7 @@ test("with clusters turned off the tree lists projects with no clusters, and the
   s.enabled = false;
   await setup(page, testInfo.project.name, s);
   // The tree is the project filter (#2187): it stays, only the clusters in it go.
-  const tree = sidebar(page).getByTestId("project-tree");
-  await expect(tree).toBeVisible();
+  const tree = await openTree(page);
   await expect(sidebar(page).getByLabel("Filter by project")).toHaveCount(0);
   await expect(tree.getByTestId("cluster-node")).toHaveCount(0);
   await expect(tree.getByTestId("cluster-none-node")).toHaveCount(0);
@@ -387,6 +399,7 @@ test("with clusters turned off the tree lists projects with no clusters, and the
   await expect(page.getByRole("menuitem", { name: "Move session to a cluster" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   // A project still filters the list, and still lists its missions.
+  await openTree(page);
   await tree.getByRole("button", { name: /^alpha/ }).click();
   await expect.poll(() => s.queries.at(-1)?.get("project")).toBe("p-a");
   await expect(tree.getByTestId("cluster-mission-node")).toBeVisible();
@@ -401,9 +414,17 @@ test("a long tree scrolls to its last project, which a keyboard selects; folded,
   const s = fresh();
   s.extra = 30;
   const st = await setup(page, testInfo.project.name, s);
-  const tree = sidebar(page).getByTestId("project-tree");
+  // A phone with its keyboard up: a short viewport (#2449 review).
+  if (testInfo.project.name === "mobile") await page.setViewportSize({ width: 390, height: 420 });
+  const tree = await openTree(page);
   const last = tree.getByRole("button", { name: /^project-29/ });
-  await last.scrollIntoViewIfNeeded();
+  // The keyboard walks there from the field (↓ into the tree, then Tab), and every focused node
+  // stays on screen as the tree and the drawer scroll to it.
+  const field = sidebar(page).getByRole("textbox", { name: "Find a project or cluster" });
+  await field.press("ArrowDown");
+  for (let i = 0; i < 200 && !(await last.evaluate((el) => el === document.activeElement)); i++)
+    await page.keyboard.press("Tab");
+  await expect(last).toBeFocused();
   await expect(last).toBeInViewport();
   const coarse = await page.evaluate(
     () => matchMedia("(pointer: coarse)").matches || matchMedia("(max-width: 800px)").matches,
@@ -415,8 +436,9 @@ test("a long tree scrolls to its last project, which a keyboard selects; folded,
   await page.keyboard.press("Enter");
   await expect.poll(() => st.queries.at(-1)?.get("project")).toBe("p-x29");
   await expect(last).toHaveAttribute("aria-pressed", "true");
-  // The list below the tree is still reachable.
-  await tree.getByRole("button", { name: /^All sessions/ }).click();
+  // The list below the tree is still reachable. (Back to every project: the chip's ×.)
+  await sidebar(page).getByRole("button", { name: "Remove project-29" }).click();
+  await expect.poll(() => st.queries.at(-1)?.get("project")).toBeNull();
   const row = sidebar(page).locator("ul[aria-label$='sessions'] > li").last();
   await row.scrollIntoViewIfNeeded();
   await expect(row).toBeInViewport();

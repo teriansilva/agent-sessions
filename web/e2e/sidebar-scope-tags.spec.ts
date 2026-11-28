@@ -1,4 +1,6 @@
 /** The project/cluster field as a multiselect tag field (#2438), in a real browser on both projects.
+ * Since #2449 it is the ONE project control: the project tree is its dropdown, mounted only while
+ * the field is open, so closed the filter is a single line.
  *
  * The mock answers `/api/sessions` with the server's rule: the project/cluster picks are ONE facet
  * whose values OR together, and a chosen cluster narrows its own project only. What is pinned here
@@ -175,11 +177,9 @@ async function setup(page: Page, project: string): Promise<URLSearchParams[]> {
 }
 
 const sidebar = (page: Page) => page.locator("aside.sidebar");
-// The tag field's own options (the sidebar's native <select>s have options too).
-const suggestions = (page: Page) =>
-  sidebar(page)
-    .getByRole("listbox", { name: "Projects and clusters" })
-    .getByRole("option");
+const scopeInput = (page: Page) =>
+  sidebar(page).getByRole("textbox", { name: "Find a project or cluster" });
+const openScope = (page: Page) => scopeInput(page).click();
 const projectNode = (page: Page, name: string) =>
   sidebar(page).getByTestId("project-node").filter({ hasText: name });
 
@@ -188,7 +188,9 @@ test("two projects picked: both chips, one request with both, both listed; × re
 }, testInfo) => {
   const queries = await setup(page, testInfo.project.name);
   const sb = sidebar(page);
+  await openScope(page);
   await projectNode(page, "Sophia").click();
+  // A pick keeps the dropdown open: it is a multiselect.
   await projectNode(page, "chrononote").click();
   await expect
     .poll(() => queries.at(-1)?.getAll("project"))
@@ -216,18 +218,20 @@ test("a cluster picked by keyboard: focus stays, its head shows; another project
 }, testInfo) => {
   const queries = await setup(page, testInfo.project.name);
   const sb = sidebar(page);
-  const input = sb.getByRole("combobox", { name: "Add a project or cluster" });
+  const input = scopeInput(page);
   await input.click();
   await input.pressSequentially("API");
-  // Typing asks the server nothing.
+  // Typing narrows the tree and asks the server nothing.
   const asked = queries.length;
-  await expect(suggestions(page)).toHaveText([/Sophia ›\s*API review/]);
+  await expect(sb.getByTestId("project-node")).toHaveText([/Sophia/]);
+  await expect(sb.getByTestId("cluster-node")).toHaveText([/API review/]);
   expect(queries.length).toBe(asked);
   await input.press("Enter");
   await expect
     .poll(() => queries.at(-1)?.getAll("cluster"))
     .toEqual(["tc_aaaaaaaaaaa1"]);
   await expect(input).toBeFocused();
+  await expect(input).toHaveValue("");
   await expect(sb.getByTestId("scope-chip")).toHaveText([
     /Sophia ›\s*API review/,
   ]);
@@ -244,6 +248,48 @@ test("a cluster picked by keyboard: focus stays, its head shows; another project
   await expect(sb.getByText("Review the export API")).toBeVisible();
 });
 
+test("one control: closed it is the field alone, with no All sessions anywhere; a press outside closes it (#2449)", async ({
+  page,
+}, testInfo) => {
+  await setup(page, testInfo.project.name);
+  const sb = sidebar(page);
+  const tree = sb.getByTestId("project-tree");
+  await expect(tree).toHaveCount(0);
+  await expect(scopeInput(page)).toHaveAttribute("placeholder", "All projects");
+  await expect(sb.getByRole("button", { name: /^All sessions/ })).toHaveCount(0);
+  const closedH = (await sb.getByTestId("scope-tags").boundingBox())!.height;
+  // The field and its caption: one line, never the tree's 34vh.
+  expect(closedH).toBeLessThan(testInfo.project.name === "mobile" ? 90 : 70);
+  await sb.getByTestId("scope-toggle").click();
+  await expect(tree).toBeVisible();
+  await expect(sb.getByTestId("project-node")).toHaveCount(4);
+  await expect(sb.getByRole("button", { name: /^All sessions/ })).toHaveCount(0);
+  // A press outside (a session row) closes it, but only after its own click is handled: the
+  // session pressed is the session opened, though the list moves up as the tree goes.
+  await sb.getByText("Rotate the runner certificates").click();
+  await expect(page).toHaveURL(new RegExp(uuid("c1")));
+  await expect(tree).toHaveCount(0);
+});
+
+test("on a phone Esc closes the dropdown and only the dropdown: the drawer stays open (#2449)", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile", "the drawer is the phone's");
+  await setup(page, testInfo.project.name);
+  const sb = sidebar(page);
+  const input = scopeInput(page);
+  await input.click();
+  await input.pressSequentially("shad");
+  await expect(sb.getByTestId("project-tree")).toBeVisible();
+  await input.press("Escape");
+  await expect(sb.getByTestId("project-tree")).toHaveCount(0);
+  await expect(input).toHaveValue("");
+  await expect(input).toBeFocused();
+  // The drawer is still open: the same field, still on screen.
+  await expect(input).toBeInViewport();
+  await expect(page.locator("header .navToggle")).toHaveAttribute("aria-expanded", "true");
+});
+
 test("on a phone every × is 44×44 and inside the field, long chips included; the input does not zoom; nothing overflows (#2438)", async ({
   page,
 }, testInfo) => {
@@ -255,12 +301,13 @@ test("on a phone every × is 44×44 and inside the field, long chips included; t
   const sb = sidebar(page);
   // Many chips: a project, and clusters of OTHER projects (a cluster of a picked project would
   // narrow it, replacing its chip), one with a long title and one under a long project name.
+  await openScope(page);
   await projectNode(page, "Sophia").click();
-  const input = sb.getByRole("combobox", { name: "Add a project or cluster" });
+  const input = scopeInput(page);
   for (const q of ["Shadow", "reconciliation", "Ledger"]) {
     await input.click();
     await input.pressSequentially(q);
-    await suggestions(page).first().click();
+    await input.press("Enter");
   }
   await expect(sb.getByTestId("scope-chip")).toHaveCount(4);
   const removes = sb.getByRole("button", { name: /^Remove / });
@@ -297,11 +344,17 @@ test("on a phone every × is 44×44 and inside the field, long chips included; t
   expect(overflow.doc).toBeLessThanOrEqual(0);
   expect(overflow.aside).toBeLessThanOrEqual(0);
 
-  // Keyboard up: a short viewport. The active option stays in view as the arrows move it.
+  // Keyboard up: a short viewport. ↓ moves focus into the tree, and the focused node is in view.
   await page.setViewportSize({ width: 390, height: 420 });
   await input.click();
-  for (let i = 0; i < 4; i++) await input.press("ArrowDown");
-  const activeId = await input.getAttribute("aria-activedescendant");
-  expect(activeId).toBeTruthy();
-  await expect(page.locator(`[id="${activeId}"]`)).toBeInViewport();
+  await input.press("ArrowDown");
+  const focused = page.locator(":focus");
+  await expect(sb.getByTestId("project-tree").locator(":focus")).toHaveCount(1);
+  await expect(focused).toBeInViewport();
+  // The open tree overflows nothing either.
+  const open = await page.evaluate(() => {
+    const aside = document.querySelector("aside.sidebar")!;
+    return aside.scrollWidth - aside.clientWidth;
+  });
+  expect(open).toBeLessThanOrEqual(0);
 });

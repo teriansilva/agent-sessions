@@ -56,7 +56,6 @@ import {
 } from "./Subagents";
 import { useSubagentMode, type SubagentMode } from "./subagentMode";
 import { FiltersBar } from "./Filters";
-import { ProjectTree } from "./ProjectTree";
 import { ScopeTags } from "./ScopeTags";
 import { RowMenu } from "./RowMenu";
 import { MatchSnippet, SearchNote } from "./SearchMatch";
@@ -1041,11 +1040,10 @@ export function SessionList({
         missionFilterUnavailable={missionFilterUnavailable}
         sharedCount={remote.length}
       >
-        <ScopeTags filters={filters} facets={facets} clustersOn={clustersOn} onChange={update} />
-        <ProjectTree
+        <ScopeTags
           filters={filters}
           facets={facets}
-          clusters={clustersOn}
+          clustersOn={clustersOn}
           configured={clustersCfg?.configured ?? false}
           filterUnavailable={clusterFilterUnavailable}
           onChange={update}

@@ -46,7 +46,8 @@ interface Props {
    *  the number its search matches. The tab is offered while this is above 0, and while the
    *  Shared scope is selected. */
   sharedCount?: number;
-  /** The project tree (`ProjectTree`): THE project filter, inside this fold (#2187). */
+  /** The project/cluster tag field (`ScopeTags`, its dropdown is the project tree): THE project
+   *  filter, inside this fold (#2187). */
   children?: ReactNode;
 }
 
