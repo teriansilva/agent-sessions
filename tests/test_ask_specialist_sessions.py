@@ -104,6 +104,7 @@ def pool(monkeypatch, world):
 
     async def dispatch(*, specialist=None, model=None, **kw):
         state["extra"].append({"specialist": specialist, "model": model})
+        state.setdefault("kwargs", []).append(set(kw))
         return await stand_in(**kw)
 
     monkeypatch.setattr(headless_dispatch, "dispatch", dispatch)
@@ -281,6 +282,19 @@ def test_the_tap_dispatches_the_pinned_version_with_its_model(live, ai, pool, mo
     assert live.decide(live.card(cid)["action_id"]).status_code == 202
     assert live.settled(cid)["state"] == "started"
     assert pool["extra"] == [{"specialist": ("researcher", 3), "model": sent}]
+
+
+def test_a_terminal_card_from_a_specialist_with_a_level_sends_no_effort(live, ai, pool):
+    """A terminal takes no effort (#2453 keeps it to API cards): a specialist version that names a
+    level still starts its terminal card, and no `effort` reaches `headless_dispatch.dispatch`."""
+    spec = _spec()
+    spec["current"]["effort"] = "high"
+    pool["specialists"][0] = spec
+    cid, _turn, _ = _ask(live, ai, {"project_index": 0, "specialist_index": 0, "brief": BRIEF})
+    assert live.decide(live.card(cid)["action_id"]).status_code == 202
+    assert live.settled(cid)["state"] == "started"
+    assert pool["extra"] == [{"specialist": ("researcher", 3), "model": None}]
+    assert all("effort" not in kw for kw in pool["kwargs"])
 
 
 @pytest.mark.parametrize(

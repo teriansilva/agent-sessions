@@ -79,7 +79,9 @@ def _users(work) -> list[str]:
     return out
 
 
-def _card(project, *, engine=CLAUDE, runtime_kind="api", bypass_default=False) -> tuple[str, str]:
+def _card(
+    project, *, engine=CLAUDE, runtime_kind="api", bypass_default=False, **extra
+) -> tuple[str, str]:
     cid = ask_store.create()
     pid = uuid.uuid4().hex
     entry = {
@@ -98,6 +100,7 @@ def _card(project, *, engine=CLAUDE, runtime_kind="api", bypass_default=False) -
         "bypass_default": bypass_default,
         "bypass": None,
         **({"runtime": runtime_kind} if runtime_kind else {}),
+        **extra,
     }
     ask_proposals.add(cid, entry)
     return cid, pid
@@ -558,3 +561,54 @@ async def test_the_launch_runs_inside_the_event_loop_without_blocking_the_decide
     await asyncio.wait_for(ask_proposals._TASKS[pid], timeout=60)
     key, _b = _key(pid)
     await runtime.stop(key)
+
+
+def _specialist(effort):
+    from agent_sessions import specialists_store
+
+    return specialists_store.create(
+        {
+            "title": "Web Researcher",
+            "summary": "",
+            "skills": [],
+            "engine": ENGINES["codex"],
+            "model": "fake-large",
+            "effort": effort,
+            "capacity": 1,
+        }
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("effort", ["high", None])
+async def test_a_card_from_a_specialist_starts_on_its_model_and_effort(project, effort):
+    """The tap carries the specialist version's effort, not only its model (#2453): the create
+    re-checks both against the version (`specialist_launch.check_api`), so a dropped level refused
+    every card of a specialist pinned to one (the Web Researcher at effort high). A version with
+    no level sends none."""
+    from agent_sessions import native_state
+
+    spec = _specialist(effort)
+    _cid, pid = _card(project, engine=ENGINES["codex"], specialist={"id": spec["id"], "version": 1})
+    view = await _tap(pid)
+    assert view["state"] == ask_proposals.STARTED, (view["state"], view.get("reason"))
+    key = view["session_key"]
+    facts = runtime.model_facts(key)
+    assert facts["model_requested"] == "fake-large" and facts["effort_requested"] == effort
+    request = native_state.read_session(key.partition(":")[2])["request"]
+    assert request["specialist"] == {"id": spec["id"], "version": 1}
+    assert ("effort" in request) is (effort is not None)
+    await runtime.stop(key)
+
+
+@pytest.mark.anyio
+async def test_a_specialist_level_the_client_does_not_list_is_still_refused(project):
+    """Passing the level is not a licence for any level: one the client doesn't list for that
+    model is refused before anything exists, and the card starts nothing."""
+    spec = _specialist("max")  # the fake lists low and high for fake-large
+    _cid, pid = _card(project, engine=ENGINES["codex"], specialist={"id": spec["id"], "version": 1})
+    view = await _tap(pid)
+    assert view["state"] != ask_proposals.STARTED, view
+    session_id, _b = mission_structured.hq_ids(pid)
+    with pytest.raises(runtime.StructuredError):
+        await runtime.snapshot(f"{ENGINES['codex']}:{session_id}")

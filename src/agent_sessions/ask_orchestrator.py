@@ -2977,6 +2977,11 @@ async def _end_call(turn: _Turn, args: dict) -> tuple[dict, dict]:
     return {"ending": True, "note": note}, {}
 
 
+#: What the thread keeps for a `put_through` turn HQ answered with no words (#2341 §5): the call
+#: speaks `voice_session.put_through_line` instead, never this.
+PUT_THROUGH_ANSWER = "Putting you through."
+
+
 async def _put_through(turn: _Turn, args: dict) -> tuple[dict, dict]:
     """Hand the call to an API session (#2341 §5, the operator's O1 on #2341): "put me through to
     the docs session". Only on a call, and only a session THIS turn found or carried
@@ -8869,6 +8874,11 @@ async def _run_turn(turn: _Turn) -> list[dict]:
             return fail(
                 "the model wrote its tool calls as text instead of making them", "tool_markup"
             )
+        if turn.put_through and (not isinstance(content, str) or not content.strip()):
+            # `put_through` asks HQ for no words (#2341 §5, #2454): the call says its FIXED hand-off
+            # line instead, and only a turn that settles `done` reaches it. The thread keeps
+            # this fixed line, so nothing the model left out reads as a failure.
+            content = PUT_THROUGH_ANSWER
         if not isinstance(content, str) or not content.strip():
             return fail("the endpoint returned an empty answer")
         if round_no == 0 and not _quiet(turn, content) and _judges_call_end(turn):

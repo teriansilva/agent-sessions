@@ -19,7 +19,7 @@ import httpx
 import pytest
 
 from agent_sessions import ask_orchestrator, voice_calls
-from test_ask_orchestrator import ai, answer, app, call  # noqa: F401 — fixtures
+from test_ask_orchestrator import S1, S2, ai, answer, app, call, found  # noqa: F401 — fixtures
 from test_voice_confirm import NUDGE, Rig, run
 
 END = {"end_call": True, "answer": "Goodbye, Commander."}
@@ -1367,3 +1367,68 @@ def test_a_yes_that_comes_after_newer_speech_began_says_no_farewell(monkeypatch)
     run(go())
     assert voice_calls.GOODBYE_LINE not in r.said_text()
     assert r.call.state != "ended"
+
+
+# --- put_through: the call speaks the hand-off, HQ says nothing (#2341 §5) ----------------------
+
+
+@pytest.mark.parametrize("said", ["", None, "  \n "])
+def test_a_put_through_turn_with_no_words_of_its_own_settles_done(app, ai, found, said):  # noqa: F811
+    """`put_through` tells HQ to answer with nothing (the call says its FIXED "Putting you through
+    to …" instead), so an empty answer after it is the turn's answer, never "the endpoint returned
+    an empty answer": a failed turn never reaches the call, and nobody was ever put through."""
+    ai(
+        call("find_sessions", {"query": "docs"}),
+        call("put_through", {"session": S1}),
+        {"role": "assistant", "content": said},
+    )
+    cid = app.new()
+
+    async def go():
+        task, _ = await ask_orchestrator.begin(
+            cid,
+            str(uuid.uuid4()),
+            "put me through to the docs session",
+            working_keys=set(),
+            via="call",
+        )
+        return await task
+
+    view = run(go())
+    assert view["status"] == "done", view
+    assert view.get("put_through") == S1
+    assert view.get("answer")  # the thread reads what happened
+
+
+def test_an_empty_answer_without_a_put_through_still_fails(app, ai):  # noqa: F811
+    ai(answer(""))
+    cid = app.new()
+
+    async def go():
+        task, _ = await ask_orchestrator.begin(
+            cid, str(uuid.uuid4()), "hello", working_keys=set(), via="call"
+        )
+        return await task
+
+    view = run(go())
+    assert view["status"] == "failed" and not view.get("put_through")
+
+
+def test_a_refused_put_through_does_not_excuse_an_empty_answer(app, ai, found):  # noqa: F811
+    """Only a `put_through` that took this turn excuses the empty answer: a key the turn never
+    found is refused, nothing is put through, and the empty answer still fails the turn."""
+    ai(
+        call("find_sessions", {"query": "docs"}),
+        call("put_through", {"session": S2}),
+        {"role": "assistant", "content": ""},
+    )
+    cid = app.new()
+
+    async def go():
+        task, _ = await ask_orchestrator.begin(
+            cid, str(uuid.uuid4()), "put me through", working_keys=set(), via="call"
+        )
+        return await task
+
+    view = run(go())
+    assert view["status"] == "failed" and not view.get("put_through")

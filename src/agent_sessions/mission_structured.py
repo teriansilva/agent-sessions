@@ -515,6 +515,7 @@ async def hq_start(
     on_key: Callable[[str], None],
     check: Callable[[], tuple[bool, str]],
     model: str | None = None,
+    effort: str | None = None,
     specialist: tuple[str, int] | None = None,
     bypass: bool = False,
 ) -> headless_dispatch.Dispatch:
@@ -565,6 +566,7 @@ async def hq_start(
         admission=admission,
         context={"reservation_id": proposal_id},
         model=model,
+        effort=effort,
         specialist=specialist,
         bypass_op=bypass_op,
         bypass_actor=f"ask:{proposal_id}",

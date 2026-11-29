@@ -1,3 +1,4 @@
+# ruff: noqa: F811 — the HQ-turn fixtures (`app`, `ai`, `found`) are imported, then requested by name
 """#2341 P1 — calling an API session: the session leg of a call.
 
 Pinned here:
@@ -21,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
@@ -37,6 +39,8 @@ from agent_sessions import (
     voice_session,
 )
 from agent_sessions.main import create_app
+from test_ask_orchestrator import S1, ai, app, found  # noqa: F401 — fixtures
+from test_ask_orchestrator import call as ai_call
 
 KEY = "claude-api:11111111-2222-4333-8444-555555555555"
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -774,6 +778,49 @@ def test_hq_puts_the_call_through_after_its_fixed_line_has_played(hq_call):
         assert said[-1]["kind"] == "handoff" and said[-1]["text"].startswith("Put through to docs")
 
     asyncio.run(go())
+
+
+def test_a_real_put_through_turn_with_no_answer_hands_the_call_over(
+    hq_call,
+    app,  # noqa: F811
+    ai,  # noqa: F811
+    found,  # noqa: F811
+    monkeypatch,
+):
+    """#2454 end to end: HQ's REAL turn (`find_sessions` → `put_through` → no words, as the tool
+    asks) settles `done`, and that settled view, not a hand-made one, makes the call say its
+    fixed hand-off line once and switch the party once it has played."""
+    call, wire = hq_call
+
+    async def resolve(app_, operator, key, block, hq_voice):
+        assert key == S1
+        return _leg()
+
+    monkeypatch.setattr(voice_session, "resolve", resolve)
+    script = ai(
+        ai_call("find_sessions", {"query": "docs"}),
+        ai_call("put_through", {"session": S1}),
+        {"role": "assistant", "content": ""},
+    )
+
+    async def go():
+        task, _ = await ask_orchestrator.begin(
+            call.cid,
+            str(uuid.uuid4()),
+            "put me through to the docs session",
+            working_keys=set(),
+            via="call",
+        )
+        view = await task
+        assert view["status"] == "done" and view["put_through"] == S1, view
+        await call._present(view, call.generation, {"turn": None}, time.monotonic())
+        assert wire.said() == ["Putting you through to docs-refresh."]
+        await _played(call, wire, "Putting you through to docs-refresh.")
+        assert call.leg is not None
+        assert wire.said()[-1] == "docs-refresh here. Go ahead."
+
+    asyncio.run(go())
+    assert len(script.bodies) == 3  # no retry, no extra request for the empty answer
 
 
 def test_stay_with_hq_or_newer_words_drop_the_hand_off(hq_call, monkeypatch):

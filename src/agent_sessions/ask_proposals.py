@@ -269,19 +269,28 @@ def _specialist_refusal(row: dict) -> str:
     return ""
 
 
-def specialist_launch_args(row: dict) -> dict:
+def specialist_launch_args(row: dict, *, api: bool = False) -> dict:
     """The dispatch arguments a card started from a specialist adds: the pinned ``(id, version)``
-    and that version's model (`None` for the agent's default). Empty for a plain session."""
+    and that version's model (`None` for the agent's default). Empty for a plain session.
+
+    ``api``: an API card's create (`mission_structured.hq_start`) also carries the version's
+    effort, because the create re-checks model AND effort against the version
+    (`specialist_launch.check_api`); without it every card of a specialist pinned to a level was
+    refused (#2453). A terminal launch takes no level."""
     pinned = row.get("specialist")
     if not pinned:
         return {}
     from . import model_grades, specialists_store
 
-    model = specialists_store.version(pinned["id"], pinned["version"])["model"]
-    return {
+    version = specialists_store.version(pinned["id"], pinned["version"])
+    model = version["model"]
+    out = {
         "specialist": (pinned["id"], pinned["version"]),
         "model": None if model == model_grades.DEFAULT_MODEL else model,
     }
+    if api:
+        out["effort"] = version["effort"]
+    return out
 
 
 def precheck(row: dict) -> str:
@@ -1028,7 +1037,7 @@ async def _launch_api(cid: str, row: dict, fd: int, registry, act=None) -> None:
             await asyncio.to_thread(_record_driver, cid, row)
             try:
                 extra = (
-                    await asyncio.to_thread(specialist_launch_args, row)
+                    await asyncio.to_thread(specialist_launch_args, row, api=True)
                     if row.get("specialist")
                     else {}
                 )
