@@ -78,8 +78,12 @@ CHUNK_CHARS = 16_000
 SNIPPET_MESSAGE_CHARS_MAX = 1_000_000
 #: A snippet's window around the match.
 SNIPPET_CHARS = 160
-#: The fallback candidates HQ's model may rerank (`candidates`).
+#: The most sessions ranked for a query with no literal hit (`partial`, `candidates`).
 CANDIDATES_MAX = 30
+#: …and how many of them the list returns as rows with the words each holds (`partial`).
+PARTIAL_MAX = 10
+#: …and how many sessions not in the index whole it names (`unsearched`); past it, none are.
+UNSEARCHED_MAX = 10
 SCHEMA_VERSION = "3"
 
 TIERS = ("title", "details", "conversation")
@@ -247,6 +251,8 @@ class Progress:
     tried: int = 0
     failed: int = 0
     truncated: int = 0
+    #: The failed and truncated sessions' keys (of ``total_keys``, when given), sorted.
+    incomplete_keys: tuple[str, ...] = ()
 
     @property
     def settled(self) -> bool:
@@ -277,13 +283,18 @@ def progress(total_keys: set[str] | None = None) -> Progress:
     tried = {k for k, _ok, _t in rows}
     cut = {k for k, ok, t in rows if ok == 1 and t}
     if total_keys is None:
-        return Progress(len(done), len(done), len(tried), len(tried - done), len(cut))
+        part = (tried - done) | cut
+        return Progress(
+            len(done), len(done), len(tried), len(tried - done), len(cut), tuple(sorted(part))
+        )
+    part = ((tried - done) | cut) & total_keys
     return Progress(
         len(done & total_keys),
         len(total_keys),
         len(tried & total_keys),
         len((tried - done) & total_keys),
         len(cut & total_keys),
+        tuple(sorted(part)),
     )
 
 
@@ -611,6 +622,8 @@ class Result:
     handoffs: dict[str, str] = field(default_factory=dict)
     #: main id → the lowest (best) bm25 of its conversation rows across the words, when any.
     scores: dict[str, float] = field(default_factory=dict)
+    #: The main ids whose conversation (or an in-scope child's) is not in the index whole.
+    unsearched: list[str] = field(default_factory=list)
 
     def order_key(self, row: dict) -> tuple:
         m = self.matches[row["id"]]
@@ -910,7 +923,8 @@ def search(
             matches[rid] = Match("details", fld)
         else:
             matches[rid] = Match("conversation", "you")
-    return Result(mode, matches, degraded, prog, has_short, handoffs, scores)
+    unsearched = sorted({owner[k] for k in prog.incomplete_keys if k in owner}) if prog else []
+    return Result(mode, matches, degraded, prog, has_short, handoffs, scores, unsearched)
 
 
 def _by_main(keys: dict[str, float], owner: dict[str, str]) -> dict[str, float]:
@@ -1172,25 +1186,35 @@ def _best_messages(
 # ---- HQ's fallback candidates -----------------------------------------------------------------
 
 
-def candidates(query: str, rows: list[dict], children=None, *, reports=None, titles=None) -> list:
-    """For a query with NO literal hit: the main rows matching at least one word, ranked by how
-    many distinct words they hold, then tier, then the lowest bm25, then the newest — at most
-    `CANDIDATES_MAX`. Sessions matching no word are never added."""
+def partial(
+    query: str, rows: list[dict], children=None, *, reports=None, titles=None
+) -> list[tuple[dict, list[str]]]:
+    """For a query with NO literal hit: the main rows matching at least one word, each with the
+    words it holds (in the query's order), ranked by how many distinct words they hold, then tier,
+    then the lowest bm25, then the newest — at most `CANDIDATES_MAX`. Sessions matching no word
+    are never added."""
     ts = terms(query)
     scored: list[tuple] = []
     per_term: dict[str, Result] = {
         t: search(t, rows, children, reports=reports, titles=titles, scores=True) for t in ts
     }
     by_id = {r["id"]: r for r in rows}
+    held: dict[str, list[str]] = {}
     for rid, r in by_id.items():
-        hits = [res.matches[rid] for res in per_term.values() if rid in res.matches]
-        if not hits:
+        words = [t for t, res in per_term.items() if rid in res.matches]
+        if not words:
             continue
-        tier = min(_TIER_RANK[m.tier] for m in hits)
+        held[rid] = words
+        tier = min(_TIER_RANK[per_term[t].matches[rid].tier] for t in words)
         best = min((res.scores[rid] for res in per_term.values() if rid in res.scores), default=0.0)
-        scored.append((-len(hits), tier, best, -float(r.get("last_mtime") or 0), rid))
+        scored.append((-len(words), tier, best, -float(r.get("last_mtime") or 0), rid))
     scored.sort()
-    return [by_id[s[-1]] for s in scored[:CANDIDATES_MAX]]
+    return [(by_id[s[-1]], held[s[-1]]) for s in scored[:CANDIDATES_MAX]]
+
+
+def candidates(query: str, rows: list[dict], children=None, *, reports=None, titles=None) -> list:
+    """`partial`'s rows alone, in its order."""
+    return [r for r, _ in partial(query, rows, children, reports=reports, titles=titles)]
 
 
 if __name__ == "__main__":

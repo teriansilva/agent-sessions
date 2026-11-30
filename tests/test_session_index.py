@@ -344,26 +344,44 @@ def test_hq_answers_a_query_no_session_holds_without_a_model(c, auth_cfg, monkey
     assert out["sessions"] == [] and out["note"] and meta["source"] == "index"
 
 
-def test_hq_without_a_literal_hit_reranks_only_the_index_candidates(c, auth_cfg, monkeypatch):
+def test_hq_without_a_literal_hit_answers_the_partial_matches_with_no_model(
+    c, auth_cfg, monkeypatch
+):
+    """No session holds every word (one was misheard): the ones holding some come back from the
+    index, best first, each saying which words it holds. No model is asked."""
     import asyncio
 
-    from agent_sessions import ask_orchestrator, pulse_chat
+    from agent_sessions import ask_orchestrator
 
     _say(_file(c, K1), ("user", "the flaky deploy on staging"))
     _say(_file(c, K2), ("user", "flaky tests"))
     _build()
-    seen = {}
-
-    async def fake_ask(query, *a, candidates=None, **k):
-        seen["candidates"] = candidates
-        return {"answer": "the staging one", "matches": [], "mission_matches": []}
-
-    monkeypatch.setattr(pulse_chat, "ask", fake_ask)
+    _no_model(monkeypatch)
+    turn = _hq_turn(c, auth_cfg)
     out, meta = asyncio.run(
-        ask_orchestrator._find_sessions(_hq_turn(c, auth_cfg), {"query": "flaky deploy last week"})
+        ask_orchestrator._find_sessions(turn, {"query": "flaky deploy zeppelin", "show": True})
     )
-    assert seen["candidates"][:2] == [K1, K2]  # most distinct words first, never filler
-    assert meta["source"] == "index+model"
+    assert [s["key"] for s in out["sessions"]][:2] == [K1, K2]  # most distinct words first
+    assert out["sessions"][0]["why"] == "holds 2 of 3 words: flaky, deploy"
+    assert out["sessions"][1]["why"] == "holds 1 of 3 words: flaky"
+    assert out["note"] == ask_orchestrator.PARTIAL_NOTE and meta["source"] == "index"
+    assert {K1, K2} <= turn.keys  # usable by this turn's tools
+    assert not turn.shown  # candidates, not the answer: the search shows none of them itself
+
+
+def test_partial_matches_are_the_candidates_best_rows_with_their_words(c):
+    _say(_file(c, K1), ("user", "okapi and tapir"))
+    _say(_file(c, K2), ("user", "okapi alone"))
+    _build()
+    search = _q(c, "okapi%20tapir%20llama", candidates="true")["search"]
+    assert search["candidates"][:2] == [K1, K2]
+    assert [(r["id"], r["held"]) for r in search["partial"][:2]] == [
+        (K1, ["okapi", "tapir"]),
+        (K2, ["okapi"]),
+    ]
+    assert len(search["partial"]) <= session_index.PARTIAL_MAX
+    # The sidebar's own search asks for none of it.
+    assert "partial" not in _q(c, "okapi%20tapir%20llama")["search"]
 
 
 def test_a_word_in_too_many_messages_is_too_common_without_listing(c, monkeypatch):
@@ -570,12 +588,35 @@ def test_an_unreadable_session_settles_the_build_but_leaves_it_incomplete(c, mon
     assert prog.settled and not prog.complete and prog.failed == 1
 
 
-def test_hq_never_concludes_no_match_while_a_conversation_is_unreadable(c, auth_cfg, monkeypatch):
-    """The unreadable session might be the one: the model path runs, unrestricted."""
+def test_hq_names_the_conversations_it_could_not_search_instead_of_asking_a_model(
+    c, auth_cfg, monkeypatch
+):
+    """The unreadable session might be the one: "nothing found" names it, with a key HQ's tools
+    take, and no model looks through every session for it."""
+    import asyncio
+
+    from agent_sessions import ask_orchestrator
+
+    _unreadable(monkeypatch, K2)
+    session_index.refresh_pass(list(engines.scan_all()))
+    _no_model(monkeypatch)
+    turn = _hq_turn(c, auth_cfg)
+    out, meta = asyncio.run(ask_orchestrator._find_sessions(turn, {"query": "xylophone zeppelin"}))
+    assert out["sessions"] == [] and meta["source"] == "index"
+    assert [r["key"] for r in out["not_searched_whole"]] == [K2]
+    assert out["note"].endswith(ask_orchestrator.UNSEARCHED_NOTE)
+    assert K2 in turn.keys
+
+
+def test_hq_asks_the_model_when_the_unsearched_conversations_cannot_be_named(
+    c, auth_cfg, monkeypatch
+):
+    """More conversations out of the index than the list names: the model path, unrestricted."""
     import asyncio
 
     from agent_sessions import ask_orchestrator, pulse_chat
 
+    monkeypatch.setattr(session_index, "UNSEARCHED_MAX", 0)
     _unreadable(monkeypatch, K2)
     session_index.refresh_pass(list(engines.scan_all()))
     seen = {}
@@ -616,23 +657,19 @@ def test_a_pass_replacing_a_session_mid_search_never_drops_its_hit(c, monkeypatc
 # --- Hermes on PR #2394 (2nd): coverage after a failed refresh, and fail-soft first reads ---------
 
 
-def _hq_absence_runs_the_model(c, auth_cfg, monkeypatch) -> dict:
+def _hq_absence_names_the_unsearched(c, auth_cfg, monkeypatch, key: str) -> dict:
+    """HQ's "nothing found" while ``key`` is not in the index whole: never a bare "none" — it
+    names that session, with a key its tools take — and no model is asked."""
     import asyncio
 
-    from agent_sessions import ask_orchestrator, pulse_chat
+    from agent_sessions import ask_orchestrator
 
-    seen: dict = {}
-
-    async def fake_ask(query, *a, **k):
-        seen["kwargs"] = k
-        return {"answer": "", "matches": [], "mission_matches": []}
-
-    monkeypatch.setattr(pulse_chat, "ask", fake_ask)
-    out, meta = asyncio.run(
-        ask_orchestrator._find_sessions(_hq_turn(c, auth_cfg), {"query": "xylophone zeppelin"})
-    )
-    assert "kwargs" in seen and "candidates" not in seen["kwargs"], "HQ concluded no match"
-    assert meta["source"] == "model" and "note" not in out
+    _no_model(monkeypatch)
+    turn = _hq_turn(c, auth_cfg)
+    out, meta = asyncio.run(ask_orchestrator._find_sessions(turn, {"query": "xylophone zeppelin"}))
+    assert [r["key"] for r in out["not_searched_whole"]] == [key], "HQ concluded a bare no match"
+    assert out["note"].endswith(ask_orchestrator.UNSEARCHED_NOTE) and key in turn.keys
+    assert meta["source"] == "index"
     return out
 
 
@@ -640,7 +677,7 @@ def test_a_failed_refresh_of_an_indexed_session_leaves_the_index_incomplete(
     c, auth_cfg, monkeypatch
 ):
     """Indexed, then changed, then unreadable: the old rows stay searchable, but the newest
-    conversation is not in them, so coverage is incomplete and HQ never concludes "none"."""
+    conversation is not in them, so coverage is incomplete and HQ never concludes a bare "none"."""
     _say(_file(c, K1), ("user", "pangolin sighting"))
     _build()
     assert session_index.progress({K1}).complete
@@ -651,7 +688,7 @@ def test_a_failed_refresh_of_an_indexed_session_leaves_the_index_incomplete(
     prog = session_index.progress({K1})
     assert prog.failed == 1 and not prog.complete
     assert _q(c, "xylophone")["search"]["incomplete"] >= 1
-    _hq_absence_runs_the_model(c, auth_cfg, monkeypatch)
+    _hq_absence_names_the_unsearched(c, auth_cfg, monkeypatch, K1)
 
 
 def test_an_unreadable_first_read_is_failed_never_indexed_as_empty(c, auth_cfg, monkeypatch):
@@ -664,7 +701,7 @@ def test_an_unreadable_first_read_is_failed_never_indexed_as_empty(c, auth_cfg, 
         session_index.refresh_pass(list(engines.scan_all()))
         prog = session_index.progress({K2})
         assert prog.failed == 1 and prog.indexed == 0
-        _hq_absence_runs_the_model(c, auth_cfg, monkeypatch)
+        _hq_absence_names_the_unsearched(c, auth_cfg, monkeypatch, K2)
     finally:
         os.chmod(path, 0o600)
 

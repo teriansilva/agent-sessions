@@ -763,8 +763,9 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
         # and what became of a send's message: "nothing was sent" is read from these records.
         if meta_in.get("effect") is True:
             meta["effect"] = True
-        # #2373: which path answered `find_sessions` — the index alone, the index's candidates
-        # reranked by a model, or the model path (no index). Closed words only.
+        # #2373: which path answered `find_sessions` — the index alone (literal or partial
+        # matches), or the model path (no index). "index+model" is in older records only: the
+        # index's candidates reranked by a model. Closed words only.
         if meta_in.get("source") in FIND_SOURCES:
             meta["source"] = meta_in["source"]
         sent = meta_in.get("sent")

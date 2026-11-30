@@ -1476,11 +1476,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if candidates and not found.matches:
                 # HQ's fallback (#2373): no literal hit, so the scoped main sessions holding at
                 # least one of the words, ranked, at most `CANDIDATES_MAX` — never filler.
-                search["candidates"] = [
-                    c["id"]
-                    for c in session_index.candidates(
-                        q or "", scoped, kids, reports=reports, titles=titles
-                    )
+                # `partial`: the best of them as rows, each with the words it holds — what HQ
+                # answers from when no session holds every word, with no model call.
+                part = session_index.partial(q or "", scoped, kids, reports=reports, titles=titles)
+                search["candidates"] = [c["id"] for c, _ in part]
+                search["partial"] = [
+                    {**c, "held": held} for c, held in part[: session_index.PARTIAL_MAX]
                 ]
             if found.degraded:
                 search["degraded"] = found.degraded
@@ -1495,6 +1496,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 # Every session was tried, but some conversations are not in the index whole
                 # (unreadable, or past the full-read bound): a hit is real, an absence is not.
                 search["incomplete"] = found.progress.incomplete
+                if candidates and 0 < len(found.unsearched) <= session_index.UNSEARCHED_MAX:
+                    # For HQ: WHICH sessions those are, so "nothing found" can name them
+                    # instead of asking a model to look through every session.
+                    by_id = {r["id"]: r for r in scoped}
+                    search["unsearched"] = [
+                        {"id": i, "title": by_id[i].get("title") or ""} for i in found.unsearched
+                    ]
         # The main session the Commander STARTED most recently (#2342): its agent and project,
         # over the whole scoped set BEFORE the filters, the favorites-first sort and the page —
         # HQ's "last used" fact (`ask_orchestrator._last_used`). Unarchived view only.

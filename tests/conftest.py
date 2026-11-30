@@ -646,6 +646,16 @@ def _fresh_tools_capability_memo(monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_clock_note(monkeypatch) -> None:
+    """HQ's own request carries the server's clock (`ask_orchestrator._now_note`): a string that
+    moves every minute. The suite compares requests verbatim, so by default the note is blank;
+    the test that pins it puts the real one back."""
+    from agent_sessions import ask_orchestrator
+
+    monkeypatch.setattr(ask_orchestrator, "_now_note", lambda: "")
+
+
+@pytest.fixture(autouse=True)
 def _no_usage_analytics(monkeypatch) -> None:
     """The suite never reports usage (#1009). Every config fetch would otherwise be a candidate
     report, so the server-wide switch is off for every test; the analytics tests turn it back on

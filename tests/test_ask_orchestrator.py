@@ -24,6 +24,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import stat
 import time
 import uuid
@@ -839,6 +840,41 @@ def test_tool_calls_written_as_text_are_asked_again_never_stored(app, ai):
     # The leaked text was never replayed to the model either.
     assert not any("DSML" in json.dumps(m) for m in script.bodies[1]["messages"])
     assert "DSML" not in json.dumps(ask_store.read(cid))
+
+
+def test_a_blank_reply_is_asked_again_once_then_fails(app, ai):
+    script = ai(answer(""), answer("Two sessions ran out of tokens."))
+    cid = app.new()
+    turn = app.ask(cid, "which sessions ran out of tokens?").json()["turn"]
+    assert turn["status"] == "done" and turn["answer"] == "Two sessions ran out of tokens."
+    assert len(script.bodies) == 2
+
+    script = ai(answer(""), answer(""))
+    failed = app.ask(app.new(), "and now?").json()["turn"]
+    assert failed["status"] == "failed" and len(script.bodies) == 2
+
+
+#: The real note, taken at import: the suite blanks it by default (`conftest._no_clock_note`).
+_REAL_NOW_NOTE = ask_orchestrator._now_note
+
+
+def test_hq_is_told_the_date_and_time_with_the_question_never_in_the_stored_text(
+    app, ai, monkeypatch
+):
+    monkeypatch.setattr(ask_orchestrator, "_now_note", _REAL_NOW_NOTE)
+    script = ai(answer("It is Monday."))
+    cid = app.new()
+    assert app.ask(cid, "what day is it?").json()["turn"]["status"] == "done"
+    asked = script.bodies[0]["messages"][-1]["content"]
+    note = ask_orchestrator._now_note()
+    assert asked.startswith("what day is it?") and "[now — " in asked
+    assert re.fullmatch(
+        r"\n\n\[now — [A-Z][a-z]+day \d{4}-\d{2}-\d{2} \d{2}:\d{2} [+-]\d{4}, the server's "
+        r"clock\. Use it for dates; never run a command to learn the date or time\.\]",
+        note,
+    )
+    stored = [r for r in ask_store.read(cid) if r["type"] == "user"]
+    assert stored[0]["text"] == "what day is it?"
 
 
 def _m(text: str) -> str:
