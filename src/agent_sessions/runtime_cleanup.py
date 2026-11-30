@@ -77,6 +77,22 @@ async def contain_native(engine: str, native: str) -> None:
     await asyncio.to_thread(shelf_broker.revoke_launch, f"{engine}:{native}")
 
 
+async def end_native_reports(key: str) -> None:
+    """An archived API session's report ends and its report capability is revoked (#2459), as a
+    terminal session's are (`cleanup_runtime`); called by the archive freeze
+    (`runtime_freeze._stop_native`) only. An API report is session-long
+    (`hq_report_broker.api_generation`): a worker that merely stops — its idle exit, the
+    Commander's Close ("the conversation is kept"), a mission containing it — ends nothing, and
+    the report's answer starts the next generation.
+    Best-effort: teardown never blocks on it, and the broker's pass retries the revocation."""
+    from . import agent_reports, hq_report_broker
+
+    with contextlib.suppress(Exception):
+        await asyncio.to_thread(agent_reports.end_quietly, key, "archived")
+    with contextlib.suppress(Exception):
+        await asyncio.to_thread(hq_report_broker.revoke_launch, key)
+
+
 async def resolve_runtime_key(engine: str, native: str) -> str:
     """The PHYSICAL key ``engine:native``'s runtime lives under. Raises `UnresolvableRuntime`.
 

@@ -222,6 +222,23 @@ test("an option tap posts that report and the option's number, and re-reads the 
   expect(seen.dismisses).toHaveLength(0);
 });
 
+test("an API session's report offers its options and a tap posts to that session (#2459)", async ({ page }, info) => {
+  const API = "claude-api:aaaaaaaa-0000-4000-8000-0000000000c1";
+  const seen = await mockShell(page, "dark", () => {
+    const [first] = rows() as Record<string, unknown>[];
+    return [{ ...first, id: API, engine: "claude-api" }];
+  });
+  await open(page, info.project.name === "mobile");
+  const row = needs(page).getByTestId("needs-you-row").first();
+  const options = row.getByTestId("needs-you-report-option");
+  await expect(options).toHaveCount(4);
+  for (const o of await options.all()) await expect(o).toBeEnabled();
+  await options.nth(0).click();
+  await expect.poll(() => seen.answers.length).toBe(1);
+  expect(new URL(seen.answers[0].url()).pathname).toBe(`/api/needs-you/${encodeURIComponent(API)}/report/answer`);
+  expect(seen.answers[0].postDataJSON()).toEqual({ report_id: "rep-a", option: 1 });
+});
+
 for (const [code, said, notSaid] of [
   ["stale", /^Nothing was sent/, /may already have been sent/],
   ["spent", /may already have been sent/, /Nothing was sent/],

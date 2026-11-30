@@ -3213,3 +3213,274 @@ def test_1889_a_sidecar_stat_error_fails_the_checked_metadata_read(hq, world, mo
             pulse_routes.build_needs_you(1, strict=True)
     with _stat_fails(monkeypatch, path, errno.ENOENT):
         assert REAL_LOAD_CHECKED(strict_aliases=True) == ({}, {}, {})
+
+
+# ---- API sessions (#2459): the tool per worker generation, a report that is the session's ------
+
+K = "claude-api:aaaaaaaa-0000-4000-8000-0000000000c1"
+W1 = "bbbbbbbb-0000-4000-8000-000000000001"
+W2 = "bbbbbbbb-0000-4000-8000-000000000002"
+
+
+@pytest.fixture
+def api_hq(hq, monkeypatch):
+    """The `hq` broker with the REAL liveness rule, over a table of native workers: which
+    invocation systemd says is active, each worker's stored launch config, and whether the
+    session's native record exists."""
+    from agent_sessions import native_state
+
+    state = {"active": {W1}, "unknown": set(), "configs": {}, "session": True}
+
+    def api_liveness(worker_id):
+        if worker_id in state["unknown"]:
+            return secrets_broker.UNKNOWN
+        return secrets_broker.ALIVE if worker_id in state["active"] else secrets_broker.DEAD
+
+    monkeypatch.setattr(secrets_broker, "_api_liveness", api_liveness)
+    monkeypatch.setattr(native_state, "read_config", lambda w: state["configs"].get(w))
+    monkeypatch.setattr(
+        native_state, "read_session", lambda sid: {"session_key": K} if state["session"] else None
+    )
+    monkeypatch.setattr(hq_report_broker, "_liveness", hq_report_broker._liveness_impl)
+    return state
+
+
+def _api_launch(state, worker=W1, key=K) -> tuple[dict, str]:
+    env = hq_report_broker.launch_env(
+        key, key, engine="claude-api", manifest=Manifest(), kind="api", worker_id=worker
+    )
+    state["configs"][worker] = {"hq_env": dict(env)}  # what `native_runtime` writes
+    return env, open(env[hq_report_broker.ENV_TOKEN_FILE]).read()
+
+
+def _api_caps(key=K):
+    conn = hq_report_broker._connect()
+    try:
+        return conn.execute(
+            "SELECT * FROM caps WHERE phys_key = ? ORDER BY rowid", (key,)
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def test_an_api_generation_gets_a_capability_bound_to_its_worker(api_hq):
+    env, token = _api_launch(api_hq)
+    assert set(env) == set(hq_report_broker.ENV_KEYS) and token not in json.dumps(env)
+    (cap,) = _api_caps()
+    assert (cap["kind"], cap["worker_id"], cap["master"]) == ("api", W1, None)
+    assert _file(token) == {"ok": True, "state": "needs_decision"}
+    rep = agent_reports.current(K)
+    # The report is the SESSION's, filed under its own key: never one worker's.
+    assert rep["generation"] == hq_report_broker.api_generation(K) and rep["engine"] == "claude-api"
+    assert _api_caps()[0]["master"] == f"worker:{W1}"
+
+
+def test_an_api_capability_names_its_worker_and_a_pty_one_names_none(api_hq):
+    mint = hq_report_broker.launch_env
+    assert mint(K, K, engine="claude-api", manifest=Manifest(), kind="api") == {}
+    assert mint(A, A, engine="claude", manifest=Manifest(), worker_id=W1) == {}
+    assert mint(K, K, engine="claude-api", manifest=Manifest(), kind="chat", worker_id=W1) == {}
+
+
+def test_an_api_worker_that_is_not_the_active_invocation_files_nothing(api_hq):
+    _env, token = _api_launch(api_hq)
+    api_hq["unknown"].add(W1)
+    assert _file(token) == {"ok": False, "error": "launch_unconfirmed"}
+    assert _api_caps()[0]["revoked_at"] is None  # unknown revokes nothing
+    api_hq["unknown"].clear()
+    api_hq["active"].clear()
+    assert _file(token) == {"ok": False, "error": "launch_ended"}
+    assert agent_reports.current(K) is None and _api_caps()[0]["revoked_at"] is not None
+
+
+@pytest.mark.parametrize("config", [None, {}, {"hq_env": {}}, {"hq_env": "x"}, "other"])
+def test_an_api_capability_binds_only_to_the_worker_whose_config_carries_it(api_hq, config):
+    """The API form of the master's environment check: the worker's own stored launch config must
+    name THIS capability's token file. Unreadable is unknown; readable without it is dead."""
+    env, token = _api_launch(api_hq)
+    if config == "other":  # another capability's token path
+        other, _ = _launch(A)
+        config = {"hq_env": dict(other)}
+    api_hq["configs"][W1] = config
+    want = "launch_unconfirmed" if config is None else "launch_ended"
+    assert _file(token) == {"ok": False, "error": want}
+    assert agent_reports.current(K) is None
+
+
+def test_a_successor_generation_ends_the_old_token_and_keeps_the_report(api_hq):
+    """The worker idles out and the next turn starts a successor: the old worker can never file
+    again, and the report it left waiting for the Commander is still the session's."""
+    _env, old = _api_launch(api_hq, W1)
+    assert _file(old)["ok"]
+    rep = agent_reports.current(K)
+    api_hq["active"] = {W2}
+    _env2, new = _api_launch(api_hq, W2)
+    assert _file(old) == {"ok": False, "error": "unknown_capability"}
+    assert agent_reports.current(K)["id"] == rep["id"]  # not ended by the relaunch
+    assert agent_reports.authority(K, rep["id"], rep["generation"])[0] is True
+    caps = _api_caps()
+    assert caps[0]["revoked_at"] is not None and caps[1]["revoked_at"] is None
+    assert new != old
+
+
+def test_an_api_report_outlives_the_idle_exit_and_ends_with_the_session(api_hq, monkeypatch):
+    """The worker stops (idle exit, or the Commander's Close: "the conversation is kept"): the
+    report still waits, through the passes and a restart. An unreadable session record ends
+    nothing and authorizes nothing; a record that is gone ends the report."""
+    from agent_sessions import native_state
+
+    _env, token = _api_launch(api_hq)
+    assert _file(token)["ok"]
+    rep = agent_reports.current(K)
+    api_hq["active"].clear()
+    probes: list[str] = []
+    real_probe = secrets_broker._api_liveness
+    monkeypatch.setattr(
+        secrets_broker, "_api_liveness", lambda w: probes.append(w) or real_probe(w)
+    )
+    hq_report_broker.reconcile_reports()
+    hq_report_broker.reconcile()
+    hq_report_broker.reconcile(startup=True)  # a server restart
+    assert agent_reports.current(K)["id"] == rep["id"]
+    assert agent_reports.authority(K, rep["id"], rep["generation"])[0] is True
+    assert probes == []  # no pass polls an API worker, and neither does the authority check
+    assert _file(token) == {"ok": False, "error": "launch_ended"}  # asked when it files
+    assert probes == [W1] and _api_caps()[0]["revoked_at"] is not None
+    assert agent_reports.current(K)["id"] == rep["id"]
+
+    def unreadable(_sid):
+        raise OSError("EIO")
+
+    with monkeypatch.context() as m:
+        m.setattr(native_state, "read_session", unreadable)
+        hq_report_broker.reconcile()
+        assert agent_reports.current(K)["id"] == rep["id"]  # unknown ends nothing…
+        assert (
+            agent_reports.authority(K, rep["id"], rep["generation"])[0] is False
+        )  # …nor authorizes
+    api_hq["session"] = False  # the record is gone: so is the session
+    hq_report_broker.reconcile()
+    assert agent_reports.current(K) is None
+    assert agent_reports.history(K)[0]["ended_by"] == "launch_ended"
+
+
+def test_a_switch_turned_off_gives_the_successor_no_tool_and_ends_the_old_token(api_hq):
+    _env, old = _api_launch(api_hq, W1)
+    assert _file(old)["ok"]
+    rep = agent_reports.current(K)
+    prefs.set_hq_reports(False)
+    api_hq["active"] = {W2}
+    mint = hq_report_broker.launch_env
+    assert mint(K, K, engine="claude-api", manifest=Manifest(), kind="api", worker_id=W2) == {}
+    assert _file(old) == {"ok": False, "error": "unknown_capability"}
+    assert agent_reports.current(K)["id"] == rep["id"]  # the waiting report is still answerable
+
+
+def test_archiving_an_api_session_ends_its_report_and_revokes_its_capability(api_hq):
+    from agent_sessions import runtime_cleanup
+
+    _env, token = _api_launch(api_hq)
+    assert _file(token)["ok"]
+    asyncio.run(runtime_cleanup.end_native_reports(K))  # what the archive freeze calls
+    assert agent_reports.current(K) is None
+    assert agent_reports.history(K)[0]["ended_by"] == "archived"
+    assert _api_caps()[0]["revoked_at"] is not None
+    assert _file(token)["ok"] is False
+
+
+def test_a_store_from_before_the_api_columns_gains_them_and_its_rows_read_as_pty(hq):
+    import sqlite3
+
+    path = hq_report_broker.db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = sqlite3.connect(path)
+    old.executescript(
+        "CREATE TABLE caps(id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, session_key TEXT NOT"
+        " NULL, phys_key TEXT NOT NULL, engine TEXT NOT NULL, created_at REAL NOT NULL,"
+        " revoked_at REAL, master TEXT);"
+        "INSERT INTO caps(id, digest, session_key, phys_key, engine, created_at)"
+        f" VALUES('old','d','{A}','{A}','claude',1.0);"
+    )
+    old.close()
+    (row,) = _api_caps(A)
+    assert (row["kind"], row["worker_id"]) == ("pty", None)
+    _env, token = _launch(A)  # and the pty path still works on the migrated store
+    assert _file(token)["ok"]
+
+
+def _api_adapters() -> list[str]:
+    from agent_sessions.plugins import kinds
+
+    return sorted(a for a, kind in kinds.API_MCP_KINDS.items() if kind)
+
+
+@pytest.mark.parametrize("adapter", _api_adapters())
+def test_the_worker_validates_and_wires_the_report_tool(api_hq, adapter):
+    """Every API adapter whose protocol carries MCP servers carries the report tool, and only its
+    MCP child gets the capability: never the agent's own environment."""
+    from agent_sessions import native_worker
+
+    env, _token = _api_launch(api_hq)
+    config = {"adapter": adapter, "hq_env": dict(env)}
+    assert native_worker.hq_environment(config) == env
+    names = [getattr(s, "name", None) for s in native_worker.tool_servers(config)]
+    assert names.count(agent_tools.HQ_SERVER_NAME) == 1
+    assert agent_tools.HQ_SERVER_NAME not in [
+        getattr(s, "name", None) for s in native_worker.tool_servers({"adapter": adapter})
+    ]
+    assert native_worker.hq_environment({"adapter": adapter}) == {}
+    for bad in ("x", {"A": "/b"}, {**env, "EXTRA": "/x"}, {k: "relative" for k in env}):
+        with pytest.raises(native_worker.WorkerError):
+            native_worker.hq_environment({"hq_env": bad})
+
+
+def test_an_api_sessions_report_is_answerable_without_typed_input(hq, world, monkeypatch):
+    from agent_sessions import engines, mission_structured
+
+    monkeypatch.setattr(engines, "supports_orchestrator_input", lambda prov: False)
+    monkeypatch.setattr(mission_structured, "is_api", lambda prov: True)
+    assert pulse_routes.report_answerable({"id": A}) == {"available": True, "reason": ""}
+
+
+def test_an_option_tap_reaches_an_api_session_as_exactly_one_turn(api_hq, world, app, monkeypatch):
+    from agent_sessions import mission_structured
+
+    world["cards"] = [{**_card(K), "engine": "claude-api"}]
+    world["live"] = False  # no pty writer: an API session has none
+    sent: list[tuple[str, str, str]] = []
+
+    async def precondition(key):
+        return {"key": key, "api_last_turn": "t0", "api_idle": True}
+
+    async def send(*, action_id, key, text, check, **kw):
+        ok, _why = await asyncio.to_thread(check)
+        if not ok:
+            return "stale", "refused in the fence"
+        sent.append((key, text, mission_structured.action_operation_id(action_id)))
+        return "delivered", "sent"
+
+    monkeypatch.setattr(mission_structured, "precondition", precondition)
+    monkeypatch.setattr(mission_structured, "send", send)
+    # ONE lifecycle, end to end: file → idle exit → the passes → the successor's mint revokes the
+    # old token → the passes → the tap.
+    _env, token = _api_launch(api_hq)
+    assert _file(token)["ok"]
+    rep = agent_reports.current(K)
+    api_hq["active"].clear()  # the agent ended its turn and its worker idled out meanwhile
+    hq_report_broker.reconcile_reports()
+    hq_report_broker.reconcile()
+    needs_you_notify.sync_once()
+    api_hq["active"] = {W2}
+    _api_launch(api_hq, W2)  # e.g. the Commander typed something else first
+    hq_report_broker.reconcile()
+    needs_you_notify.sync_once()
+    (row,) = pulse_routes.build_needs_you(1, strict=True)["rows"]
+    assert row["kind"] == "report_decision" and row["report_answer"]["available"] is True
+    r = app.answer(rep["id"], 2, key=K)
+    assert r.status_code == 200, r.text
+    assert [(k, t) for k, t, _op in sent] == [(K, "Decision: Redis")]
+    (act,) = _actions(K)
+    assert act["state"] == "delivered" and act["report_id"] == rep["id"]
+    assert agent_reports.current(K) is None
+    assert agent_reports.history(K)[0]["ended_by"] == "answered"
+    assert app.answer(rep["id"], 1, key=K).status_code == 409 and len(sent) == 1

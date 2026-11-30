@@ -530,8 +530,9 @@ def set_hq_contact(value: object, path: Path | None = None) -> str:
 
 def get_hq_reports(path: Path | None = None) -> bool:
     """Settings → HQ → "Sessions can report to HQ" (#1882): OFF unless explicitly turned on.
-    It governs whether NEW pty launches get the `battlelab_hq` report tool; a running agent keeps
-    what it was started with. Off by default until #1878 P1b closes the remaining review findings
+    It governs whether NEW pty launches and API worker generations (#2459) get the
+    `battlelab_hq` report tool; a running agent keeps what it was started with. Off by default
+    until #1878 P1b closes the remaining review findings
     (the Commander's decision on PR #1884, replacing #1878 D8's "on by default")."""
     return _load(path or _default_path()).get("hq_reports") is True
 

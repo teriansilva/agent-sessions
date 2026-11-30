@@ -115,6 +115,11 @@ CREATE TABLE IF NOT EXISTS caps(
     master TEXT);
 CREATE INDEX IF NOT EXISTS caps_phys ON caps(phys_key, revoked_at);
 """
+#: Columns added after the first release (#2459), by ``ALTER TABLE`` on a store that predates them:
+#: ``kind`` — ``pty`` (a terminal launch, every older row) or ``api`` (a native worker generation)
+#: — and the ``worker_id`` an API capability was minted for.
+_ADDED_COLUMNS = (("kind", "TEXT NOT NULL DEFAULT 'pty'"), ("worker_id", "TEXT"))
+PTY, API = "pty", "api"
 
 
 def _connect() -> sqlite3.Connection:
@@ -126,6 +131,15 @@ def _connect() -> sqlite3.Connection:
         os.chmod(path, 0o600)
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)
+    have = {row["name"] for row in conn.execute("PRAGMA table_info(caps)")}
+    for name, decl in _ADDED_COLUMNS:
+        if name not in have:
+            try:
+                conn.execute(f"ALTER TABLE caps ADD COLUMN {name} {decl}")  # noqa: S608 — constants
+            except sqlite3.OperationalError:
+                # Another connection added it between the read and here: the column is there.
+                if name not in {r["name"] for r in conn.execute("PRAGMA table_info(caps)")}:
+                    raise
     return conn
 
 
@@ -292,11 +306,19 @@ def enabled() -> bool:
 
 
 def launch_env(
-    session_key: str, phys_key: str, *, engine: str, manifest, fenced: bool = False
+    session_key: str,
+    phys_key: str,
+    *,
+    engine: str,
+    manifest,
+    fenced: bool = False,
+    kind: str = PTY,
+    worker_id: str | None = None,
 ) -> dict[str, str]:
-    """The report capability for ONE new pty agent process, or ``{}``. Never raises: a launch
-    never fails for the report tool. Minted only for an agent whose manifest declares how its CLI
-    loads MCP tools (`tools.mcp`) — asked of the manifest, never of an engine name.
+    """The report capability for ONE new agent process — a pty launch, or (``kind="api"``,
+    #2459) one native worker generation, named by its ``worker_id`` — or ``{}``. Never raises: a
+    launch never fails for the report tool. Minted only for an agent whose manifest declares how
+    it loads MCP tools (`tools.mcp`) — asked of the manifest, never of an engine name.
 
     Every earlier capability of this session ends FIRST, whatever the switch or the manifest
     says: a LAUNCH happens only when the session has no live master, so they belong to processes
@@ -325,6 +347,8 @@ def launch_env(
             log.warning("hq report: revoking %s's earlier launches failed", phys_key, exc_info=True)
         if agent_tools.mcp_kind(manifest) is None or not enabled() or not _server_running:
             return {}
+        if kind not in (PTY, API) or (kind == API) != bool(worker_id):
+            return {}  # an API capability names its worker; a pty one names none
         cap_id = _session_tag(phys_key) + secrets.token_hex(8)
         launch_dir = _prepare_launch_dir(cap_id)
         if launch_dir is None:
@@ -333,8 +357,8 @@ def launch_env(
         try:
             with _txn(conn):
                 conn.execute(
-                    "INSERT INTO caps(id, digest, session_key, phys_key, engine, created_at)"
-                    " VALUES(?,?,?,?,?,?)",
+                    "INSERT INTO caps(id, digest, session_key, phys_key, engine, created_at,"
+                    " kind, worker_id) VALUES(?,?,?,?,?,?,?,?)",
                     (
                         cap_id,
                         template_secrets.keyed_digest(_CAPABILITY_LABEL, token),
@@ -342,6 +366,8 @@ def launch_env(
                         phys_key,
                         engine,
                         time.time(),
+                        kind,
+                        worker_id if kind == API else None,
                     ),
                 )
             try:
@@ -434,6 +460,8 @@ def _liveness_impl(conn: sqlite3.Connection, cap: sqlite3.Row) -> str:
     master on the same path reads as DEAD."""
     from . import ptybridge
 
+    if cap["kind"] == API:
+        return _api_liveness(conn, cap)
     identity, sock = _master_identity(cap["phys_key"])
     if identity in ("unreadable", "unresolvable") or sock is None:
         return UNKNOWN  # keep everything; the next pass asks again
@@ -450,6 +478,74 @@ def _liveness_impl(conn: sqlite3.Connection, cap: sqlite3.Row) -> str:
     if cap["master"] is None:
         return _bind(conn, cap, identity, _master_carries(cap["phys_key"], cap["id"]))
     return ALIVE if cap["master"] == identity else DEAD
+
+
+def _api_liveness(conn: sqlite3.Connection, cap: sqlite3.Row) -> str:
+    """Is this capability's native worker generation the one running (#2459)? No dtach master
+    and no ``/proc`` read: the worker's invocation must be the active one
+    (`secrets_broker._api_liveness`: systemd's own answer for the pinned invocation), and the
+    first live answer binds the capability to the worker — ONLY when that worker's stored launch
+    config names THIS capability (`_worker_carries`, the API form of `_master_carries`), and only
+    while it is the session's newest (`_bind`)."""
+    from . import secrets_broker
+
+    worker_id = cap["worker_id"]
+    if not worker_id:
+        return DEAD
+    state = secrets_broker._api_liveness(worker_id)
+    if state == secrets_broker.UNKNOWN:
+        return UNKNOWN
+    if state != secrets_broker.ALIVE:
+        return DEAD
+    identity = f"worker:{worker_id}"
+    if cap["master"] is None:
+        return _bind(conn, cap, identity, _worker_carries(worker_id, cap["id"]))
+    return ALIVE if cap["master"] == identity else DEAD
+
+
+def _worker_carries(worker_id: str, cap_id: str) -> bool | None:
+    """Does the worker generation's own launch config carry THIS capability — its ``hq_env``
+    token path lying in the capability's launch directory? ``None`` when the config cannot be
+    read. Written by the web process before the worker starts (`native_runtime`); never anything
+    the agent sent."""
+    from . import native_state
+
+    try:
+        config = native_state.read_config(worker_id)
+    except Exception:  # noqa: BLE001 — unreadable is unknown, never a bind
+        return None
+    if not isinstance(config, dict):
+        return None
+    env = config.get("hq_env")
+    token_file = env.get(ENV_TOKEN_FILE) if isinstance(env, dict) else None
+    if not isinstance(token_file, str) or not token_file:
+        return False
+    return Path(token_file) == _launch_dir(cap_id) / TOKEN_FILE
+
+
+def api_generation(phys_key: str) -> str:
+    """The generation an API session's reports are filed under (#2459): the SESSION's, not one
+    worker's. A native worker exits after its idle timeout by design and the next turn — the
+    Commander's answer included — starts a successor in the same conversation, so a report told
+    to wait for an answer must outlive both. The capability (the token) stays per worker
+    generation and is revoked by its successor; only the report is session-long. It ends by a
+    newer report, its answer, a dismissal, or the session's archive (`runtime_cleanup`,
+    `runtime_freeze`)."""
+    return "api-" + _session_tag(phys_key).rstrip("-")
+
+
+def _api_session_state(phys_key: str) -> bool | None:
+    """Does the API session's native record still exist? One small file read, no systemd call
+    (it runs inside the write fence). ``None`` when it cannot be read."""
+    from . import native_state
+
+    _engine, _, native = phys_key.partition(":")
+    if not native:
+        return False
+    try:
+        return native_state.read_session(native) is not None
+    except Exception:  # noqa: BLE001 — unknown, never "gone"
+        return None
 
 
 def _master_carries(phys_key: str, cap_id: str) -> bool | None:
@@ -514,6 +610,15 @@ def generation_state(phys_key: str, generation: str) -> bool | None:
     passing read fault never retires a live launch's report."""
     if not generation:
         return False
+    if generation == api_generation(phys_key):
+        return _api_session_state(phys_key)  # an API session's report is session-long (#2459)
+    return _capability_state(phys_key, generation)
+
+
+def _capability_state(phys_key: str, cap_id: str) -> bool | None:
+    """Is capability ``cap_id`` still ``phys_key``'s, unrevoked and (a bound pty one) on the
+    master it bound to? Tri-state like `generation_state`. An API capability's worker is not
+    probed here (no systemd call inside the fence): its successor revokes it."""
     try:
         conn = _connect()
     except Exception:  # noqa: BLE001
@@ -521,7 +626,7 @@ def generation_state(phys_key: str, generation: str) -> bool | None:
     try:
         cap = conn.execute(
             "SELECT * FROM caps WHERE id = ? AND phys_key = ? AND revoked_at IS NULL",
-            (generation, phys_key),
+            (cap_id, phys_key),
         ).fetchone()
     except sqlite3.Error:
         return None
@@ -529,7 +634,7 @@ def generation_state(phys_key: str, generation: str) -> bool | None:
         conn.close()
     if cap is None:
         return False
-    if cap["master"] is None:
+    if cap["master"] is None or cap["kind"] == API:
         return True
     identity, _ = _master_identity(phys_key)
     if identity in ("unreadable", "unresolvable"):
@@ -599,9 +704,11 @@ def _handle(conn: sqlite3.Connection, token: str, report: object) -> dict:
         session_key=cap["session_key"],
         phys_key=cap["phys_key"],
         engine=cap["engine"],
-        generation=cap["id"],
+        # A pty report belongs to its launch; an API one to its session (`api_generation`).
+        generation=api_generation(cap["phys_key"]) if cap["kind"] == API else cap["id"],
+        # …but WHO may file is always the capability: a worker a successor replaced files nothing.
         still_current=lambda: _both(
-            _token_current(cap, token), generation_state(cap["phys_key"], cap["id"])
+            _token_current(cap, token), _capability_state(cap["phys_key"], cap["id"])
         ),
     )
     return {"ok": True, "state": stored["state"]}
@@ -687,8 +794,8 @@ def reconcile_reports() -> None:
         conn = _connect()
         try:
             for cap in conn.execute("SELECT * FROM caps WHERE revoked_at IS NULL").fetchall():
-                if cap["phys_key"] not in reporting:
-                    continue
+                if cap["phys_key"] not in reporting or cap["kind"] == API:
+                    continue  # an API worker is asked only when it files (`reconcile`)
                 try:
                     state = _liveness(conn, cap)
                 except Exception:  # noqa: BLE001 — unknowable this pass
@@ -734,6 +841,13 @@ def reconcile(*, startup: bool = False) -> None:
         conn = _connect()
         try:
             for cap in conn.execute("SELECT * FROM caps WHERE revoked_at IS NULL").fetchall():
+                if cap["kind"] == API:
+                    # No polling of API workers (#2459): each probe is a `systemctl show`, and
+                    # nothing reads the answer between filings. A stopped worker's token is
+                    # refused when presented (`_handle` asks then), its successor's mint retires
+                    # it, and the archive revokes it. Its report is the session's, not the
+                    # worker's, so there is no report to end here either.
+                    continue
                 try:
                     state = _liveness(conn, cap)
                 except Exception:  # noqa: BLE001 — unknowable this pass

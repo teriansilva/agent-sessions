@@ -30,6 +30,7 @@ from .. import (
     hq_dispatch,
     menu_answer,
     metadata,
+    mission_structured,
     missions,
     needs_you,
     needs_you_dismissals,
@@ -646,7 +647,9 @@ def report_answerable(
         if not cfg.get("enabled") or cfg.get("autonomy") == "off":
             return {"available": False, "reason": REPORT_ANSWER_OFF}
         prov, _native = engines.parse_key(str(row.get("id") or ""))
-        if not engines.supports_orchestrator_input(prov):
+        # An API session takes the answer as a structured turn (#2459, `actuator.deliver`'s API
+        # branch): it never declares typed input, which is a pty capability.
+        if not mission_structured.is_api(prov) and not engines.supports_orchestrator_input(prov):
             return {"available": False, "reason": REPORT_ANSWER_NOT_ACTUABLE}
         phys = engines.physical_key(str(row["id"]), aliases)
         idx = index if index is not None else metadata.load()
@@ -913,7 +916,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 text = handoff.sanitize_seed(f"Decision: {options[option - 1]}")
             except handoff.HandoffError:
                 return 422, {"detail": "that option has no typeable text"}
-            if not session_input.is_live(phys):
+            # A pty needs its writer; an API session's turn starts its worker when it has none.
+            if not mission_structured.is_api_key(phys) and not session_input.is_live(phys):
                 return stale("the session is not running, so nothing can be typed")
             from .. import automation, template_secrets
 

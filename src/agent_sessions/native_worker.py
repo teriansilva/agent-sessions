@@ -429,6 +429,26 @@ def shelf_environment(config: dict) -> dict[str, str]:
     return dict(value)
 
 
+def hq_environment(config: dict) -> dict[str, str]:
+    """The HQ report capability this generation was given (#2459), or ``{}``: the broker's socket
+    and the token FILE path. Bound by the web process at generation launch; never read from this
+    process's environment, and never given to the agent's own environment (only its MCP child)."""
+    from .hq_report_broker import ENV_KEYS
+
+    value = config.get("hq_env", {})
+    if not isinstance(value, dict):
+        raise WorkerError("invalid HQ report environment")
+    if value and (
+        set(value) != set(ENV_KEYS)
+        or any(
+            not isinstance(v, str) or not v.startswith("/") or "\0" in v or "\n" in v
+            for v in value.values()
+        )
+    ):
+        raise WorkerError("invalid HQ report environment")
+    return dict(value)
+
+
 def tool_servers(config: dict) -> list:
     """Every BattleLab tool this generation carries: the memory tool (above) and, for a session
     started from a specialist (#1693), the skills tool over its launch bundle. A bundle on an
@@ -448,6 +468,10 @@ def tool_servers(config: dict) -> list:
         shelf_tool = agent_tools.shelf_server(shelf_environment(config))
         if shelf_tool is not None:
             out.append(shelf_tool)
+        # The HQ report tool (#2459), while "Sessions can report to HQ" was on at this launch.
+        hq_tool = agent_tools.hq_report_server(hq_environment(config))
+        if hq_tool is not None:
+            out.append(hq_tool)
         # Project MCP servers (#2163), over the same capability as the secrets tool.
         out += project_mcp_servers(config, secrets_environment(config))
     bundle = config.get("skills_bundle")

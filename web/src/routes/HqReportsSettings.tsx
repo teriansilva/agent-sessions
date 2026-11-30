@@ -4,7 +4,7 @@ import { api } from "../lib/api";
 import styles from "./Settings.module.css";
 
 /** Settings → HQ (#1882): whether sessions BattleLab starts can report to HQ. Off by default (#1882) until #1878 P1b. It
- *  adds the `battlelab_hq` tool to NEW terminal launches whose agent loads BattleLab's tools; a
+ *  adds the `battlelab_hq` tool to NEW terminal launches and API-session generations (#2459) whose agent loads BattleLab's tools; a
  *  running agent keeps what it was started with. The tool can't act: a report the Commander
  *  needs to answer shows in Needs you, announced like any other. */
 export function HqReportsSettings() {
@@ -54,8 +54,9 @@ export function HqReportsSettings() {
         </p>
       )}
       <p className={styles.hint}>
-        Agents BattleLab starts in a terminal get a tool to tell you they are
-        blocked, need you to decide, are making progress, or are done. A blocked
+        Agents BattleLab starts, in a terminal or as an API session, get a tool
+        to tell you they are blocked, need you to decide, are making progress,
+        or are done. A blocked
         agent or a question shows in Needs you, in the agent&rsquo;s own words;
         progress shows on the session&rsquo;s row. The tool can&rsquo;t act on
         anything: only your tap answers a question.

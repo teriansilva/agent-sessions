@@ -115,6 +115,10 @@ async def _stop_native(engine: str, native: str) -> None:
     # Its mission shelf capability ends with the worker it was minted for (#1900).
     with contextlib.suppress(Exception):
         await asyncio.to_thread(shelf_broker.revoke_launch, f"{engine}:{native}")
+    # …and so do its report and its report capability (#2459).
+    from . import runtime_cleanup
+
+    await runtime_cleanup.end_native_reports(f"{engine}:{native}")
 
 
 async def _acquire_writer(key: str) -> sessionlock.SessionLock | None:

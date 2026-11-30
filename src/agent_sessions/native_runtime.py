@@ -45,6 +45,7 @@ from pathlib import Path
 from . import (
     artifact_broker,
     chat_store,
+    hq_report_broker,
     launchtiming,
     mcp_registry,
     model_choice,
@@ -830,6 +831,23 @@ def _launch_generation(
             engine=record["session_key"].partition(":")[0],
             manifest=prov.manifest,
             mission_id=held.get("shelf_mission"),
+        )
+        if kinds.API_MCP_KINDS.get(adapter)
+        else {}
+    )
+    # The HQ report capability (#2459), per GENERATION like the others: this worker's token, and
+    # every earlier generation's ends here (a successor is born only once its predecessors are
+    # proved gone). The REPORT it files is the session's (`hq_report_broker.api_generation`), so
+    # it outlives the worker's idle exit. Only where the protocol carries an MCP server, and only
+    # while Settings → HQ → "Sessions can report to HQ" is on. Never raises.
+    config["hq_env"] = (
+        hq_report_broker.launch_env(
+            record["session_key"],
+            record["session_key"],
+            engine=record["session_key"].partition(":")[0],
+            manifest=prov.manifest,
+            kind=hq_report_broker.API,
+            worker_id=worker.worker_id,
         )
         if kinds.API_MCP_KINDS.get(adapter)
         else {}

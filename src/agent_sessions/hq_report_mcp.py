@@ -1,4 +1,4 @@
-"""The BattleLab HQ report tool (#1882, P1a of #1878): ``battlelab_hq`` for a pty agent.
+"""The BattleLab HQ report tool (#1882, #2459): ``battlelab_hq`` for a pty or API-session agent.
 
 A minimal stdio MCP server (``python -I -m agent_sessions.hq_report_mcp``), the same shape as
 `secrets_mcp`, started by the agent CLI as its own child (`agent_tools`). One tool, ``hq_report``.
@@ -64,22 +64,25 @@ DONE = {
     "done": "Reported.",
 }
 INSTRUCTIONS = (
-    "BattleLab HQ: tell the Commander where this session stands. Use hq_report when you cannot "
-    "continue without the Commander (state blocked), or need them to choose (state "
-    "needs_decision, which requires a question and 1–4 short options), and to report progress "
-    "or that you are done. After blocked or needs_decision, end your turn: the answer arrives as "
-    "your next input. What you write is shown to the Commander as your own words."
+    "BattleLab HQ: the Commander follows this session through your reports, not by reading your "
+    "output. Call hq_report (1) BEFORE you end a turn that needs the Commander, instead of only "
+    "asking in your reply: state blocked when you cannot continue without them, state "
+    "needs_decision (a question and 1–4 short options) when they must choose; (2) once when "
+    "the task you were given is finished: state done, one line on the outcome; (3) at a real "
+    "milestone of long work: state progress, never for every step. After blocked or "
+    "needs_decision, end your turn: the answer arrives as your next input. What you write is "
+    "shown to the Commander as your own words."
 )
 TOOLS = [
     {
         "name": "hq_report",
         "description": (
-            "Report this session's state to the Commander (BattleLab HQ). Use it when you can't "
-            "continue without the Commander (blocked), or need them to choose "
-            "(needs_decision requires a question and 1–4 short options — use blocked otherwise; "
-            'their pick arrives as your next input, typed as "Decision: <option>"), and to report '
-            "progress or done. Plain text only. After blocked or needs_decision, end your turn "
-            "and wait."
+            "Report this session's state to the Commander (BattleLab HQ). Call it before you end "
+            "a turn that needs the Commander — blocked when you can't continue without them, "
+            "needs_decision when they must choose (it requires a question and 1–4 short "
+            'options — use blocked otherwise; their pick arrives as your next input, as "Decision: '
+            '<option>") — once with done when your task is finished, and with progress at a real '
+            "milestone. Plain text only. After blocked or needs_decision, end your turn and wait."
         ),
         "inputSchema": {
             "type": "object",
