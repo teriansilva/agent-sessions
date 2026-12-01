@@ -217,8 +217,8 @@ EXPECTED_DEFAULT_SHA = {
     "hq_persona_southamerica_woman": "bdf45f54ce29ec33",
     "hq_persona_southamerica_man": "17073866ed4ba72d",
     "hq_persona_romania_woman": "6713e8f713ddc052",
-    "hq_call": "2c308644489404c2",  # #1397; #1668; #1681; #2113; #2120; #2339; #2342; #2389; astra
-    "hq_call_detailed": "d351302802698df3",  # #1397; #1668; #1681; #2113; #2339; #2342; astra
+    "hq_call": "e07e5c5db2162f49",  # #1397 … #2389; astra; #2464 the register
+    "hq_call_detailed": "5d4142e62ebbbe04",  # #1397 … #2342; astra; #2464
     "hq_call_end": "4af567dd1abae1eb",  # #1668: on a call, do the words and HQ's answer end it?
     "hq_turn_notes": "7ac37f5362f515f9",  # #2136: what HQ read becomes its notes
     "hq_turn_watch": "0ab073da385b1843",  # #2136: is this HQ turn getting anywhere?
@@ -226,7 +226,7 @@ EXPECTED_DEFAULT_SHA = {
     "voice_decision_judge": "e02cd81e21ee408b",  # #1715 P2: what a reply decides for an agent
     "voice_confirm_judge": "7d166766d9e1df5c",  # #1715; #2389: the cards as data, all, N to 20
     "hq_call_interject": "7e47474a9554c821",  # #2113: the Commander speaks while HQ works
-    "session_call": "f48405c968be4bd2",  # #2341: an API session answers a call
+    "session_call": "5596d7de8d55d980",  # #2341: an API session answers a call; #2464
     "hq_conversation_compact": "c7fe648ee4b538ff",  # #2137 P2: the background summary
     "hq_notify": "7e181d31107a52e1",  # #1837 (+ #2221 "automation message"): facts only
     "hq_handover": "a27b7d563b8cb484",  # the Commander switched contact mid-conversation

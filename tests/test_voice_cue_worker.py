@@ -187,3 +187,27 @@ def test_the_worker_is_idle_only_with_nothing_said_heard_or_synthesizing(monkeyp
     bridge.bot_speaking = False
     bridge.said_at = voice_worker.time.monotonic()
     assert not bridge.idle()
+
+
+def test_the_greeting_is_one_request_and_the_voices_first_reference(monkeypatch):
+    """#2464: cut in two (four and three words) the greeting never counted as a sentence, so no
+    cue take could be rendered before HQ's first long answer. Before anything is measured a
+    short say is ONE request, and its audio is what the bank learns the voice from."""
+    greeting = "HQ, General Harlan speaking. Go ahead, Commander."
+    asked: list = []
+    tts = make_tts(monkeypatch, asked)
+    tts.cues = bank = FakeBank()
+    assert tts.pace.streams is None
+    pieces = voice_worker.speech_pieces(greeting, tts.pace, voice_worker.FIRST_WORDS)
+    assert pieces == [greeting]
+
+    async def go():
+        for text in pieces:
+            synth = voice_worker._Synth(tts, (text, tts.params()))
+            while await synth.queue.get() is not None:
+                pass
+        await asyncio.sleep(0.01)
+
+    asyncio.run(go())
+    assert [text for text, _ in asked] == [greeting]
+    assert [(v, t) for v, t, _ in bank.noted] == [("atlas", greeting)]

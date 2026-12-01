@@ -43,6 +43,13 @@ CUE_TEXTS_MAX = 6
 CUE_TEXT_MAX = 60
 #: Sentence pitch is measured on at most this much of a sentence's audio (seconds).
 REFERENCE_MAX_S = 4.0
+#: HQ's thinking cue (#2339): this long after the Commander's words were committed, a turn they
+#: just asked that has said nothing yet gets ONE short fixed line ("Hmm, let me see."), played
+#: from a take the worker rendered and checked ahead (`voice_cues`), so it costs the answer no TTS
+#: time. The operator's decision on #2339 replaces #1827's "no stock acknowledgement".
+CUE_AFTER_S = 0.4
+#: A share of turns get no cue, so it never becomes a tic.
+CUE_SKIP = 0.25
 #: Sentences averaged into a voice's reference pitch.
 REFERENCES_KEPT = 3
 

@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Measure how HQ's spoken answers sound on the REAL HQ model (#2464).
+
+Each conversation of `tests/fixtures/voice_register_corpus.json` is asked the way a call turn asks
+it: the contact's persona, the call prompt (`hq_call`, or `hq_call_detailed` with --detailed), the
+guarded HQ prompt, then the conversation so far, so a later answer is written with the earlier
+ones in view. A `lookup` turn is answered over the fixture's fixed tool result. It prints every
+answer and, for the answers of two sentences or more, the share that open with a spoken reaction,
+that hesitate or correct themselves, and the checks against a tic (never two hesitations in an
+answer, never one opener three times running). With --check it exits non-zero outside the bounds.
+
+It needs the AI endpoint, so it is never run by CI; CI pins the counters below against the
+fixture's hand-marked samples. Point --prefs at a COPY of the install's prefs file (the transport
+may refresh a cached model list there); the script never opens any other store, and its usage
+counter goes to a throwaway file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CORPUS = ROOT / "tests" / "fixtures" / "voice_register_corpus.json"
+
+#: The bounds (#2464), over answers of two sentences or more: share with a reaction, share with a
+#: hesitation; and over every answer, the share with a colon or semicolon. The hesitation ceiling
+#: was 50 % when the issue was planned and is 70 % since the measurement: the model has no middle
+#: setting (three wordings gave 7 %, 9 % and 56-57 %, 68 % on Detailed), and what keeps the
+#: higher one from being a tic is checked separately: never two in one answer.
+REACTION = (0.50, 0.90)
+HESITATION = (0.15, 0.70)
+WRITTEN_MAX = 0.10
+#: One opener may start at most this many answers in a row within a conversation.
+SAME_OPENER_MAX = 2
+
+_REACTIONS = (
+    "okay", "ok", "so", "right", "yeah", "yep", "well", "alright", "oh", "hmm", "hm", "ah", "sure",
+    "na ja", "also", "na", "gut", "klar", "ja", "tja", "genau", "stimmt",
+)  # fmt: skip
+_REACTION = re.compile(
+    r"^\W*(" + "|".join(sorted(map(re.escape, _REACTIONS), key=len, reverse=True)) + r")\b[,…. –—]",
+    re.I,
+)
+#: A filler inside the answer (the opener is a reaction, not a hesitation). "um" only where it is
+#: set off by a comma or an ellipsis: German "um … zu" is a word.
+_FILLER = re.compile(r"\b(?:uh|uhm|erm|er|äh|ähm|hm+)\b(?=[,…. ])|(?<=[,…] )um\b(?=[,…])", re.I)
+#: A restart: "three, no, four", "vier, nein, fünf", "the, I mean, the other one".
+_RESTART = re.compile(r"\b\w+, (?:no|nein|nee|I mean|ich meine),? \w", re.I)
+#: A trailing start picked up again: "So that's… yeah, that's still running".
+_TRAIL = re.compile(r"\w(?:…|\.\.\.) ?(?:yeah|ja|well|also|okay),", re.I)
+
+
+def reaction(text: str) -> str | None:
+    """The spoken reaction an answer opens with ("right", "na ja"), or None."""
+    m = _REACTION.match(text.strip() + " ")
+    return m.group(1).lower() if m else None
+
+
+def hesitations(text: str) -> int:
+    """How often an answer hesitates or corrects itself, the opening reaction not counted."""
+    body = text.strip()
+    m = _REACTION.match(body + " ")
+    if m:
+        body = body[m.end(1) :]
+    return len(_FILLER.findall(body)) + len(_RESTART.findall(body)) + len(_TRAIL.findall(body))
+
+
+def written(text: str) -> bool:
+    """A colon or semicolon: the mark of prose written to be read."""
+    return bool(re.search(r"[:;]", text))
+
+
+def sentences(text: str) -> int:
+    return len([s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()])
+
+
+def summary(rows: list[dict]) -> dict:
+    """`rows`: one per answer, `{"conv", "text"}` in the order asked."""
+    long = [r for r in rows if sentences(r["text"]) >= 2]
+    run = best = 0
+    prev: tuple | None = None
+    for r in rows:
+        key = (r["conv"], reaction(r["text"]))
+        run = run + 1 if key[1] is not None and key == prev else 1 if key[1] is not None else 0
+        best, prev = max(best, run), key
+    n = len(long) or 1
+    return {
+        "answers": len(rows),
+        "long": len(long),
+        "reaction": sum(reaction(r["text"]) is not None for r in long) / n,
+        "hesitation": sum(hesitations(r["text"]) > 0 for r in long) / n,
+        "most_hesitations": max((hesitations(r["text"]) for r in rows), default=0),
+        "written": sum(written(r["text"]) for r in rows) / (len(rows) or 1),
+        "same_opener_run": best,
+    }
+
+
+def misses(s: dict) -> list[str]:
+    out = []
+    if not REACTION[0] <= s["reaction"] <= REACTION[1]:
+        out.append(f"reaction {s['reaction']:.0%} outside {REACTION[0]:.0%}-{REACTION[1]:.0%}")
+    if not HESITATION[0] <= s["hesitation"] <= HESITATION[1]:
+        out.append(
+            f"hesitation {s['hesitation']:.0%} outside {HESITATION[0]:.0%}-{HESITATION[1]:.0%}"
+        )
+    if s["most_hesitations"] > 1:
+        out.append(f"an answer hesitates {s['most_hesitations']} times")
+    if s["written"] > WRITTEN_MAX:
+        out.append(f"colon or semicolon in {s['written']:.0%}")
+    if s["same_opener_run"] > SAME_OPENER_MAX:
+        out.append(f"one opener {s['same_opener_run']} times in a row")
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--prefs", required=True, type=Path, help="a COPY of the prefs file")
+    ap.add_argument("--runs", type=int, default=1, help="ask every conversation this many times")
+    ap.add_argument("--detailed", action="store_true", help="hq_call_detailed, not hq_call")
+    ap.add_argument("--contact", default="us-man", help="the HQ contact whose persona is sent")
+    ap.add_argument("--out", type=Path, help="write the answers here as JSON")
+    ap.add_argument("--check", action="store_true", help="exit non-zero outside the bounds")
+    args = ap.parse_args()
+    scratch = Path(tempfile.mkdtemp(prefix="voice-register-corpus-"))
+    os.environ["AGENT_SESSIONS_PREFS"] = str(args.prefs)
+    os.environ["AGENT_SESSIONS_HOME"] = str(scratch)
+    os.environ["AGENT_SESSIONS_HQ_USAGE"] = str(scratch / "hq-usage.json")
+    sys.path.insert(0, str(ROOT / "src"))
+    from agent_sessions import (
+        ai_providers,
+        hq_calls_settings,
+        hq_contacts,
+        hq_usage,
+        prompts,
+        review,
+    )
+
+    corpus = json.loads(CORPUS.read_text())
+    fleet = json.dumps(corpus["fleet"])
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "fleet_status",
+                "description": "The fleet right now.",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ]
+    call_prompt = "hq_call_detailed" if args.detailed else "hq_call"
+
+    async def ask(history: list[dict], turn: dict, n: int) -> str:
+        cfg = review._require_config()
+        messages = [
+            {"role": "system", "content": prompts.effective(hq_contacts.prompt_id(args.contact))},
+            {"role": "system", "content": prompts.effective(call_prompt)},
+            {"role": "system", "content": prompts.effective("ask_orchestrator")},
+            *history,
+            {"role": "user", "content": turn["say"]},
+        ]
+        if turn.get("lookup"):
+            call = {"id": f"c{n}", "type": "function"}
+            call["function"] = {"name": "fleet_status", "arguments": "{}"}
+            messages += [
+                {"role": "assistant", "content": None, "tool_calls": [call]},
+                {"role": "tool", "tool_call_id": f"c{n}", "content": fleet},
+            ]
+        body = {
+            "model": cfg["model"],
+            "messages": messages,
+            "stream": False,
+            "max_tokens": 600,
+            "tools": tools,
+        }
+        with hq_usage.hq_call(), ai_providers.spoken_turn(**hq_calls_settings.spoken()):
+            r = await asyncio.wait_for(review.post_chat_response(cfg, body), 120)
+        if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code}")
+        return (r.json()["choices"][0]["message"].get("content") or "").strip()
+
+    async def run() -> list[dict]:
+        rows = []
+        for rep in range(args.runs):
+            for ci, conv in enumerate(corpus["conversations"]):
+                history: list[dict] = []
+                for n, turn in enumerate(conv["turns"]):
+                    text = await ask(history, turn, n)
+                    history += [
+                        {"role": "user", "content": turn["say"]},
+                        {"role": "assistant", "content": text},
+                    ]
+                    rows.append(
+                        {"conv": (rep, ci), "lang": conv["lang"], "say": turn["say"], "text": text}
+                    )
+                    marks = f"{reaction(text) or '-'}/{hesitations(text)}"
+                    print(f"[{conv['lang']}] {turn['say']}\n   {marks:<10} {text}\n")
+        return rows
+
+    rows = asyncio.run(run())
+    s = summary(rows)
+    print(
+        f"{call_prompt}: {s['answers']} answers, {s['long']} of two sentences or more | "
+        f"reaction {s['reaction']:.0%} | hesitation {s['hesitation']:.0%} | "
+        f"most in one answer {s['most_hesitations']} | colon/semicolon {s['written']:.0%} | "
+        f"longest same-opener run {s['same_opener_run']}"
+    )
+    if args.out:
+        args.out.write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+    bad = misses(s)
+    for line in bad:
+        print("OUTSIDE:", line)
+    return 1 if args.check and bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

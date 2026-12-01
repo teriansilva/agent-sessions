@@ -1,0 +1,329 @@
+{
+ "note": "#2464: call conversations for scripts/voice-register-corpus (the live HQ model), and hand-marked sample answers that pin its counters in CI. `lookup`: the turn is answered over the fixed `fleet` tool result.",
+ "fleet": {
+  "sessions": [
+   {
+    "title": "Billing webhooks",
+    "project": "webshop",
+    "state": "working",
+    "since_min": 12
+   },
+   {
+    "title": "Flaky e2e fixes",
+    "project": "arcade",
+    "state": "needs_you",
+    "reason": "permission: run npm test"
+   },
+   {
+    "title": "Docs site search",
+    "project": "battlelab",
+    "state": "idle",
+    "last": "finished the index, 3 tests added"
+   }
+  ],
+  "open_prs": 5,
+  "failing_checks": [
+   "changelog feed: python tests"
+  ]
+ },
+ "conversations": [
+  {
+   "lang": "en",
+   "turns": [
+    {
+     "say": "Hey, how's it going?",
+     "lookup": false
+    },
+    {
+     "say": "What's everyone working on right now?",
+     "lookup": true
+    },
+    {
+     "say": "Is anything waiting on me?",
+     "lookup": true
+    },
+    {
+     "say": "What do you think, should we ship the changelog thing today or wait until the tests are stable?",
+     "lookup": true
+    },
+    {
+     "say": "Okay. And what was that thing with the docs search again?",
+     "lookup": true
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "turns": [
+    {
+     "say": "Can you explain in a few words what a mission is?",
+     "lookup": false
+    },
+    {
+     "say": "And how is that different from just starting a session?",
+     "lookup": false
+    },
+    {
+     "say": "Hmm okay. Which one would you use for a bigger refactoring?",
+     "lookup": false
+    },
+    {
+     "say": "Makes sense. How many pull requests are open right now?",
+     "lookup": true
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "turns": [
+    {
+     "say": "Morning. Anything on fire?",
+     "lookup": true
+    },
+    {
+     "say": "Why is the changelog feed failing, do we know?",
+     "lookup": true
+    },
+    {
+     "say": "Who would you put on it?",
+     "lookup": true
+    },
+    {
+     "say": "Alright, and the billing thing, is that close to done?",
+     "lookup": true
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "turns": [
+    {
+     "say": "Quick one: which session has been running the longest?",
+     "lookup": true
+    },
+    {
+     "say": "And what is it doing, roughly?",
+     "lookup": true
+    },
+    {
+     "say": "Would you let it run or check in on it?",
+     "lookup": true
+    },
+    {
+     "say": "Fine. What would you do first if you were me this morning?",
+     "lookup": true
+    },
+    {
+     "say": "Okay, I think that's a plan.",
+     "lookup": false
+    }
+   ]
+  },
+  {
+   "lang": "en",
+   "turns": [
+    {
+     "say": "I'm thinking about splitting the docs work into two sessions. Good idea?",
+     "lookup": true
+    },
+    {
+     "say": "What's the downside?",
+     "lookup": false
+    },
+    {
+     "say": "And if they both touch the same files?",
+     "lookup": false
+    },
+    {
+     "say": "Right. So how would you split it?",
+     "lookup": false
+    }
+   ]
+  },
+  {
+   "lang": "de",
+   "turns": [
+    {
+     "say": "Na, wie läuft's gerade?",
+     "lookup": true
+    },
+    {
+     "say": "Wartet gerade irgendwas auf mich?",
+     "lookup": true
+    },
+    {
+     "say": "Was meinst du, sollen wir das Changelog-Ding heute noch rausbringen oder lieber warten?",
+     "lookup": true
+    },
+    {
+     "say": "Okay. Und was war nochmal mit der Doku-Suche?",
+     "lookup": true
+    },
+    {
+     "say": "Danke, das hilft mir schon mal weiter.",
+     "lookup": false
+    }
+   ]
+  },
+  {
+   "lang": "de",
+   "turns": [
+    {
+     "say": "Kannst du mir kurz erklären, was eine Mission ist?",
+     "lookup": false
+    },
+    {
+     "say": "Und was ist der Unterschied zu einer normalen Session?",
+     "lookup": false
+    },
+    {
+     "say": "Hm okay. Was würdest du für ein größeres Refactoring nehmen?",
+     "lookup": false
+    },
+    {
+     "say": "Alles klar. Wie viele Pull Requests sind gerade offen?",
+     "lookup": true
+    }
+   ]
+  },
+  {
+   "lang": "de",
+   "turns": [
+    {
+     "say": "Morgen. Brennt irgendwas?",
+     "lookup": true
+    },
+    {
+     "say": "Warum schlägt der Changelog-Feed fehl, wissen wir das?",
+     "lookup": true
+    },
+    {
+     "say": "Wen würdest du da dransetzen?",
+     "lookup": true
+    },
+    {
+     "say": "Gut, und die Abrechnungssache, ist die bald fertig?",
+     "lookup": true
+    }
+   ]
+  },
+  {
+   "lang": "de",
+   "turns": [
+    {
+     "say": "Kurze Frage: Welche Session läuft gerade am längsten?",
+     "lookup": true
+    },
+    {
+     "say": "Und was macht die ungefähr?",
+     "lookup": true
+    },
+    {
+     "say": "Würdest du sie laufen lassen oder mal reinschauen?",
+     "lookup": true
+    },
+    {
+     "say": "Gut. Womit würdest du an meiner Stelle heute anfangen?",
+     "lookup": true
+    },
+    {
+     "say": "Okay, das klingt nach einem Plan.",
+     "lookup": false
+    }
+   ]
+  },
+  {
+   "lang": "de",
+   "turns": [
+    {
+     "say": "Ich überlege, die Doku-Arbeit auf zwei Sessions aufzuteilen. Gute Idee?",
+     "lookup": true
+    },
+    {
+     "say": "Was wäre der Nachteil?",
+     "lookup": false
+    },
+    {
+     "say": "Und wenn beide dieselben Dateien anfassen?",
+     "lookup": false
+    },
+    {
+     "say": "Stimmt. Wie würdest du es denn aufteilen?",
+     "lookup": false
+    }
+   ]
+  }
+ ],
+ "samples": [
+  {
+   "text": "Right, billing's been running for about twelve minutes, and the, uh, the test session is waiting on you.",
+   "reaction": "right",
+   "hesitations": 1,
+   "written": false,
+   "sentences": 1
+  },
+  {
+   "text": "Hmm, I'd hold that one… two, no, three checks are still red. If they go green today, ship it.",
+   "reaction": "hmm",
+   "hesitations": 1,
+   "written": false,
+   "sentences": 2
+  },
+  {
+   "text": "Billing webhooks has been running for twelve minutes; Flaky e2e fixes is waiting for your permission. Five pull requests are open: one is failing.",
+   "reaction": null,
+   "hesitations": 0,
+   "written": true,
+   "sentences": 2
+  },
+  {
+   "text": "Hm, ich würde warten. Die Tests sind noch rot.",
+   "reaction": "hm",
+   "hesitations": 0,
+   "written": false,
+   "sentences": 2
+  },
+  {
+   "text": "Also, die Abrechnung läuft seit gut zwölf Minuten – und die, äh, die Test-Session wartet auf dich.",
+   "reaction": "also",
+   "hesitations": 1,
+   "written": false,
+   "sentences": 1
+  },
+  {
+   "text": "Ja, Flaky e2e fixes wartet auf deine Freigabe, um npm test auszuführen. Sonst wartet nichts.",
+   "reaction": "ja",
+   "hesitations": 0,
+   "written": false,
+   "sentences": 2
+  },
+  {
+   "text": "I'd put Docs site search on it. It's idle, and, um, it just added tests there.",
+   "reaction": null,
+   "hesitations": 1,
+   "written": false,
+   "sentences": 2
+  },
+  {
+   "text": "Yeah, so that's… yeah, that's still running. I'd, uh, leave it alone, erm, for now.",
+   "reaction": "yeah",
+   "hesitations": 3,
+   "written": false,
+   "sentences": 2
+  },
+  {
+   "text": "Gern. Sag Bescheid, wenn du noch was brauchst.",
+   "reaction": null,
+   "hesitations": 0,
+   "written": false,
+   "sentences": 2
+  },
+  {
+   "text": "Na ja, das läuft noch. Vier, nein, fünf sind offen.",
+   "reaction": "na ja",
+   "hesitations": 1,
+   "written": false,
+   "sentences": 2
+  }
+ ]
+}

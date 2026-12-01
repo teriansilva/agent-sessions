@@ -12,7 +12,7 @@ import asyncio
 
 import pytest
 
-from agent_sessions import voice_text
+from agent_sessions import voice_synth, voice_text
 from agent_sessions.voice_synth import Pace, paced, speech_pieces
 
 REPLY = (
@@ -167,6 +167,35 @@ def test_a_greeting_too_short_to_measure_leaves_the_next_reply_cut_until_one_is_
     assert len(speech_pieces(REPLY, pace, 7)) > 1  # still cut
     pace.note(first_s=0.25, total_s=3.1, audio_s=4.6)  # that reply's long piece came back whole
     assert speech_pieces(REPLY, pace, 7) == [REPLY]
+
+
+GREETING = "HQ, General Harlan speaking. Go ahead, Commander."
+TWELVE = "Billing has been running for twelve minutes. The tests are still red."
+
+
+def test_a_short_say_is_one_request_before_anything_is_measured():
+    """#2464: the greeting cut in two was pieces of four and three words, the size that leaves
+    its voice and is no reference for the thinking cue. Up to `SHORT_SAY_WORDS` words a say goes
+    out whole while nothing is known about the server; a longer one is still cut."""
+    assert speech_pieces(GREETING, Pace(), 7) == [GREETING]
+    assert len(TWELVE.split()) == voice_synth.SHORT_SAY_WORDS
+    assert speech_pieces(TWELVE, Pace(), 7) == [TWELVE]
+    thirteen = TWELVE.replace("still red", "still very red")
+    assert len(speech_pieces(thirteen, Pace(), 7)) > 1
+
+
+def test_a_short_say_stays_cut_on_a_server_measured_as_not_streaming():
+    """There the whole say would cost first audio (measured: +0.4 to +0.7 s): the cut stays."""
+    pace = Pace()
+    pace.note(first_s=2.9, total_s=3.0, audio_s=4.0)
+    assert speech_pieces(GREETING, pace, 7) == voice_text.split_speech(GREETING, first_max=7)
+    assert len(speech_pieces(TWELVE, pace, 7)) > 1
+
+
+def test_a_short_say_is_whole_on_a_server_that_streams():
+    pace = Pace()
+    pace.note(first_s=0.2, total_s=3.0, audio_s=4.0)
+    assert speech_pieces(GREETING, pace, 7) == [GREETING]
 
 
 # --- paced: what a synthesis shows, noted only when it came back whole --------------------------

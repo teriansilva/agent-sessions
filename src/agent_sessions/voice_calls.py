@@ -54,7 +54,7 @@ from . import (
     voice_session,
     voice_setup,
 )
-from .voice_cues import CUE_LINES
+from .voice_cues import CUE_AFTER_S, CUE_LINES, CUE_SKIP
 from .voice_text import WHOLE_MIN_WORDS
 
 log = logging.getLogger(__name__)
@@ -205,13 +205,6 @@ ASIDE_GAP_S = 3.0
 #: An aside shorter than this many words is not said (#2339): VoxCPM2 voices a line of one to
 #: five words outside its voice now and then (#1996); a whole sentence keeps it.
 ASIDE_MIN_WORDS = WHOLE_MIN_WORDS
-#: HQ's thinking cue (#2339): this long after the Commander's words were committed, a turn they
-#: just asked that has said nothing yet gets ONE short fixed line ("Hmm, let me see."), played
-#: from a take the worker rendered and checked ahead (`voice_cues`), so it costs the answer no TTS
-#: time. The operator's decision on #2339 replaces #1827's "no stock acknowledgement".
-CUE_AFTER_S = 0.4
-#: A share of turns get no cue, so it never becomes a tic.
-CUE_SKIP = 0.25
 #: `pulse_chat`'s sub-steps (the find pipeline, also the no-tools fallback): looking through
 #: sessions.
 FIND_STEPS = frozenset({"catalog", "content"})
@@ -602,6 +595,9 @@ class Call:
     #: When HQ's last line will have had time to play (sent + `speech_seconds`): the quiet the
     #: progress lines are counted from.
     hq_quiet_at: float = 0.0
+    #: Lines handed to `say` so far (#2464); only grows. A session leg's cue timer is void once
+    #: the call has said anything since it started.
+    says: int = 0
     #: Thinking cues (#2339): the (say voice field, language) pairs the worker was asked to get
     #: ready ("" for the contact's default), the (EFFECTIVE voice, line) pairs it reported ready,
     #: and the line said last (never twice in a row).
@@ -684,6 +680,7 @@ class Call:
         if not text or self.state == "ended" or not self._speaks_for(leg):
             return None
         sid = sid or uuid.uuid4().hex[:12]
+        self.says += 1
         self.hq_quiet_at = max(self.hq_quiet_at, time.monotonic() + speech_seconds(text))
         # Known BEFORE anything is awaited (#1668, Hermes 6983): a short line can be played, and
         # acked, while the sends below are still in flight.

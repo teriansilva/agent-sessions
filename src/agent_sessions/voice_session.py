@@ -37,6 +37,7 @@ import asyncio
 import contextlib
 import hashlib
 import logging
+import random
 import re
 import time
 import uuid
@@ -51,11 +52,13 @@ from . import (
     prompts,
     structured_runtime,
     voice_callbacks,
+    voice_cues,
     voice_judge,
 )
 from .voice_text import (
     broader_grant,
     classify_decision,
+    is_acknowledgement,
     is_stop_all_phrase,
     is_stop_phrase,
     speakable,
@@ -67,6 +70,8 @@ log = logging.getLogger(__name__)
 SESSION_SPOKEN_MAX = 900
 #: At most one progress line this often while the session works (#2341 §4)…
 SESSION_PROGRESS_GAP_S = 12.0
+#: …and rarer the longer a turn runs (#2464): the gap doubles after each line said, up to this.
+SESSION_PROGRESS_GAP_MAX_S = 120.0
 #: …and none in the first seconds of a turn: a quick answer needs no "Reading files.".
 SESSION_FIRST_PROGRESS_S = 4.0
 #: The follower reads the turn at most this often; between reads it waits on the session's
@@ -345,6 +350,12 @@ class SessionLeg:
     #: Submissions in the order they were heard: one at a time.
     sending: asyncio.Lock = field(default_factory=asyncio.Lock)
     progress_at: float = 0.0
+    #: Submissions accepted as the RUNNING turn, and Stops asked for, so far (#2464): a thinking
+    #: cue's timer is bound to the one it started with (`_cue`). They only grow.
+    accepted: int = 0
+    stops: int = 0
+    #: "… That's queued next." was said for the turn running now (#2464): once per running turn.
+    queue_told: bool = False
     #: Pending requests (permission, question) already told about.
     told: set = field(default_factory=set)
     #: The permission prompt the Commander can answer by voice now (#2341 §6): ``{"req", "card",
@@ -561,6 +572,12 @@ async def _as_words(call, leg: SessionLeg, text: str) -> None:
     if _is_command(call, leg, text):  # "stop" while the session works
         stop_turn(call)
         return
+    if leg.running and is_acknowledgement(text, call.listen_languages):
+        # "Okay", "thanks" while the session works (#2464) is no turn: it would queue, be
+        # announced, and be answered once the work is done. Captioned as heard, nothing sent.
+        # With nothing running the same words go to the session: they may answer its question.
+        log.info("voice call %s: an acknowledgement while the session works, not sent", call.id)
+        return
     op = str(uuid.uuid4())
     call._side(submit(call, leg, text, op))
 
@@ -721,9 +738,53 @@ async def submit(call, leg: SessionLeg, words: str, op: str) -> None:
             await call.say(uncertain_line(leg.title), kind="error", leg=leg)
             return
         leg.running.append(op)
-    if state == "queued" or out.get("handoff") == "queued":
+        queued = state == "queued" or out.get("handoff") == "queued"
+        if not queued:
+            # THIS submission runs now: a queued id sits in `leg.running` too, so membership
+            # there proves nothing. Taken before anything else awaits.
+            leg.accepted += 1
+            leg.queue_told = False
+            call._side(_cue(call, leg, op, _cue_bound(call, leg)))
+    if queued and not leg.queue_told:
+        # Once per running turn (#2464): each further utterance queued behind it is captioned,
+        # never announced again.
+        leg.queue_told = True
         await call.say(queued_line(leg.title), kind="status", heard=False, leg=leg)
     call._side(follow(call, leg, op))
+
+
+def _cue_bound(call, leg: SessionLeg) -> tuple:
+    """What a thinking cue's timer is bound to (#2464): the submission it answers, everything the
+    call has said so far, the Stops and mutes so far, and the leg's voice."""
+    return (leg.accepted, call.says, leg.stops, call.mutes, leg.voice)
+
+
+async def _cue(call, leg: SessionLeg, op: str, bound: tuple) -> None:
+    """ONE thinking cue for the words the Commander just said to the session (#2339, #2464), in
+    the session's voice: played from the worker's checked take, or not at all. Only for a
+    submission accepted as the RUNNING turn; a queued turn gets none, neither now nor when it
+    starts (a cue answers words just spoken). `CUE_AFTER_S` later it is said only if nothing
+    moved: the same leg on a live, unmuted call; that turn still followed; no newer submission,
+    no Stop, no mute and no other voice since; nothing said by the call since (a progress line,
+    a reply, a read-back); nothing playing; the Commander not speaking. A session's turn is work
+    by nature, so there is no lookup condition. A voice with no take ready yet (a session's first
+    turn usually: its greeting is too short to be its reference) says nothing: the normal path."""
+    await asyncio.sleep(voice_cues.CUE_AFTER_S)
+    if (
+        not _here(call, leg)
+        or call.muted
+        or op not in leg.running
+        or bound != _cue_bound(call, leg)
+        or call.user_speaking
+        or call.hq_quiet_at > time.monotonic()
+        or random.random() < voice_cues.CUE_SKIP  # noqa: S311 — variety, not security
+    ):
+        return
+    text = call.pick_cue()
+    if text is None:
+        return
+    call.last_cue = text
+    await call.say(text, kind="progress", heard=False, cue=True, leg=leg)
 
 
 #: A turn's states that end it (`structured_runtime._outcome`).
@@ -766,6 +827,8 @@ async def follow(call, leg: SessionLeg, turn_id: str) -> None:
     the party changes or the call ends: a late reply is never spoken on another party."""
     begun = time.monotonic()
     seen: set = set()
+    # This turn's own spoken-progress state (#2464): nothing of it carries into the next turn.
+    spoken = {"line": None, "gap": SESSION_PROGRESS_GAP_S}
     try:
         await _work_started(call, leg)
         while _here(call, leg) and time.monotonic() - begun < FOLLOW_MAX_S:
@@ -784,7 +847,7 @@ async def follow(call, leg: SessionLeg, turn_id: str) -> None:
                 )
                 await _decisions(call, leg, snap, turn_id)
                 if turn is not None:
-                    await _progress(call, leg, turn, seen, begun)
+                    await _progress(call, leg, turn, seen, begun, spoken)
                     if turn.get("state") in SETTLED:
                         await _settled(call, leg, turn)
                         return
@@ -792,6 +855,7 @@ async def follow(call, leg: SessionLeg, turn_id: str) -> None:
     finally:
         with contextlib.suppress(ValueError):
             leg.running.remove(turn_id)
+        leg.queue_told = False  # the next running turn may announce its queue once again
         await _settle_state(call, leg)
 
 
@@ -962,10 +1026,15 @@ async def _work_started(call, leg: SessionLeg) -> None:
         await call.client({"t": "progress", "step": WORKING_STEP})
 
 
-async def _progress(call, leg: SessionLeg, turn: dict, seen: set, begun: float) -> None:
-    """At most one FIXED progress line per `SESSION_PROGRESS_GAP_S`, for the newest tool call
-    not seen yet; never over the Commander, nor over a line of the call's still playing. The
-    call screen's working band shows the step either way."""
+async def _progress(
+    call, leg: SessionLeg, turn: dict, seen: set, begun: float, spoken: dict
+) -> None:
+    """At most one FIXED progress line per gap, for the newest tool call not seen yet; never
+    over the Commander, nor over a line of the call's still playing. Never the line this turn
+    said last ("Running a command." five times is a machine, #2464), and the gap doubles after
+    each line said, from `SESSION_PROGRESS_GAP_S` up to `SESSION_PROGRESS_GAP_MAX_S`: a long
+    turn gets quieter. `spoken` is this turn's own state. The call screen's working band shows
+    every step either way."""
     fresh = [t for t in turn.get("tools") or () if isinstance(t, dict) and t.get("id") not in seen]
     for t in fresh:
         seen.add(t.get("id"))
@@ -976,12 +1045,15 @@ async def _progress(call, leg: SessionLeg, turn: dict, seen: set, begun: float) 
     now = time.monotonic()
     if (
         now - begun < SESSION_FIRST_PROGRESS_S
-        or now - leg.progress_at < SESSION_PROGRESS_GAP_S
+        or now - leg.progress_at < spoken["gap"]
+        or line == spoken["line"]
         or call.user_speaking
         or call.hq_quiet_at > now
     ):
         return
     leg.progress_at = now
+    spoken["line"] = line
+    spoken["gap"] = min(spoken["gap"] * 2, SESSION_PROGRESS_GAP_MAX_S)
     await call.say(line, kind="progress", heard=False, leg=leg)
 
 
@@ -1039,6 +1111,7 @@ def stop_turn(call) -> bool:
     leg = call.leg
     if leg is None or not leg.running or call.state == "ended":
         return False
+    leg.stops += 1  # a cue timer started before this Stop says nothing (#2464)
     call._side(_interrupt(call, leg))
     return True
 

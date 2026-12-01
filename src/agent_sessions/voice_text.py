@@ -145,6 +145,34 @@ def _whole_phrase(said: str, phrases: dict, languages: frozenset | None) -> bool
     return any(text in phrases[lang] for lang in langs or phrases)
 
 
+#: A bare acknowledgement (#2464): said to a session while it works, it is no turn. Whole phrases,
+#: matched like the stop phrases, never a bag of words: "okay, do that" is a request.
+ACK_PHRASES: dict[str, frozenset[str]] = {
+    "en": frozenset({
+        "okay", "ok", "thanks", "thank you", "alright", "all right", "got it", "mhm", "great",
+        "good", "sure", "cool", "nice",
+    }),
+    "de": frozenset({
+        "okay", "ok", "danke", "alles klar", "gut", "super", "passt", "ja", "mhm",
+    }),
+}  # fmt: skip
+
+
+def is_acknowledgement(said: str, languages: frozenset | None = None) -> bool:
+    """Whether an utterance is NOTHING but an acknowledgement in one of ``languages`` (as
+    `is_stop_phrase`): one phrase of `ACK_PHRASES`, or two in a row ("okay, thanks")."""
+    words = " ".join(_PUNCT.sub(" ", said or "").split()).casefold().split()
+    if not words:
+        return False
+    langs = [lang for lang in ACK_PHRASES if not languages or lang in languages]
+    known = frozenset().union(*(ACK_PHRASES[lang] for lang in langs or ACK_PHRASES))
+    if " ".join(words) in known:
+        return True
+    return any(
+        " ".join(words[:i]) in known and " ".join(words[i:]) in known for i in range(1, len(words))
+    )
+
+
 def is_stop_all_phrase(said: str, languages: frozenset | None = None) -> bool:
     """Whether an utterance is NOTHING but a stop-everything phrase (#2103), in one of
     ``languages`` (as `is_stop_phrase`)."""

@@ -85,11 +85,13 @@ enter that server's key again or remove it.
   seconds before it answers on Natural and Patient; a finished sentence is answered after the
   setting's pause. Quick answers at once either way.
 - **HQ answers like a person.** Right after you ask, it usually says a short "Hmm, let me see."
-  (German: "Hm, Moment mal.") while it works on the answer, so you know it heard you. It talks
-  the way people talk on the phone: "Okay, so…", contractions, now and then an "uh" or a quick
-  correction. Card texts and anything it reads back for you to confirm stay word for word. The
-  "Hmm" is recorded once in each voice early in the call, so the very first question of a call
-  (or of a new language) may come without it.
+  (German: "Hm, Moment mal.") while it looks something up, so you know it heard you. It talks
+  the way people talk on the phone: most answers start with a short reaction ("Okay, so…",
+  "Right,", "Hmm,"), it uses contractions, and in about every second longer answer it hesitates
+  or corrects itself once ("the, uh, the docs one", "three, no, four are open"). Card texts and
+  anything it reads back for you to confirm stay word for word. The "Hmm" is recorded once in
+  each voice from the first sentence spoken in it (HQ's greeting counts), so it can come with
+  your first question. You can edit how HQ talks in **Settings → Prompts → HQ — on a call**.
 - **HQ thinks out loud while it works.** On a longer question it says what it is doing in its own
   words as it goes ("Okay, I'm pulling up the issue list in Forgejo." … "Hm, it's not in the open
   ones. Let me try the closed issues.") instead of a stock "Still on it". If the model writes
@@ -219,10 +221,22 @@ hold-to-dictate, unchanged.
   **Settings → Prompts → An API session — on a call**.
 - The session's last message is read out in its own voice: never the voice of the General on
   the line. Markdown is left out, code and tables are replaced by "I've put the code in the chat.",
-  and a long answer stops with "The rest is in the chat."
+  and a long answer stops with "The rest is in the chat." The note asks the agent to talk the
+  way HQ does on a call: a short reaction first, now and then a hesitation, never in code or in
+  what it writes for the chat.
+- Right after you speak, the session may say a short "Hmm, let me see." in its own voice while
+  it starts on your request. Its first message of a call usually comes without it: the cue is
+  recorded once the session has spoken a full sentence.
 - While it works you hear short fixed lines from its tool calls ("Running a command.", "Reading
-  files."), never the agent's own text. **Stop** in the call's working band, or saying "stop",
-  stops its turn. The call stays open.
+  files."), never the agent's own text. The same line is not said twice in a row, and the lines
+  get rarer the longer it works (at most every two minutes); the working band on screen shows
+  every step. **Stop** in the call's working band, or saying "stop", stops its turn. The call
+  stays open.
+- Something you say while it works is queued as its next message. The session says so once
+  ("… is still working. That's queued next."); more messages queued behind the same work are
+  shown, not announced again. A plain "okay", "thanks" or "alles klar" while it works is shown
+  as heard and not sent: it would only come back as one more answer. Once the session is done,
+  the same words are its next message.
 - If a message's delivery is uncertain, the session says "I can't tell whether that reached
   docs-refresh; check its chat." It is never sent again automatically.
 - When the session asks permission to run something, it reads the command and asks "Allow it

@@ -59,12 +59,26 @@ async def paced(chunks, pace: Pace, rate: int, clock: Callable[[], float]):
         pace.note(first, clock() - asked, size / (2 * rate))
 
 
+#: A say of at most this many words is ONE request (#2464) unless the server is KNOWN not to
+#: stream: before anything is measured (the greeting) as on a streaming server. Cut in two, the
+#: greeting ("HQ, General Harlan speaking. Go ahead, Commander.") was pieces of four and three
+#: words: the size that leaves its voice's pitch (#1996: 12 of 72 renders), and too short to be
+#: the reference a thinking cue is checked against, so no cue could play before HQ's first long
+#: answer. Whole, it is a sentence of the kind that never drifted, and the call's first reference.
+#: Measured on the call's streaming server (VoxCPM2, ten renders each): first audible audio
+#: 0.34 s cut and 0.34 s whole for the greeting, at most +0.06 s for eight and twelve words. Read
+#: as a server that answers only when finished, whole costs +0.38 to +0.68 s, so a server measured
+#: as not streaming keeps the cut.
+SHORT_SAY_WORDS = 12
+
+
 def speech_pieces(text: str, pace: Pace, first_words: int) -> list[str]:
     """What one say is sent to the TTS server as. Whole sentences where the server is KNOWN to
-    stream; else (it does not, or nothing was measured yet: the call's first words) the first
-    piece is cut to `first_words`, the earliest audio such a server can give. That cold start is
-    the one place a reply is still cut on a streaming server: its greeting."""
-    if pace.streams:
+    stream, and a say of at most `SHORT_SAY_WORDS` words while nothing is measured yet (the
+    call's first words). Else (it does not stream, or a longer say before anything is measured)
+    the first piece is cut to `first_words`, the earliest audio such a server can give. That cold
+    start is the one place a longer reply is still cut on a streaming server."""
+    if pace.streams or (pace.streams is None and len(text.split()) <= SHORT_SAY_WORDS):
         return split_speech(text, whole=True)
     return split_speech(text, first_max=first_words)
 
