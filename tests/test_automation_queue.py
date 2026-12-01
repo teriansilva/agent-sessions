@@ -35,6 +35,7 @@ from agent_sessions import (
 from agent_sessions import automations as model
 from agent_sessions import automations_store as store
 from agent_sessions import specialists_store as sstore
+from agent_sessions import templates as tstore
 from agent_sessions.routes import automations as routes
 
 ENGINE = "claude-api"
@@ -708,6 +709,75 @@ async def test_typed_refusal_requeues_only_before_any_effect(world, monkeypatch)
     store.expire_queued(max_wait_s=-1)  # out of the way: a fresh run never queues behind it
     untyped = await refused("")
     assert store.get_run(untyped["run"]["id"])["outcome"] == "refused"
+
+
+@pytest.mark.anyio
+async def test_a_queued_webhook_run_starts_with_its_delivered_values(world, monkeypatch):
+    """A webhook "Start a session" whose template is filled from the delivery (`from_delivery`)
+    and whose launch waits in the queue still has its delivered values when the drain starts it.
+    Recording the rendered (masked) message before the launch must not drop them: on dequeue the
+    run is executed again from its record, and `with_delivered` refuses a run without them."""
+    limits(monkeypatch, sessions=10, pool=6)
+    spec = _spec(capacity=1)
+    held = _other_holder(spec)
+    template = tstore.create_template(
+        {
+            "name": "review a PR",
+            "body": "Review {{repo}}#{{pr_number}} at {{head_sha}}.",
+            "fields": [{"name": "repo"}, {"name": "pr_number"}, {"name": "head_sha"}],
+        }
+    )
+    wid = webhooks.create("ci")[0]["id"]
+    cfg = _config(
+        world.folder, specialist=spec, trigger={"kind": "webhook", "webhook_id": wid}, policy={}
+    )
+    cfg["action"]["message"] = {
+        "template_id": template["id"],
+        "values": {},
+        "from_delivery": {
+            "repo": {"path": "repository.full_name", "type": "text"},
+            "pr_number": {"path": "pull_request.number", "type": "number"},
+            "head_sha": {"path": "pull_request.head.sha", "type": "text"},
+        },
+    }
+    aid = _made(cfg)
+    briefs: list[str] = []
+    start = mission_structured.automation_start
+
+    async def briefed(**kw):
+        briefs.append(kw["brief"])
+        return await start(**kw)
+
+    monkeypatch.setattr(mission_structured, "automation_start", briefed)
+    payload = {
+        "repository": {"full_name": "example-org/shop"},
+        "pull_request": {"number": 41, "head": {"sha": "b" * 40}},
+    }
+    await webhook_actions.handle(
+        aid,
+        json.dumps(payload).encode(),
+        {"x-forgejo-event": "pull_request"},
+        registry=None,
+        source=wid,
+    )
+    await _settle_tasks()
+    (run,) = store.list_runs(aid)["runs"]
+    run = store.get_run(run["id"])
+    assert run["state"] == "queued", run["reason"]
+    assert run["queue"]["capacity"] == "specialist"
+    want = {"repo": "example-org/shop", "pr_number": "41", "head_sha": "b" * 40}
+    # The rendered (masked) message is recorded beside the delivery, never instead of it.
+    assert run["inputs"]["delivered"] == want
+    assert run["inputs"]["message"] == f"Review example-org/shop#41 at {'b' * 40}."
+    assert briefs == [], "nothing was launched while the pool was full"
+
+    sstore.release(held["reservation_id"], owner=held["owner"])
+    stats = await _drain()
+    assert stats.started == 1
+    done = store.get_run(run["id"])
+    assert (done["state"], done["outcome"]) == ("done", "ok"), done["reason"]
+    assert briefs == [f"Review example-org/shop#41 at {'b' * 40}."]
+    assert done["inputs"]["delivered"] == want
 
 
 # ---- the reserve ---------------------------------------------------------------------------------

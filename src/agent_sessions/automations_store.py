@@ -952,10 +952,28 @@ def add_step(run_id: str, step: str, detail: str = "") -> None:
         _step(con, run_id, step, detail)
 
 
+#: What a run's ADMISSION wrote into its inputs (`begin_delivery`: the event label and the typed
+#: delivered values). Written once, at admission, and never replaced by an action's record: a run
+#: the automation queue puts back (`requeue`, #2422) is executed again from this row, and its
+#: delivered values are what `automation_runner.with_delivered` fills the step with.
+ADMISSION_INPUTS = ("event", "delivered")
+
+
 def set_inputs(run_id: str, inputs: dict) -> None:
-    """The resolved inputs, as the operator may see them — MASKED text only (`[secret: name]`)."""
+    """The resolved inputs, as the operator may see them — MASKED text only (`[secret: name]`).
+
+    Replaces the action's record; the admission's keys (`ADMISSION_INPUTS`) are kept as they were
+    written, in the same transaction."""
     with _tx() as con:
-        con.execute("UPDATE automation_runs SET inputs=? WHERE id=?", (json.dumps(inputs), run_id))
+        r = con.execute("SELECT inputs FROM automation_runs WHERE id=?", (run_id,)).fetchone()
+        old = _loads(r["inputs"], {}) if r is not None else {}
+        if not isinstance(old, dict):
+            old = {}
+        kept = {k: old[k] for k in ADMISSION_INPUTS if k in old}
+        con.execute(
+            "UPDATE automation_runs SET inputs=? WHERE id=?",
+            (json.dumps({**inputs, **kept}), run_id),
+        )
 
 
 def link(
