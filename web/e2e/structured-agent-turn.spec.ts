@@ -95,7 +95,7 @@ test("#1438: Interrupt stops the agent's own turn — the turn, by its target, n
 
 test("#1438: Esc in the composer interrupts the agent's own turn, once", async ({ page }) => {
   const { interrupts } = await ownTurn(page);
-  const composer = page.getByRole("textbox").first();
+  const composer = page.getByRole("textbox", { name: /^Message / });
   await composer.click();
   await composer.press("Escape");
   await expect.poll(() => interrupts.length).toBe(1);
@@ -113,7 +113,7 @@ test("#1438: Esc interrupts the operator's running turn the same way", async ({ 
     return r.fulfill({ status: 202, json: { handoff: "sent" } });
   });
   await page.goto(`/s/claude-api/${ID}`);
-  const composer = page.getByRole("textbox").first();
+  const composer = page.getByRole("textbox", { name: /^Message / });
   await composer.click();
   await composer.press("Escape");
   await expect.poll(() => interrupts.length).toBe(1);
@@ -133,7 +133,7 @@ test("#1438: Esc that closes a menu interrupts nothing", async ({ page }) => {
 
 test("#1438: Esc while an IME is composing is typing, not an interrupt", async ({ page }) => {
   const { interrupts } = await ownTurn(page);
-  const composer = page.getByRole("textbox").first();
+  const composer = page.getByRole("textbox", { name: /^Message / });
   await composer.click();
   await composer.evaluate((el) =>
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true })),
@@ -167,7 +167,7 @@ test("#1438: an older worker or an engine that can't interrupt gets no button, a
   const { interrupts } = await ownTurn(page, "dark", {}, { interrupt_own: undefined });
   await expect(button(page)).toHaveCount(0);
   await expect(page.getByTestId("structured-agent-no-interrupt")).toContainText("Stop ends the worker");
-  const composer = page.getByRole("textbox").first();
+  const composer = page.getByRole("textbox", { name: /^Message / });
   await composer.click();
   await composer.press("Escape");
   await page.waitForTimeout(300);
@@ -184,7 +184,7 @@ test("#1438: when the worker goes away the block settles and Esc stops nothing",
   await expect(block(page)).toHaveAttribute("data-state", "failed");
   await expect(block(page)).toContainText("the native worker ended during this turn");
   await expect(button(page)).toHaveCount(0);
-  const composer = page.getByRole("textbox").first();
+  const composer = page.getByRole("textbox", { name: /^Message / });
   await composer.click();
   await composer.press("Escape");
   await page.waitForTimeout(300);

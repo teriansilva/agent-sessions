@@ -146,6 +146,8 @@ test("sidebar project tree lists project entities incl. Default, not folder path
   await page.goto("/overview");
   // The tree is the sidebar's project filter; there is no project dropdown (#2187).
   await expect(page.getByLabel("Filter by project")).toHaveCount(0);
+  // Since #2450 the tree is the scope field's dropdown: it opens from the field.
+  await page.getByRole("textbox", { name: "Find a project or cluster" }).click();
   const tree = page.getByRole("list", { name: "Projects" });
   await expect(tree).toBeVisible();
   // Project entities (incl. the empty one) + Default — never the launch-folder paths.

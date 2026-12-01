@@ -75,12 +75,14 @@ async function setup(page: Page, project: string): Promise<void> {
       },
     }),
   );
+  // Each test gets its own copy: a saved tag must not leak into the next test.
+  const rows = structuredClone(sessions);
   await page.route("**/api/sessions**", (r) =>
     r.fulfill({
       json: {
-        sessions,
+        sessions: rows,
         next_offset: null,
-        total: sessions.length,
+        total: rows.length,
         facets: { projects: [], engines: ["claude"] },
       },
     }),
@@ -89,12 +91,14 @@ async function setup(page: Page, project: string): Promise<void> {
   await page.route("**/api/version", (r) =>
     r.fulfill({ json: { version: "test" } }),
   );
-  // Echo the posted tag back (trimmed like the server), driving the optimistic row update.
+  // Store the posted tag (trimmed like the server) and echo it back. Stored, not only echoed: since
+  // #2338 a save is followed by a re-read of the list, which must see the tag like the real store.
   await page.route("**/api/sessions/*/tag", async (r) => {
     const body = (r.request().postDataJSON() ?? {}) as { tag?: string };
-    await r.fulfill({
-      json: { id: "claude:plain", tag: (body.tag ?? "").trim() },
-    });
+    const tag = (body.tag ?? "").trim();
+    const row = rows.find((x) => x.id === "claude:plain");
+    if (row) Object.assign(row, { tag });
+    await r.fulfill({ json: { id: "claude:plain", tag } });
   });
 
   await page.goto(NEW_SESSION_PATH);

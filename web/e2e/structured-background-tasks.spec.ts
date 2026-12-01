@@ -288,7 +288,7 @@ test("#1461: faster background polling preserves the idle Send snapshot revision
     return route.fulfill({ status: 202, json: { state: "queued" } });
   });
   const text = "Check the import when deployment finishes.";
-  await page.getByRole("textbox").first().fill(text);
+  await page.getByRole("textbox", { name: /^Message / }).fill(text);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect.poll(() => submissions.length).toBe(1);
   // Background observation is faster, but this remains an idle operator submission. Widening

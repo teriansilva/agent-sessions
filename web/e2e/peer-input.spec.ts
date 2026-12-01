@@ -1536,7 +1536,8 @@ for (const level_ of ["suggest", "send"] as const) {
     await expect(pane).toHaveAttribute("aria-label", /screen only/);
     await expect.poll(() => fake.reads.filter((r) => r.kind === "frame" && r.grant === GRANT_T).length).toBeGreaterThan(0);
     await expect(pane.getByTestId("remote-composer")).toHaveCount(0);
-    await expect(page.getByRole("textbox")).toHaveCount(0);
+    // In the share's pane: the sidebar's project filter (#2450) is a text field too, not a writer.
+    await expect(pane.getByRole("textbox")).toHaveCount(0);
     await expect(pane.getByTestId("remote-suggestions")).toHaveCount(0);
     expect(fake.reads.filter((r) => r.grant === GRANT_T && r.kind !== "frame")).toEqual([]);
     expect(fake.writes.filter((w) => w.path.includes(GRANT_T))).toEqual([]);

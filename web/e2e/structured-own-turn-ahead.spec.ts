@@ -52,7 +52,7 @@ for (const theme of ["dark", "light"]) {
     await expect(page.getByTestId("structured-queued")).toBeVisible();
     await expect(page.getByRole("button", { name: "Send now", exact: true })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath(`own-turn-ahead-${theme}.png`), fullPage: true });
-    const composer = page.getByRole("textbox").first();
+    const composer = page.getByRole("textbox", { name: /^Message / });
     await composer.click();
     await composer.press("Escape");
     await page.waitForTimeout(300);
@@ -72,7 +72,7 @@ test("#1475: once the message starts, it is working again with Interrupt, Esc an
   await expect(page.getByTestId("structured-working")).toBeVisible();
   await expect(page.getByRole("button", { name: "Send now", exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("own-turn-ahead-started.png"), fullPage: true });
-  const composer = page.getByRole("textbox").first();
+  const composer = page.getByRole("textbox", { name: /^Message / });
   await composer.click();
   await composer.press("Escape");
   await expect.poll(() => interrupts.length).toBe(1);

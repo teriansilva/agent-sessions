@@ -112,7 +112,7 @@ for (const theme of ["dark", "light"] as const) {
       const form = (await page.getByRole("form", { name: "Compose message" }).boundingBox())!;
       expect(log.x + log.width).toBeLessThanOrEqual(railBox.x + 1);
       expect(form.x + form.width).toBeLessThanOrEqual(railBox.x + 1);
-      await expect(page.getByRole("textbox").first()).toBeVisible();
+      await expect(page.getByRole("textbox", { name: /^Message / })).toBeVisible();
     } else {
       await expect(page.getByRole("dialog", { name: "Plan and tools" })).toBeVisible();
       await expect(page.getByRole("tab", { name: /^Plan/ })).toBeFocused();
@@ -235,10 +235,10 @@ test("#1726: a long plan and 256 skills scroll inside the rail; the composer sta
   await expect(rail(page).getByTestId("api-rail-tool-counts")).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath("rail-long-lists.png") });
   if ((await rail(page).getAttribute("data-mode")) === "dock") {
-    await expect(page.getByRole("textbox").first()).toBeInViewport();
+    await expect(page.getByRole("textbox", { name: /^Message / })).toBeInViewport();
   } else {
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("textbox").first()).toBeInViewport();
+    await expect(page.getByRole("textbox", { name: /^Message / })).toBeInViewport();
   }
 });
 
@@ -347,7 +347,7 @@ test("#1726: a short map window keeps the composer, the strip and the rail reach
   const winBox = (await win.boundingBox())!;
   const form = (await win.getByRole("form", { name: "Compose message" }).boundingBox())!;
   expect(form.y + form.height).toBeLessThanOrEqual(winBox.y + winBox.height + 1);
-  await expect(win.getByRole("textbox").first()).toBeVisible();
+  await expect(win.getByRole("textbox", { name: /^Message / })).toBeVisible();
   // The rail fits the short window and scrolls its long plan by keyboard.
   await toggleInWindow(page, win);
   await expect(rail(win)).toBeVisible();
@@ -377,8 +377,8 @@ test("#1726: Shift+Tab from the selected Tools tab stays inside the sheet; the p
     expect(await sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   }
   // Behind the modal sheet nothing takes focus or a pointer: the composer is inert.
-  expect(await page.getByRole("textbox").first().evaluate((el) => !!el.closest("[inert]"))).toBe(true);
+  expect(await page.getByRole("textbox", { name: /^Message / }).evaluate((el) => !!el.closest("[inert]"))).toBe(true);
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
-  expect(await page.getByRole("textbox").first().evaluate((el) => !!el.closest("[inert]"))).toBe(false);
+  expect(await page.getByRole("textbox", { name: /^Message / }).evaluate((el) => !!el.closest("[inert]"))).toBe(false);
 });
