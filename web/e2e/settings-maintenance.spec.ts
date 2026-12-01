@@ -9,6 +9,22 @@ import { TOUCH_FLOOR } from "./touchTarget";
 // lines, the empty / error / busy states, recovery once a job ends, a category that could not be
 // measured, and the ≥44 px hit area of every new action button.
 
+// #1042: the schedule as a fresh install reports it — off, never run.
+const SCHEDULE_OFF = {
+  enabled: false,
+  interval_hours: 24,
+  categories: ["stale_sockets"],
+  compact: false,
+  mission_archive_days: null,
+  consented_at: null,
+  consent_valid: false,
+  last_run: null,
+  error: null,
+  loop_enabled: true,
+  effective_enabled: false,
+  next_due: null,
+  scheduler_error: null,
+};
 const PRUNE_INFO = {
   categories: {
     stale_sockets: { items: 159, bytes: 38912 },
@@ -16,6 +32,7 @@ const PRUNE_INFO = {
     native_worker_state: { items: 204, bytes: 1782579 },
   },
   runner: null,
+  schedule: SCHEDULE_OFF,
 };
 const COMPACT_INFO = {
   compact: {
@@ -711,4 +728,260 @@ test("compaction presents every blocker and recovers after refresh", async ({
   await expect(
     database.getByRole("button", { name: "Compact database" }),
   ).toBeEnabled();
+});
+
+// ---- #1042: the opt-in schedule -------------------------------------------------------------
+
+test("turning the schedule on: keyboard, ≥44 px, the full scope in the consent, reflow (#1042)", async ({
+  page,
+}) => {
+  let savedWith: Record<string, unknown> | null = null;
+  await maintenanceMocks(page);
+  await page.route("**/api/maintenance/prune/schedule", async (route) => {
+    savedWith = route.request().postDataJSON();
+    const now = Date.now() / 1000;
+    await route.fulfill({
+      json: {
+        schedule: {
+          ...SCHEDULE_OFF,
+          ...(savedWith as object),
+          consented_at: now,
+          consent_valid: true,
+          effective_enabled: true,
+          next_due: now + 24 * 3600,
+        },
+        runner: null,
+      },
+    });
+  });
+  await mockRoster(page);
+  await page.goto(settingsPath("maintenance"));
+  const prune = card(page, "Prune");
+  const group = prune.getByRole("group", { name: "Run automatically" });
+  await expect(group.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true");
+  await expect(prune.getByTestId("schedule-meta")).toContainText(/never/i);
+
+  // Every control is a ≥44 px target: the OFF/ON pair and each option's whole label.
+  await expectHitArea(group, /^off$/i);
+  await expectHitArea(group, /^on$/i);
+  const options = prune.getByRole("list", { name: "What the schedule runs" });
+  for (const name of [/^ended worker records$/i, /compact the opencode database/i]) {
+    const lb = await options
+      .getByRole("checkbox", { name })
+      .locator("xpath=ancestor::label[1]")
+      .boundingBox();
+    expect(lb!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  }
+
+  for (const name of ["Run the schedule every N hours", "Scheduled mission archival age in days"]) {
+    const ib = await prune.getByRole("spinbutton", { name }).boundingBox();
+    expect(ib!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  }
+
+  // Keyboard only: tick an option with Space, then turn it on with Enter.
+  const workers = options.getByRole("checkbox", { name: /^ended worker records$/i });
+  await workers.focus();
+  await page.keyboard.press("Space");
+  await expect(workers).toBeChecked();
+  await group.getByRole("button", { name: "On" }).focus();
+  await page.keyboard.press("Enter");
+
+  const consent = prune.getByRole("group", { name: /turn on the schedule\?/i });
+  await expect(consent).toBeVisible();
+  await expect(consent.getByRole("listitem")).toHaveText([
+    "remove stale terminal sockets;",
+    "remove ended agent worker records (worker proved stopped, named by no session);",
+  ]);
+  await expect(consent).toContainText("Every 24 hours");
+  expect(savedWith).toBeNull(); // nothing is saved until the consent is confirmed
+  await expectHitArea(consent, /turn on schedule/i);
+
+  // Reflow: the consent fits the viewport on the phone; the page never scrolls sideways.
+  const vw = page.viewportSize()!.width;
+  const cb = await consent.boundingBox();
+  expect(cb!.x).toBeGreaterThanOrEqual(0);
+  expect(cb!.x + cb!.width).toBeLessThanOrEqual(vw + 0.5);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+
+  await consent.getByRole("button", { name: /turn on schedule/i }).click();
+  await expect(prune.getByText("Schedule saved.")).toBeVisible();
+  await expect(group.getByRole("button", { name: "On" })).toHaveAttribute("aria-pressed", "true");
+  await expect(prune.getByTestId("schedule-meta")).toContainText(/next \/\/ in 24 h/i);
+  expect(savedWith).toEqual({
+    enabled: true,
+    interval_hours: 24,
+    categories: ["stale_sockets", "native_worker_state"],
+    compact: false,
+    mission_archive_days: null,
+    consent: true,
+  });
+});
+
+test("a scheduled run holds the runner: manual prune is unavailable and says why (#1042)", async ({
+  page,
+}) => {
+  const started = Date.now() / 1000 - 60;
+  await maintenanceMocks(page, {
+    pruneGet: (route) =>
+      route.fulfill({
+        json: {
+          ...PRUNE_INFO,
+          runner: { job: "schedule", started_at: started },
+          schedule: {
+            ...SCHEDULE_OFF,
+            enabled: true,
+            consent_valid: true,
+            effective_enabled: true,
+            next_due: started + 24 * 3600,
+            last_run: {
+              id: "r1",
+              state: "running",
+              started_at: started,
+              finished_at: null,
+              scope: { ...SCHEDULE_OFF, enabled: true },
+              steps: {
+                caches: { state: "running" },
+                missions: { state: "not_selected" },
+                compact: { state: "not_selected" },
+              },
+            },
+          },
+        },
+      }),
+  });
+  await mockRoster(page);
+  await page.goto(settingsPath("maintenance"));
+  const prune = card(page, "Prune");
+  await expect(prune.getByRole("button", { name: /prune selected/i })).toBeDisabled();
+  await expect(prune.getByText(/a maintenance job is running \(the schedule\)/i)).toBeVisible();
+  await expect(prune.getByText(/running since/i)).toBeVisible();
+  await expect(prune.getByTestId("schedule-meta")).toContainText(/after this run/i);
+});
+
+test("an interrupted run and the server kill switch are said plainly (#1042)", async ({ page }) => {
+  const started = Date.now() / 1000 - 7200;
+  await maintenanceMocks(page, {
+    pruneGet: (route) =>
+      route.fulfill({
+        json: {
+          ...PRUNE_INFO,
+          schedule: {
+            ...SCHEDULE_OFF,
+            enabled: true,
+            compact: true,
+            consent_valid: true,
+            loop_enabled: false,
+            last_run: {
+              id: "r2",
+              state: "interrupted",
+              started_at: started,
+              finished_at: started + 30,
+              scope: { ...SCHEDULE_OFF, enabled: true, compact: true },
+              steps: {
+                caches: {
+                  state: "done",
+                  result: { removed: 12, bytes_freed: 1024, skipped: [], failed: [], failed_total: 0 },
+                },
+                missions: { state: "not_selected" },
+                compact: { state: "not_started" },
+              },
+            },
+          },
+        },
+      }),
+  });
+  await mockRoster(page);
+  await page.goto(settingsPath("maintenance"));
+  const prune = card(page, "Prune");
+  await expect(prune.getByText(/AGENT_SESSIONS_PRUNE_LOOP=0/)).toBeVisible();
+  await expect(prune.getByText("Removed 12 items (1.0 KB freed).")).toBeVisible();
+  await expect(prune.getByText("Compaction did not start.")).toBeVisible();
+  await expect(prune.getByText(/nothing was rolled back/i)).toBeVisible();
+  await expect(prune.getByTestId("schedule-meta")).toContainText(/interrupted/i);
+  await expect(prune.getByTestId("schedule-meta")).toContainText(/next \/\/ —/i);
+});
+
+test("an open, idle card finds a scheduled run, follows it, and keeps VACUUM and checkpoint apart (#1042)", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const now = Date.now() / 1000;
+  const on = {
+    ...SCHEDULE_OFF,
+    enabled: true,
+    compact: true,
+    categories: [],
+    consented_at: now - 86400,
+    consent_valid: true,
+    effective_enabled: true,
+  };
+  const run = (state: string, compact: Record<string, unknown>) => ({
+    id: "r7",
+    state,
+    started_at: now + 20,
+    finished_at: state === "running" ? null : now + 40,
+    scope: { ...on },
+    steps: {
+      caches: { state: "not_selected" },
+      missions: { state: "not_selected" },
+      compact,
+    },
+  });
+  const finished = {
+    ...on,
+    next_due: now + 86400,
+    last_run: run("done", {
+      state: "done",
+      result: { state: "done", vacuum: "done", checkpoint: "failed", bytes_freed: null },
+    }),
+  };
+  let fullReads = 0;
+  let ended = false;
+  await maintenanceMocks(page, {
+    pruneGet: (route) => {
+      fullReads += 1;
+      const schedule = ended ? finished : { ...on, next_due: now - 5 };
+      return route.fulfill({ json: { ...PRUNE_INFO, schedule } });
+    },
+  });
+  let lightReads = 0;
+  await page.route("**/api/maintenance/prune/schedule", (route) => {
+    lightReads += 1;
+    if (lightReads === 1)
+      return route.fulfill({
+        json: {
+          schedule: { ...on, next_due: now + 86400, last_run: run("running", { state: "running" }) },
+          runner: { job: "schedule", started_at: now + 20 },
+        },
+      });
+    ended = true;
+    return route.fulfill({ json: { schedule: finished, runner: null } });
+  });
+  await mockRoster(page);
+  await page.goto(settingsPath("maintenance"));
+  const prune = card(page, "Prune");
+  const meta = prune.getByTestId("schedule-meta");
+  await expect(meta).toContainText(/last run \/\/ never/i);
+  await expect(meta).toContainText(/next \/\/ due now/i);
+
+  await page.clock.fastForward(30_000); // the idle refresh discovers the run
+  await expect(meta).toContainText(/· running/);
+  await expect(prune.getByText(/a maintenance job is running \(the schedule\)/i)).toBeVisible();
+  const before = fullReads;
+
+  await page.clock.fastForward(3_000); // the busy refresh sees it end
+  await expect(meta).toContainText(/· done/);
+  expect(ended).toBe(true);
+  const lastRun = meta.locator("xpath=following-sibling::ul[1]");
+  await expect(
+    lastRun.getByText("Compaction completed. Reclaimed space could not be measured."),
+  ).toBeVisible();
+  await expect(lastRun.getByText(/^WAL checkpoint failed\. Compaction remains complete/)).toBeVisible();
+  await expect(lastRun.getByText(/Compacted the database/)).toHaveCount(0);
+  await expect(prune.getByText(/a maintenance job is running/i)).toHaveCount(0);
+  // The measurements are re-read once the job that changed them ended.
+  await expect.poll(() => fullReads).toBeGreaterThan(before);
 });

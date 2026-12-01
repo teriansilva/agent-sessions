@@ -1,7 +1,8 @@
 """Settings → Maintenance (#993): prune BattleLab's own leftovers, and archive old missions.
 
 Manual cache prune and bulk mission archival share their runner with ``opencode_compact``
-(increment 2). The opt-in schedule (increment 3) is not enabled here.
+(increment 2) and with the opt-in schedule (increment 3, :mod:`prune_loop`), which calls the same
+helpers below.
 
 **Scope is BattleLab's own caches, never engine history** (operator decision 1 on #993). Every
 category is a fixed name, and every path is derived here from the app's own stores — the client
@@ -460,13 +461,19 @@ async def missions_dry_run(older_than_days: int) -> dict:
     }
 
 
-async def archive_old_missions(older_than_days: int) -> dict:
+async def archive_old_missions(
+    older_than_days: int, *, should_stop: Callable[[], bool] | None = None
+) -> dict:
     """Archive every terminal-state mission older than N days, one at a time, never abandoning.
 
     Each goes through :func:`mission_archive.archive_mission` with ``abandon=False`` — its own
     fences decide: a mission that stopped being archivable (an unresolved turn, a concurrent
     archive) answers 409 and is reported under ``skipped``; a session that could not be archived
     does not abort its mission, which archives and is reported under ``failed`` with that session.
+
+    ``should_stop`` (the schedule's shutdown, #1042) is asked BETWEEN missions, never during one:
+    an archive that has started owns its journal and finishes (or is finished by startup
+    recovery). Stopping early sets ``interrupted`` and counts the missions ``not_started``.
     """
     cands = await missions.run_admitted(
         lambda: missions.archive_candidates(older_than_days * 86400.0)
@@ -478,7 +485,11 @@ async def archive_old_missions(older_than_days: int) -> dict:
         "skipped": [],
         "failed": [],
     }
-    for c in cands:
+    for i, c in enumerate(cands):
+        if should_stop is not None and should_stop():
+            result["interrupted"] = True
+            result["not_started"] = len(cands) - i
+            break
         mid = c["id"]
         try:
             keys = await _roster(mid)

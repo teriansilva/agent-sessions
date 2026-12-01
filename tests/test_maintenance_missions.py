@@ -282,6 +282,105 @@ def test_archival_runs_on_the_app_loop_not_a_worker(env):
     assert seen_thread is threading.main_thread()
 
 
+# ---- the schedule's boundary (#1042) -----------------------------------------------------
+
+
+def test_a_stop_request_is_honoured_between_missions_never_during_one(env):
+    first = _mission("done", holding=(A,), days=50)
+    second = _mission("done", holding=(B,), days=40)
+    asked: list[int] = []
+
+    def should_stop() -> bool:
+        asked.append(len(env.calls))
+        return len(env.calls) >= 1  # stop once the first archive has run
+
+    out = asyncio.run(maintenance.archive_old_missions(30, should_stop=should_stop))
+    assert out["archived"] == 1 and out["interrupted"] is True and out["not_started"] == 1
+    archived = {m for m in (first, second) if missions.get_mission(m)["archived_at"] is not None}
+    assert len(archived) == 1
+    assert asked == [0, 1]  # asked before each mission, never mid-archive
+
+
+def _scheduled_run_that_died_mid_archive(monkeypatch) -> dict:
+    """A scheduled run whose mission step had begun an archive journal when the process died."""
+    from agent_sessions import maintenance_schedule as schedule
+
+    t0 = time.time() - 30 * DAY
+    schedule.save(
+        {
+            **schedule.DEFAULT,
+            "enabled": True,
+            "categories": [],
+            "mission_archive_days": 30,
+            "consent": True,
+        },
+        now=t0,
+    )
+    run = schedule.begin(t0 + 25 * 3600, 0, lambda: False)
+    run["steps"]["missions"]["state"] = "running"
+    schedule.record(run)
+    return run
+
+
+@pytest.mark.parametrize("restart", ["schedule_disabled", "kill_switch"])
+def test_journal_recovery_finishes_an_archive_while_the_schedule_never_replays(
+    env, monkeypatch, restart
+):
+    """Hermes on #1042: interrupt a scheduled archive after its journal starts, restart with the
+    schedule disabled (and, separately, the kill switch on). Boot recovery finishes the archive;
+    the scheduler replays no step; the run stays honestly `interrupted`."""
+    from agent_sessions import maintenance_schedule as schedule
+    from agent_sessions import prune_loop
+
+    started = _mission("done", holding=(A,), days=40)
+    untouched = _mission("done", holding=(B,), days=40)  # the no-journal control
+    run = _scheduled_run_that_died_mid_archive(monkeypatch)
+    missions.begin_archive(started)  # the journal began, then the process died
+
+    if restart == "schedule_disabled":
+        schedule.save({**schedule.DEFAULT, "mission_archive_days": 30, "categories": []})
+        monkeypatch.setenv("AGENT_SESSIONS_PRUNE_LOOP", "1")
+    else:
+        monkeypatch.setenv("AGENT_SESSIONS_PRUNE_LOOP", "0")
+
+    replayed: list = []
+
+    async def no_replay(*a, **kw):
+        replayed.append((a, kw))
+        return {}
+
+    monkeypatch.setattr(maintenance, "archive_old_missions", no_replay)
+    monkeypatch.setattr(maintenance, "prune_caches", lambda *a: replayed.append(a))
+
+    class _Compact:
+        async def run_owned(self):
+            replayed.append("compact")
+            return {}
+
+        async def shutdown(self):
+            pass
+
+    svc = prune_loop.Service(maintenance.Runner(), _Compact())
+    svc.grace_until = 1.0  # no grace: only the settings / kill switch may keep a run away
+
+    async def boot():
+        recovered = await mission_archive.resume_pending_operations()
+        await svc.sweep()
+        if svc._job is not None:
+            await svc._job
+        svc._release()
+        return recovered
+
+    recovered = asyncio.run(boot())
+    assert recovered["archived"] == [started]
+    assert missions.get_mission(started)["archived_at"] is not None
+    assert missions.get_mission(untouched)["archived_at"] is None  # recovery started nothing new
+    assert replayed == []
+    last = schedule.get()["last_run"]
+    assert last["id"] == run["id"] and last["state"] == "interrupted"
+    assert last["steps"]["missions"]["state"] == "interrupted"
+
+
 # ---- routes -------------------------------------------------------------------------------
 
 

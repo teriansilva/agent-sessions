@@ -1,4 +1,5 @@
-"""Settings → Maintenance routes (#993): cache prune, missions and admitted DB compaction.
+"""Settings → Maintenance routes (#993): cache prune, missions, admitted DB compaction and the
+opt-in schedule (#1042).
 
 Every route is ``logged_in``; the mutating ones add ``csrf_guard`` (which also carries the
 Origin/Referer check). Bodies are strict — a wrong type, an unknown category or an extra key is a
@@ -20,7 +21,8 @@ import re
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import maintenance, missions, opencode_compact
+from .. import maintenance, missions, opencode_compact, prune_loop
+from .. import maintenance_schedule as schedule
 
 DAYS_MAX = 3650
 _DIGITS = re.compile(r"\A[0-9]{1,5}\Z")
@@ -54,6 +56,19 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     app.state.maintenance_runner = runner
     compact = opencode_compact.Service(runner)
     app.state.opencode_compaction = compact
+    # The schedule (#1042) shares the runner and the compaction service; the lifespan runs it.
+    scheduler = prune_loop.Service(runner, compact)
+    app.state.prune_schedule = scheduler
+
+    def _schedule_view() -> dict:
+        # A read failure is shown as such — never as "off", never as a default that looks saved.
+        try:
+            return scheduler.snapshot()
+        except Exception as e:  # noqa: BLE001
+            return {
+                "unreadable": True,
+                "detail": f"The schedule could not be read ({type(e).__name__}).",
+            }
 
     def _measure_all() -> dict:
         # Every engine that selects the compaction kind (#853 P3), each measured against its own
@@ -74,7 +89,38 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 "compact": database,
                 "compact_targets": every,
                 "runner": runner.busy_info(),
+                "schedule": await asyncio.to_thread(_schedule_view),
             }
+        )
+
+    @app.get("/api/maintenance/prune/schedule")
+    async def prune_schedule_info(_user: str = Depends(logged_in)) -> JSONResponse:
+        # The card's refresh while it is open: the schedule and the runner only, never the cache
+        # and database measurements, so polling it costs one prefs read.
+        return JSONResponse(
+            {"schedule": await asyncio.to_thread(_schedule_view), "runner": runner.busy_info()}
+        )
+
+    @app.post("/api/maintenance/prune/schedule")
+    async def prune_schedule(
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        # The COMPLETE proposed settings plus an optional `consent`. Widening without consent is a
+        # 422 with `consent_required`, and nothing is written. Receipts and run results are never
+        # accepted from the client.
+        body = await _object_body(request)
+        if body is None:
+            return _unprocessable("body must be a JSON object")
+        try:
+            await asyncio.to_thread(schedule.save, body)
+        except schedule.ConsentRequired as e:
+            return JSONResponse({"detail": str(e), "consent_required": True}, status_code=422)
+        except schedule.InvalidSchedule as e:
+            return _unprocessable(str(e))
+        return JSONResponse(
+            {"schedule": await asyncio.to_thread(_schedule_view), "runner": runner.busy_info()}
         )
 
     @app.get("/api/maintenance/compact")

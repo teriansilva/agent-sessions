@@ -196,6 +196,8 @@ GET	/api/maintenance/compact	maintenance	instance	system.read	login	read	cold	un
 POST	/api/maintenance/compact	maintenance	instance	system.configure	login	mutate	cold	unscoped	store maintenance (compact, prune)
 GET	/api/maintenance/prune	maintenance	instance	system.read	login	read	cold	unscoped	store maintenance (compact, prune)
 POST	/api/maintenance/prune	maintenance	instance	system.configure	login	mutate	cold	unscoped	store maintenance (compact, prune)
+GET	/api/maintenance/prune/schedule	maintenance	instance	system.read	login	read	cold	unscoped	the schedule and the runner, without measurements (#1042)
+POST	/api/maintenance/prune/schedule	maintenance	instance	system.configure	login	mutate	cold	unscoped	the opt-in maintenance schedule; widening needs consent (#1042)
 GET	/api/mcp/operations/{op_id}	mcp	library	view	login	read	cold	unscoped	an instance Library item; administrators manage, users use through grants
 POST	/api/mcp/operations/{op_id}/stop	mcp	library	manage	login	mutate	cold	unscoped	stops a running MCP server setup operation (#2353); an instance Library item administrators manage
 GET	/api/mcp/servers	mcp	library	view	login	read	cold	unscoped	an instance Library item; administrators manage, users use through grants

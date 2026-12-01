@@ -603,6 +603,10 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
         # slipped past). Never on an unreadable state. AGENT_SESSIONS_ARCHIVE_SWEEP_INTERVAL=0 keeps
         # only the boot pass.
         archive_sweep_task = asyncio.create_task(runtime_freeze.run())
+        # The opt-in maintenance schedule (#1042): off until the operator consents in Settings →
+        # Maintenance; it takes its own ownership lock before recovering or running anything.
+        # Env kill-switch AGENT_SESSIONS_PRUNE_LOOP=0.
+        prune_task = asyncio.create_task(_app.state.prune_schedule.run())
         # API sessions answer at launch (#1505): a launch the previous process left `starting`
         # is settled from its worker's own lifecycle and liveness. A drained task, not an await.
         with contextlib.suppress(Exception):
@@ -671,6 +675,10 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
             models_task.cancel()
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(native_models.shutdown)
+            # The schedule stops starting steps, interrupts its compaction and drains what started
+            # (recording the rest `not_started`) before its ownership lock is released (#1042).
+            with contextlib.suppress(Exception):
+                await _app.state.prune_schedule.shutdown()
             # Interrupt compaction, then drain its actual SQLite worker before its task/runner
             # or launch-admission lock can be released.
             await _app.state.opencode_compaction.shutdown()
@@ -707,6 +715,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
                 memory_capture_task,
                 capacity_task,
                 archive_sweep_task,
+                prune_task,
                 ask_follow_task,
                 hq_tasks_task,
                 models_task,

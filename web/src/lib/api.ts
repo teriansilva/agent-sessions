@@ -322,6 +322,55 @@ export type ApiFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** Settings → Maintenance → Prune categories (`maintenance.CATEGORIES` on the server). */
 export type PruneCategory = "stale_sockets" | "archived_scrollback" | "native_worker_state";
+
+/** The opt-in maintenance schedule's settings (#1042) — the full scope a consent covers. */
+export interface PruneScheduleSettings {
+  enabled: boolean;
+  interval_hours: number;
+  categories: PruneCategory[];
+  compact: boolean;
+  mission_archive_days: number | null;
+}
+
+export type PruneRunStep = {
+  state:
+    | "pending"
+    | "not_selected"
+    | "running"
+    | "done"
+    | "skipped"
+    | "failed"
+    | "interrupted"
+    | "not_started";
+  detail?: string;
+  // The manual helper's own result shape for that step (cache prune, mission archive, compaction).
+  result?: Record<string, unknown>;
+};
+
+/** The one retained scheduled run. `interrupted` means it stopped early — never a rollback. */
+export interface PruneScheduleRun {
+  id: string;
+  state: "running" | "done" | "failed" | "interrupted";
+  started_at: number;
+  finished_at: number | null;
+  scope: PruneScheduleSettings;
+  steps: { caches: PruneRunStep; missions: PruneRunStep; compact: PruneRunStep };
+}
+
+/** `GET /api/maintenance/prune` → `schedule`. `unreadable` when the server could not read it. */
+export interface PruneSchedule extends PruneScheduleSettings {
+  consented_at: number | null;
+  consent_valid: boolean;
+  last_run: PruneScheduleRun | null;
+  error: string | null;
+  /** False under the server's kill switch (`AGENT_SESSIONS_PRUNE_LOOP=0`). */
+  loop_enabled: boolean;
+  effective_enabled: boolean;
+  next_due: number | null;
+  scheduler_error: string | null;
+  unreadable?: boolean;
+  detail?: string;
+}
 const defaultFetch: ApiFetch = (input, init) => fetch(input, init);
 let apiFetch: ApiFetch = defaultFetch;
 /** Route every `/api` call through `fn` (Home Free tunnel), or back to same-origin fetch with `null`. */
@@ -3021,7 +3070,26 @@ export const api = {
         { items: number; bytes: number; error?: string }
       >;
       runner: { job: string; started_at: number | null } | null;
+      schedule?: PruneSchedule;
     }>("/api/maintenance/prune"),
+  /** The schedule and the runner only — no cache or database measurement — for the card's
+   *  refresh while it is open (#1042). */
+  pruneSchedule: () =>
+    getJson<{
+      schedule: PruneSchedule;
+      runner: { job: string; started_at: number | null } | null;
+    }>("/api/maintenance/prune/schedule"),
+  /** Save the COMPLETE schedule settings. Widening without `consent` is a 422 whose body carries
+   *  `consent_required: true`; nothing is written then. */
+  savePruneSchedule: (settings: PruneScheduleSettings, consent: boolean) =>
+    mutateJson<{
+      schedule: PruneSchedule;
+      runner: { job: string; started_at: number | null } | null;
+    }>(
+      "POST",
+      "/api/maintenance/prune/schedule",
+      consent ? { ...settings, consent: true } : { ...settings },
+    ),
   /** Remove the selected cache categories. Session history is never touched. */
   prune: (categories: PruneCategory[]) =>
     mutateJson<{

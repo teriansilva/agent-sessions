@@ -357,6 +357,14 @@ not restarted. **Restore recommended** fills in defaults; save to apply them.
   state files API-agent workers leave behind: only a worker proved stopped, that no session still
   names, is removed. Anything BattleLab can't prove (a session record it can't read, systemd not
   answering) is kept, and the result lists what was skipped and why.
+- **Prune → Schedule** — run the selected caches, OpenCode compaction (only when nothing has the
+  database open) and finished-mission archival on an interval, unattended. It is off by default.
+  Turning it on, or widening it later (another cache, compaction, a shorter interval, archiving
+  missions sooner), shows everything it will then do and saves only once you confirm; narrowing or
+  turning it off saves at once. **Last run** lists what was removed, archived, skipped (with the
+  reason) and failed. A run that stopped early reads *interrupted*: nothing is rolled back, and it
+  is never resumed — the next run starts on its own schedule. The server can switch the schedule off
+  regardless of this setting (`AGENT_SESSIONS_PRUNE_LOOP=0`); the card says so when it does.
 
 ## About · `about`
 

@@ -1,6 +1,14 @@
 import { Archive, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, type CompactInfo, type CompactJob } from "../lib/api";
+import {
+  api,
+  ApiError,
+  type CompactInfo,
+  type CompactJob,
+  type PruneSchedule,
+  type PruneScheduleRun,
+  type PruneScheduleSettings,
+} from "../lib/api";
 import styles from "./Settings.module.css";
 import { engineLabel, useEngineRoster } from "../app/engineRoster";
 
@@ -58,6 +66,11 @@ const MAINTENANCE_BUSY_COPY =
 const DAYS_MAX = 3650;
 /** How often a card re-asks while another job holds the runner. */
 const BUSY_POLL_MS = 3000;
+/** How often the open card re-reads the schedule (#1042) while nothing runs — the lightweight
+ *  GET, never the measurements — so an unattended run, and its end, show without a reload. */
+const SCHEDULE_POLL_MS = 30_000;
+/** The runner job a scheduled run holds (`prune_loop.JOB`). */
+const SCHEDULE_JOB = "schedule";
 
 /** Bytes for small figures too (a socket is 0 B) — `humanBytes` starts at MB. */
 function compactBytes(n: number): string {
@@ -93,7 +106,7 @@ function busyLine(job: string | undefined): ResultLine {
   return {
     tone: "attention",
     text: job
-      ? `A maintenance job is running (${job}) — unavailable; retry when maintenance finishes.`
+      ? `A maintenance job is running (${job === SCHEDULE_JOB ? "the schedule" : job}) — unavailable; retry when maintenance finishes.`
       : MAINTENANCE_BUSY_COPY,
   };
 }
@@ -328,11 +341,570 @@ const CATEGORIES: { id: PruneCategory; label: string; hint: string }[] = [
 
 const labelOf = (id: string) => CATEGORIES.find((c) => c.id === id)?.label ?? id;
 
+// ---- SCHEDULE (#1042) ----------------------------------------------------------------------
+
+const INTERVAL_MAX = 168;
+
+/** The schedule's own short names (the reviewed boards'), distinct from the cache rows above so
+ *  no two controls in the card share an accessible name. */
+const SCHEDULE_LABEL: Record<PruneCategory, string> = {
+  stale_sockets: "Stale sockets",
+  archived_scrollback: "Archived scrollback",
+  native_worker_state: "Ended worker records",
+};
+
+/** What one schedule change authorizes, line by line — the consent shows ALL of it. */
+const CONSENT_COPY: Record<PruneCategory, string> = {
+  stale_sockets: "remove stale terminal sockets",
+  archived_scrollback: "remove archived sessions’ scrollback",
+  native_worker_state:
+    "remove ended agent worker records (worker proved stopped, named by no session)",
+};
+
+function settingsOf(s: PruneScheduleSettings): PruneScheduleSettings {
+  return {
+    enabled: s.enabled,
+    interval_hours: s.interval_hours,
+    // The server stores categories in its fixed order; compare in that order too.
+    categories: CATEGORIES.map((c) => c.id).filter((id) => s.categories.includes(id)),
+    compact: s.compact,
+    mission_archive_days: s.mission_archive_days,
+  };
+}
+
+const sameSettings = (a: PruneScheduleSettings, b: PruneScheduleSettings) =>
+  JSON.stringify(settingsOf(a)) === JSON.stringify(settingsOf(b));
+
+/** Mirrors `maintenance_schedule.wider` — the server decides; this only opens the consent first. */
+function widens(before: PruneScheduleSettings, after: PruneScheduleSettings): boolean {
+  const oldAge = before.mission_archive_days;
+  const age = after.mission_archive_days;
+  return (
+    (after.enabled && !before.enabled) ||
+    after.categories.some((c) => !before.categories.includes(c)) ||
+    (after.compact && !before.compact) ||
+    (age !== null && (oldAge === null || age < oldAge)) ||
+    after.interval_hours < before.interval_hours
+  );
+}
+
+function usableSchedule(s: PruneSchedule | null | undefined): s is PruneSchedule {
+  return (
+    !!s &&
+    !s.unreadable &&
+    typeof s.enabled === "boolean" &&
+    typeof s.interval_hours === "number" &&
+    Array.isArray(s.categories) &&
+    typeof s.compact === "boolean" &&
+    typeof s.loop_enabled === "boolean" &&
+    (s.last_run === null || (typeof s.last_run === "object" && !!s.last_run.steps))
+  );
+}
+
+const validInterval = (n: number) => Number.isInteger(n) && n >= 1 && n <= INTERVAL_MAX;
+const validDays = (n: number | null) =>
+  n === null || (Number.isInteger(n) && n >= 1 && n <= DAYS_MAX);
+
+function at(ts: number): string {
+  return new Date(ts * 1000).toLocaleString(undefined, {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function inTime(ts: number, now: number): string {
+  const s = ts - now;
+  if (s <= 0) return "Due now";
+  if (s < 3600) return `in ${Math.max(1, Math.round(s / 60))} min`;
+  if (s < 48 * 3600) return `in ${Math.round(s / 3600)} h`;
+  return `in ${Math.round(s / 86400)} days`;
+}
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const list = (v: unknown) => (Array.isArray(v) ? (v as Record<string, unknown>[]) : []);
+
+/** LAST RUN, step by step. A skip never reads as success and a failure is never counted as freed;
+ *  `interrupted` says nothing was rolled back. */
+function runLines(run: PruneScheduleRun): ResultLine[] {
+  const lines: ResultLine[] = [];
+  const { caches, missions, compact } = run.steps;
+  if (run.state === "running") {
+    lines.push({
+      tone: "attention",
+      text: `Running since ${at(run.started_at)} — its result appears here when it finishes.`,
+    });
+  }
+  if (caches.result) {
+    const r = caches.result;
+    lines.push({
+      tone: "up",
+      text: `Removed ${plural(num(r.removed), "item")} (${compactBytes(num(r.bytes_freed))} freed).`,
+    });
+    for (const s of list(r.skipped)) {
+      lines.push({
+        tone: "idle",
+        text: `Skipped ${num(s.count).toLocaleString()} (${labelOf(String(s.category))}): ${String(s.reason)}.`,
+      });
+    }
+    const failed = num(r.failed_total) || list(r.failed).length;
+    if (failed) {
+      const first = list(r.failed)[0];
+      lines.push({
+        tone: "down",
+        text: `Couldn’t remove ${plural(failed, "item")}${first ? ` — ${String(first.item)}: ${String(first.reason)}` : ""}.`,
+      });
+    }
+  }
+  if (missions.result) {
+    const r = missions.result;
+    lines.push({
+      tone: "up",
+      text: `Archived ${plural(num(r.archived), "mission")} and ${plural(num(r.sessions_archived), "session")}.`,
+    });
+    const skipped = num(r.skipped_total) || list(r.skipped).length;
+    if (skipped) {
+      lines.push({ tone: "idle", text: `Skipped ${plural(skipped, "mission")}: still in use.` });
+    }
+    const failed = num(r.failed_total) || list(r.failed).length;
+    if (failed) {
+      lines.push({ tone: "down", text: `${plural(failed, "mission archive failure")}.` });
+    }
+    if (num(r.not_started)) {
+      lines.push({
+        tone: "attention",
+        text: `${plural(num(r.not_started), "mission")} not started — the run was stopping.`,
+      });
+    }
+  }
+  if (compact.state === "skipped") {
+    const b = list(compact.result?.blockers)[0];
+    lines.push({
+      tone: "idle",
+      text: `Compaction skipped: ${b ? String(b.detail) : compact.detail ?? "not admitted"}`,
+    });
+  } else if (compact.result?.vacuum === "done") {
+    // VACUUM committed, whatever the step's state says afterwards: never hidden, never undone.
+    lines.push(...vacuumDoneLines(compact.result));
+  } else if (
+    compact.state === "failed" ||
+    compact.state === "interrupted" ||
+    (compact.state === "done" && compact.result)
+  ) {
+    lines.push({
+      tone: "down",
+      text:
+        compact.result?.vacuum === "rolled_back"
+          ? "Compaction stopped: VACUUM rolled back, nothing in the database changed."
+          : "Compaction did not finish; its outcome is unknown.",
+    });
+  }
+  for (const [name, step] of Object.entries(run.steps)) {
+    if (step.state === "failed" && !step.result) {
+      lines.push({ tone: "down", text: `${STEP_LABEL[name]} failed: ${step.detail ?? "unknown"}` });
+    } else if (step.state === "interrupted" && !step.result) {
+      lines.push({
+        tone: "attention",
+        text: `${STEP_LABEL[name]} was cut short; its outcome was not recorded.`,
+      });
+    } else if (step.state === "not_started") {
+      lines.push({ tone: "idle", text: `${STEP_LABEL[name]} did not start.` });
+    }
+  }
+  if (run.state === "interrupted") {
+    lines.push({
+      tone: "attention",
+      text: "Interrupted: the run stopped before it finished. Nothing was rolled back — what finished stays done, and a mission archive that had started finishes on its own when BattleLab starts.",
+    });
+  }
+  return lines;
+}
+
+/** A committed VACUUM and its WAL checkpoint, each said on its own (#1042): the checkpoint can
+ *  fail or be deferred after VACUUM committed, and unknown byte accounting is said as unknown.
+ *  Shared by the manual card and the schedule's LAST RUN. */
+function vacuumDoneLines(result: { checkpoint?: unknown; bytes_freed?: unknown }): ResultLine[] {
+  const freed = result.bytes_freed;
+  const lines: ResultLine[] = [
+    {
+      tone: "up",
+      text: `Compaction completed. ${typeof freed === "number" ? `${compactBytes(freed)} reclaimed.` : "Reclaimed space could not be measured."}`,
+    },
+  ];
+  if (result.checkpoint === "done") lines.push({ tone: "up", text: "WAL checkpoint completed." });
+  else if (result.checkpoint === "deferred" || result.checkpoint === "failed")
+    lines.push({
+      tone: "attention",
+      text: `WAL checkpoint ${result.checkpoint}. Compaction remains complete; the WAL may shrink after a later successful truncating checkpoint.`,
+    });
+  else
+    lines.push({
+      tone: "attention",
+      text: "The WAL checkpoint’s outcome is unknown. Compaction remains complete.",
+    });
+  return lines;
+}
+
+const STEP_LABEL: Record<string, string> = {
+  caches: "Cache pruning",
+  missions: "Mission archival",
+  compact: "Compaction",
+};
+
+/** SCHEDULE (#1042): off by default. Turning it on, or widening it, opens a confirmation that
+ *  lists EVERYTHING the schedule will then do unattended — the server refuses the save without
+ *  it. Narrowing and turning off save at once. */
+function ScheduleSection({
+  schedule,
+  onSaved,
+}: {
+  /** `undefined` while the first read is in flight; `null` when it failed or carried none. */
+  schedule: PruneSchedule | null | undefined;
+  onSaved: (
+    s: PruneSchedule,
+    runner: { job: string; started_at: number | null } | null,
+  ) => void;
+}) {
+  const usable = usableSchedule(schedule);
+  const saved = usable ? settingsOf(schedule) : null;
+  const [draft, setDraft] = useState<PruneScheduleSettings | null>(null);
+  const [consenting, setConsenting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<ResultLine | null>(null);
+  const [now, setNow] = useState(() => Date.now() / 1000);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now() / 1000), 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  if (!usable || !saved) {
+    return (
+      <>
+        <h3 className={styles.subhead}>Schedule</h3>
+        <ResultLines
+          lines={[
+            schedule === undefined
+              ? { tone: "idle", text: "Loading the schedule…" }
+              : {
+                  tone: "down",
+                  text: "Couldn’t read the schedule — it can’t be changed until it reads again.",
+                },
+          ]}
+        />
+      </>
+    );
+  }
+
+  const current = draft ?? saved;
+  const dirty = draft !== null && !sameSettings(draft, saved);
+  const valid = validInterval(current.interval_hours) && validDays(current.mission_archive_days);
+  const proposed: PruneScheduleSettings = { ...current, enabled: true };
+  const nothing =
+    proposed.categories.length === 0 && !proposed.compact && proposed.mission_archive_days === null;
+  const consentOpen = consenting && valid;
+  const edit = (patch: Partial<PruneScheduleSettings>) => {
+    setMessage(null);
+    setDraft({ ...current, ...patch });
+  };
+
+  const save = async (settings: PruneScheduleSettings, consent: boolean) => {
+    setSaving(true);
+    setMessage(null);
+    try {
+      const r = await api.savePruneSchedule(settings, consent);
+      setDraft(null);
+      setConsenting(false);
+      onSaved(r.schedule, r.runner);
+      setMessage({
+        tone: "up",
+        text: settings.enabled ? "Schedule saved." : "Schedule turned off. Nothing runs automatically.",
+      });
+    } catch (e) {
+      if (
+        e instanceof ApiError &&
+        e.status === 422 &&
+        (e.record as { consent_required?: boolean } | undefined)?.consent_required
+      ) {
+        setConsenting(true);
+        setMessage({
+          tone: "attention",
+          text: "The saved schedule changed meanwhile — confirm the full scope below.",
+        });
+      } else {
+        setMessage({
+          tone: "down",
+          text: "Couldn’t save the schedule — nothing changed. Please try again.",
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // When the first run would be due if this were confirmed now: the historical cadence when a
+  // run exists, else consent time (now) plus the interval.
+  const previewDue = schedule.last_run
+    ? schedule.last_run.started_at + proposed.interval_hours * 3600
+    : now + proposed.interval_hours * 3600;
+  const running = schedule.last_run?.state === "running";
+  const on = saved.enabled;
+
+  return (
+    <>
+      <h3 className={styles.subhead}>Schedule</h3>
+      <div className={styles.scheduleToggleRow}>
+        <div role="group" aria-labelledby="schedule-run-label" className={styles.scheduleToggle}>
+          <button
+            type="button"
+            aria-pressed={!on}
+            disabled={saving || !on}
+            onClick={() => void save({ ...saved, enabled: false }, false)}
+          >
+            Off
+          </button>
+          <button
+            type="button"
+            aria-pressed={on}
+            disabled={saving || on}
+            onClick={() => {
+              setMessage(null);
+              setDraft({ ...current, enabled: false });
+              setConsenting(true);
+            }}
+          >
+            On
+          </button>
+        </div>
+        <span id="schedule-run-label" className={styles.pruneName}>
+          Run automatically
+        </span>
+        {!on && <span className={styles.inlineHint}>Off by default</span>}
+      </div>
+      <div className={styles.cleanupRow}>
+        <label className={styles.cleanupLabel}>
+          Every
+          <input
+            className={`${styles.hoursInput} ${styles.scheduleNum}`}
+            type="number"
+            min={1}
+            max={INTERVAL_MAX}
+            value={Number.isNaN(current.interval_hours) ? "" : current.interval_hours}
+            disabled={saving || consentOpen}
+            onChange={(e) => edit({ interval_hours: e.target.valueAsNumber })}
+            aria-label="Run the schedule every N hours"
+          />
+          hours
+        </label>
+      </div>
+      <ul className={styles.scheduleOptions} aria-label="What the schedule runs">
+        {CATEGORIES.map((c) => (
+          <li key={c.id}>
+            <label className={styles.scheduleOption}>
+              <input
+                type="checkbox"
+                checked={current.categories.includes(c.id)}
+                disabled={saving || consentOpen}
+                onChange={() =>
+                  edit({
+                    categories: current.categories.includes(c.id)
+                      ? current.categories.filter((x) => x !== c.id)
+                      : [...current.categories, c.id],
+                  })
+                }
+              />
+              {SCHEDULE_LABEL[c.id]}
+            </label>
+          </li>
+        ))}
+        <li className={styles.scheduleWide}>
+          <label className={styles.scheduleOption}>
+            <input
+              type="checkbox"
+              checked={current.compact}
+              disabled={saving || consentOpen}
+              onChange={() => edit({ compact: !current.compact })}
+            />
+            Compact the OpenCode database, only if idle at run time
+          </label>
+        </li>
+        <li className={styles.scheduleWide}>
+          <label className={styles.scheduleOption}>
+            <input
+              type="checkbox"
+              checked={current.mission_archive_days !== null}
+              disabled={saving || consentOpen}
+              onChange={() =>
+                edit({ mission_archive_days: current.mission_archive_days === null ? 30 : null })
+              }
+            />
+            Also archive finished missions older than
+          </label>
+          <input
+            className={`${styles.hoursInput} ${styles.scheduleNum}`}
+            type="number"
+            min={1}
+            max={DAYS_MAX}
+            value={
+              current.mission_archive_days === null || Number.isNaN(current.mission_archive_days)
+                ? ""
+                : current.mission_archive_days
+            }
+            disabled={saving || consentOpen || current.mission_archive_days === null}
+            onChange={(e) => edit({ mission_archive_days: e.target.valueAsNumber })}
+            aria-label="Scheduled mission archival age in days"
+          />
+          <span className={styles.inlineHint}>days</span>
+        </li>
+      </ul>
+      {!valid && (
+        <ResultLines
+          lines={[
+            {
+              tone: "down",
+              text: `Use whole numbers: every 1–${INTERVAL_MAX} hours, missions older than 1–${DAYS_MAX.toLocaleString()} days.`,
+            },
+          ]}
+        />
+      )}
+      {consentOpen ? (
+        <div className={styles.consentPanel} role="group" aria-labelledby="schedule-consent-h">
+          <p id="schedule-consent-h" className={styles.confirmText}>
+            <strong>{on ? "Widen the schedule?" : "Turn on the schedule?"}</strong> Every{" "}
+            {plural(proposed.interval_hours, "hour")} BattleLab will, without asking again:
+          </p>
+          <ul className={styles.consentList}>
+            {proposed.categories.map((c) => (
+              <li key={c}>{CONSENT_COPY[c]};</li>
+            ))}
+            {proposed.compact && (
+              <li>
+                compact the OpenCode database if nothing has it open at that moment — new OpenCode
+                sessions can’t start while it runs (retry once it finishes);
+              </li>
+            )}
+            {proposed.mission_archive_days !== null && (
+              <li>
+                archive finished missions older than {plural(proposed.mission_archive_days, "day")}{" "}
+                — their sessions are archived and live terminals stopped; transcripts are kept.
+              </li>
+            )}
+          </ul>
+          <p className={styles.hint}>
+            {previewDue <= now
+              ? "The next run can begin within a minute."
+              : `The next run is due ${inTime(previewDue, now)}.`}{" "}
+            Session history is never deleted.
+          </p>
+          {nothing && <p className={styles.hint}>Choose at least one thing for it to run.</p>}
+          <span className={styles.confirmRow}>
+            <button
+              type="button"
+              className={`${styles.secBtn} ${styles.actionBtn}`}
+              disabled={saving || nothing}
+              onClick={() => void save(proposed, true)}
+            >
+              {saving ? "Saving…" : on ? "Confirm schedule" : "Turn on schedule"}
+            </button>
+            <button
+              type="button"
+              className={`${styles.secBtnGhost} ${styles.actionBtn}`}
+              disabled={saving}
+              onClick={() => {
+                setConsenting(false);
+                if (!on) setDraft(null);
+              }}
+            >
+              Cancel
+            </button>
+          </span>
+        </div>
+      ) : (
+        on &&
+        dirty && (
+          <div className={styles.cleanupRow}>
+            <button
+              type="button"
+              className={`${styles.secBtnGhost} ${styles.actionBtn}`}
+              disabled={saving || !valid}
+              onClick={() => {
+                if (widens(saved, current) || !schedule.consent_valid) setConsenting(true);
+                else void save(current, false);
+              }}
+            >
+              {saving ? "Saving…" : "Save schedule"}
+            </button>
+            <button
+              type="button"
+              className={`${styles.secBtnGhost} ${styles.actionBtn}`}
+              disabled={saving}
+              onClick={() => {
+                setDraft(null);
+                setMessage(null);
+              }}
+            >
+              Discard changes
+            </button>
+          </div>
+        )
+      )}
+      {message && <ResultLines lines={[message]} />}
+      {!schedule.loop_enabled && (
+        <ResultLines
+          lines={[
+            {
+              tone: "attention",
+              text: "Automatic maintenance is switched off on this server (AGENT_SESSIONS_PRUNE_LOOP=0), so nothing runs on a schedule. Your settings are kept.",
+            },
+          ]}
+        />
+      )}
+      {schedule.error && <ResultLines lines={[{ tone: "down", text: schedule.error }]} />}
+      {on && !schedule.consent_valid && !schedule.error && (
+        <ResultLines
+          lines={[
+            {
+              tone: "attention",
+              text: "The saved schedule is wider than what you confirmed, so it doesn’t run until you confirm it again (Save schedule).",
+            },
+          ]}
+        />
+      )}
+      {schedule.scheduler_error && (
+        <ResultLines lines={[{ tone: "down", text: schedule.scheduler_error }]} />
+      )}
+      <p className={styles.scheduleMeta} data-testid="schedule-meta">
+        <span>
+          <span className={styles.scheduleMetaKey}>Last run</span> //{" "}
+          {schedule.last_run
+            ? `${at(schedule.last_run.started_at)} · ${running ? "running" : schedule.last_run.state}`
+            : "never"}
+        </span>
+        <span>
+          <span className={styles.scheduleMetaKey}>Next</span> //{" "}
+          {!on
+            ? "off"
+            : schedule.effective_enabled && schedule.next_due !== null
+              ? running
+                ? "after this run"
+                : inTime(schedule.next_due, now)
+              : "—"}
+        </span>
+      </p>
+      {schedule.last_run && <ResultLines lines={runLines(schedule.last_run)} />}
+    </>
+  );
+}
+
 /** Prune (#993): BattleLab's own leftovers — never session history. Dry-run counts come from
  *  the server before anything runs; the confirm says exactly what will be removed. */
 export function PruneCard() {
   const [info, setInfo] = useState<PruneInfo | null>(null);
   const [loadError, setLoadError] = useState(false);
+  // The schedule (#1042) is refreshed on its own, lightweight read, so it lives beside the
+  // measurements rather than inside them: `undefined` until first read, `null` when unreadable.
+  const [schedule, setSchedule] = useState<PruneSchedule | null | undefined>(undefined);
   const [reload, setReload] = useState(0);
   const [selected, setSelected] = useState<Set<PruneCategory>>(
     () => new Set<PruneCategory>(["stale_sockets"]),
@@ -350,15 +922,18 @@ export function PruneCard() {
         if (!usablePruneInfo(r)) {
           setInfo(null);
           setLoadError(true);
+          setSchedule((prev) => (prev === undefined ? null : prev));
           return;
         }
         setLoadError(false);
         setInfo(r);
+        setSchedule(r.schedule ?? null);
       })
       .catch(() => {
         if (cancelled) return;
         setInfo(null);
         setLoadError(true);
+        setSchedule((prev) => (prev === undefined ? null : prev));
       });
     return () => {
       cancelled = true;
@@ -391,11 +966,51 @@ export function PruneCard() {
   // copy of the state to fall out of sync (Hermes on PR #1000, review 4898).
   const confirmOpen = confirming && measuredAll;
 
+  // A manual job re-measures while it runs; a scheduled one is followed through the light read
+  // below, which re-measures once when it ends.
+  const busyManual = !!runner && runner.job !== SCHEDULE_JOB;
   useEffect(() => {
-    if (!runner) return;
+    if (!busyManual) return;
     const t = setInterval(() => setReload((n) => n + 1), BUSY_POLL_MS);
     return () => clearInterval(t);
+  }, [busyManual]);
+
+  // The schedule's refresh (#1042): it discovers a run that starts while the card is open, and
+  // its end, from an idle snapshot — faster while one runs. A failed read says so and the next
+  // read recovers it; unsaved schedule edits live in ScheduleSection and survive both.
+  const scheduleBusy = runner?.job === SCHEDULE_JOB || schedule?.last_run?.state === "running";
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    wasBusy.current = !!runner;
   }, [runner]);
+  useEffect(() => {
+    let cancelled = false;
+    const t = setInterval(
+      () => {
+        api
+          .pruneSchedule()
+          .then((r) => {
+            if (cancelled) return;
+            if (!usableSchedule(r?.schedule)) {
+              setSchedule(null);
+              return;
+            }
+            setSchedule(r.schedule);
+            // A job that ended changed what the measurements say: re-read them once.
+            if (wasBusy.current && !r.runner) setReload((n) => n + 1);
+            setInfo((prev) => (prev ? { ...prev, runner: r.runner ?? null } : prev));
+          })
+          .catch(() => {
+            if (!cancelled) setSchedule(null);
+          });
+      },
+      scheduleBusy ? BUSY_POLL_MS : SCHEDULE_POLL_MS,
+    );
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+    };
+  }, [scheduleBusy]);
 
   const toggle = (id: PruneCategory) =>
     setSelected((prev) => {
@@ -584,6 +1199,13 @@ export function PruneCard() {
       )}
       {result && <ResultLines lines={result} />}
       <CompactDatabases />
+      <ScheduleSection
+        schedule={schedule}
+        onSaved={(saved, savedRunner) => {
+          setSchedule(saved);
+          setInfo((prev) => (prev ? { ...prev, runner: savedRunner } : prev));
+        }}
+      />
     </section>
   );
 }
@@ -831,17 +1453,7 @@ export function CompactDatabase({
       text: `${job?.state === "checkpoint" ? "Finishing the WAL checkpoint" : job?.state === "checking" ? "Checking database availability" : "Compacting the database"}… BattleLab’s ${who} launches are unavailable; retry when maintenance finishes.`,
     });
   if (result?.vacuum === "done") {
-    lines.push({
-      tone: "up",
-      text: `Compaction completed. ${result.bytes_freed === null ? "Reclaimed space could not be measured." : `${compactBytes(result.bytes_freed)} reclaimed.`}`,
-    });
-    if (result.checkpoint === "done")
-      lines.push({ tone: "up", text: "WAL checkpoint completed." });
-    if (result.checkpoint === "deferred" || result.checkpoint === "failed")
-      lines.push({
-        tone: "attention",
-        text: `WAL checkpoint ${result.checkpoint}. Compaction remains complete; the WAL may shrink after a later successful truncating checkpoint.`,
-      });
+    lines.push(...vacuumDoneLines(result));
   } else if (result?.vacuum === "rolled_back") {
     lines.push({
       tone: "down",

@@ -370,10 +370,9 @@ class Service:
     def snapshot(self) -> dict | None:
         return copy.deepcopy(self.job)
 
-    async def start(self, engine: str | None = None) -> tuple[bool, dict]:
-        if self.closing:
-            raise maintenance.MaintenanceBusy({"job": "shutdown", "started_at": None})
-        # Claim before publishing/replacing a job, without yielding between the two.
+    def _prepare(self, engine: str | None):
+        """One job's record, worker, readiness future and body — shared by the manual start and
+        the schedule's owned run, so both compact through exactly the same path."""
         loop = asyncio.get_running_loop()
         ready = loop.create_future()
         target = engine if engine is not None else opencode_admission.maintained_engine()
@@ -419,10 +418,40 @@ class Service:
                 ready.set_result(False)
             return result
 
+        return job, worker, ready, run
+
+    async def start(self, engine: str | None = None) -> tuple[bool, dict]:
+        if self.closing:
+            raise maintenance.MaintenanceBusy({"job": "shutdown", "started_at": None})
+        # Claim before publishing/replacing a job, without yielding between the two.
+        job, worker, ready, run = self._prepare(engine)
         task = self.runner.start("opencode_compact", run)
         self.job, self.worker, self.task = job, worker, task
         ok = await asyncio.shield(ready)
         return ok, self.snapshot()
+
+    async def run_owned(self) -> dict:
+        """Compact the default target inside a job that ALREADY holds the runner (#1042's
+        schedule) — no second claim. The job is published like a manual one, so the card shows
+        it and :meth:`shutdown` interrupts and drains its worker. Cancelling the caller interrupts
+        the worker and still waits for it: the outcome is the worker's, never assumed."""
+        if self.closing:
+            return {
+                **self._failed_result(),
+                "state": "refused",
+                "vacuum": "not_started",
+                "blockers": [{"code": "shutdown", "detail": "BattleLab is shutting down."}],
+            }
+        job, worker, _ready, run = self._prepare(None)
+        task = asyncio.ensure_future(run())
+        self.job, self.worker, self.task = job, worker, task
+        while True:
+            try:
+                return await asyncio.shield(task)
+            except asyncio.CancelledError:
+                if task.done():
+                    return task.result()
+                await self._interrupt(worker)
 
     @staticmethod
     def _failed_result() -> dict:

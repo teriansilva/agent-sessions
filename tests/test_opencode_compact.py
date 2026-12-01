@@ -752,3 +752,45 @@ async def test_shutdown_interrupt_does_not_block_the_loop_behind_connection_clos
     finally:
         finish.set()
         await shutdown
+
+
+@pytest.mark.anyio
+async def test_the_schedule_s_owned_run_takes_no_second_claim_and_shutdown_drains_it(monkeypatch):
+    """#1042: inside a job that already holds the runner, compaction runs without claiming it
+    again, publishes its job like a manual one, and shutdown interrupts and waits for the worker."""
+    entered, finish, interrupted = threading.Event(), threading.Event(), threading.Event()
+
+    class Worker(compact.Worker):
+        def interrupt(self):
+            interrupted.set()
+            super().interrupt()
+
+        def run(self, ready, phase):
+            entered.set()
+            ready(True)
+            assert finish.wait(10)
+            return {"state": "interrupted", "vacuum": "rolled_back", "checkpoint": "not_started"}
+
+    monkeypatch.setattr(compact, "Worker", Worker)
+    runner = maintenance.Runner()
+    service = compact.Service(runner)
+    held = asyncio.Event()
+    owner = runner.start("schedule", held.wait)  # the schedule's own claim
+    owned = asyncio.create_task(service.run_owned())
+    assert await asyncio.to_thread(entered.wait, 10)
+    assert runner.busy_info()["job"] == "schedule"  # not replaced, not claimed twice
+    assert service.snapshot()["state"] in ("checking", "running")
+    stopping = asyncio.create_task(service.shutdown())
+    assert await asyncio.to_thread(interrupted.wait, 10)
+    await asyncio.sleep(0.05)
+    assert not stopping.done() and not owned.done()  # the worker has not exited yet
+    finish.set()
+    await stopping
+    result = await owned
+    assert result["state"] == "interrupted"
+    assert service.snapshot()["result"]["state"] == "interrupted"
+    # A run asked for after shutdown began is refused with its reason, never started.
+    refused = await service.run_owned()
+    assert refused["state"] == "refused" and refused["blockers"][0]["code"] == "shutdown"
+    held.set()
+    await owner

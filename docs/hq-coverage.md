@@ -195,7 +195,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Usage analytics consent | POST /api/prefs `analytics_consent` | **never** (consent is the operator's own act) |
 | Host and resources (read); resource limits (edit) | GET /api/system, /api/system/resources; POST /api/system/resources | P6 R/W |
 | The session limit: the count and what runs (#1819) | GET /api/sessions/capacity | P6 R |
-| Maintenance: scrollback size and clear; prune (preview, prune); compact (measure, compact) | GET/POST /api/scrollback*, /api/maintenance/prune, /api/maintenance/compact | P6 R/W (destructive) |
+| Maintenance: scrollback size and clear; prune (preview, prune, schedule); compact (measure, compact) | GET/POST /api/scrollback*, /api/maintenance/prune, /api/maintenance/prune/schedule, /api/maintenance/compact | P6 R/W (destructive) |
 | Peers (#1246): this instance's id, paired instances and whether each is connected; revoke a peer | GET /api/federation, POST /api/federation/peers/{peer_id}/revoke | P6 R/W (revoking narrows) |
 | Peers (#1246): make or withdraw an invite, accept one, confirm or deny the short code, rename a peer | POST /api/federation/invites, DELETE …/invites/{invite_id}, POST /api/federation/pairings, POST …/pairings/{pairing_id}/confirm, …/deny, PATCH /api/federation/peers/{peer_id} | **never** (pairing decides which other instance this one trusts; the confirmation is the Commander's own comparison of two screens) |
 | Sessions shared with a peer (#2054): the grants of this instance (list); end one | GET /api/federation/grants, POST /api/federation/grants/{grant_id}/revoke | P6 R/W (revoking narrows) |
@@ -510,6 +510,8 @@ GET    /api/maintenance/compact                                                 
 POST   /api/maintenance/compact                                                   P6
 GET    /api/maintenance/prune                                                     P6
 POST   /api/maintenance/prune                                                     P6
+GET    /api/maintenance/prune/schedule                                            P6
+POST   /api/maintenance/prune/schedule                                            P6
 GET    /api/memory                                                                P3
 POST   /api/memory-search                                                        have  # search_memory, shared scoped service (#2036)
 GET    /api/memory-search/status                                                 n/a   # safe search health counts
