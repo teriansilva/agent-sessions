@@ -169,7 +169,8 @@ HEARD_ROUTES = frozenset(
         "goodbye",
     }
 )
-HEARD_DROPS = frozenset({"echo", "foreign", "no_speech"})
+#: `backchannel` (#2468): an "mhm" said into an answer that was speaking; the answer goes on.
+HEARD_DROPS = frozenset({"echo", "foreign", "no_speech", "backchannel"})
 #: `handoff` (#2341): a put-through to an API session and the return, one line each.
 SAID_KINDS = frozenset({"greeting", "readback", "outcome", "still_there", "farewell", "handoff"})
 #: Bounds per conversation (#2137): past them a call counts instead of storing.

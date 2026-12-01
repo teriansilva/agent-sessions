@@ -110,7 +110,7 @@ def test_an_install_that_saved_the_old_default_gets_the_new_register(tmp_home, m
 def test_the_counters_agree_with_the_hand_marked_samples(sample):
     text = sample["text"]
     assert corpus.reaction(text) == sample["reaction"]
-    assert corpus.hesitations(text) == sample["hesitations"]
+    assert corpus.hesitations(text, sample["lang"]) == sample["hesitations"]
     assert corpus.written(text) is sample["written"]
     assert corpus.sentences(text) == sample["sentences"]
 
@@ -120,6 +120,17 @@ def test_an_opening_hm_is_a_reaction_and_a_german_um_is_a_word():
     assert corpus.hesitations("Hm, ich würde warten.") == 0
     assert corpus.hesitations("Sie braucht deine Freigabe, um npm test auszuführen.") == 0
     assert corpus.hesitations("It's idle, and, um, it just added tests.") == 1
+
+
+def test_the_german_pronoun_er_is_no_hesitation():
+    """Review 9329 on #2465: "Er arbeitet an den Tests." counted as an English "er"."""
+    german = "Er arbeitet an den Tests. Sie sind noch rot."
+    assert corpus.hesitations(german, "de") == 0
+    assert corpus.hesitations(german) == 0  # nor without a language
+    assert corpus.hesitations("Die Session läuft, und, äh, er ist noch rot.", "de") == 1
+    assert corpus.hesitations("It's, er, still running.", "en") == 1
+    rows = [{"conv": 0, "lang": "de", "text": german}, {"conv": 0, "lang": "de", "text": german}]
+    assert corpus.summary(rows)["hesitation"] == 0.0
 
 
 def test_the_corpus_has_enough_conversations_in_both_languages():

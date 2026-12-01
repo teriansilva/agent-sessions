@@ -184,6 +184,20 @@ WAITED_NOTE = (
     "answer any more (an acknowledgement, or a question the conversation has settled since), "
     "reply with exactly {no_reply}.]"
 )
+#: Prefixed to a call question that interrupted HQ's own spoken answer (#2468). `heard` is a
+#: prefix of that answer, already in the history: the words KNOWN to have played (up to the last
+#: piece the browser acknowledged), a lower bound. No new data reaches the model, only where the
+#: cut was.
+CUT_NOTE = (
+    "[The Commander interrupted your last answer while it was being spoken. They heard at least "
+    "this much of it, and possibly a little more: «{heard}». Do not assume they heard the rest; "
+    "say what still matters, briefly, if their question does not make it moot.]"
+)
+CUT_NOTE_UNKNOWN = (
+    "[The Commander interrupted your last answer while it was being spoken. It is not known how "
+    "much of it they heard; it may be none. Do not assume they heard it; say what still matters, "
+    "briefly, if their question does not make it moot.]"
+)
 #: #2372: the server's card facts on HQ's request, and how many it lists at most (unsettled and
 #: unobserved first; the rest are counted, never silently dropped).
 CARD_FACTS_NOTE = (
@@ -593,6 +607,10 @@ class _Turn:
     #: the turn starts (#2354; the call stamps the words, `begin(waited_since=…)`). None for
     #: words said while nothing ran. Memory only.
     waited_s: float | None = None
+    #: On a call, what of HQ's last answer is known to have played when these words interrupted
+    #: it (#2468): a prefix of that answer, "" when nothing is known to have. None when the
+    #: words interrupted nothing. Memory only.
+    cut_heard: str | None = None
     #: The question this turn ends on, once `ask_operator` has been called.
     asked: dict | None = None
     #: The project and agent lists THIS turn's tools returned (#1443 Phase 3a): what an index in
@@ -8152,6 +8170,9 @@ def _user_content(turn: _Turn, shown: frozenset[str] = frozenset()) -> str:
         base = f'Answering your question "{turn.replying_to}": {turn.question}'
     if turn.waited_s is not None:
         base = f"{_waited_note(turn.waited_s)}\n\n{base}"
+    if turn.cut_heard is not None:
+        note = CUT_NOTE.format(heard=turn.cut_heard) if turn.cut_heard else CUT_NOTE_UNKNOWN
+        base = f"{note}\n\n{base}"
     if turn.dropped_foreign:
         base = f"{FOREIGN_NOTE}\n\n{base}"
     # Files shared with this question (#1707): every name and byte goes through the fail-closed
@@ -9996,6 +10017,7 @@ async def _new_turn(
     draft: _Draft | None = None,
     continues_missions: tuple[str, ...] = (),
     waited_s: float | None = None,
+    cut_heard: str | None = None,
 ) -> _Turn:
     turn = _Turn(
         cid=cid,
@@ -10019,6 +10041,7 @@ async def _new_turn(
         draft=draft,
         continues_missions=tuple(dict.fromkeys(continues_missions)) if via == "card" else (),
         waited_s=waited_s if via == "call" else None,
+        cut_heard=cut_heard if via == "call" else None,
     )
     turn.progress = lambda ev: _emit(turn, ev)
     turn.tainted = bool(descriptors) or await asyncio.to_thread(_history_tainted, cid, turn_id)
@@ -10367,6 +10390,7 @@ async def begin(
     mission: str = "",
     steps_key: str = "",
     waited_since: float | None = None,
+    cut_heard: str | None = None,
 ) -> tuple[asyncio.Task | None, dict | None]:
     """Start a turn, or find the one this ``turn_id`` already names.
 
@@ -10537,6 +10561,9 @@ async def begin(
                 draft=_Draft(head) if draft else None,
                 continues_missions=continues_missions,
                 waited_s=_waited(via, waited_since),
+                # Only a call turn that starts NOW was said into HQ's answer (#2468); a queued
+                # one runs later, after other answers.
+                cut_heard=cut_heard if via == "call" and isinstance(cut_heard, str) else None,
             )
         except BaseException:
             with contextlib.suppress(OSError):

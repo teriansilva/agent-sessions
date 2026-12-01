@@ -260,70 +260,104 @@
    "reaction": "right",
    "hesitations": 1,
    "written": false,
-   "sentences": 1
+   "sentences": 1,
+   "lang": "en"
   },
   {
    "text": "Hmm, I'd hold that one… two, no, three checks are still red. If they go green today, ship it.",
    "reaction": "hmm",
    "hesitations": 1,
    "written": false,
-   "sentences": 2
+   "sentences": 2,
+   "lang": "en"
   },
   {
    "text": "Billing webhooks has been running for twelve minutes; Flaky e2e fixes is waiting for your permission. Five pull requests are open: one is failing.",
    "reaction": null,
    "hesitations": 0,
    "written": true,
-   "sentences": 2
+   "sentences": 2,
+   "lang": "en"
   },
   {
    "text": "Hm, ich würde warten. Die Tests sind noch rot.",
    "reaction": "hm",
    "hesitations": 0,
    "written": false,
-   "sentences": 2
+   "sentences": 2,
+   "lang": "de"
   },
   {
    "text": "Also, die Abrechnung läuft seit gut zwölf Minuten – und die, äh, die Test-Session wartet auf dich.",
    "reaction": "also",
    "hesitations": 1,
    "written": false,
-   "sentences": 1
+   "sentences": 1,
+   "lang": "de"
   },
   {
    "text": "Ja, Flaky e2e fixes wartet auf deine Freigabe, um npm test auszuführen. Sonst wartet nichts.",
    "reaction": "ja",
    "hesitations": 0,
    "written": false,
-   "sentences": 2
+   "sentences": 2,
+   "lang": "de"
   },
   {
    "text": "I'd put Docs site search on it. It's idle, and, um, it just added tests there.",
    "reaction": null,
    "hesitations": 1,
    "written": false,
-   "sentences": 2
+   "sentences": 2,
+   "lang": "en"
   },
   {
    "text": "Yeah, so that's… yeah, that's still running. I'd, uh, leave it alone, erm, for now.",
    "reaction": "yeah",
    "hesitations": 3,
    "written": false,
-   "sentences": 2
+   "sentences": 2,
+   "lang": "en"
   },
   {
    "text": "Gern. Sag Bescheid, wenn du noch was brauchst.",
    "reaction": null,
    "hesitations": 0,
    "written": false,
-   "sentences": 2
+   "sentences": 2,
+   "lang": "de"
   },
   {
    "text": "Na ja, das läuft noch. Vier, nein, fünf sind offen.",
    "reaction": "na ja",
    "hesitations": 1,
    "written": false,
-   "sentences": 2
+   "sentences": 2,
+   "lang": "de"
+  },
+  {
+   "text": "Er arbeitet an den Tests. Sie sind noch rot.",
+   "reaction": null,
+   "hesitations": 0,
+   "written": false,
+   "sentences": 2,
+   "lang": "de"
+  },
+  {
+   "text": "Die Session läuft, und er, der Check, ist noch rot.",
+   "reaction": null,
+   "hesitations": 0,
+   "written": false,
+   "sentences": 1,
+   "lang": "de"
+  },
+  {
+   "text": "It's, er, still running. Give it a minute.",
+   "reaction": null,
+   "hesitations": 1,
+   "written": false,
+   "sentences": 2,
+   "lang": "en"
   }
  ]
 }

@@ -211,3 +211,61 @@ def test_the_greeting_is_one_request_and_the_voices_first_reference(monkeypatch)
     asyncio.run(go())
     assert [text for text, _ in asked] == [greeting]
     assert [(v, t) for v, t, _ in bank.noted] == [("atlas", greeting)]
+
+
+def _marks_of(pushed) -> list:
+    return [
+        f.message["id"]
+        for f in pushed
+        if isinstance(f, OutputTransportMessageFrame) and f.message.get("t") == "said"
+    ]
+
+
+@pytest.mark.parametrize("streams", [None, True, False])
+def test_a_say_marks_every_piece_but_the_last_with_the_words_so_far(monkeypatch, streams):
+    """#2468: a mark behind every piece, in order with its audio, so the app learns how far a say
+    has PLAYED. The last piece keeps the say's own marker; the marks carry a word count, no text;
+    the pieces joined give back the say's words whether the server streams, buffers or is cold."""
+    text = (
+        "Billing has been running for twelve minutes and is still not done with it. The test "
+        "session is waiting on your permission to run the whole suite again right now. Five "
+        "pull requests are open, and the changelog one is the only one with a red check so far."
+    )
+    tts = make_tts(monkeypatch)
+    tts.pace.streams = streams
+    bridge, pushed = bridge_of(tts)
+    pieces = voice_worker.speech_pieces(text, tts.pace, voice_worker.FIRST_WORDS)
+    assert " ".join(pieces).split() == text.split()
+
+    async def go():
+        await bridge._on_app({"t": "say", "id": "s9", "text": text})
+        tts.drop_prefetch()
+
+    asyncio.run(go())
+    spoken = [f.text for f in pushed if isinstance(f, TTSSpeakFrame)]
+    assert spoken == pieces
+    counts, total = [], 0
+    for p in pieces[:-1]:
+        total += len(p.split())
+        counts.append(f"s9#{total}")
+    assert _marks_of(pushed) == [*counts, "s9"]
+    # In order with the audio: each mark right behind its own piece, the say's marker last.
+    kinds = [type(f) for f in pushed]
+    for i, k in enumerate(kinds[:-1]):
+        if k is TTSSpeakFrame:
+            assert kinds[i + 1] is OutputTransportMessageFrame
+    assert all(set(f.message) == {"t", "id"} for f in pushed if not isinstance(f, TTSSpeakFrame))
+
+
+def test_a_say_of_one_piece_and_a_cued_say_have_no_piece_marks(monkeypatch):
+    tts = make_tts(monkeypatch)
+    tts.cues = FakeBank({("atlas", "Hmm, let me see."): b"\2\0" * 12000})
+    bridge, pushed = bridge_of(tts)
+
+    async def go():
+        await bridge._on_app({"t": "say", "id": "s1", "text": "Three things need you."})
+        await bridge._on_app({"t": "say", "id": "s2", "text": "Hmm, let me see.", "cue": True})
+        tts.drop_prefetch()
+
+    asyncio.run(go())
+    assert _marks_of(pushed) == ["s1", "s2"]

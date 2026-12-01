@@ -56,6 +56,7 @@ from . import (
 )
 from .voice_cues import CUE_AFTER_S, CUE_LINES, CUE_SKIP
 from .voice_text import WHOLE_MIN_WORDS
+from .voice_text import is_continuer as voice_text_is_continuer
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +75,54 @@ SPEECH_CHARS_PER_S = 10.0
 STILL_THERE_LINE = "Are you still there?"
 #: What HQ says to a plain goodbye before the call ends (2026-11-25: no HQ turn for it).
 GOODBYE_LINE = "Take care, Commander."
+
+
+#: An answer cut by a turn that brought no words is said again from where it was cut (#2468), at
+#: most this often per answer (counted across the says that replace each other): a noisy room
+#: must not loop it. Past that the rest stays on screen.
+RESUME_MAX = 3
+#: The answer says whose played position is kept, and the piece marks kept per say; a say with
+#: more marks resumes from the last one recorded.
+SPOKEN_KEPT = 4
+MARKS_MAX = 64
+#: Prefixed to nothing: the separator of a piece mark's id, ``<say id>#<words played>``.
+MARK_SEP = "#"
+
+
+def piece_mark(say_id: object) -> tuple[str, int] | None:
+    """A piece mark's say id and word count (``"ab12#17"``), or None for a whole say's id."""
+    if not isinstance(say_id, str) or MARK_SEP not in say_id:
+        return None
+    sid, _, n = say_id.partition(MARK_SEP)
+    if not sid or not n.isdigit() or len(n) > 6:
+        return None
+    return sid, int(n)
+
+
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def rest_after(text: str, words: int) -> str:
+    """What is left of `text` once its first `words` words have played, from the start of the
+    sentence that word falls in (a long sentence is cut into clause pieces: a rest never starts
+    in the middle of one). Everything when nothing played; nothing when all of it did."""
+    all_words = text.split()
+    if words <= 0:
+        return " ".join(all_words)
+    if words >= len(all_words):
+        return ""
+    start = 0
+    for sentence in _SENTENCE.split(" ".join(all_words)):
+        n = len(sentence.split())
+        if start + n > words:
+            break
+        start += n
+    return " ".join(all_words[start:])
+
+
+def heard_before(text: str, words: int) -> str:
+    """The first `words` words of `text`: what is KNOWN to have played."""
+    return " ".join(text.split()[: max(0, words)])
 
 
 def speech_seconds(text: str) -> float:
@@ -598,6 +647,20 @@ class Call:
     #: Lines handed to `say` so far (#2464); only grows. A session leg's cue timer is void once
     #: the call has said anything since it started.
     says: int = 0
+    #: The newest answer says and how far each is KNOWN to have played (#2468): ``{"id", "text",
+    #: "leg", "turn_id", "marks" (word counts the worker announced), "acked" (the highest one the
+    #: browser acked), "done" (played out, or cut), "resumes"}``. Only answers: a status line, a
+    #: cue, a read-back, an outcome or a farewell is never said again.
+    spoken: list = field(default_factory=list, repr=False)
+    #: Says that must never be resumed although they are answers: a farewell that ends the call.
+    no_resume: set = field(default_factory=set, repr=False)
+    #: The answer an interruption cut, until the interrupting turn has ended: ``{"rec", "gen",
+    #: "party", "mutes", "says"}`` as the call was at the cut. No words kept: its rest is said
+    #: again (`_settle_cut`). Words kept: HQ is told how much was heard (`cut_heard`).
+    cut: dict | None = None
+    #: What of HQ's last answer is known to have played when the Commander interrupted it with
+    #: words (#2468): rides on the turn those words start, until the next answer is spoken.
+    cut_heard: str | None = None
     #: Thinking cues (#2339): the (say voice field, language) pairs the worker was asked to get
     #: ready ("" for the contact's default), the (EFFECTIVE voice, line) pairs it reported ready,
     #: and the line said last (never twice in a row).
@@ -667,8 +730,14 @@ class Call:
         cue: bool = False,
         card: str | None = None,
         leg: object = None,
+        still: Callable[[], bool] | None = None,
+        resumes: int = 0,
     ) -> str | None:
-        """`heard=False`: its `played` ack is no sign of the operator (#1702 status lines — HQ
+        """`still` (#2468): a resumed rest's fences, read again after EVERY await here, the last
+        time with nothing awaited before the worker send: a rest that lost one is never sent.
+        `resumes`: how often this answer was said again already.
+
+        `heard=False`: its `played` ack is no sign of the operator (#1702 status lines — HQ
         talking while it waits proves nobody is listening). `cue`: a thinking-cue line (#2339),
         played from the worker's checked take or not at all.
 
@@ -681,6 +750,17 @@ class Call:
             return None
         sid = sid or uuid.uuid4().hex[:12]
         self.says += 1
+        if still is not None and not still():
+            return None
+        rec = None
+        if kind == "answer" and not cue and sid not in self.no_resume:
+            if still is None:
+                self.cut_heard = None  # a new answer: the note about the last one has served
+            rec = {"id": sid, "text": text, "leg": leg, "turn_id": turn_id, "marks": set(),
+                   "acked": 0, "done": False, "resumes": resumes,
+                   "party": self.party_gen}  # fmt: skip
+            self.spoken.append(rec)
+            del self.spoken[:-SPOKEN_KEPT]
         self.hq_quiet_at = max(self.hq_quiet_at, time.monotonic() + speech_seconds(text))
         # Known BEFORE anything is awaited (#1668, Hermes 6983): a short line can be played, and
         # acked, while the sends below are still in flight.
@@ -693,7 +773,8 @@ class Call:
         who = "hq" if self.leg is None else "session"
         await self.client({"t": "caption", "who": who, "id": sid, "text": text, "kind": kind,
                            "turn_id": turn_id})  # fmt: skip
-        if self.state == "ended" or not self._speaks_for(leg):
+        if self.state == "ended" or not self._speaks_for(leg) or not (still is None or still()):
+            self._unspoken(rec)
             return None  # hung up (or the party changed) during the caption send: never spoken
         if kind in ask_store.SAID_KINDS and self.leg is None:
             # What HQ said outside an answer (#2137): the greeting, a read-back, an outcome, the
@@ -723,11 +804,96 @@ class Call:
         msg = {"t": "say", "id": sid, "text": text, "language": lang, "voice": voice}
         if cue:
             msg["cue"] = True
-        if self.state == "ended" or not self._speaks_for(leg):
+        if self.state == "ended" or not self._speaks_for(leg) or not (still is None or still()):
             self._said_pending.pop(sid, None)
+            self._unspoken(rec)
             return None  # hung up while the cues were asked for: never sent after the stop
         await self.worker(msg)
         return sid
+
+    def _unspoken(self, rec: dict | None) -> None:
+        if rec is not None:
+            with contextlib.suppress(ValueError):
+                self.spoken.remove(rec)
+
+    def _spoken_rec(self, sid: object) -> dict | None:
+        return next((r for r in self.spoken if r["id"] == sid), None)
+
+    def _never_resume(self, sid: str) -> None:
+        """This say ends the call (a farewell): cut by a noise, it is never said again."""
+        if len(self.no_resume) > 4 * SPOKEN_KEPT:
+            self.no_resume.clear()
+        self.no_resume.add(sid)
+        self._unspoken(self._spoken_rec(sid))
+
+    def _note_cut(self) -> None:
+        """An interruption flushed what was queued (#2468): the newest answer that had not played
+        out is the one cut. What the call looked like is taken HERE; its rest is said again only
+        if nothing of that moved by the time the interrupting turn has ended."""
+        rec = next((r for r in reversed(self.spoken) if not r["done"]), None)
+        for r in self.spoken:
+            r["done"] = True  # flushed with it: none of them plays on
+        # Only an answer of THIS party, said since it became the party: one a hand-off discarded
+        # is never said again, even once its party is back on the line (review 9333).
+        if rec is None or not self._speaks_for(rec["leg"]) or rec["party"] != self.party_gen:
+            return
+        self.cut = {"rec": rec, "gen": self.generation, "party": self.party_gen,
+                    "mutes": self.mutes, "says": self.says}  # fmt: skip
+
+    def _cut_kept(self) -> None:
+        """Words were kept from the interrupting turn: a real barge-in. Nothing is said again; on
+        an HQ call the turn those words start is told how much of the answer is known to have
+        played (a lower bound: the piece after the last acked mark was cut somewhere)."""
+        cut, self.cut = self.cut, None
+        if cut is not None and cut["rec"]["leg"] is None and cut["party"] == self.party_gen:
+            self.cut_heard = heard_before(cut["rec"]["text"], cut["rec"]["acked"])
+
+    def _settle_cut(self) -> None:
+        """The interrupting turn is over and brought no words the call kept (no transcript, a
+        stock phrase, HQ's own echo, another language): say the rest again. Decided where the
+        call already knows no more words can come: every worker turn begun has ended, nobody is
+        speaking, nothing is being handled (`_release_if_complete`'s own conditions)."""
+        cut = self.cut
+        if (
+            cut is None
+            or self.state == "ended"
+            or self.in_flight
+            or self.user_speaking
+            or self.turn_ended < self.user_turn
+        ):
+            return
+        self.cut = None
+        rec = cut["rec"]
+        rest = rest_after(rec["text"], rec["acked"])
+        if not rest or rec["resumes"] >= RESUME_MAX:
+            return
+        expected, starts = cut["says"] + 1, self.user_starts
+
+        def still() -> bool:
+            leg = self.leg
+            return (
+                self.state != "ended"
+                and not self.muted
+                and self.mutes == cut["mutes"]
+                and self.generation == cut["gen"]
+                and self.party_gen == cut["party"]
+                and self.says == expected  # no other say since the cut
+                and self.user_starts == starts  # nobody began speaking since the settle
+                and not (self._turn_running() if leg is None else bool(leg.running))
+            )
+
+        if self.says != cut["says"]:
+            return
+        self._side(
+            self.say(
+                rest,
+                kind="answer",
+                turn_id=rec["turn_id"],
+                leg=rec["leg"],
+                still=still,
+                resumes=rec["resumes"] + 1,
+            )  # fmt: skip
+        )
 
     def _speaks_for(self, leg: object) -> bool:
         return leg is ANY_PARTY or leg is self.leg
@@ -761,6 +927,12 @@ class Call:
         self.ask = None
         self.ending = None
         self.work = None
+        self.cut = None  # an answer cut for the old party is never said to the new one (#2468)
+        self.cut_heard = None
+        # …and what the old party was saying is flushed for good: the flush's echo skips
+        # `_note_cut`, so the records retire HERE, in the fence (review 9333). Left open, an HQ
+        # answer whose final ack never came was replayed by the next noise after "back to HQ".
+        self.spoken.clear()
         self.leg = leg
         d = self.draft
         claimed = d is not None and self._take_draft(d)
@@ -896,6 +1068,13 @@ class Call:
             if ch is not None and ch.get("armed_at") is None:
                 await self.void_challenge()  # talked over the read-back: never armed
             await self.client({"t": "user", "speaking": True})
+        elif t == "said" and (mark := piece_mark(ev.get("id"))) is not None:
+            # A PIECE of a say went out (#2468): forwarded so the browser acks it once played.
+            # Never a whole say's `said`: it arms nothing, ends nothing and clears nothing.
+            rec = self._spoken_rec(mark[0])
+            if rec is not None and len(rec["marks"]) < MARKS_MAX:
+                rec["marks"].add(mark[1])
+                await self.client({"t": "said", "id": ev.get("id")})
         elif t == "said":
             # The worker has SENT this say's audio. Forwarded in order behind it, so the
             # browser's playback queue can ack when it has actually PLAYED it (`played`).
@@ -919,6 +1098,7 @@ class Call:
             if n is not None and n > self.turn_ended:
                 self.turn_ended = n
             self._release_if_complete()
+            self._settle_cut()
         elif t == "user_stopped":
             self.user_speaking = False
             self.user_stopped_at = _stop_instant(ev.get("at"))
@@ -930,6 +1110,7 @@ class Call:
             # on it again would cut the new party's greeting, already captioned and queued.
             self.flush_echoes -= 1
         elif t == "interrupt":
+            self._note_cut()  # the answer this cuts: its rest may be said again (#2468)
             voice_session.on_interrupt(self)  # an unplayed permission read-back is void (#2341)
             # The browser flushes what it had queued: those says never play, so their late or
             # duplicate acks are not speech (#1668).
@@ -985,6 +1166,7 @@ class Call:
             if self.fixed_language is None:
                 self.language = self._language_after(text)
             if text:
+                self._cut_kept()  # words: a real barge-in, the rest is not said again (#2468)
                 # `late`: its turn already went out; it began before anything now armed.
                 await self.on_utterance(
                     text, late=bool(ev.get("late")), turn=_turn_number(ev.get("turn")),
@@ -1053,7 +1235,23 @@ class Call:
             return "echo"  # HQ's own speech heard back
         if is_no_speech_phrase(raw) or is_no_speech_phrase(kept):
             return "no_speech"  # a stock no-speech phrase
+        if self._backchannel(kept):
+            return "backchannel"  # "mhm" into an answer that was speaking: it goes on (#2468)
         return None
+
+    def _backchannel(self, kept: str) -> bool:
+        """A continuer ("mhm", "uh-huh") from the turn that cut an answer short: the listener's
+        "go on", not a request. Only then, and only when it can answer nothing: the answer it
+        cut asks no question, no card waits for a spoken yes and HQ has no question open.
+        Anywhere else the same word is heard as any other."""
+        cut = self.cut
+        return (
+            cut is not None
+            and self.challenge is None
+            and self.ask is None
+            and not asks_something(cut["rec"]["text"])
+            and voice_text_is_continuer(kept)
+        )
 
     # -- the call's own record (#2137) ----------------------------------------------------------
 
@@ -1233,6 +1431,20 @@ class Call:
         """The browser played a say out to its end (its playback queue reached the `said` marker).
         The ONLY thing that arms a challenge: an interrupted, flushed, muted or suspended playback
         never acks, so it never arms (#1397 P2)."""
+        mark = piece_mark(say_id)
+        if mark is not None:
+            # A PIECE played (#2468): only the say's known position moves. Accepted only for a
+            # mark the worker announced for that say; a duplicate, an older one or one of a say
+            # no longer kept changes nothing. Never a whole say's ack.
+            rec = self._spoken_rec(mark[0])
+            if rec is not None and mark[1] in rec["marks"]:
+                rec["acked"] = max(rec["acked"], mark[1])
+            return
+        rec = self._spoken_rec(say_id)
+        if rec is not None:
+            rec["done"] = True
+            if self.cut is not None and self.cut["rec"] is rec:
+                self.cut = None  # it played out after all: its ack and the interrupt crossed
         if isinstance(say_id, str):
             self._quiet_from(say_id)  # played out: from here it is only the room's echo tail
             said = self._said_pending.pop(say_id, None)
@@ -2378,6 +2590,7 @@ class Call:
                     "said_at": None,
                     "speech_s": speech_seconds(words),
                 }
+                self._never_resume(sid)  # a farewell cut by a noise is not said again (#2468)
             # Where this turn's time went (#1996), closed by HQ's first audio (`bot_started`).
             stopped = self.user_stopped_at if heard.get("turn") is not None else None
             self.answer_clock = (stopped, now, time.monotonic()) if words.strip() else None
@@ -3623,6 +3836,9 @@ class Call:
             app=self.app,
             draft=draft is not None,
             waited_since=waited_since,  # said while HQ worked (#2354)
+            # They interrupted HQ's last answer with these words (#2468): how much was heard.
+            # Kept until the next answer is spoken, so a draft asked again carries it too.
+            cut_heard=self.cut_heard,
         )
         if task is None:
             if (view or {}).get("status") != "queued":

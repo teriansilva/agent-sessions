@@ -48,9 +48,16 @@ _REACTION = re.compile(
     r"^\W*(" + "|".join(sorted(map(re.escape, _REACTIONS), key=len, reverse=True)) + r")\b[,…. –—]",
     re.I,
 )
-#: A filler inside the answer (the opener is a reaction, not a hesitation). "um" only where it is
-#: set off by a comma or an ellipsis: German "um … zu" is a word.
-_FILLER = re.compile(r"\b(?:uh|uhm|erm|er|äh|ähm|hm+)\b(?=[,…. ])|(?<=[,…] )um\b(?=[,…])", re.I)
+#: A filler inside the answer (the opener is a reaction, not a hesitation), per language: German
+#: "er" is a pronoun and "um" a preposition, so English "er"/"erm" count only in English and
+#: "um" only where it is set off by a comma or an ellipsis on both sides (review 9329 on #2465).
+_FILLERS = {
+    "en": re.compile(r"\b(?:uh|uhm|erm|er|hm+)\b(?=[,…. ])|(?<=[,…] )um\b(?=[,…])", re.I),
+    "de": re.compile(r"\b(?:äh|ähm|öh|hm+)\b(?=[,…. ])", re.I),
+}
+_FILLER_ANY = re.compile(
+    r"\b(?:uh|uhm|äh|ähm|hm+)\b(?=[,…. ])|(?<=[,…] )(?:um|er|erm)\b(?=[,…])", re.I
+)
 #: A restart: "three, no, four", "vier, nein, fünf", "the, I mean, the other one".
 _RESTART = re.compile(r"\b\w+, (?:no|nein|nee|I mean|ich meine),? \w", re.I)
 #: A trailing start picked up again: "So that's… yeah, that's still running".
@@ -63,13 +70,16 @@ def reaction(text: str) -> str | None:
     return m.group(1).lower() if m else None
 
 
-def hesitations(text: str) -> int:
-    """How often an answer hesitates or corrects itself, the opening reaction not counted."""
+def hesitations(text: str, lang: str | None = None) -> int:
+    """How often an answer hesitates or corrects itself, the opening reaction not counted.
+    `lang` ("en", "de") picks that language's fillers; without it only fillers that are a word
+    in neither language count unless set off by punctuation."""
     body = text.strip()
     m = _REACTION.match(body + " ")
     if m:
         body = body[m.end(1) :]
-    return len(_FILLER.findall(body)) + len(_RESTART.findall(body)) + len(_TRAIL.findall(body))
+    filler = _FILLERS.get(lang or "", _FILLER_ANY)
+    return len(filler.findall(body)) + len(_RESTART.findall(body)) + len(_TRAIL.findall(body))
 
 
 def written(text: str) -> bool:
@@ -95,8 +105,8 @@ def summary(rows: list[dict]) -> dict:
         "answers": len(rows),
         "long": len(long),
         "reaction": sum(reaction(r["text"]) is not None for r in long) / n,
-        "hesitation": sum(hesitations(r["text"]) > 0 for r in long) / n,
-        "most_hesitations": max((hesitations(r["text"]) for r in rows), default=0),
+        "hesitation": sum(hesitations(r["text"], r.get("lang")) > 0 for r in long) / n,
+        "most_hesitations": max((hesitations(r["text"], r.get("lang")) for r in rows), default=0),
         "written": sum(written(r["text"]) for r in rows) / (len(rows) or 1),
         "same_opener_run": best,
     }
@@ -199,7 +209,7 @@ def main() -> int:
                     rows.append(
                         {"conv": (rep, ci), "lang": conv["lang"], "say": turn["say"], "text": text}
                     )
-                    marks = f"{reaction(text) or '-'}/{hesitations(text)}"
+                    marks = f"{reaction(text) or '-'}/{hesitations(text, conv['lang'])}"
                     print(f"[{conv['lang']}] {turn['say']}\n   {marks:<10} {text}\n")
         return rows
 

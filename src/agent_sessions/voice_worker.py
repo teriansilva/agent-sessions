@@ -571,8 +571,17 @@ class Bridge(FrameProcessor):
                 return
             chunks = speech_pieces(str(msg.get("text") or ""), self._tts.pace, FIRST_WORDS)
             self._tts.prefetch(chunks)
-            for c in chunks:
+            words = 0
+            for i, c in enumerate(chunks):
                 await self.push_frame(TTSSpeakFrame(c))
+                words += len(c.split())
+                if i < len(chunks) - 1:
+                    # A mark behind every piece but the last (#2468), in order with the audio
+                    # like the say's own marker below: the app learns how far the say has
+                    # PLAYED, so an answer cut by a noise is said again from there. It carries
+                    # the say's id and a word count, never text.
+                    mark = {"t": "said", "id": f"{msg.get('id')}#{words}"}
+                    await self.push_frame(OutputTransportMessageFrame(message=mark))
             # In order with the audio (a NON-urgent message is sent by the output transport after
             # the frames before it): the app learns this say has been played out. An interruption
             # drops it, so a read-back that was talked over never arms a confirmation (#1397 P2).

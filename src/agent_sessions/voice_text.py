@@ -145,6 +145,18 @@ def _whole_phrase(said: str, phrases: dict, languages: frozenset | None) -> bool
     return any(text in phrases[lang] for lang in langs or phrases)
 
 
+#: A listener's "go on" (#2468): said INTO an answer that is speaking, it is no request and the
+#: answer continues. Only pure continuers, the same in every language the call listens in:
+#: "okay" or "I see" can mean "enough", so they are not here and still stop the answer. Anywhere
+#: else on a call these words are heard as any others ("mhm" answers a yes/no question).
+CONTINUERS = frozenset({"mhm", "mm hmm", "mmhmm", "mhmm", "uh huh", "uhhuh", "aha"})
+
+
+def is_continuer(said: str) -> bool:
+    """Whether an utterance is NOTHING but a continuer ("Mhm.", "Mm-hmm.", "Uh-huh.")."""
+    return " ".join(_PUNCT.sub(" ", said or "").split()).casefold() in CONTINUERS
+
+
 #: A bare acknowledgement (#2464): said to a session while it works, it is no turn. Whole phrases,
 #: matched like the stop phrases, never a bag of words: "okay, do that" is a request.
 ACK_PHRASES: dict[str, frozenset[str]] = {

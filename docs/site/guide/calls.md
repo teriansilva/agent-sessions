@@ -81,6 +81,16 @@ enter that server's key again or remove it.
   HQ already starts working on your words during that pause, so a longer setting rarely makes it
   answer later. If you pick up again before the pause is over, the rest joins the same question. Start talking while HQ speaks and it stops
   (turn **Interrupt HQ** off if your room is noisy).
+- **A noise doesn't cost you the answer.** A cough, a door, a voice from the next room or your
+  own "mhm" stops HQ for a moment, like anything else the microphone takes for speech. When no
+  words follow, HQ picks the answer up again about a second later, from the last part your
+  browser had finished playing: it may repeat a sentence or two, it never skips. It does this at
+  most three times for one answer; after that the rest is on screen. A card HQ was reading back
+  when the noise came is not read again: say "what about that card?" or tap it.
+- **Interrupt HQ with words and it knows where you stopped it.** It stops at once, answers what
+  you said, and is told how much of its last answer you had heard, so it doesn't assume the rest.
+  "Okay" or "I see" count as words: they stop it. A session you are calling works the same way,
+  except that nothing is added to what you say to it.
 - **Trail off and HQ waits.** If you stop in the middle of a thought, HQ gives you about three
   seconds before it answers on Natural and Patient; a finished sentence is answered after the
   setting's pause. Quick answers at once either way.
