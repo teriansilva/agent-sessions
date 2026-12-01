@@ -25,7 +25,15 @@ import json
 import httpx
 import pytest
 
-from agent_sessions import ai_providers, ask_attachments, ask_orchestrator, ask_store, prefs, review
+from agent_sessions import (
+    ai_providers,
+    ask_attachments,
+    ask_orchestrator,
+    ask_store,
+    prefs,
+    review,
+    voice_judge,
+)
 from test_ask_orchestrator import BASE, KEY, ai, answer, app, call, found  # noqa: F401
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x01" * 20
@@ -370,8 +378,9 @@ def test_the_call_judgement_never_carries_the_image(ai):
         attachments=[{"id": "a" * 32, "name": "shot.png", "kind": "image", "size": len(PNG)}],
         image_bodies={"a" * 32: ("image/png", PNG)},
     )
-    cfg = review._require_config()
-    assert asyncio.run(ask_orchestrator._call_is_over(turn, cfg, "Signing off.")) is True
+    # What the call's own judgement is given of the question (#2471: `turn.end_judge["said"]`).
+    said = ask_orchestrator._user_content(turn)
+    assert asyncio.run(voice_judge.judge_call_end(said, "Signing off.")) is True
     said = _question(script.bodies[0])
     assert isinstance(said, str) and "shot.png" in said
     assert ask_attachments.IMAGE_NOT_SHOWN in said and "image_url" not in json.dumps(script.bodies)

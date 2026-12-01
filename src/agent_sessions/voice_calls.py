@@ -476,6 +476,13 @@ class Call:
     #: of its farewell. `heard` is what the bye's words were heard after; the call
     #: ends only while it still holds (`_still_heard`).
     ending: dict | None = None
+    #: An answer being spoken whose turn may have been a goodbye (#2471): ``{"say_id", "gen",
+    #: "heard", "said_at", "played", "speech_s"}``, while the call-end judgement is out. It
+    #: follows the say like `ending` does; a "yes" turns it into `ending`, or ends the call at
+    #: once when the answer has already played. `end_judge_task` is that ONE judgement: owned,
+    #: so a superseded one is cancelled and its request closed, never left running.
+    end_pending: dict | None = None
+    end_judge_task: asyncio.Task | None = field(default=None, repr=False)
     #: The still-there question in flight: ``{"say_id", "sent_at", "said_at", "played_at",
     #: "speech_s"}``.
     still_there: dict | None = None
@@ -926,6 +933,7 @@ class Call:
         self.held_later.clear()
         self.ask = None
         self.ending = None
+        self._drop_end_pending()
         self.work = None
         self.cut = None  # an answer cut for the old party is never said to the new one (#2468)
         self.cut_heard = None
@@ -1052,6 +1060,7 @@ class Call:
             self.user_starts += 1
             self.user_speaking = True
             self.ending = None  # speaking again after HQ's farewell: the call goes on (#1668)
+            self._drop_end_pending()  # and a judgement still out decides nothing (#2471)
             # NOT a sign of the operator for the silence clock (Hermes 7000): voice activity fires
             # on room noise too, and a forgotten tab must still be asked and hung up.
             n = _turn_number(ev.get("turn"))
@@ -1087,7 +1096,7 @@ class Call:
             work = self.work
             if work is not None and ev.get("id") == work.get("unsaid"):
                 work["unsaid"] = None  # its audio went out: the next status line may follow
-            for pending in (self.ending, self.still_there):
+            for pending in (self.ending, self.still_there, self.end_pending):
                 if pending is not None and ev.get("id") == pending["say_id"]:
                     pending["said_at"] = time.monotonic()
             await self.client({"t": "said", "id": ev.get("id")})
@@ -1440,6 +1449,9 @@ class Call:
             if rec is not None and mark[1] in rec["marks"]:
                 rec["acked"] = max(rec["acked"], mark[1])
             return
+        p = self.end_pending
+        if p is not None and say_id == p["say_id"]:
+            p["played"] = True  # a "yes" that comes after this ends the call at once (#2471)
         rec = self._spoken_rec(say_id)
         if rec is not None:
             rec["done"] = True
@@ -2201,6 +2213,7 @@ class Call:
         self.typed_turns += 1
         self.touch()
         self.ending = None
+        self._drop_end_pending()
         self.ask = None  # a newer turn: until it settles, no older question is what a reply answers
         return True
 
@@ -2305,6 +2318,63 @@ class Call:
 
     def _ending_holds(self, end: dict) -> bool:
         return end["gen"] == self.generation and self._still_heard(end["heard"])
+
+    def _drop_end_pending(self) -> None:
+        """Whatever was waiting on a call-end judgement is void, and the judgement's request is
+        cancelled (#2471): at most one runs per call, and none outlives what it was asked for."""
+        self.end_pending = None
+        task, self.end_judge_task = self.end_judge_task, None
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    def _judge_end(
+        self, sid: str, gen: int, heard: dict, said: str, reply: str, speech_s: float
+    ) -> None:
+        """Ask, beside the answer's speech, whether the Commander's words meant the call is over
+        (#2471). ONE judgement per call: a newer one cancels the one before it."""
+        self._drop_end_pending()
+        p = {"say_id": sid, "gen": gen, "heard": heard, "said_at": None, "played": False,
+             "speech_s": speech_s}  # fmt: skip
+        self.end_pending = p
+        self.end_judge_task = asyncio.create_task(self._end_verdict(p, said, reply))
+
+    async def _end_verdict(self, p: dict, said: str, reply: str) -> None:
+        from . import voice_judge
+
+        try:
+            over = await voice_judge.judge_call_end(said, reply)
+            # No await from here to the decision. A "yes" acts only for THIS pending answer (a
+            # newer one replaced it: nothing), on a live call still with HQ, with no farewell
+            # installed meanwhile, the same generation, and nothing heard or typed since the
+            # bye's words: exactly what `ending` is held to.
+            if (
+                not over
+                or self.end_pending is not p
+                or self.state == "ended"
+                or self.leg is not None
+                or self.ending is not None
+                or not self._ending_holds(p)
+            ):
+                return
+            self.end_pending = None
+            self.end_judge_task = None  # this task: `end()` below must not cancel itself
+            self._never_resume(p["say_id"])  # a farewell cut by a noise is not said again
+            if p["played"]:
+                await self.end("hq_ended")  # the farewell has played out already
+                return
+            # Not played yet: the existing rules finish it (its `played` ack, or the timed
+            # fallback from `said_at`, which a `said` after this still stamps).
+            self.ending = {"say_id": p["say_id"], "gen": p["gen"], "heard": p["heard"],
+                           "said_at": p["said_at"], "speech_s": p["speech_s"]}  # fmt: skip
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — a judgement that fails keeps the call open
+            log.info("voice call %s: the call-end judgement failed", self.id, exc_info=True)
+        finally:
+            if self.end_pending is p:
+                self.end_pending = None  # A's cleanup never clears B
+            if self.end_judge_task is asyncio.current_task():
+                self.end_judge_task = None
 
     async def _ask(
         self, text: str, gen: int, heard: dict | None = None, *, draft: bool = False
@@ -2574,15 +2644,17 @@ class Call:
             # something, or once the operator started speaking again after these words (their
             # next words may still be on the way). Installed BEFORE the farewell is sent: its ack
             # can come back while the send is still in flight.
-            if (
-                view.get("end_call") is True
-                and words.strip()
+            closing = bool(
+                words.strip()
                 and not cards
                 and not lines
                 and not view.get("ask")  # an open question, even one already said (#1911)
                 and not asks_something(words)
                 and self._still_heard(heard)
-            ):
+            )
+            judge = view.get("end_judge")
+            if view.get("end_call") is True and closing:
+                self._drop_end_pending()
                 self.ending = {
                     "say_id": sid,
                     "gen": gen,
@@ -2591,11 +2663,19 @@ class Call:
                     "speech_s": speech_seconds(words),
                 }
                 self._never_resume(sid)  # a farewell cut by a noise is not said again (#2468)
+            elif isinstance(judge, dict) and isinstance(judge.get("said"), str) and closing:
+                # A short turn HQ answered without hanging up (#2471): the answer is spoken NOW
+                # and the call-end judgement runs beside it. Installed BEFORE the say, like
+                # `ending`: its `said` and `played` can come back while the send is in flight.
+                self._judge_end(sid, gen, heard, judge["said"], str(view.get("answer") or ""),
+                                speech_seconds(words))  # fmt: skip
             # Where this turn's time went (#1996), closed by HQ's first audio (`bot_started`).
             stopped = self.user_stopped_at if heard.get("turn") is not None else None
             self.answer_clock = (stopped, now, time.monotonic()) if words.strip() else None
             if await self.say(words, turn_id=view.get("turn_id"), sid=sid) is None:
                 self.ending = None
+                if self.end_pending is not None and self.end_pending["say_id"] == sid:
+                    self._drop_end_pending()  # never spoken: nothing to judge
             for line in lines:
                 await self.say(line, turn_id=view.get("turn_id"))
             picks = [c for c in cards if c["kind"] == "pick"]
@@ -3986,6 +4066,8 @@ class Call:
             task.cancel()
         if self._watcher is not None:
             self._watcher.cancel()
+        # The call-end judgement only reads (#2471): it stops with the call, its request closed.
+        self._drop_end_pending()
         # Side tasks are NOT cancelled: a settlement checks the call before it starts, and one
         # already inside its card's route must finish that route, never stop half way.
         self.ended_reason = reason

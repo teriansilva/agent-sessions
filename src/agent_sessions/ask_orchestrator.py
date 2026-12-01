@@ -684,6 +684,11 @@ class _Turn:
     #: HQ judged that the operator's words mean the call is over (#1668): `end_call` was used on
     #: this CALL turn. Memory only, never stored: the settled view carries it to the call alone.
     end_call: bool = False
+    #: A short call turn answered without a tool, where HQ did not hang up (#2471): what the
+    #: CALL's own call-end judgement needs of the question, ``{"said"}`` (the question as the
+    #: model was asked it). The call judges beside the answer's speech; before, the turn waited
+    #: for the judgement and every such answer was spoken a model request late. Memory only.
+    end_judge: dict | None = None
     #: Needs-you decisions THIS turn's `needs_you` read returned (#2137): what `offer_decisions`
     #: may name, by the pending action's id.
     needs_you_seen: set = field(default_factory=set)
@@ -7947,7 +7952,7 @@ async def _no_tools_turn(turn: _Turn, history: list[dict], switched: bool, cfg: 
     except review.ReviewError as e:
         return [_status(turn, "failed", str(e))]
     if _judges_call_end(turn) and not records[0].get("quiet"):
-        turn.end_call = await _stoppable(turn, _call_is_over(turn, cfg, records[0]["text"]))
+        turn.end_judge = {"said": _user_content(turn)}  # judged by the call (#2471)
     return records
 
 
@@ -8984,8 +8989,9 @@ async def _run_turn(turn: _Turn) -> list[dict]:
             return fail("the endpoint returned an empty answer")
         if round_no == 0 and not _quiet(turn, content) and _judges_call_end(turn):
             # Small talk on a call where HQ did not hang up itself: the AI judges, once more and
-            # focused, whether the Commander's words mean the call is over (#1668).
-            turn.end_call = await _stoppable(turn, _call_is_over(turn, cfg, content.strip()))
+            # focused, whether the Commander's words mean the call is over (#1668). The CALL
+            # asks, beside the answer's speech (#2471): the turn no longer waits for it.
+            turn.end_judge = {"said": _user_content(turn)}
         return [_assistant(turn, content.strip()), _status(turn, "done")]
 
 
@@ -9161,40 +9167,6 @@ def _judges_call_end(turn: _Turn) -> bool:
         and not turn.end_call
         and len(turn.question.split()) <= CALL_END_JUDGE_MAX_WORDS
     )
-
-
-#: Room for the one-word verdict, and for a reasoning model's thinking before it (#1668): with
-#: only a few tokens such a model never gets to the word, and the call could never end.
-CALL_END_JUDGE_MAX_TOKENS = 1024
-
-
-async def _call_is_over(turn: _Turn, cfg: dict, reply: str) -> bool:
-    """One focused yes/no judgement (#1668): do the Commander's own words mean the call is over,
-    and does HQ's `reply` to them close it rather than ask or raise something? Fails closed —
-    any error, refusal, cut-off or other reply keeps the call open."""
-    said = _user_content(turn)
-    body = {
-        "model": cfg["model"],
-        "messages": [
-            {"role": "system", "content": prompts.effective("hq_call_end")},
-            {"role": "user", "content": f"The Commander said: {said}\n\nHQ answered: {reply}"},
-        ],
-        "temperature": 0,
-        "stream": False,
-        "max_tokens": CALL_END_JUDGE_MAX_TOKENS,
-    }
-    try:
-        with hq_usage.hq_call():
-            r = await review.post_chat_response(cfg, body)
-        if r.status_code != 200:
-            return False
-        choice = r.json()["choices"][0]
-        if choice.get("finish_reason") == "length":
-            return False
-        content = choice["message"].get("content")
-    except Exception:  # noqa: BLE001 — a judgement that can't be made keeps the call open
-        return False
-    return isinstance(content, str) and content.strip().strip(".!").lower() == "yes"
 
 
 # ---- turn lifecycle: one at a time per conversation, owned by the server -----------------------
@@ -9858,6 +9830,8 @@ async def _settle_turn(turn: _Turn, lock_fd: int) -> dict:
             hq_tasks.on_settled(turn.cid, turn.turn_id)
         if turn.end_call and view:
             view = {**view, "end_call": True}  # to the call alone (#1668), never stored
+        elif turn.end_judge and view and view.get("status") == "done":
+            view = {**view, "end_judge": dict(turn.end_judge)}  # the same (#2471), never stored
         if turn.offers and view:
             view = {**view, "offers": list(turn.offers)}  # to the call alone (#2137), never stored
         if turn.card_offers and view:

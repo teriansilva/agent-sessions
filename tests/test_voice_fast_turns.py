@@ -82,11 +82,21 @@ def test_a_task_started_inside_a_spoken_turn_is_inside_it_and_one_outside_is_not
     assert run(go()) == (True, True, False)
 
 
+def _judge(view: dict) -> bool:
+    """The call's own call-end judgement of a settled short turn (#2471), as `Call._present`
+    asks it beside the answer's speech."""
+    from agent_sessions import voice_judge
+
+    return asyncio.run(voice_judge.judge_call_end(view["end_judge"]["said"], view["answer"]))
+
+
 def test_a_spoken_turn_is_asked_without_thinking_whatever_the_level(app, ai):  # noqa: F811
     script = ai(answer("All quiet, Commander."), answer("no"))
     _thinking("medium")
     view = _turn(app.new(), "What's up?", via="call")
     assert view["status"] == "done"
+    assert len(script.bodies) == 1  # the answer's round; the judgement is the call's (#2471)
+    _judge(view)
     # the answer's round AND the call-end judgement of this short utterance
     assert len(script.bodies) == 2
     assert all(b.get("chat_template_kwargs") == OPT_OUT for b in script.bodies)
@@ -314,7 +324,7 @@ def test_a_short_spoken_turn_s_judgement_goes_to_the_call_s_model_too(app, ai): 
     script = ai(answer("Glad to help."), answer("no"))
     _thinking("medium")
     _calls(hq_model="fast-model")
-    _turn(app.new(), "Thanks", via="call")
+    _judge(_turn(app.new(), "Thanks", via="call"))
     assert [b["model"] for b in script.bodies] == ["fast-model", "fast-model"]
 
 

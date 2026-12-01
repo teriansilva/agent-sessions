@@ -345,6 +345,24 @@ async def judge_goodbye(said: str, reply: str) -> bool:
     words decide nothing by themselves (operator, 2026-10-24: whether the call is over is HQ's
     call, never a word list's). One request on the call's own thinking level and model, bounded,
     and failing closed: anything but a clean "yes" in time means HQ answers as any other words."""
+    return await _is_over(said, reply, GOODBYE_TIMEOUT_S, "goodbye judgement")
+
+
+#: The call-end judgement of an ANSWERED turn (#2471) may take this long; past it the call stays
+#: open. Longer than a goodbye's: nothing waits on it, the answer is already being spoken.
+CALL_END_TIMEOUT_S = 8.0
+
+
+async def judge_call_end(said: str, reply: str) -> bool:
+    """#1668's judgement for a short call turn HQ answered without a tool and without hanging up
+    itself: do the Commander's words mean the call is over, and does HQ's `reply` let them go?
+    Asked by the CALL, beside the answer's speech (#2471): it ran inside the turn before, and
+    every such answer waited a model request before a word was spoken. The same registered
+    prompt, message and strict "yes" as before; fails closed, and is bounded."""
+    return await _is_over(said, reply, CALL_END_TIMEOUT_S, "call-end judgement")
+
+
+async def _is_over(said: str, reply: str, timeout: float, what: str) -> bool:
     from . import ai_providers, hq_calls_settings, hq_usage, prompts, review
 
     try:
@@ -360,7 +378,7 @@ async def judge_goodbye(said: str, reply: str) -> bool:
             "max_tokens": GOODBYE_MAX_TOKENS,
         }
         with hq_usage.hq_call(), ai_providers.spoken_turn(**hq_calls_settings.spoken()):
-            r = await asyncio.wait_for(review.post_chat_response(cfg, body), GOODBYE_TIMEOUT_S)
+            r = await asyncio.wait_for(review.post_chat_response(cfg, body), timeout)
         if r.status_code != 200:
             return False
         choice = r.json()["choices"][0]
@@ -369,8 +387,8 @@ async def judge_goodbye(said: str, reply: str) -> bool:
         content = choice["message"].get("content")
     except asyncio.CancelledError:
         raise
-    except Exception:  # noqa: BLE001 — no judgement: the words go to HQ
-        log.info("goodbye judgement gave no verdict", exc_info=True)
+    except Exception:  # noqa: BLE001 — no judgement: the call goes on
+        log.info("%s gave no verdict", what, exc_info=True)
         return False
     return isinstance(content, str) and content.strip().strip(".!").lower() == "yes"
 

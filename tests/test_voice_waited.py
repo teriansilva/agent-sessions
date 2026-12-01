@@ -143,7 +143,8 @@ def test_no_reply_on_a_waited_call_question_is_stored_quiet(held):
 @pytest.mark.parametrize("quiet", [True, False])
 def test_no_call_end_judgement_on_a_quiet_answer_on_the_no_tools_path(no_tools, quiet):
     """The live adapter refuses tools: the router answers directly (`_no_tools_turn`). A short
-    call question is judged for a call end there too — never when the answer is quiet."""
+    call question is judged for a call end there too — never when the answer is quiet. Since
+    #2471 the CALL asks, beside the answer's speech: the turn only carries what it needs."""
 
     async def scenario():
         script = no_tools(route({"search": False, "answer": "NO_REPLY" if quiet else "Fine."}))
@@ -153,7 +154,8 @@ def test_no_call_end_judgement_on_a_quiet_answer_on_the_no_tools_path(no_tools, 
 
     script, view = run(scenario())
     assert view.get("quiet") is (True if quiet else None)
-    assert script.router_calls == (1 if quiet else 2)  # the router, then (only) the judgement
+    assert script.router_calls == 1  # the router; no judgement inside the turn
+    assert ("end_judge" in view) is (not quiet)
 
 
 def test_no_reply_from_a_question_that_did_not_wait_is_plain_text(held):

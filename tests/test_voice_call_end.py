@@ -18,7 +18,7 @@ import uuid
 import httpx
 import pytest
 
-from agent_sessions import ask_orchestrator, voice_calls
+from agent_sessions import ask_orchestrator, voice_calls, voice_judge
 from test_ask_orchestrator import S1, S2, ai, answer, app, call, found  # noqa: F401 — fixtures
 from test_voice_confirm import NUDGE, Rig, run
 
@@ -347,7 +347,8 @@ def test_the_judgement_fails_closed(monkeypatch, status, content, over):
         return _Reply(status, content)
 
     monkeypatch.setattr(review, "post_chat_response", fake_post)
-    got = run(ask_orchestrator._call_is_over(_turn("Bye for now"), {"model": "m"}, "Goodbye."))
+    monkeypatch.setattr(review, "_require_config", lambda: {"model": "m"})
+    got = run(voice_judge.judge_call_end("Bye for now", "Goodbye."))
     assert got is over
     msgs = seen[0]["messages"]
     assert msgs[0]["role"] == "system" and msgs[1]["role"] == "user"
@@ -361,7 +362,8 @@ def test_the_judgement_never_raises(monkeypatch):
         raise review.ReviewError("down")
 
     monkeypatch.setattr(review, "post_chat_response", boom)
-    assert run(ask_orchestrator._call_is_over(_turn("Bye"), {"model": "m"}, "Bye.")) is False
+    monkeypatch.setattr(review, "_require_config", lambda: {"model": "m"})
+    assert run(voice_judge.judge_call_end("Bye", "Bye.")) is False
 
 
 # --- interleavings (Hermes 6983) -----------------------------------------------------------------
@@ -553,6 +555,13 @@ def test_an_answer_that_asks_something_never_hangs_up(monkeypatch):
     assert r.call.state != "ended" and r.call.ending is None
 
 
+async def _judged(view: dict) -> bool:
+    """The call's own judgement of a settled turn (#2471), as `Call._present` asks it: the
+    question as the turn carried it, and the answer as stored."""
+    assert isinstance(view.get("end_judge"), dict), "the turn left nothing to judge"
+    return await voice_judge.judge_call_end(view["end_judge"]["said"], view["answer"])
+
+
 def test_the_judgement_weighs_hq_s_answer_and_has_room_to_think(app, ai):  # noqa: F811
     q = "Before you go, Commander: shall I still send that message to the docs session?"
     script = ai(answer(q), answer("no"))
@@ -562,14 +571,18 @@ def test_the_judgement_weighs_hq_s_answer_and_has_room_to_think(app, ai):  # noq
         task, _ = await ask_orchestrator.begin(
             cid, str(uuid.uuid4()), "Okay, bye", working_keys=set(), via="call"
         )
-        return await task
+        view = await task
+        # The turn itself asked the model ONCE (#2471): the judgement is the call's, asked
+        # beside the answer's speech with what the settled view carries for it.
+        assert len(script.bodies) == 1 and not view.get("end_call")
+        return view, await _judged(view)
 
-    view = run(go())
+    view, over = run(go())
     judge = script.bodies[1]
     said = judge["messages"][1]["content"]
     assert "Okay, bye" in said and q in said  # the words AND what HQ answered them
     assert judge["max_tokens"] >= 512  # a reasoning model gets to its one word
-    assert not view.get("end_call")
+    assert over is False
 
 
 def test_a_cut_off_judgement_keeps_the_call(app, ai):  # noqa: F811
@@ -580,9 +593,11 @@ def test_a_cut_off_judgement_keeps_the_call(app, ai):  # noqa: F811
         task, _ = await ask_orchestrator.begin(
             cid, str(uuid.uuid4()), "bye", working_keys=set(), via="call"
         )
-        return await task
+        view = await task
+        return view, await _judged(view)
 
-    assert not run(go()).get("end_call")
+    view, over = run(go())
+    assert not view.get("end_call") and over is False
 
 
 def test_the_judgement_also_runs_where_the_endpoint_refuses_tools(app, ai, monkeypatch):  # noqa: F811
@@ -611,10 +626,13 @@ def test_the_judgement_also_runs_where_the_endpoint_refuses_tools(app, ai, monke
         task, _ = await ask_orchestrator.begin(
             cid, str(uuid.uuid4()), "bye for now", working_keys=set(), via="call"
         )
-        return await task
+        view = await task
+        before = len(judged)
+        return view, before, await _judged(view)
 
-    view = run(go())
-    assert view.get("end_call") is True
+    view, before, over = run(go())
+    assert not view.get("end_call") and over is True
+    assert len(judged) == before + 1  # the judgement is one request, asked after the turn
     assert "HQ answered: Goodbye, Commander." in judged[-1]["messages"][1]["content"]
 
 
