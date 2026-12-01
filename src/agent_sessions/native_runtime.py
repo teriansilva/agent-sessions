@@ -72,6 +72,11 @@ READY_TIMEOUT = 120.0
 TOOLS_SHOWN = 64  # the newest calls of a turn a snapshot sends (`structured_runtime._tools`)
 SHUTTING_DOWN = "the native worker is shutting down; retry"
 WORKER_IDLE_TIMEOUT = 1800.0  # an idle worker exits; the next turn resumes the native history
+#: The idle timeout of a session an automation approved with "close the session when it's done"
+#: started (#2466), while its brief is still its only work: its worker exits a minute after the
+#: brief ends, so the close sweep (`automation_runner.close_if_done`) archives it within minutes
+#: instead of holding the slot for `WORKER_IDLE_TIMEOUT`.
+CLOSE_WHEN_DONE_IDLE_TIMEOUT = 60.0
 STOP_TIMEOUT = 30.0
 IPC_TIMEOUT = 30.0
 SNAPSHOT_TEXT = 200_000
@@ -675,6 +680,29 @@ def _launch_locked(
         raise
 
 
+def _idle_timeout(session_id: str, record: dict, prov) -> float:
+    """How long this generation's worker may sit idle before it exits (#2466).
+
+    `CLOSE_WHEN_DONE_IDLE_TIMEOUT` for a session created for a close-when-done automation run
+    (``close_when_done`` in its immutable request), but only while no operator turn of it has
+    ended: the brief's turn may run on a LATER generation (a consented bypass contains the first
+    one before the brief), while a generation launched after the brief ended is someone writing
+    in, whose session the close sweep leaves open. Everything else, and a journal that can't be
+    read, gets `WORKER_IDLE_TIMEOUT`."""
+    if record["request"].get("close_when_done") is not True:
+        return WORKER_IDLE_TIMEOUT
+    try:
+        journal = native_journal.read(_journal_root(prov), session_id)
+    except Exception:  # noqa: BLE001 — unknown: the operator's timeout, never the short one
+        return WORKER_IDLE_TIMEOUT
+    if any(
+        op.request.get("action") == "submit" and op.turn_settled
+        for op in journal.operations.values()
+    ):
+        return WORKER_IDLE_TIMEOUT
+    return CLOSE_WHEN_DONE_IDLE_TIMEOUT
+
+
 def _launch_generation(
     session_id: str, record: dict, prov, binding, *, mode: str, held: dict
 ) -> str:
@@ -730,7 +758,7 @@ def _launch_generation(
         "thread_environment": resource_limits.thread_environment(
             os.environ, policy["library_threads"]
         ),
-        "idle_timeout": WORKER_IDLE_TIMEOUT,
+        "idle_timeout": _idle_timeout(session_id, record, prov),
     }
     if forced:
         # Applied by the worker LAST over its child's environment (`forced_environment`).
@@ -1252,6 +1280,7 @@ def _create_admitted(
     specialist: tuple[str, int] | None = None,
     shelf_mission: str | None = None,
     hold=None,
+    close_when_done: bool = False,
 ) -> str | None:
     """The worker id of a new launch (a generation to await), or None when nothing launched.
 
@@ -1298,6 +1327,10 @@ def _create_admitted(
         request["effort"] = effort
     if bypass:
         request["bypass"] = True
+    if close_when_done:
+        # For a close-when-done automation run (#2466): recorded only when set, like `bypass`,
+        # so every other request is byte-identical; `_idle_timeout` reads it per generation.
+        request["close_when_done"] = True
     if specialist is not None:
         # Started from a specialist (#1693 S4b): part of the immutable request, so a replay with
         # another (or none) conflicts, and every generation re-reserves THIS version.
@@ -1562,6 +1595,7 @@ async def create(
     specialist: tuple[str, int] | None = None,
     shelf_mission: str | None = None,
     hold=None,
+    close_when_done: bool = False,
 ) -> str:
     """Create (or replay) one API session. ``wait_ready=True`` (every internal caller) returns
     once the worker reports ready, as it always has. ``wait_ready=False`` (#1505, the HTTP route
@@ -1569,6 +1603,8 @@ async def create(
     applies today's exact failure handling and settles the session's ``launch`` view."""
     if not isinstance(bypass, bool):
         raise NativeError(422, "bypass must be a boolean")
+    if not isinstance(close_when_done, bool):
+        raise NativeError(422, "close_when_done must be a boolean")
     if shelf_mission is not None and (not isinstance(shelf_mission, str) or not shelf_mission):
         raise NativeError(422, "shelf_mission must be a mission id")
     if effort is not None and (
@@ -1597,6 +1633,7 @@ async def create(
         specialist=specialist,
         shelf_mission=shelf_mission,
         hold=hold,
+        close_when_done=close_when_done,
     )
     try:
         try:

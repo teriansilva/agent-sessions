@@ -1098,7 +1098,8 @@ def test_the_runtime_classifies_every_decision_kind_and_this_package_holds_no_li
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 assert node.value not in kinds - {"answer"}, (path.name, node.value)
     # `answer` is an EFFECT name too (`offers.PEER_EFFECTS`), and that is its only use there.
-    # `decide` has exactly two callers: the operator's route and `together.py`.
+    # `decide` has exactly three callers: the operator's route, `together.py`, and the
+    # close-when-done sweep, which only ever REFUSES (#2466, `tests/test_mission_floor.py`).
     callers = set()
     for path in _sources():
         tree = ast.parse(path.read_text())
@@ -1111,7 +1112,7 @@ def test_the_runtime_classifies_every_decision_kind_and_this_package_holds_no_li
                 and node.func.value.id in ("runtime", "structured_runtime")
             ):
                 callers.add(_rel(path))
-    assert callers == {"routes/structured.py", "federation/together.py"}
+    assert callers == {"routes/structured.py", "federation/together.py", "automation_runner.py"}
 
 
 @pytest.mark.anyio

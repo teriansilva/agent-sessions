@@ -42,8 +42,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
+import re
 import time
 import uuid
 from functools import partial
@@ -721,6 +723,9 @@ async def _start_held(
                 # The STORED, consented action's choice (#2405), never a delivery's.
                 bypass=action.get("bypass") is True,
                 hold=hold,
+                # The CONSENTED scope's choice, as `runs_to_close` reads it (#2466): its worker
+                # idles out within a minute of the brief, so the session closes within minutes.
+                close_when_done=store.close_chosen(run),
                 **(_specialist_launch(spec) if spec is not None else {}),
             )
         else:
@@ -1398,6 +1403,7 @@ def _announce(
     *,
     dispatch_tag: str | None = None,
     facts: dict | None = None,
+    once: bool = False,
 ) -> dict | None:
     # HQ's Dispatches (#1837): the row's write, its push and its hand-off all run inside the
     # in-flight fence (in memory, cannot fail or wait). The fence is up BEFORE the row can be read
@@ -1413,6 +1419,7 @@ def _announce(
             reason=reason,
             action_id=key,
             dispatch_tag=dispatch_tag,
+            once=once,
         )
         hq_dispatch.reserve([rec])
         if rec and notifications.list_subscriptions():
@@ -1501,7 +1508,194 @@ _DONE_SESSION = frozenset({"idle", "failed", "interrupted"})
 _DONE_TURN = frozenset({"completed", "failed", "interrupted"})
 
 
-async def close_if_done(run: dict) -> str:
+#: How long a request in a close-when-done session waits for the operator before the close sweep
+#: refuses it (#2466): an unattended brief must not hold its session (and its slot) forever.
+REQUEST_DECLINE_AFTER_S = 600.0
+#: The only effects (`structured_runtime.decision_effect`) the close sweep may ever send: it
+#: refuses, it never approves, answers or grants anything.
+_DECLINE_EFFECTS = frozenset({"decline", "stop"})
+#: Derives the close sweep's decision ids, so a retried refusal is the same decision.
+_DECLINE_NAMESPACE = uuid.UUID("5b0e8a52-3c1d-4f4e-9a57-24664e0c2466")
+
+
+def _request_mark(req: dict) -> str:
+    """The exact request, as the `request_waiting` step names it: its id, its turn and the digest
+    of its payload (request ids repeat; the digest tells one request from another)."""
+    return (
+        f"request {req.get('request_id')} of turn {req.get('turn_id')}, "
+        f"payload {req.get('payload_digest') or '-'}"
+    )
+
+
+#: A refusal's run steps (#2466), each naming its decision id: the INTENT, written before the
+#: decision is sent (a write-ahead record: a crash or a lost response after the worker accepted
+#: it is reconciled from the session's journal), and its outcome, written exactly once.
+_REFUSING, _REFUSED, _NOT_REFUSED = "request_refusing", "request_declined", "request_not_refused"
+_DECISION_IN = re.compile(r"\(decision ([0-9a-f-]{36})\)$")
+
+
+def _open_intents(rid: str) -> list[dict]:
+    """The run's refusal intents that have no outcome yet, oldest first."""
+    steps = store.get_run(rid)["steps"]
+    settled = {
+        m.group(1)
+        for st in steps
+        if st["step"] in (_REFUSED, _NOT_REFUSED)
+        and (m := _DECISION_IN.search(st["detail"])) is not None
+    }
+    out = []
+    for st in steps:
+        if st["step"] != _REFUSING:
+            continue
+        try:
+            intent = json.loads(st["detail"])
+        except ValueError:
+            continue
+        if isinstance(intent, dict) and intent.get("decision_id") not in settled:
+            out.append(intent)
+    return out
+
+
+async def _record_refused(run: dict, intent: dict) -> None:
+    """A refusal the worker accepted: the bell (idempotent on its own, `once`), then its step."""
+    mins = int(REQUEST_DECLINE_AFTER_S // 60)
+    what = "refused and its turn stopped" if intent["decision"] == "cancel" else "refused"
+    await asyncio.to_thread(_announce_declined, run, mins)
+    await asyncio.to_thread(
+        store.add_step,
+        run["id"],
+        _REFUSED,
+        f"{intent['mark']}: unanswered for {mins} min, {what} (decision {intent['decision_id']})",
+    )
+
+
+async def _reconcile_refusals(run: dict, key: str, pending: list) -> None:
+    """Finish recording every refusal whose intent has no outcome and whose request is no longer
+    pending (#2466): the session's journal says whether this run's decision reached the agent.
+    A request still pending is left to `_decline_unanswered`, which replays the same decision."""
+    from . import structured_runtime  # at call time, as `_structured` explains
+
+    still = {(r.get("turn_id"), r.get("request_id"), r.get("payload_digest")) for r in pending}
+    for intent in await asyncio.to_thread(_open_intents, run["id"]):
+        if (intent["turn_id"], intent["request_id"], intent["digest"]) in still:
+            continue
+        try:
+            record = await structured_runtime.decision_record(
+                key, turn_id=intent["turn_id"], request_id=intent["request_id"]
+            )
+        except structured_runtime.StructuredError as exc:
+            if exc.status != 404:
+                continue  # unreadable now: looked at again on the next tick
+            record = []
+        if any(
+            d.get("decision_id") == intent["decision_id"] and d.get("handoff") == "sent"
+            for d in record
+        ):
+            await _record_refused(run, intent)
+        else:
+            await asyncio.to_thread(
+                store.add_step,
+                run["id"],
+                _NOT_REFUSED,
+                f"{intent['mark']}: settled otherwise, not refused "
+                f"(decision {intent['decision_id']})",
+            )
+
+
+async def _decline_unanswered(
+    run: dict, key: str, requests: list, revision: object, now: float
+) -> None:
+    """Refuse a request the close-when-done session's brief has waited on for
+    `REQUEST_DECLINE_AFTER_S` (#2466). The wait is counted from the first sweep that SAW the
+    request (`request_waiting`, persisted, so a restart never shortens it), never from when the
+    agent raised it. Once it has waited long enough: ``cancel`` (refuse AND stop the turn, so
+    nothing else runs unattended in it) or, where the request offers no stop, ``reject``, which
+    refuses that one request only: the turn goes on, and a further request waits its own window.
+
+    The decision is fenced at the worker by the journal ``revision`` the sweep observed (a message
+    someone sent since moves it: refused, and the next look leaves the session open), bound to the
+    observed payload digest, and its id derives from the run and the exact request, so a retry
+    replays it. Its intent is recorded first (`_REFUSING`); its outcome once the worker accepted
+    it, or later by `_reconcile_refusals`. Only a decline-effect decision is ever sent, at most
+    one per look. Never raises for a refusal."""
+    from . import structured_runtime  # at call time, as `_structured` explains
+
+    rid = run["id"]
+    for req in requests:
+        turn_id, request_id = req.get("turn_id"), req.get("request_id")
+        if not (
+            isinstance(turn_id, str) and turn_id and isinstance(request_id, str) and request_id
+        ):
+            continue
+        mark = _request_mark(req)
+        since = await asyncio.to_thread(store.step_at, rid, "request_waiting", mark)
+        if since is None:
+            await asyncio.to_thread(store.add_step, rid, "request_waiting", mark)
+            continue
+        if now - since < REQUEST_DECLINE_AFTER_S:
+            continue
+        choices = req.get("choices") or ()
+        decision = "cancel" if "cancel" in choices else "reject" if "reject" in choices else None
+        if decision is None or structured_runtime.decision_effect(decision) not in _DECLINE_EFFECTS:
+            continue  # nothing this sweep may send: the request stays the operator's
+        if not isinstance(revision, int) or isinstance(revision, bool):
+            return  # no revision to fence the decision on: nothing is sent
+        digest = req.get("payload_digest")
+        intent = {
+            "decision_id": str(uuid.uuid5(_DECLINE_NAMESPACE, f"{rid}\n{mark}")),
+            "decision": decision,
+            "turn_id": turn_id,
+            "request_id": request_id,
+            "digest": digest,
+            "mark": mark,
+        }
+        open_ids = {i.get("decision_id") for i in await asyncio.to_thread(_open_intents, rid)}
+        if intent["decision_id"] not in open_ids:
+            await asyncio.to_thread(
+                store.add_step, rid, _REFUSING, json.dumps(intent, sort_keys=True)
+            )
+        try:
+            await structured_runtime.decide(
+                key,
+                turn_id=turn_id,
+                request_id=request_id,
+                decision_id=intent["decision_id"],
+                decision=decision,
+                user=binding(run),
+                expected_revision=revision,
+                **({"expected_digest": digest} if isinstance(digest, str) and digest else {}),
+            )
+        except structured_runtime.StructuredError as exc:
+            # Settled first (by the operator), or the conversation moved: looked at next tick,
+            # where a request still pending replays this decision and a gone one is reconciled.
+            log.info("automations: refusing %s in %s: %s", request_id, key, exc.detail)
+            return
+        await _record_refused(run, intent)
+        return  # the decision moved the journal: one decision per look
+
+
+def _announce_declined(run: dict, mins: int) -> None:
+    """ONE bell row per run whose unattended session had a request refused (#2466), however often
+    it is called (`notifications.add(once=True)`). Fixed text and the automation's own name:
+    nothing the agent wrote."""
+    try:
+        name = store.get(run["automation_id"]).get("name") or "automation"
+    except Exception:  # noqa: BLE001 — the name is only a label
+        name = "automation"
+    key = f"automation:{run['automation_id']}:{run['id']}:declined"
+    try:
+        _announce(
+            f"Automation declined a request: {name}",
+            f"A request in its session waited {mins} min with no answer and was refused, so the "
+            "session could finish; it is closed when done. Its transcript is kept.",
+            key,
+            once=True,
+        )
+    except Exception:  # noqa: BLE001 — the step is recorded; the bell must not undo that
+        log.warning("automation notification for %s failed", key, exc_info=True)
+
+
+async def close_if_done(run: dict, *, now: float | None = None) -> str:
     """Archive the session ``run`` started once its brief is finished (#2405). Only for a run whose
     CONSENTED scope says so (`automations_store.runs_to_close` selects them), only an API
     session, and only when the brief is the session's ONE operator turn: a session someone wrote
@@ -1509,7 +1703,12 @@ async def close_if_done(run: dict) -> str:
     archive route's own server-side entry (`routes.sessions.archive_key`), conditional on the
     observation still holding under its exclusive freeze, so a message that arrives meanwhile is
     never stopped. It keeps the transcript. Returns ``closed``, ``left_open``, ``waiting`` or
-    ``refused``; a refusal is recorded once and tried again on the next tick."""
+    ``refused``; a refusal is recorded once and tried again on the next tick.
+
+    A request the brief has waited on unanswered for `REQUEST_DECLINE_AFTER_S` is refused
+    (`_decline_unanswered`, #2466), so an unattended session never holds its slot forever; a
+    session someone wrote into is left open first and never has a request refused for it."""
+    now = time.time() if now is None else now
     key = str(run.get("session_key") or "")
     rid = run["id"]
     manifest = engines.manifest_of(key.split(":", 1)[0]) if ":" in key else None
@@ -1529,12 +1728,19 @@ async def close_if_done(run: dict) -> str:
             )
             return "closed"
         return "waiting"
+    # A refusal accepted before a crash or a lost response is recorded first (#2466).
+    await _reconcile_refusals(run, key, list(snap.get("pending_requests") or ()))
     operator_turns = [t for t in snap.get("turns") or [] if t.get("kind") != "agent"]
     if len(operator_turns) > 1 or snap.get("omitted_turns"):
         await asyncio.to_thread(
             store.add_step, rid, "session_left_open", "someone else wrote in the session"
         )
         return "left_open"
+    if snap.get("pending_requests") and len(operator_turns) == 1:
+        await _decline_unanswered(
+            run, key, list(snap["pending_requests"]), snap.get("revision"), now
+        )
+        return "waiting"
     if (
         snap.get("state") not in _DONE_SESSION
         or snap.get("active_turn")
@@ -1548,8 +1754,9 @@ async def close_if_done(run: dict) -> str:
         return "waiting"
     # Only once its worker has idled out by itself (#2405, Hermes on #2407): a later message then
     # needs a RELAUNCH, and a relaunch takes the freeze fence the archive holds exclusively, so it
-    # waits and then finds the session archived. An idle worker exits after
-    # `native_runtime.WORKER_IDLE_TIMEOUT`, which also frees the specialist's slot.
+    # waits and then finds the session archived. This session's worker exits a minute after its
+    # brief (`native_runtime.CLOSE_WHEN_DONE_IDLE_TIMEOUT`, #2466), which also frees the
+    # specialist's slot.
     from . import native_runtime  # at call time, as `_structured` explains
 
     native = key.split(":", 1)[1]

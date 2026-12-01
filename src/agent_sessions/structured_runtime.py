@@ -113,6 +113,7 @@ class _ChatAdapter:
         wait_ready=True,
         specialist=None,
         shelf_mission=None,  # noqa: ARG002 — a chat conversation carries no tools
+        close_when_done=False,  # noqa: ARG002 — a chat conversation has no worker to idle out
         **kwargs,
     ):
         # A chat conversation launches no worker, so it has no readiness to wait for (#1505).
@@ -177,6 +178,7 @@ class _NativeAdapter:
         specialist=None,
         shelf_mission=None,
         hold=None,
+        close_when_done=False,
     ):
         return await _native(
             native_runtime.create,
@@ -191,6 +193,7 @@ class _NativeAdapter:
             specialist=specialist,
             shelf_mission=shelf_mission,
             hold=hold,
+            close_when_done=close_when_done,
         )
 
     async def snapshot(self, engine, native, *, live_text=False):
@@ -791,13 +794,17 @@ async def create_session(
     specialist: tuple[str, int] | None = None,
     shelf_mission: str | None = None,
     hold=None,
+    close_when_done: bool = False,
 ) -> dict:
     """``wait_ready`` (#1505): True — every internal caller — returns once the session is ready,
     as it always has. Only the HTTP route passes False: it returns as soon as the session is
     recorded and its worker launched, and the snapshot's ``launch`` view reports readiness.
 
     ``shelf_mission`` (#1900): the mission a dispatch creates this session for, so its first
-    generation carries the mission shelf tool. Sent only when given, like ``effort``."""
+    generation carries the mission shelf tool. Sent only when given, like ``effort``.
+
+    ``close_when_done`` (#2466): the session of a close-when-done automation run, whose worker
+    idles out within a minute of its brief (`native_runtime._idle_timeout`). Sent only when set."""
     adapter = await asyncio.to_thread(_adapter, engine, "create")  # a fresh roster read
     # `effort` (#1407) is sent only when chosen, so a create without one is the call it always was.
     extra = {"effort": effort} if effort is not None else {}
@@ -807,6 +814,8 @@ async def create_session(
         extra["shelf_mission"] = shelf_mission
     if hold is not None:  # #2422: an automation step's pre-held launch slots, sent only when held
         extra["hold"] = hold
+    if close_when_done:  # #2466: sent only when set
+        extra["close_when_done"] = True
     sid = await adapter.create(
         engine,
         cwd,

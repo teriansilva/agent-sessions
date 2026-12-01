@@ -4,8 +4,11 @@
 #1581 S1 starts one API session per agent step. The floor (irreversible, outward, money,
 credentials) stays the Commander's because BattleLab settles NO tool request of a step session on
 its own: every one waits for an operator decision on the session's own approvals card, and no
-code path but the operator's decision route reaches `structured_runtime.decide`. These tests pin
-that, and the inventory of what BattleLab does to a step session without the operator.
+code path but the operator's decision route reaches `structured_runtime.decide`. The ratchet's
+two other callers never reach a mission's session: a paired peer operator's answer under a grant,
+and the close-when-done sweep's REFUSAL of a request an automation's unattended session left
+unanswered (#2466). These tests pin that, and the inventory of what BattleLab does to a step
+session without the operator.
 """
 
 from __future__ import annotations
@@ -56,6 +59,11 @@ def test_only_the_operators_decision_route_settles_a_tool_request():
         # authorized per call against the grant's revision. A person on a paired instance
         # decides, not BattleLab; `tests/test_federation_together.py` pins each refusal.
         "federation/together.py",
+        # The close-when-done sweep (#2466): in a session an automation the operator approved
+        # with "close the session when it's done" started, a request left unanswered for 10 min
+        # is REFUSED (a decline or a stop, checked against `decision_effect` before the call),
+        # never approved. Pinned by `tests/test_automation_close_when_done.py`.
+        "automation_runner.py",
     }
     found = {}
     for path in SRC.rglob("*.py"):

@@ -252,6 +252,7 @@ async def _create_and_brief(
     bypass_op: str | None = None,
     bypass_actor: str | None = None,
     hold=None,
+    close_when_done: bool = False,
 ) -> headless_dispatch.Dispatch:
     """The structured create and its ONE guarded first turn, shared by a mission's dispatch and an
     automation's start (#1901). Fills in ``out``'s facts; never raises for a refused effect.
@@ -272,6 +273,7 @@ async def _create_and_brief(
             **({"effort": effort} if effort is not None else {}),
             **({"specialist": specialist} if specialist is not None else {}),
             **({"hold": hold} if hold is not None else {}),
+            **({"close_when_done": True} if close_when_done else {}),
             bypass=False,
             execution_admission=admission,
             wait_ready=True,
@@ -415,6 +417,7 @@ async def automation_start(
     specialist: tuple[str, int] | None = None,
     bypass: bool = False,
     hold=None,
+    close_when_done: bool = False,
 ) -> headless_dispatch.Dispatch:
     """An automation's new API session: one structured create and one guarded first turn, the
     same facts `headless_dispatch.dispatch` returns.
@@ -430,6 +433,9 @@ async def automation_start(
     Raises `DispatchError` only when nothing was attempted. Permission-bypassed ONLY when the
     operator approved this automation with "skip permission prompts" (``bypass``, #2405): the
     guard then carries ``consented_bypass`` and the session is switched before its brief.
+
+    ``close_when_done`` (#2466): the run was approved with "close the session when it's done", so
+    the session's worker idles out within a minute of its brief and the close sweep archives it.
 
     A worker left without its first turn — a create that never became ready, or a first turn
     refused before any claim — is CONTAINED and ``out.teardown`` says how that went: nothing is
@@ -466,6 +472,7 @@ async def automation_start(
         bypass_op=bypass_op,
         bypass_actor=binding,
         hold=hold,
+        close_when_done=close_when_done is True,
     )
     if out.launched and not out.briefed and out.seed_outcome in ("not_attempted", "zero_write"):
         from . import runtime_cleanup  # at call time, like `mission_fence`

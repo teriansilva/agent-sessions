@@ -1138,6 +1138,16 @@ def close_chosen(run: dict) -> bool:
     return isinstance(consented, dict) and consented.get("close_when_done") is True
 
 
+def step_at(run_id: str, step: str, detail: str) -> float | None:
+    """When ``run_id`` first recorded ``step`` with exactly ``detail``, or None (#2466)."""
+    with _read() as con:
+        row = con.execute(
+            "SELECT MIN(at) FROM automation_run_steps WHERE run_id=? AND step=? AND detail=?",
+            (run_id, step[:64], str(detail)[:1000]),
+        ).fetchone()
+    return None if row is None or row[0] is None else float(row[0])
+
+
 def has_step(run_id: str, step: str) -> bool:
     with _read() as con:
         return (

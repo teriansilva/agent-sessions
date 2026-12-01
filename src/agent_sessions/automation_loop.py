@@ -314,7 +314,7 @@ class Scheduler:
             return
         for run in runs:
             try:
-                await runner.close_if_done(run)
+                await runner.close_if_done(run, now=now)
             except Exception:  # noqa: BLE001 — one session's failure must not stop the rest
                 log.warning("automations: closing %s failed", run.get("session_key"), exc_info=True)
 
