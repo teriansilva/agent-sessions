@@ -78,6 +78,8 @@ INVENTORY_CHANGED = (
 STOP_CHANGED = (
     "the session's background work changed since you confirmed; review it and confirm again"
 )
+#: A conditional stop refused (#2479): something besides stray processes is still going on.
+NOT_FINISHED = "this session is not finished; nothing was stopped"
 #: A send refused while a full connection can't retire yet (#1725): nothing was claimed.
 CONVERSATION_FULL = (
     "this conversation's connection is full and can't start another turn until what's running "
@@ -1142,6 +1144,20 @@ class Worker:
         grace for the turn it starts. Liveness only, never dispatch, never a Stop's inventory."""
         due = getattr(self.codec, "wake_due", None)
         return due is not None and native_protocol._monotonic() < due + native_protocol.WAKE_GRACE
+
+    def unfinished(self) -> bool:
+        """Is anything going on here besides processes (#2479)? A turn, a message waiting, a
+        request, an agent turn, work or a timer the client itself reports. Never the floor."""
+        return bool(
+            self.queued
+            or self._turn_busy()
+            or self.native_busy()
+            or self.codec.operation_id is not None
+            or self.codec._approvals
+            or self.codec.overflow
+            or self.engine_ids()
+            or self.wake_held()
+        )
 
     # --- the process floor and the background inventory (#1724) ---------------------------
 
@@ -2578,7 +2594,11 @@ class Worker:
 
     async def effect(self, request: dict) -> dict:
         action, params = request["action"], request["params"]
-        if action == "stop":
+        # The close of a finished automation session (#2479): not an operator's Stop. It is decided
+        # by what this worker knows, claimed at exactly the revision it was asked for, and loses to
+        # anything that came first.
+        finishing = action == "stop" and params.get("only_finished") is True
+        if action == "stop" and not finishing:
             # A Stop never waits for the installed release's admission check (#2165).
             self.preempt_admission()
         async with self.effects:
@@ -2591,6 +2611,8 @@ class Worker:
                 return self.error(request, "unavailable", "the native connection is not ready")
             if action == "stop" and params["target_worker_id"] != self.worker_id:
                 return self.error(request, "conflict", "stop targets another worker generation")
+            if finishing:
+                return await self.finish_stop(request, params)
             ending = None
             if action == "stop":
                 # A Stop rescans the process floor first (#1724). An operator's confirms the exact
@@ -2778,6 +2800,41 @@ class Worker:
                 self.queue_wake.set()
                 return self.receipt(request, receipt)
             return self.receipt(request, await self.handoff(action, params, receipt=receipt))
+
+    async def finish_stop(self, request: dict, params: dict) -> dict:
+        """The conditional stop of a finished automation session (#2479). Caller holds the effect
+        lock. It loses to anything that is here first, as THIS worker knows it, not as the journal
+        does (the reader feeds the codec on its own, the journal follows): asked before the process
+        scan, after it, and once more after the durable claim. What was observed and not journaled
+        yet is journaled before the claim, so it moves the revision the claim is made at. From the
+        last look to the stop of the child nothing is awaited, so nothing lands in between. Work
+        found after the claim settles that claim `not_sent` and stops nothing."""
+        refused = self.error(request, "conflict", NOT_FINISHED)
+        if self.stop_accepted:
+            return self.error(request, "conflict", "this session is being stopped")
+        if not self.ready.is_set() or self.done.is_set() or self.unfinished():
+            return refused
+        with contextlib.suppress(OSError):
+            await asyncio.to_thread(self.observe_floor)
+        if self.unfinished():
+            return refused
+        self.flush()
+        if self.terminated:
+            return self.error(request, "unavailable", SHUTTING_DOWN)
+        try:
+            fresh, receipt = await asyncio.to_thread(self.claim, request, False)
+        except native_journal.JournalError as exc:
+            return self.journal_error(request, exc)
+        if not fresh:
+            return self.receipt(request, receipt)
+        if self.unfinished() or self.closing or self.terminated:
+            return await self.refuse_stop(request, params, "changed", refused)
+        self.stop_accepted = self.closing = True
+        self.report(stop_accepted_at=time.time())
+        if not self.settled:
+            self.settle("stop", self.inventory())
+        self.stop_child()
+        return self.receipt(request, await self.handoff("stop", params, receipt=receipt))
 
     async def send_now(self, request: dict) -> dict:
         """Promote one queued input under the SAME effect/admission fences as FIFO dispatch.
@@ -3405,6 +3462,9 @@ class Worker:
                 # Checks an operator Stop's confirmed background inventory (#1724); absent on
                 # older workers, which the server then stops unconfirmed as before.
                 stop_confirm=True,
+                # Takes the close of a finished automation session (#2479); absent on older
+                # workers, which are never asked for it.
+                stop_finished=True,
                 # Reads a segmented journal and the `journal_unwritable` reason code (#1733).
                 journal_segments=True,
             )

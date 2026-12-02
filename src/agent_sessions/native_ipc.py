@@ -420,6 +420,9 @@ def _params(action, value, *, immutable=False):
         # An operator Stop (#1724): the background work it was confirmed for (`stop_digest`).
         # Or `confirm_everything` (#1724): Stop everything of this generation, disclosed as such.
         | ({"confirm_digest", "confirm_everything"} if action == "stop" else set())
+        # The close of a finished automation session (#2479): stop only if nothing but processes
+        # is left. Decided by the worker and never stored, so a stop's identity is unchanged.
+        | ({"only_finished"} if action == "stop" and not immutable else set())
     )
     _object(value, required, optional)
     if action == "send_now" and (value.get("mode") == "stop_all") != (
@@ -432,6 +435,11 @@ def _params(action, value, *, immutable=False):
             raise IPCError("a guarded turn carries its binding with both authority tokens")
     if action == "stop" and "confirm_digest" in value and "confirm_everything" in value:
         raise IPCError("a Stop confirms an exact inventory or everything, not both")
+    if action == "stop" and "only_finished" in value:
+        if value["only_finished"] is not True or {"confirm_digest", "confirm_everything"} & set(
+            value
+        ):
+            raise IPCError("a stop of a finished session confirms nothing else")
     if action == "stop" and value.get("confirm_everything", True) is not True:
         raise IPCError("Stop everything is confirmed only explicitly")
     if action == "decide" and (value.get("decision") == "always") != ("grant" in value):
@@ -468,7 +476,7 @@ def _params(action, value, *, immutable=False):
                 out[key] = normalize_context(item)
             except ValueError:
                 raise IPCError("invalid private IPC correlation") from None
-        elif key == "confirm_everything":
+        elif key in {"confirm_everything", "only_finished"}:
             out[key] = True
         elif key in {"payload_digest", "confirm_tasks", "confirm_digest"}:
             out[key] = _digest(item)
@@ -552,7 +560,7 @@ def immutable_request(request: dict) -> dict:
         "params": {
             key: item
             for key, item in value["params"].items()
-            if key not in {"operation_id", "expected_revision", *_AUTHORITY_TOKENS}
+            if key not in {"operation_id", "expected_revision", "only_finished", *_AUTHORITY_TOKENS}
         },
     }
 

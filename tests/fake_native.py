@@ -42,6 +42,8 @@ Behaviour is selected by the turn text, so a test drives it purely through the p
   it is ready, as a wrapped (or restarted) MCP server is (#2479). Until it runs the client says its
   servers are still starting: claude answers ``mcp_status`` with a ``pending`` row, codex answers
   ``mcpServerStatus/list`` only then. Its pid goes to ``late-mcp-pid``.
+* a ``leave-stray`` file — (claude) the first turn leaves a detached ``sleep 600`` behind that the
+  agent never reports (#2479): only the process floor sees it. Its pid goes to ``stray-pid``.
 * OOM fixtures (#1732, `memory_turn`), every protocol; under a tiny `MemoryMax`:
   ``OOMCHILD:<n>`` runs n children one after another that each allocate until killed, and
   replies ``echo:children:<their return codes>``; ``OOMSELF`` allocates in the agent itself;
@@ -950,6 +952,9 @@ def claude():
                 }
             )
             continue
+        if kind == "user" and os.path.exists("leave-stray") and not os.path.exists("stray-pid"):
+            with open("stray-pid", "w") as fh:
+                fh.write(str(_detached(600).pid))
         if kind == "user":
             if frame.get("priority") is not None and os.path.exists("reject-priority"):
                 continue  # a CLI that refuses the field: the input is never taken (#1475)

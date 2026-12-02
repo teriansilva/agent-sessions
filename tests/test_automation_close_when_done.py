@@ -8,6 +8,7 @@ the store, the run's step log and the scheduler sweep are real, under `tmp_path`
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -547,3 +548,268 @@ async def test_a_retried_refusal_writes_one_intent(asked):
     await automation_runner.close_if_done(run, now=t0 + WAIT + 61)
     steps = _steps(run["id"])
     assert steps.count("request_refusing") == 1 and steps.count("request_declined") == 1
+
+
+# ---- the ceiling: what only the process floor sees (#2479) --------------------------------------
+
+
+@pytest.fixture
+def held(world, monkeypatch):
+    """A finished brief whose live worker a stray process keeps busy; the session was last active
+    at ``quiet``. ``stop``: what the worker answers the conditional stop."""
+    world["live"] = "w1"
+    world["quiet"] = 1000.0
+    world["stop"] = "stopped"
+    world["stops"] = []
+    world["snap"]["native"] = {
+        "worker": "w1",
+        "background_active": False,
+        "background_tasks": [
+            {"task_id": "pid:41:9", "source": "process", "state": "running", "comm": "python"}
+        ],
+        "stop_inventory": {
+            "processes": [{"comm": "python"}, {"comm": "forgejo-mcp"}],
+            "more": 0,
+            "scan": "ok",
+        },
+    }
+
+    async def stop_finished(engine, native, *, expected_revision):
+        world["stops"].append((f"{engine}:{native}", expected_revision))
+        if callable(world["stop"]):
+            return world["stop"]()
+        return world["stop"]
+
+    monkeypatch.setattr(native_runtime, "stop_finished", stop_finished)
+    monkeypatch.setattr(native_runtime, "quiet_since", lambda _e, _n: world["quiet"])
+    return world
+
+
+CEILING = automation_runner.CLOSE_CEILING_S
+
+
+@pytest.mark.anyio
+async def test_a_stray_process_holds_a_finished_session_five_minutes_and_no_longer(held):
+    run = _run()
+    assert await automation_runner.close_if_done(run, now=1000 + CEILING - 1) == "waiting"
+    assert await automation_runner.close_if_done(run, now=1000 + CEILING - 1) == "waiting"
+    assert held["archived"] == held["stops"] == []
+    assert await automation_runner.close_if_done(run, now=1000 + CEILING) == "closed"
+    assert held["stops"] == [(KEY, 7)] and held["archived"] == [KEY]
+    steps = {s["step"]: s["detail"] for s in store.get_run(run["id"])["steps"]}
+    assert _steps(run["id"]).count("session_close_waiting") == 1
+    assert steps["session_close_waiting"].startswith("forgejo-mcp, python still running")
+    assert steps["session_processes_stopped"].startswith("forgejo-mcp, python (left running")
+
+
+@pytest.mark.anyio
+async def test_a_restart_neither_resets_nor_shortens_the_ceiling(held):
+    """It is the journal's time, so nothing this process remembers decides it."""
+    run = _run()
+    assert await automation_runner.close_if_done(run, now=1000 + CEILING - 1) == "waiting"
+    again = store.get_run(run["id"])  # a new process reads the run again
+    assert await automation_runner.close_if_done(again, now=1000 + CEILING) == "closed"
+    held["archived"].clear()
+    held["quiet"] = 2000.0  # the agent did something since: the five minutes are counted from it
+    other = _run()
+    assert await automation_runner.close_if_done(other, now=2000 + CEILING - 1) == "waiting"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("turn", ["completed", "failed", "interrupted"])
+async def test_however_the_brief_ended(held, turn):
+    held["snap"]["turns"] = [_turn(turn)]
+    held["snap"]["state"] = "idle" if turn == "completed" else turn
+    assert await automation_runner.close_if_done(_run(), now=1000 + CEILING) == "closed"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "native",
+    [
+        {"background_active": True},
+        {"background_turn": "b"},
+        {"wakeup": {"at": 1}},
+        {"background_tasks": [{"source": "engine", "state": "running", "task_id": "t"}]},
+        {"stop_inventory": {"overflow": True, "processes": []}},
+    ],
+)
+async def test_work_the_agent_itself_reports_is_never_bounded(held, native):
+    held["snap"]["native"] = {**held["snap"]["native"], **native}
+    assert await automation_runner.close_if_done(_run(), now=10**9) == "waiting"
+    assert held["stops"] == held["archived"] == []
+
+
+@pytest.mark.anyio
+async def test_a_session_someone_wrote_into_is_left_open_whatever_it_runs(held):
+    held["snap"]["turns"] = [_turn("completed"), _turn("completed")]
+    assert await automation_runner.close_if_done(_run(), now=10**9) == "left_open"
+    assert held["stops"] == held["archived"] == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("said", ["refused", "unsupported"])
+async def test_a_worker_that_does_not_agree_is_never_stopped(held, said):
+    """A message that got there first, or a worker from an older release."""
+    held["stop"] = said
+    run = _run()
+    assert await automation_runner.close_if_done(run, now=10**9) == "waiting"
+    assert held["archived"] == []
+    assert "session_processes_stopped" not in _steps(run["id"])
+
+
+@pytest.mark.anyio
+async def test_a_message_between_the_look_and_the_ceilings_fence_wins(held):
+    def a_message_arrives(state):
+        state["snap"] = {**state["snap"], "revision": 8, "state": "running"}
+
+    held["between"] = a_message_arrives
+    assert await automation_runner.close_if_done(_run(), now=10**9) == "waiting"
+    assert held["stops"] == held["archived"] == []
+
+
+@pytest.mark.anyio
+async def test_a_worker_that_does_not_answer_is_stopped_only_after_a_persisted_silence(held):
+    held["stop"] = "unreachable"
+    run, t = _run(), 1000 + CEILING
+    assert await automation_runner.close_if_done(run, now=t) == "waiting"
+    began = store.step_at(
+        run["id"], "session_close_unanswered", "worker w1 did not answer at revision 7"
+    )
+    silence = automation_runner.CLOSE_UNANSWERED_S
+    again = store.get_run(run["id"])  # a restart keeps it
+    assert await automation_runner.close_if_done(again, now=began + silence - 1) == "waiting"
+    assert held["archived"] == []
+    assert await automation_runner.close_if_done(again, now=began + silence) == "closed"
+
+
+@pytest.mark.anyio
+async def test_a_worker_that_was_only_slow_is_never_stopped_for_its_silence(held):
+    """An engine task or an own turn it had not flushed reaches the journal within the silence: the
+    revision moves, and the wait starts again."""
+    held["stop"] = "unreachable"
+    run = _run()
+    assert await automation_runner.close_if_done(run, now=10**9) == "waiting"
+    held["snap"] = {**held["snap"], "revision": 8}
+    assert await automation_runner.close_if_done(run, now=10**10) == "waiting"
+    assert held["archived"] == []
+    held["snap"] = {
+        **held["snap"],
+        "revision": 9,
+        "native": {**held["snap"]["native"], "background_active": True},
+    }
+    assert await automation_runner.close_if_done(run, now=10**11) == "waiting"
+    assert held["archived"] == []
+
+
+@pytest.mark.anyio
+async def test_activity_that_lands_during_the_unanswered_ask_wins(held):
+    held["stop"] = "unreachable"
+    run = _run()
+    await automation_runner.close_if_done(run, now=10**9)
+
+    def flushed():
+        held["snap"] = {**held["snap"], "revision": 8}
+        return "unreachable"
+
+    held["stop"] = flushed
+    assert await automation_runner.close_if_done(run, now=10**10) == "waiting"
+    assert held["archived"] == []
+
+
+@pytest.mark.anyio
+async def test_a_crash_right_after_the_workers_stop_still_closes_and_names_what_ran(
+    held, monkeypatch
+):
+    """Accepted by the worker, and gone before the step: what ran is in the step before it."""
+    run, real = _run(), store.add_step
+
+    def crash(rid, step, detail=""):
+        if step == "session_processes_stopped":
+            raise RuntimeError("the app went away")
+        return real(rid, step, detail)
+
+    monkeypatch.setattr(store, "add_step", crash)
+    with pytest.raises(RuntimeError):
+        await automation_runner.close_if_done(run, now=1000 + CEILING)
+    assert held["archived"] == []
+    monkeypatch.setattr(store, "add_step", real)
+    held["live"], held["snap"] = None, {**held["snap"], "revision": 12}
+    assert await automation_runner.close_if_done(run) == "closed"
+    steps = {s["step"]: s["detail"] for s in store.get_run(run["id"])["steps"]}
+    assert steps["session_close_waiting"].startswith("forgejo-mcp, python")
+
+
+@pytest.mark.anyio
+async def test_six_sessions_that_hang_hold_neither_the_tick_nor_each_other_for_long(
+    world, monkeypatch
+):
+    sched = automation_loop.Scheduler()
+    monkeypatch.setattr(automation_loop, "CLOSE_PASS_WAIT_S", 0.3)
+    running, most, done = [0], [0], []
+    runs = [_run() for _ in range(7)]
+
+    async def slow(run, *, now=None):
+        if run["id"] == runs[-1]["id"]:
+            done.append(run["id"])
+            return "closed"
+        running[0] += 1
+        most[0] = max(most[0], running[0])
+        await asyncio.sleep(0.4)
+        running[0] -= 1
+
+    monkeypatch.setattr(automation_runner, "close_if_done", slow)
+    began = time.monotonic()
+    await sched._close_pass(time.time())
+    assert time.monotonic() - began < 0.39 and not sched._closing.done()
+    first = sched._closing
+    await sched._close_pass(time.time())  # the next tick starts no second sweep
+    assert sched._closing is first
+    await first
+    assert most[0] == automation_loop.CLOSE_PARALLEL and done == [runs[-1]["id"]]
+    assert time.monotonic() - began < 1.6  # six of 0.4 s each, four at a time
+
+
+@pytest.mark.anyio
+async def test_a_restart_between_the_stop_and_the_archive_still_closes(held):
+    """The worker took the stop, then the app went away before the archive."""
+    run = _run()
+
+    held["archive"] = (False, "could not confirm the session stopped")
+    assert await automation_runner.close_if_done(run, now=1000 + CEILING) == "refused"
+    assert "session_processes_stopped" in _steps(run["id"])
+    held["live"], held["archive"] = None, (True, None)
+    held["snap"] = {**held["snap"], "revision": 12}  # the stop's own records
+    assert await automation_runner.close_if_done(store.get_run(run["id"])) == "closed"
+
+
+@pytest.mark.anyio
+async def test_a_brief_lost_with_its_worker_closes_after_the_ceiling(held):
+    """Its worker died mid-turn: the turn reads uncertain, and nothing will ever settle it."""
+    held["snap"]["turns"] = [_turn("uncertain")]
+    held["snap"]["state"] = "uncertain"
+    run = _run()
+    assert await automation_runner.close_if_done(run, now=10**9) == "waiting"  # its worker lives
+    held["live"] = None
+    assert await automation_runner.close_if_done(run, now=1000 + CEILING - 1) == "waiting"
+    assert await automation_runner.close_if_done(run, now=1000 + CEILING) == "closed"
+    assert held["stops"] == []
+
+
+@pytest.mark.anyio
+async def test_an_unknown_scan_is_bounded_too_and_an_unreadable_journal_is_not(held):
+    held["snap"]["native"]["stop_inventory"] = {"processes": [], "more": 0, "scan": "unknown"}
+    run = _run()
+    held["quiet"] = None
+    assert await automation_runner.close_if_done(run, now=10**9) == "waiting"
+    held["quiet"] = 1000.0
+    assert await automation_runner.close_if_done(run, now=10**9) == "closed"
+    detail = next(
+        s["detail"] for s in store.get_run(run["id"])["steps"] if s["step"].endswith("_stopped")
+    )
+    assert detail.startswith("processes it can't list")
+
+
+def test_the_consent_line_says_that_leftover_processes_are_stopped():
+    lines = "\n".join(model.describe(model.scope_of(_config(True), {})))
+    assert "any process it left running is stopped, after at most 5 min" in lines

@@ -359,6 +359,8 @@ WORKER_ROWS = {
     "worker-init-refused": "test_native_runtime.py",
     "worker-stop": "test_native_liveness.py",
     "worker-idle-exit": "test_native_liveness.py",
+    "worker-finish": "test_native_liveness.py::"
+    "test_a_finished_session_with_only_stray_processes_is_stopped_and_settled",
     "worker-oom": "test_native_oom.py",
     "worker-rollover": "test_native_capacity.py::test_a_full_connection_rolls_over_and_resumes",
 }
@@ -977,6 +979,7 @@ WORKER_ENDS = {
     "Worker.retire": "worker-rollover",
     "Worker.on_signal": "worker-stop",
     "Worker.idle_watch": "worker-idle-exit",
+    "Worker.finish_stop": "worker-finish",
     "Worker.dispatch_queue": "worker-dispatch-failed",
     "Worker.reader": "worker-native-eof",
     "Worker.handoff": "worker-write-failed",

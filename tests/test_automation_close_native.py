@@ -266,3 +266,122 @@ async def test_a_refusal_whose_answer_was_lost_is_recorded_from_the_journal(proj
     assert len(sent) == 1
     assert _steps(run["id"]).count("request_declined") == 1
     await runtime.stop(key)
+
+
+# ---- the ceiling (#2479): a live worker that takes the conditional stop --------------------------
+
+
+async def test_the_real_worker_takes_the_close_only_when_nothing_came_first(project, monkeypatch):
+    """The worker would never idle out here (LONG). Past the ceiling it is asked to stop, accepts,
+    and the session is archived; its transcript stays."""
+    monkeypatch.setattr(native_runtime, "CLOSE_WHEN_DONE_IDLE_TIMEOUT", LONG)
+    run, key = await _started(project, "review the change")
+    snap, _turn = await _brief(key)
+    worker = snap["native"]["worker"]
+    assert await automation_runner.close_if_done(run) == "waiting"
+    assert native_runtime._live_worker(key.split(":", 1)[1]) == worker
+    quiet = native_runtime.quiet_since(*key.split(":", 1))
+    assert quiet is not None and time.time() - quiet < 60
+    late = quiet + automation_runner.CLOSE_CEILING_S
+    assert await automation_runner.close_if_done(run, now=late - 0.5) == "waiting"
+    assert await automation_runner.close_if_done(run, now=late) == "closed"
+    assert _steps(run["id"])[-2:] == ["session_processes_stopped", "session_closed"]
+    assert await _exited(worker, 5) or native_state.read_lifecycle(worker).get("phase") == "gone"
+    with pytest.raises(runtime.StructuredError):
+        await runtime.submit_turn(key, operation_id=ident(), text="still there?")
+
+
+async def test_a_message_claimed_before_the_stop_wins_at_the_real_worker(project, monkeypatch):
+    """It lands after the sweep's last look and before the worker's stop: the claim is for the
+    revision the sweep saw, so the worker refuses, the message is answered and the session stays."""
+    monkeypatch.setattr(native_runtime, "CLOSE_WHEN_DONE_IDLE_TIMEOUT", LONG)
+    run, key = await _started(project, "review the change")
+    await _brief(key)
+    real, turn, sent = native_runtime.stop_finished, ident(), []
+
+    async def a_message_first(engine, native, **kw):
+        sent.append(await runtime.submit_turn(key, operation_id=turn, text="one more thing"))
+        return await real(engine, native, **kw)
+
+    monkeypatch.setattr(native_runtime, "stop_finished", a_message_first)
+    assert await automation_runner.close_if_done(run, now=time.time() + 10**6) == "waiting"
+    assert sent and "session_processes_stopped" not in _steps(run["id"])
+    _snap, done = await settle(key, turn, state=("completed",))
+    assert done["reply"] == "echo:one more thing"
+    monkeypatch.setattr(native_runtime, "stop_finished", real)
+    assert await automation_runner.close_if_done(run, now=time.time() + 10**6) == "left_open"
+    await runtime.stop(key)
+
+
+@pytest.mark.parametrize("text", ["HANG", "BGTASK", "APPROVE"])
+async def test_the_real_worker_refuses_while_the_agent_itself_is_at_work(
+    project, monkeypatch, text
+):
+    """A running turn, a task the agent reports, a pending request: asked directly, it refuses."""
+    monkeypatch.setattr(native_runtime, "CLOSE_WHEN_DONE_IDLE_TIMEOUT", LONG)
+    _run_, key = await _started(project, text)
+    engine, native = key.split(":", 1)
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        snap = await runtime.snapshot(key)
+        if text == "HANG" and snap["state"] == "running":
+            break
+        if text == "BGTASK" and snap["native"]["background_active"]:
+            break
+        if text == "APPROVE" and snap["pending_requests"]:
+            break
+        await asyncio.sleep(0.05)
+    said = await native_runtime.stop_finished(engine, native, expected_revision=snap["revision"])
+    assert said == "refused"
+    assert native_runtime._live_worker(native) is not None
+    await runtime.stop(key)
+
+
+async def test_an_older_workers_release_is_never_asked(project, monkeypatch):
+    monkeypatch.setattr(native_runtime, "CLOSE_WHEN_DONE_IDLE_TIMEOUT", LONG)
+    _run_, key = await _started(project, "review the change")
+    snap, _turn = await _brief(key)
+    native_state.update_lifecycle(snap["native"]["worker"], stop_finished=None)
+    engine, native = key.split(":", 1)
+    said = await native_runtime.stop_finished(engine, native, expected_revision=snap["revision"])
+    assert said == "unsupported"
+    await runtime.stop(key)
+
+
+async def test_a_stop_the_worker_took_whose_answer_was_lost_is_no_silence(project, monkeypatch):
+    monkeypatch.setattr(native_runtime, "CLOSE_WHEN_DONE_IDLE_TIMEOUT", LONG)
+    run, key = await _started(project, "review the change")
+    await _brief(key)
+    real = native_runtime._call
+
+    async def lost(gen, action, params, **kw):
+        answer = await real(gen, action, params, **kw)
+        if params.get("only_finished"):
+            exc = native_runtime.NativeError(503, "the native worker did not answer")
+            exc.transport = True
+            raise exc
+        return answer
+
+    monkeypatch.setattr(native_runtime, "_call", lost)
+    assert await automation_runner.close_if_done(run, now=time.time() + 10**6) == "closed"
+    steps = _steps(run["id"])
+    assert "session_processes_stopped" in steps and "session_close_unanswered" not in steps
+
+
+async def test_a_successor_generation_is_never_stopped_for_what_the_old_one_was_seen_at(
+    project, monkeypatch
+):
+    """The sweep saw one worker finished; it ended and a message started another."""
+    monkeypatch.setattr(native_runtime, "CLOSE_WHEN_DONE_IDLE_TIMEOUT", 0.5)
+    _run_, key = await _started(project, "review the change")
+    snap, _turn = await _brief(key)
+    old, engine, native = snap["native"]["worker"], *key.split(":", 1)
+    assert await _exited(old, 20)
+    turn = ident()
+    await runtime.submit_turn(key, operation_id=turn, text="one more thing")
+    await settle(key, turn)
+    fresh = native_runtime._live_worker(native)
+    assert fresh not in (None, old)
+    said = await native_runtime.stop_finished(engine, native, expected_revision=snap["revision"])
+    assert said == "refused" and native_runtime._live_worker(native) == fresh
+    await runtime.stop(key)

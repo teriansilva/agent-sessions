@@ -2129,3 +2129,109 @@ def test_an_uncontained_worker_never_waits(conversation):
     worker.floor = Floor("uncontained")
     asyncio.run(worker.settle_mcp())  # would fail on its missing process otherwise
     assert worker.baseline is None
+
+
+# --- the conditional stop of a finished automation session (#2479) ------------------------------
+
+
+def _finish(worker, binding, root, sid):
+    request = journal_tests.request(
+        binding, action="stop", revision=native_journal.read(root, sid).revision, only_finished=True
+    )
+    return asyncio.run(worker.effect(native_ipc.validate_request(request)))
+
+
+#: What the reader may hear at any moment, straight into the codec: a task, a turn of the agent's
+#: own, a request. The journal learns it later.
+ARRIVALS = {
+    "task": lambda codec: codec.feed(_task("task_started", "t1")),
+    "own turn": lambda codec: codec.feed({**OWN_TURN, "session_id": SESSION}),
+    "request": lambda codec: codec._approvals.update({"r": {"turn_id": "t"}}),
+}
+
+
+@pytest.mark.parametrize("when", ["scan", "claim"])
+@pytest.mark.parametrize("what", sorted(ARRIVALS))
+def test_agent_work_that_arrives_while_the_finish_is_decided_wins(
+    conversation, monkeypatch, when, what
+):
+    """Hermes on PR #2488: it lands during the process scan, or during the durable claim, and is in
+    the codec and not yet in the journal."""
+    root, sid, binding = conversation
+    stray = _scan(Process(900, 41, "node"), observed=9000)
+    worker = _worker(conversation, ClaudeCodec(SESSION))
+    worker.baseline = frozenset({(10, 100)})
+    arrive = ARRIVALS[what]
+
+    def observe(*_a, **_k):
+        if when == "scan":
+            arrive(worker.codec)
+        return stray
+
+    monkeypatch.setattr(native_processes, "observe", observe)
+    real_claim = native_journal.claim
+
+    def claim(*args, **kwargs):
+        result = real_claim(*args, **kwargs)
+        if when == "claim":
+            arrive(worker.codec)
+        return result
+
+    monkeypatch.setattr(native_journal, "claim", claim)
+    response = _finish(worker, binding, root, sid)
+    assert response["error"]["code"] == "conflict"
+    assert not worker.terminated and not worker.stop_accepted and not worker.closing
+    assert worker.sent == [] and not _events(root, sid, "background_settled")
+    assert not native_state.read_lifecycle(binding.worker_id).get("stop_accepted_at")
+    claims = list(native_journal.read(root, sid).operations.values())
+    if when == "scan":
+        assert claims == []  # refused before anything was claimed
+    else:
+        (claimed,) = claims
+        assert claimed.request["action"] == "stop" and claimed.handoff == "not_sent"
+        assert _events(root, sid, "stop_aborted")[0]["reason"] == "changed"
+
+
+def test_what_was_heard_and_not_journaled_moves_the_revision_the_finish_is_claimed_at(
+    conversation, monkeypatch
+):
+    root, sid, binding = conversation
+    monkeypatch.setattr(native_processes, "observe", lambda *a, **k: _scan(observed=9000))
+    worker = _worker(conversation, ClaudeCodec(SESSION))
+    worker.baseline = frozenset({(10, 100)})
+    worker.record([_an_observation()])
+    response = _finish(worker, binding, root, sid)
+    assert "revision changed" in response["error"]["message"]
+    assert not worker.terminated and not native_journal.read(root, sid).operations
+
+
+def _an_observation():
+    from agent_sessions.native_protocol import NativeEvent
+
+    return NativeEvent("background", {"state": "activity", "active": True})
+
+
+def test_a_finished_session_with_only_stray_processes_is_stopped_and_settled(
+    conversation, monkeypatch
+):
+    root, sid, binding = conversation
+    stray = _scan(Process(900, 41, "node"), observed=9000)
+    monkeypatch.setattr(native_processes, "observe", lambda *a, **k: stray)
+    worker = _worker(conversation, ClaudeCodec(SESSION))
+    worker.baseline = frozenset({(10, 100)})
+    assert "result" in _finish(worker, binding, root, sid)
+    assert worker.terminated and worker.stop_accepted and worker.closing
+    (settled,) = _events(root, sid, "background_settled")
+    assert [p["comm"] for p in settled["processes"]] == ["node"]
+    # The stored identity is a plain stop's: an older release still reads this journal.
+    (claimed,) = native_journal.read(root, sid).operations.values()
+    assert set(claimed.request["params"]) == {"target_worker_id"}
+
+
+def test_the_finish_goes_with_no_confirmation(conversation):
+    _root, _sid, binding = conversation
+    for extra in ({"confirm_everything": True}, {"confirm_digest": "a" * 64}):
+        with pytest.raises(native_ipc.IPCError):
+            native_ipc.validate_request(
+                journal_tests.request(binding, action="stop", only_finished=True, **extra)
+            )

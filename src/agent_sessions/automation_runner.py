@@ -1621,6 +1621,36 @@ _DONE_SESSION = frozenset({"idle", "failed", "interrupted"})
 _DONE_TURN = frozenset({"completed", "failed", "interrupted"})
 
 
+#: A brief whose outcome nothing can settle any more: its worker died in the middle of it.
+_LOST_TURN = "uncertain"
+#: How long a finished close-when-done session is held by what only the process floor sees (#2479):
+#: a stray helper process, or a scan that can't say. Counted from the session's newest journal
+#: record of conversation or engine activity (`native_runtime.quiet_since`), never from a look.
+CLOSE_CEILING_S = 300.0
+#: The run's steps about it: what held the session, once, and what its close stopped, before the
+#: archive. Program names only, never a command line.
+_LEFT_RUNNING, _STOPPED = "session_close_waiting", "session_processes_stopped"
+#: A worker that does not answer the conditional stop decides nothing, so one silence stops nothing:
+#: it must still be silent, at the SAME revision, this long after the first (persisted, with the
+#: revision it was seen at). A worker that is merely slow journals what it has within that time
+#: (`native_worker.FLUSH_INTERVAL`), which moves the revision and starts this again.
+CLOSE_UNANSWERED_S = 60.0
+_UNANSWERED = "session_close_unanswered"
+
+
+def _left_running(native: dict) -> str:
+    """What the live worker's own process floor last listed: program names only."""
+    listed = native.get("stop_inventory") or {}
+    names = sorted(str(p.get("comm") or "?") for p in listed.get("processes") or ())
+    more = listed.get("more") or 0
+    parts = [", ".join(names)] if names else []
+    if more:
+        parts.append(f"{more} more")
+    if listed.get("scan") == "unknown":
+        parts.append("processes it can't list")
+    return " and ".join(parts) or "its agent"
+
+
 #: How long a request in a close-when-done session waits for the operator before the close sweep
 #: refuses it (#2466): an unattended brief must not hold its session (and its slot) forever.
 REQUEST_DECLINE_AFTER_S = 600.0
@@ -1812,8 +1842,9 @@ async def close_if_done(run: dict, *, now: float | None = None) -> str:
     """Archive the session ``run`` started once its brief is finished (#2405). Only for a run whose
     CONSENTED scope says so (`automations_store.runs_to_close` selects them), only an API
     session, and only when the brief is the session's ONE operator turn: a session someone wrote
-    into is left open (and recorded so), and only once its worker has idled out. Archiving is the
-    archive route's own server-side entry (`routes.sessions.archive_key`), conditional on the
+    into is left open (and recorded so), and only once its worker has idled out, or once nothing
+    but processes the agent does not report has held it for `CLOSE_CEILING_S` (#2479). Archiving
+    is the archive route's own server-side entry (`routes.sessions.archive_key`), conditional on the
     observation still holding under its exclusive freeze, so a message that arrives meanwhile is
     never stopped. It keeps the transcript. Returns ``closed``, ``left_open``, ``waiting`` or
     ``refused``; a refusal is recorded once and tried again on the next tick.
@@ -1854,42 +1885,102 @@ async def close_if_done(run: dict, *, now: float | None = None) -> str:
             run, key, list(snap["pending_requests"]), snap.get("revision"), now
         )
         return "waiting"
+    nat = snap.get("native") or {}
+    turn = operator_turns[0].get("state") if len(operator_turns) == 1 else None
     if (
-        snap.get("state") not in _DONE_SESSION
-        or snap.get("active_turn")
-        # The agent's own background work (a task or turn it started) is not the operator's
-        # conversation, so `state` ignores it; archiving would stop it (`fence_idle._idle`).
-        or (snap.get("native") or {}).get("background_active")
+        # Still the brief's own work: a turn, or work or a timer the agent itself reports (a task
+        # or a turn it started). `state` ignores the latter; archiving would stop it
+        # (`fence_idle._idle`).
+        snap.get("active_turn")
+        or nat.get("background_active")
+        or nat.get("background_turn")
+        or nat.get("wakeup")
+        or any(
+            t.get("source") == "engine" and t.get("state") == "running"
+            for t in nat.get("background_tasks") or ()
+        )
+        or (nat.get("stop_inventory") or {}).get("overflow")
         or snap.get("pending_requests")
-        or len(operator_turns) != 1
-        or operator_turns[0].get("state") not in _DONE_TURN
+        or turn not in (_DONE_TURN | {_LOST_TURN})
+        or snap.get("state") not in (_DONE_SESSION | {_LOST_TURN})
     ):
         return "waiting"
-    # Only once its worker has idled out by itself (#2405, Hermes on #2407): a later message then
-    # needs a RELAUNCH, and a relaunch takes the freeze fence the archive holds exclusively, so it
-    # waits and then finds the session archived. This session's worker exits a minute after its
-    # brief (`native_runtime.CLOSE_WHEN_DONE_IDLE_TIMEOUT`, #2466), which also frees the
-    # specialist's slot.
+    # A later message must never be lost to the close. With no live worker it needs a RELAUNCH,
+    # which takes the freeze fence the archive holds exclusively, so it waits and then finds the
+    # session archived (#2405, Hermes on #2407). This session's worker exits a minute after its
+    # brief (`native_runtime.CLOSE_WHEN_DONE_IDLE_TIMEOUT`, #2466). A LIVE worker that only
+    # processes hold (#2479) is asked, under that fence, to stop only if nothing came first: it
+    # decides under the lock its messages take (`native_runtime.stop_finished`).
     from . import native_runtime  # at call time, as `_structured` explains
 
-    native = key.split(":", 1)[1]
-    if await asyncio.to_thread(native_runtime._live_worker, native) is not None:
-        return "waiting"
+    engine, native = key.split(":", 1)
+    live = await asyncio.to_thread(native_runtime._live_worker, native)
+    over = False
+    if live is not None or turn == _LOST_TURN or snap.get("state") == _LOST_TURN:
+        since = await asyncio.to_thread(native_runtime.quiet_since, engine, native)
+        over = since is not None and now - since >= CLOSE_CEILING_S
+        if live is not None and turn == _LOST_TURN:
+            return "waiting"  # a live worker may still settle it
+        named = over or bool((nat.get("stop_inventory") or {}).get("processes"))
+        if live is not None and named:
+            # Also the record of what a crash right after the worker's stop would leave unnamed.
+            if not await asyncio.to_thread(store.has_step, rid, _LEFT_RUNNING):
+                await asyncio.to_thread(
+                    store.add_step,
+                    rid,
+                    _LEFT_RUNNING,
+                    f"{_left_running(nat)} still running; closed after at most "
+                    f"{int(CLOSE_CEILING_S // 60)} min",
+                )
+        if not over:
+            return "waiting"
     observed = snap.get("revision")
+    if over and (not isinstance(observed, int) or isinstance(observed, bool)):
+        return "waiting"  # no revision to fence the stop on: nothing is stopped
     changed: list[bool] = []
 
-    async def unchanged() -> bool:
-        # Run under the archive's EXCLUSIVE freeze, before anything is stopped: still no live
-        # worker, and the conversation is exactly the one observed above.
-        live = await asyncio.to_thread(native_runtime._live_worker, native)
+    async def same() -> bool:
         try:
-            now = await structured_runtime.snapshot(key)
+            seen = await structured_runtime.snapshot(key)
         except structured_runtime.StructuredError:
-            now = {}
-        ok = live is None and observed is not None and now.get("revision") == observed
+            return False
+        return observed is not None and seen.get("revision") == observed
+
+    async def unchanged() -> bool:
+        # Run under the archive's EXCLUSIVE freeze, before anything is stopped: the conversation
+        # is exactly the one observed above, and there is no live worker — or, past the ceiling,
+        # the live one took a stop that loses to everything else.
+        ok = await same()
+        if ok and await asyncio.to_thread(native_runtime._live_worker, native) is not None:
+            ok = over and await finish()
         if not ok:
             changed.append(True)
         return ok
+
+    async def finish() -> bool:
+        said = await native_runtime.stop_finished(engine, native, expected_revision=observed)
+        if said == "unreachable":
+            current = await asyncio.to_thread(native_runtime._live_worker, native)
+            mark = f"worker {current} did not answer at revision {observed}"
+            first = await asyncio.to_thread(store.step_at, rid, _UNANSWERED, mark)
+            if first is None:
+                await asyncio.to_thread(store.add_step, rid, _UNANSWERED, mark)
+                return False
+            # Silent for all of it, and nothing of it, of the operator or of the agent reached the
+            # conversation: its unit is stopped by the freeze, which pins it.
+            if now - first < CLOSE_UNANSWERED_S or not await same():
+                return False
+        elif said not in ("stopped", "gone"):
+            return False
+        if said != "gone":
+            # Before the archive: a restart from here still says what was stopped.
+            await asyncio.to_thread(
+                store.add_step,
+                rid,
+                _STOPPED,
+                f"{_left_running(nat)} (left running by a finished session)",
+            )
+        return True
 
     from .routes import sessions as session_routes  # at call time: routes import this module
 

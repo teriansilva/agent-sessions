@@ -5468,6 +5468,70 @@ async def stop(
     }
 
 
+#: How long one conditional stop may take to answer (#2479): a local socket and a process scan.
+STOP_FINISHED_TIMEOUT = 5.0
+
+
+async def stop_finished(engine_id: str, session_id: str, *, expected_revision: int) -> str:
+    """Ask the live worker to stop ONLY if nothing but processes is left in its session (#2479).
+    The worker decides it under its effect lock and claims it at exactly ``expected_revision``,
+    so a message, a request or an agent turn that came first wins and nothing is stopped.
+
+    ``stopped`` (accepted, or a Stop already under way), ``refused``, ``gone`` (no live worker),
+    ``unsupported`` (an older release's worker), ``unreachable`` (it did not answer). The caller
+    holds the session's freeze exclusively; proving the unit gone stays the freeze's own stop."""
+    gen = await asyncio.to_thread(_generation, session_id)
+    if gen is None or await asyncio.to_thread(_live_worker, session_id) is None:
+        return "gone"
+    life = await asyncio.to_thread(native_state.read_lifecycle, gen.worker_id)
+    if life.get("stop_accepted_at"):
+        return "stopped"
+    if life.get("stop_finished") is not True or life.get("phase") != "ready":
+        return "unsupported"
+    try:
+        await _call(
+            gen,
+            "stop",
+            {
+                "operation_id": str(uuid.uuid4()),
+                "expected_revision": expected_revision,
+                "target_worker_id": gen.worker_id,
+                "only_finished": True,
+            },
+            timeout=STOP_FINISHED_TIMEOUT,
+        )
+    except _Unreachable:
+        return "unreachable"
+    except NativeError as exc:
+        if await asyncio.to_thread(_stop_under_way, gen.worker_id):
+            return "stopped"  # accepted; only its answer was lost
+        return "unreachable" if exc.transport else "refused"
+    return "stopped"
+
+
+#: Journal records that report a state, never activity (#2479): what `quiet_since` looks past.
+#: The floor's own inventory is one: a stray process that churns must not hold the session open.
+_STATE_RECORDS = frozenset(
+    {"background_inventory", "stop_resumed", "environment", "memory_pressure", "memory_oom_kill"}
+)
+
+
+def quiet_since(engine_id: str, session_id: str) -> float | None:
+    """When the session last did anything (#2479): the time of its newest journal record that is
+    conversation or engine activity (a claim, output, a request, a task's report). The journal's
+    own clock, so a restart neither resets nor shortens it. None when there is none, or none can be
+    read. Blocking."""
+    try:
+        journal = _journal(_api_provider(engine_id, retiring_ok=True), session_id)
+    except NativeError:
+        return None
+    newest = max((op.ts for op in journal.operations.values()), default=None)
+    for event in reversed(journal.events):
+        if event["event"]["kind"] not in _STATE_RECORDS:
+            return event["ts"] if newest is None else max(newest, event["ts"])
+    return newest
+
+
 def _probe_sync(engine_id: str, session_id: str) -> str:
     _session(engine_id, session_id, retiring_ok=True)
     # Under the lifecycle lock: a creation or relaunch in progress holds it, so this never

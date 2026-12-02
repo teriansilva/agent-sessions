@@ -42,6 +42,9 @@ from . import automations_store as store
 log = logging.getLogger(__name__)
 
 INTERVAL_S = 30.0
+#: Finished sessions closed at once, and how long a tick waits for the close sweep (#2479).
+CLOSE_PARALLEL = 4
+CLOSE_PASS_WAIT_S = 10.0
 #: A slot fired this late is still "on time"; later than this it is a missed slot.
 ON_TIME_S = 120.0
 #: After startup an OVERDUE backlog waits this long before its one catch-up run (#1042).
@@ -75,6 +78,7 @@ class Scheduler:
         self._acquiring: asyncio.Future | None = None
         self._last_retention = 0.0
         self._task: asyncio.Task | None = None
+        self._closing: asyncio.Task | None = None  # the close sweep under way
 
     # ---- ownership ------------------------------------------------------------------------------
 
@@ -157,7 +161,7 @@ class Scheduler:
             log.warning("automations: %d interrupted run(s) recorded, none replayed", len(ids))
         await runner.retry_unsettled()
         await self._sync_missions()
-        await self._close_finished(now)
+        await self._close_pass(now)
         await self._recover(now)
         # The automation queue (#2422) BEFORE new slots fire: older waiters go first, and expiry
         # runs every tick whatever the line looks like.
@@ -336,11 +340,29 @@ class Scheduler:
         except Exception:  # noqa: BLE001 — try again next tick
             log.debug("automations: runs to close unreadable", exc_info=True)
             return
-        for run in runs:
-            try:
-                await runner.close_if_done(run, now=now)
-            except Exception:  # noqa: BLE001 — one session's failure must not stop the rest
-                log.warning("automations: closing %s failed", run.get("session_key"), exc_info=True)
+        # A few at a time: one that waits (a worker that does not answer, a unit that stops slowly)
+        # holds neither the others nor, past `CLOSE_PASS_WAIT_S`, this tick (#2479).
+        gate = asyncio.Semaphore(CLOSE_PARALLEL)
+
+        async def close(run: dict) -> None:
+            async with gate:
+                try:
+                    await runner.close_if_done(run, now=now)
+                except Exception:  # noqa: BLE001 — one session's failure must not stop the rest
+                    log.warning(
+                        "automations: closing %s failed", run.get("session_key"), exc_info=True
+                    )
+
+        await asyncio.gather(*(close(run) for run in runs))
+
+    async def _close_pass(self, now: float) -> None:
+        """One close sweep at a time: started each tick, waited for a moment, and left to finish
+        beside the tick when it takes longer."""
+        if self._closing is None or self._closing.done():
+            self._closing = asyncio.get_running_loop().create_task(
+                self._close_finished(now), name="automations-close"
+            )
+        await asyncio.wait({self._closing}, timeout=CLOSE_PASS_WAIT_S)
 
     # ---- lifecycle ------------------------------------------------------------------------------
 
@@ -380,6 +402,9 @@ class Scheduler:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
+        if self._closing is not None:
+            self._closing.cancel()  # as the tick's own sweep always was: the next owner looks again
+            await _join(self._closing)
         if self._acquiring is not None:
             await _join(self._acquiring)
         await automation_queue.stop()

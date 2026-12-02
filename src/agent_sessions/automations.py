@@ -1439,8 +1439,9 @@ def describe(scope: dict, preview: str | None = None) -> list[str]:
     if scope.get("close_when_done"):
         # Its own line, after the bypass chain (#2405): never in place of one of its lines.
         lines.append(
-            "When its first message is done, nobody else wrote in it and its agent has gone idle, "
-            "the session is closed and archived (its transcript is kept)"
+            "When its first message is done, nobody else wrote in it and its agent reports nothing "
+            "running, the session is closed and archived (its transcript is kept), and any process "
+            "it left running is stopped, after at most 5 min"
         )
     # A STORED checklist (approved before checklists were removed, #1653) is still disclosed, since
     # every digest field changes the consent lines, but as what it is now: removed and not used.

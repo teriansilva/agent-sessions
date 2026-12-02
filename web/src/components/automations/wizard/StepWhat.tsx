@@ -377,8 +377,9 @@ export function StepWhat({
                       Close the session when it’s done
                     </label>
                     <p id={f("close-hint")} className={styles.hint}>
-                      Once its first message is finished, nobody else wrote in it and its agent has gone idle (up
-                      to 30 minutes), the session is closed and archived. Its transcript is kept.
+                      Once its first message is finished, nobody else wrote in it and its agent reports nothing
+                      running, the session is closed and archived, and any process it left running is stopped,
+                      after at most 5 minutes. Its transcript is kept.
                     </p>
                   </div>
               </div>

@@ -14,7 +14,9 @@ that hold them.
 * **A reservation is released only when its session is proven dead**, asked per session kind:
   a terminal session through the single-writer ``flock`` its dtach master holds (handed over with
   ``pass_fds``, so it outlives an app restart): held → live, acquired by the probe → dead; an API
-  session through `structured_runtime.probe`: containment ``gone`` → dead, ``live`` → live.
+  session through `structured_runtime.probe`: containment ``gone`` → dead, ``live`` → live, and
+  ``unknown`` with every generation's unit and cgroup PROVED gone
+  (`native_runtime.release_ended`, #2479: a worker that idled out of an open session) → dead.
   Anything else — a probe that fails, an unrecognised key, a kind with no probe — is **unknown**,
   and an unknown reservation is HELD (with its reason) and asked again next pass: releasing it
   could double-book a running agent. `session_input.is_live` is never used: it sees only this
@@ -162,6 +164,20 @@ async def liveness(session_key: str) -> tuple[str, str]:
             return DEAD, "its worker is gone"
         if containment == "live":
             return LIVE, ""
+        # A worker that ended by itself (idle, a crash, the host's restart) leaves its session open,
+        # and an open session's probe is `unknown`: its generations' own pinned proof decides
+        # (#2479), or the slot stays held for as long as the session is kept.
+        from . import native_runtime
+
+        try:
+            # Nothing is released under its lock here: a launch since renews the row, and every
+            # settlement applies only to the `rev` this pass read.
+            if containment == "unknown" and await asyncio.to_thread(
+                native_runtime.release_ended, prov.engine_id, native, lambda _worker: None
+            ):
+                return DEAD, "its worker ended"
+        except Exception as exc:  # noqa: BLE001 — no proof is unknown, never dead
+            log.debug("specialist slot of %s: no proof it ended (%s)", session_key, exc)
         return UNKNOWN, f"the session's state is {containment or 'unreadable'}"
     if runtime == "pty":
         from . import sessionlock
