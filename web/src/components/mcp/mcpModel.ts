@@ -10,6 +10,7 @@ import type {
   McpServerSummary,
   McpSetting,
   McpSettingInput,
+  McpSignIn,
   McpSource,
 } from "../../types/mcp";
 
@@ -45,8 +46,8 @@ export function sourceLine(server: Pick<McpServerSummary, "source" | "settings">
   const s = server.source;
   if (s.kind === "remote") {
     const headers = server.settings
-      .filter((x) => x.kind === "credential")
-      .map((x) => `${x.key} header`);
+      .filter((x) => x.kind !== "plain")
+      .map((x) => (x.kind === "sign_in" ? "sign-in" : `${x.key} header`));
     return {
       kind: "remote",
       main: urlHost(s.url),
@@ -76,6 +77,8 @@ export function stateView(
       return { tone: "up", words: "Ready" };
     case "needs_credentials":
       return { tone: "att", words: `Needs credentials in ${plural(ps.length, "project")}` };
+    case "needs_sign_in":
+      return { tone: "att", words: "Needs sign-in" };
     case "needs_check":
       return { tone: "att", words: where("Needs a check") };
     case "failing":
@@ -258,7 +261,7 @@ export function nameError(name: string): string {
 export interface SettingRow {
   rid: string;
   key: string;
-  kind: "plain" | "credential";
+  kind: "plain" | "credential" | "sign_in";
   value: string;
   credMode: "new" | "existing";
   variable: string;
@@ -279,7 +282,9 @@ export function rowsFromSettings(settings: McpSetting[]): SettingRow[] {
   return settings.map((s) =>
     s.kind === "plain"
       ? { ...blankRow("plain"), key: s.key, value: s.value }
-      : {
+      : s.kind === "sign_in"
+        ? { ...blankRow("sign_in"), key: s.key, credMode: "existing", variable: s.variable }
+        : {
           ...blankRow("credential"),
           key: s.key,
           credMode: "existing",
@@ -314,6 +319,14 @@ export function validateRows(
     const folded = transport === "http" ? key.toLowerCase() : key;
     if (!e.key && seen.has(folded)) e.key = "Each setting appears once.";
     seen.add(folded);
+    if (r.kind === "sign_in") {
+      // #2472: a sign-in supplies a remote server's Authorization header, once, and names the
+      // Variables entry that keeps it. It has no value to type.
+      if (transport !== "http") e.key = "Only a remote server can be signed in to.";
+      else if (!e.key && key.toLowerCase() !== "authorization") e.key = "A sign-in supplies the Authorization header.";
+      if (!VARIABLE_RE.test(r.variable)) e.variable = "Lowercase letters, digits and _ (a letter first).";
+      else if (existingSecrets.has(r.variable)) e.variable = "A secret of that name exists: choose another name.";
+    }
     if (r.kind === "credential") {
       if (!VARIABLE_RE.test(r.variable)) e.variable = "Lowercase letters, digits and _ (a letter first).";
       else if (r.credMode === "new" && existingSecrets.has(r.variable))
@@ -337,7 +350,9 @@ export function settingsFromRows(rows: SettingRow[], transport: "stdio" | "http"
   return rows.map((r) =>
     r.kind === "plain"
       ? { key: r.key.trim(), kind: "plain", value: r.value }
-      : {
+      : r.kind === "sign_in"
+        ? { key: r.key.trim(), kind: "sign_in", variable: r.variable }
+        : {
           key: r.key.trim(),
           kind: "credential",
           variable: r.variable,
@@ -351,7 +366,76 @@ export function deliveredAs(row: Pick<SettingRow, "key" | "kind" | "prefix">, tr
   const key = row.key.trim() || "…";
   return transport === "stdio"
     ? { how: "env variable", what: key }
-    : { how: "HTTP header", what: `${key}: ${row.kind === "credential" && row.prefix ? row.prefix : ""}…` };
+    : {
+        how: "HTTP header",
+        what: `${key}: ${row.kind === "sign_in" ? "Bearer " : row.kind === "credential" && row.prefix ? row.prefix : ""}…`,
+      };
+}
+
+// ---- signing in (#2472) --------------------------------------------------------------------------
+
+/** The Variables name suggested for a server's sign-in: `<server>_sign_in`, as the server does. */
+export function signInVariableFor(serverName: string): string {
+  let stem = serverName
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!stem) stem = "mcp";
+  if (!/^[a-z]/.test(stem)) stem = `m${stem}`;
+  return `${stem.slice(0, 32 - "_sign_in".length)}_sign_in`;
+}
+
+/** A row that signs in: the Authorization header, kept under the suggested name. */
+export function signInRow(serverName: string): SettingRow {
+  return { ...blankRow("sign_in"), key: "Authorization", credMode: "existing", variable: signInVariableFor(serverName) };
+}
+
+export const hasSignIn = (settings: readonly Pick<McpSetting, "kind">[]) => settings.some((s) => s.kind === "sign_in");
+
+/** The server page's sign-in line: an LED tone, its words, and what to say underneath. */
+export function signInView(
+  s: McpSignIn,
+  now: Date = new Date(),
+): { state: "out" | "in" | "needs"; tone: Tone; words: string; sub: string } {
+  if (!s.signed_in)
+    return {
+      state: "out",
+      tone: "idle",
+      words: "Not signed in",
+      sub: "Sign in on the provider's page. BattleLab keeps the sign-in and renews it; no token is shown or copied.",
+    };
+  const at = s.issuer_host ? ` at ${s.issuer_host}` : "";
+  if (s.needs_sign_in)
+    return {
+      state: "needs",
+      tone: "att",
+      words: "Needs sign-in",
+      sub: `The provider${at} refused the renewal ${when(s.refused_at, now)}. Sign in again; a new sign-in needs a new check.`,
+    };
+  return {
+    state: "in",
+    tone: "up",
+    words: `Signed in · ${when(s.signed_in_at, now)}`,
+    sub: `Signed in${at}. Used by every project that has this server. For a second account, duplicate the server.`,
+  };
+}
+
+/** What the page says when the browser comes back from the provider (`?sign_in=<word>`). */
+export function signInOutcome(word: string | null): { ok: boolean; words: string } | null {
+  switch (word) {
+    case "ok":
+      return { ok: true, words: "Signed in. Run a check before sessions get this server." };
+    case "declined":
+      return { ok: false, words: "The sign-in was not completed at the provider. Nothing changed." };
+    case "refused":
+      return { ok: false, words: "The provider refused the sign-in. Nothing changed; try again." };
+    case "changed":
+      return { ok: false, words: "The server changed while you were signing in, so the sign-in was not kept. Sign in again." };
+    case "expired":
+      return { ok: false, words: "That sign-in expired or was already used. Start it again from the server's page." };
+    default:
+      return null;
+  }
 }
 
 /** Arguments: one per line, blank lines dropped. */

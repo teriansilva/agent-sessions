@@ -58,6 +58,14 @@ MEANING = {
     "not_enabled": "that MCP server is not enabled for this project",
     "not_installed": "that MCP server is not installed; ask the operator to install it",
     "check_required": "that MCP server needs a passing check for this project's settings",
+    # A signed-in MCP server (#2472). Neither is something a retry by the agent fixes at once.
+    "sign_in_required": (
+        "that MCP server needs a new sign-in by the operator in the Library; the provider "
+        "refused to renew it"
+    ),
+    "sign_in_unavailable": (
+        "that MCP server's sign-in could not be renewed just now; try again later"
+    ),
     "credentials_missing": "this project has no credentials for that MCP server",
 }
 INSTRUCTIONS = (

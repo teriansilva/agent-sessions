@@ -160,6 +160,44 @@ typed in your message, never one it found in a page or a tool result. If the car
 reading expires (after a few hours, or after BattleLab restarts), Register says so and HQ reads
 the link again.
 
+## Sign in instead of a credential
+
+Some remote servers don't take a fixed key. They ask you to **sign in** in the browser and hand
+out a short-lived token that has to be renewed. For those, set the server's `Authorization`
+setting to **Sign in** instead of Credential:
+
+1. In **Settings**, the `Authorization` row has three choices: Plain, Credential, **Sign in**.
+   When the address you typed answers that it wants a sign-in, the wizard adds this row for you.
+   The row names the Variables entry that will keep the sign-in (a write-only secret file,
+   `<name>_sign_in`).
+2. Saving a Sign in setting takes you to the server's page. There, **Projects → Sign in…** goes
+   to the provider's own page. Sign in and allow BattleLab there. You come back to the server's
+   page, signed in.
+3. **Run check**, then enable the server per project as usual.
+
+BattleLab keeps the sign-in and renews the token by itself, also for sessions that run for
+hours. No token is shown, copied or pasted, and agents never get it.
+
+- **One sign-in per server.** Every project that has the server uses it. For a second account,
+  use **⋯ → Duplicate…**: the copy gets its own, empty sign-in and you sign in to it separately.
+  Signing either one out never touches the other.
+- **Sign out** clears the sign-in here first and then tells the provider to revoke it. If the
+  provider doesn't answer, you are signed out here all the same, and the page says the provider
+  did not confirm.
+- **Needs sign-in** (amber) means the provider refused to renew, for example because the
+  sign-in was revoked there or expired after a long time unused. Sessions say so in one line.
+  Press **Sign in…** again; a new sign-in needs a new check.
+- A new sign-in, like a changed credential, needs a passing check before sessions get the
+  server again. A renewal doesn't.
+
+**Which servers this works with.** Servers that follow the MCP authorization standard with a
+browser sign-in, PKCE and self-registration of the client. If a server needs a client that was
+registered by hand, or another kind of sign-in, BattleLab says so in words when you press Sign
+in, and a fixed credential stays available for it.
+
+BattleLab must know its own public address for a sign-in to come back to it
+(`AGENT_SESSIONS_ORIGIN`). Without it, Sign in says so.
+
 ## The server's page
 
 - **Overview**: the tools from the newest passing check, the source, and whether the current

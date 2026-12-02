@@ -41,7 +41,8 @@ type Rec = Omit<McpServerSummary, "tool_count" | "enabled_projects" | "project_c
 export interface FakeVar {
   id: string;
   name: string;
-  kind: "secret";
+  /** `secret_file` for a sign-in's grant (#2472). */
+  kind: "secret" | "secret_file";
   projects: string[];
   updated_at: number;
 }
@@ -64,7 +65,27 @@ export type FakeOp = McpOperation & {
  *  was read before it. A link the fake does not know is "no git repository". */
 export type FakeLink = { resolution: Omit<McpResolution, "resolution_id"> } | { error: string; details?: McpLinkFacts };
 
+/** A server's sign-in in the fake (#2472): `grant` counts sign-ins (a new one stales the check). */
+export interface FakeSignIn {
+  signed_in: boolean;
+  grant: number;
+  at?: number;
+  needs?: boolean;
+}
+
+/** The fake provider a Sign in sends the browser to; `mockProvider` answers it. */
+export const PROVIDER = "https://id.example.test";
+
 export interface Fake {
+  /** `{server id: sign-in}` for servers with a Sign in setting. */
+  signIns: Record<string, FakeSignIn>;
+  /** URLs whose first contact asks for a sign-in (`POST /api/mcp/sign-in-probe`). */
+  asksForSignIn: Set<string>;
+  /** Whether the provider confirms a revocation at sign-out. */
+  revokes: boolean;
+  /** Sign-ins started per server, and the states already completed (a state is single use). */
+  signInStarts: Record<string, number>;
+  spentStates: Set<string>;
   servers: Rec[];
   checks: (McpCheckRow & { server: string })[];
   variables: FakeVar[];
@@ -167,9 +188,15 @@ function failedRow(server: string, scope: string, rev: number): McpCheckRow & { 
 
 const credVars = (rec: Rec) =>
   rec.settings.flatMap((s) => (s.kind === "credential" ? [s.variable] : []));
+const signInVar = (rec: Rec) => rec.settings.find((s) => s.kind === "sign_in")?.variable;
+const signedIn = (f: Fake, rec: Rec) => !!f.signIns[rec.id]?.signed_in;
 
 function sharedMissing(f: Fake, rec: Rec) {
-  return credVars(rec).filter((v) => !f.variables.some((x) => x.name === v));
+  const grant = signInVar(rec);
+  return [
+    ...credVars(rec).filter((v) => !f.variables.some((x) => x.name === v)),
+    ...(grant && !signedIn(f, rec) ? [grant] : []),
+  ];
 }
 
 /** The resolved set a scope's check is good for — the fake's `Resolved.digest`: the shared values,
@@ -178,7 +205,9 @@ function sharedMissing(f: Fake, rec: Rec) {
  *  that uses the shared values, never one with its own. */
 export function digestFor(f: Fake, rec: Rec, scope: string): string {
   const own = scope === "shared" ? [] : (f.own[rec.id]?.[scope] ?? []);
-  return own.length ? `own:${scope}:${f.ownRev[`${rec.id}:${scope}`] ?? 0}` : "shared";
+  // A sign-in's grant is part of the set (#2472): a new sign-in is a new digest, a renewal is not.
+  const grant = signInVar(rec) ? `:g${f.signIns[rec.id]?.grant ?? 0}` : "";
+  return (own.length ? `own:${scope}:${f.ownRev[`${rec.id}:${scope}`] ?? 0}` : "shared") + grant;
 }
 
 /** Record a check row as of now (stamps the scope's current digest). */
@@ -189,10 +218,13 @@ export function addCheck(f: Fake, rec: Rec, row: McpCheckRow & { server: string 
 function projectRow(f: Fake, rec: Rec, pid: string) {
   const vars = credVars(rec);
   const own = f.own[rec.id]?.[pid] ?? [];
-  const missing = vars.filter(
-    (v) => !own.includes(v) && !f.variables.some((x) => x.name === v && x.projects.includes(pid)),
-  );
-  const credentials = !vars.length ? "none_needed" : missing.length ? "missing" : own.length ? "own" : "shared";
+  const grant = signInVar(rec);
+  const missing = [
+    ...vars.filter((v) => !own.includes(v) && !f.variables.some((x) => x.name === v && x.projects.includes(pid))),
+    // One sign-in per server: a project reaches it only through its binding of the grant.
+    ...(grant && !(signedIn(f, rec) && f.variables.some((x) => x.name === grant && x.projects.includes(pid))) ? [grant] : []),
+  ];
+  const credentials = !vars.length && !grant ? "none_needed" : missing.length ? "missing" : own.length ? "own" : "shared";
   const digest = digestFor(f, rec, pid);
   const mine = f.checks.filter((c) => c.server === rec.id && c.rev === rec.rev);
   const passing = [...mine].reverse().find((c) => c.outcome === "passed" && c.digest === digest);
@@ -226,6 +258,8 @@ export function summary(f: Fake, rec: Rec): McpServerSummary {
   if (!rec.enabled) state = { kind: "disabled" };
   else if (enabled.some((r) => r.check === "failed"))
     state = { kind: "failing", projects: enabled.filter((r) => r.check === "failed").map((r) => r.project_id) };
+  else if (enabled.length && signInVar(rec) && (!signedIn(f, rec) || f.signIns[rec.id]?.needs))
+    state = { kind: "needs_sign_in" };
   else if (enabled.some((r) => r.credentials === "missing"))
     state = { kind: "needs_credentials", projects: enabled.filter((r) => r.credentials === "missing").map((r) => r.project_id) };
   else if (enabled.some((r) => r.check === "stale" || r.check === "not_run"))
@@ -269,10 +303,28 @@ function readUpdate(f: Fake, rec: Rec) {
 
 function detail(f: Fake, rec: Rec): McpServerDetail {
   const missing = sharedMissing(f, rec);
-  const sharedPass = f.checks.some((c) => c.server === rec.id && c.rev === rec.rev && c.outcome === "passed" && c.digest === "shared");
+  const sharedPass = f.checks.some(
+    (c) => c.server === rec.id && c.rev === rec.rev && c.outcome === "passed" && c.digest === digestFor(f, rec, "shared"),
+  );
+  const grant = signInVar(rec);
+  const si = f.signIns[rec.id];
   return {
     server: summary(f, rec),
     status: {
+      ...(grant
+        ? {
+            sign_in: si?.signed_in
+              ? {
+                  variable: grant,
+                  signed_in: true,
+                  signed_in_at: si.at ?? NOW,
+                  issuer_host: new URL(PROVIDER).hostname,
+                  needs_sign_in: !!si.needs,
+                  ...(si.needs ? { refused_at: NOW - 60 } : {}),
+                }
+              : { variable: grant, signed_in: false },
+          }
+        : {}),
       projects: PROJECTS.map((p) => projectRow(f, rec, p.id)),
       shared: { missing, check: sharedPass ? "passed" : "not_run" },
     },
@@ -284,12 +336,19 @@ function settingsIn(raw: unknown, transport: "http" | "stdio"): McpSetting[] {
   return ((raw as Record<string, string>[]) ?? []).map((s) =>
     s.kind === "plain"
       ? { key: s.key, kind: "plain", value: s.value, deliver: transport === "http" ? "header" : "env" }
-      : { key: s.key, kind: "credential", variable: s.variable, prefix: s.prefix ?? "", deliver: transport === "http" ? "header" : "env" },
+      : s.kind === "sign_in"
+        ? { key: s.key, kind: "sign_in", variable: s.variable, deliver: "header" }
+        : { key: s.key, kind: "credential", variable: s.variable, prefix: s.prefix ?? "", deliver: transport === "http" ? "header" : "env" },
   );
 }
 
 export function emptyFake(): Fake {
   return {
+    signIns: {},
+    asksForSignIn: new Set(),
+    revokes: true,
+    signInStarts: {},
+    spentStates: new Set(),
     servers: [],
     checks: [],
     variables: [],
@@ -724,7 +783,14 @@ async function duplicate(r: Route, f: Fake, rec: Rec, body: Record<string, unkno
     source: { ...rec.source },
     transport: rec.transport,
     args: [...rec.args],
-    settings: rec.settings.map((s) => (s.kind === "credential" ? { ...s, variable: variables[s.variable] ?? s.variable } : { ...s })),
+    // A copy never shares a sign-in (#2472): it names its own grant variable and starts signed out.
+    settings: rec.settings.map((s) =>
+      s.kind === "credential"
+        ? { ...s, variable: variables[s.variable] ?? s.variable }
+        : s.kind === "sign_in"
+          ? { ...s, variable: `${name.replace(/-/g, "_")}_sign_in` }
+          : { ...s },
+    ),
     probe: rec.probe,
     installed: rec.installed ? { ...rec.installed } : null,
     ...(rec.origin ? { origin: { ...rec.origin } } : {}),
@@ -738,6 +804,35 @@ async function duplicate(r: Route, f: Fake, rec: Rec, body: Record<string, unkno
     return r.abort("connectionreset");
   }
   return json(r, summary(f, copy), 201);
+}
+
+/** The provider's part of a sign-in (#2472): the browser arrives at `PROVIDER/authorize?state=<server
+ *  id>`, the operator "signs in" (`outcome`), and the provider sends it back to the app's own return
+ *  page with `state` and a `code` (or an `error`), as a real one does. The fake's
+ *  `POST /api/mcp/oauth/callback` then completes it: a `good` code is a new grant, kept as a library
+ *  secret file under the setting's variable name. */
+export async function mockProvider(page: Page, f: Fake, outcome: "ok" | "declined" | "refused" = "ok"): Promise<void> {
+  await page.route(`${PROVIDER}/**`, async (r) => {
+    const url = new URL(r.request().url());
+    const state = url.searchParams.get("state") ?? "";
+    const back = `${new URL(page.url()).origin}/library/mcp/sign-in?state=${state}`;
+    const tail = outcome === "declined" ? "&error=access_denied" : `&code=${outcome === "ok" ? "good" : "bad"}`;
+    return r.fulfill({ status: 303, headers: { location: back + tail } });
+  });
+}
+
+/** `POST /api/mcp/oauth/callback`: the single-use state (the fake's is the server id, once). */
+function completeSignIn(f: Fake, body: { state?: string; code?: string; error?: string }) {
+  const rec = f.servers.find((s) => s.id === body.state);
+  if (!rec || f.spentStates.has(`${rec.id}:${f.signInStarts[rec.id] ?? 0}`)) return { server_id: null, outcome: "expired" };
+  f.spentStates.add(`${rec.id}:${f.signInStarts[rec.id] ?? 0}`);
+  if (body.error || !body.code) return { server_id: rec.id, outcome: "declined" };
+  if (body.code !== "good") return { server_id: rec.id, outcome: "refused" };
+  const grant = signInVar(rec)!;
+  f.signIns[rec.id] = { signed_in: true, grant: (f.signIns[rec.id]?.grant ?? 0) + 1, at: NOW };
+  if (!f.variables.some((v) => v.name === grant))
+    f.variables.push({ id: `v_${grant}`, name: grant, kind: "secret_file", projects: [], updated_at: NOW });
+  return { server_id: rec.id, outcome: "ok" };
 }
 
 /** Install the fake on `page` (after the shell's common reads). */
@@ -777,6 +872,17 @@ export async function mockMcp(page: Page, f: Fake): Promise<void> {
     }
     return json(r, { detail: "not in the fake" }, 404);
   });
+  await page.route("**/api/mcp/oauth/callback", async (r) => {
+    const body = r.request().postDataJSON();
+    f.calls.push({ method: r.request().method(), path: "/api/mcp/oauth/callback", body });
+    if (r.request().method() !== "POST") return json(r, { detail: "Method Not Allowed" }, 405);
+    return json(r, completeSignIn(f, body));
+  });
+  await page.route("**/api/mcp/sign-in-probe", async (r) => {
+    const body = r.request().postDataJSON();
+    f.calls.push({ method: "POST", path: "/api/mcp/sign-in-probe", body });
+    return json(r, { asks_for_sign_in: f.asksForSignIn.has(body.url) });
+  });
   await page.route(/\/api\/mcp\/servers(\/.*)?(\?.*)?$/, async (r) => {
     const req = r.request();
     const url = new URL(req.url());
@@ -814,6 +920,17 @@ export async function mockMcp(page: Page, f: Fake): Promise<void> {
     if (sub === "" && method === "GET") {
       readUpdate(f, rec);
       return json(r, detail(f, rec));
+    }
+    if (sub === "/sign-in" && method === "POST") {
+      if (!signInVar(rec)) return json(r, { detail: "this server has no sign-in setting" }, 422);
+      f.signInStarts[rec.id] = (f.signInStarts[rec.id] ?? 0) + 1;
+      return json(r, { authorize_url: `${PROVIDER}/authorize?state=${rec.id}` });
+    }
+    if (sub === "/sign-out" && method === "POST") {
+      const si = (f.signIns[rec.id] ??= { signed_in: false, grant: 0 });
+      si.signed_in = false;
+      si.needs = false;
+      return json(r, { ...detail(f, rec), signed_out: true, revoked: f.revokes });
     }
     if (sub === "/updates/check" && method === "POST") return startUpdateCheck(r, f, rec);
     if (sub === "/duplicate" && method === "POST") return duplicate(r, f, rec, body);

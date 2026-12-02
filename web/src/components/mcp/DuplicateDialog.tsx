@@ -16,6 +16,7 @@ import type { McpServerSummary } from "../../types/mcp";
 import { Field } from "../hud/Controls";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
 import { errorText, useSecrets } from "./mcpData";
+import { hasSignIn, signInVariableFor } from "./mcpModel";
 import {
   credentialGroups,
   defaultRow,
@@ -80,6 +81,7 @@ export function DuplicateDialog({
 
   const groups = useMemo(() => credentialGroups(server.settings), [server.settings]);
   const plain = server.settings.filter((x) => x.kind === "plain");
+  const signsIn = hasSignIn(server.settings); // #2472: a copy never shares or copies a sign-in
   const secrets = secretsState.secrets;
   const libraryEmpty = secrets !== null && secrets.length === 0 && created.length === 0;
   const rows = useMemo(() => {
@@ -176,8 +178,18 @@ export function DuplicateDialog({
           onChange={(e) => setLabel(e.target.value)}
         />
         {secretsState.error && <p className={styles.error}>Variables can’t be read: {secretsState.error}</p>}
+        {signsIn && (
+          <div className={styles.dupCreds} data-testid="mcp-dup-sign-in">
+            <p className="nj-label">Sign-in</p>
+            <p className={styles.note}>
+              The copy gets <strong>its own sign-in</strong> and starts signed out. It is kept in Variables as{" "}
+              <code>{signInVariableFor(name.trim() || "copy")}</code>. The sign-in of <code>{server.name}</code> is not
+              copied and stays as it is. After Duplicate, sign in on the copy's Projects tab.
+            </p>
+          </div>
+        )}
         {groups.length === 0 ? (
-          <p className={styles.note}>It names no credentials: there is nothing to pick.</p>
+          !signsIn && <p className={styles.note}>It names no credentials: there is nothing to pick.</p>
         ) : (
           <div className={styles.dupCreds}>
             <p className="nj-label">Credentials · {groups.length}</p>

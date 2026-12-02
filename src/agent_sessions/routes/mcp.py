@@ -8,6 +8,8 @@ details passed `mcp_check.withhold` before they were stored.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import os
 from collections.abc import Callable
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -18,6 +20,7 @@ from .. import (
     mcp_gitsource,
     mcp_install,
     mcp_jobs,
+    mcp_oauth,
     mcp_registry,
     mcp_updates,
     projects,
@@ -51,6 +54,12 @@ def _project_ids() -> list[str]:
     return [pid for pid, p in projects.load().items() if not getattr(p, "archived", False)]
 
 
+def _wants_sign_in(st: dict) -> bool:
+    """A signed-in server (#2472) that is signed out, or whose provider refused the renewal."""
+    signed = st.get("sign_in")
+    return signed is not None and (not signed["signed_in"] or bool(signed.get("needs_sign_in")))
+
+
 def _summary(rec: dict, project: str | None = None, *, updates: dict | None = None) -> dict:
     """An index row: the record plus what the list shows (tools, projects, state).
 
@@ -76,6 +85,9 @@ def _summary(rec: dict, project: str | None = None, *, updates: dict | None = No
     elif any(r["check"] == "failed" for r in enabled):
         failing = [r["project_id"] for r in enabled if r["check"] == "failed"]
         state = {"kind": "failing", "projects": failing}
+    elif enabled and _wants_sign_in(st):
+        # #2472: one sign-in per server, so this is the server's state, not a project's.
+        state = {"kind": "needs_sign_in"}
     elif any(r["credentials"] == "missing" for r in enabled):
         state = {
             "kind": "needs_credentials",
@@ -115,7 +127,127 @@ def _started(op: mcp_jobs.Operation) -> JSONResponse:
     return JSONResponse(op.view(), status_code=202, headers=NO_STORE)
 
 
-def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
+def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
+    def _session(request: Request) -> str:
+        """What a pending sign-in is bound to: a digest of this browser session's own secret.
+        Without one there is no sign-in."""
+        raw = session_of(request) if session_of is not None else None
+        if not raw:
+            raise _err(401, "sign in to BattleLab first")
+        return hashlib.sha256(("mcp-sign-in:" + raw).encode()).hexdigest()
+
+    @app.post("/api/mcp/sign-in-probe")
+    async def probe_sign_in(
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ):
+        """Whether the remote server at ``url`` asks for a sign-in (#2472): one unauthenticated
+        request to the address the operator typed, before anything is registered. The wizard
+        uses the answer to offer a Sign in setting. Nothing is stored."""
+        payload = await _json_object(request)
+        if set(payload) != {"url"}:
+            raise _err(422, 'send {"url": <the server\'s address>}')
+
+        def run():
+            url = mcp_registry.validate_url(payload["url"])
+            try:
+                mcp_oauth.probe(url)
+            except mcp_oauth.Refused:
+                return {"asks_for_sign_in": False}
+            return {"asks_for_sign_in": True}
+
+        result = await _run(run)
+        return result if isinstance(result, Response) else _json(result)
+
+    @app.post("/api/mcp/servers/{sid}/sign-in")
+    async def start_sign_in(
+        sid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ):
+        """Start signing in to a remote server (#2472): discovery, client registration and a
+        staged PKCE request. The answer is the provider's page for the operator's browser; the
+        sign-in is completed by `sign_in_callback`, from the page the provider returns to."""
+        session = _session(request)
+
+        def run():
+            rec = mcp_registry.get(sid)
+            if mcp_registry.sign_in_setting(rec) is None:
+                raise mcp_registry.RegistryError("this server has no sign-in setting")
+            origin = os.environ.get("AGENT_SESSIONS_ORIGIN") or ""
+            try:
+                url = mcp_oauth.begin(
+                    sid,
+                    rec["rev"],
+                    rec["source"]["url"],
+                    session,
+                    origin,
+                    mcp_registry.grant_basis(rec),
+                )
+            except mcp_oauth.Refused as e:
+                raise mcp_registry.RegistryError(str(e)) from None
+            return {"authorize_url": url}
+
+        result = await _run(run)
+        return result if isinstance(result, Response) else _json(result)
+
+    @app.post("/api/mcp/oauth/callback")
+    async def sign_in_callback(
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ):
+        """Complete a sign-in (#2472). The provider sends the browser back to the app's own page
+        (`mcp_oauth.CALLBACK_PATH`), which posts what its address carried: ``{state, code}`` or
+        ``{state, error}``. A mutation like any other (CSRF + Origin), and the single-use
+        ``state`` is bound to this browser session and to the server's revision. The answer is
+        the server to show and a fixed outcome word; never the provider's text, never a value."""
+        payload = await _json_object(request)
+        if not {"state"} <= set(payload) <= {"state", "code", "error"}:
+            raise _err(422, 'send {"state": …, "code": …}')
+        session = _session(request)
+
+        def run() -> dict:
+            try:
+                pending = mcp_oauth.take(payload.get("state"), session)
+            except mcp_oauth.Refused:
+                return {"server_id": None, "outcome": "expired"}
+            sid = pending.server_id
+            if payload.get("error") or not payload.get("code"):
+                return {"server_id": sid, "outcome": "declined"}
+            try:
+                grant = mcp_oauth.exchange(pending, payload.get("code"))
+            except mcp_oauth.Refused:
+                return {"server_id": sid, "outcome": "refused"}
+            try:
+                mcp_registry.store_grant(sid, pending.server_rev, grant, pending.basis)
+            except mcp_registry.RegistryError:
+                # Nothing was kept: forget the token and give the grant back to the provider.
+                mcp_oauth.purge(grant["grant_id"])
+                mcp_oauth.revoke(grant)
+                return {"server_id": sid, "outcome": "changed"}
+            return {"server_id": sid, "outcome": "ok"}
+
+        return _json(await asyncio.to_thread(run))
+
+    @app.post("/api/mcp/servers/{sid}/sign-out")
+    async def sign_out(
+        sid: str,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ):
+        """End a server's sign-in: cleared here first, then revoked at the provider, best
+        effort. ``revoked`` says whether the provider confirmed."""
+
+        def run():
+            outcome = mcp_registry.sign_out(sid)
+            return {**_detail(sid), **outcome}
+
+        result = await _run(run)
+        return result if isinstance(result, Response) else _json(result)
+
     @app.get("/api/mcp/servers")
     async def list_servers(project: str | None = None, _user: str = Depends(logged_in)):
         def run():

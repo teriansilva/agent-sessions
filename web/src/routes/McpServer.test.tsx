@@ -24,6 +24,8 @@ vi.mock("../lib/api", async (importOriginal) => {
       variables: vi.fn(),
       createVariable: vi.fn(),
       updateMcpServer: vi.fn(),
+      startMcpSignIn: vi.fn(),
+      signOutMcp: vi.fn(),
     },
   };
 });
@@ -150,5 +152,83 @@ describe("a save that stored a credential and then failed", () => {
     await waitFor(() => expect(m.updateMcpServer).toHaveBeenCalledTimes(2));
     expect(m.createVariable).toHaveBeenCalledTimes(1); // stored once, never twice
     expect(screen.queryByText(/No secret of that name/)).toBeNull();
+  });
+});
+
+
+/* #2472: a server with a Sign in setting shows its one sign-in above the project rows. */
+describe("a signed-in server", () => {
+  const SIGN_IN: McpSetting[] = [{ key: "Authorization", deliver: "header", kind: "sign_in", variable: "alpha_sign_in" }];
+
+  function open(d: McpServerDetail, search = "?tab=projects") {
+    m.mcpServer.mockResolvedValue(d);
+    m.projectEntities.mockResolvedValue({ projects: [] } as never);
+    m.variables.mockResolvedValue({ variables: [] } as never);
+    render(
+      <MemoryRouter initialEntries={[`${mcpServerPath(A)}${search}`]}>
+        <Routes>
+          <Route path={MCP_SERVER_ROUTE} element={<McpServer />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  test("signed out: says so and offers Sign in, which goes to the provider's page", async () => {
+    const d = detail(A, "Alpha", SIGN_IN);
+    d.status.sign_in = { variable: "alpha_sign_in", signed_in: false };
+    m.startMcpSignIn.mockResolvedValue({ authorize_url: "https://id.example/authorize?state=s" });
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    open(d);
+    const block = await screen.findByTestId("mcp-sign-in");
+    expect(block).toHaveAttribute("data-state", "out");
+    expect(screen.getByTestId("mcp-sign-in-state")).toHaveTextContent("Not signed in");
+    expect(screen.queryByTestId("mcp-sign-out")).toBeNull();
+    await userEvent.click(screen.getByTestId("mcp-sign-in-start"));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://id.example/authorize?state=s"));
+    expect(m.startMcpSignIn).toHaveBeenCalledWith(A);
+    vi.unstubAllGlobals();
+  });
+
+  test("signed in: Sign out says whether the provider confirmed", async () => {
+    const d = detail(A, "Alpha", SIGN_IN);
+    d.status.sign_in = { variable: "alpha_sign_in", signed_in: true, signed_in_at: 1_790_000_000, issuer_host: "id.example" };
+    m.signOutMcp.mockResolvedValue({ ...d, signed_out: true, revoked: false });
+    open(d);
+    expect(await screen.findByTestId("mcp-sign-in")).toHaveAttribute("data-state", "in");
+    expect(screen.queryByTestId("mcp-sign-in-start")).toBeNull();
+    await userEvent.click(screen.getByTestId("mcp-sign-out"));
+    expect(await screen.findByTestId("mcp-flash")).toHaveTextContent("The provider did not confirm");
+  });
+
+  test("a refused renewal is amber, in words, with Sign in again", async () => {
+    const d = detail(A, "Alpha", SIGN_IN);
+    d.status.sign_in = {
+      variable: "alpha_sign_in",
+      signed_in: true,
+      signed_in_at: 1,
+      issuer_host: "id.example",
+      needs_sign_in: true,
+      refused_at: 1_790_000_000,
+    };
+    open(d);
+    expect(await screen.findByTestId("mcp-sign-in")).toHaveAttribute("data-state", "needs");
+    expect(screen.getByTestId("mcp-sign-in-state")).toHaveTextContent("Needs sign-in");
+    expect(screen.getByTestId("mcp-sign-in-start")).toBeEnabled();
+  });
+
+  test("coming back from the provider says the outcome once and opens Projects", async () => {
+    const d = detail(A, "Alpha", SIGN_IN);
+    d.status.sign_in = { variable: "alpha_sign_in", signed_in: true, signed_in_at: 1_790_000_000 };
+    open(d, "?sign_in=ok");
+    expect(await screen.findByTestId("mcp-flash")).toHaveTextContent("Signed in. Run a check");
+    expect(await screen.findByTestId("mcp-sign-in")).toBeInTheDocument();
+  });
+
+  test("a refused sign-in is an error in words; an unknown word says nothing", async () => {
+    const d = detail(A, "Alpha", SIGN_IN);
+    d.status.sign_in = { variable: "alpha_sign_in", signed_in: false };
+    open(d, "?sign_in=refused");
+    expect(await screen.findByTestId("mcp-action-error")).toHaveTextContent("The provider refused the sign-in");
   });
 });

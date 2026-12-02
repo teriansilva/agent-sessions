@@ -110,6 +110,7 @@ import {
   MCP_PATH,
   MCP_NEW_PATH,
   MCP_SERVER_ROUTE,
+  MCP_SIGN_IN_RETURN_PATH,
   MCP_SERVER_UPDATE_ROUTE,
   WEBHOOKS_PATH,
   WEBHOOK_NEW_PATH,
@@ -185,6 +186,7 @@ const Variables = lazyWithReload(() => import("../routes/Variables"), "variables
 const Memory = lazyWithReload(() => import("../routes/Memory"), "memory");
 const McpServers = lazyWithReload(() => import("../routes/McpServers"), "mcp-servers");
 const McpWizard = lazyWithReload(() => import("../routes/McpWizard"), "mcp-wizard");
+const McpSignInReturn = lazyWithReload(() => import("../routes/McpSignInReturn"), "mcp-sign-in-return");
 const McpServer = lazyWithReload(() => import("../routes/McpServer"), "mcp-server");
 const McpUpdate = lazyWithReload(() => import("../routes/McpUpdate"), "mcp-update");
 const Webhooks = lazyWithReload(() => import("../routes/Webhooks"), "webhooks");
@@ -973,6 +975,7 @@ function Layout() {
                   <Route path={VARIABLES_PATH} element={<Variables />} />
                   <Route path={MCP_PATH} element={<McpServers />} />
                   <Route path={MCP_NEW_PATH} element={<McpWizard />} />
+                  <Route path={MCP_SIGN_IN_RETURN_PATH} element={<McpSignInReturn />} />
                   <Route path={MCP_SERVER_ROUTE} element={<McpServer />} />
                   <Route path={MCP_SERVER_UPDATE_ROUTE} element={<McpUpdate />} />
                   <Route path={ACTIONS_PATH} element={<Actions />} />

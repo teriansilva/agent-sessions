@@ -15,7 +15,7 @@
  *  - **Enable** turns the server on per project. A project without its own credentials gets the
  *    shared ones bound (Variables' explicit reference); one whose set has no passing check is
  *    checked first and stays off if that fails. */
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Box, Check, GitBranch, Globe, KeyRound, Package, Power } from "lucide-react";
 
@@ -57,10 +57,12 @@ import {
   credentialWords,
   enableAction,
   finalProjects,
+  hasSignIn,
   nameError,
   rowsFromSettings,
   settingsFromRows,
   sharedAvailable,
+  signInRow,
   suggestName,
   validateRows,
   verdict,
@@ -317,6 +319,29 @@ export default function McpWizard() {
     setRows(next);
     setDirty(true);
   };
+  // #2472: a remote server that answers "sign in first" gets a Sign in row to start with. One
+  // unauthenticated request to the address the operator typed; a failed ask changes nothing.
+  const [signInOffered, setSignInOffered] = useState(false);
+  // The hand-over waits for `dirty` to clear: leaving with it set would raise the leave guard.
+  const [handOver, setHandOver] = useState("");
+  useEffect(() => {
+    if (!handOver || dirty) return;
+    navigate(`${mcpServerPath(handOver)}?tab=projects`, {
+      state: { flash: "Saved. Sign in to this server here, then run its check and enable it." },
+    });
+  }, [handOver, dirty, navigate]);
+  const offerSignIn = async (target: McpServerSummary) => {
+    if (target.source.kind !== "remote") return;
+    try {
+      const { asks_for_sign_in } = await api.probeMcpSignIn(target.source.url);
+      if (!asks_for_sign_in) return;
+      setRows((current) => (current.length === 0 ? [signInRow(target.name)] : current));
+      setSignInOffered(true);
+      setDirty(true);
+    } catch {
+      // The operator can still choose Sign in by hand.
+    }
+  };
   const saveSettings = async () => {
     if (!server) return;
     const errs = validateRows(rows, server.transport, secretsState.names);
@@ -343,6 +368,12 @@ export default function McpWizard() {
       );
       setServer(next);
       setDirty(false);
+      if (hasSignIn(next.settings)) {
+        // #2472: a signed-in server is checked after its sign-in, which happens on the provider's
+        // page and comes back to the server's own page. The wizard hands over there.
+        setHandOver(next.id);
+        return;
+      }
       setStep(3);
       void runCheck(next.id);
     } catch (e) {
@@ -484,6 +515,7 @@ export default function McpWizard() {
       if (isPackage && !installed) void install();
       else {
         if (server && rows.length === 0 && server.settings.length) setRows(rowsFromSettings(server.settings));
+        else if (server && rows.length === 0 && server.source.kind === "remote") void offerSignIn(server);
         setStep(2);
       }
     } else if (step === 2) void saveSettings();
@@ -493,7 +525,7 @@ export default function McpWizard() {
   const nextLabel = [
     busy ? "Saving…" : "Next: Review",
     isPackage && !installed ? (busy ? "Installing…" : "Install") : "Next: Settings",
-    busy ? "Saving…" : "Save & check",
+    busy ? "Saving…" : rows.some((x) => x.kind === "sign_in") ? "Save & go to sign-in" : "Save & check",
     "Next: Enable",
     busy ? "Enabling…" : "Enable",
   ][step];
@@ -755,6 +787,12 @@ export default function McpWizard() {
           <Panel rail="short" faceClassName={styles.face}>
             <Callsign title="Settings & credentials" value="shared" />
             {secretsState.error && <p className={styles.error}>Variables can’t be read: {secretsState.error}</p>}
+            {signInOffered && rows.some((x) => x.kind === "sign_in") && (
+              <p className={styles.status} role="status" data-testid="mcp-sign-in-offered">
+                {server?.name} asks for a sign-in. A <strong>Sign in</strong> row was added for you; you can switch
+                it to a credential instead.
+              </p>
+            )}
             {server && (
               <SettingsEditor
                 rows={rows}

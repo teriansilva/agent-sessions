@@ -64,6 +64,8 @@ export const VARIABLES_PATH = "/library/variables";
  *  per project. `MCP_NEW_PATH` is the setup wizard; one server's page is `mcpServerPath(id)`. */
 export const MCP_PATH = "/library/mcp";
 export const MCP_NEW_PATH = `${MCP_PATH}/new`;
+/** Where a provider sends the browser back after a sign-in (#2472): `mcp_oauth.CALLBACK_PATH`. */
+export const MCP_SIGN_IN_RETURN_PATH = `${MCP_PATH}/sign-in`;
 export const MCP_SERVER_ROUTE = `${MCP_PATH}/:serverId`;
 export const mcpServerPath = (id: string) => `${MCP_PATH}/${encodeURIComponent(id)}`;
 /** Update a repository-link server from its source (#2427): its link read again, old → new. */

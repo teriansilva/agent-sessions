@@ -104,6 +104,9 @@ RAMFS_MAGIC = 0x858458F6
 #: Refusal codes: the only words a refusal ever carries (never input echoed back).
 REFUSALS = frozenset(
     {
+        # A signed-in MCP server (#2472): the provider refused the grant / could not be asked now.
+        "sign_in_required",
+        "sign_in_unavailable",
         "unknown_capability",
         "launch_ended",
         "no_project",
@@ -848,6 +851,52 @@ def handle(token: object, op: object, name: object = None) -> dict:
 
 
 def _handle(conn: sqlite3.Connection, token: str, op: str, name: str | None) -> dict:
+    """`_handle_once`, plus the one thing that cannot happen under the fence: minting a signed-in
+    server's access token (#2472). That talks to the provider, so the fenced decision is LEFT,
+    the token is minted with no fence held (single-flight per grant, capped;
+    `mcp_registry.mint`), and the whole decision runs again from the top — the capability, its
+    liveness, the project and the server are all re-read, so nothing decided before the wait is
+    trusted after it."""
+    if op != "mcp":
+        return _handle_once(conn, token, op, name)
+    from . import mcp_registry
+
+    assert name is not None
+    try:
+        return _handle_once(conn, token, op, name)
+    except mcp_registry.TokenNeeded as need:
+        try:
+            mcp_registry.mint(need)
+        except mcp_registry.SignInRefused as e:
+            _refuse_mcp(conn, token, name, e.code)
+            raise Refused(e.code) from None
+    try:
+        return _handle_once(conn, token, op, name)
+    except mcp_registry.TokenNeeded:
+        _refuse_mcp(conn, token, name, "sign_in_unavailable")
+        raise Refused("sign_in_unavailable") from None
+
+
+def _refuse_mcp(conn: sqlite3.Connection, token: str, sid: str, code: str) -> None:
+    """Audit a delivery refused outside `_grant_mcp` (a sign-in that could not supply a token)."""
+    try:
+        digest = template_secrets.keyed_digest(_CAPABILITY_LABEL, token)
+        with access_fence():
+            cap = conn.execute("SELECT * FROM caps WHERE digest = ?", (digest,)).fetchone()
+            if cap is not None:
+                _audit(
+                    conn,
+                    cap,
+                    var_id=f"mcp:{sid}",
+                    name=MCP_COPY_PREFIX + sid,
+                    outcome="refused",
+                    reason=code,
+                )
+    except (sqlite3.Error, template_secrets.SecretKeyUnavailable):
+        log.warning("secrets broker: a refusal (%s) could not be logged", code)
+
+
+def _handle_once(conn: sqlite3.Connection, token: str, op: str, name: str | None) -> dict:
     try:
         digest = template_secrets.keyed_digest(_CAPABILITY_LABEL, token)
     except template_secrets.SecretKeyUnavailable:
@@ -1111,6 +1160,14 @@ def _handle_check(conn: sqlite3.Connection, cap: sqlite3.Row, op: str, name: str
     return _grant_mcp(conn, cap, name, scope, check=(rev, digest))
 
 
+#: Signed-in servers (#2472), in this process's memory: the token end last handed to each
+#: ``(capability, server)``, and when each grant's token was last dropped on a launcher's word.
+_handed: dict[tuple[str, str], float] = {}
+_forced: dict[str, float] = {}
+FORCE_MIN_S = 30.0
+HANDED_MAX = 4096
+
+
 def _grant_mcp(
     conn: sqlite3.Connection, cap: sqlite3.Row, sid: str, scope: str, *, check: tuple | None
 ) -> dict:
@@ -1127,6 +1184,28 @@ def _grant_mcp(
         except sqlite3.Error:
             log.warning("secrets broker: a refusal (%s) could not be logged", r.code)
         raise
+    if delivery.expires_at is not None and delivery.renewal is not None:
+        # A signed-in server (#2472). A launcher that asks AGAIN for a token it was already
+        # handed, while that token still reads as current here, can only have been answered 401
+        # with it: drop it and mint a new one (outside the fence, by `_handle`). Bounded per grant,
+        # so a looping launcher cannot make BattleLab hammer the provider.
+        from . import mcp_oauth
+
+        key = (cap["id"], sid)
+        gid = delivery.renewal.grant["grant_id"]
+        now = time.monotonic()
+        if (
+            _handed.get(key) == delivery.expires_at
+            and now - _forced.get(gid, -FORCE_MIN_S) >= FORCE_MIN_S
+        ):
+            if len(_forced) >= HANDED_MAX:
+                _forced.pop(next(iter(_forced)))
+            _forced[gid] = now
+            mcp_oauth.drop_token(gid)
+            raise delivery.renewal
+        if len(_handed) >= HANDED_MAX:
+            _handed.pop(next(iter(_handed)))
+        _handed[key] = delivery.expires_at
     try:
         seq = _audit(
             conn,

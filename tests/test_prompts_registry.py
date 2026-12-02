@@ -133,6 +133,9 @@ HTTP_MODULES = frozenset(
         "connector_smtp",  # #1836 the email connector's transport (SMTP, never HTTP)
         "signin_callback",  # #2106 a loopback sign-in's callback, to the sign-in's own listener
         "mcp_launch",  # #2163 the project MCP relay, to the URL the operator registered
+        # #2472 a remote MCP server's sign-in: its metadata, registration, token and revocation
+        # endpoints, each admitted and connection-bound (`mcp_oauth._send`).
+        "mcp_oauth",
         # #2353 a repository link's published release: the npm / PyPI registry's own metadata,
         # through P1b's egress proxy (registry hosts only), never a URL found in that metadata.
         "mcp_gitsource",
@@ -165,8 +168,14 @@ POST_SITES = {
     # #2163 the project MCP relay (a separate process an agent CLI starts): each JSON-RPC message
     # streamed to the server URL the operator registered, https only, no redirects, no prompts of
     # BattleLab's; and the one DELETE that ends its MCP session.
-    ("mcp_launch", "_post"): 1,
+    ("mcp_launch", "_post_once"): 1,
     ("mcp_launch", "_end_session"): 1,
+    # #2472 signing in to a remote MCP server: the ONE request every step of the flow goes
+    # through (the first contact, both metadata reads, registration, the token endpoint, and
+    # revocation). Each is admitted and connection-bound: https, no redirects, no ambient proxy
+    # or credentials, the addresses admission resolved and no second lookup, a private target
+    # only on the host the operator registered. Never a prompt, never a BattleLab credential.
+    ("mcp_oauth", "_send"): 1,
     # #2353 one bounded, anonymous GET of a release's metadata, to a URL built from the fixed
     # registry origin and validated package parts, through `mcp_egress` (registry hosts only), no
     # redirects, no ambient proxy, TLS verified. No prompt; a repository URL in the answer is

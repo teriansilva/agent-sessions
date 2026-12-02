@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
 
 import type { McpCheckRow, McpProjectStatus, McpServerSummary } from "../../types/mcp";
 import {
@@ -13,9 +13,14 @@ import {
   nameError,
   projectRowView,
   projectsSummary,
+  hasSignIn,
   rowsFromSettings,
   serversForProject,
   settingsFromRows,
+  signInOutcome,
+  signInRow,
+  signInVariableFor,
+  signInView,
   sourceLine,
   stateView,
   suggestName,
@@ -312,5 +317,83 @@ describe("a project page's section (#2163 P2)", () => {
       words: "Needs api_key",
     });
     expect(v(false, { check: "passed", checked_at: at })).toMatchObject({ tone: "idle", words: "Disabled" });
+  });
+});
+
+
+// ---- signing in (#2472) --------------------------------------------------------------------------
+
+describe("a sign-in setting", () => {
+  const row = (over: Partial<SettingRow> = {}): SettingRow => ({ ...signInRow("tracker"), ...over });
+
+  it("is the Authorization header under the server's own sign-in name", () => {
+    const r = row();
+    expect(r.kind).toBe("sign_in");
+    expect(r.key).toBe("Authorization");
+    expect(r.variable).toBe("tracker_sign_in");
+    expect(settingsFromRows([r], "http")).toEqual([{ key: "Authorization", kind: "sign_in", variable: "tracker_sign_in" }]);
+    expect(deliveredAs(r, "http")).toEqual({ how: "HTTP header", what: "Authorization: Bearer …" });
+  });
+
+  it("folds a server name into a variable name the store accepts", () => {
+    expect(signInVariableFor("my-server")).toBe("my_server_sign_in");
+    expect(signInVariableFor("a-very-long-server-name-indeed-yes")).toMatch(/^[a-z][a-z0-9_]{0,31}$/);
+    expect(signInVariableFor("a-very-long-server-name-indeed-yes").endsWith("_sign_in")).toBe(true);
+  });
+
+  it("round-trips through the stored settings", () => {
+    const rows = rowsFromSettings([{ key: "Authorization", deliver: "header", kind: "sign_in", variable: "x_sign_in" }]);
+    expect(rows[0]).toMatchObject({ kind: "sign_in", key: "Authorization", variable: "x_sign_in" });
+    expect(hasSignIn([{ kind: "sign_in" }])).toBe(true);
+    expect(hasSignIn([{ kind: "credential" }, { kind: "plain" }])).toBe(false);
+  });
+
+  it("is refused on a package, on another header, and under a name a secret already has", () => {
+    const none = new Set<string>();
+    expect(validateRows([row()], "http", none)).toEqual({});
+    const stdio = row({ key: "AUTHORIZATION" });
+    expect(validateRows([stdio], "stdio", none)[stdio.rid].key).toMatch(/remote server/);
+    const other = row({ key: "X-Api-Key" });
+    expect(validateRows([other], "http", none)[other.rid].key).toMatch(/Authorization header/);
+    const taken = row();
+    expect(validateRows([taken], "http", new Set(["tracker_sign_in"]))[taken.rid].variable).toMatch(/choose another/);
+    const bad = row({ variable: "Not A Name" });
+    expect(validateRows([bad], "http", none)[bad.rid].variable).toMatch(/Lowercase/);
+  });
+});
+
+describe("the sign-in line", () => {
+  const now = new Date("2026-12-01T12:00:00Z");
+
+  it("says signed out, signed in, and needs sign-in, each with what to do", () => {
+    expect(signInView({ variable: "v", signed_in: false }, now)).toMatchObject({ state: "out", tone: "idle", words: "Not signed in" });
+    const signedIn = signInView({ variable: "v", signed_in: true, signed_in_at: now.getTime() / 1000 - 120, issuer_host: "id.example" }, now);
+    expect(signedIn.state).toBe("in");
+    expect(signedIn.tone).toBe("up");
+    expect(signedIn.words).toMatch(/^Signed in · /);
+    expect(signedIn.sub).toMatch(/at id\.example.*duplicate the server/);
+    const needs = signInView(
+      { variable: "v", signed_in: true, signed_in_at: 1, issuer_host: "id.example", needs_sign_in: true, refused_at: now.getTime() / 1000 - 60 },
+      now,
+    );
+    expect(needs).toMatchObject({ state: "needs", tone: "att", words: "Needs sign-in" });
+    expect(needs.sub).toMatch(/refused the renewal.*new check/);
+  });
+
+  it("puts a signed-in server's state in the list and its source line", () => {
+    expect(stateView({ kind: "needs_sign_in" })).toEqual({ tone: "att", words: "Needs sign-in" });
+    expect(
+      sourceLine({
+        source: { kind: "remote", url: "https://mcp.example/mcp" },
+        settings: [{ key: "Authorization", deliver: "header", kind: "sign_in", variable: "v" }],
+      }).sub,
+    ).toBe("HTTP · sign-in");
+  });
+
+  it("turns the callback's word into words, and ignores a word it does not know", () => {
+    expect(signInOutcome("ok")).toMatchObject({ ok: true });
+    for (const w of ["declined", "refused", "changed", "expired"]) expect(signInOutcome(w)).toMatchObject({ ok: false });
+    expect(signInOutcome("<script>")).toBeNull();
+    expect(signInOutcome(null)).toBeNull();
   });
 });

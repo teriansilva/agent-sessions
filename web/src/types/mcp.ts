@@ -12,12 +12,16 @@ export type McpPackageSource = Exclude<McpSource, { kind: "remote" }>;
 
 export type McpSetting =
   | { key: string; deliver: "env" | "header"; kind: "plain"; value: string }
-  | { key: string; deliver: "env" | "header"; kind: "credential"; variable: string; prefix: string };
+  | { key: string; deliver: "env" | "header"; kind: "credential"; variable: string; prefix: string }
+  /** A remote server's `Authorization` header supplied by a sign-in (#2472): `variable` names the
+   *  Variables secret file that keeps the sign-in. BattleLab fills in the header. */
+  | { key: string; deliver: "header"; kind: "sign_in"; variable: string };
 
 /** What a setting is sent as on create / update (`deliver` defaults from the transport). */
 export type McpSettingInput =
   | { key: string; kind: "plain"; value: string }
-  | { key: string; kind: "credential"; variable: string; prefix?: string };
+  | { key: string; kind: "credential"; variable: string; prefix?: string }
+  | { key: string; kind: "sign_in"; variable: string };
 
 export interface McpProbe {
   tool: string;
@@ -28,6 +32,7 @@ export interface McpProbe {
 export type McpStateKind =
   | "ready"
   | "needs_credentials"
+  | "needs_sign_in"
   | "needs_check"
   | "failing"
   | "disabled"
@@ -119,9 +124,21 @@ export interface McpCheckRow {
   tools: string[];
 }
 
+/** A server's sign-in (#2472), when it has a Sign in setting: never a token. `needs_sign_in` when
+ *  the provider refused the last renewal. */
+export interface McpSignIn {
+  variable: string;
+  signed_in: boolean;
+  signed_in_at?: number;
+  issuer_host?: string;
+  needs_sign_in?: boolean;
+  refused_at?: number;
+}
+
 export interface McpServerDetail {
   server: McpServerSummary;
   status: {
+    sign_in?: McpSignIn;
     projects: McpProjectStatus[];
     shared: { missing: string[]; check: "passed" | "not_run" };
   };

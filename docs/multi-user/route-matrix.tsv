@@ -557,3 +557,7 @@ WS	/ws/plugins/signin/{operation_id}	plugins	instance	system.configure	login	str
 WS	/ws/term/{sid}	terminal	session	input	login	stream	hot	unscoped	handler checks the session cookie and origin; PTY viewer and owner-lease input
 WS	/ws/voice/{call_id}	voice	self	write	login	stream	hot	unscoped	handler checks the session; the caller's own HQ voice call
 GET	/{spa_path:path}	spa	none	public	none	read	warm	unscoped	the SPA shell; static, no data
+POST	/api/mcp/servers/{sid}/sign-in	mcp	library	manage	login	mutate	cold	unscoped	starts a sign-in to a remote MCP server (#2472): discovery and client registration at the provider, then the provider's page for the operator's browser; makes outbound requests; an instance Library item administrators manage
+POST	/api/mcp/servers/{sid}/sign-out	mcp	library	manage	login	mutate	cold	unscoped	ends a remote MCP server's sign-in (#2472): cleared in Variables first, then revoked at the provider, best effort; makes an outbound request
+POST	/api/mcp/sign-in-probe	mcp	library	manage	login	mutate	cold	unscoped	asks whether the remote server at a typed address wants a sign-in (#2472): one unauthenticated outbound request, nothing stored
+POST	/api/mcp/oauth/callback	mcp	library	manage	login	mutate	cold	unscoped	completes a sign-in to a remote MCP server (#2472) with what the provider sent the browser back with: a single-use state bound to the browser session and the server's revision; stores the sign-in in Variables; makes an outbound request to the provider's token endpoint

@@ -499,6 +499,10 @@ GET    /api/mcp/servers/{sid}                                                   
 PATCH  /api/mcp/servers/{sid}                                                     #2163
 POST   /api/mcp/servers/{sid}/check                                               have  # propose_mcp check; the outcome in words + counts
 POST   /api/mcp/servers/{sid}/duplicate                                           have  # propose_mcp duplicate: a copy under a new name, bound to the original's revision (#2430)
+POST   /api/mcp/servers/{sid}/sign-in                                             never  # a sign-in is a credential the operator gives in their own browser (#2472); HQ reads `needs sign-in` from list_mcp_servers and says so
+POST   /api/mcp/servers/{sid}/sign-out                                            never  # ends a credential (#2472): the operator's own tap on the server's page
+POST   /api/mcp/oauth/callback                                                    never  # completes the sign-in the operator's own browser started (#2472); no caller but that browser's return page
+POST   /api/mcp/sign-in-probe                                                     #2163  # the wizard's question "does this address want a sign-in?"; HQ's create card has no sign-in row yet
 POST   /api/mcp/servers/{sid}/updates/check                                       #2163  # #2431: HQ reads the cached hint (list_mcp_servers update_available / update_check); a fresh read stays the page's Check for updates
 PUT    /api/mcp/servers/{sid}/projects                                            have  # propose_mcp enable, bound to the revision
 PUT    /api/mcp/servers/{sid}/projects/{pid}/credentials                          have  # propose_secret create with project + server: the value typed on the card (#2163 P2)

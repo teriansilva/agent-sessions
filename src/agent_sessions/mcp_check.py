@@ -99,6 +99,11 @@ def withhold(value: object, values: tuple[str, ...] | list[str], cap: int = FIEL
 # ---- the client side of one check --------------------------------------------------------------
 
 
+SIGN_IN_HINT = (
+    "this server may ask for a sign-in: set its Authorization setting to Sign in, then sign in"
+)
+
+
 class _Failed(Exception):
     def __init__(self, step: str, detail: str) -> None:
         super().__init__(detail)
@@ -279,14 +284,28 @@ async def run_check(sid: str, scope: str) -> dict:
     settled result row. Never raises for the server's behaviour (that is a failed check)."""
     rec = mcp_registry.get(sid)
     records = await asyncio.to_thread(mcp_registry._variables_records)
-    resolved = mcp_registry.resolve(rec, scope, records=records, with_values=True)
-    started = (rec["rev"], resolved.digest)
-    values = resolved.secret_values
     steps: list[dict] = []
     tools: list[str] = []
+    started = (rec["rev"], mcp_registry.resolve(rec, scope, records=records).digest)
 
     def settle(outcome: str) -> dict:
         return mcp_registry.record_check(sid, scope, started, outcome, steps=steps, tools=tools)
+
+    try:
+        try:
+            resolved = mcp_registry.resolve(rec, scope, records=records, with_values=True)
+        except mcp_registry.TokenNeeded as need:
+            # A signed-in server (#2472) with no current access token: mint one (off the event
+            # loop, no fence held), then read both stores again. A rotated refresh token keeps
+            # the grant id, so ``started`` still names this resolved set.
+            await asyncio.to_thread(mcp_registry.mint, need)
+            records = await asyncio.to_thread(mcp_registry._variables_records)
+            resolved = mcp_registry.resolve(rec, scope, records=records, with_values=True)
+    except (mcp_registry.SignInRefused, mcp_registry.TokenNeeded) as e:
+        words = str(e) if isinstance(e, mcp_registry.SignInRefused) else "no token could be had"
+        steps.append({"step": "sign-in", "ok": False, "detail": words})
+        return await asyncio.to_thread(settle, "failed")
+    values = resolved.secret_values
 
     if resolved.missing:
         steps.append(
@@ -382,4 +401,13 @@ async def run_check(sid: str, scope: str) -> dict:
                 "detail": withhold(tail.decode("utf-8", "replace"), values, STDERR_TAIL),
             }
         )
+    if (
+        outcome != "passed"
+        and rec["transport"] == "http"
+        and mcp_registry.sign_in_setting(rec) is None
+        and any("HTTP 401" in str(st.get("detail", "")) for st in steps)
+    ):
+        # #2472: a remote server that refuses the request outright may want a sign-in rather
+        # than a fixed credential. A hint in words; nothing is probed here.
+        steps.append({"step": "sign-in", "ok": False, "detail": SIGN_IN_HINT})
     return await asyncio.to_thread(settle, outcome)

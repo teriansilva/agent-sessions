@@ -90,6 +90,7 @@ from . import (
 from .auth import (
     _SESSION_COOKIE,
     AuthConfig,
+    current_csrf,
     decode_session_token,
     issue_session,
     require_csrf_and_origin,
@@ -1032,7 +1033,12 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # Project MCP servers (#2163): the Library's registry, per-project enablement and checks.
     from .routes import mcp as mcp_routes
 
-    mcp_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
+    mcp_routes.register(
+        app,
+        logged_in=_logged_in,
+        csrf_guard=_csrf_guard,
+        session_of=lambda request: current_csrf(cfg, request),
+    )
     # HQ connectors (#1750): add, configure, test, enable and remove — never a token in a reply.
     from .routes import connectors as connectors_routes
 

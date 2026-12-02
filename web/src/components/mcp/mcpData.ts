@@ -109,7 +109,8 @@ export async function bindShared(plan: Record<string, string[]>): Promise<void> 
   if (!names.length) return;
   const lib = await api.variables();
   for (const name of names) {
-    const rec = lib.variables.find((v) => v.name === name && v.kind === "secret");
+    // A sign-in's grant (#2472) is a library secret FILE; it binds by reference like a secret.
+    const rec = lib.variables.find((v) => v.name === name && (v.kind === "secret" || v.kind === "secret_file"));
     if (!rec?.id) throw new Error(`No shared ${name} in Variables to use.`);
     const projects = [...new Set([...(rec.projects ?? []), ...plan[name]])];
     await api.setVariableProjects(rec.id, projects, rec.updated_at);

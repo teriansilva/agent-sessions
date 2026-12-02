@@ -14,7 +14,7 @@
  *  the background (every 1.5 s, for at most 30 s) and never blocks on the registry. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, Copy, GitBranch, KeyRound, MoreHorizontal, Plug, Power, RefreshCw, Trash2, Upload, Package } from "lucide-react";
+import { ArrowLeft, Copy, GitBranch, KeyRound, LogIn, LogOut, MoreHorizontal, Plug, Power, RefreshCw, Trash2, Upload, Package } from "lucide-react";
 
 import { api } from "../lib/api";
 import { MCP_ID_RE, MCP_PATH, mcpServerPath, mcpServerUpdatePath } from "../lib/routes";
@@ -42,6 +42,8 @@ import {
   rowsFromSettings,
   settingsFromRows,
   sharedAvailable,
+  signInOutcome,
+  signInView,
   sourceChip,
   stateView,
   toggledProjects,
@@ -94,10 +96,13 @@ function McpServerPage({ serverId }: { serverId: string }) {
   const [detail, setDetail] = useState<McpServerDetail | null>(null);
   const [error, setError] = useState("");
   const [notFound, setNotFound] = useState(false);
+  // #2472: the browser comes back from the provider with `?sign_in=<word>`: a full page load, so
+  // the word is read once, here, and said as the page's first notice.
+  const [arrived] = useState(() => signInOutcome(params.get("sign_in")));
   const [flash, setFlash] = useState<string>(
-    (location.state as { flash?: string } | null)?.flash ?? "",
+    (location.state as { flash?: string } | null)?.flash ?? (arrived?.ok ? arrived.words : ""),
   );
-  const [actionError, setActionError] = useState("");
+  const [actionError, setActionError] = useState(arrived && !arrived.ok ? arrived.words : "");
   const [busy, setBusy] = useState<string>("");
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
@@ -178,6 +183,34 @@ function McpServerPage({ serverId }: { serverId: string }) {
     setTab("settings");
   };
 
+  // Then the word leaves the address and the Projects tab (where the sign-in lives) opens.
+  const outcomeWord = params.get("sign_in");
+  useEffect(() => {
+    if (outcomeWord === null) return;
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("sign_in");
+        if (signInOutcome(outcomeWord)) next.set("tab", "projects");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [outcomeWord, setParams]);
+
+  // Signing in leaves this page for the provider's and comes back to it (the callback's redirect).
+  const signIn = async (id: string) => {
+    setBusy("sign-in");
+    setActionError("");
+    try {
+      const { authorize_url } = await api.startMcpSignIn(id);
+      window.location.assign(authorize_url);
+    } catch (e) {
+      setActionError(errorText(e));
+      setBusy("");
+    }
+  };
+
   const act = async (key: string, fn: () => Promise<unknown>, done?: string) => {
     setBusy(key);
     setActionError("");
@@ -235,6 +268,10 @@ function McpServerPage({ serverId }: { serverId: string }) {
   const shared = sharedAvailable(detail);
   const every = detail.status.projects.map((r) => r.project_id);
   const enabledCount = detail.status.projects.filter((r) => r.enabled).length;
+  const signIn_ = detail.status.sign_in;
+  const signInV = signIn_ ? signInView(signIn_) : null;
+  // "Own credentials" is for credentials a project can hold itself; a sign-in is one per server.
+  const ownable = s.settings.some((x) => x.kind === "credential");
 
   const runAll = () =>
     act("all", async () => {
@@ -387,6 +424,48 @@ function McpServerPage({ serverId }: { serverId: string }) {
             ) : t === "projects" ? (
               <Panel rail="short" faceClassName={styles.face}>
                 <Callsign title="Projects" value={`${enabledCount} of ${every.length} enabled`} />
+                {signIn_ && signInV && (
+                  <div className={styles.signIn} data-testid="mcp-sign-in" data-state={signInV.state}>
+                    <div className={styles.signInHead}>
+                      <span className={styles.cellLabel}>Sign-in</span>
+                      <StateWords tone={signInV.tone} words={signInV.words} testId="mcp-sign-in-state" />
+                    </div>
+                    <p className={styles.note}>{signInV.sub}</p>
+                    <div className={styles.btnRow}>
+                      {signInV.state !== "in" && (
+                        <button
+                          type="button"
+                          className={styles.primary}
+                          disabled={!!busy}
+                          data-testid="mcp-sign-in-start"
+                          onClick={() => void signIn(s.id)}
+                        >
+                          <LogIn size={14} aria-hidden="true" /> {busy === "sign-in" ? "Opening the provider…" : "Sign in…"}
+                        </button>
+                      )}
+                      {signIn_.signed_in && (
+                        <button
+                          type="button"
+                          className={styles.ghost}
+                          disabled={!!busy}
+                          data-testid="mcp-sign-out"
+                          onClick={() =>
+                            void act("sign-out", async () => {
+                              const out = await api.signOutMcp(s.id);
+                              setFlash(
+                                out.revoked
+                                  ? "Signed out here and at the provider."
+                                  : "Signed out here. The provider did not confirm; if you want to be sure, end the sign-in there too.",
+                              );
+                            })
+                          }
+                        >
+                          <LogOut size={14} aria-hidden="true" /> Sign out
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {every.length === 0 ? (
                   <p className={styles.note}>No projects yet.</p>
                 ) : (
@@ -411,9 +490,11 @@ function McpServerPage({ serverId }: { serverId: string }) {
                           <span className={styles.cell}>
                             <span className={styles.cellLabel}>Credentials</span>
                             {blocked ? (
-                              <StateWords tone="att" words="Missing" />
+                              <StateWords tone="att" words={signIn_ && !signIn_.signed_in ? "Not signed in" : "Missing"} />
                             ) : (
-                              <span className={styles.cred}>{credentialWords(r.credentials)}</span>
+                              <span className={styles.cred}>
+                                {signIn_ && !ownable ? "Shared sign-in" : credentialWords(r.credentials)}
+                              </span>
                             )}
                           </span>
                           <span className={styles.cell}>
@@ -444,14 +525,16 @@ function McpServerPage({ serverId }: { serverId: string }) {
                                   void act(
                                     `bind-${r.project_id}`,
                                     () => bindShared(Object.fromEntries(r.missing.map((v) => [v, [r.project_id]]))),
-                                    `${pname} uses the shared credentials now. Run its check before switching it on.`,
+                                    signIn_ && !ownable
+                                      ? `${pname} uses this server's sign-in now. Run its check before switching it on.`
+                                      : `${pname} uses the shared credentials now. Run its check before switching it on.`,
                                   )
                                 }
                               >
                                 Use shared
                               </button>
                             )}
-                            {r.credentials !== "none_needed" && (
+                            {r.credentials !== "none_needed" && ownable && (
                               <button
                                 type="button"
                                 className={`${styles.ghost} ${styles.compact}`}

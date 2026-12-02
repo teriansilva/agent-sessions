@@ -4,13 +4,14 @@
  *  read back, or an EXISTING one picked by name. "Delivered as" says how the server receives it: an
  *  environment variable for a package (stdio), an HTTP header for a remote server, optionally with a
  *  prefix such as `Bearer `. */
-import { KeyRound, Lock, Plus, Trash2, Braces } from "lucide-react";
+import { KeyRound, Lock, LogIn, Plus, Trash2, Braces } from "lucide-react";
 
 import type { SharedVariable } from "../../types/variables";
 import { Seg } from "../hud/Controls";
 import {
   blankRow,
   deliveredAs,
+  signInVariableFor,
   variableNameFor,
   type RowErrors,
   type SettingRow,
@@ -87,9 +88,19 @@ export function SettingsEditor({
                       />
                       {e.key && <p className={styles.rowError}>{e.key}</p>}
                       <Seg<SettingRow["kind"]>
-                        label={`${name}: plain or credential`}
+                        label={transport === "http" ? `${name}: plain, credential or sign in` : `${name}: plain or credential`}
                         value={r.kind}
-                        onChange={(kind) => patch(r.rid, { kind })}
+                        onChange={(kind) =>
+                          patch(
+                            r.rid,
+                            kind === "sign_in"
+                              ? // #2472: a sign-in is the Authorization header, kept under its own name.
+                                { kind, key: "Authorization", credMode: "existing", secret: "", prefix: "", variable: signInVariableFor(serverName) }
+                              : r.kind === "sign_in"
+                                ? { kind, credMode: "new", variable: kind === "credential" ? variableNameFor(serverName, r.key || "credential") : "" }
+                                : { kind },
+                          )
+                        }
                         options={[
                           {
                             value: "plain",
@@ -109,6 +120,19 @@ export function SettingsEditor({
                             ),
                             disabled,
                           },
+                          ...(transport === "http"
+                            ? [
+                                {
+                                  value: "sign_in" as const,
+                                  label: (
+                                    <>
+                                      <LogIn size={12} aria-hidden="true" /> Sign in
+                                    </>
+                                  ),
+                                  disabled: disabled || (r.kind !== "sign_in" && rows.some((x) => x.kind === "sign_in")),
+                                },
+                              ]
+                            : []),
                         ]}
                       />
                     </div>
@@ -122,6 +146,24 @@ export function SettingsEditor({
                         disabled={disabled}
                         onChange={(ev) => patch(r.rid, { value: ev.target.value })}
                       />
+                    ) : r.kind === "sign_in" ? (
+                      <div className={styles.valueCell} data-testid="mcp-sign-in-setting">
+                        <input
+                          className="nj-field is-mono"
+                          aria-label={`Variable name for the sign-in of ${name}`}
+                          value={r.variable}
+                          disabled={disabled}
+                          aria-invalid={e.variable ? true : undefined}
+                          onChange={(ev) => patch(r.rid, { variable: ev.target.value })}
+                        />
+                        {e.variable && <p className={styles.rowError}>{e.variable}</p>}
+                        <p className={styles.lock}>
+                          <Lock size={12} aria-hidden="true" />
+                          You sign in on the provider's page from this server's Projects tab. BattleLab keeps the
+                          sign-in in Variables under this name (a write-only secret file) and renews it. No token is
+                          shown or copied.
+                        </p>
+                      </div>
                     ) : (
                       <div className={styles.valueCell}>
                         <div className={styles.pair}>

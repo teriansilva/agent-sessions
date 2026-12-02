@@ -1115,3 +1115,21 @@
     min-height: 44px;
   }
 }
+
+/* #2472: a server's sign-in, above its project rows. */
+.signIn {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  margin-bottom: var(--sp-3);
+  border: 1px solid var(--line-strong);
+}
+.signIn[data-state="needs"] {
+  border-left: 3px solid var(--status-degraded);
+}
+.signInHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+}

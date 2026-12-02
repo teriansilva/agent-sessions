@@ -50,7 +50,9 @@ SHARED = "shared"
 TRANSPORTS = ("stdio", "http")
 SOURCE_KINDS = ("remote", "npm", "pypi", "go")
 DELIVER = ("env", "header")
-SETTING_KINDS = ("plain", "credential")
+SETTING_KINDS = ("plain", "credential", "sign_in")
+#: The file name a sign-in grant is stored under in its Variables secret file (#2472).
+GRANT_FILE_NAME = "sign-in.json"
 OUTCOMES = ("passed", "failed", "superseded")
 
 ID_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -192,9 +194,20 @@ def _setting(raw: object, transport: str) -> dict:
             raise RegistryError(f"the {key} header is set by BattleLab")
     kind = raw.get("kind", "plain")
     if kind not in SETTING_KINDS:
-        raise RegistryError("a setting is plain or a credential")
+        raise RegistryError("a setting is plain, a credential or a sign-in")
     out: dict = {"key": key, "deliver": deliver, "kind": kind}
-    if kind == "plain":
+    if kind == "sign_in":
+        # #2472: the Authorization header of a remote server, supplied by a sign-in. The record
+        # names the Variables secret file that keeps the grant and holds nothing else about it.
+        if transport != "http" or key.lower() != "authorization":
+            raise RegistryError("a sign-in supplies the Authorization header of a remote server")
+        if "value" in raw or "prefix" in raw:
+            raise RegistryError("a sign-in names a variable; BattleLab fills in the header")
+        var = raw.get("variable")
+        if not isinstance(var, str) or not VARIABLE_RE.fullmatch(var):
+            raise RegistryError("a sign-in names a variable (lowercase, digits, _)")
+        out["variable"] = var
+    elif kind == "plain":
         if "variable" in raw or "prefix" in raw:
             raise RegistryError("a plain setting holds its value")
         out["value"] = _text(raw.get("value", ""), f"the value of {key}")
@@ -220,7 +233,33 @@ def _settings(raw: object, transport: str) -> list[dict]:
     keys = [s["key"].lower() if s["deliver"] == "header" else s["key"] for s in out]
     if len(set(keys)) != len(keys):
         raise RegistryError("each setting key appears once")
+    names = [s["variable"] for s in out if s["kind"] != "plain"]
+    if any(s["kind"] == "sign_in" and names.count(s["variable"]) > 1 for s in out):
+        raise RegistryError("a sign-in's variable holds the sign-in and nothing else")
     return out
+
+
+def sign_in_setting(rec: dict) -> dict | None:
+    """The server's sign-in setting, or None (at most one: the Authorization key appears once)."""
+    return next((s for s in rec["settings"] if s["kind"] == "sign_in"), None)
+
+
+def _check_grant_variable(settings: list[dict], servers: list[dict], own_id: str | None) -> None:
+    """A grant belongs to ONE server: no other server may name its variable, as a sign-in or as a
+    credential. Two servers on one grant would share a sign-in that Duplicate promises is its
+    own, and a sign-out of one would sign the other out."""
+    mine = {s["variable"] for s in settings if s["kind"] == "sign_in"}
+    named = {s["variable"] for s in settings if s["kind"] == "credential"}
+    for other in servers:
+        if other["id"] == own_id:
+            continue
+        for s in other["settings"]:
+            if s["kind"] == "plain":
+                continue
+            if s["variable"] in mine or (s["kind"] == "sign_in" and s["variable"] in named):
+                raise RegistryError(
+                    f"{s['variable']} holds the sign-in of {other['name']}; choose another variable"
+                )
 
 
 def _args(raw: object, transport: str) -> list[str]:
@@ -412,6 +451,8 @@ def create(payload: object, *, resolution: dict | None = None) -> dict:
         if any(s["id"] == sid for s in doc["servers"]):
             raise Conflict("a server was already registered from this resolution; resolve again")
         now = time.time()
+        _check_grant_variable(settings, doc["servers"], None)
+        _check_grant_holder(settings, {"source": source})
         rec = {
             "id": sid,
             "name": _check_name(payload.get("name"), doc["servers"], None),
@@ -475,10 +516,27 @@ def duplicate(sid: str, payload: object, expected: float) -> dict:
         if len(doc["servers"]) >= SERVERS_MAX:
             raise RegistryError(f"at most {SERVERS_MAX} MCP servers")
         named = {s["variable"] for s in rec["settings"] if s["kind"] == "credential"}
-        foreign = sorted(set(variables) - named)
+        grant_var = next((s["variable"] for s in rec["settings"] if s["kind"] == "sign_in"), None)
+        foreign = sorted(set(variables) - named - ({grant_var} if grant_var else set()))
         if foreign:
             raise RegistryError(f"this server names no credential variable {foreign[0]}")
-        for target in variables.values():
+        new_grant_var = None
+        if grant_var is not None:
+            # #2472: a copy never shares or copies a sign-in. It names a NEW grant variable and
+            # starts signed out; nothing of the original's grant is read here.
+            new_grant_var = variables.get(grant_var) or _grant_variable_for(
+                str(payload.get("name") or "")
+            )
+            if not VARIABLE_RE.fullmatch(new_grant_var):
+                raise RegistryError(f"{new_grant_var!r} is not a variable name")
+            if new_grant_var == grant_var:
+                raise RegistryError("a copy gets its own sign-in; choose another variable for it")
+            held = secrets_by_name.get(new_grant_var)
+            if held is not None and (held["kind"] != "secret_file" or not held.get("unset")):
+                raise RegistryError(f"{new_grant_var} in Variables is already in use")
+        for original, target in variables.items():
+            if original == grant_var:
+                continue
             if not VARIABLE_RE.fullmatch(target):
                 raise RegistryError(f"{target!r} is not a variable name")
             held = secrets_by_name.get(target)
@@ -489,9 +547,12 @@ def duplicate(sid: str, payload: object, expected: float) -> dict:
         settings = [
             {**s, "variable": variables.get(s["variable"], s["variable"])}
             if s["kind"] == "credential"
+            else {**s, "variable": new_grant_var}
+            if s["kind"] == "sign_in"
             else dict(s)
             for s in rec["settings"]
         ]
+        _check_grant_variable(_settings(settings, rec["transport"]), doc["servers"], None)
         now = time.time()
         copy = {
             "id": secrets.token_hex(8),
@@ -518,6 +579,200 @@ def duplicate(sid: str, payload: object, expected: float) -> dict:
         doc["servers"].append(copy)
         _write(doc)
     return copy
+
+
+def _global_named(name: str) -> dict | None:
+    from . import template_vars as store
+
+    return next(
+        (r for r in _variables_records() if store._is_global(r) and r["name"] == name), None
+    )
+
+
+def grant_basis(rec: dict) -> tuple:
+    """What a sign-in that starts NOW must find unchanged at its end:
+    ``(sign-out generation, holder record id or None, holder revision or None)``.
+
+    The generation is the server's own count of sign-outs (`sign_out` bumps it every time, also
+    when there was nothing stored to clear), so a sign-out is seen by a callback already past
+    `mcp_oauth.take` even if the holder looked the same before and after: absent, or empty."""
+    setting = sign_in_setting(rec)
+    holder = _global_named(setting["variable"]) if setting else None
+    gen = int(rec.get("sign_out_gen", 0))
+    return (gen, holder["id"], holder["updated_at"]) if holder is not None else (gen, None, None)
+
+
+def _grant_holder_usable(holder: dict | None, rec: dict) -> str | None:
+    """Why the Variables record ``holder`` may NOT keep ``rec``'s grant, in words, or None. A
+    sign-in writes only into a record that is its own: none yet (it is created), an unset secret
+    file, or one already holding THIS server's grant. Never an unrelated secret (its content would
+    be destroyed) and never one agents may read (the grant would reach them)."""
+    from . import mcp_oauth
+    from . import template_vars as store
+
+    if holder is None:
+        return None
+    name = holder["name"]
+    if holder["kind"] != "secret_file":
+        return f"{name} in Variables is not a secret file; choose another name for the sign-in"
+    if holder.get("agent_access"):
+        return f"{name} in Variables is readable by agents; turn its agent access off first"
+    if "file" not in holder:
+        return None
+    try:
+        grant = mcp_oauth.parse_grant(store.file_bytes(holder))
+    except Exception:  # noqa: BLE001 - unreadable is not provably ours
+        grant = None
+    if grant is None or grant["resource"] != rec["source"].get("url"):
+        return f"{name} in Variables is already in use; choose another name for the sign-in"
+    return None
+
+
+def _check_grant_holder(settings: list[dict], rec: dict) -> None:
+    """At create and update: a sign-in may not name a Variables record that is not its own (the
+    pages cannot see secret files, so this is where the name is refused)."""
+    setting = next((s for s in settings if s["kind"] == "sign_in"), None)
+    if setting is None:
+        return
+    words = _grant_holder_usable(_global_named(setting["variable"]), rec)
+    if words:
+        raise RegistryError(words)
+
+
+def store_grant(sid: str, rev: int, grant: dict, basis: tuple) -> None:
+    """Keep a new sign-in's grant for server ``sid`` (#2472) in the Variables secret file its
+    setting names (created on first use).
+
+    **It writes only over what it started from.** ``basis`` is `grant_basis` as read when the
+    sign-in STARTED: the server's sign-out generation and the holder's identity and revision. If
+    there was no record then, one is created now (and a record that appeared meanwhile refuses
+    this write); if there was one, the write carries its revision (`variables.put_file(...,
+    expected)`). So a callback that arrives after a newer sign-in stores nothing. A sign-out in
+    between is caught by its generation, whatever the holder looked like, and the generation is
+    read again AFTER the write: the registry and Variables are two stores, so a sign-out (or a
+    change of the server, ``rev``) that lands during the write takes the grant out again.
+    Refused as well when the grant is for another address."""
+    from . import mcp_oauth, variables, vault_files
+    from . import template_vars as store
+
+    changed = Conflict("the server or its sign-in changed while you were signing in; sign in again")
+    rec = get(sid)
+    setting = sign_in_setting(rec)
+    if setting is None or rec["rev"] != rev or grant["resource"] != rec["source"].get("url"):
+        raise changed
+    data = mcp_oauth.dump_grant(grant)
+    if len(data) > vault_files.MAX_BYTES:
+        raise RegistryError("this sign-in is too large for BattleLab to keep")
+    name = setting["variable"]
+    holder = _global_named(name)
+    if len(basis) != 3 or grant_basis(rec) != tuple(basis):
+        raise changed
+    words = _grant_holder_usable(holder, rec)
+    if words:
+        raise RegistryError(words)
+    old = _grant_of(holder, rec)
+    try:
+        if holder is None:
+            # Create-if-absent: the store refuses a name that appeared since the read above.
+            made = variables.create({"name": name, "kind": "secret_file"})
+            vid, expected = made["id"], made["updated_at"]
+        else:
+            vid, expected = holder["id"], holder["updated_at"]
+        variables.put_file(vid, data, GRANT_FILE_NAME, expected)
+    except store.VariableConflict:
+        raise changed from None
+    except (store.VariableError, variables.LibraryNotFound) as e:
+        raise RegistryError(str(e)) from None
+    if old is not None and old["grant_id"] != grant["grant_id"]:
+        mcp_oauth.purge(old["grant_id"])
+    # The registry and Variables are two stores: if the server moved while the grant was being
+    # written, the grant is taken out again rather than left for a server it was not issued for.
+    now = get(sid)
+    if (
+        now["rev"] != rev
+        or sign_in_setting(now) != setting
+        or int(now.get("sign_out_gen", 0)) != basis[0]
+    ):
+        with contextlib.suppress(Exception):
+            # Only THIS grant: a newer sign-in may already have written over it.
+            fresh = _global_named(name)
+            mine = _grant_of(fresh, now) if fresh is not None else None
+            if mine is not None and mine["grant_id"] == grant["grant_id"]:
+                variables.update(fresh["id"], {"clear_value": True}, fresh["updated_at"])
+        mcp_oauth.purge(grant["grant_id"])
+        raise changed
+
+
+def sign_out(sid: str) -> dict:
+    """End server ``sid``'s sign-in: the grant is cleared HERE first (delivery stops with it), its
+    cached token forgotten, and only then revoked at the provider, best effort. Returns
+    ``{"signed_out": True, "revoked": <whether the provider confirmed>}``."""
+    from . import mcp_oauth, variables
+    from . import template_vars as store
+
+    rec = get(sid)
+    setting = sign_in_setting(rec)
+    if setting is None:
+        raise RegistryError("this server has no sign-in")
+    # FIRST, and every time: the tombstone. A callback that already took its pending state is no
+    # longer cancellable, and with no grant stored there is nothing else for it to collide with.
+    with fence():
+        doc = read()
+        live = _find(doc, sid)
+        live["sign_out_gen"] = int(live.get("sign_out_gen", 0)) + 1
+        _write(doc)
+    mcp_oauth.cancel_pending(sid)  # a sign-in still on its way to the provider ends here too
+    holder = _global_named(setting["variable"])
+    if holder is None or holder["kind"] != "secret_file" or "file" not in holder:
+        return {"signed_out": True, "revoked": False}
+    try:
+        grant = mcp_oauth.parse_grant(store.file_bytes(holder))
+    except Exception:  # noqa: BLE001 - an unreadable grant is still cleared
+        grant = None
+    try:
+        variables.update(holder["id"], {"clear_value": True}, holder["updated_at"])
+    except store.VariableConflict:
+        raise Conflict("the sign-in changed in Variables meanwhile; try again") from None
+    except (store.VariableError, variables.LibraryNotFound) as e:
+        raise RegistryError(str(e)) from None
+    revoked = False
+    if grant is not None:
+        mcp_oauth.purge(grant["grant_id"])
+        revoked = mcp_oauth.revoke(grant)
+    return {"signed_out": True, "revoked": revoked}
+
+
+def sign_in_state(rec: dict, records: list[dict] | None = None) -> dict | None:
+    """What the pages show about a server's sign-in, or None when it has none: the variable's
+    name, whether a grant is held, since when and at which host, and whether the provider refused
+    its last renewal (this process's memory). Never a token."""
+    from . import mcp_oauth
+
+    setting = sign_in_setting(rec)
+    if setting is None:
+        return None
+    if records is None:
+        records = _variables_records()
+    holder, _src = _holder(records, setting["variable"], SHARED, "secret_file")
+    grant = _grant_of(holder, rec)
+    out: dict = {"variable": setting["variable"], "signed_in": grant is not None}
+    if grant is not None:
+        refused = mcp_oauth.refused_at(grant["grant_id"])
+        out["signed_in_at"] = grant["signed_in_at"]
+        out["issuer_host"] = urlsplit(grant["issuer"]).hostname or ""
+        out["needs_sign_in"] = refused is not None
+        if refused is not None:
+            out["refused_at"] = refused
+    return out
+
+
+def _grant_variable_for(name: str) -> str:
+    """The suggested Variables name for server ``name``'s sign-in: ``<name>_sign_in``, cut to
+    what a variable name may be."""
+    stem = re.sub(r"[^a-z0-9_]", "_", name.lower()).strip("_") or "mcp"
+    if not stem[0].isalpha():
+        stem = "m" + stem
+    return stem[: 32 - len("_sign_in")] + "_sign_in"
 
 
 #: Fields whose change alters what a launch receives: they move ``rev`` (and so stale every check).
@@ -594,6 +849,9 @@ def update(sid: str, payload: object, expected: float, *, resolution: dict | Non
             new["args"] = _args(payload["args"], rec["transport"])
         if "settings" in payload:
             new["settings"] = _settings(payload["settings"], rec["transport"])
+            _check_grant_variable(new["settings"], doc["servers"], sid)
+            if sign_in_setting(new) != sign_in_setting(rec):
+                _check_grant_holder(new["settings"], new)
         if "project_settings" in payload or "settings" in payload:
             new["project_settings"] = _project_settings(
                 payload.get("project_settings", rec["project_settings"]), new["settings"]
@@ -660,6 +918,100 @@ class Resolved:
     sources: Mapping[str, str]  # variable → "own" | "shared" | "missing"
     #: The raw credential values (``with_values`` only) — for withholding server output.
     secret_values: tuple[str, ...] = ()
+    #: When a signed-in server's access token ends (``with_values`` only), else None (#2472),
+    #: and when the relay should ask for the next one (its end minus a margin from its lifetime).
+    expires_at: float | None = None
+    renew_at: float | None = None
+    #: What `mint` needs to renew that token (``with_values`` only): built here, raised by the
+    #: broker when the launcher asks again for a token it already holds.
+    renewal: TokenNeeded | None = None
+
+
+class TokenNeeded(Exception):
+    """A signed-in server resolved, but no current access token is held for its grant (#2472).
+
+    Raised by `resolve(..., with_values=True)` and never caught under a fence: the caller leaves
+    every fence, calls `mint`, and resolves again. Carries the grant as it was read, the Variables
+    record that holds it and that record's revision, which the renewal's write must still find."""
+
+    def __init__(self, grant: dict, vid: str, expected: float) -> None:
+        super().__init__("an access token is needed")
+        self.grant = grant
+        self.vid = vid
+        self.expected = expected
+
+
+class SignInRefused(RegistryError):
+    """A sign-in that cannot supply a token. ``code`` is the broker's refusal code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _grant_of(holder: dict | None, rec: dict) -> dict | None:
+    """The grant document a sign-in's holder keeps, for THIS server's URL — else None (the
+    setting then counts as missing: never a token for another address)."""
+    from . import mcp_oauth
+    from . import template_vars as store
+
+    if holder is None or "file" not in holder:
+        return None
+    if holder.get("agent_access"):
+        # A grant an agent could read through the secret's own agent-access switch is not a grant
+        # BattleLab delivers: the sign-in counts as missing until that switch is off again.
+        return None
+    try:
+        grant = mcp_oauth.parse_grant(store.file_bytes(holder))
+    except Exception:  # noqa: BLE001 - an unreadable vault decides nothing
+        return None
+    # Exact comparison on purpose: `validate_url` normalised the registered URL and the grant
+    # copied it verbatim at sign-in (discovery's trailing-slash tolerance is for the PROVIDER's
+    # document, not for this record).
+    if grant is None or grant["resource"] != rec["source"].get("url"):
+        return None
+    return grant
+
+
+def mint(need: TokenNeeded) -> None:
+    """Get an access token for ``need``'s grant into the cache. Call with NO fence held: this
+    talks to the provider (single-flight per grant, capped; `mcp_oauth.renew`). A rotated refresh
+    token is written with the revision the grant was read at, so a renewal that lost to a
+    sign-out or a newer sign-in writes nothing."""
+    from . import mcp_oauth
+
+    try:
+        mcp_oauth.renew(need.grant, lambda new: _commit_grant(need, new))
+    except mcp_oauth.NeedsSignIn as e:
+        raise SignInRefused("sign_in_required", str(e)) from None
+    except mcp_oauth.Refused as e:
+        raise SignInRefused("sign_in_unavailable", str(e)) from None
+
+
+def _commit_grant(need: TokenNeeded, new: dict) -> bool:
+    from . import mcp_oauth, variables
+    from . import template_vars as store
+
+    if new["refresh_token"] == need.grant["refresh_token"]:
+        # Nothing to write: only confirm the grant is still the one that was read.
+        try:
+            now = next(
+                (
+                    r
+                    for r in _variables_records()
+                    if r.get("id") == need.vid and store._is_global(r)
+                ),
+                None,
+            )
+        except RegistryError:
+            return False
+        return now is not None and now["updated_at"] == need.expected
+    data = mcp_oauth.dump_grant(new)
+    try:
+        variables.put_file(need.vid, data, GRANT_FILE_NAME, need.expected)
+    except Exception:  # noqa: BLE001 - conflict, gone, refused or unwritable: nothing was stored
+        return False
+    return True
 
 
 def _variables_records() -> list[dict]:
@@ -674,13 +1026,18 @@ def _variables_records() -> list[dict]:
     return records
 
 
-def _holder(records: list[dict], name: str, scope: str) -> tuple[dict | None, str]:
+def _holder(
+    records: list[dict], name: str, scope: str, kind: str = "secret"
+) -> tuple[dict | None, str]:
+    """The record that holds variable ``name`` for ``scope``. ``kind`` is ``secret`` for a
+    credential and ``secret_file`` for a sign-in's grant (library-wide: a project reaches it only
+    through its ``ref: global`` binding, so there is no project-own grant)."""
     from . import template_vars as store
 
     globals_ = {r["name"]: r for r in records if store._is_global(r)}
     if scope == SHARED:
         rec = globals_.get(name)
-        if rec is None or rec["kind"] != "secret" or rec.get("unset"):
+        if rec is None or rec["kind"] != kind or rec.get("unset"):
             return None, "missing"
         return rec, "shared"
     for rec in records:
@@ -690,10 +1047,10 @@ def _holder(records: list[dict], name: str, scope: str) -> tuple[dict | None, st
             continue
         if rec.get("ref") == store.REF_GLOBAL:
             holder = globals_.get(name)
-            if holder is None or holder["kind"] != "secret" or holder.get("unset"):
+            if holder is None or holder["kind"] != kind or holder.get("unset"):
                 return None, "missing"
             return holder, "shared"
-        if rec["kind"] != "secret" or rec.get("unset"):
+        if rec["kind"] != kind or kind != "secret" or rec.get("unset"):
             return None, "missing"
         return rec, "own"
     return None, "missing"
@@ -722,8 +1079,35 @@ def resolve(
     missing: list[str] = []
     sources: dict[str, str] = {}
     secret_values: list[str] = []
+    expires_at: float | None = None
+    renew_at: float | None = None
+    renewal: TokenNeeded | None = None
     for s in rec["settings"]:
         target = env if s["deliver"] == "env" else headers
+        if s["kind"] == "sign_in":
+            from . import mcp_oauth
+
+            holder, src = _holder(records, s["variable"], scope, "secret_file")
+            grant = _grant_of(holder, rec)
+            sources[s["variable"]] = src if grant is not None else "missing"
+            if holder is None or grant is None:
+                missing.append(s["variable"])
+                parts.append(["missing", s["key"], s["variable"]])
+                continue
+            # #2472: the GRANT's identity, never its bytes. A rotated refresh token rewrites the
+            # file and keeps the grant id, so a renewal does not stale the check; a new sign-in
+            # is a new grant id and needs its own.
+            parts.append(["sign_in", s["key"], holder["id"], grant["grant_id"]])
+            if with_values:
+                renewal = TokenNeeded(grant, holder["id"], holder["updated_at"])
+                held = mcp_oauth.cached_token(grant["grant_id"])
+                if held is None:
+                    raise renewal
+                target[s["key"]] = "Bearer " + held[0]
+                expires_at = held[1]
+                renew_at = mcp_oauth.renew_at(grant["grant_id"])
+                secret_values.extend([held[0], grant["refresh_token"]])
+            continue
         if s["kind"] == "plain":
             value = plain_over.get(s["key"], s["value"])
             parts.append(["plain", s["key"], value])
@@ -754,6 +1138,9 @@ def resolve(
         headers=headers,
         sources=sources,
         secret_values=tuple(secret_values),
+        expires_at=expires_at,
+        renew_at=renew_at,
+        renewal=renewal,
     )
 
 
@@ -871,6 +1258,9 @@ class Delivery:
 
     payload: bytes
     digest: str
+    #: A signed-in server (#2472): when the token in the payload ends, and how to renew it.
+    expires_at: float | None = None
+    renewal: TokenNeeded | None = None
 
 
 def _command(rec: dict) -> tuple[str, list[str]]:
@@ -917,6 +1307,10 @@ def deliver(sid: str, pid: str, *, check: tuple[int, str] | None = None) -> Deli
     if rec["transport"] == "http":
         body["url"] = rec["source"]["url"]
         body["headers"] = dict(r.headers)
+        if r.expires_at is not None:
+            # A signed-in server (#2472): the relay asks the broker again shortly before this.
+            body["expires_at"] = r.expires_at
+            body["renew_at"] = r.renew_at if r.renew_at is not None else r.expires_at
     else:
         try:
             exe, args = _command(rec)
@@ -925,7 +1319,12 @@ def deliver(sid: str, pid: str, *, check: tuple[int, str] | None = None) -> Deli
         body["command"] = exe
         body["args"] = [*args, *rec["args"]]
         body["env"] = dict(r.env)
-    return Delivery(payload=json.dumps(body).encode(), digest=r.digest)
+    return Delivery(
+        payload=json.dumps(body).encode(),
+        digest=r.digest,
+        expires_at=r.expires_at,
+        renewal=r.renewal,
+    )
 
 
 def still_current(sid: str, pid: str, digest: str) -> bool:
@@ -1037,7 +1436,9 @@ def status(rec: dict, project_ids: list[str]) -> dict:
             }
         )
     shared = resolve(rec, SHARED, records=records)
+    signed = sign_in_state(rec, records)
     return {
+        **({"sign_in": signed} if signed is not None else {}),
         "projects": rows,
         "shared": {
             "missing": list(shared.missing),

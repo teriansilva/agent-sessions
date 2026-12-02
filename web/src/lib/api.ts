@@ -2129,6 +2129,19 @@ export const api = {
     body: { name: string; label?: string; variables?: Record<string, string>; expected_updated_at: number; request_id: string },
   ) => mutateJson<McpServerSummary>("POST", mcpDuplicatePath(id), body),
   /** Check for updates (#2431): answers at once; the page re-reads the server while `checking`. */
+  /** #2472: start a sign-in; the answer is the provider's page for this browser to open. */
+  startMcpSignIn: (id: string) =>
+    mutateJson<{ authorize_url: string }>("POST", `/api/mcp/servers/${enc(id)}/sign-in`, {}),
+  /** #2472: complete a sign-in with what the provider sent back. The answer names the server to
+   *  show and a fixed outcome word. */
+  completeMcpSignIn: (body: { state: string; code?: string; error?: string }) =>
+    mutateJson<{ server_id: string | null; outcome: string }>("POST", "/api/mcp/oauth/callback", body),
+  /** #2472: end the sign-in. `revoked` says whether the provider confirmed. */
+  signOutMcp: (id: string) =>
+    mutateJson<McpServerDetail & { signed_out: boolean; revoked: boolean }>("POST", `/api/mcp/servers/${enc(id)}/sign-out`, {}),
+  /** #2472: whether the remote server at `url` asks for a sign-in. Nothing is stored. */
+  probeMcpSignIn: (url: string) =>
+    mutateJson<{ asks_for_sign_in: boolean }>("POST", "/api/mcp/sign-in-probe", { url }),
   checkMcpUpdates: (id: string) => mutateJson<McpUpdateCheck>("POST", mcpUpdatesCheckPath(id)),
   stopMcpOperation: (requestId: string) => mutateJson<McpOperation>("POST", mcpOperationStopPath(requestId), {}),
   mcpOperation: <T>(requestId: string) => getJsonWithDetail<McpOperation<T>>(mcpOperationPath(requestId)),
