@@ -50,6 +50,16 @@ describe("a queued run", () => {
     expect(queueOutcome({ ...Q, position: 1 })).toBe("Queued for a free slot · 1st in line");
   });
 
+  test("a store that could not be read is not a full limit (#2479)", () => {
+    const q = { ...Q, capacity: "store", detail: "the specialist store is unavailable" };
+    expect(queueLine(q, () => "21:14")).toBe("Waiting to try again · since 21:14 · 2nd in line");
+    expect(queueOutcome(q)).toBe("Waiting to try again · 2nd in line");
+    expect(queueNoticeBody(q)).toBe(
+      "The specialist store is unavailable. This step starts on its own once that can be read; nothing has failed.",
+    );
+    expect(queueNoticeBody({ ...q, detail: "" })).toMatch(/^Something it needs to start could not be read\. /);
+  });
+
   test("the notice repeats the server's reason and says nothing has failed", () => {
     expect(queueNoticeBody(Q)).toBe(
       "The session limit is full (6 of 6 running). This step starts on its own as soon as a slot frees; nothing has failed.",

@@ -71,6 +71,7 @@ from . import automations as model
 from . import automations_store as store
 from . import templates as tstore
 from .plugins import kinds
+from .transient import is_transient
 
 log = logging.getLogger(__name__)
 
@@ -366,6 +367,8 @@ def _render_plain(
 #: each other's effect (up to `RUNNER_WAIT_S`) rather than act in parallel; one that waited too long
 #: is skipped — never a failure, never a notification.
 LOCK_BUSY = "skipped: previous run still in its effect"
+#: A run whose approved inputs could not be resolved now.
+NOT_CHECKED = "skipped: could not check the approved inputs right now ({why})"
 SEND_BUSY = "skipped: another send to that session is in progress"
 SEND_LOCK_UNAVAILABLE = "skipped: " + template_send.SEND_LOCK_UNAVAILABLE
 
@@ -380,12 +383,15 @@ def authority(run: dict) -> tuple[bool, str, str]:
       the revision): not a failure, no notification;
     * ``halted`` — the automation stopped itself (auto-paused after another run's failures, or
       flagged for re-approval) or expired while this run waited: ``skipped``;
-    * ``unreadable`` — the store could not answer: ``refused``.
+    * ``unreadable`` — the store could not answer: ``refused``;
+    * ``unavailable`` — it could not answer RIGHT NOW (#2479): ``refused`` too wherever an effect
+      stands, but a launch that has not begun waits in the queue (`_start_session`).
     """
     try:
         row = store.get(run["automation_id"])
-    except Exception:  # noqa: BLE001 — unreadable authority never permits an effect
-        return False, "the automation could not be re-read", "unreadable"
+    except Exception as e:  # noqa: BLE001 — unreadable authority never permits an effect
+        kind = "unavailable" if is_transient(e) else "unreadable"
+        return False, "the automation could not be re-read", kind
     scope = run.get("scope") or {}
     if not row["enabled"]:
         return False, "stopped: you turned it off during the run", "stopped"
@@ -436,14 +442,11 @@ def _flag(run: dict, why: str) -> None:
 
 
 def _identity_drift(pinned: dict, path: str | None) -> str:
-    """Why ``path`` is no longer the approved directory (name, realpath, device and inode)."""
+    """Why ``path`` is no longer the approved directory (name, realpath, device and inode). Raises
+    `PinsUnavailable` when it could not be looked at now: that is no drift (#2479)."""
     if not path or not pinned.get("real"):
         return "the working folder changed since you approved this automation"
-    try:
-        now = model.folder_identity(path)
-    except model.PinsUnavailable as e:
-        return str(e)
-    if now != pinned:
+    if model.folder_identity(path) != pinned:
         return "the working folder changed since you approved this automation"
     return ""
 
@@ -490,7 +493,10 @@ async def _start_mission(run: dict, config: dict, pins: dict, *, registry) -> tu
             project_id, cwd = await asyncio.to_thread(mroutes._resolve_cwd, action["project_id"])
         except missions.MissionError as e:
             return "refused", str(e)
-        drift = await asyncio.to_thread(_identity_drift, pinned, cwd)
+        try:
+            drift = await asyncio.to_thread(_identity_drift, pinned, cwd)
+        except model.PinsUnavailable as e:
+            return "skipped", NOT_CHECKED.format(why=e)
         if drift:
             await asyncio.to_thread(_flag, run, drift)
             return "refused", f"{drift} — it needs your approval again"
@@ -542,11 +548,9 @@ async def _start_mission(run: dict, config: dict, pins: dict, *, registry) -> tu
 
 def _specialist_still_pinned(action: dict, spec: dict) -> str:
     """Why the specialist no longer matches the pin this run was admitted with, or ``""``. Read
-    inside the launch fence, so the last word before the launch is the store, not the snapshot."""
-    try:
-        live = model.specialist_pin(action["specialist"])
-    except model.PinsUnavailable as e:
-        return str(e)
+    inside the launch fence, so the last word before the launch is the store, not the snapshot.
+    Raises `PinsUnavailable` when the store can't answer."""
+    live = model.specialist_pin(action["specialist"])
     if live.get("missing"):
         return f"the specialist can't be used: {live['missing']}"
     if live != spec:
@@ -571,6 +575,29 @@ def session_cwd_drift(pinned: dict, folder: str) -> str:
     return ""
 
 
+#: A run that has had no effect yet (#2479): what it could not READ sends it back to the queue. A
+#: "Start a session" leaves it just before its launch (`_start_held`'s `on_key`), a delivery's other
+#: actions before they begin; from there nothing is ever run again.
+_NO_EFFECT_YET: set[str] = set()
+#: Reads of one thing inside the launch fence, when it answers "not right now" (#2479), and the
+#: pause between them: the fence is held meanwhile, so it stays short.
+FENCE_READS = 3
+FENCE_PAUSE_S = 0.2
+
+
+def _wait_for_store(rid: str, what: str) -> tuple[str, str]:
+    return _queue(rid, store.QUEUE_STORE, automation_queue.store_detail(what))
+
+
+def _stop_before_launch(run: dict) -> tuple[str, str] | None:
+    """`_authority_outcome` for a launch that has not begun: an automation that can't be re-read
+    RIGHT NOW is no refusal."""
+    ok, why, kind = authority(run)
+    if not ok and kind == "unavailable":
+        return _wait_for_store(run["id"], why)
+    return None if ok else _authority_outcome(run)
+
+
 async def _start_session(run: dict, config: dict, pins: dict, *, registry) -> tuple[str, str]:
     rid = run["id"]
     action = config["action"]
@@ -578,7 +605,7 @@ async def _start_session(run: dict, config: dict, pins: dict, *, registry) -> tu
     async with effect_lock.runner(run["automation_id"]) as held:
         if not held:
             return "skipped", LOCK_BUSY
-        stop = await asyncio.to_thread(_authority_outcome, run)
+        stop = await asyncio.to_thread(_stop_before_launch, run)
         if stop:
             return stop
         ok, why = await asyncio.to_thread(target_state, action["engine"])
@@ -595,6 +622,8 @@ async def _start_session(run: dict, config: dict, pins: dict, *, registry) -> tu
         try:
             text, inputs = await asyncio.to_thread(_render_plain, config, pins)
         except RunRefused as e:
+            if e.status == 503:  # the template library could not be read now (#2479)
+                return _wait_for_store(rid, "the template's values could not be read")
             return "refused", e.detail
         await asyncio.to_thread(store.set_inputs, rid, inputs)
         structured = _structured().is_api(engines.get(action["engine"]))
@@ -657,7 +686,7 @@ def _queue_behind(rid: str) -> tuple[str, str]:
     waiter is owed (#2422 rule 4). The drain, woken at once, decides in line order."""
     head = store.queued_page(None, 1)
     capacity = (head[0].get("queue_capacity") if head else "") or "session_limit"
-    if capacity == "concurrency":
+    if capacity in ("concurrency", store.QUEUE_STORE):
         capacity = "session_limit"
     return _queue(rid, capacity, "waiting behind earlier steps in the automation queue")
 
@@ -678,30 +707,55 @@ async def _start_held(
     """`_start_session` from the moment its launch slots are held: the create uses exactly
     those, and a launch a limit still refused before anything existed goes back to the queue."""
 
+    #: What the fence could not read when it last refused (#2479), or nothing.
+    unread: list[str] = []
+
     def on_key(key: str) -> None:
         # BEFORE anything is spawned: a record naming a session that never came to be is
         # honest, one missing a session that did is not.
+        if not structured:
+            _NO_EFFECT_YET.discard(rid)  # a terminal's id is minted per launch: never run again
         store.link(rid, session_key=key)
+        _NO_EFFECT_YET.discard(rid)
 
     def authorize(_epoch) -> str | None:
+        unread.clear()
+        for left in reversed(range(FENCE_READS)):
+            try:
+                why, gone = _authorize()
+            except model.PinsUnavailable as e:
+                why, gone = str(e), e.transient
+            except Exception as e:
+                if not is_transient(e):
+                    raise
+                why, gone = "what it was approved with could not be read", True
+            if not gone:
+                return why
+            if left:
+                time.sleep(FENCE_PAUSE_S)
+        unread.append(why)
+        return why
+
+    def _authorize() -> tuple[str | None, bool]:
+        """``(why not, could not be read right now)``."""
         # INSIDE the launch fence, immediately before the spawn: still authorized, and the
         # approved directory is still exactly itself and inside the boundary. The launch uses
         # the pinned REAL path, so a repointed symlink cannot redirect it.
-        ok, why = _still_authorized(run)
+        ok, why, kind = authority(run)
         if not ok:
-            return why
+            return why, kind == "unavailable"
         moved = _real_still_pinned(pinned)
         if moved:
-            return moved
+            return moved, False
         if spec is not None:
             # The specialist as it is NOW, not as admitted (#2222 review): an edit, archive
             # or delete between the drift check and this launch refuses it, so a version the
             # operator never approved never starts.
             drift = _specialist_still_pinned(action, spec)
             if drift:
-                return drift
+                return drift, False
         ok, why = folder_ok(real)
-        return None if ok else why
+        return (None if ok else why), False
 
     def fenced() -> tuple[bool, str]:
         why = authorize(None)
@@ -745,6 +799,10 @@ async def _start_held(
         # A launch limit refused it BEFORE anything was created (typed, never read from the
         # words): back to the queue, never a failure (#2422 rule 2).
         return _queue(rid, out.capacity, out.reason or "a launch limit is full")
+    if structured and unread and not out.launched:
+        # The create's fence could not read what it checks, so it refused before anything was
+        # created (the fence is the create's first step) and nothing runs (#2479).
+        return _wait_for_store(rid, unread[0])
     if out.ok:
         _delivered(rid, "ok", "session started and briefed")
     for fact in ("launched", "started", "briefed"):
@@ -1120,6 +1178,9 @@ async def _execute(run: dict, *, registry) -> tuple[str, str]:
     config, pins = scope.get("config"), scope.get("pins") or {}
     if not config:
         return "refused", "this run's approved scope could not be read"
+    kind = config["action"]["kind"]
+    if kind == "start_session" or run["trigger"] == "webhook":
+        _NO_EFFECT_YET.add(run["id"])  # no effect yet: what can't be read now is waited for
     # THE APPROVED INPUTS, compared before any effect (#1201 round 2).
     try:
         current = await asyncio.to_thread(model.compute_pins, config)
@@ -1128,7 +1189,10 @@ async def _execute(run: dict, *, registry) -> tuple[str, str]:
         # re-approval and never a failure — the next run checks again.
         with contextlib.suppress(Exception):
             await asyncio.to_thread(store.set_check_note, run["automation_id"], f"not checked: {e}")
-        return "skipped", f"skipped: could not check the approved inputs right now ({e})"
+        if run["trigger"] == "webhook" and e.transient:
+            # A delivery has no next run (#2479): it waits, with its claim and its values.
+            return _wait_for_store(run["id"], str(e))
+        return "skipped", NOT_CHECKED.format(why=e)
     drift = model.pins_drift(pins, current)
     if drift:
         await asyncio.to_thread(_flag, run, drift)
@@ -1137,7 +1201,9 @@ async def _execute(run: dict, *, registry) -> tuple[str, str]:
         config = with_delivered(config, run)
     except RunRefused as e:
         return "refused", e.detail
-    return await _ACTIONS[config["action"]["kind"]](run, config, pins, registry=registry)
+    if kind != "start_session":
+        _NO_EFFECT_YET.discard(run["id"])
+    return await _ACTIONS[kind](run, config, pins, registry=registry)
 
 
 def with_delivered(config: dict, run: dict) -> dict:
@@ -1178,6 +1244,7 @@ async def execute(run: dict, *, registry) -> dict:
     except asyncio.CancelledError:
         _release_left(rid)
         _QUEUED.pop(rid, None)
+        _NO_EFFECT_YET.discard(rid)
         # Shutdown reached a run mid-effect: whatever it started keeps running on its own, and the
         # record says honestly that the outcome is unknown. Never retried.
         done = _DELIVERED.pop(rid, None)
@@ -1192,15 +1259,21 @@ async def execute(run: dict, *, registry) -> dict:
             # would count a delivery toward pause-after-failures and invite a retry that repeats it.
             log.warning("automation run %s: delivered, bookkeeping failed", rid, exc_info=True)
             outcome, reason = done[0], f"{done[1]}; recording details failed: {type(e).__name__}"
+        elif rid in _NO_EFFECT_YET and is_transient(e):
+            # Its launch never began: a store that can't answer right now settles nothing (#2479).
+            log.warning("automation run %s: waits, %s", rid, type(e).__name__)
+            outcome, reason = _wait_for_store(rid, "something it needs to start could not be read")
         elif isinstance(e, missions.MissionError):
             outcome, reason = "refused", str(e)
         else:
             log.warning("automation run %s failed", rid, exc_info=True)
             outcome, reason = "failed", f"the run failed ({type(e).__name__})"
     _release_left(rid)
+    _NO_EFFECT_YET.discard(rid)
     waiting = _QUEUED.pop(rid, None)
     if outcome == "queued":
         return await _back_to_queue(run, *(waiting or ("session_limit", reason)))
+    automation_queue.store_done(rid)
     if outcome in ("refused", "failed") and rid not in _DELIVERED and rid not in _FLAGGED:
         # THE OPERATOR STOPPED IT: a refusal caused by their own disable/pause/edit is `stopped`,
         # never a failure that counts toward pausing or raises "Automation failed".
@@ -1242,7 +1315,11 @@ async def _back_to_queue(run: dict, capacity: str, detail: str) -> dict:
             continue
         break
     automation_queue.queued()
-    automation_queue.wake()
+    if capacity == store.QUEUE_STORE:
+        # Nothing was released for it to take, and asking again at once would spin (#2479).
+        automation_queue.store_wait(rid)
+    else:
+        automation_queue.wake()
     return {"run": {"id": rid, "state": "queued", "outcome": "", "reason": detail}}
 
 
@@ -1481,7 +1558,7 @@ def announce_no_slot(group: dict) -> None:
     try:
         _announce(
             f"Automation waited too long: {name}",
-            f"{n} step{'s' if n != 1 else ''} found no free slot for 6 h and failed; "
+            f"{n} step{'s' if n != 1 else ''} waited 6 h without starting and failed; "
             "the automation keeps running",
             key,
             dispatch_tag=key,

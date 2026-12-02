@@ -120,8 +120,12 @@ are waiting. A queued step:
 A webhook delivery that arrives while its automation is already running as many sessions as it may
 waits in the same queue instead of being skipped. A schedule that is still running skips its next
 slot as before. Messages to a session, messages to HQ and plugin actions start nothing, so they never
-wait. Part of each limit is reserved for automations: see **Reserved for automations** in
+wait for a slot. Part of each limit is reserved for automations: see **Reserved for automations** in
 [Settings](settings.md) and on [Specialists](specialists.md).
+
+A step also waits, as **Waiting to try again**, when something it needs to start can't be read right
+now, for example because an update is writing to BattleLab's data. BattleLab tries again on its own,
+the delivery is kept, and nothing counts as a failure.
 
 ## Moving between steps
 

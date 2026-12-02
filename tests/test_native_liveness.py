@@ -1920,3 +1920,212 @@ def test_a_background_inventory_never_refuses_a_send_at_the_seen_revision(tmp_pa
         worker,
         worker,
     )
+
+
+# --- the client's MCP servers settle before readiness (#2479) ---------------------------------
+
+
+class McpClient:
+    """The client's side of `Worker.settle_mcp`: one scan and one answer per round, in order.
+    ``rounds``: ``(the scan's processes, frames the client wrote before its answer, answer)``;
+    ``answer``: Claude ``mcp_status`` rows, ``"error"``, ``"nonsense"`` or ``"silent"``."""
+
+    def __init__(self, worker, monkeypatch, rounds):
+        self.worker, self.rounds, self.asked = worker, list(rounds), 0
+        worker.ready.clear()
+        monkeypatch.setattr(
+            native_processes,
+            "observe",
+            lambda *a, **k: _scan(*self.round()[0], observed=1),
+        )
+        monkeypatch.setattr(native_worker, "MCP_PROBE_PAUSE", 0.0)
+        worker.write = self.write
+
+    def round(self):
+        return self.rounds[min(self.asked, len(self.rounds) - 1)]
+
+    async def write(self, frame):
+        assert self.worker.ready.is_set() is False  # before this worker accepts anything
+        _processes, before, answer = self.round()
+        self.asked += 1
+        assert self.asked < 50, "never settled"
+        for earlier in before:
+            await self.worker.handle_events(self.worker.codec.feed(earlier))
+        if answer == "silent":
+            return
+        assert frame["request"] == {"subtype": "mcp_status"}
+        response = {"subtype": "success", "request_id": frame["request_id"]}
+        if answer == "error":
+            response.update(subtype="error", error="Unsupported control request: mcp_status")
+        else:
+            response["response"] = {"mcpServers": answer}
+        reply = {"type": "control_response", "response": response}
+        await self.worker.handle_events(self.worker.codec.feed(reply))
+
+    def settle(self):
+        self.worker.baseline = frozenset({(10, 100)})  # the readiness baseline
+        self.worker.floor = native_processes.floor(_scan(observed=1), self.worker.baseline)
+        asyncio.run(self.worker.settle_mcp())
+        return {pid for pid, _start in self.worker.baseline}
+
+
+SERVER, CHILD = Process(1200, 41, "uvx"), Process(1300, 42, "forgejo-mcp")
+PENDING = [{"name": "a", "status": "pending", "transport": "stdio", "config": {}}]
+CONNECTED = [{"name": "a", "status": "connected", "transport": "stdio", "config": {}}]
+
+
+def test_an_mcp_server_that_starts_after_the_first_baseline_is_baseline(conversation, monkeypatch):
+    worker = _worker(conversation, ClaudeCodec(SESSION))
+    client = McpClient(
+        worker,
+        monkeypatch,
+        [
+            ((SERVER,), (), PENDING),
+            ((SERVER,), (), PENDING),
+            ((SERVER, CHILD), (), CONNECTED),
+            ((SERVER, CHILD), (), CONNECTED),
+        ],
+    )
+    assert client.settle() == {10, 41, 42}
+    assert client.asked == 4  # one scan AFTER the settled answer, fenced by one more
+    worker.observe_floor()
+    assert not worker.busy()
+    # What starts after it is agent work, a child of that server too.
+    monkeypatch.setattr(
+        native_processes,
+        "observe",
+        lambda *a, **k: _scan(SERVER, CHILD, Process(1400, 43, "sleep", ppid=42), observed=2),
+    )
+    worker.observe_floor()
+    assert [p.pid for p in worker.floor.processes] == [43] and worker.busy()
+    # Nothing of it is an observation of the conversation.
+    assert worker.pending == []
+
+
+OWN_TURN = {"type": "system", "subtype": "status", "status": "requesting"}
+
+
+@pytest.mark.parametrize(
+    "sign",
+    [
+        OWN_TURN,
+        _task("task_started", "t1"),
+        {
+            "type": "assistant",
+            "message": {"id": "m", "content": [{"type": "text", "text": "hi"}]},
+        },
+    ],
+)
+def test_a_scan_the_agent_may_have_worked_before_is_never_baseline(conversation, monkeypatch, sign):
+    """The agent starts something of its own (a resumed history's task) while the servers settle.
+    Its output reaches the worker before the answer that follows the scan, so that scan, which may
+    hold its work, is not taken, nor any later one."""
+    worker = _worker(conversation, ClaudeCodec(SESSION))
+    work = Process(1250, 50, "sleep")
+    client = McpClient(
+        worker,
+        monkeypatch,
+        [
+            ((SERVER,), (), PENDING),
+            ((SERVER, work), ({**sign, "session_id": SESSION},), PENDING),
+            ((SERVER, work, CHILD), (), CONNECTED),
+        ],
+    )
+    assert client.settle() == {10, 41}
+    assert client.asked == 2
+    worker.observe_floor()
+    assert 50 in {p.pid for p in worker.floor.processes}
+
+
+def test_a_turn_already_seen_extends_nothing(conversation, monkeypatch):
+    worker = _worker(conversation, ClaudeCodec(SESSION))
+    worker.turn_seen = True
+    client = McpClient(worker, monkeypatch, [((SERVER,), (), CONNECTED)])
+    assert client.settle() == {10} and client.asked == 0
+
+
+@pytest.mark.parametrize("answer", ["error", "nonsense"])
+def test_a_client_that_cannot_say_keeps_the_readiness_baseline(conversation, monkeypatch, answer):
+    worker = _worker(conversation, ClaudeCodec(SESSION))
+    client = McpClient(worker, monkeypatch, [((SERVER,), (), answer)])
+    assert client.settle() == {10} and client.asked == 1
+    assert worker.pending == []  # no error row for a client without the question
+
+
+def test_the_wait_for_mcp_servers_is_bounded(conversation, monkeypatch):
+    monkeypatch.setattr(native_worker, "MCP_SETTLE", 0.2)
+    silent = _worker(conversation, ClaudeCodec(SESSION))
+    client = McpClient(silent, monkeypatch, [((SERVER,), (), "silent")])
+    assert client.settle() == {10} and client.asked == 1
+    # A server that never settles: what appeared in time is baseline, then readiness goes on.
+    hung = _worker(conversation, ClaudeCodec(SESSION))
+    client = McpClient(hung, monkeypatch, [((SERVER,), (), PENDING)])
+    monkeypatch.setattr(native_worker, "MCP_PROBE_PAUSE", 0.05)
+    assert client.settle() == {10, 41} and 1 < client.asked < 50
+
+
+@pytest.mark.parametrize(
+    "rows,starting",
+    [
+        ([], 0),
+        (CONNECTED, 0),
+        ([*PENDING, *PENDING, *CONNECTED], 2),
+        ([{"name": "r", "status": "pending", "transport": "http"}], 0),  # no process here
+        ([{"name": "r", "status": "pending", "config": {"type": "sse"}}], 0),
+        ([{"name": "u", "status": "pending"}], 1),  # unnamed: taken as local
+        ([{"name": "f", "status": "failed"}, {"name": "x", "status": "needs-auth"}], 0),
+    ],
+)
+def test_which_mcp_servers_readiness_waits_for(rows, starting):
+    codec = ClaudeCodec(SESSION)
+    rid = codec.mcp_probe()["request_id"]
+    secret = [{**row, "env": {"TOKEN": "s3cret"}} for row in rows]
+    (event,) = codec.feed(
+        {
+            "type": "control_response",
+            "response": {
+                "subtype": "success",
+                "request_id": rid,
+                "response": {"mcpServers": secret},
+            },
+        }
+    )
+    assert event.kind == "mcp_status"
+    assert event.data == {
+        "request_id": rid,
+        "action": "mcp_status",
+        "known": True,
+        "starting": starting,
+    }
+
+
+def test_codex_answers_its_server_list_once_they_settled():
+    codec = CodexCodec()
+    assert codec.mcp_probe() is None  # no thread yet
+    codec.native_id = "0198c9d2-0000-7000-8000-000000000001"
+    for reply, known in (({"result": {"data": []}}, True), ({"error": {"message": "no"}}, False)):
+        frame = codec.mcp_probe()
+        assert frame["method"] == "mcpServerStatus/list" and frame["params"]["limit"] == 1
+        (event,) = codec.feed({"id": frame["id"], **reply})
+        assert (event.kind, event.data["known"], event.data["starting"]) == ("mcp_status", known, 0)
+
+
+def test_the_acp_clients_have_no_such_question(conversation):
+    from agent_sessions.native_protocol import CopilotAcpCodec
+
+    for codec in (
+        OpencodeAcpCodec(None, agent="battlelab-api-0123456789abcdef"),
+        CopilotAcpCodec(None),
+    ):
+        worker = _worker(conversation, codec)
+        worker.floor = Floor("ok", ())
+        worker.baseline = frozenset({(10, 100)})
+        asyncio.run(worker.settle_mcp())  # asks nothing: there is no process to write to
+        assert worker.baseline == frozenset({(10, 100)})
+
+
+def test_an_uncontained_worker_never_waits(conversation):
+    worker = _worker(conversation, ClaudeCodec(SESSION))
+    worker.floor = Floor("uncontained")
+    asyncio.run(worker.settle_mcp())  # would fail on its missing process otherwise
+    assert worker.baseline is None

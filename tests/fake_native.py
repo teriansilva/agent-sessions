@@ -38,6 +38,10 @@ Behaviour is selected by the turn text, so a test drives it purely through the p
   startup, as a CLI starts an MCP server before it is ready. Once ``spawn-grandchild`` exists it
   starts ``sleep 120`` as ITS child (agent work through an MCP server, #1724), pid in
   ``grandchild-pid``.
+* a ``start-late-mcp`` file — (codex, claude) the same child, but started 1.5 s AFTER the CLI said
+  it is ready, as a wrapped (or restarted) MCP server is (#2479). Until it runs the client says its
+  servers are still starting: claude answers ``mcp_status`` with a ``pending`` row, codex answers
+  ``mcpServerStatus/list`` only then. Its pid goes to ``late-mcp-pid``.
 * OOM fixtures (#1732, `memory_turn`), every protocol; under a tiny `MemoryMax`:
   ``OOMCHILD:<n>`` runs n children one after another that each allocate until killed, and
   replies ``echo:children:<their return codes>``; ``OOMSELF`` allocates in the agent itself;
@@ -277,6 +281,34 @@ while True:
 """
 
 
+class LateMcp:
+    """``start-late-mcp``: an MCP server whose process appears after the CLI's "ready"."""
+
+    def __init__(self):
+        self.up = threading.Event()
+        if not os.path.exists("start-late-mcp"):
+            self.up.set()
+
+    def ready(self):
+        """The CLI just said it is ready."""
+        if not self.up.is_set():
+            threading.Thread(target=self._start, daemon=True).start()
+
+    def _start(self):
+        import subprocess
+
+        time.sleep(1.5)
+        child = subprocess.Popen(
+            [sys.executable, "-c", _FAKE_MCP],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        with open("late-mcp-pid", "w") as fh:
+            fh.write(str(child.pid))
+        self.up.set()
+
+
 def _detached(seconds):
     import subprocess
 
@@ -293,6 +325,7 @@ def codex():
     thread = None
     turn = None
     mcp_servers = {}
+    late = LateMcp()
     if os.path.exists("start-fake-mcp"):
         import subprocess
 
@@ -312,6 +345,13 @@ def codex():
             if os.path.exists("hold-initialize"):
                 _wait_file("release-initialize", 30)
             send({"id": rid, "result": {"userAgent": "fake/0.160.0"}})
+        elif method == "mcpServerStatus/list":
+
+            def answer(rid=rid):
+                late.up.wait(30)
+                send({"id": rid, "result": {"data": [], "nextCursor": None}})
+
+            threading.Thread(target=answer, daemon=True).start()
         elif method == "model/list" and os.path.exists("malformed-models"):
             # A CLI reply of the wrong shape (#1313, Hermes): efforts a number, data items odd.
             data = [{"model": "fake-odd", "supportedReasoningEfforts": 42}, "not-a-dict", 7]
@@ -343,6 +383,7 @@ def codex():
                     )
                 send({"id": rid, "result": {"data": data, "nextCursor": None}})
         elif method == "thread/start":
+            late.ready()
             thread = str(uuid.uuid4())
             mcp_servers = {
                 k.split(".", 1)[1]: v
@@ -362,6 +403,7 @@ def codex():
                 }
             )
         elif method == "thread/resume":
+            late.ready()
             thread = params["threadId"]
             send(
                 {
@@ -891,8 +933,23 @@ def claude():
                     }
                 )
 
+    late = LateMcp()
     for frame in stream:
         kind = frame.get("type")
+        if kind == "control_request" and frame["request"]["subtype"] == "mcp_status":
+            state = "connected" if late.up.is_set() else "pending"
+            row = {"name": "late", "status": state, "transport": "stdio", "config": {}}
+            send(
+                {
+                    "type": "control_response",
+                    "response": {
+                        "subtype": "success",
+                        "request_id": frame["request_id"],
+                        "response": {"mcpServers": [row]},
+                    },
+                }
+            )
+            continue
         if kind == "user":
             if frame.get("priority") is not None and os.path.exists("reject-priority"):
                 continue  # a CLI that refuses the field: the input is never taken (#1475)
@@ -915,6 +972,7 @@ def claude():
                 hanging["uuid"] = frame.get("uuid")
             continue
         if kind == "control_request" and frame["request"]["subtype"] == "initialize":
+            late.ready()
             send(
                 {
                     "type": "control_response",

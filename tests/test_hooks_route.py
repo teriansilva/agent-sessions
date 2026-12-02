@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import sqlite3
 import time
 
 import pytest
@@ -246,6 +247,38 @@ def test_every_refusal_is_the_same_404(client):
     assert client.handled == []
     # Bad signatures for an existing webhook are counted on it, never shown as runs.
     assert webhooks.get(WH["wid"])["unsigned_24h"] == 3
+
+
+@pytest.mark.parametrize("read", ["exists_pickable", "secrets", "consumers"])
+def test_a_store_that_cannot_be_read_is_a_503_never_the_404(client, monkeypatch, read):
+    """#2479: a sender that got the 404 of an unknown webhook lost its delivery without a trace.
+    The 503 is the same for a known, an unknown and a malformed id, so it names no webhook."""
+    _made()
+    body = json.dumps(_pr()).encode()
+    good = _sign(body, WH["secret"])
+
+    def locked(*_a, **_k):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(webhooks, read, locked)
+    first = _post(client, WH["wid"], body, good)
+    assert (first.status_code, first.headers["retry-after"]) == (503, "30")
+    assert client.handled == []
+    if read == "exists_pickable":
+        others = [_post(client, wid, body, good) for wid in ("doesnotexist", "BAD-ID!")]
+        assert {(r.status_code, r.text) for r in others} == {(503, first.text)}
+
+
+def test_a_programming_error_is_not_an_unavailable_store(client, monkeypatch):
+    _made()
+    body = json.dumps(_pr()).encode()
+
+    def broken(*_a, **_k):
+        raise KeyError("x")
+
+    monkeypatch.setattr(webhooks, "secrets", broken)
+    with pytest.raises(KeyError):
+        _post(client, WH["wid"], body, _sign(body, WH["secret"]))
 
 
 def test_the_retired_review_loop_address_is_the_uniform_404_for_every_id(client):

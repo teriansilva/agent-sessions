@@ -65,7 +65,8 @@ FORWARD_TIMEOUT_S = 9.0
 REPLY_TIMEOUT_S = 15.0
 RENEW_S = 24 * 3600
 #: The statuses passed back to the relay; anything else from the app is answered 404.
-PASS_STATUSES = frozenset({202, 404, 413, 429})
+#: 503: the app can't decide right now (#2479), which is not "no such webhook".
+PASS_STATUSES = frozenset({202, 404, 413, 429, 503})
 REFS_MAX = 100
 GEN_MAX = 2**63 - 1
 

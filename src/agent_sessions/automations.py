@@ -819,11 +819,15 @@ def specialist_pin(reviewer: dict) -> dict:
     except sstore.NotFound:
         return {"id": sid, "version": n, "missing": "that specialist version no longer exists"}
     except sstore.StoreError as e:
-        raise PinsUnavailable(f"the specialist could not be read ({e})") from None
+        raise PinsUnavailable(
+            f"the specialist could not be read ({e})", transient=e.transient
+        ) from None
     try:
         current = sstore.get(sid)
     except sstore.StoreError as e:
-        raise PinsUnavailable(f"the specialist could not be read ({e})") from None
+        raise PinsUnavailable(
+            f"the specialist could not be read ({e})", transient=e.transient
+        ) from None
     out = {
         "id": sid,
         "version": n,
@@ -841,7 +845,12 @@ def specialist_pin(reviewer: dict) -> dict:
 
 class PinsUnavailable(RuntimeError):
     """An input could not be RESOLVED right now (an unreadable store). Not a drift: the caller
-    skips this check and retries, and nothing is paused for it."""
+    skips this check and retries, and nothing is paused for it. ``transient`` False (#2479): it
+    will not resolve by waiting (a store from a newer build)."""
+
+    def __init__(self, detail: str, *, transient: bool = True) -> None:
+        super().__init__(detail)
+        self.transient = transient
 
 
 def folder_identity(path: str) -> dict:

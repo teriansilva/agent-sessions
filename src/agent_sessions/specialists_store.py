@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 from . import model_grades
+from .transient import is_transient
 
 log = logging.getLogger(__name__)
 
@@ -122,6 +123,9 @@ CREATE TABLE specialist_versions (
 
 
 class StoreError(RuntimeError):
+    #: The store could not answer right now (`transient.is_transient` of its cause, #2479).
+    transient = False
+
     def __init__(self, message: str, status: int = 500) -> None:
         super().__init__(message)
         self.status = status
@@ -318,7 +322,9 @@ def _db_errors():
     try:
         yield
     except (sqlite3.Error, OSError) as e:
-        raise StoreError(f"the specialist store is unavailable: {e}", status=503) from None
+        err = StoreError(f"the specialist store is unavailable: {e}", status=503)
+        err.transient = is_transient(e)
+        raise err from None
 
 
 @contextlib.contextmanager

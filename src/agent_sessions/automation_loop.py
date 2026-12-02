@@ -34,7 +34,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import automation_queue, missions
+from . import automation_queue, missions, webhook_actions
 from . import automation_runner as runner
 from . import automations as model
 from . import automations_store as store
@@ -149,6 +149,7 @@ class Scheduler:
             # whose outcome the store refused lives only in this process's memory, so no owner
             # could ever record it — and the owner never touches a live peer's run (#1201 review).
             await runner.retry_unsettled()
+            await webhook_actions.retry_unrecorded()
             return {"owner": False, "fired": []}
         # EVERY tick, not only at takeover: a peer that dies during its own Run now leaves a run
         # only an owner can settle. Runs of a live owner are never touched.
@@ -156,6 +157,7 @@ class Scheduler:
         if ids:
             log.warning("automations: %d interrupted run(s) recorded, none replayed", len(ids))
         await runner.retry_unsettled()
+        await webhook_actions.retry_unrecorded()
         await self._sync_missions()
         await self._close_finished(now)
         # The automation queue (#2422) BEFORE new slots fire: older waiters go first, and expiry

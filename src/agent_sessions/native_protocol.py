@@ -856,6 +856,13 @@ class _Codec:
         self.unread_frame = False
         self._last_plan: dict | None = None  # the newest checklist this connection journaled
 
+    def mcp_probe(self) -> dict | None:
+        """A read-only request whose answer, an ``mcp_status`` event, says whether the client's
+        LOCAL MCP servers are still starting (#2479): a process the client started to get ready
+        may appear only after its "ready". None: this client has no such question (opencode
+        answers `session/new` once its servers are connected; Copilot takes no stdio server)."""
+        return None
+
     def _plan_once(self, **data: Any) -> list[NativeEvent]:
         """A checklist, journaled only when it differs from the last one this connection sent
         (review on #1811: one call's repeated reports are one plan)."""
@@ -1255,6 +1262,7 @@ class CodexCodec(_Codec):
         self._env = _Environment(skill_use=False)
         self._mcp: dict[str, str] = {}
         self._mcp_pages = 0
+        self._mcp_probe: str | None = None  # the `mcp_probe` in flight
         self._cwd: str | None = None
         # One `skills/list` in flight; a change meanwhile asks again once it answers (review on
         # #1811: an unthrottled ask per `skills/changed` could fill the request table).
@@ -1690,6 +1698,19 @@ class CodexCodec(_Codec):
         action, op = pending
         steered_turn = self._steers.pop(request_id, None)
         expected_session = self._expected_sessions.pop(request_id, None)
+        if request_id == self._mcp_probe:
+            # Codex answers this list once every server of the thread has settled (measured on
+            # 0.169.0); an error says nothing either way.
+            self._mcp_probe = None
+            return [
+                _event(
+                    "mcp_status",
+                    request_id=request_id,
+                    action=action,
+                    known="error" not in frame,
+                    starting=0,
+                )
+            ]
         if action in _CODEX_DISCOVERY:
             # Best effort (#1726): a client that cannot answer leaves that list unreported.
             out = self._discovered(action, frame.get("result")) if "error" not in frame else []
@@ -1781,6 +1802,16 @@ class CodexCodec(_Codec):
         return [_event("response", request_id=request_id, action=action)]
 
     # --- the plan and the tools (#1726) ---------------------------------------------------------
+
+    def mcp_probe(self) -> dict | None:
+        if self.native_id is None:
+            return None
+        frame = self._request(
+            "mcpServerStatus/list",
+            {"threadId": self.native_id, "detail": "toolsAndAuthOnly", "limit": 1},
+        )
+        self._mcp_probe = frame["id"]
+        return frame
 
     def _discover(self) -> list[NativeEvent]:
         """Ask the bound thread for its MCP servers (one per page: a page carries that server's
@@ -2370,6 +2401,8 @@ _CLAUDE_MCP_STATE = {
     "needs-auth": "needs_auth",
     "disabled": "disabled",
 }
+#: MCP transports with no process in the worker's unit: never waited for before readiness (#2479).
+_CLAUDE_MCP_REMOTE = frozenset({"http", "sse", "ws", "claudeai-proxy", "sdk"})
 
 
 def _between_end_and_result(frame: dict) -> bool:
@@ -2550,6 +2583,34 @@ class ClaudeCodec(_Codec):
 
     def initialize(self) -> dict:
         return self._request("initialize", hooks=None)
+
+    def mcp_probe(self) -> dict | None:
+        return self._request("mcp_status")
+
+    @staticmethod
+    def _mcp_status(request_id: str, response: dict) -> NativeEvent:
+        """How many LOCAL servers the CLI still connects to. A row also carries the server's
+        configuration: only its status and transport are read, and nothing of it is kept. A
+        remote server has no process here; a transport it does not name is taken as local. An
+        answer that can't be read says nothing (``known`` false)."""
+        body = response.get("response") if response.get("subtype") == "success" else None
+        rows = body.get("mcpServers") if isinstance(body, dict) else None
+        known = isinstance(rows, list) and all(isinstance(row, dict) for row in rows)
+        starting = 0
+        for row in rows if known else ():
+            config = row.get("config")
+            transport = row.get("transport") or (
+                config.get("type") if isinstance(config, dict) else None
+            )
+            if row.get("status") == "pending" and transport not in _CLAUDE_MCP_REMOTE:
+                starting += 1
+        return _event(
+            "mcp_status",
+            request_id=request_id,
+            action="mcp_status",
+            known=known,
+            starting=starting,
+        )
 
     def at_capacity(self) -> bool:
         """The ledger reached its high-water mark (#1725): this connection takes no new turn and
@@ -3182,6 +3243,8 @@ class ClaudeCodec(_Codec):
             if pending is None:
                 return []
             action, _ = pending
+            if action == "mcp_status":
+                return [self._mcp_status(request_id, response)]
             if response.get("subtype") != "success":
                 return [
                     _event(

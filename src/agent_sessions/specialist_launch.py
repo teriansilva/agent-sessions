@@ -42,12 +42,16 @@ class Refused(Exception):
 
     ``capacity`` (#2422) is the TYPED reason when a limit refused it — ``pool`` or ``specialist``
     (`specialists_store.CapacityRefused.limit`) — and None for every other refusal, so a caller
-    that queues on capacity never reads the words."""
+    that queues on capacity never reads the words. ``transient`` (#2479): a store this launch
+    needs could not answer right now, so nothing was decided about it."""
 
-    def __init__(self, detail: str, *, capacity: str | None = None) -> None:
+    def __init__(
+        self, detail: str, *, capacity: str | None = None, transient: bool = False
+    ) -> None:
         super().__init__(detail)
         self.detail = detail
         self.capacity = capacity
+        self.transient = transient
 
 
 @dataclass(frozen=True)
@@ -91,7 +95,7 @@ def _version(sid: str, n: int) -> dict:
     except store.NotFound:
         raise Refused("this specialist version no longer exists") from None
     except store.StoreError as exc:
-        raise Refused(str(exc)) from None
+        raise Refused(str(exc), transient=exc.transient) from None
 
 
 def for_new(engine: str, session_key: str, sid: str, n: int, *, model: str | None) -> Claim:
@@ -167,7 +171,7 @@ def for_generation(
         try:
             rev = store.renew_rev(rid, owner=slot["owner"]) if isinstance(rid, str) else None
         except store.StoreError as exc:
-            raise Refused(str(exc)) from None
+            raise Refused(str(exc), transient=exc.transient) from None
         if rev is not None:
             # The renew revoked the earlier generations' equipment in its transaction; the copies
             # BattleLab made for them go now, not at the broker's next pass (#1951).
@@ -229,7 +233,7 @@ def _take(
     except store.CapacityRefused as exc:
         raise Refused(str(exc), capacity=exc.limit) from None
     except store.StoreError as exc:
-        raise Refused(str(exc)) from None
+        raise Refused(str(exc), transient=exc.transient) from None
     owner = r.get("owner") if r["created"] else None
     if not r["created"]:
         # A re-take revoked the earlier attempt's equipment in its transaction: its copies go now
@@ -256,11 +260,11 @@ def _bundle(rid: str, skills: list[dict]) -> str | None:
         try:
             path = skill_bundles.verify(str(skill_bundles.path_of(rid)))
         except skill_bundles.BundleRefused:
-            raise Refused(str(exc)) from None
+            raise Refused(str(exc), transient=exc.transient) from None
         try:
             skill_bundles.prove_pins(skills)
         except skill_bundles.BundleRefused as changed:
-            raise Refused(str(changed)) from None
+            raise Refused(str(changed), transient=changed.transient) from None
         return path
 
 

@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 
 from . import automations_store as store
 from . import session_capacity
+from .transient import is_transient
 
 log = logging.getLogger(__name__)
 
@@ -90,8 +91,9 @@ class LaunchHold:
 
 @dataclass(frozen=True)
 class Blocked:
-    """A launch limit is full: nothing was created. ``capacity`` is the typed reason
-    (``session_limit`` | ``pool`` | ``specialist``), ``gate`` the drain's key for it."""
+    """A launch limit is full, or (``store``, #2479) could not be asked right now: nothing was
+    created. ``capacity`` is the typed reason (``session_limit`` | ``pool`` | ``specialist`` |
+    ``store``), ``gate`` the drain's key for it."""
 
     capacity: str
     gate: str
@@ -127,6 +129,32 @@ def needs(run: dict) -> frozenset[str]:
     return frozenset(out)
 
 
+def store_detail(why: str) -> str:
+    """What a ``store`` wait says (#2479)."""
+    return f"{why}; it is tried again"[:500]
+
+
+#: How long a run whose start found something unreadable waits before the drain starts it again
+#: (#2479): doubling, in memory only (a restart asks again at once). ``{run_id: (tries, until)}``.
+STORE_WAIT_S = 15.0
+STORE_WAIT_MAX_S = 300.0
+_STORE_WAITS: dict[str, tuple[int, float]] = {}
+
+
+def store_wait(rid: str, *, now: float | None = None) -> None:
+    """``rid``'s start could not read something: the drain leaves it alone for a while."""
+    ts = time.time() if now is None else now
+    tries = _STORE_WAITS.get(rid, (0, 0.0))[0]
+    _STORE_WAITS[rid] = (tries + 1, ts + min(STORE_WAIT_S * 2**tries, STORE_WAIT_MAX_S))
+    for old in [k for k, (_n, t) in _STORE_WAITS.items() if ts - t > store.QUEUE_MAX_WAIT_S]:
+        del _STORE_WAITS[old]
+
+
+def store_done(rid: str) -> None:
+    """``rid`` settled: nothing of its waiting is left."""
+    _STORE_WAITS.pop(rid, None)
+
+
 def structured_key(run: dict) -> str | None:
     """The session key an API ``start_session`` will create — derived from the run id, so it is
     known before anything exists (`mission_structured.automation_ids`). None for a console one,
@@ -145,6 +173,10 @@ def launch_slot(run: dict) -> LaunchHold | Blocked:
     """THE GATE (blocking, off the loop): hold every launch slot this run's step needs, with
     ``origin=automation``, or say which limit is full. Nothing is created either way.
 
+    A limit that could not be ASKED (a locked store, a busy skills library) decided nothing: the
+    run waits (``store``, #2479). Its gate is the pool's for a specialist, so one drain pass waits
+    on a locked specialist store once, and a run that needs no specialist goes past it.
+
     Raises `specialist_launch.Refused` for a refusal that is not a limit's (an archived
     specialist, a skill changed): that refuses the run, it never queues it."""
     from . import specialist_launch
@@ -159,6 +191,11 @@ def launch_slot(run: dict) -> LaunchHold | Blocked:
             GATE_SESSION,
             f"the session limit is full ({exc.running} of {exc.limit} running)",
         )
+    except Exception as exc:  # noqa: BLE001 — only a transient one waits
+        if not is_transient(exc):
+            raise
+        why = store_detail("the session limit could not be read")
+        return Blocked(store.QUEUE_STORE, GATE_SESSION, why)
     hold = LaunchHold(key=key, session=slot)
     spec = _specialist_pin(run)
     if spec is None or key is None:
@@ -176,9 +213,14 @@ def launch_slot(run: dict) -> LaunchHold | Blocked:
             return Blocked("pool", GATE_POOL, exc.detail)
         if exc.capacity == "specialist":
             return Blocked("specialist", gate_specialist(str(spec["id"])), exc.detail)
+        if exc.transient:
+            return Blocked(store.QUEUE_STORE, GATE_POOL, store_detail(exc.detail))
         raise
-    except BaseException:
+    except BaseException as exc:
         hold.release()
+        if is_transient(exc):
+            why = store_detail("the specialist could not be read")
+            return Blocked(store.QUEUE_STORE, GATE_POOL, why)
         raise
     return hold
 
@@ -310,6 +352,12 @@ async def drain(*, registry, now: float | None = None) -> DrainStats:
                 if hit:
                     why = blocked[min(hit, key=_gate_rank)]
                     notes.append((run["id"], why.capacity, why.detail))
+                    passed.add(run["id"])
+                    stats.blocked += 1
+                    continue
+                if ts < _STORE_WAITS.get(run["id"], (0, 0.0))[1]:
+                    # Its last start found something unreadable (#2479): not its turn yet, and
+                    # nobody else's problem.
                     passed.add(run["id"])
                     stats.blocked += 1
                     continue

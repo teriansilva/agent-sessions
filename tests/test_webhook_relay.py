@@ -163,7 +163,8 @@ def test_a_forwarded_delivery_reaches_the_app_byte_exact_with_allowed_headers_on
         (_request(ref="unknown"), 202, 404),  # not a synced webhook
         ({**_request(), "body_b64": "!!notbase64"}, 202, 404),
         (_request(body=b"x" * (hooklink.BODY_MAX + 1)), 202, 413),
-        (_request(), 503, 404),  # the app's other answers are not passed on
+        (_request(), 503, 503),  # it can't decide now (#2479): not "no such webhook"
+        (_request(), 500, 404),  # the app's other answers are not passed on
         (_request(), 429, 429),
     ],
 )

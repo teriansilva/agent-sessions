@@ -35,6 +35,7 @@ from fastapi.responses import JSONResponse
 
 from .. import automation_runner, forge_hook, webhook_actions, webhooks
 from .. import automations_store as store
+from ..transient import is_transient
 
 log = logging.getLogger("agent_sessions.routes.hooks")
 
@@ -98,13 +99,28 @@ async def _read_capped(request: Request) -> bytes | None:
     return b"".join(chunks)
 
 
+def _cannot_answer(exc: Exception) -> bool:
+    """The store can't be used now (locked, or a newer build's): no answer about any webhook."""
+    return is_transient(exc) or (isinstance(exc, store.StoreError) and exc.status == 503)
+
+
 def _secrets(wid: str | None) -> list[str]:
     if not wid:
         return []
     try:
         return webhooks.secrets(wid)
-    except store.StoreError:
+    except store.StoreError as exc:
+        if _cannot_answer(exc):
+            raise  # that is not "no such webhook" (#2479)
         return []
+
+
+def _unavailable() -> JSONResponse:
+    """The store could not be read, so nothing was verified or decided (#2479): an answer a sender
+    can act on, the same for every id, never the 404 of a webhook that does not exist."""
+    return JSONResponse(
+        {"detail": "try again later"}, status_code=503, headers={**_NO_STORE, "Retry-After": "30"}
+    )
 
 
 def _shape(body: bytes) -> list[dict] | None:
@@ -137,7 +153,13 @@ def register(app: FastAPI, *, registry=None) -> None:
         body = await _read_capped(request)
         if body is None:
             return JSONResponse({"detail": "too large"}, status_code=413, headers=_NO_STORE)
-        secrets = await asyncio.to_thread(_secrets, wid)
+        try:
+            secrets = await asyncio.to_thread(_secrets, wid)
+        except Exception as exc:
+            if not _cannot_answer(exc):
+                raise
+            log.warning("webhooks: a delivery was answered 503, the store can't be read (%s)", exc)
+            return _unavailable()
         header = webhooks.signature_header(request.headers)
         if not secrets:
             # The same HMAC an existing webhook would cost, then the same answer.
@@ -154,7 +176,13 @@ def register(app: FastAPI, *, registry=None) -> None:
             await asyncio.to_thread(
                 webhooks.note_delivery, wid, _event_label(headers), "received", shape=_shape(body)
             )
-        aids = await asyncio.to_thread(targets)
+        try:
+            aids = await asyncio.to_thread(targets)
+        except Exception as exc:
+            if not _cannot_answer(exc):
+                raise
+            log.warning("webhook %s: verified, but its automations can't be read (%s)", wid, exc)
+            return _unavailable()
         for aid in aids:
             task = asyncio.get_running_loop().create_task(
                 webhook_actions.handle(aid, body, headers, registry=registry, source=wid),
@@ -175,7 +203,15 @@ def register(app: FastAPI, *, registry=None) -> None:
         # A webhook from the list (#2221): accepted even before any automation uses it, so its
         # first test delivery can teach the wizard its fields. Each enabled automation that
         # picked it decides on its own.
-        known = _ID_RE.match(wid) and await asyncio.to_thread(webhooks.exists_pickable, wid)
+        try:
+            # Asked for a malformed id too, so a store that can't answer is the same 503 for every
+            # id and says nothing about which webhooks exist.
+            known = await asyncio.to_thread(webhooks.exists_pickable, wid) and _ID_RE.match(wid)
+        except Exception as exc:
+            if not _cannot_answer(exc):
+                raise
+            log.warning("webhooks: a delivery was answered 503, the store can't be read (%s)", exc)
+            return _unavailable()
         target = wid if known else None
         return await _deliver(request, target, lambda: webhooks.consumers(wid) if known else [])
 

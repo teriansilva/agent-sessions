@@ -86,6 +86,10 @@ CONVERSATION_FULL = (
 #: Attempts at the readiness baseline of the process floor (#1724); later idle ticks retry it
 #: while no turn has run.
 BASELINE_TRIES = 3
+#: The longest readiness waits for the client's local MCP servers to settle (#2479), so that what
+#: they start is in the baseline, and the pause between questions.
+MCP_SETTLE = 10.0
+MCP_PROBE_PAUSE = 0.2
 #: The longest a process-only change waits to be journaled (#1724): bounds churn's records.
 INVENTORY_INTERVAL = 300.0
 #: Claims of a Stop retried at the current revision while the agent keeps writing (#1724).
@@ -135,11 +139,10 @@ _TURN_KINDS = frozenset({"turn_started", "turn_completed", "text", "tool", "appr
 OPENCODE = "opencode-acp"
 OPENCODE2 = "opencode2-acp"
 COPILOT = "copilot-acp"
-#: Claude Code starts its MCP servers in batches of 3 (`MCP_SERVER_CONNECTION_BATCH_SIZE`) and
-#: answers `initialize` after the first batch only (measured on 2.1.330). Servers 4 and later
-#: then start after the process floor's readiness baseline, read as agent work forever, and the
-#: worker never idles out (#2405 P2). One batch starts them all before the answer, inside the
-#: baseline.
+#: Claude Code starts its MCP servers in batches of 3 (`MCP_SERVER_CONNECTION_BATCH_SIZE`), so
+#: servers 4 and later start only once earlier ones connected (measured on 2.1.330, #2405 P2). One
+#: batch starts them all at once. It orders nothing by itself: the CLI connects without blocking and
+#: answers `initialize` while every server is still pending (`Worker.settle_mcp`, #2479).
 CLAUDE_MCP_ALL_AT_ONCE = {"MCP_SERVER_CONNECTION_BATCH_SIZE": "256"}
 PROBE_TIMEOUT = 30.0
 PROBE_LIMIT = 4 * 1024 * 1024
@@ -660,8 +663,7 @@ def child_environment(
     `OPENCODE_CONFIG_CONTENT` is not passed on (the environment is sanitized).
     A copilot child gets `COPILOT_AUTO_UPDATE=false` beside its argv's `--no-auto-update` (#1565):
     the CLI otherwise self-downloads and re-execs outside the provenance-bound entrypoint.
-    A claude child gets `CLAUDE_MCP_ALL_AT_ONCE`, so every MCP server it starts is in the
-    readiness baseline of the process floor.
+    A claude child gets `CLAUDE_MCP_ALL_AT_ONCE`, so it starts every MCP server at once.
     Every adapter's child also gets `BATTLELAB_SESSION` (`battlelab_session`), and the shared
     project memory paths when its generation was given them (`memory_environment`).
     """
@@ -1020,8 +1022,8 @@ class Worker:
 
     def record(self, events) -> None:
         for event in events:
-            if event.kind == "send":
-                continue
+            if event.kind in {"send", "mcp_status"}:
+                continue  # for this worker only: never an observation of the conversation
             data = dict(event.data)
             if event.kind == "approval":
                 data.update(worker_id=self.worker_id, connection_id=self.binding.connection_id)
@@ -1171,6 +1173,58 @@ class Worker:
             if attempt + 1 < tries:
                 time.sleep(0.1)
         self.floor = native_processes.Floor(native_processes.UNKNOWN)
+
+    def agent_started(self) -> bool:
+        """Has anything of the agent's own run, or may it be running, on this connection?"""
+        return bool(
+            self.turn_seen
+            or self.dispatch_busy()
+            or self.queued
+            or self.codec.operation_id is not None
+            or self.codec.unowned_turn
+            or self.codec.overflow
+            or self.engine_ids()
+        )
+
+    async def settle_mcp(self) -> None:
+        """Extend the readiness baseline with what the client's MCP servers start (#2479).
+
+        A client answers "ready" before its servers have settled: a wrapper starts the real server
+        as its child, and Claude starts a server again that exits on its protocol probe. Read as
+        agent work, such a process kept the worker, and its specialist slot, for its whole life.
+
+        Called before this worker accepts anything, so no turn has been handed to the client. Each
+        round scans the group, THEN asks the client (`mcp_probe`). The answer is the fence: the
+        client's output is ordered, so anything the agent did before that scan was read before the
+        answer. A scan is taken as baseline only when nothing of the agent's own ran by then; from
+        the first sign that something did, the baseline stays as it was. It ends with one scan
+        after an answer that everything settled, or after `MCP_SETTLE`; a client that cannot say
+        ends it at once, with the baseline it had."""
+        if self.floor.state == native_processes.UNCONTAINED:
+            return  # no process is observed here: there is no baseline to extend
+        with contextlib.suppress(TimeoutError, WorkerError, native_protocol.ProtocolError, OSError):
+            async with asyncio.timeout(MCP_SETTLE):  # the scans and the answers together
+                await self._settle_mcp()
+
+    async def _settle_mcp(self) -> None:
+        settled = False
+        while not (self.done.is_set() or self.terminated or self.agent_started()):
+            observed = await asyncio.to_thread(self._observe)
+            frame = self.codec.mcp_probe()
+            if frame is None:
+                return
+            answer = await self.request(frame, MCP_SETTLE)
+            if answer.data.get("known") is not True or self.agent_started():
+                return
+            if observed.state == native_processes.OK:
+                found = frozenset(p.identity for p in observed.processes)
+                self.baseline = found | (self.baseline or frozenset())
+                self.floor = native_processes.floor(observed, self.baseline)
+            if settled:
+                return
+            settled = answer.data.get("starting") == 0
+            if not settled:
+                await asyncio.sleep(MCP_PROBE_PAUSE)
 
     @property
     def baseline_open(self) -> bool:
@@ -1962,7 +2016,7 @@ class Worker:
                     self.promote_queued(target[0])
             if event.kind == "send":
                 await self.write(event.data["frame"])
-            elif event.kind in {"initialized", "session", "error"}:
+            elif event.kind in {"initialized", "session", "error", "mcp_status"}:
                 request_id = event.data.get("request_id")
                 waiter = self.waiters.pop(request_id, None) if request_id else None
                 if waiter is not None and not waiter.done():
@@ -3320,6 +3374,8 @@ class Worker:
         else:
             # The process floor's baseline (#1724), before any turn can be accepted.
             await asyncio.to_thread(self.take_baseline)
+            # Still before any turn: what the client's MCP servers start belongs to it (#2479).
+            await self.settle_mcp()
             self.record_inventory(self.inventory())
             self.flush()
             await self.listen()

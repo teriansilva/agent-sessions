@@ -93,9 +93,12 @@ MISSION_MAY_EXIST = (
 #: frees. It never counts toward `max_concurrent` or `pause_after_failures`.
 QUEUE_MAX_WAIT_S = 6 * 3600.0
 QUEUE_EXPIRED_REASON = "failed: no free slot for 6 h"
-#: Which limit a queued run waits for (`queue_capacity`). ``concurrency``: its own automation's
-#: previous run (a webhook delivery over `max_concurrent`).
-QUEUE_CAPACITIES = ("session_limit", "pool", "specialist", "concurrency")
+QUEUE_STORE_EXPIRED_REASON = "failed: what it needs to start could not be read for 6 h"
+#: What a queued run waits for (`queue_capacity`). ``concurrency``: its own automation's previous
+#: run (a webhook delivery over `max_concurrent`). ``store`` (#2479): no limit, but something its
+#: start must read (a locked store, the skills library) could not answer; it is asked again.
+QUEUE_STORE = "store"
+QUEUE_CAPACITIES = ("session_limit", "pool", "specialist", "concurrency", QUEUE_STORE)
 QUEUE_CONCURRENCY_DETAIL = "this automation's previous run is still active"
 
 INTERRUPTED_REASON = (
@@ -1577,16 +1580,18 @@ def claim_queued(run_id: str, *, passed: frozenset[str] | set[str] = frozenset()
 
 def expire_queued(*, now: float | None = None, max_wait_s: float | None = None) -> list[dict]:
     """Every queued run older than `QUEUE_MAX_WAIT_S` → ``failed: no free slot for 6 h`` (#2422
-    rule 7). A separate indexed update, never bounded by the drain, so a long blocked line can't
-    stop it. It counts NOTHING toward `pause_after_failures` (a full limit is not the
-    automation's fault), and opens at most ONE "no free slot" episode per automation until one of
-    its runs starts again. Returns ``[{"automation_id", "name", "runs", "episode"}]`` — ``episode``
-    is the bell key to announce, or ``""`` when that automation's episode is already open."""
+    rule 7; a ``store`` wait has its own words, #2479). A separate indexed update, never bounded by
+    the drain, so a long blocked line can't stop it. It counts NOTHING toward
+    `pause_after_failures` (a full limit or a locked store is not the automation's fault), and opens
+    at most ONE "no free slot" episode per automation until one of its runs starts again. Returns
+    ``[{"automation_id", "name", "runs", "episode"}]`` — ``episode`` is the bell key to announce, or
+    ``""`` when that automation's episode is already open."""
     ts = time.time() if now is None else now
     cutoff = ts - (QUEUE_MAX_WAIT_S if max_wait_s is None else max_wait_s)
     with _tx() as con:
         rows = con.execute(
-            "SELECT id, automation_id FROM automation_runs WHERE state='queued' AND created_at < ? "
+            "SELECT id, automation_id, queue_capacity FROM automation_runs "
+            "WHERE state='queued' AND created_at < ? "
             "ORDER BY created_at, id",
             (cutoff,),
         ).fetchall()
@@ -1594,12 +1599,17 @@ def expire_queued(*, now: float | None = None, max_wait_s: float | None = None) 
             return []
         by_aid: dict[str, list[str]] = {}
         for r in rows:
+            reason = (
+                QUEUE_STORE_EXPIRED_REASON
+                if r["queue_capacity"] == QUEUE_STORE
+                else QUEUE_EXPIRED_REASON
+            )
             con.execute(
                 "UPDATE automation_runs SET state='done', outcome='failed', reason=?, "
                 "finished_at=? WHERE id=? AND state='queued'",
-                (QUEUE_EXPIRED_REASON, ts, r["id"]),
+                (reason, ts, r["id"]),
             )
-            _step(con, r["id"], "failed", QUEUE_EXPIRED_REASON)
+            _step(con, r["id"], "failed", reason)
             by_aid.setdefault(r["automation_id"], []).append(r["id"])
         out = []
         for aid, ids in by_aid.items():

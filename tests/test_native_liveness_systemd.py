@@ -35,24 +35,28 @@ def anyio_backend():
     return "asyncio"
 
 
-@pytest.fixture
-def real_codex(tmp_home, tmp_path, monkeypatch):
+def _real(source, kind, tmp_path, monkeypatch):
     monkeypatch.setattr(native_runtime, "HOST", native_runtime.Host())
     bindir = tmp_path / "engine-bin"
     bindir.mkdir()
     bindir.chmod(0o755)
-    script = bindir / "codex"
+    script = bindir / source
     script.write_text(f"#!{sys.executable}\n" + FAKE.read_text())
     script.chmod(0o755)
-    monkeypatch.setenv("AGENT_SESSIONS_CODEX_BIN", str(script))
+    monkeypatch.setenv(f"AGENT_SESSIONS_{source.upper()}_BIN", str(script))
     monkeypatch.delenv("AGENT_SESSIONS_CODEX_SESSIONS_DIR", raising=False)
     monkeypatch.setenv("AGENT_SESSIONS_PLUGIN_STATE_DIR", str(tmp_path / "plugin-state"))
     providers = list(registry._PROVIDERS)
-    doc = test_manifest_api._api(name=ENGINES["codex"], source="codex", kind="codex-app-server")
+    doc = test_manifest_api._api(name=ENGINES[source], source=source, kind=kind)
     providers.append(test_manifest_api._provider(doc, tmp_path))
     monkeypatch.setattr(registry, "_PROVIDERS", providers)
     monkeypatch.setattr(registry, "_BY_ID", {p.engine_id: p for p in providers})
-    return ENGINES["codex"]
+    return ENGINES[source]
+
+
+@pytest.fixture
+def real_codex(tmp_home, tmp_path, monkeypatch):
+    return _real("codex", "codex-app-server", tmp_path, monkeypatch)
 
 
 async def _until(predicate, seconds=40.0):
@@ -122,6 +126,11 @@ async def _with_process(key):
     return native if _processes(native) else None
 
 
+async def _late_pid(work):
+    found = work / "late-mcp-pid"
+    return int(found.read_text() or 0) if found.exists() else 0
+
+
 async def _gone(key):
     return (await _native(key))["worker"] is None
 
@@ -174,6 +183,59 @@ async def test_a_grandchild_through_an_mcp_server_counts_and_stop_settles_it(
         assert stopped["containment"] == "gone" and not _alive(grandchild)
         (row,) = [r for r in (await _native(key))["worker_ends"] if r["reason"] == "stop"]
         assert [p["pid"] for p in row["processes"]] == [grandchild]
+    finally:
+        await runtime.stop(key)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "source,kind", [("claude", "claude-stream-json"), ("codex", "codex-app-server")]
+)
+async def test_an_mcp_server_that_starts_after_ready_never_keeps_the_worker_alive(
+    source,
+    kind,
+    tmp_home,
+    tmp_path,
+    project,  # noqa: F811
+    monkeypatch,
+):
+    """#2479: the CLI says it is ready 1.5 s before its MCP server's process exists. It is still
+    baseline: the worker idles out. What the agent then starts THROUGH that server is not."""
+    engine = _real(source, kind, tmp_path, monkeypatch)
+    monkeypatch.setattr(native_runtime, "WORKER_IDLE_TIMEOUT", 2.0)
+    (project / "start-late-mcp").write_text("")
+    key = await _create(engine, project)
+    try:
+        await _turn(key, "hello")
+        server = await _until(lambda: _late_pid(project))
+        assert _alive(server)
+        try:
+            await _until(lambda: _gone(key), 30)
+        except AssertionError:
+            native = await _native(key)
+            raise AssertionError(f"still live: {native['stop_inventory']}") from None
+        (row,) = (await _native(key))["worker_ends"]
+        assert row["reason"] == "idle"
+
+        old = native_containment.WorkerIdentity(
+            native_state.read_session(key.partition(":")[2])["current_worker"]
+        )
+
+        async def collected():
+            seen = native_runtime.HOST.show(old)
+            return seen is not None and (
+                seen.load_state == "not-found" or seen.active_state in {"inactive", "failed"}
+            )
+
+        await _until(collected, 60)
+        assert not _alive(server)  # the unit took it along
+        await _turn(key, "hello again")  # a successor, with the late server in ITS baseline
+        (project / "spawn-grandchild").write_text("")  # agent work, through the MCP server
+        native = await _until(lambda: _with_process(key))
+        grandchild = int((project / "grandchild-pid").read_text())
+        assert [p["pid"] for p in _processes(native)] == [grandchild]
+        await asyncio.sleep(3.0)  # past the idle timeout
+        assert (await _native(key))["worker"] == native["worker"] and _alive(grandchild)
     finally:
         await runtime.stop(key)
 

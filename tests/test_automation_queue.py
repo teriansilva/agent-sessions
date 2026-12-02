@@ -12,8 +12,10 @@ drain are the real ones. The real native create path is pinned in
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
+import sqlite3
 import statistics
 import time
 from pathlib import Path
@@ -37,6 +39,7 @@ from agent_sessions import automations_store as store
 from agent_sessions import specialists_store as sstore
 from agent_sessions import templates as tstore
 from agent_sessions.routes import automations as routes
+from agent_sessions.transient import is_transient
 
 ENGINE = "claude-api"
 
@@ -103,6 +106,7 @@ def world(monkeypatch, tmp_path):
     automation_runner._TASKS.clear()
     automation_runner._FROM_QUEUE.clear()
     automation_runner._QUEUED.clear()
+    automation_queue._STORE_WAITS.clear()
     automation_queue.bind(None)
     automation_queue.queued()
     yield w
@@ -778,6 +782,331 @@ async def test_a_queued_webhook_run_starts_with_its_delivered_values(world, monk
     assert (done["state"], done["outcome"]) == ("done", "ok"), done["reason"]
     assert briefs == [f"Review example-org/shop#41 at {'b' * 40}."]
     assert done["inputs"]["delivered"] == want
+
+
+# ---- a store that can't answer right now (#2479) -------------------------------------------------
+
+
+@pytest.fixture
+def locked_specialists(monkeypatch):
+    """Another writer holds the specialist store's lock: the REAL SQLite refusal. Returns its
+    release."""
+    monkeypatch.setattr(sstore, "BUSY_TIMEOUT_MS", 50)
+    holders = []
+
+    def lock():
+        con = sqlite3.connect(str(sstore.db_path()), isolation_level=None)
+        con.execute("BEGIN IMMEDIATE")
+        holders.append(con)
+        return lambda: con.execute("ROLLBACK")
+
+    yield lock
+    for con in holders:
+        con.close()
+
+
+def _due() -> None:
+    """The wait after a store that could not answer is over."""
+    for rid, (tries, _until) in list(automation_queue._STORE_WAITS.items()):
+        automation_queue._STORE_WAITS[rid] = (tries, 0.0)
+
+
+def _review(world, spec) -> tuple[str, str]:
+    wid = webhooks.create("ci")[0]["id"]
+    template = tstore.create_template(
+        {"name": "r", "body": "Review {{sha}}.", "fields": [{"name": "sha"}]}
+    )
+    cfg = _config(
+        world.folder,
+        specialist=spec,
+        trigger={"kind": "webhook", "webhook_id": wid},
+        policy={"pause_after_failures": 1},
+    )
+    cfg["action"]["message"] = {
+        "template_id": template["id"],
+        "values": {},
+        "from_delivery": {"sha": {"path": "sha", "type": "text"}},
+    }
+    return _made(cfg), wid
+
+
+async def _deliver(aid: str, wid: str, sha: str) -> dict:
+    await webhook_actions.handle(
+        aid, json.dumps({"sha": sha}).encode(), {}, registry=None, source=wid
+    )
+    await _settle_tasks()
+    return _only(aid)
+
+
+def _only(aid: str) -> dict:
+    (row,) = store.list_runs(aid)["runs"]
+    return store.get_run(row["id"])
+
+
+def _untouched(aid: str) -> None:
+    row = store.get(aid)
+    assert (row["consecutive_failures"], row["paused"], row["failure_episode"]) == (0, False, "")
+    assert not row["needs_reapproval"]
+
+
+@pytest.mark.anyio
+async def test_a_locked_specialist_store_never_consumes_a_delivery(
+    world, monkeypatch, locked_specialists
+):
+    """The production loss: `refused: … the specialist store is unavailable: database is locked`."""
+    limits(monkeypatch, sessions=10)
+    aid, wid = _review(world, _spec(capacity=2))
+    unlock = locked_specialists()
+    run = await _deliver(aid, wid, "a" * 40)
+    assert run["state"] == "queued", run["reason"]
+    assert run["queue"]["capacity"] == "store" and "database is locked" in run["reason"]
+    _untouched(aid)
+
+    # Still locked when it is due again: it waits again, longer, and each wait is bounded.
+    _due()
+    stats = await _drain()
+    assert (stats.started, stats.gate_asks) == (0, 1)
+    assert store.get_run(run["id"])["state"] == "queued"
+
+    unlock()
+    stats = await _drain()
+    assert stats.started == 1
+    done = store.get_run(run["id"])
+    assert (done["outcome"], done["inputs"]["delivered"]) == ("ok", {"sha": "a" * 40})
+    assert len(world.started) == 1
+    assert automation_queue._STORE_WAITS == {}
+
+
+@pytest.mark.anyio
+async def test_a_run_dequeued_into_a_locked_store_waits_on(world, monkeypatch, locked_specialists):
+    """As it happened: queued for a slot, the slot freed, and the store was locked just then."""
+    limits(monkeypatch, sessions=10)
+    spec = _spec(capacity=1)
+    held = _other_holder(spec)
+    aid, wid = _review(world, spec)
+    run = await _deliver(aid, wid, "b" * 40)
+    assert run["queue"]["capacity"] == "specialist"
+    sstore.release(held["reservation_id"], owner=held["owner"])
+    unlock = locked_specialists()
+    await _drain()
+    run = store.get_run(run["id"])
+    assert (run["state"], run["queue"]["capacity"]) == ("queued", "store")
+    _untouched(aid)
+    unlock()
+    await _drain()
+    assert store.get_run(run["id"])["outcome"] == "ok"
+
+
+@pytest.mark.anyio
+async def test_a_locked_store_is_asked_once_a_pass_and_holds_back_nothing_else(
+    world, monkeypatch, locked_specialists
+):
+    """Sixty waiters need the locked store and one needs no specialist: one lock wait, and it
+    starts."""
+    limits(monkeypatch, sessions=80, pool=32)
+    spec = _spec(capacity=8)
+    aid = _made(_config(world.folder, specialist=spec, policy={"max_runs_per_day": 288}))
+    plain = _made(_config(world.folder))
+    unlock = locked_specialists()
+    for _ in range(60):
+        assert store.requeue(_claim(aid)["id"], "pool", "full")
+    free = _claim(plain)
+    assert store.requeue(free["id"], "session_limit", "full")
+    stats = await _drain()
+    assert stats.gate_asks == 2 and stats.started_ids == [free["id"]]
+    assert store.get_run(free["id"])["outcome"] == "ok"
+    unlock()
+
+
+@pytest.mark.anyio
+async def test_a_permanent_specialist_refusal_still_refuses(world, monkeypatch):
+    limits(monkeypatch, sessions=10)
+    spec = _spec()
+    aid = _made(_config(world.folder, specialist=spec))
+
+    def newer(*_a, **_k):
+        raise sstore.StoreUnsupported(99)
+
+    monkeypatch.setattr(sstore, "reserve", newer)
+    out = await _run(aid)
+    assert out["run"]["outcome"] == "refused" and "newer than this build" in out["run"]["reason"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("where", ["authority", "folder", "template", "gate", "inputs", "link"])
+async def test_nothing_unreadable_before_the_launch_settles_a_run(world, monkeypatch, where):
+    """Each read a "Start a session" makes before its launch, failing once "right now"."""
+    limits(monkeypatch, sessions=10)
+    aid, wid = _review(world, _spec(capacity=2))
+    locked = sqlite3.OperationalError("database is locked")
+    unresolved = model.PinsUnavailable("the project could not be resolved")
+    no_values = automation_runner.RunRefused(503, "unreadable")
+    broken = {"on": False}
+
+    def while_broken(obj, name, exc=locked):
+        real = getattr(obj, name)
+
+        def flaky(*a, **k):
+            if broken["on"]:
+                raise exc
+            return real(*a, **k)
+
+        monkeypatch.setattr(obj, name, flaky)
+
+    if where == "authority":
+        real = automation_runner.authority
+        unread = (False, "the automation could not be re-read", "unavailable")
+        monkeypatch.setattr(
+            automation_runner, "authority", lambda r: unread if broken["on"] else real(r)
+        )
+    elif where == "folder":
+        while_broken(automation_runner, "session_cwd_drift", model.PinsUnavailable("stale handle"))
+    elif where == "template":
+        while_broken(automation_runner, "_render_plain", no_values)
+    elif where == "gate":
+        while_broken(session_capacity, "admit")
+    elif where == "inputs":
+        while_broken(model, "compute_pins", unresolved)
+    else:
+        while_broken(store, "link")
+    broken["on"] = True
+    run = await _deliver(aid, wid, "c" * 40)
+    assert (run["state"], run["queue"]["capacity"]) == ("queued", "store"), run["reason"]
+    assert world.started == []
+    _untouched(aid)
+
+    broken["on"] = False
+    assert (await _drain()).started == 0  # its wait is not over
+    _due()
+    assert (await _drain()).started == 1
+    assert store.get_run(run["id"])["outcome"] == "ok" and len(world.started) == 1
+
+
+@pytest.mark.anyio
+async def test_a_schedule_whose_inputs_cannot_be_read_still_skips(world, monkeypatch):
+    """It has a next run; a delivery has none."""
+    limits(monkeypatch, sessions=10)
+    aid = _made(_config(world.folder))
+
+    def unreadable(_config):
+        raise model.PinsUnavailable("the project could not be resolved")
+
+    monkeypatch.setattr(model, "compute_pins", unreadable)
+    out = await _run(aid)
+    assert out["run"]["outcome"] == "skipped"
+
+
+@pytest.mark.anyio
+async def test_the_launch_fence_waits_for_what_it_cannot_read(world, monkeypatch):
+    """The create's own fence (its first step) could not re-read the automation: refused before
+    anything was created, so the run waits. One read that fails is asked again inside the fence."""
+    limits(monkeypatch, sessions=10)
+    monkeypatch.setattr(automation_runner, "FENCE_PAUSE_S", 0.0)
+    aid, wid = _review(world, _spec(capacity=2))
+    good, real_get, failures = mission_structured.automation_start, store.get, {"left": 99}
+
+    async def fenced(**kw):
+        key = _key_of(kw["run_id"])
+        kw["on_key"](key)
+
+        def get(a):
+            if failures["left"] > 0:
+                failures["left"] -= 1
+                raise sqlite3.OperationalError("database is locked")
+            return real_get(a)
+
+        monkeypatch.setattr(store, "get", get)
+        ok, why = kw["check"]()
+        monkeypatch.setattr(store, "get", real_get)
+        if ok:
+            return await good(**kw)
+        out = headless_dispatch.Dispatch(key=key, engine=ENGINE, native="x", cwd="")
+        out.seed_outcome, out.reason = "not_attempted", why
+        return out
+
+    monkeypatch.setattr(mission_structured, "automation_start", fenced)
+    run = await _deliver(aid, wid, "d" * 40)
+    assert (run["state"], run["queue"]["capacity"]) == ("queued", "store"), run["reason"]
+    _untouched(aid)
+    failures["left"] = automation_runner.FENCE_READS - 1
+    _due()
+    await _drain()
+    assert store.get_run(run["id"])["outcome"] == "ok"
+
+
+@pytest.mark.anyio
+async def test_nothing_after_the_launch_is_run_again(world, monkeypatch):
+    """The session exists: a store that fails from here on is bookkeeping or a failure, never a
+    second launch."""
+    limits(monkeypatch, sessions=10)
+    aid, wid = _review(world, _spec(capacity=2))
+    real = mission_structured.automation_start
+
+    async def then_locked(**kw):
+        await real(**kw)
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(mission_structured, "automation_start", then_locked)
+    run = await _deliver(aid, wid, "e" * 40)
+    assert (run["state"], run["outcome"]) == ("done", "failed")
+    _due()
+    assert (await _drain()).started == 0
+    assert len(world.started) == 1
+
+
+@pytest.mark.anyio
+async def test_a_store_wait_grows_and_expires_in_its_own_words(
+    world, monkeypatch, locked_specialists
+):
+    waits = []
+    for _ in range(8):
+        automation_queue.store_wait("r", now=1000.0)
+        waits.append(automation_queue._STORE_WAITS["r"][1] - 1000.0)
+    assert waits[:3] == [15.0, 30.0, 60.0] and waits[-1] == 300.0
+    automation_queue.store_done("r")
+    limits(monkeypatch, sessions=10)
+    aid, wid = _review(world, _spec(capacity=2))
+    locked_specialists()
+    run = await _deliver(aid, wid, "f" * 40)
+    (group,) = store.expire_queued(max_wait_s=-1)
+    assert group["runs"] == [run["id"]]
+    run = store.get_run(run["id"])
+    assert (run["outcome"], run["reason"]) == ("failed", store.QUEUE_STORE_EXPIRED_REASON)
+    _untouched(aid)
+
+
+@pytest.mark.parametrize(
+    "exc,want",
+    [
+        (sqlite3.OperationalError("database is locked"), True),
+        (OSError(errno.EIO, "x"), True),
+        (TimeoutError(), True),
+        (FileNotFoundError(errno.ENOENT, "x"), False),
+        (PermissionError(errno.EACCES, "x"), False),
+        (sqlite3.DatabaseError("file is not a database"), False),
+        (KeyError("x"), False),
+        (sstore.StoreUnsupported(99), False),
+        (store.StoreUnsupported("x"), False),
+        (model.PinsUnavailable("x"), True),
+        (model.PinsUnavailable("x", transient=False), False),
+    ],
+)
+def test_what_is_not_right_now_and_what_is_an_answer(exc, want):
+    assert is_transient(exc) is want
+
+
+def test_a_real_sqlite_error_is_told_apart_by_its_code(tmp_path):
+    a = sqlite3.connect(tmp_path / "x.db", isolation_level=None)
+    b = sqlite3.connect(tmp_path / "x.db", isolation_level=None, timeout=0)
+    a.execute("CREATE TABLE t (x)")
+    a.execute("BEGIN IMMEDIATE")
+    with pytest.raises(sqlite3.OperationalError) as busy:
+        b.execute("BEGIN IMMEDIATE")
+    with pytest.raises(sqlite3.OperationalError) as wrong:
+        b.execute("SELECT * FROM nothing")
+    a.close()
+    b.close()
+    assert is_transient(busy.value) and not is_transient(wrong.value)
 
 
 # ---- the reserve ---------------------------------------------------------------------------------

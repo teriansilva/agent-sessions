@@ -53,12 +53,18 @@ _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 #: What opening the root or the library can raise beyond `OSError`.
 _DIR_ERRORS = (OSError, plugin_storage.StateError, ProvenanceError)
+LIBRARY_BUSY = "the skills library is busy or unavailable; try again"
 _WRITE_FAILED = "the skill bundle could not be written"
 ATOMIC_UNAVAILABLE = "this filesystem cannot publish a skill bundle atomically; nothing was built"
 
 
 class BundleRefused(RuntimeError):
-    """The bundle can't be proved to hold exactly the pinned skills; the launch is refused."""
+    """The bundle can't be proved to hold exactly the pinned skills; the launch is refused.
+    ``transient`` (#2479): the skills library was busy, which says nothing about the pins."""
+
+    def __init__(self, detail: str, *, transient: bool = False) -> None:
+        super().__init__(detail)
+        self.transient = transient
 
 
 def root() -> Path:
@@ -229,7 +235,7 @@ def _copy_pinned(staging_fd: int, refs: list[tuple[str, str]]) -> None:
                 except OSError:
                     raise BundleRefused(_WRITE_FAILED) from None
     except (store.StoreError, *_DIR_ERRORS):
-        raise BundleRefused("the skills library is busy or unavailable; try again") from None
+        raise BundleRefused(LIBRARY_BUSY, transient=True) from None
 
 
 def prove_pins(skills: list[dict]) -> None:
@@ -242,7 +248,7 @@ def prove_pins(skills: list[dict]) -> None:
             for sid, pinned in refs:
                 _snapshot(lib_fd, sid, pinned)
     except (store.StoreError, *_DIR_ERRORS):
-        raise BundleRefused("the skills library is busy or unavailable; try again") from None
+        raise BundleRefused(LIBRARY_BUSY, transient=True) from None
 
 
 def build(bundle_id: str, skills: list[dict]) -> Path:

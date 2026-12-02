@@ -26,15 +26,19 @@ export function hhmm(ts: number): string {
 }
 
 export const QUEUED_WORDS = "Queued for a free slot";
+/** No limit is full: something its start must read could not answer, and it is asked again (#2479). */
+export const STORE_WORDS = "Waiting to try again";
+
+const queueWords = (q: RunQueue): string => (q.capacity === "store" ? STORE_WORDS : QUEUED_WORDS);
 
 /** A queued run's row sub-line: `Queued for a free slot · since 21:14 · 2nd in line`. */
 export function queueLine(q: RunQueue, clock: (ts: number) => string = hhmm): string {
-  return `${QUEUED_WORDS} · since ${clock(q.since)} · ${ordinal(q.position)} in line`;
+  return `${queueWords(q)} · since ${clock(q.since)} · ${ordinal(q.position)} in line`;
 }
 
 /** The detail panel's Outcome: `Queued for a free slot · 2nd in line`. */
 export function queueOutcome(q: RunQueue): string {
-  return `${QUEUED_WORDS} · ${ordinal(q.position)} in line`;
+  return `${queueWords(q)} · ${ordinal(q.position)} in line`;
 }
 
 /** The notice body: what is full, in the server's words, and that nothing has failed. */
@@ -42,9 +46,12 @@ export function queueNoticeBody(q: RunQueue): string {
   const fallback =
     q.capacity === "concurrency"
       ? "the previous run of this automation is still working"
-      : "every slot is taken";
+      : q.capacity === "store"
+        ? "something it needs to start could not be read"
+        : "every slot is taken";
   const what = (q.detail || fallback).replace(/[.\s]+$/, "");
-  return `${what.charAt(0).toUpperCase()}${what.slice(1)}. This step starts on its own as soon as a slot frees; nothing has failed.`;
+  const when = q.capacity === "store" ? "once that can be read" : "as soon as a slot frees";
+  return `${what.charAt(0).toUpperCase()}${what.slice(1)}. This step starts on its own ${when}; nothing has failed.`;
 }
 
 /** The Automations list header: `3 queued · waiting for a free slot`, or "" for an empty queue
