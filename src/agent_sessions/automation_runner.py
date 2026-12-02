@@ -1627,6 +1627,10 @@ _LOST_TURN = "uncertain"
 #: a stray helper process, or a scan that can't say. Counted from the session's newest journal
 #: record of conversation or engine activity (`native_runtime.quiet_since`), never from a look.
 CLOSE_CEILING_S = 300.0
+#: A Close a session automation asked for it (#2489): how long it must have been quiet, instead, and
+#: how long the request waits for its work to end.
+CLOSE_AFTER_REQUEST_S = 30.0
+CLOSE_REQUEST_WAIT_S = 120.0
 #: The run's steps about it: what held the session, once, and what its close stopped, before the
 #: archive. Program names only, never a command line.
 _LEFT_RUNNING, _STOPPED = "session_close_waiting", "session_processes_stopped"
@@ -1839,6 +1843,29 @@ def _announce_declined(run: dict, mins: int) -> None:
 
 
 async def close_if_done(run: dict, *, now: float | None = None) -> str:
+    """One look at closing ``run``'s session (`_close_look`), and what became of it for the Close a
+    session automations that asked (#2489). A request is waited for `CLOSE_REQUEST_WAIT_S` from its
+    first time: a session that is still at work then, or can't be closed, stays open and the request
+    ends, saying why. One that is finished and only settling goes on."""
+    now = time.time() if now is None else now
+    asked = await asyncio.to_thread(store.open_close_requests, run["id"])
+    verdict, why = await _close_look(
+        run,
+        now=now,
+        # What only processes hold goes sooner once somebody asked for it.
+        ceiling=CLOSE_AFTER_REQUEST_S if asked else CLOSE_CEILING_S,
+        # Refusing an unanswered request is `close_when_done`'s consent (#2466), never a request's.
+        chosen=await asyncio.to_thread(store.close_chosen, run),
+    )
+    if verdict in ("closed", "left_open"):
+        return verdict
+    over = [r for r, at in asked.items() if now - at >= CLOSE_REQUEST_WAIT_S]
+    if over and verdict != "settling":
+        await asyncio.to_thread(store.end_close_requests, run["id"], over, why)
+    return "waiting" if verdict == "settling" else verdict
+
+
+async def _close_look(run: dict, *, now: float, ceiling: float, chosen: bool) -> tuple[str, str]:
     """Archive the session ``run`` started once its brief is finished (#2405). Only for a run whose
     CONSENTED scope says so (`automations_store.runs_to_close` selects them), only an API
     session, and only when the brief is the session's ONE operator turn: a session someone wrote
@@ -1846,45 +1873,43 @@ async def close_if_done(run: dict, *, now: float | None = None) -> str:
     but processes the agent does not report has held it for `CLOSE_CEILING_S` (#2479). Archiving
     is the archive route's own server-side entry (`routes.sessions.archive_key`), conditional on the
     observation still holding under its exclusive freeze, so a message that arrives meanwhile is
-    never stopped. It keeps the transcript. Returns ``closed``, ``left_open``, ``waiting`` or
-    ``refused``; a refusal is recorded once and tried again on the next tick.
+    never stopped. It keeps the transcript. Returns ``closed``, ``left_open``, ``waiting``,
+    ``settling`` (finished; only its quiet time or a silent worker is waited for) or ``refused``,
+    with why; a refusal is recorded once and tried again on the next tick.
 
     A request the brief has waited on unanswered for `REQUEST_DECLINE_AFTER_S` is refused
     (`_decline_unanswered`, #2466), so an unattended session never holds its slot forever; a
     session someone wrote into is left open first and never has a request refused for it."""
-    now = time.time() if now is None else now
     key = str(run.get("session_key") or "")
     rid = run["id"]
     manifest = engines.manifest_of(key.split(":", 1)[0]) if ":" in key else None
     if manifest is None or manifest.runtime != "api":
-        await asyncio.to_thread(
-            store.add_step, rid, "session_left_open", "only an API session is closed when done"
-        )
-        return "left_open"
+        why = "only an API session is closed when done"
+        await asyncio.to_thread(store.settle_close, rid, "session_left_open", why)
+        return "left_open", why
     from . import structured_runtime  # at call time, as `_structured` explains
 
     try:
         snap = await structured_runtime.snapshot(key)
     except structured_runtime.StructuredError as exc:
         if exc.status == 404:
-            await asyncio.to_thread(
-                store.add_step, rid, "session_closed", "the session was already archived or gone"
-            )
-            return "closed"
-        return "waiting"
+            why = "the session was already archived or gone"
+            await asyncio.to_thread(store.settle_close, rid, "session_closed", why)
+            return "closed", why
+        return "waiting", "the session could not be read"
     # A refusal accepted before a crash or a lost response is recorded first (#2466).
     await _reconcile_refusals(run, key, list(snap.get("pending_requests") or ()))
     operator_turns = [t for t in snap.get("turns") or [] if t.get("kind") != "agent"]
     if len(operator_turns) > 1 or snap.get("omitted_turns"):
-        await asyncio.to_thread(
-            store.add_step, rid, "session_left_open", "someone else wrote in the session"
-        )
-        return "left_open"
+        why = "someone else wrote in the session"
+        await asyncio.to_thread(store.settle_close, rid, "session_left_open", why)
+        return "left_open", why
     if snap.get("pending_requests") and len(operator_turns) == 1:
-        await _decline_unanswered(
-            run, key, list(snap["pending_requests"]), snap.get("revision"), now
-        )
-        return "waiting"
+        if chosen:
+            await _decline_unanswered(
+                run, key, list(snap["pending_requests"]), snap.get("revision"), now
+            )
+        return "waiting", "it waits on a request"
     nat = snap.get("native") or {}
     turn = operator_turns[0].get("state") if len(operator_turns) == 1 else None
     if (
@@ -1904,7 +1929,7 @@ async def close_if_done(run: dict, *, now: float | None = None) -> str:
         or turn not in (_DONE_TURN | {_LOST_TURN})
         or snap.get("state") not in (_DONE_SESSION | {_LOST_TURN})
     ):
-        return "waiting"
+        return "waiting", "it is still at work"
     # A later message must never be lost to the close. With no live worker it needs a RELAUNCH,
     # which takes the freeze fence the archive holds exclusively, so it waits and then finds the
     # session archived (#2405, Hermes on #2407). This session's worker exits a minute after its
@@ -1918,9 +1943,9 @@ async def close_if_done(run: dict, *, now: float | None = None) -> str:
     over = False
     if live is not None or turn == _LOST_TURN or snap.get("state") == _LOST_TURN:
         since = await asyncio.to_thread(native_runtime.quiet_since, engine, native)
-        over = since is not None and now - since >= CLOSE_CEILING_S
+        over = since is not None and now - since >= ceiling
         if live is not None and turn == _LOST_TURN:
-            return "waiting"  # a live worker may still settle it
+            return "waiting", "its turn may still settle"
         named = over or bool((nat.get("stop_inventory") or {}).get("processes"))
         if live is not None and named:
             # Also the record of what a crash right after the worker's stop would leave unnamed.
@@ -1930,14 +1955,18 @@ async def close_if_done(run: dict, *, now: float | None = None) -> str:
                     rid,
                     _LEFT_RUNNING,
                     f"{_left_running(nat)} still running; closed after at most "
-                    f"{int(CLOSE_CEILING_S // 60)} min",
+                    f"{int(ceiling)} s",
                 )
         if not over:
-            return "waiting"
+            if since is None:
+                return "waiting", "its journal could not be read"
+            return "settling", "it has not been quiet long enough"
     observed = snap.get("revision")
     if over and (not isinstance(observed, int) or isinstance(observed, bool)):
-        return "waiting"  # no revision to fence the stop on: nothing is stopped
-    changed: list[bool] = []
+        # No revision to fence the stop on: nothing is stopped.
+        return "waiting", "its journal has no revision"
+    changed: list[str] = []
+    said_why: list[str] = []
 
     async def same() -> bool:
         try:
@@ -1954,7 +1983,7 @@ async def close_if_done(run: dict, *, now: float | None = None) -> str:
         if ok and await asyncio.to_thread(native_runtime._live_worker, native) is not None:
             ok = over and await finish()
         if not ok:
-            changed.append(True)
+            changed.append(said_why[-1] if said_why else "moved")
         return ok
 
     async def finish() -> bool:
@@ -1963,6 +1992,7 @@ async def close_if_done(run: dict, *, now: float | None = None) -> str:
             current = await asyncio.to_thread(native_runtime._live_worker, native)
             mark = f"worker {current} did not answer at revision {observed}"
             first = await asyncio.to_thread(store.step_at, rid, _UNANSWERED, mark)
+            said_why.append("silent")
             if first is None:
                 await asyncio.to_thread(store.add_step, rid, _UNANSWERED, mark)
                 return False
@@ -1971,6 +2001,7 @@ async def close_if_done(run: dict, *, now: float | None = None) -> str:
             if now - first < CLOSE_UNANSWERED_S or not await same():
                 return False
         elif said not in ("stopped", "gone"):
+            said_why.append(said)
             return False
         if said != "gone":
             # Before the archive: a restart from here still says what was stopped.
@@ -1986,12 +2017,17 @@ async def close_if_done(run: dict, *, now: float | None = None) -> str:
 
     ok, why = await session_routes.archive_key(key, precondition=unchanged)
     if ok:
-        await asyncio.to_thread(store.add_step, rid, "session_closed", CLOSED_BY_SWEEP)
-        return "closed"
+        await asyncio.to_thread(store.settle_close, rid, "session_closed", CLOSED_BY_SWEEP)
+        return "closed", CLOSED_BY_SWEEP
     if changed:
-        return "waiting"  # it moved between the look and the fence: looked at again next tick
+        # It moved between the look and the fence, or its worker did not agree: looked at again.
+        if changed[-1] == "silent":
+            return "settling", "its worker does not answer"
+        if changed[-1] == "unsupported":
+            return "waiting", "its worker is of an older release"
+        return "waiting", "it is still at work"
     if not await asyncio.to_thread(store.has_step, rid, "session_close_refused"):
         await asyncio.to_thread(
             store.add_step, rid, "session_close_refused", f"{why or 'refused'}; trying again"
         )
-    return "refused"
+    return "refused", why or "refused"

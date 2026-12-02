@@ -28,6 +28,7 @@ from agent_sessions import (
     webhook_events,
     webhooks,
 )
+from agent_sessions import automations as model
 from agent_sessions import automations_store as store
 from agent_sessions import templates as tstore
 from agent_sessions.routes import automations as routes
@@ -335,7 +336,9 @@ def test_the_daily_cap_holds_an_event_for_the_next_day_and_is_told_once(world):
     (bell,) = _bells(f"automation:{aid}:cap")
     assert bell["reason"].startswith("2 events kept")
     assert store.get(aid)["consecutive_failures"] == 0
-    for _ in range(26):
+    # Just past ONE midnight: 26 h from 22:00 UTC on would cross two (the cap's day is UTC's).
+    _start, midnight = model.day_bounds(world.now, None)
+    while world.now < midnight + 1800:
         _tick(world, 3600)
     assert sorted(world.heads()) == [SHA_A, SHA_B], "one a day"
     for _ in range(24):

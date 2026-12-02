@@ -307,6 +307,16 @@ _REVISIONS = (
 )
 
 
+def identity_paths(paths: list[str]) -> list[str]:
+    """The "once per" fields that name WHICH thing a delivery is about (#2489): all of them but a
+    known revision (`_REVISIONS`). Without a known revision every field is."""
+    for revision, _when, _state in _REVISIONS:
+        rest = [p for p in paths if p not in revision]
+        if rest and len(rest) < len(paths):
+            return rest
+    return list(paths)
+
+
 def _moment(v: object) -> float:
     """An ISO 8601 time with a zone as epoch seconds, or 0 when it is not one."""
     if not isinstance(v, str) or len(v) > 40:

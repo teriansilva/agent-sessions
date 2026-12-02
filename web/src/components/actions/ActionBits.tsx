@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  Archive,
   Crosshair,
   FileTerminal,
   MessageSquare,
@@ -46,6 +47,7 @@ const ICON: Record<string, LucideIcon> = {
   write_memory: NotebookPen,
   run_command: Terminal,
   run_script: FileTerminal,
+  close_session: Archive,
 };
 
 export function ActionIcon({ id }: { id: string }) {

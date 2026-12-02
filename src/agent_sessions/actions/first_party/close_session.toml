@@ -1,0 +1,23 @@
+# A bundled action manifest (#2489). Data only: every value is a member of a set in
+# actions/manifest.py, an unknown field anywhere refuses it, and `executor` names reviewed code in
+# actions/executors.py (the plugin `actions/close_session.py`).
+contract = 1
+id = "close_session"
+label = "Close a session"
+category = "battlelab"
+description = "Archives the finished session one of your automations started for the same item."
+effect = "write-battlelab"
+executor = "close_session"
+requires = []
+triggers = ["webhook"]
+
+[[inputs]]
+name = "automation_id"
+type = "automation"
+label = "Sessions started by"
+required = true
+
+[[outputs]]
+name = "session"
+type = "session"
+label = "The session"

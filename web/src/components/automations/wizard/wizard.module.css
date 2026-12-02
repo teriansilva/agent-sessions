@@ -356,3 +356,28 @@
   min-height: 44px;
   min-width: 44px;
 }
+
+/* Close a session (#2489): one row per matched field, its place in the delivery beside it. */
+.matchSet {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.matchSet legend {
+  padding: 0;
+}
+
+.matchRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px var(--sp-4, 16px);
+  margin-top: 8px;
+}
+
+.matchRow > * {
+  flex: 1 1 14rem;
+  min-width: 0;
+}

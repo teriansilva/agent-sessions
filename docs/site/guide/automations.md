@@ -103,6 +103,24 @@ If you later change something that widens what it may do (a new target, bypass o
 new value from the delivery, a different schedule, a higher limit), saving asks for your consent
 again. Until then it keeps the scope you approved.
 
+## Close a session
+
+**Close a session** ends the session one of your automations started, when a webhook says the work is
+out: for example when your reviewer account posts its review.
+
+- **When** it runs: a webhook, with at least one event condition, such as *review.user.login is
+  reviewer*.
+- **Sessions started by**: the automation whose sessions it closes. It must start sessions from a
+  webhook, run once per something, and take those values into its first message.
+- **For the same item**: the values that must be equal, such as the repository and the number. The
+  commit is optional and only narrows. A review event doesn't say which commit was reviewed, so without
+  it a finished session for a newer commit is closed too.
+
+Only a finished session is closed: it is archived, its transcript is kept, and a process it left running
+is stopped. While its turn still runs it is waited for up to 2 minutes. A longer turn, work its agent
+reports, an open request, or a message someone sent keeps it open, and the run says why. If no session
+matches, nothing happens and nothing counts as a failure.
+
 ## The automation queue
 
 A step that starts a session never fails because the machine is busy. When the session limit, the

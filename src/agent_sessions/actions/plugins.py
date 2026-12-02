@@ -60,6 +60,7 @@ def _modules() -> dict[str, ModuleType]:
     # At call time: each module imports the stores and transports it needs.
     from . import (
         call_webhook,
+        close_session,
         publish_artifact,
         run_command,
         run_script,
@@ -70,6 +71,7 @@ def _modules() -> dict[str, ModuleType]:
     return {
         m.ID: m
         for m in (
+            close_session,
             send_message,
             call_webhook,
             publish_artifact,
@@ -84,6 +86,8 @@ def _modules() -> dict[str, ModuleType]:
 #: these is refused by the registry; a stored action naming another id is refused at save and runs
 #: nothing.
 PLUGINS = (
+    # #2489: end the session an automation started for the same item. First: beside the sessions.
+    "close_session",
     "send_message",
     "call_webhook",
     "publish_artifact",

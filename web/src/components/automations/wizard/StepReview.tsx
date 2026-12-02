@@ -171,6 +171,8 @@ function whatWords(form: EditorForm, projectName: (id: string) => string): strin
       return form.destination.trim() ? `${label} · ${form.destination.trim()}` : label;
     case "run_command":
       return form.runProgram.trim() ? `${label} · ${form.runProgram.trim()}` : label;
+    case "close_session":
+      return `${label} · for the same item`;
     case "run_script":
       return form.runScript.trim() ? `${label} · ${form.runScript.trim()}` : label;
   }

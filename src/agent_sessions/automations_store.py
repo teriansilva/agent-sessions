@@ -1282,7 +1282,8 @@ CLOSE_WINDOW_S = 7 * 24 * 3600.0
 
 
 def runs_to_close(*, now: float | None = None) -> list[dict]:
-    """Runs whose consented scope says "close the session when it's done" (#2405), that started
+    """Runs whose consented scope says "close the session when it's done" (#2405), or whose session
+    a Close a session automation asked to close and is still waited for (#2489), that started
     their session (`ok`) within `CLOSE_WINDOW_S`, and whose closing is not settled yet. The scope
     is the one the run was admitted under, so a later edit never closes an older run's session."""
     ts = time.time() if now is None else now
@@ -1293,7 +1294,139 @@ def runs_to_close(*, now: float | None = None) -> list[dict]:
             "WHERE s.run_id=r.id AND s.step IN (?,?))",
             (ts - CLOSE_WINDOW_S, *CLOSE_SETTLED_STEPS),
         ).fetchall()
-    return [run for run in map(_run, rows) if close_chosen(run)]
+        # Only runs somebody ever asked for are read further.
+        ever = {
+            s["run_id"]
+            for s in con.execute(
+                "SELECT DISTINCT s.run_id FROM automation_runs r JOIN automation_run_steps s "
+                "ON s.run_id=r.id WHERE r.outcome='ok' AND r.created_at >= ? AND s.step=?",
+                (ts - CLOSE_WINDOW_S, CLOSE_REQUESTED),
+            )
+        }
+        asked = {r["id"] for r in rows if r["id"] in ever and _open_requests(con, r["id"])}
+    return [run for run in map(_run, rows) if run["id"] in asked or close_chosen(run)]
+
+
+# ---- a Close a session automation's requests (#2489) --------------------------------------------
+#
+# One step on the SOURCE run per requesting run, its detail that run's id. Open: asked for and not
+# ended by the same requesting run. What settles a source run says so on each requesting run too, in
+# the same transaction, so neither can be recorded without the other.
+
+CLOSE_REQUESTED, CLOSE_REQUEST_ENDED = "close_requested", "close_request_ended"
+#: MATCHING runs read per request, and sessions one delivery may ask to close.
+CLOSE_LOOKUP_MAX, CLOSE_REQUESTS_MAX = 200, 10
+
+
+def _open_requests(con, run_id: str) -> dict[str, float]:
+    """``{requesting run: first asked at}`` of ``run_id``'s open requests."""
+    out: dict[str, float] = {}
+    for s in con.execute(
+        "SELECT at, step, detail FROM automation_run_steps WHERE run_id=? AND step IN (?,?) "
+        "ORDER BY seq",
+        (run_id, CLOSE_REQUESTED, CLOSE_REQUEST_ENDED),
+    ):
+        if s["step"] == CLOSE_REQUESTED:
+            out.setdefault(s["detail"], float(s["at"]))
+        else:
+            out.pop(s["detail"], None)
+    return out
+
+
+def open_close_requests(run_id: str) -> dict[str, float]:
+    with _read() as con:
+        return _open_requests(con, run_id)
+
+
+def request_closes(
+    requester: str,
+    source_aid: str,
+    item: dict[str, str],
+    *,
+    unchanged: Callable[[dict | None], bool],
+    now: float | None = None,
+) -> dict:
+    """Ask the close sweep to close automation ``source_aid``'s open sessions whose delivered
+    values equal ``item``. ONE transaction, which compares the source automation again
+    (``unchanged``). ``{"drift", "requested", "left"}``. Idempotent: a request this run made
+    already stays as it was."""
+    if not item:
+        raise ValueError("a close request needs its item")
+    ts = time.time() if now is None else now
+    with _tx() as con:
+        a = con.execute("SELECT * FROM automations WHERE id=?", (source_aid,)).fetchone()
+        if not unchanged(_row(a) if a is not None else None):
+            return {"drift": True, "requested": 0, "left": 0}
+        # The item is matched HERE, before any limit: an open session behind hundreds of other
+        # items' runs is still found (Hermes on #2491). Names are `webhook_events.FIELD_RE`'s.
+        fields = sorted(item.items())
+        match = " AND ".join("json_extract(r.inputs, ?) = ?" for _ in fields)
+        rows = con.execute(
+            "SELECT * FROM automation_runs r WHERE r.automation_id=? AND r.outcome='ok' "  # noqa: S608 — placeholders only
+            "AND r.session_key IS NOT NULL AND r.created_at >= ? AND NOT EXISTS (SELECT 1 FROM "
+            "automation_run_steps s WHERE s.run_id=r.id AND s.step IN (?,?)) "
+            f"AND json_valid(r.inputs) AND {match} "
+            "ORDER BY r.created_at DESC, r.id DESC LIMIT ?",
+            (
+                source_aid,
+                ts - CLOSE_WINDOW_S,
+                *CLOSE_SETTLED_STEPS,
+                *(x for name, value in fields for x in (f'$.delivered."{name}"', value)),
+                CLOSE_LOOKUP_MAX,
+            ),
+        ).fetchall()
+        hits = [
+            r
+            for r in rows
+            if ((_loads(r["scope"], {}).get("config") or {}).get("action") or {}).get("kind")
+            == "start_session"
+        ]
+        for r in hits[:CLOSE_REQUESTS_MAX]:
+            if con.execute(
+                "SELECT 1 FROM automation_run_steps WHERE run_id=? AND step=? AND detail=?",
+                (r["id"], CLOSE_REQUESTED, requester),
+            ).fetchone():
+                continue
+            _step(con, r["id"], CLOSE_REQUESTED, requester)
+            _step(con, requester, CLOSE_REQUESTED, r["session_key"])
+        return {
+            "drift": False,
+            "requested": min(len(hits), CLOSE_REQUESTS_MAX),
+            "left": max(0, len(hits) - CLOSE_REQUESTS_MAX),
+        }
+
+
+def settle_close(run_id: str, step: str, detail: str) -> None:
+    """``run_id``'s session was closed or left open, for good: its step, and on every run that had
+    asked for it what became of it. ONE transaction, once."""
+    if step not in CLOSE_SETTLED_STEPS:
+        raise ValueError(f"not a settling step: {step!r}")
+    with _tx() as con:
+        r = con.execute("SELECT session_key FROM automation_runs WHERE id=?", (run_id,)).fetchone()
+        if (
+            r is None
+            or con.execute(
+                "SELECT 1 FROM automation_run_steps WHERE run_id=? AND step IN (?,?)",
+                (run_id, *CLOSE_SETTLED_STEPS),
+            ).fetchone()
+        ):
+            return
+        for requester in _open_requests(con, run_id):
+            _step(con, requester, step, f"{r['session_key']}: {detail}")
+            _step(con, run_id, CLOSE_REQUEST_ENDED, requester)
+        _step(con, run_id, step, detail)
+
+
+def end_close_requests(run_id: str, requesters: list[str], why: str) -> None:
+    """These requests waited long enough; the session stays as it is. ONE transaction."""
+    with _tx() as con:
+        r = con.execute("SELECT session_key FROM automation_runs WHERE id=?", (run_id,)).fetchone()
+        still = _open_requests(con, run_id)
+        for requester in requesters:
+            if r is None or requester not in still:
+                continue
+            _step(con, run_id, CLOSE_REQUEST_ENDED, requester)
+            _step(con, requester, "session_left_open", f"{r['session_key']}: {why}")
 
 
 def close_chosen(run: dict) -> bool:
@@ -2848,8 +2981,10 @@ def begin_delivery(
         # A delivery that would launch a session over `max_concurrent` waits in the automation
         # queue instead of being skipped (#2422); every other action keeps its skip.
         launches = (config.get("action") or {}).get("kind") == "start_session"
+        # Closing one item's session must not be lost to another item's close (#2489).
+        closes = (config.get("action") or {}).get("plugin") == "close_session"
         verdict, reason = _eligibility(
-            con, row, manual=False, now=ts, queue_concurrency=launches, hold=launches
+            con, row, manual=False, now=ts, queue_concurrency=launches or closes, hold=launches
         )
         if verdict != "no" and item is not None and _closed_since(con, aid, item):
             return {"run": None, "claimed": False, "reason": CLOSED_REASON}

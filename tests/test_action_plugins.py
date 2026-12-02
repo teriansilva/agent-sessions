@@ -384,7 +384,34 @@ def _plugin_scopes() -> dict[str, dict]:
             "interpreter": [{"path": "/bin/sh", "real": "/usr/bin/dash", "sha256": "d" * 64}],
         },
     }  # fmt: skip
+    close = model.validate_config(
+        _config(
+            _plugin(
+                "close_session",
+                {"automation_id": "0a1b2c3d4e5f"},
+                {
+                    "repo": {"path": "repository.full_name", "type": "text"},
+                    "number": {"path": "pull_request.number", "type": "number"},
+                },
+            ),
+            trigger={
+                **hook_trigger,
+                "when": [{"path": "review.user.login", "op": "is", "value": "reviewer"}],
+            },
+        )
+    )
+    close_pins = {
+        "template": None,
+        "checklist": None,
+        "plugin": {
+            "of": "close_session",
+            "name": "Review every pull request",
+            "once_per": ["repository.full_name", "pull_request.number"],
+            "fields": {"repo": "repository.full_name", "number": "pull_request.number"},
+        },
+    }
     return {
+        "close_session": model.scope_of(_scheduled(close), close_pins),
         "run_command": model.scope_of(_scheduled(cmd), cmd_pins),
         "run_script": model.scope_of(_scheduled(script), script_pins),
         "write_memory": model.scope_of(_scheduled(note), {"template": None, "checklist": None}),

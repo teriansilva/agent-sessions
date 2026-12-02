@@ -78,6 +78,7 @@ TRIGGERS = ("once", "schedule", "manual", "webhook")
 INPUT_TYPES = frozenset(
     {
         "agent",
+        "automation",  # #2489: one of the operator's own automations
         # #2248 P3: an argument list (each fixed or one typed delivery value), named environment
         # variables, a time limit, and the typed fields read from a command's last line.
         "arguments",

@@ -185,6 +185,35 @@
       "used_by": 4
     },
     {
+      "id": "close_session",
+      "label": "Close a session",
+      "category": "battlelab",
+      "description": "Archives the finished session one of your automations started for the same item.",
+      "effect": "write-battlelab",
+      "executor": "close_session",
+      "triggers": [
+        "webhook"
+      ],
+      "inputs": [
+        {
+          "name": "automation_id",
+          "type": "automation",
+          "label": "Sessions started by",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "session",
+          "type": "session",
+          "label": "The session"
+        }
+      ],
+      "requires": [],
+      "available": true,
+      "used_by": 0
+    },
+    {
       "id": "send_message",
       "label": "Send a message",
       "category": "messaging",

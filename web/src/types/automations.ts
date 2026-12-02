@@ -126,7 +126,8 @@ export type PluginId =
   | "publish_artifact"
   | "write_memory"
   | "run_command"
-  | "run_script";
+  | "run_script"
+  | "close_session";
 export const PLUGIN_IDS: readonly PluginId[] = [
   "send_message",
   "call_webhook",
@@ -135,6 +136,8 @@ export const PLUGIN_IDS: readonly PluginId[] = [
   // #2248 P3: Run locally.
   "run_command",
   "run_script",
+  // #2489: end the session an automation started for the same item.
+  "close_session",
 ];
 
 /** One element of a run-local action's argument list (#2248 P3): a fixed text (an `option` keeps

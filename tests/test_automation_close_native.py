@@ -385,3 +385,27 @@ async def test_a_successor_generation_is_never_stopped_for_what_the_old_one_was_
     said = await native_runtime.stop_finished(engine, native, expected_revision=snap["revision"])
     assert said == "refused" and native_runtime._live_worker(native) == fresh
     await runtime.stop(key)
+
+
+async def test_a_request_closes_a_real_session_that_was_never_close_when_done(project, monkeypatch):
+    """#2489: its worker keeps the operator's timeout, so it is live; asked for, quiet for 30 s, it
+    takes the conditional stop and is archived."""
+    run, key = await _started(project, "review the change", close=False)
+    snap, _turn = await _brief(key)
+    assert store.runs_to_close() == []
+    with store._tx() as con:
+        con.execute(
+            "UPDATE automation_runs SET inputs=? WHERE id=?",
+            (json.dumps({"delivered": {"number": "41"}}), run["id"]),
+        )
+    got = store.request_closes(
+        run["id"], run["automation_id"], {"number": "41"}, unchanged=lambda _row: True
+    )
+    assert got == {"drift": False, "requested": 1, "left": 0}
+    [asked] = store.runs_to_close()
+    quiet = native_runtime.quiet_since(*key.split(":", 1))
+    soon = quiet + automation_runner.CLOSE_AFTER_REQUEST_S
+    assert await automation_runner.close_if_done(asked, now=soon - 0.5) == "waiting"
+    assert await automation_runner.close_if_done(asked, now=soon) == "closed"
+    assert native_runtime._live_worker(key.split(":", 1)[1]) != snap["native"]["worker"]
+    assert store.runs_to_close() == []

@@ -281,6 +281,7 @@ export function actionLabel(
   if (kind === "write_memory") return "Write a memory note";
   if (kind === "run_command") return "Run a command";
   if (kind === "run_script") return "Run a script";
+  if (kind === "close_session") return "Close a session";
   if (kind === "start_mission") return "Start mission";
   if (kind === "start_session") return "Start session";
   if (kind === "send_to_session") return "Send to session";
@@ -325,6 +326,7 @@ function pluginTargetWords(action: PluginAction): string {
     return first && "value" in first ? baseName(first.value) : "a command";
   }
   if (action.plugin === "run_script") return String(i.script ?? "");
+  if (action.plugin === "close_session") return "the session for the same item";
   return action.plugin;
 }
 
@@ -615,6 +617,10 @@ export interface EditorForm {
   runEnv: RunEnvDraft[];
   runTimeout: number;
   runOutputs: RunOutputDraft[];
+  // "Close a session" (#2489): the automation whose sessions it closes, and where each of ITS
+  // delivered fields is in this delivery. Only the fields that are part of the match are here.
+  closeFrom: string;
+  closeMatch: Record<string, MappingDraft>;
 }
 
 /** One argument row of a run-local action (#2248 P3). `option` keeps the NEXT row fixed too. */
@@ -743,6 +749,8 @@ export function blankForm(tz: string): EditorForm {
     runEnv: [],
     runTimeout: RUN_TIMEOUT_DEFAULT,
     runOutputs: [],
+    closeFrom: "",
+    closeMatch: {},
   };
 }
 
@@ -765,7 +773,10 @@ export function withTrigger(
     if (f.actionKind === "start_mission") next.actionKind = "start_session";
     return next;
   }
-  return { ...f, triggerKind: kind, when: [], fromDelivery: {}, oncePer: [] };
+  const next: EditorForm = { ...f, triggerKind: kind, when: [], fromDelivery: {}, oncePer: [] };
+  // Closing a session needs a delivery: it names the item (#2489).
+  if (f.actionKind === "close_session") next.actionKind = "start_session";
+  return next;
 }
 
 export function withAction(
@@ -835,6 +846,11 @@ export function formFromAutomation(a: Automation, tz: string): EditorForm {
           map: { path: m.path, type: m.type, choices: [...(m.choices ?? [])] },
         })),
       ].sort((x, y) => x.name.localeCompare(y.name));
+    }
+    if (act.plugin === "close_session") {
+      f.closeFrom = String(i.automation_id ?? "");
+      for (const [name, m] of Object.entries(act.from_delivery ?? {}))
+        f.closeMatch[name] = { path: m.path, type: m.type, choices: [...(m.choices ?? [])] };
     }
     if (act.plugin === "write_memory") {
       f.projectId = String(i.project_id ?? "");
@@ -981,6 +997,14 @@ export function formTrigger(f: EditorForm): Trigger {
  *  the message), exactly the fields the server's strict validator accepts. */
 function formPlugin(f: EditorForm, plugin: PluginId): PluginAction {
   if (plugin === "run_command" || plugin === "run_script") return formRunLocal(f, plugin);
+  if (plugin === "close_session")
+    return {
+      kind: "plugin",
+      plugin,
+      version: 1,
+      inputs: { automation_id: f.closeFrom },
+      from_delivery: mappingBody(f.closeMatch),
+    };
   if (plugin === "publish_artifact") {
     const drafts: Record<string, MappingDraft> = {};
     const hook = fromListHook(f);
@@ -1350,6 +1374,14 @@ function whatProblems(f: EditorForm): string[] {
   if (f.actionKind === "write_memory") {
     if (!f.projectId) out.push("Choose a project");
     if (!f.noteTitle.trim()) out.push("Give the note a title");
+  }
+  if (f.actionKind === "close_session") {
+    if (!f.when.length) out.push("In step 2, say which events close a session (such as who posted it)");
+    if (!f.closeFrom) out.push("Choose whose sessions it closes");
+    else if (!Object.keys(f.closeMatch).length) out.push("Choose another automation: this one has no item to match");
+    for (const [name, m] of Object.entries(f.closeMatch))
+      if (!validPath(m.path)) out.push(`${name}: pick a field of the delivery`);
+    return out; // it carries no message
   }
   if (f.actionKind === "run_command" || f.actionKind === "run_script") {
     out.push(...runLocalProblems(f));

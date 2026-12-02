@@ -45,6 +45,7 @@ import { CallWebhookFields } from "../../actions/CallWebhookFields";
 import { PublishArtifactFields } from "../../actions/PublishArtifactFields";
 import { RunLocalFields } from "../../actions/RunLocalFields";
 import type { ReactNode } from "react";
+import { CloseSessionFields } from "./CloseSessionFields";
 import { Fold, Seg, StepIssues, type StepProps } from "./bits";
 import w from "./wizard.module.css";
 
@@ -64,6 +65,7 @@ const KNOWN: readonly Kind[] = Object.keys({
   write_memory: 1,
   run_command: 1,
   run_script: 1,
+  close_session: 1,
 } satisfies Record<Kind, 1>) as Kind[];
 
 export function StepWhat({
@@ -193,7 +195,7 @@ export function StepWhat({
       )}
       <p className={styles.hint} data-testid="action-why">
         {hook
-          ? "A webhook starts or messages an API session, or tells HQ. Starting a mission from a webhook comes in a later release."
+          ? "A webhook starts, messages or closes an API session, or tells HQ. Starting a mission from a webhook comes in a later release."
           : "On a schedule or Run now it can also start a mission, which a webhook can’t."}
       </p>
 
@@ -386,6 +388,10 @@ export function StepWhat({
             </Fold>
           </div>
         </div>
+      )}
+
+      {form.actionKind === "close_session" && (
+        <CloseSessionFields form={form} update={update} f={f} automations={list.automations} shape={shape} />
       )}
 
       {form.actionKind === "tell_hq" && (
@@ -584,6 +590,7 @@ export function StepWhat({
 
       {form.actionKind !== "call_webhook" &&
         form.actionKind !== "publish_artifact" &&
+        form.actionKind !== "close_session" &&
         form.actionKind !== "run_command" &&
         form.actionKind !== "run_script" && (
         <>
