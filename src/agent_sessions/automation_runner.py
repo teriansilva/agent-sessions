@@ -369,6 +369,10 @@ def _render_plain(
 LOCK_BUSY = "skipped: previous run still in its effect"
 #: A run whose approved inputs could not be resolved now.
 NOT_CHECKED = "skipped: could not check the approved inputs right now ({why})"
+#: A webhook run waiting for the one before it to finish starting (#2481), and how long until it
+#: asks again (the wait for the effect lock itself is `effect_lock.RUNNER_WAIT_S`).
+LOCK_WAIT = "another run of this automation is still at work"
+LOCK_WAIT_S = 15.0
 SEND_BUSY = "skipped: another send to that session is in progress"
 SEND_LOCK_UNAVAILABLE = "skipped: " + template_send.SEND_LOCK_UNAVAILABLE
 
@@ -709,6 +713,7 @@ async def _start_held(
 
     #: What the fence could not read when it last refused (#2479), or nothing.
     unread: list[str] = []
+    launching: list[bool] = []
 
     def on_key(key: str) -> None:
         # BEFORE anything is spawned: a record naming a session that never came to be is
@@ -755,7 +760,18 @@ async def _start_held(
             if drift:
                 return drift, False
         ok, why = folder_ok(real)
-        return (None if ok else why), False
+        if not ok:
+            return why, False
+        if structured and not launching:
+            # The LAST write before anything is created (#2481): a linked run without this step
+            # created nothing, whatever became of its session's records; with it, only those
+            # records can say. A store that can't take it refuses the launch.
+            try:
+                store.add_step(rid, store.LAUNCHING_STEP, run["id"])
+            except Exception as exc:  # noqa: BLE001 — nothing was created yet
+                return "the launch could not be recorded", is_transient(exc)
+            launching.append(True)
+        return None, False
 
     def fenced() -> tuple[bool, str]:
         why = authorize(None)
@@ -1270,6 +1286,11 @@ async def execute(run: dict, *, registry) -> dict:
             outcome, reason = "failed", f"the run failed ({type(e).__name__})"
     _release_left(rid)
     _NO_EFFECT_YET.discard(rid)
+    if outcome == "skipped" and reason == LOCK_BUSY and run.get("trigger") == "webhook":
+        # A webhook event is OWED (#2481): an action that takes its time must never cost an
+        # unrelated event its run. Nothing was done (the lock is asked first, by every action), so
+        # it waits in the queue, its claim kept. A schedule has a next slot.
+        outcome, reason = _queue(rid, "concurrency", LOCK_WAIT)
     waiting = _QUEUED.pop(rid, None)
     if outcome == "queued":
         return await _back_to_queue(run, *(waiting or ("session_limit", reason)))
@@ -1303,9 +1324,10 @@ async def _back_to_queue(run: dict, capacity: str, detail: str) -> dict:
     """``dispatching`` → ``queued`` (#2422), retried like an outcome: a store that refuses now
     is asked again each tick, so the run never stays `dispatching` under a live owner."""
     rid = run["id"]
+    later = time.time() + LOCK_WAIT_S if detail == LOCK_WAIT else 0.0
     for delay in (*FINISH_BACKOFF_S, None):
         try:
-            await asyncio.to_thread(store.requeue, rid, capacity, detail)
+            await asyncio.to_thread(partial(store.requeue, rid, capacity, detail, not_before=later))
         except Exception:  # noqa: BLE001 — retried, then parked for the next tick
             if delay is None:
                 log.warning("automation run %s: not queued yet", rid, exc_info=True)

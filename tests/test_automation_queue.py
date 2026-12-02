@@ -533,6 +533,12 @@ async def _burst(world, a: str, b: str, *, events: int) -> dict:
             aid, json.dumps({"n": n}).encode(), {}, registry=None, source=wid
         )
         await _settle_tasks()
+    # A woken drain runs beside the deliveries: on a loaded runner the last one may still be going.
+    for _ in range(200):
+        if automation_queue._task is None or automation_queue._task.done():
+            break
+        await asyncio.sleep(0.05)
+    await _settle_tasks()
     return {"depth": store.queue_length()}
 
 
@@ -1068,6 +1074,9 @@ async def test_a_store_wait_grows_and_expires_in_its_own_words(
     aid, wid = _review(world, _spec(capacity=2))
     locked_specialists()
     run = await _deliver(aid, wid, "f" * 40)
+    assert store.expire_queued(max_wait_s=-1) == []  # a webhook's event is owed (#2481)
+    with store._tx() as con:  # any other run
+        con.execute("UPDATE automation_runs SET recovery='none'")
     (group,) = store.expire_queued(max_wait_s=-1)
     assert group["runs"] == [run["id"]]
     run = store.get_run(run["id"])
@@ -1247,7 +1256,7 @@ def test_the_session_reserve_is_validated_against_its_limit(patch, ok):
 
 
 def test_the_store_migrates_to_v5_and_the_reservations_gain_their_origin(tmp_path, monkeypatch):
-    assert store.SCHEMA_VERSION == 5
+    assert store.SCHEMA_VERSION >= 5
     with store._read() as con:
         cols = {r["name"] for r in con.execute("PRAGMA table_info(automation_runs)")}
         idx = {r["name"] for r in con.execute("PRAGMA index_list(automation_runs)")}

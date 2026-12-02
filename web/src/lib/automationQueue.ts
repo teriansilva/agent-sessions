@@ -31,18 +31,36 @@ export const STORE_WORDS = "Waiting to try again";
 
 const queueWords = (q: RunQueue): string => (q.capacity === "store" ? STORE_WORDS : QUEUED_WORDS);
 
+/** What a run waits for when it is not a slot (#2481): its automation to run again, or the delay
+ *  before it is tried again. Null for an ordinary place in line. */
+export function waitWords(q: RunQueue): string | null {
+  if (q.capacity === "paused") return "Kept until the automation runs again";
+  if (q.capacity === "retry") return "Waiting to try again";
+  return null;
+}
+
 /** A queued run's row sub-line: `Queued for a free slot · since 21:14 · 2nd in line`. */
 export function queueLine(q: RunQueue, clock: (ts: number) => string = hhmm): string {
+  const wait = waitWords(q);
+  if (wait) return `${wait} · since ${clock(q.since)}`;
   return `${queueWords(q)} · since ${clock(q.since)} · ${ordinal(q.position)} in line`;
 }
 
 /** The detail panel's Outcome: `Queued for a free slot · 2nd in line`. */
 export function queueOutcome(q: RunQueue): string {
+  const wait = waitWords(q);
+  if (wait) return wait;
   return `${queueWords(q)} · ${ordinal(q.position)} in line`;
 }
 
 /** The notice body: what is full, in the server's words, and that nothing has failed. */
 export function queueNoticeBody(q: RunQueue): string {
+  if (q.capacity === "paused")
+    return "The event arrived while the automation was paused or waiting for your approval. It is kept and starts on its own when the automation runs again; a newer event for the same item replaces it.";
+  if (q.capacity === "retry") {
+    const why = q.detail ? ` (${q.detail.replace(/[.\s]+$/, "")})` : "";
+    return `Nothing has started for this event yet${why}. It starts on its own.`;
+  }
   const fallback =
     q.capacity === "concurrency"
       ? "the previous run of this automation is still working"

@@ -182,7 +182,7 @@ def test_a_specialist_session_may_skip_permission_prompts_and_close_when_done():
     "raw, why",
     [
         ("pull_request.head.sha", "list of at most"),
-        (["a", "b", "c", "d", "e"], "at most 4"),
+        (list("abcdefghi"), "at most 8"),
         (["labels[].name"], "not a list"),
         (["a", "a"], "twice"),
         (["@x"], "path must be a field"),

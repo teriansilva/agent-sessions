@@ -221,7 +221,16 @@ export interface RunSummary {
 
 /** What is full: the session limit, the specialist pool, one specialist's capacity, or this
  *  automation's own concurrency (its previous run is still working). */
-export type QueueCapacity = "session_limit" | "pool" | "specialist" | "concurrency" | "store";
+/** (`paused` and `retry`, #2481: not a full limit — kept through a pause, or waiting to be tried
+ *  again.) */
+export type QueueCapacity =
+  | "session_limit"
+  | "pool"
+  | "specialist"
+  | "concurrency"
+  | "store"
+  | "paused"
+  | "retry";
 
 export interface RunQueue {
   /** 1-based, across ALL automations, oldest first. */

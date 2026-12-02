@@ -504,6 +504,10 @@ export function runNowBlock(a: Automation, loopEnabled: boolean): string {
 const STEP_WORDS: Record<string, string> = {
   claimed: "Slot claimed",
   queued: "Queued for a free slot",
+  kept: "Kept while it was paused",
+  released: "Runs again",
+  recovery: "Recovery",
+  launching: "Starting the session",
   skipped: "Skipped",
   creating_mission: "Creating the mission",
   mission_created: "Mission created",
@@ -1163,7 +1167,7 @@ function whenProblems(f: EditorForm): string[] {
 }
 
 /** At most this many fields make a "Run once per" key (server: `webhook_events.ONCE_PER_MAX`). */
-export const ONCE_PER_MAX = 4;
+export const ONCE_PER_MAX = 8;
 
 /** "Run once per" as the server validates it (`webhook_events.validate_once_per`). */
 export function oncePerProblems(paths: readonly string[]): string[] {

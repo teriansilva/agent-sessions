@@ -293,15 +293,6 @@ def test_a_matching_delivery_starts_one_run_with_the_typed_values(spawned):
     assert len(spawned) == 1
 
 
-@pytest.fixture
-def quick(monkeypatch):
-    monkeypatch.setattr(webhook_actions, "RETRY_S", (0.0, 0.0))
-    monkeypatch.setattr(webhook_actions, "CHANGED_PAUSE_S", 0.0)
-    webhook_actions._UNRECORDED.clear()
-    yield
-    webhook_actions._UNRECORDED.clear()
-
-
 LOCKED = sqlite3.OperationalError("database is locked")
 
 
@@ -318,51 +309,32 @@ def _failing(monkeypatch, obj, name, times, exc=LOCKED):
     return calls
 
 
+def _decided(aid: str, wid: str) -> bool:
+    body = json.dumps(PR).encode()
+    return asyncio.run(webhook_actions.handle(aid, body, {}, registry=None, source=wid))
+
+
 @pytest.mark.parametrize("read", ["get", "begin_delivery"])
-def test_a_delivery_outlives_a_locked_store(spawned, quick, monkeypatch, read):
-    """The sender has its 202 already and sends nothing again (#2479)."""
+@pytest.mark.parametrize("exc", [LOCKED, KeyError("x")], ids=["locked", "a bug"])
+def test_a_delivery_that_could_not_be_decided_is_left_to_the_inbox(spawned, monkeypatch, read, exc):
+    """The sender has its 202 already and sends nothing again (#2479): the inbox keeps it."""
     pub, _ = webhooks.create("ci")
     aid = _made(_config(pub["id"], _template(), when=WHEN, mapping=MAPPING))
-    _failing(monkeypatch, store, read, 2)
-    _deliver(aid, pub["id"], PR)
+    _failing(monkeypatch, store, read, 1, exc)
+    assert _decided(aid, pub["id"]) is False and spawned == []
+    assert _decided(aid, pub["id"]) is True
     (run,) = spawned
     assert run["inputs"]["delivered"]["number"] == "41"
 
 
-def test_a_delivery_given_up_is_noted_on_its_webhook_even_later(spawned, quick, monkeypatch):
-    pub, _ = webhooks.create("ci")
-    aid = _made(_config(pub["id"], _template(), when=WHEN, mapping=MAPPING))
-    _failing(monkeypatch, store, "begin_delivery", 99)
-    notes = _failing(monkeypatch, webhooks, "note_delivery", 1)  # the note is refused as well
-    _deliver(aid, pub["id"], PR)
-    assert spawned == [] and len(notes) == 1
-    ((label, note),) = webhook_actions._UNRECORDED.values()
-    assert "Fix totals" not in note + label  # metadata only, never the body
-    asyncio.run(webhook_actions.retry_unrecorded())  # the next tick
-    assert webhook_actions._UNRECORDED == {}
-    seen = webhooks.get(pub["id"])
-    assert seen["last_note"].startswith("not handled: ") and "send it again" in seen["last_note"]
-
-
-def test_a_delivery_whose_automation_keeps_changing_is_noted(spawned, quick, monkeypatch):
+def test_a_delivery_whose_automation_keeps_changing_is_left_to_the_inbox(spawned, monkeypatch):
     pub, _ = webhooks.create("ci")
     aid = _made(_config(pub["id"], _template(), when=WHEN, mapping=MAPPING))
     monkeypatch.setattr(store, "begin_delivery", lambda *a, **k: {"stale_config": True})
-    _deliver(aid, pub["id"], PR)
-    assert spawned == []
-    assert "kept changing" in webhooks.get(pub["id"])["last_note"]
+    assert _decided(aid, pub["id"]) is False and spawned == []
 
 
-def test_a_bug_is_not_retried(spawned, quick, monkeypatch):
-    pub, _ = webhooks.create("ci")
-    aid = _made(_config(pub["id"], _template(), when=WHEN, mapping=MAPPING))
-    calls = _failing(monkeypatch, store, "begin_delivery", 99, KeyError("x"))
-    _deliver(aid, pub["id"], PR)
-    assert len(calls) == 1 and spawned == []
-    assert "not handled" in webhooks.get(pub["id"])["last_note"]
-
-
-def test_an_admitted_run_starts_although_its_note_cannot_be_written(spawned, quick, monkeypatch):
+def test_an_admitted_run_starts_although_its_note_cannot_be_written(spawned, monkeypatch):
     """It stayed `dispatching`, never spawned, until a restart called it interrupted."""
     pub, _ = webhooks.create("ci")
     aid = _made(_config(pub["id"], _template(), when=WHEN, mapping=MAPPING))

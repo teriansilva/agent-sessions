@@ -34,6 +34,7 @@ import contextlib
 import logging
 import time
 from dataclasses import dataclass, field
+from functools import partial
 
 from . import automations_store as store
 from . import session_capacity
@@ -341,7 +342,7 @@ async def drain(*, registry, now: float | None = None) -> DrainStats:
         after: tuple[float, str] | None = None
         done = False
         while not done and stats.started < MAX_STARTS_PER_DRAIN:
-            page = await asyncio.to_thread(store.queued_page, after, PAGE)
+            page = await asyncio.to_thread(partial(store.queued_page, after, PAGE, now=ts))
             stats.pages += 1
             if not page:
                 break

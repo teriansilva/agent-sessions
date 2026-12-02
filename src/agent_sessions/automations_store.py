@@ -20,6 +20,7 @@ one SQLite file, so "read the consent, claim the slot, record the run" is ONE tr
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -31,8 +32,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import automations as model
+from . import webhook_events
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 #: The claim's refusal when the consent receipt no longer equals the config's scope (a receipt from
 #: before a scope field existed, or a hand edit). Never run; the due check and Run now both flag it
@@ -65,10 +67,11 @@ OUTCOME_CLASS = {
     # Text was typed into the session but not submitted (#1201 review): shown as a failure, but
     # it pauses the automation at once instead of counting toward pause_after_failures.
     "partial": "failed",
-    # Written only by the retired review loop (#2202, removed in #2222), and kept so its old runs
-    # still classify: a stale, unknown or duplicate delivery, a revision past the item's review
-    # cap, and a verdict that could not reach its session.
+    # A delivery one of the automation's conditions refused (`record_ignored`, #2481).
     "ignored": "skipped",
+    # Written only by the retired review loop (#2202, removed in #2222), and kept so its old runs
+    # still classify: a revision past the item's review cap, and a verdict that could not reach
+    # its session.
     "capped": "skipped",
     "undelivered": "failed",
 }
@@ -98,8 +101,52 @@ QUEUE_STORE_EXPIRED_REASON = "failed: what it needs to start could not be read f
 #: run (a webhook delivery over `max_concurrent`). ``store`` (#2479): no limit, but something its
 #: start must read (a locked store, the skills library) could not answer; it is asked again.
 QUEUE_STORE = "store"
-QUEUE_CAPACITIES = ("session_limit", "pool", "specialist", "concurrency", QUEUE_STORE)
+QUEUE_CAPACITIES = (
+    "session_limit",
+    "pool",
+    "specialist",
+    "concurrency",
+    QUEUE_STORE,
+    "paused",
+    "retry",
+)
 QUEUE_CONCURRENCY_DETAIL = "this automation's previous run is still active"
+
+#: Recovery (#2481, `automation_recovery.py`; `docs/invariants/webhook-recovery.md`). A webhook run
+#: that starts a session and has not had its effect yet is ``recovery='open'``: the only rows the
+#: recovery pass reads. ``settled`` is final; ``none`` is every other run (and every run from
+#: before schema v6), which is never recovered.
+RECOVERY_NONE, RECOVERY_OPEN, RECOVERY_SETTLED = "none", "open", "settled"
+#: It can't run as it is: the operator has to be told which event (``tell``), and then it waits for
+#: a change of what decides it (``blocked``), which decides it again.
+RECOVERY_TELL, RECOVERY_BLOCKED = "tell", "blocked"
+_LIVE_SQL = "recovery IN ('open','tell','blocked')"
+#: How long before the 2nd run of one delivery, the 3rd, … and every later one. A delivery is owed
+#: until it started: nothing about BattleLab's own state ends it, so the runs have no bound, only
+#: their spacing has.
+RECOVERY_DELAYS_S = (60.0, 900.0, 900.0, 900.0, 3600.0)
+#: Failed tries before the operator is told (once); it goes on trying.
+RECOVERY_TELL_AFTER = 3
+#: How long an event may wait in the queue before that is told (once); it goes on waiting.
+RECOVERY_TELL_S = 6 * 3600.0
+#: An event whose session may have worked and can't be read: told, then looked at for this long.
+UNKNOWN_TELL_S = 600.0
+UNKNOWN_KEEP_S = 7 * 86400.0
+#: Recorded inside the launch fence, before anything is created: a linked run without it has
+#: created nothing (`automation_recovery.evidence`).
+LAUNCHING_STEP = "launching"
+#: Kept deliveries released per pass once their automation runs again.
+PARKED_RELEASE_PER_PASS = 5
+#: A webhook event past its automation's daily cap (#2481): held for the next day, told once.
+CAP_DETAIL = "the daily cap is reached; it runs when the next day starts"
+PAUSED_BY_OPERATOR = "paused by you"
+PARKED_DETAIL = "kept while the automation is paused or waits for your approval"
+CHANGED_REASON = "skipped: you changed which events it acts on; the event is decided again"
+SUPERSEDED_REASON = "skipped: a newer event replaced it"
+CLOSED_REASON = "skipped: the item it was about is closed"
+#: A queued run that can't start now whatever the launch limits say: kept through a pause, or not
+#: due yet. It never holds back a newer run, and the drain never reads it.
+_RUNNABLE_SQL = "queue_capacity!='paused' AND not_before<=?"
 
 INTERRUPTED_REASON = (
     "interrupted: outcome unknown — the app stopped while this run was starting, so it may or "
@@ -335,12 +382,40 @@ def _to_v5(con: sqlite3.Connection) -> None:
     con.execute("CREATE INDEX automation_runs_by_state ON automation_runs(state, created_at, id)")
 
 
+def _to_v6(con: sqlite3.Connection) -> None:
+    """Recovery (#2481): what a run needs to be tried again, and the newest event per item."""
+    for column in (
+        "attempt INTEGER NOT NULL DEFAULT 1",
+        "root TEXT NOT NULL DEFAULT ''",
+        "not_before REAL NOT NULL DEFAULT 0",
+        "subject TEXT NOT NULL DEFAULT ''",
+        "recovery TEXT NOT NULL DEFAULT 'none'",
+        "delivery TEXT NOT NULL DEFAULT ''",
+    ):
+        con.execute(f"ALTER TABLE automation_runs ADD COLUMN {column}")
+    con.execute(
+        "CREATE INDEX automation_runs_by_recovery ON automation_runs(recovery, created_at, id) "
+        "WHERE recovery IN ('open','tell','blocked')"
+    )
+    con.execute(
+        "CREATE TABLE webhook_redecide (delivery TEXT NOT NULL, automation_id TEXT NOT NULL, "
+        "PRIMARY KEY (delivery, automation_id))"
+    )
+    con.execute(
+        "CREATE TABLE automation_items (automation_id TEXT NOT NULL, subject TEXT NOT NULL, "
+        "slot TEXT NOT NULL DEFAULT '', at REAL NOT NULL DEFAULT 0, "
+        "received_at REAL NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0, "
+        "PRIMARY KEY (automation_id, subject))"
+    )
+
+
 #: ``{from_version: step}`` — each step brings a file from that version to the next.
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _to_v2,
     2: _to_v3,
     3: _to_v4,
     4: _to_v5,
+    5: _to_v6,
 }
 
 
@@ -624,6 +699,12 @@ def _run(r: sqlite3.Row) -> dict:
         "created_at": r["created_at"],
         "finished_at": r["finished_at"],
         "queue_capacity": r["queue_capacity"] if "queue_capacity" in r.keys() else "",
+        "attempt": int(r["attempt"]),
+        "root": r["root"] or r["id"],
+        "not_before": float(r["not_before"]),
+        "subject": r["subject"],
+        "recovery": r["recovery"],
+        "delivery": r["delivery"],
     }
 
 
@@ -753,6 +834,8 @@ def delete(aid: str, *, expect_revision: int | None = None) -> None:
             "automation_hook_stats",
             "automation_review_items",
             "automation_review_records",
+            "automation_items",
+            "webhook_redecide",
         ):
             con.execute(f"DELETE FROM {table} WHERE automation_id=?", (aid,))  # noqa: S608
         con.execute("DELETE FROM automations WHERE id=?", (aid,))
@@ -769,14 +852,44 @@ def watermark(aid: str) -> dict | None:
 # ---- the claim ----------------------------------------------------------------------------------
 
 
+def _held(row: dict, now: float) -> bool:
+    """Whether an automation keeps its deliveries for later (#2481): consented, on and not expired,
+    but paused, or waiting for its approval. Off, deleted, expired or never approved keeps none."""
+    config = row["config"]
+    if (
+        config is None
+        or row["consented_at"] is None
+        or row["consented_scope"] is None
+        or not row["enabled"]
+    ):
+        return False
+    expires = config["policy"]["expires_at"]
+    if expires is not None and now >= expires:
+        return False
+    return bool(
+        row["paused"]
+        or row["needs_reapproval"]
+        or row["consented_scope"] != model.scope_of(config, row["pins"])
+    )
+
+
 def _eligibility(
-    con, row: dict, *, manual: bool, now: float, queue_concurrency: bool = False
+    con,
+    row: dict,
+    *,
+    manual: bool,
+    now: float,
+    queue_concurrency: bool = False,
+    hold: bool = False,
 ) -> tuple[str, str]:
     """``(verdict, reason)``, read INSIDE the claim transaction. ``verdict`` is ``run``,
     ``skip`` (claim the slot, record a skipped run) or ``no`` (no claim, no record).
     ``queue_concurrency`` (#2422, a webhook delivery that launches a session): over
-    ``max_concurrent`` is ``queue`` instead of ``skip``."""
+    ``max_concurrent`` is ``queue`` instead of ``skip``. ``hold`` (#2481, the same deliveries): a
+    paused automation, or one waiting for approval, answers ``hold``: the delivery is kept."""
     config = row["config"]
+    if hold and _held(row, now):
+        return "hold", PARKED_DETAIL
     if config is None:
         return "no", "this automation's stored configuration can't be read"
     if row["consented_at"] is None or row["consented_scope"] is None:
@@ -959,7 +1072,7 @@ def add_step(run_id: str, step: str, detail: str = "") -> None:
 #: delivered values). Written once, at admission, and never replaced by an action's record: a run
 #: the automation queue puts back (`requeue`, #2422) is executed again from this row, and its
 #: delivered values are what `automation_runner.with_delivered` fills the step with.
-ADMISSION_INPUTS = ("event", "delivered")
+ADMISSION_INPUTS = ("event", "delivered", "item")
 
 
 def set_inputs(run_id: str, inputs: dict) -> None:
@@ -1069,6 +1182,8 @@ def _settle(con, aid: str, run_id: str, outcome: str) -> dict:
             updates["paused_reason"] = PARTIAL_REASON
             paused = True
         alert = f"automation:{aid}:{run_id}:partial"
+    elif outcome in FAILURE_OUTCOMES and run["attempt"] > 1:
+        pass  # a later try of one delivery (#2481): its first try already counted and announced
     elif outcome in FAILURE_OUTCOMES:
         n = row["consecutive_failures"] + 1
         updates["consecutive_failures"] = n
@@ -1328,7 +1443,14 @@ def origins() -> dict[str, dict]:
 # (`(created_at, id)` among queued runs, across every automation), never stored.
 
 
-def requeue(run_id: str, capacity: str, detail: str, *, now: float | None = None) -> bool:
+def requeue(
+    run_id: str,
+    capacity: str,
+    detail: str,
+    *,
+    now: float | None = None,
+    not_before: float = 0.0,
+) -> bool:
     """``dispatching`` → ``queued``: the run's launch was refused by a limit BEFORE anything was
     created (the caller holds that proof). Only this process's own run, and only once: a run a
     recovery already recorded ``interrupted`` stays so. Counts nothing toward the pause."""
@@ -1336,9 +1458,9 @@ def requeue(run_id: str, capacity: str, detail: str, *, now: float | None = None
         raise ValueError(f"unknown queue capacity {capacity!r}")
     with _tx() as con:
         cur = con.execute(
-            "UPDATE automation_runs SET state='queued', owner='', reason=?, queue_capacity=? "
-            "WHERE id=? AND state='dispatching' AND owner=?",
-            (detail[:1000], capacity, run_id, owner_token()),
+            "UPDATE automation_runs SET state='queued', owner='', reason=?, queue_capacity=?, "
+            "not_before=? WHERE id=? AND state='dispatching' AND owner=?",
+            (detail[:1000], capacity, not_before, run_id, owner_token()),
         )
         if cur.rowcount != 1:
             return False
@@ -1360,7 +1482,10 @@ def note_waiting_many(notes: list[tuple[str, str, str]]) -> None:
 def queue_length() -> int:
     with _read() as con:
         return int(
-            con.execute("SELECT COUNT(*) FROM automation_runs WHERE state='queued'").fetchone()[0]
+            con.execute(
+                "SELECT COUNT(*) FROM automation_runs WHERE state='queued' "
+                "AND queue_capacity!='paused'"
+            ).fetchone()[0]
         )
 
 
@@ -1371,29 +1496,34 @@ def queue_waiting(run: dict) -> bool:
     with _read() as con:
         return (
             con.execute(
-                "SELECT 1 FROM automation_runs WHERE state='queued' AND "
-                "(created_at < ? OR (created_at = ? AND id < ?)) LIMIT 1",
-                (run["created_at"], run["created_at"], run["id"]),
+                "SELECT 1 FROM automation_runs WHERE state='queued' AND "  # noqa: S608
+                f"{_RUNNABLE_SQL} AND (created_at < ? OR (created_at = ? AND id < ?)) LIMIT 1",
+                (time.time(), run["created_at"], run["created_at"], run["id"]),
             ).fetchone()
             is not None
         )
 
 
-def queued_page(after: tuple[float, str] | None = None, limit: int = 50) -> list[dict]:
-    """The next ``limit`` queued runs in line order ``(created_at, id)``, after ``after`` (keyset
-    paging through the ``(state, created_at, id)`` index)."""
+def queued_page(
+    after: tuple[float, str] | None = None, limit: int = 50, *, now: float | None = None
+) -> list[dict]:
+    """The next ``limit`` queued runs that may start now, in line order ``(created_at, id)``, after
+    ``after`` (keyset paging through the ``(state, created_at, id)`` index). One kept through a
+    pause, or not due yet (#2481), is not among them."""
+    ts = time.time() if now is None else now
     with _read() as con:
         if after is None:
             rows = con.execute(
-                "SELECT * FROM automation_runs WHERE state='queued' "
-                "ORDER BY created_at, id LIMIT ?",
-                (limit,),
+                "SELECT * FROM automation_runs WHERE state='queued' "  # noqa: S608
+                f"AND {_RUNNABLE_SQL} ORDER BY created_at, id LIMIT ?",
+                (ts, limit),
             ).fetchall()
         else:
             rows = con.execute(
-                "SELECT * FROM automation_runs WHERE state='queued' AND "
+                "SELECT * FROM automation_runs WHERE state='queued' "  # noqa: S608
+                f"AND {_RUNNABLE_SQL} AND "
                 "(created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at, id LIMIT ?",
-                (after[0], after[0], after[1], limit),
+                (ts, after[0], after[0], after[1], limit),
             ).fetchall()
         return [_run(r) for r in rows]
 
@@ -1479,6 +1609,7 @@ def settle_invalid_queued(*, now: float | None = None) -> list[str]:
         ).fetchall()
         autos: dict[str, tuple[dict | None, bool]] = {}
         settled = []
+        released = 0
         for r in rows:
             aid = r["automation_id"]
             if aid not in autos:
@@ -1492,16 +1623,157 @@ def settle_invalid_queued(*, now: float | None = None) -> list[str]:
                 autos[aid] = (row, ok)
             row, ok = autos[aid]
             why = _queued_consent(row, r, ts, receipt_ok=ok)
+            if why and r["recovery"] == RECOVERY_OPEN:
+                # A webhook event is OWED (#2481): a pause keeps it, and a change that leaves what
+                # decided it untouched rebinds it to the consent the operator gave since.
+                verdict = _recover_verdict(row, r, ts)
+                if verdict == "park":
+                    _park(con, r)
+                    continue
+                if verdict == "rebind":
+                    _rebind(con, row, r)
+                    why = ""
+                elif verdict == "changed":
+                    _redecide(con, r, ts)
+                    settled.append(r["id"])
+                    continue
             if not why:
+                if r["queue_capacity"] != "paused":
+                    continue
+                if released < PARKED_RELEASE_PER_PASS:
+                    released += _release(con, r, ts)
                 continue
-            con.execute(
-                "UPDATE automation_runs SET state='done', outcome='skipped', reason=?, "
-                "finished_at=? WHERE id=? AND state='queued'",
-                (why, ts, r["id"]),
-            )
-            _step(con, r["id"], "skipped", why)
+            _settle_queued(con, r["id"], why, ts)
             settled.append(r["id"])
         return settled
+
+
+def _settle_queued(con, run_id: str, why: str, ts: float) -> None:
+    con.execute(
+        "UPDATE automation_runs SET state='done', outcome='skipped', reason=?, recovery="
+        "CASE recovery WHEN 'open' THEN 'settled' ELSE recovery END, "
+        "finished_at=? WHERE id=? AND state='queued'",
+        (why, ts, run_id),
+    )
+    _step(con, run_id, "skipped", why)
+
+
+def _redecide(con, r: sqlite3.Row, ts: float) -> None:
+    """What decided this event changed: it is decided again from its kept body (`webhook_inbox`)
+    under the automation as it is now. Its claim is released in the same transaction, so deciding it
+    again can take it; a crash in between leaves the row that says it is still to be done."""
+    con.execute(
+        "DELETE FROM automation_claims WHERE automation_id=? AND slot=? AND run_id=?",
+        (r["automation_id"], r["slot"], r["id"]),
+    )
+    if r["state"] == "queued":
+        con.execute(
+            "UPDATE automation_runs SET state='done', outcome='skipped', reason=?, finished_at=? "
+            "WHERE id=?",
+            (CHANGED_REASON, ts, r["id"]),
+        )
+    con.execute("UPDATE automation_runs SET recovery='settled' WHERE id=?", (r["id"],))
+    _step(con, r["id"], "recovery", CHANGED_REASON.removeprefix("skipped: "))
+    if r["delivery"]:
+        con.execute(
+            "INSERT OR IGNORE INTO webhook_redecide (delivery, automation_id) VALUES (?,?)",
+            (r["delivery"], r["automation_id"]),
+        )
+
+
+def deciding(config: dict | None) -> str:
+    """What decided a delivery (#2481): the webhook, the conditions, "once per", the mapping and
+    the action's kind, as one digest. A kept delivery runs under a newer consent only while this
+    is unchanged: then its typed values and its claim mean exactly what they meant."""
+    trig = (config or {}).get("trigger") or {}
+    action = (config or {}).get("action") or {}
+    if trig.get("kind") != "webhook" or not action:
+        return ""
+    blob = json.dumps(
+        [
+            trig.get("webhook_id"),
+            trig.get("when") or [],
+            trig.get("once_per") or [],
+            webhook_events.mapping_lines(model.mapping_of(action)),
+            action.get("kind"),
+        ],
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def _recover_verdict(row: dict | None, r: sqlite3.Row, now: float) -> str:
+    """``park`` (keep it: the automation is paused or waits for approval), ``rebind`` (it may run
+    under the automation as it is now), ``changed`` (what decided it is not what it was) or ``off``
+    (turned off, deleted or expired: the operator's word for every event of it)."""
+    if row is None or row["config"] is None or not row["enabled"]:
+        return "off"
+    expires = (row["config"].get("policy") or {}).get("expires_at")
+    if expires is not None and now >= expires:
+        return "off"
+    if deciding(row["config"]) != deciding((_loads(r["scope"], {}) or {}).get("config")):
+        return "changed"
+    return "park" if _held(row, now) else "rebind"
+
+
+def _scope_json(row: dict) -> str:
+    return json.dumps(
+        {
+            "config": row["config"],
+            "pins": row["pins"],
+            "consented_scope": row["consented_scope"],
+            "consented_at": row["consented_at"],
+            "revision": row["revision"],
+        }
+    )
+
+
+def _rebind(con, row: dict, r: sqlite3.Row) -> None:
+    con.execute(
+        "UPDATE automation_runs SET scope=? WHERE id=? AND state='queued'",
+        (_scope_json(row), r["id"]),
+    )
+
+
+def _park(con, r: sqlite3.Row) -> None:
+    if r["queue_capacity"] == "paused":
+        return
+    con.execute(
+        "UPDATE automation_runs SET queue_capacity='paused', reason=? WHERE id=? "
+        "AND state='queued'",
+        (PARKED_DETAIL, r["id"]),
+    )
+    _step(con, r["id"], "kept", PARKED_DETAIL)
+
+
+def _release(con, r: sqlite3.Row, ts: float) -> int:
+    """A kept delivery's automation runs again: it joins the line NOW, unless a newer event for
+    the same item came meanwhile (then `claim_queued` settles it, like any other)."""
+    con.execute(
+        "UPDATE automation_runs SET queue_capacity='retry', reason=?, created_at=?, not_before=0 "
+        "WHERE id=? AND state='queued' AND queue_capacity='paused'",
+        ("the automation runs again", ts, r["id"]),
+    )
+    _step(con, r["id"], "released", f"kept for {max(0.0, ts - float(r['created_at'])):.0f} s")
+    return 1
+
+
+def _superseded(con, r: sqlite3.Row) -> str:
+    """Why a run's item has moved past it (a newer event, or it is closed), or ``""``."""
+    if not r["subject"]:
+        return ""
+    item = con.execute(
+        "SELECT slot, closed FROM automation_items WHERE automation_id=? AND subject=?",
+        (r["automation_id"], r["subject"]),
+    ).fetchone()
+    if item is None:
+        return ""
+    if item["closed"]:
+        return CLOSED_REASON
+    if item["slot"] and item["slot"] != r["slot"]:
+        return SUPERSEDED_REASON
+    return ""
 
 
 def concurrency_full(aid: str) -> bool:
@@ -1541,22 +1813,31 @@ def claim_queued(run_id: str, *, passed: frozenset[str] | set[str] = frozenset()
         if r is None or r["state"] != "queued":
             return {"verdict": CLAIM_GONE, "run": None}
         older = con.execute(
-            "SELECT id FROM automation_runs WHERE state='queued' AND "
-            "(created_at < ? OR (created_at = ? AND id < ?))",
-            (r["created_at"], r["created_at"], run_id),
+            "SELECT id FROM automation_runs WHERE state='queued' AND "  # noqa: S608
+            f"{_RUNNABLE_SQL} AND (created_at < ? OR (created_at = ? AND id < ?))",
+            (ts, r["created_at"], r["created_at"], run_id),
         ).fetchall()
         if any(o["id"] not in passed for o in older):
             return {"verdict": CLAIM_NOT_FIRST, "run": None}
         a = con.execute("SELECT * FROM automations WHERE id=?", (r["automation_id"],)).fetchone()
         row = _row(a) if a is not None else None
         why = _queued_consent(row, r, ts)
+        if why and r["recovery"] == RECOVERY_OPEN:
+            verdict = _recover_verdict(row, r, ts)
+            if verdict == "park":
+                _park(con, r)
+                return {"verdict": CLAIM_GONE, "run": None}
+            if verdict == "rebind":
+                _rebind(con, row, r)
+                why = ""
+            elif verdict == "changed":
+                _redecide(con, r, ts)
+                got = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
+                return {"verdict": CLAIM_SETTLED, "run": _run(got)}
+        if not why and r["recovery"] == RECOVERY_OPEN:
+            why = _superseded(con, r)
         if why:
-            con.execute(
-                "UPDATE automation_runs SET state='done', outcome='skipped', reason=?, "
-                "finished_at=? WHERE id=? AND state='queued'",
-                (why, ts, run_id),
-            )
-            _step(con, run_id, "skipped", why)
+            _settle_queued(con, run_id, why, ts)
             got = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
             return {"verdict": CLAIM_SETTLED, "run": _run(got)}
         (active,) = con.execute(
@@ -1566,6 +1847,26 @@ def claim_queued(run_id: str, *, passed: frozenset[str] | set[str] = frozenset()
         ).fetchone()
         if active >= row["config"]["policy"]["max_concurrent"]:
             return {"verdict": CLAIM_CONCURRENCY, "run": None}
+        if not _counted(con, r):
+            # Never counted (kept through a pause, or skipped by the cap): it counts today, or
+            # waits for a day that has room.
+            start, end = model.day_bounds(ts, model.trigger_tz(row["config"]))
+            (fired,) = con.execute(
+                "SELECT COUNT(*) FROM automation_runs WHERE automation_id=? AND counts=1 "
+                "AND created_at>=? AND created_at<?",
+                (r["automation_id"], start, end),
+            ).fetchone()
+            if fired >= row["config"]["policy"]["max_runs_per_day"]:
+                con.execute(
+                    "UPDATE automation_runs SET not_before=?, queue_capacity='retry', reason=? "
+                    "WHERE id=? AND state='queued'",
+                    (end, CAP_DETAIL, run_id),
+                )
+                return {"verdict": CLAIM_GONE, "run": None}
+            # It counts on the day it starts, so the cap bounds what starts, whenever it arrived.
+            con.execute(
+                "UPDATE automation_runs SET counts=1, created_at=? WHERE id=?", (ts, run_id)
+            )
         con.execute(
             "UPDATE automation_runs SET state='dispatching', owner=? WHERE id=? AND state='queued'",
             (owner_token(), run_id),
@@ -1576,6 +1877,21 @@ def claim_queued(run_id: str, *, passed: frozenset[str] | set[str] = frozenset()
             con.execute("UPDATE automations SET queue_episode='' WHERE id=?", (r["automation_id"],))
         got = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
         return {"verdict": CLAIM_RUN, "run": _run(got)}
+
+
+def _counted(con, r: sqlite3.Row) -> bool:
+    """Whether this run's delivery already counted toward a day's cap: by itself, or by an earlier
+    try. A run the recovery does not own is always counted at its admission."""
+    if r["counts"] or r["recovery"] != RECOVERY_OPEN:
+        return True
+    root = r["root"] or r["id"]
+    return (
+        con.execute(
+            "SELECT 1 FROM automation_runs WHERE counts=1 AND (id=? OR root=?) LIMIT 1",
+            (root, root),
+        ).fetchone()
+        is not None
+    )
 
 
 def expire_queued(*, now: float | None = None, max_wait_s: float | None = None) -> list[dict]:
@@ -1592,7 +1908,8 @@ def expire_queued(*, now: float | None = None, max_wait_s: float | None = None) 
         rows = con.execute(
             "SELECT id, automation_id, queue_capacity FROM automation_runs "
             "WHERE state='queued' AND created_at < ? "
-            "ORDER BY created_at, id",
+            # A webhook event is owed until it started (#2481): it waits, and that is told instead.
+            "AND recovery='none' ORDER BY created_at, id",
             (cutoff,),
         ).fetchall()
         if not rows:
@@ -1722,10 +2039,11 @@ def prune_runs(
             r["id"]
             for r in con.execute(
                 "SELECT id FROM ("
-                "  SELECT id, created_at, state, outcome, ROW_NUMBER() OVER ("
+                "  SELECT id, created_at, state, outcome, recovery, ROW_NUMBER() OVER ("
                 "    PARTITION BY automation_id ORDER BY created_at DESC) AS rn"
                 "  FROM automation_runs)"
-                " WHERE state NOT IN ('dispatching','queued')"
+                " WHERE state NOT IN ('dispatching','queued') AND recovery NOT IN "
+                "('open','tell','blocked')"
                 " AND outcome NOT IN ('started','review')"
                 " AND (rn>? OR created_at<?) AND created_at<?",
                 (keep, ts - max_age, ts - RUNS_PROTECTED_S),
@@ -1786,6 +2104,7 @@ def record_delivery(
     source: str | None = None,
     expect_revision: int | None = None,
     now: float | None = None,
+    delivery: str = "",
 ) -> dict | None:
     """A signed delivery that becomes a FINISHED run without an effect (``rejected`` → refused,
     ``ignored``) — ONE transaction (Hermes on #2225).
@@ -1808,8 +2127,11 @@ def record_delivery(
             "SELECT 1 FROM automation_claims WHERE automation_id=? AND slot=?", (aid, slot)
         ).fetchone():
             return None
-        verdict, _why = _eligibility(con, row, manual=False, now=ts)
-        if verdict != "run":
+        launches = ((row["config"] or {}).get("action") or {}).get("kind") == "start_session"
+        verdict, _why = _eligibility(con, row, manual=False, now=ts, hold=launches)
+        # A paused automation still has to say it could not read an event (#2481), and nothing
+        # else: no failure is counted against it.
+        if verdict not in ("run", "hold"):
             return None
         run_id = uuid.uuid4().hex
         scope = {
@@ -1827,7 +2149,7 @@ def record_delivery(
         con.execute(
             "INSERT INTO automation_runs (id, automation_id, trigger, slot, fire_at, catch_up, "
             "covered, state, outcome, reason, scope, inputs, counts, owner, created_at, "
-            "finished_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "finished_at, recovery, delivery) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id,
                 aid,
@@ -1845,18 +2167,364 @@ def record_delivery(
                 "",
                 ts,
                 ts,
+                # It can never be read: never tried again, and told which event it was (#2481).
+                RECOVERY_TELL if launches and outcome == "refused" else RECOVERY_NONE,
+                delivery if launches and outcome == "refused" else "",
             ),
         )
         _step(con, run_id, outcome, reason)
-        if outcome in FAILURE_OUTCOMES:
+        if outcome in FAILURE_OUTCOMES and verdict == "run":
             _settle(con, aid, run_id, outcome)
         got = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
         return _run(got)
 
 
+#: Ignored deliveries kept in an automation's history (the newest).
+IGNORED_KEEP = 50
+
+
+def record_ignored(
+    aid: str, *, slot: str, reason: str, inputs: dict, source: str, now: float | None = None
+) -> None:
+    """A delivery that is the kind of event this automation acts on, and that ONE of its other
+    conditions refused (#2481): in its history with that condition, so a push that starts nothing
+    is never silent. Claims nothing, counts nothing, and the newest `IGNORED_KEEP` are kept."""
+    ts = time.time() if now is None else now
+    with _tx() as con:
+        row = _get(con, aid)
+        if source_of(aid, row["config"]) != source or not row["enabled"]:
+            return
+        if con.execute(
+            "SELECT 1 FROM automation_runs WHERE automation_id=? AND slot=? "
+            "AND outcome='ignored' LIMIT 1",
+            (aid, slot),
+        ).fetchone():
+            return
+        run_id = uuid.uuid4().hex
+        con.execute(
+            "INSERT INTO automation_runs (id, automation_id, trigger, slot, fire_at, catch_up, "
+            "covered, state, outcome, reason, scope, inputs, counts, owner, created_at, "
+            "finished_at) VALUES (?,?,'webhook',?,NULL,0,1,'done','ignored',?,?,?,0,'',?,?)",
+            (run_id, aid, slot, reason[:1000], _scope_json(row), json.dumps(inputs), ts, ts),
+        )
+        _step(con, run_id, "ignored", reason)
+        for old in con.execute(
+            "SELECT id FROM automation_runs WHERE automation_id=? AND outcome='ignored' "
+            "ORDER BY created_at DESC, id LIMIT -1 OFFSET ?",
+            (aid, IGNORED_KEEP),
+        ).fetchall():
+            con.execute("DELETE FROM automation_run_steps WHERE run_id=?", (old["id"],))
+            con.execute("DELETE FROM automation_runs WHERE id=?", (old["id"],))
+
+
 #: The actions a generic webhook delivery starts through `begin_delivery` (#2221 P2), and the
 #: message to HQ (#2221).
 DELIVERY_ACTIONS = ("start_session", "send_to_session", "tell_hq", "plugin")
+
+
+def _note_item(con, aid: str, item: dict, slot: str, received: float, *, known: bool) -> None:
+    """The newest event of one item (#2481). An event older than the newest one (by its own time
+    where both say one, else by when it arrived) never displaces it; neither does a redelivery of a
+    slot already claimed whose time does not say it is newer. A closed item stays closed until an
+    open event newer than the closing one."""
+    subject, at = str(item["subject"]), float(item.get("at") or 0)
+    closed = bool(item.get("closed"))
+    old = con.execute(
+        "SELECT * FROM automation_items WHERE automation_id=? AND subject=?", (aid, subject)
+    ).fetchone()
+    if old is not None:
+        if at and old["at"]:
+            if at < old["at"] or (at == old["at"] and known and old["slot"] != slot):
+                return
+            if at == old["at"] and received < old["received_at"]:
+                return
+        elif received < old["received_at"] or (known and old["slot"] != slot):
+            return
+    con.execute(
+        "INSERT INTO automation_items (automation_id, subject, slot, at, received_at, closed) "
+        "VALUES (?,?,?,?,?,?) ON CONFLICT(automation_id, subject) DO UPDATE SET "
+        "slot=CASE WHEN excluded.slot='' THEN automation_items.slot ELSE excluded.slot END, "
+        "at=excluded.at, received_at=excluded.received_at, closed=excluded.closed",
+        (aid, subject, slot, at, received, int(closed)),
+    )
+
+
+def _closed_since(con, aid: str, item: dict) -> bool:
+    """Whether the item was closed by an event newer than this one (an older event that arrived
+    late never starts anything for it)."""
+    if item.get("closed"):
+        return False  # an automation may act on the closing itself
+    r = con.execute(
+        "SELECT closed FROM automation_items WHERE automation_id=? AND subject=?",
+        (aid, str(item["subject"])),
+    ).fetchone()
+    return r is not None and bool(r["closed"])
+
+
+def note_item(aid: str, item: dict, *, source: str, received_at: float) -> None:
+    """An event the automation does not act on still says its item closed or reopened (#2481). Only
+    an item a run of this automation is about is recorded."""
+    with _tx() as con:
+        row = _get(con, aid)
+        if source_of(aid, row["config"]) != source:
+            return
+        if con.execute(
+            "SELECT 1 FROM automation_items WHERE automation_id=? AND subject=?",
+            (aid, item["subject"]),
+        ).fetchone():
+            _note_item(con, aid, item, "", received_at, known=False)
+
+
+def _drop_superseded(con, aid: str, ts: float) -> None:
+    """Keeping a delivery settles the kept ones it replaces."""
+    for r in con.execute(
+        "SELECT * FROM automation_runs WHERE automation_id=? AND state='queued' "
+        "AND queue_capacity IN ('paused','retry') AND recovery='open'",
+        (aid,),
+    ).fetchall():
+        why = _superseded(con, r)
+        if why:
+            _settle_queued(con, r["id"], why, ts)
+
+
+# ---- recovery (#2481) ---------------------------------------------------------------------------
+
+
+def recovery_candidates(limit: int = 50, *, after: tuple[float, str] | None = None) -> list[dict]:
+    """Finished webhook runs whose effect is not settled yet, oldest first: the recovery pass's
+    whole input, read through its partial index."""
+    a_at, a_id = after if after is not None else (-1.0, "")
+    with _read() as con:
+        return [
+            _run(r)
+            for r in con.execute(
+                f"SELECT * FROM automation_runs WHERE {_LIVE_SQL} "  # noqa: S608
+                "AND state='done' AND "
+                "(created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at, id LIMIT ?",
+                (a_at, a_at, a_id, limit),
+            )
+        ]
+
+
+def settle_recovery(run_id: str, why: str = "", *, state: str = RECOVERY_SETTLED) -> bool:
+    """Nothing more is owed for this run (or, ``blocked``, nothing until what decides it changes).
+    Idempotent."""
+    with _tx() as con:
+        cur = con.execute(
+            f"UPDATE automation_runs SET recovery=? WHERE id=? AND {_LIVE_SQL} "  # noqa: S608
+            "AND state='done' AND recovery!=?",
+            (state, run_id, state),
+        )
+        if cur.rowcount == 1 and why:
+            _step(con, run_id, "recovery", why)
+        return cur.rowcount == 1
+
+
+def retry_run(run_id: str, *, now: float | None = None) -> dict:
+    """The next run of a delivery PROVED to have had no effect (the caller holds that proof) — ONE
+    transaction, so a crash leaves either the old state or exactly one new run.
+
+    Inside it: the run is still unsettled and still the newest of its claim; the automation is on;
+    and no newer event replaced it. Then the next one is ``queued`` (kept, while the automation is
+    paused), the claim moves to it and the old run is settled. What decided the delivery changed →
+    it is decided again. Returns ``{"verdict", "run"}``: ``retried`` | ``gone`` | ``settled`` (not
+    owed, or decided again)."""
+    ts = time.time() if now is None else now
+    with _tx() as con:
+        r = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
+        if r is None or r["recovery"] != RECOVERY_OPEN or r["state"] != "done":
+            return {"verdict": "gone", "run": None}
+        aid = r["automation_id"]
+        claim = con.execute(
+            "SELECT run_id FROM automation_claims WHERE automation_id=? AND slot=?",
+            (aid, r["slot"]),
+        ).fetchone()
+
+        def settle(why: str) -> dict:
+            con.execute("UPDATE automation_runs SET recovery='settled' WHERE id=?", (run_id,))
+            _step(con, run_id, "recovery", why)
+            return {"verdict": "settled", "run": None}
+
+        if claim is None:
+            return settle("not tried again: its claim is gone")
+        if claim["run_id"] != run_id:
+            return settle("not tried again: another run took this event")
+        a = con.execute("SELECT * FROM automations WHERE id=?", (aid,)).fetchone()
+        row = _row(a) if a is not None else None
+        verdict = _recover_verdict(row, r, ts)
+        if verdict == "off":
+            return settle("not tried again: the automation was turned off, deleted or expired")
+        why = _superseded(con, r)
+        if why:
+            return settle(f"not tried again: {why.removeprefix('skipped: ')}")
+        if verdict == "changed":
+            _redecide(con, r, ts)
+            return {"verdict": "settled", "run": None}
+        root = r["root"] or run_id
+        # Skipped or stopped before any launch is not a try: nothing was attempted.
+        attempt = int(r["attempt"]) + (0 if r["outcome"] in ("skipped", "stopped") else 1)
+        (runs,) = con.execute(
+            "SELECT COUNT(*) FROM automation_runs WHERE id=? OR root=?", (root, root)
+        ).fetchone()
+        new_id = uuid.uuid4().hex
+        delay = RECOVERY_DELAYS_S[min(runs, len(RECOVERY_DELAYS_S)) - 1]
+        park = verdict == "park"
+        detail = PARKED_DETAIL if park else f"trying again (try {attempt})"
+        inputs = _loads(r["inputs"], {})
+        con.execute(
+            "INSERT INTO automation_runs (id, automation_id, trigger, slot, fire_at, catch_up, "
+            "covered, state, outcome, reason, scope, inputs, counts, owner, created_at, "
+            "finished_at, queue_capacity, attempt, root, not_before, subject, recovery, delivery) "
+            "VALUES (?,?,?,?,NULL,0,1,'queued','',?,?,?,0,'',?,NULL,?,?,?,?,?,'open',?)",
+            (
+                new_id,
+                aid,
+                r["trigger"],
+                r["slot"],
+                detail,
+                r["scope"] if park else _scope_json(row),
+                json.dumps({k: inputs[k] for k in ADMISSION_INPUTS if k in inputs}),
+                ts,
+                "paused" if park else "retry",
+                attempt,
+                root,
+                ts + delay,
+                r["subject"],
+                r["delivery"],
+            ),
+        )
+        con.execute(
+            "INSERT INTO automation_claims (automation_id, slot, fire_at, claimed_at, run_id) "
+            "VALUES (?,?,NULL,?,?) ON CONFLICT(automation_id, slot) "
+            "DO UPDATE SET run_id=excluded.run_id",
+            (aid, r["slot"], ts, new_id),
+        )
+        con.execute("UPDATE automation_runs SET recovery='settled' WHERE id=?", (run_id,))
+        _step(con, run_id, "recovery", f"tried again as run {new_id}")
+        _step(con, new_id, "queued", f"{detail}; the earlier run: {run_id}")
+        got = con.execute("SELECT * FROM automation_runs WHERE id=?", (new_id,)).fetchone()
+        return {"verdict": "retried", "run": _run(got)}
+
+
+def unblock(run_id: str, *, now: float | None = None) -> str:
+    """A ``blocked`` event (its values can't be read): decided again once what decides it changed;
+    settled once the automation is off or a newer event replaced it; else left. ONE transaction."""
+    ts = time.time() if now is None else now
+    with _tx() as con:
+        r = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
+        if r is None or r["recovery"] != RECOVERY_BLOCKED:
+            return "gone"
+        a = con.execute("SELECT * FROM automations WHERE id=?", (r["automation_id"],)).fetchone()
+        verdict = _recover_verdict(_row(a) if a is not None else None, r, ts)
+        if verdict == "changed":
+            _redecide(con, r, ts)
+            return "redecided"
+        if verdict == "off" or _superseded(con, r):
+            con.execute("UPDATE automation_runs SET recovery='settled' WHERE id=?", (run_id,))
+            return "settled"
+        return "blocked"
+
+
+def superseded(run_id: str) -> str:
+    with _read() as con:
+        r = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
+        return "" if r is None else _superseded(con, r)
+
+
+def live_deliveries() -> set[str]:
+    """The inbox entries something still needs: a run that is not settled, or a decision owed."""
+    with _read() as con:
+        return {
+            r[0]
+            for r in con.execute(
+                f"SELECT delivery FROM automation_runs WHERE {_LIVE_SQL} "  # noqa: S608
+                "AND delivery!='' UNION SELECT delivery FROM webhook_redecide"
+            )
+        }
+
+
+def to_redecide(limit: int = 5000) -> list[tuple[str, str]]:
+    with _read() as con:
+        return [
+            (r["delivery"], r["automation_id"])
+            for r in con.execute(
+                "SELECT delivery, automation_id FROM webhook_redecide "
+                "ORDER BY delivery, automation_id LIMIT ?",
+                (limit,),
+            )
+        ]
+
+
+def redecided(delivery: str, aid: str) -> None:
+    with _tx() as con:
+        con.execute(
+            "DELETE FROM webhook_redecide WHERE delivery=? AND automation_id=?", (delivery, aid)
+        )
+
+
+def waiting_long(*, now: float, limit: int = 50) -> list[dict]:
+    """Webhook events that have waited `RECOVERY_TELL_S` for a slot or a retry (a kept one waits for
+    the operator, who is told separately)."""
+    with _read() as con:
+        return [
+            _run(r)
+            for r in con.execute(
+                "SELECT * FROM automation_runs WHERE state='queued' AND recovery='open' "
+                "AND queue_capacity!='paused' AND reason!=? AND created_at < ? "
+                "ORDER BY created_at LIMIT ?",
+                (CAP_DETAIL, now - RECOVERY_TELL_S, limit),
+            )
+        ]
+
+
+def capped_automations() -> list[dict]:
+    """``[{"id", "name", "events", "until"}]``: automations whose daily cap holds events back."""
+    with _read() as con:
+        return [
+            dict(r)
+            for r in con.execute(
+                "SELECT a.id, a.name, COUNT(*) AS events, CAST(MIN(r.not_before) AS INTEGER) "
+                "AS until FROM automation_runs r JOIN automations a ON a.id=r.automation_id "
+                "WHERE r.state='queued' AND r.recovery='open' AND r.reason=? GROUP BY a.id",
+                (CAP_DETAIL,),
+            )
+        ]
+
+
+def held_automations() -> list[dict]:
+    """``[{"id", "name", "events", "key"}]``: automations that keep events because they stopped by
+    themselves (paused after failures, waiting for approval) — never one the operator paused."""
+    with _read() as con:
+        out = []
+        for a in con.execute(
+            "SELECT a.*, COUNT(*) AS events FROM automation_runs r JOIN automations a "
+            "ON a.id=r.automation_id WHERE r.state='queued' AND r.queue_capacity='paused' "
+            "GROUP BY a.id"
+        ).fetchall():
+            row = _row(a)
+            if row["paused"] and row["paused_reason"] == PAUSED_BY_OPERATOR:
+                continue
+            out.append(
+                {
+                    "id": row["id"],
+                    "name": row["name"],
+                    "events": int(a["events"]),
+                    "why": row["reapproval_reason"] or row["paused_reason"],
+                    "key": f"automation:{row['id']}:held:{row['revision']}",
+                }
+            )
+        return out
+
+
+def parked_count(aid: str) -> int:
+    with _read() as con:
+        return int(
+            con.execute(
+                "SELECT COUNT(*) FROM automation_runs WHERE automation_id=? AND state='queued' "
+                "AND queue_capacity='paused'",
+                (aid,),
+            ).fetchone()[0]
+        )
 
 
 def begin_delivery(
@@ -1867,6 +2535,9 @@ def begin_delivery(
     inputs: dict,
     source: str,
     now: float | None = None,
+    item: dict | None = None,
+    received_at: float | None = None,
+    delivery: str = "",
 ) -> dict:
     """A generic webhook delivery's admission (#2221 P2) — ONE transaction, before any effect.
 
@@ -1877,8 +2548,13 @@ def begin_delivery(
     consent / pause / expiry / daily cap / concurrency like every run (`_eligibility`), and records
     the run ``dispatching`` with ``inputs`` (the event label and the typed delivered values). A
     daily-cap or concurrency SKIP records the run WITHOUT consuming the claim, so a redeliver can
-    still run. Returns ``{"run", "claimed", "reason"}``."""
+    still run. Returns ``{"run", "claimed", "reason"}``.
+
+    Recovery (#2481), a delivery that starts a session: a paused automation, or one that needs
+    approval, KEEPS it (``queued``, capacity ``paused``, claimed, not counted). ``item``
+    (`webhook_events.item_of`) names the thing it is about, whose newest event this records."""
     ts = time.time() if now is None else now
+    received = ts if received_at is None else received_at
     with _tx() as con:
         row = _get(con, aid)
         config = row["config"] or {}
@@ -1893,14 +2569,21 @@ def begin_delivery(
                 "stale_config": True,
                 "reason": "the automation changed while the delivery was being checked",
             }
-        if con.execute(
+        claimed = con.execute(
             "SELECT 1 FROM automation_claims WHERE automation_id=? AND slot=?", (aid, slot)
-        ).fetchone():
+        ).fetchone()
+        if item is not None:
+            _note_item(con, aid, item, slot, received, known=claimed is not None)
+        if claimed:
             return {"run": None, "claimed": False, "reason": "this delivery was already handled"}
         # A delivery that would launch a session over `max_concurrent` waits in the automation
         # queue instead of being skipped (#2422); every other action keeps its skip.
         launches = (config.get("action") or {}).get("kind") == "start_session"
-        verdict, reason = _eligibility(con, row, manual=False, now=ts, queue_concurrency=launches)
+        verdict, reason = _eligibility(
+            con, row, manual=False, now=ts, queue_concurrency=launches, hold=launches
+        )
+        if verdict != "no" and item is not None and _closed_since(con, aid, item):
+            return {"run": None, "claimed": False, "reason": CLOSED_REASON}
         if verdict == "no":
             return {"run": None, "claimed": False, "reason": reason}
         run_id = uuid.uuid4().hex
@@ -1911,7 +2594,13 @@ def begin_delivery(
             "consented_at": row["consented_at"],
             "revision": row["revision"],
         }
-        queued = verdict == "queue"
+        # The daily cap never drops an event that would start a session (#2481): it is claimed and
+        # waits for the next day.
+        capped = launches and verdict == "skip"
+        if capped:
+            reason = CAP_DETAIL
+        held = verdict == "hold"
+        queued = verdict == "queue" or held or capped
         run = verdict == "run"
         if run or queued:
             con.execute(
@@ -1919,10 +2608,12 @@ def begin_delivery(
                 "VALUES (?,?,?,?,?)",
                 (aid, slot, None, ts, run_id),
             )
+        subject = str((item or {}).get("subject") or "")
         con.execute(
             "INSERT INTO automation_runs (id, automation_id, trigger, slot, fire_at, catch_up, "
             "covered, state, outcome, reason, scope, inputs, counts, owner, created_at, "
-            "finished_at, queue_capacity) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "finished_at, queue_capacity, subject, recovery, delivery) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id,
                 aid,
@@ -1936,19 +2627,27 @@ def begin_delivery(
                 reason,
                 json.dumps(scope),
                 json.dumps(inputs),
-                1 if run or queued else 0,
+                1 if run or verdict == "queue" else 0,
                 owner_token() if run else "",
                 ts,
                 None if run or queued else ts,
-                "concurrency" if queued else "",
+                "paused" if held else "retry" if capped else "concurrency" if queued else "",
+                subject,
+                RECOVERY_OPEN if launches else RECOVERY_NONE,
+                delivery if launches else "",
             ),
         )
+        if capped:
+            _start, end = model.day_bounds(ts, model.trigger_tz(row["config"]))
+            con.execute("UPDATE automation_runs SET not_before=? WHERE id=?", (end, run_id))
+        if held or capped:
+            _drop_superseded(con, aid, ts)
         # Recorded, NOT claimed when skipped: the delivery may come again (redeliver) and then run.
         # A queued one IS claimed and counted once: it runs when its turn comes.
         _step(
             con, run_id, "claimed" if run or queued else "skipped", reason or "a webhook delivery"
         )
         if queued:
-            _step(con, run_id, "queued", reason)
+            _step(con, run_id, "kept" if held or capped else "queued", reason)
         got = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
         return {"run": _run(got), "claimed": run or queued, "reason": reason}

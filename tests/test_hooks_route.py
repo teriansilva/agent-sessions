@@ -171,7 +171,7 @@ def client(monkeypatch):
     async def _nothing():
         return None
 
-    def handle(aid, body, headers, registry=None, source=None):
+    def handle(aid, body, headers, registry=None, source=None, **_kw):
         # Recorded at the CALL, which the route makes before it answers; the coroutine it
         # schedules may run after the response.
         handled.append((aid, body, headers))
@@ -312,13 +312,47 @@ def test_the_kill_switch_refuses_every_delivery(client, monkeypatch):
     assert client.handled == []
 
 
-def test_deliveries_are_rate_limited_per_webhook_after_the_signature(client, monkeypatch):
+def test_a_signed_delivery_is_never_refused_for_its_rate(client):
     _made()
-    monkeypatch.setattr(hooks._PER, "limit", 2)
     body = json.dumps(_pr()).encode()
     sig = _sign(body, WH["secret"])
-    codes = [_post(client, WH["wid"], body, sig).status_code for _ in range(3)]
-    assert codes == [202, 202, 429]
+    codes = {_post(client, WH["wid"], body, sig).status_code for _ in range(200)}
+    assert codes == {202}
+
+
+def test_unsigned_traffic_is_bounded_and_never_crowds_out_a_signed_delivery(client, monkeypatch):
+    _made()
+    body = json.dumps(_pr()).encode()
+    noted: list[str] = []
+    monkeypatch.setattr(webhooks, "note_unsigned", lambda wid: noted.append(wid))
+    monkeypatch.setattr(hooks._UNSIGNED, "limit", 3)
+    bad = [_post(client, WH["wid"], body, "0" * 64) for _ in range(6)]
+    assert [r.status_code for r in bad] == [404] * 3 + [429] * 3
+    assert len(noted) == 3, "past the rate it costs no write"
+    # The same answer for an id that does not exist: nothing can be enumerated.
+    assert _post(client, "nosuchwebhook", body, "0" * 64).status_code == 429
+    assert _post(client, WH["wid"], body, _sign(body, WH["secret"])).status_code == 202
+
+
+def test_a_body_that_never_arrives_is_given_up(client, monkeypatch):
+    async def forever(_request):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(hooks, "_read_capped", forever)
+    monkeypatch.setattr(hooks, "READ_S", 0.05)
+    assert _post(client, WH["wid"], b"{}", "0" * 64).status_code == 408
+
+
+def test_targets_that_cannot_be_read_answer_503_and_acknowledge_nothing(client, monkeypatch):
+    _made()
+    body = json.dumps(_pr()).encode()
+
+    def broken(_wid):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(webhooks, "consumers", broken)
+    assert _post(client, WH["wid"], body, _sign(body, WH["secret"])).status_code == 503
+    assert client.handled == []
 
 
 def test_a_webhook_in_use_cannot_be_deleted():

@@ -246,7 +246,12 @@ async def test_start_session_creates_one_api_session_and_one_fenced_first_turn(p
     key = f"{CLAUDE}:{session_id}"
     recorded = store.get_run(run["id"])
     assert recorded["session_key"] == key
-    assert [s["step"] for s in recorded["steps"]][1:4] == ["launched", "started", "briefed"]
+    assert [s["step"] for s in recorded["steps"]][1:5] == [
+        "launching",
+        "launched",
+        "started",
+        "briefed",
+    ]
     assert store.origins()[key]["name"] == "morning session"
     snap = await runtime.snapshot(key)
     assert not snap["bypass"], "an automation's API session never skips permission prompts"

@@ -80,6 +80,7 @@ for _k in (
 STORE_ENV_PATHS: dict[str, str] = {
     "AGENT_SESSIONS_MISSIONS_DB": ".config/agent-sessions/missions.db",
     "AGENT_SESSIONS_AUTOMATIONS_DB": ".config/agent-sessions/automations.db",  # #1201
+    "AGENT_SESSIONS_WEBHOOK_INBOX": ".config/agent-sessions/webhook-inbox",  # #2481
     "AGENT_SESSIONS_SPECIALISTS_DB": ".config/agent-sessions/specialists.db",  # #1693
     "AGENT_SESSIONS_MISSION_PLANS_DB": ".config/agent-sessions/mission-plans.db",  # #1924
     "AGENT_SESSIONS_SHARES_DB": ".config/agent-sessions/shares.db",  # #1404 public links

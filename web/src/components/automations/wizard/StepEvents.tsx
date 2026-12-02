@@ -187,8 +187,16 @@ export function StepEvents({
   );
 }
 
-/** The fields that name one pull request revision, when the last delivery has them. */
-const PR_REVISION = ["repository.full_name", "pull_request.number", "pull_request.head.sha"];
+/** The fields that name one pull request revision, when the last delivery has them: a push, a new
+ *  base and an edited title or description each make a new one (#2481). */
+const PR_REVISION = [
+  "repository.full_name",
+  "pull_request.number",
+  "pull_request.head.sha",
+  "pull_request.title",
+  "pull_request.body",
+  "pull_request.base.ref",
+];
 
 /** "Run once per" (#2222): the delivery fields whose values, together, make a run's claim. One run
  *  per distinct combination: a re-sent delivery with the same values (a CI re-send of the same pull

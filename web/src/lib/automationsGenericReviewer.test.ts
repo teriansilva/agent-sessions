@@ -24,7 +24,14 @@ import {
 const ENGINES = fixture.engines as EngineInfo[];
 const API = ENGINES.find((e) => e.runtime === "api" && (e.status ?? "active") === "active")!;
 const API2 = ENGINES.find((e) => e.runtime === "api" && e.id !== API.id)!;
-const REVISION = ["repository.full_name", "pull_request.number", "pull_request.head.sha"];
+const REVISION = [
+  "repository.full_name",
+  "pull_request.number",
+  "pull_request.head.sha",
+  "pull_request.title",
+  "pull_request.body",
+  "pull_request.base.ref",
+];
 
 afterEach(() => setRoster(ENGINES));
 
@@ -92,7 +99,7 @@ describe("the checks mirror the server's", () => {
     expect(oncePerProblems(["labels[].name"])[0]).toMatch(/not a list/);
     expect(oncePerProblems(["a", "a"])[0]).toMatch(/already chosen/);
     expect(oncePerProblems(["@x"])[0]).toMatch(/pick a field/);
-    expect(oncePerProblems(["a", "b", "c", "d", "e"])[0]).toMatch(`at most ${ONCE_PER_MAX}`);
+    expect(oncePerProblems([..."abcdefghi"])[0]).toMatch(`at most ${ONCE_PER_MAX}`);
     expect(stepProblems(sessionForm({ oncePer: ["labels[].name"] })).events).toHaveLength(1);
   });
 

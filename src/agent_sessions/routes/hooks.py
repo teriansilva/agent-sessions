@@ -9,12 +9,16 @@ header form (`webhooks.signature_header`). No provider is configured or needed.
 * **Uniform 404.** An unknown or malformed id, a webhook with no secret, and a missing or bad
   signature all answer the same body, each after one HMAC: nothing can be enumerated. A bad
   signature for an existing webhook is counted on it.
-* **Bounded.** The body is read incrementally and refused (413) past `forge_hook.BODY_MAX`; a global
-  rate limit runs before anything is looked up (429), a per-webhook one after the signature.
+* **Bounded, and never at a signed delivery's cost** (#2481). The body is read incrementally and
+  refused (413) past `forge_hook.BODY_MAX`, within `READ_S` (408), `READS` at a time.
+  A rate limit answers 429 only to what carried no valid signature, so unsigned traffic can't crowd
+  out a signed delivery; a signed one is kept, within the inbox's own bound.
 * **Recorded once, decided per automation.** A verified delivery updates the webhook's last delivery
   (time, event label, and its SHAPE — field names and types, never values), then each target
   automation decides on its own (`webhook_actions.handle`). A list webhook accepts deliveries
   before any automation uses it, so a test delivery can teach the wizard its fields.
+* **Kept before it is acknowledged** (#2481): the delivery is sealed in the inbox
+  (`webhook_inbox`) before the 202; one that can't be kept answers 503.
 * **No echo.** 202 ``{"accepted": true}``. **Kill switch:** ``AGENT_SESSIONS_AUTOMATION_LOOP=0``
   refuses every delivery (503).
 """
@@ -33,7 +37,7 @@ import time
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import automation_runner, forge_hook, webhook_actions, webhooks
+from .. import automation_runner, forge_hook, webhook_actions, webhook_inbox, webhooks
 from .. import automations_store as store
 from ..transient import is_transient
 
@@ -43,9 +47,14 @@ log = logging.getLogger("agent_sessions.routes.hooks")
 RETIRED_PREFIX = "/hooks/a/"
 LIST_PREFIX = "/hooks/w/"
 _ID_RE = re.compile(r"^[a-z0-9]{1,64}$")
-#: Deliveries a minute: per automation (after the signature) and across all of them (before).
-PER_AUTOMATION_PER_MIN = 30
-GLOBAL_PER_MIN = 120
+#: Requests WITHOUT a valid signature that are answered (and counted on their webhook) a minute;
+#: more are 429 and cost no write. A signed delivery is never refused for its rate.
+UNSIGNED_PER_MIN = 120
+#: Bodies read at a time, and how long one may take to arrive: what bounds unsigned traffic's cost.
+READS = 16
+READ_S = 10.0
+#: How long the answer waits for the delivery's shape to be recorded.
+NOTE_WAIT_S = 0.5
 _NOT_FOUND = {"detail": "Not Found"}
 _NO_STORE = {"Cache-Control": "no-store"}
 #: A stand-in secret, so a delivery for nothing still costs one HMAC (the same timing class).
@@ -74,17 +83,32 @@ class _Window:
         return True
 
 
-_GLOBAL = _Window(GLOBAL_PER_MIN)
-_PER = _Window(PER_AUTOMATION_PER_MIN)
+_UNSIGNED = _Window(UNSIGNED_PER_MIN)
+_READING: dict[int, asyncio.Semaphore] = {}
+
+
+def _reading() -> asyncio.Semaphore:
+    """The running loop's reading slots (a semaphore belongs to one loop)."""
+    loop = id(asyncio.get_running_loop())
+    if loop not in _READING:
+        _READING.clear()
+        _READING[loop] = asyncio.Semaphore(READS)
+    return _READING[loop]
 
 
 def reset_for_tests() -> None:
-    _GLOBAL._seen.clear()
-    _PER._seen.clear()
+    _UNSIGNED._seen.clear()
 
 
 def _not_found() -> JSONResponse:
     return JSONResponse(_NOT_FOUND, status_code=404, headers=_NO_STORE)
+
+
+def _refuse_unsigned() -> JSONResponse:
+    """What carried no valid signature: the uniform 404, or past the rate 429, whatever the id."""
+    if not _UNSIGNED.allow("*", time.monotonic()):
+        return JSONResponse({"detail": "slow down"}, status_code=429, headers=_NO_STORE)
+    return _not_found()
 
 
 async def _read_capped(request: Request) -> bytes | None:
@@ -137,20 +161,68 @@ def _event_label(headers: dict) -> str:
     return "delivery"
 
 
+def _task(coro, name: str) -> asyncio.Task:
+    task = asyncio.get_running_loop().create_task(coro, name=name)
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+    return task
+
+
+async def _received(wid: str, headers: dict, body: bytes) -> None:
+    with contextlib.suppress(Exception):
+        await asyncio.to_thread(
+            webhooks.note_delivery, wid, _event_label(headers), "received", shape=_shape(body)
+        )
+
+
+async def _decide(
+    noted: asyncio.Task,
+    entry: str,
+    targets: list[str],
+    body: bytes,
+    headers: dict,
+    wid: str,
+    registry,
+) -> None:
+    """Hand a kept delivery to each automation it is for, each deciding alone. Its inbox entry goes
+    once all of them decided; otherwise the scheduler's owner decides the rest."""
+    await asyncio.wait({noted})  # its note comes before what it started
+    try:
+        got = await asyncio.gather(
+            *(
+                webhook_actions.handle(
+                    aid,
+                    body,
+                    headers,
+                    registry=registry,
+                    source=wid,
+                    entry=webhook_inbox.base(entry),
+                )
+                for aid in targets
+            )
+        )
+        if all(got):
+            with contextlib.suppress(Exception):  # left as undecided: decided again, harmlessly
+                await asyncio.to_thread(webhook_inbox.decided, entry)
+    finally:
+        webhook_inbox.release(entry)
+
+
 def register(app: FastAPI, *, registry=None) -> None:
     async def _deliver(request: Request, wid: str | None, targets) -> JSONResponse:
         """One signed delivery to webhook ``wid``: verified once, recorded once (time, event label,
         shape — never values), then handed to each target automation, each deciding alone."""
-        now = time.monotonic()
-        if not _GLOBAL.allow("*", now):
-            return JSONResponse({"detail": "slow down"}, status_code=429, headers=_NO_STORE)
         if not automation_runner.loop_enabled():
             return JSONResponse(
                 {"detail": "automations are switched off on this server"},
                 status_code=503,
                 headers=_NO_STORE,
             )
-        body = await _read_capped(request)
+        try:
+            async with _reading():
+                body = await asyncio.wait_for(_read_capped(request), READ_S)
+        except TimeoutError:
+            return JSONResponse({"detail": "too slow"}, status_code=408, headers=_NO_STORE)
         if body is None:
             return JSONResponse({"detail": "too large"}, status_code=413, headers=_NO_STORE)
         try:
@@ -164,32 +236,35 @@ def register(app: FastAPI, *, registry=None) -> None:
         if not secrets:
             # The same HMAC an existing webhook would cost, then the same answer.
             forge_hook.signature_ok(body, header, [_DUMMY])
-            return _not_found()
+            return _refuse_unsigned()
         if not forge_hook.signature_ok(body, header, secrets):
-            with contextlib.suppress(Exception):
-                await asyncio.to_thread(webhooks.note_unsigned, wid)
-            return _not_found()
-        if not _PER.allow(wid, now):
-            return JSONResponse({"detail": "slow down"}, status_code=429, headers=_NO_STORE)
+            refused = _refuse_unsigned()
+            if refused.status_code == 404:
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(webhooks.note_unsigned, wid)
+            return refused
         headers = {k.lower(): v for k, v in request.headers.items()}
-        with contextlib.suppress(Exception):
-            await asyncio.to_thread(
-                webhooks.note_delivery, wid, _event_label(headers), "received", shape=_shape(body)
-            )
+        # KEPT BEFORE IT IS ACKNOWLEDGED (#2481), for the automations that listen now. What can't be
+        # read or written is refused, never lost.
         try:
-            aids = await asyncio.to_thread(targets)
-        except Exception as exc:
-            if not _cannot_answer(exc):
-                raise
-            log.warning("webhook %s: verified, but its automations can't be read (%s)", wid, exc)
-            return _unavailable()
-        for aid in aids:
-            task = asyncio.get_running_loop().create_task(
-                webhook_actions.handle(aid, body, headers, registry=registry, source=wid),
-                name=f"webhook:{wid}:{aid}",
+            wanted = await asyncio.to_thread(targets)
+            entry = (
+                await asyncio.to_thread(webhook_inbox.put, wid, body, _event_label(headers), wanted)
+                if wanted
+                else None
             )
-            _TASKS.add(task)
-            task.add_done_callback(_TASKS.discard)
+        except Exception:  # noqa: BLE001 — a store or an inbox that can't take it now
+            log.warning("webhook %s: a delivery could not be kept", wid, exc_info=True)
+            return _unavailable()
+        # Recorded (shape, never values) beside the answer: a locked store must not make the sender
+        # give up on a delivery that is kept already (a forge waits a few seconds).
+        noted = _task(_received(wid, headers, body), f"webhook:{wid}:received")
+        if entry is not None:
+            _task(
+                _decide(noted, entry, wanted, body, headers, wid, registry),
+                f"webhook:{wid}:{entry}",
+            )
+        await asyncio.wait({noted}, timeout=NOTE_WAIT_S)
         return JSONResponse({"accepted": True}, status_code=202, headers=_NO_STORE)
 
     @app.post(RETIRED_PREFIX + "{aid}")

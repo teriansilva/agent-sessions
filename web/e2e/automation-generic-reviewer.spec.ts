@@ -12,7 +12,14 @@ import { PR_SHAPE, mockWebhooks, webhook } from "./webhooks";
 
 type Json = Record<string, unknown>;
 
-const REVISION = ["repository.full_name", "pull_request.number", "pull_request.head.sha"];
+const REVISION = [
+  "repository.full_name",
+  "pull_request.number",
+  "pull_request.head.sha",
+  "pull_request.title",
+  "pull_request.body",
+  "pull_request.base.ref",
+];
 
 const REPO_HOOK = webhook({
   id: "3d4e5f6a7b8c9d0e",
@@ -23,6 +30,9 @@ const REPO_HOOK = webhook({
     ...PR_SHAPE,
     { path: "pull_request.number", type: "number" },
     { path: "pull_request.head.sha", type: "text" },
+    { path: "pull_request.title", type: "text" },
+    { path: "pull_request.body", type: "text" },
+    { path: "pull_request.base.ref", type: "text" },
   ],
 });
 
@@ -87,7 +97,7 @@ test("once per PR revision, as a pinned specialist: the fields, their checks, an
   await expect(page.getByTestId("once-revision")).toHaveCount(0);
   // A list field is refused here, as the server refuses it; removing it clears the problem.
   await page.getByTestId("once-add").click();
-  await page.getByTestId("once-path").nth(3).fill("pull_request.labels[].name");
+  await page.getByTestId("once-path").nth(REVISION.length).fill("pull_request.labels[].name");
   await expect(page.getByRole("status").filter({ hasText: "a value comes from one field, not a list" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Remove pull_request.labels[].name" }).click();

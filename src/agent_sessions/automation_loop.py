@@ -34,7 +34,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import automation_queue, missions, webhook_actions
+from . import automation_queue, automation_recovery, missions, webhook_inbox
 from . import automation_runner as runner
 from . import automations as model
 from . import automations_store as store
@@ -149,7 +149,6 @@ class Scheduler:
             # whose outcome the store refused lives only in this process's memory, so no owner
             # could ever record it — and the owner never touches a live peer's run (#1201 review).
             await runner.retry_unsettled()
-            await webhook_actions.retry_unrecorded()
             return {"owner": False, "fired": []}
         # EVERY tick, not only at takeover: a peer that dies during its own Run now leaves a run
         # only an owner can settle. Runs of a live owner are never touched.
@@ -157,9 +156,9 @@ class Scheduler:
         if ids:
             log.warning("automations: %d interrupted run(s) recorded, none replayed", len(ids))
         await runner.retry_unsettled()
-        await webhook_actions.retry_unrecorded()
         await self._sync_missions()
         await self._close_finished(now)
+        await self._recover(now)
         # The automation queue (#2422) BEFORE new slots fire: older waiters go first, and expiry
         # runs every tick whatever the line looks like.
         try:
@@ -304,6 +303,25 @@ class Scheduler:
             res = await asyncio.to_thread(store.conclude, run["id"], outcome, reason)
             if res:
                 await asyncio.to_thread(runner.notify, res)
+
+    async def _recover(self, now: float) -> None:
+        """Deliveries left in the inbox, then runs that never had their effect (#2481). BEFORE the
+        queue's drain, so what is owed joins the line in this tick."""
+        from . import webhook_actions
+
+        try:
+            await webhook_inbox.drain(
+                webhook_actions.handle,
+                registry=self.registry,
+                notify=automation_recovery.ring_lost,
+                now=now,
+            )
+        except Exception:  # noqa: BLE001 — retried next tick
+            log.warning("automations: the webhook inbox failed", exc_info=True)
+        try:
+            await automation_recovery.recover(now=now)
+        except Exception:  # noqa: BLE001 — retried next tick
+            log.warning("automations: the recovery pass failed", exc_info=True)
 
     async def _close_finished(self, now: float) -> None:
         """Close and archive the sessions of runs approved with "close the session when it's done"

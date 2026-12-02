@@ -442,7 +442,9 @@ def _simple(aid: str, verb: str) -> dict:
         if not row["enabled"]:
             raise model.AutomationError("this automation is off; enable it first", status=409)
         if verb == "pause":
-            return None if row["paused"] else {"paused": 1, "paused_reason": "paused by you"}
+            if row["paused"]:
+                return None
+            return {"paused": 1, "paused_reason": store.PAUSED_BY_OPERATOR}
         if verb != "resume":
             raise ValueError(f"unknown automation verb {verb!r}")
         if row["needs_reapproval"]:
@@ -450,7 +452,8 @@ def _simple(aid: str, verb: str) -> dict:
                 "this automation needs your approval again — enable it with consent",
                 status=409,
             )
-        # Resuming never replays what the pause skipped: slots count from now.
+        # Resuming never replays the SCHEDULE a pause skipped: slots count from now. Webhook events
+        # kept through the pause (#2481) run as they were delivered.
         return {"paused": 0, "paused_reason": "", "consecutive_failures": 0, "active_since": now}
 
     store.get(aid)  # exists (and well-formed) BEFORE any lock file is created for it

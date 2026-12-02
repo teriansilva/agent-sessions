@@ -21,12 +21,12 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 
-from . import automation_queue, forge_hook, webhook_events, webhooks
+from . import automation_queue, forge_hook, webhook_events
 from . import automation_runner as runner
 from . import automations as model
 from . import automations_store as store
-from .transient import is_transient
 
 log = logging.getLogger("agent_sessions.webhook_actions")
 
@@ -42,67 +42,63 @@ def _label(headers: dict) -> str:
     return "delivery"
 
 
-#: The sender has its 202 by now and sends nothing again, so a delivery is not given up on the first
-#: store that can't answer (#2479): the waits between attempts, about two minutes in all. In memory:
-#: a process that ends meanwhile loses it.
-RETRY_S = (0.5, 2.0, 5.0, 15.0, 30.0, 60.0)
-#: Times an automation may change under one delivery before that is given up.
-CHANGED_MAX = 5
-CHANGED_PAUSE_S = 0.2
-NOT_HANDLED = "not handled: {why}; send it again"
-#: Deliveries given up whose note the store refused too: ``{webhook: (event label, note)}``, the
-#: newest per webhook, never a body. Written by the next tick (`retry_unrecorded`).
-_UNRECORDED: dict[str, tuple[str, str]] = {}
-
-
 async def handle(
-    aid: str, body: bytes, headers: dict, *, registry, source: str | None = None
-) -> None:
-    """Act on one VERIFIED delivery that came through webhook ``source``. Never raises. A store
-    that can't answer right now is asked again (`RETRY_S`): the admission is one transaction that
-    claims the delivery, so asking again starts nothing twice. One given up is noted on its
-    webhook, never only in the log."""
-    if source is None:
-        return  # only a webhook from the list feeds a generic action
-    waits, changed = list(RETRY_S), 0
-    while True:
-        try:
-            if not await _handle_once(aid, body, headers, registry=registry, source=source):
-                return
-            changed += 1
-            if changed >= CHANGED_MAX:
-                why = "the automation kept changing"
-                break
-            pause = CHANGED_PAUSE_S
-        except store.NotFound:
-            return  # deleted since it was routed: nothing to act
-        except Exception as exc:  # noqa: BLE001 — a delivery must never take the app down
-            if not is_transient(exc) or not waits:
-                log.warning("automation %s: delivery handling failed", aid, exc_info=True)
-                why = f"it could not be read or recorded ({type(exc).__name__})"
-                break
-            pause = waits.pop(0)
-        await asyncio.sleep(pause)
-    log.warning("automation %s: delivery dropped: %s", aid, why)
-    _UNRECORDED[source] = (_label(headers), NOT_HANDLED.format(why=why))
-    await retry_unrecorded()
+    aid: str,
+    body: bytes,
+    headers: dict,
+    *,
+    registry,
+    source: str | None = None,
+    received_at: float | None = None,
+    entry: str = "",
+) -> bool:
+    """Act on one VERIFIED delivery that came through webhook ``source``. Never raises.
+
+    Returns whether it is DECIDED (#2481): its transaction committed, or it is not this
+    automation's. False (a busy store, an automation that kept changing) leaves it in the inbox
+    (`webhook_inbox`), which decides it again under the configuration then in force. ``entry``: the
+    inbox entry that keeps its body until its run is settled."""
+    try:
+        if source is None:
+            return True  # only a webhook from the list feeds a generic action
+        for _attempt in range(2):
+            if not await _handle_once(
+                aid,
+                body,
+                headers,
+                registry=registry,
+                source=source,
+                received_at=received_at,
+                entry=entry,
+            ):
+                return True
+        log.warning("automation %s: it kept changing; the delivery is decided again", aid)
+        return False
+    except store.NotFound:
+        return True  # deleted since
+    except Exception:  # noqa: BLE001 — a delivery must never take the app down
+        log.warning("automation %s: delivery handling failed", aid, exc_info=True)
+        return False
 
 
-async def retry_unrecorded() -> None:
-    """Write the notes of deliveries that were given up. Each tick; never raises."""
-    for wid, (label, note) in list(_UNRECORDED.items()):
-        try:
-            await asyncio.to_thread(webhooks.note_delivery, wid, label, note)
-        except store.NotFound:
-            pass  # the webhook is gone, and its page with it
-        except Exception:  # noqa: BLE001 — next tick
-            log.debug("webhook %s: note not written yet", wid, exc_info=True)
-            continue
-        if _UNRECORDED.get(wid) == (label, note):
-            del _UNRECORDED[wid]
+async def _note(aid: str, label: str, note: str) -> None:
+    """The webhook's last-delivery note: display only, so a busy store never changes the answer."""
+    try:
+        await asyncio.to_thread(store.note_delivery, aid, label, note)
+    except Exception:  # noqa: BLE001 — the decision is already committed
+        log.debug("automation %s: delivery not noted", aid, exc_info=True)
 
 
-async def _handle_once(aid: str, body: bytes, headers: dict, *, registry, source: str) -> bool:
+async def _handle_once(
+    aid: str,
+    body: bytes,
+    headers: dict,
+    *,
+    registry,
+    source: str,
+    received_at: float | None = None,
+    entry: str = "",
+) -> bool:
     """One match and admission. True when the automation changed under it (match again)."""
     row = await asyncio.to_thread(store.get, aid)
     config = row["config"]
@@ -111,31 +107,54 @@ async def _handle_once(aid: str, body: bytes, headers: dict, *, registry, source
     if store.source_of(aid, config) != source:
         return False  # switched to another webhook since this delivery was routed
     label = _label(headers)
+    received = time.time() if received_at is None else received_at
     fp = hashlib.sha256(body).hexdigest()
     try:
         payload = json.loads(body)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         payload = None
     if not isinstance(payload, dict):
         return await _reject(
-            aid, row, source, fp, label, "the delivery is not a JSON object; nothing started"
+            aid,
+            row,
+            source,
+            fp,
+            label,
+            "the delivery is not a JSON object; nothing started",
+            entry=entry,
         )
+    once_per = config["trigger"].get("once_per") or []
+    which = webhook_events.item_label(once_per, payload)
+    item = webhook_events.item_of(once_per, payload) if once_per else None
     if not webhook_events.matches(config["trigger"].get("when") or [], payload):
+        if item is not None:
+            # An event it doesn't act on still says its item closed or reopened (#2481).
+            await asyncio.to_thread(store.note_item, aid, item, source=source, received_at=received)
+        failed = webhook_events.unmet(config["trigger"].get("when") or [], payload)
+        if failed:
+            said = "; ".join(webhook_events.describe_condition(c) for c in failed)
+            await asyncio.to_thread(
+                store.record_ignored,
+                aid,
+                slot=f"ignored:{fp}",
+                reason=f"ignored: this condition did not hold: {said}",
+                inputs={"event": label, **({"item": which} if which else {})},
+                source=source,
+            )
         await _note(aid, label, IGNORED)
         return False
     mapping = model.mapping_of(config["action"])
     try:
         delivered = webhook_events.extract(mapping, payload)
     except webhook_events.ValueRejected as e:
-        return await _reject(aid, row, source, fp, label, f"{e}; nothing started")
-    once_per = config["trigger"].get("once_per") or []
+        return await _reject(aid, row, source, fp, label, f"{e}; nothing started", which, entry)
     if once_per:
         # The claim is the chosen values, not the body (#2222): the same pull request head re-sent
         # with a different body (a fresh `updated_at`) runs once.
         try:
             slot = f"once:{webhook_events.once_key(once_per, payload)}"
         except webhook_events.ValueRejected as e:
-            return await _reject(aid, row, source, fp, label, f"{e}; nothing started")
+            return await _reject(aid, row, source, fp, label, f"{e}; nothing started", which, entry)
     else:
         slot = f"delivery:{fp}"
     res = await asyncio.to_thread(
@@ -144,32 +163,36 @@ async def _handle_once(aid: str, body: bytes, headers: dict, *, registry, source
         source=source,
         slot=slot,
         expect_revision=row["revision"],
-        inputs={"event": label, "delivered": delivered},
+        inputs={"event": label, "delivered": delivered, **({"item": which} if which else {})},
+        item=item,
+        received_at=received,
+        delivery=entry,
     )
     if res.get("stale_config"):
         return True
-    # The admission is committed: a note that can't be written must not keep its run from starting
-    # (#2479; it stayed `dispatching` until a restart called it interrupted).
-    await _note(aid, label, res.get("reason") or "started")
+    # THE ADMISSION COMMITTED: start it first. Anything after is display.
     run = res.get("run")
     if run is not None and run["state"] == "dispatching":
         runner.spawn(run, registry=registry)
     elif run is not None and run["state"] == "queued":
-        # Over its `max_concurrent` (#2422): it waits in the automation queue, not skipped.
+        # Over its `max_concurrent` (#2422): it waits in the automation queue, not skipped. Or kept
+        # through a pause (#2481).
         automation_queue.queued()
         automation_queue.wake()
+    await _note(aid, label, res.get("reason") or "started")
     return False
 
 
-async def _note(aid: str, label: str, note: str) -> None:
-    """The webhook's last-delivery line. Display only."""
-    try:
-        await asyncio.to_thread(store.note_delivery, aid, label, note)
-    except Exception:  # noqa: BLE001 — the delivery is decided either way
-        log.warning("automation %s: the delivery was not noted", aid, exc_info=True)
-
-
-async def _reject(aid: str, row: dict, source: str, fp: str, label: str, why: str) -> bool:
+async def _reject(
+    aid: str,
+    row: dict,
+    source: str,
+    fp: str,
+    label: str,
+    why: str,
+    which: str = "",
+    entry: str = "",
+) -> bool:
     """A refused delivery, recorded under the revision it was decided against: if the automation
     changed meanwhile, nothing is claimed or counted and the delivery is decided again (True)."""
     res = await asyncio.to_thread(
@@ -179,7 +202,8 @@ async def _reject(aid: str, row: dict, source: str, fp: str, label: str, why: st
         slot=f"rejected:{fp}",
         outcome="refused",
         reason=f"rejected: {why}",
-        inputs={"event": label},
+        inputs={"event": label, **({"item": which} if which else {})},
         expect_revision=row["revision"],
+        delivery=entry,
     )
     return bool(isinstance(res, dict) and res.get("stale_config"))

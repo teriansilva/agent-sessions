@@ -31,6 +31,7 @@ import hashlib
 import json
 import math
 import re
+from datetime import datetime
 
 #: A condition or mapping path: dotted keys of the body, each optionally walked as a list (``[]``).
 PATH_RE = re.compile(r"\A[A-Za-z0-9_-]{1,64}(\[\])?(\.[A-Za-z0-9_-]{1,64}(\[\])?){0,5}\Z")
@@ -173,7 +174,7 @@ def validate_mapping(raw: object) -> dict[str, dict]:
 
 
 #: At most this many fields make up a "once per" key.
-ONCE_PER_MAX = 4
+ONCE_PER_MAX = 8
 
 
 def validate_once_per(raw: object) -> list[str]:
@@ -208,8 +209,11 @@ def _canonical(path: str, v: object) -> str:
         if not math.isfinite(v):
             raise ValueRejected(path, "expected a finite number")
         return str(int(v)) if v.is_integer() and abs(v) <= NUMBER_MAX else repr(v)
-    if isinstance(v, str) and len(v) <= VALUE_MAX:
-        return v
+    if isinstance(v, str):
+        # A longer text (an issue's body, #2481) stands for itself by its digest.
+        if len(v) <= VALUE_MAX:
+            return v
+        return "sha256:" + hashlib.sha256(v.encode("utf-8", "surrogatepass")).hexdigest()
     raise ValueRejected(path, "a once-per field must be a short text, a number or yes/no")
 
 
@@ -226,6 +230,84 @@ def once_key(paths: list[str], payload: object) -> str:
         values.append([path, _canonical(path, got[0])])
     blob = json.dumps(values, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(blob.encode()).hexdigest()
+
+
+#: What in a delivery names the REVISION of the thing it is about, and what says when the event
+#: happened and that the thing is closed: ``(revision paths, time path, state path)`` (#2481).
+#: Recognisers of common senders' bodies, like `_CATALOGUE`; an unknown body simply has no item.
+#: They only ever suppress a run that a newer event replaced, never add one.
+_REVISIONS = (
+    (
+        frozenset(
+            {
+                "pull_request.head.sha",
+                "pull_request.title",
+                "pull_request.body",
+                "pull_request.base.ref",
+            }
+        ),
+        "pull_request.updated_at",
+        "pull_request.state",
+    ),
+    (
+        frozenset({"issue.updated_at", "issue.title", "issue.body"}),
+        "issue.updated_at",
+        "issue.state",
+    ),
+)
+
+
+def _moment(v: object) -> float:
+    """An ISO 8601 time with a zone as epoch seconds, or 0 when it is not one."""
+    if not isinstance(v, str) or len(v) > 40:
+        return 0.0
+    try:
+        at = datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    return at.timestamp() if at.tzinfo is not None else 0.0
+
+
+def item_of(paths: list[str], payload: object) -> dict | None:
+    """The thing a delivery is about, when its "once per" fields name one and a known revision of
+    it (#2481): ``{subject, at, closed}``. ``subject`` is a digest of the fields that are not the
+    revision (a repository and a number): two deliveries with one subject are about the same thing,
+    and the newer replaces the older. None when there is no known revision, or a field is
+    missing: then nothing is ever replaced."""
+    for revision, when, state in _REVISIONS:
+        rest = [p for p in paths if p not in revision]
+        if len(rest) == len(paths) or not rest:
+            continue
+        try:
+            subject = once_key(rest, payload)
+        except ValueRejected:
+            return None
+        at = resolve(payload, when)
+        st = resolve(payload, state)
+        return {
+            "subject": subject,
+            "at": _moment(at[0]) if len(at) == 1 else 0.0,
+            "closed": st == ["closed"],
+        }
+    return None
+
+
+def item_label(paths: list[str], payload: object) -> str:
+    """Which thing a delivery is about, for the operator (#2481): the values of its "once per"
+    fields, each a short plain text (anything outside `TEXT_RE`'s alphabet is ``?``)."""
+    out = []
+    for path in paths:
+        got = resolve(payload, path)
+        try:
+            text = _canonical(path, got[0]) if len(got) == 1 else ""
+        except ValueRejected:
+            text = ""
+        if text.startswith("sha256:"):
+            continue  # a digest names nothing to the operator
+        text = re.sub(r"[^A-Za-z0-9 _.,:;/#@()+\-]", "?", text)[:80]
+        if text:
+            out.append(text)
+    return " · ".join(out)[:240]
 
 
 def mapping_lines(mapping: dict[str, dict]) -> list[str]:
@@ -292,6 +374,21 @@ def _holds(c: dict, values: list) -> bool:
 def matches(conditions: list[dict], payload: object) -> bool:
     """Whether every condition holds for this delivery."""
     return all(_holds(c, resolve(payload, c["path"])) for c in conditions)
+
+
+#: What says which KIND of event a delivery is: these must hold before a refused condition is worth
+#: showing (`unmet`). Everything else in ``when`` restricts events of that kind.
+_KIND_PATHS = frozenset({"action"})
+_KIND_OPS = frozenset({"exists", "missing"})
+
+
+def unmet(conditions: list[dict], payload: object) -> list[dict]:
+    """The conditions that refused a delivery which otherwise IS the kind of event they are for
+    (#2481), or ``[]`` when it is another kind of event (a comment, a label)."""
+    failed = [c for c in conditions if not _holds(c, resolve(payload, c["path"]))]
+    if any(c["path"] in _KIND_PATHS or c["op"] in _KIND_OPS for c in failed):
+        return []
+    return failed
 
 
 def extract(mapping: dict[str, dict], payload: object) -> dict[str, str]:
@@ -371,7 +468,16 @@ _CATALOGUE = (
             {
                 "path": "action",
                 "op": "one_of",
-                "value": ["opened", "reopened", "synchronized", "synchronize"],
+                # ``edited``: a draft becomes ready without a push (a title change on Forgejo). Once
+                # per revision keeps a title change of a reviewed one from starting anything.
+                "value": [
+                    "opened",
+                    "reopened",
+                    "synchronized",
+                    "synchronize",
+                    "edited",
+                    "ready_for_review",
+                ],
             },
             {"path": "pull_request.draft", "op": "is_false"},
             {"path": "review", "op": "missing"},

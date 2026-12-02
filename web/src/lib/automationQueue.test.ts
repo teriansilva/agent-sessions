@@ -40,6 +40,20 @@ describe("ordinal", () => {
   ])("%i → %s", (n, word) => expect(ordinal(n)).toBe(word));
 });
 
+describe("a run that waits for something other than a slot (#2481)", () => {
+  const kept = { ...Q, capacity: "paused", detail: "" };
+  const retry = { ...Q, capacity: "retry", detail: "trying again (try 2)" };
+  test("never says a slot is missing", () => {
+    for (const q of [kept, retry])
+      for (const words of [queueLine(q, () => "21:14"), queueOutcome(q), queueNoticeBody(q)])
+        expect(words).not.toMatch(/slot/i);
+    expect(queueLine(kept, () => "21:14")).toBe("Kept until the automation runs again · since 21:14");
+    expect(queueOutcome(retry)).toBe("Waiting to try again");
+    expect(queueNoticeBody(kept)).toMatch(/is kept and starts on its own/);
+    expect(queueNoticeBody(retry)).toMatch(/\(trying again \(try 2\)\)/);
+  });
+});
+
 describe("a queued run", () => {
   test("the row says what it waits for, since when and where it stands", () => {
     expect(queueLine(Q, () => "21:14")).toBe("Queued for a free slot · since 21:14 · 2nd in line");
