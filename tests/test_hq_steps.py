@@ -20,6 +20,9 @@ Pinned here:
 - a step never goes without its card unsaid (#2475): a continuation that stages nothing and asks
   nothing is asked once more in the same turn, then the server says so; a bare "Confirm" with no
   card waiting is answered from the facts, never with a made-up success;
+- "Create the card" (#2475 Phase 2): one explicit request bound to list, revision and step; it
+  stages that step's card and starts nothing, whatever the Authority setting says; repeated,
+  concurrent and stale requests, a lost answer, a question waiting, Stop and End steps;
 - End steps: dismisses the waiting card, refuses while one runs;
 - a card that replaced another carries what changed (the Changed line).
 """
@@ -33,6 +36,7 @@ import inspect
 import json
 import os
 import time
+import uuid
 
 import httpx
 import pytest
@@ -1174,3 +1178,261 @@ def test_a_list_refuses_a_card_left_waiting_outside_it_until_it_is_withdrawn(row
     rows[A]["state"] = "dismissed"  # withdrawn
     view = ask_steps.create(cid, _turn(), "t", [{"title": "a"}, {"title": "b"}])
     assert view["steps"][0]["cards"] == []
+
+
+# ---- "Create the card" (#2475 Phase 2) -----------------------------------------------------------
+
+SAME = "11111111-1111-4111-8111-111111111111"
+
+
+def _want(conv, **over) -> dict:
+    lst = conv["step_lists"][-1]
+    return {"list_id": lst["id"], "revision": lst["revision"], "sid": lst["current"], **over}
+
+
+def _create(a, cid, want, turn_id=None, **extra):
+    return a.c.post(
+        f"/api/ask/conversations/{cid}/message",
+        json={"turn_id": turn_id or str(uuid.uuid4()), "create_card": want, **extra},
+        headers=a.hdr,
+    )
+
+
+def _exhausted(hq, monkeypatch, *replies):
+    """Step 2 left without a card; a create turn then answers with ``replies``."""
+    model, cid, conv = _to_continuation(hq, monkeypatch, answer(CLAIM), answer(CLAIM), *replies)
+    assert conv["step_lists"][0]["steps"][1]["no_card"] is True
+    return model, cid, conv
+
+
+def _users(cid) -> list[dict]:
+    return [r for r in ask_store.read(cid) if r.get("type") == "user"]
+
+
+def _waiting(conv) -> list[dict]:
+    return [p for p in _cards(conv).values() if p["state"] == "pending"]
+
+
+def test_create_the_card_stages_one_card_for_that_step_and_starts_nothing(hq, monkeypatch):
+    model, cid, conv = _exhausted(
+        hq, monkeypatch, LOOKUPS, _session_for_step, answer("Schritt 2 liegt vor.")
+    )
+    r = _create(hq, cid, _want(conv))
+    assert r.status_code == 200, r.text
+    conv = hq.get(cid)
+    turn = conv["turns"][2]
+    assert turn["via"] == "card" and turn["create_card"] == conv["step_lists"][0]["current"]
+    assert "asked for the card of your step list's current step" in turn["question"]
+    (card,) = turn["proposals"]
+    assert card["kind"] == "session" and card["state"] == "pending", "staged, never started"
+    step = conv["step_lists"][0]["steps"][1]
+    assert step["cards"] == [card["action_id"]] and "no_card" not in step
+    assert len(model.bodies) == 5 + 3
+
+
+def test_the_create_turn_has_no_act_grant_whatever_authority_says(hq, monkeypatch):
+    monkeypatch.setattr(ask_orchestrator.hq_authority, "acts", lambda *a, **k: True)
+    grants: list = []
+    real = ask_orchestrator._act_grant
+
+    def grant(cid, via, *a, **k):
+        got = real(cid, via, *a, **k)
+        grants.append((via, got))
+        return got
+
+    monkeypatch.setattr(ask_orchestrator, "_act_grant", grant)
+    _model_, cid, conv = _exhausted(
+        hq, monkeypatch, LOOKUPS, _session_for_step, answer("Da ist sie.")
+    )
+    assert _create(hq, cid, _want(conv)).status_code == 200
+    assert grants[-1] == ("card", None)
+    (card,) = hq.get(cid)["turns"][2]["proposals"]
+    assert card["state"] == "pending"
+
+
+def test_a_create_turn_that_fails_again_is_one_repair_and_the_list_moves_under_it(hq, monkeypatch):
+    model, cid, conv = _exhausted(hq, monkeypatch, answer(CLAIM), answer(CLAIM), answer("never"))
+    rev = conv["step_lists"][0]["revision"]
+    assert conv["step_lists"][0]["drawn_at_turn"] == conv["turns"][1]["turn_id"], "Phase 1's turn"
+    r = _create(hq, cid, _want(conv))
+    assert r.status_code == 200 and r.json()["turn"]["steps_changed"] is True
+    conv = hq.get(cid)
+    assert conv["turns"][2]["answer"].startswith("I did not create a card for step 2")
+    assert CLAIM not in json.dumps(conv)
+    lst = conv["step_lists"][0]
+    assert lst["drawn_at_turn"] == conv["turns"][2]["turn_id"] and lst["revision"] == rev
+    assert lst["steps"][1]["no_card"] is True, "the control is back"
+    assert len(model.bodies) == 5 + 2, "asked, and once more; nothing by itself"
+    assert asyncio.run(ask_orchestrator.kick_steps(cid, operator=None, app=None)) is False
+    # Read again (a reload): the same, and nothing ran.
+    assert hq.get(cid)["step_lists"][0]["steps"][1]["no_card"] is True and len(model.bodies) == 7
+    # The next try needs another press, and is admitted.
+    assert _create(hq, cid, _want(conv)).status_code == 200
+
+
+def test_an_accepted_request_whose_answer_was_lost_is_one_turn_and_one_card(hq, monkeypatch):
+    model, cid, conv = _exhausted(
+        hq, monkeypatch, LOOKUPS, _session_for_step, answer("Da ist sie."), answer("never")
+    )
+    want = _want(conv)
+    first = _create(hq, cid, want, SAME)
+    assert first.status_code == 200  # …and its answer never reaches the page
+    # The page presses again with the SAME turn id: the settled turn, not a second one.
+    again = _create(hq, cid, want, SAME)
+    assert again.status_code == 200 and again.json()["turn"]["turn_id"] == SAME
+    # A reloaded page presses with a new id, from what it had read before: stale.
+    other = _create(hq, cid, want)
+    assert other.status_code == 409 and other.json()["asked"] is False
+    conv = hq.get(cid)
+    assert len(conv["turns"]) == 3 and len(_waiting(conv)) == 1
+    assert len(model.bodies) == 5 + 3
+
+
+def test_a_second_press_while_it_runs_is_the_same_turn_or_refused_never_queued(hq, monkeypatch):
+    seen: dict = {}
+
+    async def during(b):
+        app, want = seen["app"], seen["want"]
+        view = {}
+
+        async def press(tid):
+            task, settled = await ask_orchestrator.begin(
+                seen["cid"], tid, "", working_keys=set(), operator=None, app=app, create_card=want
+            )
+            return task, settled
+
+        task, settled = await press(SAME)
+        view["same"] = task is ask_orchestrator._RUNNING[seen["cid"]].task and settled is None
+        with pytest.raises(ask_orchestrator.TurnError) as e:
+            await press(str(uuid.uuid4()))
+        view["other"] = e.value.status
+        seen["view"] = view
+        return LOOKUPS
+
+    model, cid, conv = _exhausted(hq, monkeypatch, during, _session_for_step, answer("Da ist sie."))
+    seen.update(app=hq.c.app, cid=cid, want=_want(conv))
+    assert _create(hq, cid, seen["want"], SAME).status_code == 200
+    assert seen["view"] == {"same": True, "other": 409}
+    conv = hq.get(cid)
+    assert [t["status"] for t in conv["turns"]] == ["done"] * 3 and len(_waiting(conv)) == 1
+    assert len(model.bodies) == 5 + 3
+
+
+@pytest.mark.parametrize(
+    "over", [{"list_id": "0" * 16}, {"revision": 99}, {"sid": "s00000000"}], ids=lambda o: [*o][0]
+)
+def test_a_stale_request_is_refused_before_anything_is_written(hq, monkeypatch, over):
+    model, cid, conv = _exhausted(hq, monkeypatch, answer("never"))
+    before = ask_store.read(cid)
+    r = _create(hq, cid, _want(conv, **over))
+    assert r.status_code == 409 and r.json()["asked"] is False
+    assert r.json()["steps"]["id"] == conv["step_lists"][0]["id"], "the list as it is now"
+    assert ask_store.read(cid) == before and len(model.bodies) == 5
+
+
+def test_nothing_is_created_for_a_step_with_a_card_a_question_or_an_ended_list(hq, monkeypatch):
+    _model_, cid, conv = _to_continuation(hq, monkeypatch, ASKS)
+    r = _create(hq, cid, _want(conv))
+    assert r.status_code == 409 and r.json()["asked"] is False, "HQ waits for an answer"
+    _lists, views = ask_steps.read(cid)
+    new, _w = ask_steps.end_plan(cid, views[-1]["id"])
+    ask_steps.apply_revision(cid, new, new["revision"])
+    r = _create(hq, cid, _want(conv, sid=views[-1]["current"], revision=new["revision"] + 1))
+    assert r.status_code == 409, "the list ended"
+    cid2 = hq.new()
+    _model(monkeypatch, *_first_turn())
+    assert hq.ask(cid2, "set it up").status_code == 200
+    assert _create(hq, cid2, _want(hq.get(cid2))).status_code == 409, "it has its card"
+
+
+def test_the_steps_fence_is_held_while_the_request_is_admitted(hq, monkeypatch):
+    _model_, cid, conv = _exhausted(hq, monkeypatch, answer("never"))
+    monkeypatch.setattr(ask_steps, "FENCE_WAIT_S", 0.1)
+    fd = ask_store.try_steps_lock(cid)
+    try:
+        r = _create(hq, cid, _want(conv))
+    finally:
+        os.close(fd)
+    assert r.status_code == 409 and r.json()["asked"] is False
+    # …and it is released: the next request gets through.
+    assert _create(hq, cid, _want(conv)).status_code == 200
+
+
+def test_the_create_request_takes_up_an_owed_key_so_no_kick_adds_a_second_turn(hq, monkeypatch):
+    """Step 1 settled and nothing has taken its advance up yet (a crash in between)."""
+    model = _model(monkeypatch, *_first_turn(), answer(CLAIM), answer(CLAIM), answer("never"))
+    cid = hq.new()
+    assert hq.ask(cid, "set it up").status_code == 200
+    (card,) = _cards(hq.get(cid)).values()
+    ask_proposals._update(cid, card["action_id"], state="done", settled_at=time.time())
+    assert _create(hq, cid, _want(hq.get(cid))).status_code == 200
+    assert _users(cid)[-1]["steps_key"].startswith("next:")
+    assert asyncio.run(ask_orchestrator.kick_steps(cid, operator=None, app=None)) is False
+    assert len(model.bodies) == 3 + 2
+
+
+@pytest.mark.parametrize("how", ["stop", "end"])
+def test_stop_and_end_steps_during_a_create_turn_win(hq, monkeypatch, how):
+    ids: list = []
+
+    async def during(b):
+        cid = ids[0]
+        if how == "stop":
+            ask_orchestrator.request_stop(cid, ask_orchestrator._RUNNING[cid].turn_id)
+        else:
+            _lists, views = ask_steps.read(cid)
+            new, _w = ask_steps.end_plan(cid, views[-1]["id"])
+            ask_steps.apply_revision(cid, new, new["revision"])
+        return LOOKUPS
+
+    model, cid, conv = _exhausted(
+        hq, monkeypatch, during, _session_for_step, answer("Nicht mehr."), answer("never")
+    )
+    ids.append(cid)
+    assert _create(hq, cid, _want(conv)).status_code == 200
+    conv = hq.get(cid)
+    assert _waiting(conv) == [], "nothing staged after it"
+    step = conv["step_lists"][0]["steps"][1]
+    if how == "stop":
+        assert conv["turns"][2]["status"] == "stopped" and step["no_card"] is True
+    else:
+        assert "not the current step any more" in json.dumps(model.bodies[-1])
+        assert conv["turns"][2]["answer"] == "Nicht mehr." and "no_card" not in step
+
+
+def test_create_card_stands_alone_and_is_checked(hq, monkeypatch):
+    _model_, cid, conv = _exhausted(hq, monkeypatch, answer("never"))
+    want = _want(conv)
+    for extra in ({"text": "start it"}, {"attachments": []}, {"answers": SAME}, {"mission": "m"}):
+        assert _create(hq, cid, want, **extra).status_code == 422
+    for bad in ("x", {}, {**want, "more": 1}, {**want, "revision": True}, {**want, "sid": "s1"}):
+        assert _create(hq, cid, bad).status_code == 422
+    r = hq.c.post(
+        f"/api/ask/conversations/{cid}/message",
+        json={"turn_id": SAME, "create_card": want},
+    )
+    assert r.status_code == 403, "CSRF as for any message"
+    assert len(_users(cid)) == 2
+
+
+def test_requests_cards_and_time_of_a_created_and_an_exhausted_request(hq, monkeypatch, capsys):
+    """The scripted model only: what a real model adds in time is not measured here."""
+    replies = (
+        answer(CLAIM), answer(CLAIM),
+        answer(CLAIM), LOOKUPS, _session_for_step, answer("Da ist sie."),
+    )  # fmt: skip
+    model, cid, conv = _exhausted(hq, monkeypatch, *replies)
+
+    def timed():
+        n, at = len(model.bodies), time.monotonic()
+        assert _create(hq, cid, _want(hq.get(cid))).status_code == 200
+        return len(model.bodies) - n, len(_waiting(hq.get(cid))), time.monotonic() - at
+
+    n_out, cards_out, s_out = timed()
+    n_ok, cards_ok, s_ok = timed()
+    assert (n_out, cards_out, n_ok, cards_ok) == (2, 0, 4, 1)
+    with capsys.disabled():
+        print(
+            f"\n#2475 exhausted: {n_out} requests, {cards_out} cards, {s_out * 1000:.0f} ms; "
+            f"repaired: {n_ok} requests, {cards_ok} cards, {s_ok * 1000:.0f} ms"
+        )

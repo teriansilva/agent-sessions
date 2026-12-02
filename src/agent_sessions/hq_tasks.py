@@ -252,6 +252,8 @@ def _task_row(cid: str, title: str, v: dict) -> dict:
         # question: its text is the server's note and is never listed.
         "question": "" if v.get("via") == "card" else first_line(v.get("question")),
         "via": v.get("via"),
+        # #2475: the Commander asked for a step's card; not a continuation after a confirm.
+        **({"create_card": True} if v.get("create_card") else {}),
         "conversation": title,
         "steps": steps.get("count") or 0,
         "step": live.get("tool") if live else None,

@@ -4,13 +4,20 @@
  *  derived from the step's cards; the current step's card sits in its slot, drawn by the card
  *  components the thread uses everywhere else (`renderCard`), so its controls are the same.
  *
+ *  A current step HQ left without a card (#2475) says so in its slot and offers "Create the card":
+ *  an outlined control in a dashed, empty place, because it only asks HQ to write the card. The
+ *  filled button is on the card itself, and nothing starts before it.
+ *
  *  Nothing here decides anything: "Discuss this step" only puts "Step N: " in the composer, and
  *  End steps posts the one route that dismisses the waiting card and ends the list. State is a
  *  word beside a mark, never colour alone. */
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+
+import { SquareDashed } from "lucide-react";
 
 import type { AskStep, AskStepList } from "../../types/api";
 import { relTime } from "../../lib/format";
+import type { EmptySlot } from "./createCard";
 import c from "./AskCards.module.css";
 import s from "./StepList.module.css";
 
@@ -64,9 +71,78 @@ function progress(list: AskStepList): string {
   return cur ? `Step ${cur.n} of ${list.steps.length}` : `${list.steps.length} steps`;
 }
 
+/** The empty slot (#2475): no card, HQ writing it, or a request whose answer never came. */
+function EmptyStep({
+  mode,
+  refusal,
+  canCreate,
+  onCreate,
+  onDiscuss,
+}: {
+  mode: Exclude<EmptySlot, null>;
+  refusal: string;
+  canCreate: boolean;
+  onCreate: () => void;
+  onDiscuss: () => void;
+}) {
+  if (mode === "writing")
+    return (
+      <div className={s.creating} data-testid="ask-step-writing">
+        <div className="nj-acquire" aria-hidden="true" />
+        <p className={s.lead} role="status">
+          HQ is writing the card.
+        </p>
+        <p className={s.say}>Nothing starts. Stop is in the message box.</p>
+      </div>
+    );
+  const unsure = mode === "uncertain";
+  return (
+    <div className={s.empty} data-testid="ask-step-empty" data-mode={mode}>
+      <p className={s.lead} role={unsure ? "status" : undefined}>
+        {unsure ? "No answer came back." : "No card was created for this step."}
+      </p>
+      <p className={s.say}>
+        {unsure
+          ? "HQ may or may not have been asked. BattleLab keeps checking. Trying again sends the same request, so HQ is not asked twice."
+          : "HQ writes the card and shows it here. Nothing starts until you decide on it."}
+      </p>
+      <div className={s.acts}>
+        <button
+          type="button"
+          className={`${c.ghost} ${s.create}`}
+          disabled={!canCreate}
+          onClick={onCreate}
+          data-testid="ask-step-create"
+        >
+          <SquareDashed size={16} aria-hidden="true" />
+          {unsure ? "Try again" : "Create the card"}
+        </button>
+        <button
+          type="button"
+          className={c.ghost}
+          onClick={onDiscuss}
+          data-testid="ask-step-discuss-current"
+        >
+          Discuss this step
+        </button>
+      </div>
+      {mode === "refused" ? (
+        <p className={s.slotErr} role="alert" data-testid="ask-step-refused">
+          HQ was not asked: {refusal || "that did not go through"}. Nothing repeats by itself.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function StepList({
   list,
   renderCard,
+  emptyOf,
+  refusal,
+  canCreate,
+  onCreate,
+  focusSid,
   onDiscuss,
   onEnd,
   ending,
@@ -76,6 +152,14 @@ export function StepList({
   /** The card with this id, drawn as the thread draws it (or null when it isn't loaded).
    *  `slot`: every card id the step shows, so a same-kind batch folds together (#1938). */
   renderCard: (id: string, slot: string[]) => ReactNode;
+  /** What the current step's slot shows while it has no card (#2475). */
+  emptyOf: (step: AskStep) => EmptySlot;
+  refusal: string;
+  canCreate: boolean;
+  onCreate: (step: AskStep) => void;
+  /** The step whose "Create the card" was pressed: its slot takes the focus the button lost, also
+   *  when the list is drawn again under another turn. Never from something else that has it. */
+  focusSid: string | null;
   onDiscuss: (step: AskStep) => void;
   onEnd: () => void;
   ending: boolean;
@@ -84,6 +168,12 @@ export function StepList({
   const open = list.status === "active" || list.status === "held";
   const firstNext = list.steps.find((x) => x.state === "next")?.sid;
   const cur = list.steps.find((x) => x.sid === list.current);
+  const slotRef = useRef<HTMLLIElement | null>(null);
+  useEffect(() => {
+    if (focusSid === null || focusSid !== list.current) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    slotRef.current?.focus({ preventScroll: true });
+  });
   return (
     <section
       className={`${c.card} ${s.list}`}
@@ -107,12 +197,14 @@ export function StepList({
         {list.steps.map((step) => {
           const slot =
             open && step.sid === list.current && step.cards.length > 0 ? step.cards : null;
+          const empty = slot ? null : emptyOf(step);
+          const noCard = empty !== null && empty !== "writing";
           const more = detail(step, list);
           const needs = needsLine(step, list);
           return [
             <li
               key={step.sid}
-              className={`${s.row} ${s[`row_${step.state}`] ?? ""}`}
+              className={`${s.row} ${s[`row_${step.state}`] ?? ""} ${noCard ? s.nocard : ""}`}
               data-testid="ask-step"
               data-state={step.state}
               data-sid={step.sid}
@@ -124,7 +216,13 @@ export function StepList({
                 {more ? <span className={s.d}>{more}</span> : null}
                 {needs ? <span className={s.dep}>{needs}</span> : null}
               </span>
-              <span className={s.w}>{word(step, step.sid === firstNext)}</span>
+              <span className={s.w}>
+                {empty === "uncertain"
+                  ? "Checking"
+                  : noCard
+                    ? "No card"
+                    : word(step, step.sid === firstNext)}
+              </span>
               {open && step.state === "next" ? (
                 <button
                   type="button"
@@ -136,11 +234,27 @@ export function StepList({
                 </button>
               ) : null}
             </li>,
-            slot ? (
-              <li key={`${step.sid}:slot`} className={s.slot} data-testid="ask-step-slot">
-                {slot.map((id) => (
+            slot || empty ? (
+              <li
+                key={`${step.sid}:slot`}
+                ref={slotRef}
+                tabIndex={-1}
+                aria-label={`Step ${step.n}`}
+                className={s.slot}
+                data-testid="ask-step-slot"
+              >
+                {slot?.map((id) => (
                   <div key={id}>{renderCard(id, slot)}</div>
                 ))}
+                {empty ? (
+                  <EmptyStep
+                    mode={empty}
+                    refusal={refusal}
+                    canCreate={canCreate}
+                    onCreate={() => onCreate(step)}
+                    onDiscuss={() => onDiscuss(step)}
+                  />
+                ) : null}
               </li>
             ) : null,
           ];

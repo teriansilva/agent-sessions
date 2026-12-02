@@ -154,6 +154,55 @@
   margin-top: 0;
 }
 
+/* A current step without a card (#2475): hollow mark, and an empty, dashed place for the card. */
+.nocard .mk {
+  background: transparent;
+  border-color: var(--warn-text);
+}
+.nocard .w {
+  color: var(--warn-text);
+}
+.empty,
+.creating {
+  border: 1px dashed var(--hud-dim);
+  padding: var(--sp-3);
+}
+.creating {
+  padding-top: 0;
+}
+.creating > :first-child {
+  margin: 0 calc(-1 * var(--sp-3)) var(--sp-3);
+}
+.lead {
+  margin: 0;
+  font-size: var(--fs-row);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-1);
+}
+.say {
+  margin: 2px 0 0;
+  font-size: var(--fs-row);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.acts .create {
+  --nj-edge: var(--hud);
+  color: var(--text-1);
+}
+.slotErr {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-row);
+  line-height: 1.45;
+  color: var(--danger-text);
+}
+
 .foot {
   display: flex;
   align-items: center;
@@ -200,7 +249,11 @@
     grid-template-columns: 24px 12px minmax(0, 1fr) auto;
   }
   .disc,
+  .acts button,
   .foot button {
     min-height: 44px;
+  }
+  .acts button {
+    flex: 1 1 100%;
   }
 }

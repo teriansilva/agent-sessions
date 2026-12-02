@@ -293,6 +293,19 @@ def _conversation_body(cid: str, records: list[dict], cards: tuple | None = None
     }
 
 
+def _create_card_ok(v: object) -> bool:
+    """``{list_id, revision, sid}`` (#2475) and nothing else."""
+    return (
+        isinstance(v, dict)
+        and set(v) == {"list_id", "revision", "sid"}
+        and isinstance(v["list_id"], str)
+        and ask_store.STEP_LIST_ID_RE.match(v["list_id"]) is not None
+        and type(v["revision"]) is int
+        and isinstance(v["sid"], str)
+        and ask_store.STEP_ID_RE.match(v["sid"]) is not None
+    )
+
+
 def _step_lists(cid: str, records: list[dict]) -> list[dict] | None:
     """Every step list's public view, oldest first; None when the steps can't be read now."""
     try:
@@ -394,6 +407,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         answers, option = body.get("answers"), body.get("option")
         if not ask_store.valid_turn_id(turn_id):
             return JSONResponse({"detail": "turn_id (a UUID) is required"}, status_code=422)
+        create_card = body.get("create_card")
+        if create_card is not None:
+            # "Create the card" on a step (#2475): alone, the server writes the question itself.
+            if any(k in body for k in ("text", "answers", "option", "attachments", "mission")):
+                return JSONResponse({"detail": "create_card stands alone"}, status_code=422)
+            if not _create_card_ok(create_card):
+                return JSONResponse(
+                    {"detail": "create_card is {list_id, revision, sid}"}, status_code=422
+                )
+            contact = hq_contacts.resolve(body.get("contact"))
+            return turn_id, "", None, None, contact, None, "", create_card
         if answers is not None and not ask_store.valid_turn_id(answers):
             return JSONResponse({"detail": "answers must be a question id"}, status_code=422)
         if option is not None and (isinstance(option, bool) or not isinstance(option, int)):
@@ -438,7 +462,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if why:
                 status = 404 if why == "no such mission" else 503 if "just now" in why else 422
                 return JSONResponse({"detail": why}, status_code=status)
-        return turn_id, text, answers, option, contact, attachments, mission or ""  # type: ignore[return-value]
+        return turn_id, text, answers, option, contact, attachments, mission or "", None  # type: ignore[return-value]
 
     async def _begin(cid: str, request: Request):
         """``(task, settled view)`` or the JSONResponse that refuses the turn."""
@@ -447,7 +471,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         parsed = await _message_body(request)
         if isinstance(parsed, JSONResponse):
             return parsed
-        turn_id, text, answers, option, contact, attachments, mission = parsed
+        turn_id, text, answers, option, contact, attachments, mission, create_card = parsed
         try:
             started = await ask_orchestrator.begin(
                 cid,
@@ -462,13 +486,23 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 operator=asgi_call.Operator.from_scope(request.scope),
                 app=request.app,
                 mission=mission,
+                create_card=create_card,
             )
         except ask_store.ConversationNotFound:
             return _missing(cid)
         except ask_store.StoreRefused as e:
             return _refused(e)
         except ask_orchestrator.TurnError as e:
-            return JSONResponse({"detail": e.detail, **e.extra}, status_code=e.status)
+            extra = dict(e.extra)
+            if create_card is not None:
+                # Proof for the client (#2475): whether a turn of this id is stored. Only
+                # `asked: false` lets it say that HQ was not asked.
+                with contextlib.suppress(ask_store.ConversationNotFound, ask_store.StoreRefused):
+                    records = await asyncio.to_thread(ask_store.read, cid)
+                    extra["asked"] = any(
+                        r.get("type") == "user" and r.get("turn_id") == turn_id for r in records
+                    )
+            return JSONResponse({"detail": e.detail, **extra}, status_code=e.status)
         call = voice_calls.REGISTRY.current
         task = started[0]
         if task is not None and call is not None and call.cid == cid and call.state != "ended":

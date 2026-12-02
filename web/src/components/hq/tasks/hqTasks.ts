@@ -105,6 +105,7 @@ const RECENT_WORDS: Record<string, string> = {
 /** What a task's question line shows: its stored first line; the server's own continuation
  *  after a card has no question of the Commander's. */
 export function taskQuestion(t: HqTask): string {
+  if (t.create_card) return "You asked for a step’s card";
   if (t.via === "card") return "After your confirm";
   return t.question || "(no text)";
 }

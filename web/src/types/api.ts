@@ -1650,6 +1650,9 @@ export interface AskConversationTurn {
    *  was still answering, and the server has just started HQ's continuation, so the client reads
    *  the conversation again at once instead of waiting for nothing. */
   continued?: boolean;
+  /** #2475: the step (sid) whose card the Commander asked for with "Create the card"; such a turn
+   *  is `via: "card"`, and its question is the server's note. */
+  create_card?: string;
   /** #2251: this turn laid out, revised or filled a step list; read the conversation again. */
   steps_changed?: boolean;
 }
@@ -1671,6 +1674,8 @@ export interface HqTask {
     | "not_started";
   question: string;
   via?: "call" | "card" | null;
+  /** #2475: the Commander asked for a step's card. */
+  create_card?: boolean;
   conversation: string;
   steps: number;
   /** The tool the running turn is on, by name (`askStep.ts` words it). */
@@ -1729,6 +1734,13 @@ export interface AskStep {
   started?: boolean;
   /** The current step, when HQ answered and created no card for it (#2475). */
   no_card?: boolean;
+}
+
+/** What "Create the card" names (#2475): the step it was pressed on, as this page saw it. */
+export interface AskCreateCard {
+  list_id: string;
+  revision: number;
+  sid: string;
 }
 
 /** HQ's ordered steps for a multi-part request (#2251): drawn ONCE, under `drawn_at_turn`. */

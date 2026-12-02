@@ -187,6 +187,7 @@ import type {
   AskOperationDecision,
   AskCommandDecision,
   AskMessageDecision,
+  AskCreateCard,
   AskStepList,
   AskSubagent,
   AskConversationSummary,
@@ -684,6 +685,8 @@ async function streamAskTurn(
     answers?: string;
     option?: number;
     contact?: string;
+    /** "Create the card" (#2475): alone, the server writes the question itself. */
+    createCard?: AskCreateCard;
     /** Staged attachment ids (#1707) — claimed server-side under the turn lock. */
     attachments?: string[];
     /** Plan with HQ (#2152): the draft mission this conversation plans. */
@@ -699,7 +702,7 @@ async function streamAskTurn(
     headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
     body: JSON.stringify({
       turn_id: body.turnId,
-      text: body.text,
+      ...(body.createCard ? { create_card: body.createCard } : { text: body.text }),
       ...(body.answers ? { answers: body.answers } : {}),
       ...(body.option !== undefined ? { option: body.option } : {}),
       // Who answers (#1525): the client's resolved contact. The server validates it.

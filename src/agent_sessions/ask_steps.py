@@ -286,7 +286,7 @@ def card_list(cid: str, pid: str) -> tuple[dict, dict] | None:
     return None
 
 
-def _busy_or_asked(records: list[dict]) -> bool:
+def busy_or_asked(records: list[dict]) -> bool:
     """A turn of this conversation runs or waits, or the newest one ended on a question to the
     Commander: a step without a card is then on its way, or waits for their answer. Pure."""
     last: dict[str, str] = {}
@@ -330,7 +330,7 @@ def public(view: dict | None, records: list[dict] | None = None) -> dict | None:
     ]
     got = owed(view)
     out["owed"] = got is not None and (records is None or got[0] not in begun(records))
-    if records is not None and not out["owed"] and not _busy_or_asked(records):
+    if records is not None and not out["owed"] and not busy_or_asked(records):
         # #2475: HQ answered and the current step still has no card. Said on the step, so it is
         # never a step that waits for a card nobody is making.
         cur = cardless(view)
@@ -543,6 +543,22 @@ def relocate(cid: str, pid: str, turn_id: str) -> bool:
             return True
         lst["drawn_at_turn"] = turn_id
         ask_store.write_steps(cid, lists)
+    return True
+
+
+def place(cid: str, list_id: str, turn_id: str) -> bool:
+    """The open list ``list_id`` is drawn under turn ``turn_id`` (#2475): presentation only, so
+    the revision stays. True when it moved there (or is there already). Blocking."""
+    with ask_store.proposals_lock(cid):
+        lists = ask_store.read_steps(cid)
+        if not lists or lists[-1]["id"] != list_id:
+            return False
+        lst = lists[-1]
+        if derive(lst, _rows(cid))["status"] not in (ACTIVE, HELD):
+            return False
+        if lst.get("drawn_at_turn") != turn_id:
+            lst["drawn_at_turn"] = turn_id
+            ask_store.write_steps(cid, lists)
     return True
 
 

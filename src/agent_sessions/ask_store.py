@@ -460,6 +460,12 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
             if not (isinstance(steps_key, str) and STEPS_KEY_RE.match(steps_key)):
                 raise ValueError("malformed steps key")
             out["steps_key"] = steps_key
+        # The step whose card the Commander asked for (#2475), when that began the turn.
+        create_card = rec.get("create_card")
+        if create_card is not None:
+            if not (isinstance(create_card, str) and STEP_ID_RE.match(create_card)):
+                raise ValueError("malformed step id")
+            out["create_card"] = create_card
         # The draft a Plan with HQ bound this turn to (#2152): a mission id, validated by the
         # route. Anything else is refused, never repaired.
         mission = rec.get("mission")

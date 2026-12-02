@@ -314,6 +314,10 @@ with the sidebar open.
   - If HQ answers without creating the step's card, BattleLab asks it once more. If there is
     still no card, the answer says so, with the reason when the attempt was refused. Typing
     "Confirm" while no card is waiting confirms nothing, and HQ says that.
+  - That step then reads **No card**. **Create the card** asks HQ to write it and starts nothing:
+    the card still waits for you, whatever your Authority setting says. If the answer does not
+    arrive, the step says so and keeps checking; **Try again** sends the same request, so HQ is
+    not asked twice.
   - If you dismiss a step's card or it fails, the steps stop there and HQ asks once whether to
     change the step, skip it or end. **End steps** dismisses the waiting card; nothing that
     already ran is undone, and a card that is running can't be ended mid-way.

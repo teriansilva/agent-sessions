@@ -93,6 +93,7 @@ import type {
   AskProposalCard,
   AskQuestionCard,
   AskSessionDecision,
+  AskCreateCard,
   AskStepList,
   AskSubagent,
   AskStoredMatch,
@@ -131,6 +132,14 @@ import {
 import { AskProcess } from "./AskProcess";
 import { AskShown } from "./AskShown";
 import { StepList, StepsMoved } from "./StepList";
+import {
+  afterFailure,
+  emptySlot,
+  provenUnasked,
+  stillUncertain,
+  turnIdFor,
+  type CreateAttempt,
+} from "./createCard";
 import { SubagentGroup } from "./SubagentGroup";
 import { useLiveSubagents } from "./useLiveSubagents";
 import { surfaceOver } from "./escOwner";
@@ -212,6 +221,8 @@ export interface AskTurn {
   /** The server's continuation after a confirmed card (#1950): its question is the server's
    *  note, not the Commander's words, so it renders as a slim line, never a "You" bubble. */
   continuation?: boolean;
+  /** #2475: the step whose card the Commander asked for, when that began this turn. */
+  createCard?: string | null;
   /** #2103: it waits behind the running turn (`queued`), or never ran (`withdrawn`, `not_started`).
    *  Absent or null for a turn that runs or ran. */
   queue?: AskQueueState;
@@ -281,6 +292,7 @@ function fromServer(t: AskConversationTurn): AskTurn {
     attachments: t.attachments ?? [],
     shows: (t.shows ?? []).map(showOf).filter((s): s is ScreenShow => s !== null),
     continuation: t.via === "card",
+    createCard: t.create_card ?? null,
     queue: queueStateOf(t.status),
     settledAt: typeof t.settled_at === "number" ? t.settled_at : null,
   };
@@ -479,6 +491,9 @@ export function AskConsole({
   const [subagents, setSubagents] = useState<AskSubagent[]>([]);
   const [stepsEnding, setStepsEnding] = useState(false);
   const [stepsError, setStepsError] = useState<string | null>(null);
+  // #2475: this page's own "Create the card" request, and the step the focus returns to.
+  const [creating, setCreating] = useState<CreateAttempt | null>(null);
+  const [stepFocus, setStepFocus] = useState<string | null>(null);
   // "Discuss this step": the composer's prefix, applied once per key.
   const [prefill, setPrefill] = useState<{ key: number; text: string } | null>(null);
   const [follows, setFollows] = useState<AskFollow[]>([]);
@@ -748,6 +763,8 @@ export function AskConsole({
       setTurns((prev) => (initial ? prev.filter((t) => t.pending && !t.error) : []));
       setUpdates([]);
       setStepLists([]);
+      setCreating(null);
+      setStepFocus(null);
       setSubagents([]);
       setFollowing([]);
       setFollows([]);
@@ -796,6 +813,8 @@ export function AskConsole({
     setTurns([]);
     setUpdates([]);
     setStepLists([]);
+    setCreating(null);
+    setStepFocus(null);
     setSubagents([]);
     setStepsError(null);
     setFollowing([]);
@@ -977,9 +996,13 @@ export function AskConsole({
       atts: AskAttachment[] = [],
       reply?: { answers: string; option?: number },
       mission?: string,
+      /** "Create the card" (#2475): the request in place of words; `turnId` is kept on a retry. */
+      create?: { want: AskCreateCard; turnId: string },
     ): Promise<{
       outcome: "sent" | "refused" | "canceled" | "uncertain";
       conv: string | null;
+      /** A create request's proven refusal, in the server's words. */
+      detail?: string;
     }> => {
       // The aim is CAPTURED (#1720 round 12): the thread this message was aimed at — created
       // or not — never whatever `cidRef` says at settlement time. A switch/New that aborts the
@@ -1015,8 +1038,8 @@ export function AskConsole({
         // The POST may still be admitted behind us: absence is not proof it was refused.
         return messageStarted ? uncertain() : fallback();
       };
-      if ((!q && !atts.length) || busy || !configured) return refuse();
-      const turnId = newTurnId();
+      if ((!q && !atts.length && !create) || busy || !configured) return refuse();
+      const turnId = create?.turnId ?? newTurnId();
       gen.current++; // a read already in flight must not land over this turn
       const ctl = new AbortController();
       inflight.current = ctl;
@@ -1039,6 +1062,7 @@ export function AskConsole({
         contact: contactRef.current,
         attachments: atts,
         shows: [],
+        ...(create ? { continuation: true, createCard: create.want.sid } : {}),
       };
       setTurns((prev) => [...prev, optimistic]);
       const update = (fn: (t: AskTurn) => AskTurn) =>
@@ -1085,6 +1109,7 @@ export function AskConsole({
             turnId,
             // An option is sent by INDEX: the server answers with the reply it stored.
             text: reply?.option !== undefined ? "" : q,
+            ...(create ? { createCard: create.want } : {}),
             ...(reply ? { answers: reply.answers } : {}),
             ...(reply?.option !== undefined ? { option: reply.option } : {}),
             contact: optimistic.contact,
@@ -1126,7 +1151,7 @@ export function AskConsole({
                 : t,
             ),
           );
-          if (!title) setTitle(settled.question);
+          if (!title && !create) setTitle(settled.question);
           // HQ continued by itself after a card tapped during this turn (#1950): its new turn
           // already exists, and nothing else here is pending to make the page read again.
           // …or a question waits behind it (#2103): the server has just started that one.
@@ -1134,6 +1159,7 @@ export function AskConsole({
             loadedFor.current !== id ||
             settled.continued ||
             settled.steps_changed ||
+            create || // however it ended, the step's state is the server's
             queuedRef.current
           )
             void load(id);
@@ -1148,7 +1174,7 @@ export function AskConsole({
           const g = ++gen.current;
           try {
             const c = await api.askConversation(id);
-            if (!current(id) || g !== gen.current) return refuse();
+            if (!current(id) || g !== gen.current) return create ? uncertain() : refuse();
             if ((c.turns ?? []).some((t) => t.turn_id === turnId)) {
               setTurns((prev) => merge(c.turns.map(fromServer), prev));
               return sent(); // it landed after all — uncertain resolved toward the server
@@ -1156,6 +1182,12 @@ export function AskConsole({
           } catch {
             /* fall through: say what failed */
           }
+        }
+        if (create) {
+          // No bubble of the Commander's to keep: the step's own slot says what became of it.
+          if (current(id)) setTurns((prev) => prev.filter((t) => t.id !== turnId));
+          if (!messageStarted || provenUnasked(err)) return { ...refuse(), detail: msg };
+          return uncertain();
         }
         if (current(id)) update((t) => ({ ...t, error: msg, step: null, pending: false }));
         // #1720 round 5: only a CONFIRMED server refusal (nothing was written) may restore the
@@ -1178,6 +1210,44 @@ export function AskConsole({
     // `current` reads refs only.
     [busy, configured, load, refreshList, title, screen],
   );
+
+  /** "Create the card" (#2475): one request for the step as this page shows it. A request with no
+   *  answer keeps its turn id, so pressing again is the same request, never a second one. */
+  const createCard = useCallback(
+    async (list: AskStepList, sid: string) => {
+      const id = cidRef.current;
+      if (!id || busy || !configured) return;
+      const want = { list_id: list.id, revision: list.revision, sid };
+      const { turnId, retry } = turnIdFor(
+        creating,
+        want,
+        new Set(turns.map((t) => t.id)),
+        newTurnId,
+      );
+      const attempt: CreateAttempt = { ...want, turnId, state: "sending", detail: "" };
+      setCreating(attempt);
+      setStepFocus(sid);
+      const r = await ask("", [], undefined, undefined, { want, turnId });
+      if (!live.current || cidRef.current !== id) return;
+      if (r.outcome === "sent" || r.outcome === "canceled") {
+        setCreating((a) => (a?.turnId === turnId ? null : a));
+      } else {
+        const proven = r.outcome === "refused";
+        const after = afterFailure(attempt, { proven, retry, detail: r.detail ?? "" });
+        setCreating((a) => (a?.turnId === turnId ? after : a));
+        void load(id);
+      }
+      window.setTimeout(() => setStepFocus((f) => (f === sid ? null : f)), 0);
+    },
+    [ask, busy, configured, creating, load, turns],
+  );
+  // No answer came back: read again until the server shows the turn or the step moved on.
+  const uncertainCard = stillUncertain(creating, new Set(turns.map((t) => t.id)), stepLists);
+  useEffect(() => {
+    if (!uncertainCard || streaming || waiting || !cid) return;
+    const timer = window.setTimeout(() => void load(cid), POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [uncertainCard, streaming, waiting, cid, turns, load]);
 
   /** THE HANDED-OVER MESSAGE (#2152), sent once the empty thread is ready to send it. */
   const seeded = useRef<string | null>(null);
@@ -1833,7 +1903,21 @@ export function AskConsole({
       void load(cid);
     }
   };
-  const stepsDrawnAt = (turnId: string) => stepLists.some((l) => l.drawn_at_turn === turnId);
+  /** Where a list is drawn: under the newest turn that changed it, or that asked for the card of
+   *  one of its steps (#2475). Both are the server's records, so a reload draws the same. */
+  const drawnAt = (l: AskStepList) => {
+    const from = turns.findIndex((t) => t.id === l.drawn_at_turn);
+    const asked = turns.findLastIndex(
+      (t) => Boolean(t.createCard) && l.steps.some((x) => x.sid === t.createCard),
+    );
+    return asked > from ? turns[asked].id : l.drawn_at_turn;
+  };
+  const stepsDrawnAt = (turnId: string) => stepLists.some((l) => drawnAt(l) === turnId);
+  /** "step 2's card", by the step's number as the list is now. */
+  const askedStep = (sid: string) => {
+    const step = stepLists.flatMap((l) => l.steps).find((x) => x.sid === sid);
+    return step ? `You asked for step ${step.n}’s card` : "You asked for a step’s card";
+  };
   const questionOf = (t: AskTurn) =>
     t.ask ? (
       <QuestionCard
@@ -1851,7 +1935,7 @@ export function AskConsole({
     ) : null;
   const stepListsAt = (turnId: string) =>
     stepLists.map((l) =>
-      l.drawn_at_turn === turnId ? (
+      drawnAt(l) === turnId ? (
         <StepList
           key={l.id}
           list={l}
@@ -1861,6 +1945,17 @@ export function AskConsole({
             return p ? renderCard(p, siblings) : null;
           }}
           onDiscuss={(step) => discussStep(step.n)}
+          emptyOf={(step) =>
+            emptySlot(l, step, {
+              writing: turns.some((t) => t.pending && !t.error && t.createCard === step.sid),
+              attempt: creating,
+              uncertain: uncertainCard,
+            })
+          }
+          refusal={creating?.state === "refused" ? creating.detail : ""}
+          canCreate={configured && !busy}
+          onCreate={(step) => void createCard(l, step.sid)}
+          focusSid={stepFocus}
           onEnd={() => void endSteps(l.id)}
           ending={stepsEnding}
           error={stepsError}
@@ -2055,8 +2150,8 @@ export function AskConsole({
                      Commander's words — a slim line in fixed copy, never a "You" bubble. */
                   <div className={a.continuation} data-testid="ask-continuation">
                     <span aria-hidden="true">↳</span>
-                    <b>After your confirm</b>
-                    <span>· HQ continues</span>
+                    <b>{t.createCard ? askedStep(t.createCard) : "After your confirm"}</b>
+                    <span>{t.createCard ? "· HQ creates it" : "· HQ continues"}</span>
                   </div>
                 ) : (
                   <article
