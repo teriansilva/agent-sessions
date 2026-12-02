@@ -53,6 +53,7 @@ from . import (
     metadata,
     prefs,
     prompts,
+    rate_wait,
     scrollback,
     template_secrets,
     transcript,
@@ -1410,6 +1411,7 @@ async def _auto_model(cfg: dict) -> str:
     return ai_providers.auto_model(cfg, fp)
 
 
+@rate_wait.retried
 async def _post_chat(
     cfg: dict,
     body: dict,
@@ -1433,6 +1435,9 @@ async def _post_chat(
 
     ``retry_without_thinking=False`` (HQ's Dispatches, #1837) makes it ONE request, always: a
     caller whose contract is "at most one model call" takes the refusal as its answer.
+
+    A 429 is waited out only inside a `rate_wait.waiting` scope (an HQ turn, #2480), by running
+    this WHOLE function again: every gate below is asked for each attempt.
     """
     body = {**body, "messages": _prepare_outbound(body.get("messages") or [])}
     # The egress gate (#1657), on the config this request is actually sent with: a caller that

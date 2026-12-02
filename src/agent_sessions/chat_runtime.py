@@ -57,6 +57,7 @@ from . import (
     chat_tools,
     freeze_lock,
     prompts,
+    rate_wait,
     review,
 )
 from .plugins import admission
@@ -1073,7 +1074,14 @@ async def _run_once(
         convo = [system, *resume["messages"]]
         remaining, usage, dropped = resume["remaining"], resume["usage"], resume["dropped"]
         first_round = resume["round"]
-    for round_no in range(first_round, MAX_TOOL_ROUNDS + 1):
+    waiter = rate_wait.Waiter(rate_wait.TYPED)
+    round_no, again = first_round - 1, False
+    while again or round_no < MAX_TOOL_ROUNDS:
+        # A rate-limited round is made again from here (#2480), not in the transport, so all of
+        # what follows is decided anew: the agent still admitted, tools still on, what was read
+        # still allowed out. Nothing ran for a refused request, so nothing runs twice.
+        round_no += not again
+        again = False
         try:
             _admit_provider(prov)
         except ChatError as exc:
@@ -1113,6 +1121,15 @@ async def _run_once(
             )
         except review.ReviewError as e:
             return fail(str(e))
+        if r.status_code == rate_wait.STATUS:
+            again = await waiter.wait(r)  # no lock is held; an archive cancels it
+            if again:
+                continue
+            done = "Nothing was done."
+            if ran_tools or resume is not None:
+                done = "What was already done stands."
+            return fail(rate_wait.explain(waiter, done, who="BattleLab"))
+        waiter.answered()
         if r.status_code != 200:
             if _context_rejected(r):
                 return fail(
@@ -1125,7 +1142,7 @@ async def _run_once(
                     "this endpoint does not accept tools — turn Tools off for this agent in "
                     "Settings → Agents, or use a model that supports tool calls"
                 )
-            what = {401: "the key was rejected", 403: "access was refused", 429: "rate limited"}
+            what = {401: "the key was rejected", 403: "access was refused"}
             detail = what.get(r.status_code, "")
             suffix = f" — {detail}" if detail else ""
             return fail(f"the endpoint refused the request (HTTP {r.status_code}{suffix})")

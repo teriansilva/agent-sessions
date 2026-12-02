@@ -183,6 +183,11 @@ with the sidebar open.
   you. Nothing was sent.* If a message did go out it is in the list, and if HQ could not confirm
   whether one arrived the line says so. You can keep typing while HQ works, and "continue" in
   your next message picks the stopped question up again.
+- **A busy AI endpoint is waited for.** When your endpoint answers that it is at its limit (too many
+  requests at once, or its tokens for the minute), HQ waits and asks again instead of failing your
+  question. The row says *AI busy · waiting…* or *AI token limit · waiting…*, and **Stop** ends the
+  wait. Nothing HQ already did is done again. After two minutes HQ gives up and says which limit it
+  was and what it had done by then. A used-up quota is said at once, because waiting doesn't help.
 - **Ask the next thing while HQ works.** Send stays available: a question sent while another
   is running in the same conversation is **queued** and runs next, in order. It shows as your
   own message with a dashed edge and **Queued · Withdraw** under it, and the line under the box

@@ -301,6 +301,9 @@ What to know:
   composer at once, the same as in the API clients (see **Sending** above).
 - **A failed turn keeps your message.** Retry sends that same turn again. A timeout means the
   endpoint may already have processed — and billed — the request, and the pane says so.
+- **A busy endpoint is waited for.** When it answers that it is at its limit (HTTP 429), the agent
+  asks again for up to two minutes before the turn fails with the limit's name. Nothing that
+  already ran is run again.
 - **Transcripts are BattleLab's.** Each conversation is a JSONL file under
   `~/.local/share/agent-sessions/chat` (`AGENT_SESSIONS_CHAT_DIR`), mode 0600. Removing the
   endpoint keeps them readable.

@@ -67,6 +67,7 @@ function fmt(ms: number): string {
 
 /** A call's progress word as the step HQ's row names: a tool by its name, else HQ thinking. */
 function callStep(step: string): AskStep {
+  if (step === "busy") return { step: "busy" };
   if (step === "thinking" || step === "classify") return { step: "thinking", round: 1 };
   if (step === "catalog" || step === "content") return { step: "tool", tool: "find_sessions" };
   return { step: "tool", tool: step };

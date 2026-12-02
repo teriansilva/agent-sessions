@@ -401,3 +401,50 @@ test("keyboard focus reaches the row, then Stop, in order — and both answer th
   await expect(panel.getByTestId("ask-process")).toHaveAttribute("data-state", "stopped");
   expect(held.stops).toHaveLength(1);
 });
+
+test("a wait for a busy AI endpoint reads whole in the row, and Stop ends it (#2480)", async ({
+  page,
+}) => {
+  const held = await mockHq(page);
+  // A real stream fed line by line: a `page.route` body lands all at once.
+  await page.addInitScript(() => {
+    const real = window.fetch.bind(window);
+    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!/\/message\/stream$/.test(url.split("?")[0])) return real(input, init);
+      const body = new ReadableStream({
+        start: (ctl) => {
+          (window as unknown as { __hqLine: (line: object) => void }).__hqLine = (line) =>
+            ctl.enqueue(new TextEncoder().encode(`${JSON.stringify(line)}\n`));
+        },
+      });
+      return Promise.resolve(
+        new Response(body, { status: 200, headers: { "Content-Type": "application/x-ndjson" } }),
+      );
+    };
+  });
+  await page.goto("/");
+  const panel = await ask(page);
+  const line = (ev: object) =>
+    page.evaluate(
+      (l) => (window as unknown as { __hqLine: (line: object) => void }).__hqLine(l),
+      { type: "progress", ...ev },
+    );
+  const words = panel.getByTestId("ask-working").getByRole("status");
+  for (const [limit, text] of [
+    ["parallel", "AI busy · waiting…"],
+    ["tokens", "AI token limit · waiting…"],
+    ["rate", "AI rate limit · waiting…"],
+  ]) {
+    await line({ step: "busy", limit });
+    await expect(words).toHaveText(text);
+    // The row is one ellipsized line: the words must fit it on both projects.
+    expect(await words.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  }
+  // Once the request goes out again, the step it interrupted is back.
+  await line({ step: "thinking", round: 0, steps: 0 });
+  await expect(words).toHaveText("Reading your question…");
+  await line({ step: "busy", limit: "parallel" });
+  await panel.getByTestId("composer-stop").click();
+  await expect.poll(() => held.stops.length).toBe(1);
+});

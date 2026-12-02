@@ -12,7 +12,10 @@ export type AskStep =
   | { step: "thinking"; round: number }
   | { step: "tool"; tool: string }
   // The turn watcher changed HQ's approach (#2136): its new strategy, in its own words.
-  | { step: "replan"; text: string };
+  | { step: "replan"; text: string }
+  // The AI endpoint is at its limit and HQ waits for it (#2480). `limit`: a closed word of the
+  // server's, never the endpoint's text; absent on the call screen.
+  | { step: "busy"; limit?: string };
 
 /** What each HQ tool does, in the operator's words (#2076): ONE table for the running row
  *  ("Reading a session's status…") and for the step list ("Reading a session's status"), covering
@@ -133,6 +136,12 @@ export function askStepLabel(step: AskStep | null): string {
   if (step.step === "thinking")
     return step.round === 0 ? "Reading your question…" : "Putting the answer together…";
   if (step.step === "tool") return `${toolLabel(step.tool)}…`;
+  if (step.step === "busy") {
+    // Short: the process row is one line, cut with an ellipsis in the sidebar and on a phone.
+    if (step.limit === "tokens") return "AI token limit · waiting…";
+    if (step.limit === "requests" || step.limit === "rate") return "AI rate limit · waiting…";
+    return "AI busy · waiting…";
+  }
   if (step.step === "replan") return `Changing approach: ${step.text}`;
   if (step.step === "instruct") {
     return step.sessions

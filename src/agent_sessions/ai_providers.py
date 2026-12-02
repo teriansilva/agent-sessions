@@ -35,6 +35,8 @@ import ipaddress
 from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
+from . import rate_wait
+
 #: The provider ids, in picker order.
 CUSTOM = "custom"
 
@@ -472,7 +474,8 @@ def independent_model_work(func):
 
     @functools.wraps(func)
     async def independent(*args, **kwargs):
-        with clear_model_context():
+        # Nor does it wait out a rate limit in the parent's name (#2480).
+        with clear_model_context(), rate_wait.waiting(None):
             return await func(*args, **kwargs)
 
     return independent

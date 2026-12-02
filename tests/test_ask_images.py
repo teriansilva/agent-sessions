@@ -31,6 +31,7 @@ from agent_sessions import (
     ask_orchestrator,
     ask_store,
     prefs,
+    rate_wait,
     review,
     voice_judge,
 )
@@ -244,13 +245,15 @@ def test_one_bad_picture_is_retried_without_it_but_not_remembered(app, no_vision
     "reply,detail",
     [
         (httpx.Response(401, text="bad key"), "HTTP 401"),
-        (httpx.Response(429, text="slow down, image quota"), "HTTP 429"),
+        (httpx.Response(429, text="slow down, image quota"), "kept asking to slow down"),
         (_refusal(400, "temperature must be between 0 and 2"), "HTTP 400"),
         (httpx.Response(500, text="boom"), "HTTP 500"),
         (httpx.Response(500, text="worker crashed while decoding image 1"), "HTTP 500"),
     ],
 )
-def test_unrelated_errors_are_never_retried_or_masked(app, ai, reply, detail):
+def test_unrelated_errors_are_never_retried_or_masked(app, ai, reply, detail, monkeypatch):
+    # A rate limit is waited out (#2480, `test_rate_wait.py`); here it is out of budget at once.
+    monkeypatch.setattr(rate_wait, "TYPED", rate_wait.Policy(0, 1, 1))
     script = ai(reply)
     d = app.new()
     png = _publish(d, "shot.png", PNG)

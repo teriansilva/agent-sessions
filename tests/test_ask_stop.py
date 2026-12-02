@@ -32,6 +32,7 @@ from agent_sessions import (
     ask_orchestrator,
     ask_store,
     memory_capture,
+    rate_wait,
     review,
     session_input,
 )
@@ -426,15 +427,18 @@ def test_a_request_that_cannot_fit_and_is_refused_fails_as_context_full(app, ai,
     assert len(turn["tools"]) == 1  # what it did is kept
 
 
-def test_a_request_within_budget_goes_on_and_an_endpoints_own_context_refusal_is_named(app, ai):
+def test_a_request_within_budget_goes_on_and_an_endpoints_own_context_refusal_is_named(
+    app, ai, monkeypatch
+):
     words = "This model's maximum context length is 8192 tokens. Reduce the length."
     ai(call("list_agents"), httpx.Response(400, json={"error": {"message": words}}))
     turn = app.ask(app.new(), "agents").json()["turn"]
     assert (turn["status"], turn["code"]) == ("failed", "context_full")
-    # …while any other refusal keeps its own reason.
+    # …while any other refusal keeps its own reason (a rate limit's wait is `test_rate_wait.py`).
+    monkeypatch.setattr(rate_wait, "TYPED", rate_wait.Policy(0, 1, 1))
     ai(call("list_agents"), httpx.Response(429, json={"error": {"message": "slow down"}}))
     turn = app.ask(app.new(), "agents").json()["turn"]
-    assert turn["code"] is None and "rate limited" in turn["detail"]
+    assert turn["code"] == "rate_limited" and "it kept asking to slow down" in turn["detail"]
 
 
 def test_a_long_turn_drops_old_results_on_the_wire_and_still_answers(app, ai, monkeypatch):

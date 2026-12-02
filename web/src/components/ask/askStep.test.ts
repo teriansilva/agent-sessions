@@ -39,3 +39,14 @@ test("a changed approach reads as the watcher's own strategy (#2136)", () => {
     "Changing approach: decide from the list, then propose the cards",
   );
 });
+
+test("waiting out the AI endpoint's limit says what it waits for, in a short line (#2480)", () => {
+  const words = (limit?: string) => askStepLabel({ step: "busy", limit });
+  expect(words("parallel")).toBe("AI busy · waiting…");
+  expect(words("tokens")).toBe("AI token limit · waiting…");
+  expect(words("requests")).toBe("AI rate limit · waiting…");
+  expect(words("rate")).toBe("AI rate limit · waiting…");
+  // The call screen, and a limit a newer server names.
+  expect(words()).toBe("AI busy · waiting…");
+  expect(words("something_new")).toBe("AI busy · waiting…");
+});

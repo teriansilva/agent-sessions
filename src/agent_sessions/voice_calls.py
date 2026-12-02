@@ -234,6 +234,8 @@ LOOKING = "Let me check."
 WORKING = "Working on it."
 STILL_WORKING = ("Still on it.", "One moment.", "Still working on this.")
 STALLED = "This is taking longer than usual. Still on it."
+#: Said once when the AI endpoint is at its limit and HQ waits for it (#2480).
+BUSY_LINE = "The AI is busy right now. Give me a moment."
 #: While an HQ turn runs on a call, HQ never goes quiet for long (#1702): a fixed status line once
 #: HQ has been quiet this long within the turn (counted from the later of the turn's start and
 #: when its last line had time to play). A turn that answers sooner says only its answer (#1827)…
@@ -3780,6 +3782,8 @@ class Call:
             return
         step = ev.get("step")
         now = time.monotonic()
+        if step != "busy" and work.get("aside") == BUSY_LINE:
+            work.update(aside=None, busy=False)  # not said yet, and no longer true (#2480)
         if step == "thinking":
             work.update(phase="model", phase_since=now, tool=None)
         elif step == "tool":
@@ -3788,6 +3792,12 @@ class Call:
             spec = ask_orchestrator.TOOLS.get(name)
             if spec is not None and spec.kind == "read":
                 work["looked_up"] = True  # a real lookup: the thinking cue may play now
+        elif step == "busy":
+            # Waiting for the AI endpoint (#2480): said once a turn, as an aside is (never over
+            # HQ's own voice), and never the endpoint's own words.
+            if not work.get("busy"):
+                work["busy"] = True
+                work["aside"] = work["last_aside"] = BUSY_LINE
         elif step in FIND_STEPS and work["phase"] != "tool":
             # The no-tools fallback runs the find pipeline without a `tool` event.
             work.update(
@@ -4049,6 +4059,10 @@ class Call:
             return
         self.challenge = None  # a dropped call settles nothing
         self.state = "ended"
+        if self.call_turn is not None:
+            # Nobody waits on the line any more: a wait for the AI endpoint ends NOW (#2480),
+            # before anything below can stall. A turn that is not waiting runs on, as always.
+            ask_orchestrator.end_wait(self.cid, self.call_turn[0])
         # A draft the Commander had not finished is dropped, never left holding the conversation
         # (#1845). Bounded like the sends below.
         with contextlib.suppress(Exception):

@@ -82,6 +82,7 @@ from . import (
     prefs,
     prompts,
     pulse_chat,
+    rate_wait,
     review,
     skill_repo,
     template_secrets,
@@ -173,6 +174,14 @@ FAILED_TURN_NOTE = "[No answer: this request failed before HQ could reply.]"
 #: What a STOPPED turn's question is replayed with (#2076): the Commander ended it, so "continue"
 #: in the next message has something to continue.
 STOPPED_TURN_NOTE = "[Stopped by the Commander before HQ answered.]"
+#: A model can copy one of these lines from the replay as its own answer (#2480: the question after
+#: a failed turn was answered with the failure note). That is no answer: it is asked once more with
+#: this, and never stored.
+COPIED_NOTE = (
+    "[That line is BattleLab's own record that an earlier request was not answered, not an answer. "
+    "Answer the newest message now.]"
+)
+COPIED_NOTE_DETAIL = "the model repeated an earlier failure instead of answering"
 #: Prefixed to a call question said while HQ was still working (#2354): by the time it runs the
 #: Commander may no longer remember saying it. HQ either says what it is answering, or answers
 #: `NO_REPLY` and says nothing. Neutral on purpose: the earlier request settled, but it may have
@@ -304,6 +313,10 @@ class TurnError(Exception):
         self.status = status
         self.detail = detail
         self.extra = extra
+
+
+class _CopiedNote(Exception):
+    """The model answered with a line of its own replay (#2480): never an answer (`no_note`)."""
 
 
 class _Stopped(Exception):
@@ -749,6 +762,10 @@ class _Turn:
     inflight: asyncio.Future | None = None
     #: The outcome is written (under the conversation lock): a Stop from here on changes nothing.
     settled: bool = False
+    #: How this turn waits out the endpoint's rate limit (#2480, `run_turn`), and the progress
+    #: step the wait interrupted: said again once the request goes out again.
+    rate: rate_wait.Waiter | None = None
+    step: dict | None = None
     #: Steps finished so far, how many no-effect ones are stored one by one, the ones past
     #: `STEP_RECORDS_MAX` (counted, not stored) and the step running now (``{"n", "tool",
     #: "at"}``): the live totals a reader of a running turn is given (`with_running`).
@@ -7511,7 +7528,9 @@ async def _call(turn: _Turn, name: str, raw_args: str) -> tuple[str, dict, dict,
                 result, meta = await _stoppable(turn, tool.run(turn, args))
             else:
                 # A tool with an effect runs to its recorded outcome, whatever Stop says meanwhile.
-                result, meta = await tool.run(turn, args)
+                # So nothing in it waits out a rate limit (#2480): Stop must not wait with it.
+                with rate_wait.waiting(None):
+                    result, meta = await tool.run(turn, args)
         except _ToolRefused as e:
             # A refusal did nothing (refusals write nothing), so it gives its slot back (#1960):
             # refused calls must not leave no room for the one that can go through. The slot was
@@ -8103,6 +8122,8 @@ async def _route_inside(
     answer = obj.get("answer")
     if not isinstance(answer, str) or not answer.strip() or len(answer) > ROUTE_ANSWER_MAX:
         return None
+    if _copied_note(answer):
+        return None  # no answer (#2480): the turn searches instead
     # The router's request IS the answer request only when it answers itself (#2137 P2): a
     # search measures the find's own request instead (`_fallback_find`).
     turn.ctx = _ctx_from(captured) or turn.ctx
@@ -8142,6 +8163,8 @@ async def _no_tools_turn(turn: _Turn, history: list[dict], switched: bool, cfg: 
         else:
             records = await _stoppable(turn, _fallback_find(turn, history))
     except review.ReviewError as e:
+        if turn.rate is not None and turn.rate.refused:
+            return _rate_limited(turn)
         return [_status(turn, "failed", str(e))]
     if _judges_call_end(turn) and not records[0].get("quiet"):
         turn.end_judge = {"said": _user_content(turn)}  # judged by the call (#2471)
@@ -8190,6 +8213,9 @@ def _quiet(turn: _Turn, text: object) -> bool:
 
 
 def _assistant(turn: _Turn, text: str) -> dict:
+    """The answer record. EVERY answer a turn settles with is built here (the loop's, the
+    router's, the search's, the manual's, the memory's), so none can be a copied note (#2480)."""
+    no_note(text)
     if _quiet(turn, text):
         return {
             "type": "assistant",
@@ -8339,11 +8365,68 @@ async def _turn_append(turn: _Turn, *records: dict) -> list[dict]:
     return await _append(turn.cid, *records)
 
 
+#: The steps a wait for the endpoint can interrupt (#2480): shown again when it is over.
+RESUMED_STEPS = frozenset({"thinking", "classify", "catalog", "content", "tool"})
+
+
+def _rate_waiter(turn: _Turn) -> rate_wait.Waiter:
+    """How ``turn`` waits out the endpoint's rate limit (#2480): a call far shorter than a typed
+    question. The wait is a progress step, and the one it interrupted follows it."""
+
+    def again() -> None:
+        if turn.step is not None:
+            turn.progress(turn.step)
+
+    return rate_wait.Waiter(
+        rate_wait.CALL if turn.via == "call" else rate_wait.TYPED,
+        on_busy=lambda limit: turn.progress({"type": "progress", "step": "busy", "limit": limit}),
+        on_again=again,
+    )
+
+
+def _rate_limited(turn: _Turn) -> list[dict]:
+    """The turn's failure once the endpoint's rate limit outlasted its wait (#2480). What was done
+    is read from the turn, never assumed: only a refused request did nothing."""
+    if turn.effects:
+        done = "What HQ already did stands."
+    elif turn.steps:
+        done = "HQ only looked things up."
+    else:
+        done = "Nothing was done."
+    return [_status(turn, "failed", rate_wait.explain(turn.rate, done), "rate_limited")]
+
+
+def end_wait(cid: str, turn_id: str) -> bool:
+    """The call of turn ``turn_id`` hung up (#2480): a wait for the endpoint in progress ends now,
+    and the turn settles `failed` saying so. SYNCHRONOUS, no await. Nothing else of the turn is
+    touched, and one that is not waiting runs on as its own work. Whether a wait was ended."""
+    r = _RUNNING.get(cid)
+    turn = r.turn if r is not None and r.turn_id == turn_id else None
+    if turn is None or turn.settled or turn.rate is None:
+        return False
+    return turn.rate.end()
+
+
+def _copied_note(content: str) -> bool:
+    """The whole answer is one of the replay's own lines (#2480). An answer that quotes one is
+    an answer."""
+    return content.strip().strip("\"'`*_ ") in (FAILED_TURN_NOTE, STOPPED_TURN_NOTE)
+
+
+def no_note(text: object) -> None:
+    """Refuse a model's answer that is a copied replay line: `run_turn` fails the turn. Also asked
+    where words are put around the answer before it becomes a record (`ask_docs`)."""
+    if isinstance(text, str) and _copied_note(text):
+        raise _CopiedNote
+
+
 def _emit(turn: _Turn, ev: dict) -> None:
     """A turn's progress: a draft shows none of it until it is committed (#1845), and a stopped
     or settled turn publishes nothing more (#2076: an abandoned read's late callback included)."""
     if turn.stop.is_set() or turn.settled:
         return
+    if ev.get("step") in RESUMED_STEPS:
+        turn.step = ev
     if turn.draft is not None and not turn.draft.committed.is_set():
         if len(turn.draft.events) < PROGRESS_QUEUE_MAX:
             turn.draft.events.append(ev)
@@ -8963,12 +9046,16 @@ async def run_turn(turn: _Turn) -> list[dict]:
         turn.grant = _act_grant(
             turn.cid, turn.via, turn.operator, turn.app, stopped=turn.stop.is_set
         )
+    turn.rate = _rate_waiter(turn)
     try:
-        if turn.via == "call":
-            with ai_providers.spoken_turn(**hq_calls_settings.spoken()):
+        with rate_wait.waiting(turn.rate):  # a 429 is waited out, never the turn's end (#2480)
+            if turn.via == "call":
+                with ai_providers.spoken_turn(**hq_calls_settings.spoken()):
+                    return await _run_turn(turn)
+            with ai_providers.model_override(**prefs.get_hq_models()["typed"]):
                 return await _run_turn(turn)
-        with ai_providers.model_override(**prefs.get_hq_models()["typed"]):
-            return await _run_turn(turn)
+    except _CopiedNote:
+        return [_status(turn, "failed", COPIED_NOTE_DETAIL, "copied_note")]
     finally:
         try:
             await turn.watch.close()
@@ -9031,6 +9118,7 @@ async def _run_turn(turn: _Turn) -> list[dict]:
     asked_again = False
     empty_again = False
     card_again = False
+    note_again = False
     if _tools_key(cfg) in _TOOLS_UNSUPPORTED:
         # This endpoint already said it takes no tools (#2028): don't send a request it refuses.
         return await _no_tools_turn(turn, history, switched, cfg)
@@ -9087,7 +9175,9 @@ async def _run_turn(turn: _Turn) -> list[dict]:
             if _context_refused(r, wire_model, fits):
                 # The one natural limit (#2076): said plainly, never dressed up as a cap.
                 return fail(CONTEXT_FULL, "context_full")
-            what = {401: "the key was rejected", 403: "access was refused", 429: "rate limited"}
+            if r.status_code == rate_wait.STATUS:
+                return _rate_limited(turn)
+            what = {401: "the key was rejected", 403: "access was refused"}
             suffix = f" — {what[r.status_code]}" if r.status_code in what else ""
             return fail(f"the endpoint refused the request (HTTP {r.status_code}{suffix})")
         turn.ctx = _ctx_from(captured) or turn.ctx
@@ -9170,7 +9260,9 @@ async def _run_turn(turn: _Turn) -> list[dict]:
             return fail(
                 "the model wrote its tool calls as text instead of making them", "tool_markup"
             )
-        if turn.put_through and (not isinstance(content, str) or not content.strip()):
+        if turn.put_through and (
+            not isinstance(content, str) or not content.strip() or _copied_note(content)
+        ):
             # `put_through` asks HQ for no words (#2341 §5, #2454): the call says its FIXED hand-off
             # line instead, and only a turn that settles `done` reaches it. The thread keeps
             # this fixed line, so nothing the model left out reads as a failure.
@@ -9182,6 +9274,15 @@ async def _run_turn(turn: _Turn) -> list[dict]:
                 empty_again = True
                 continue
             return fail("the endpoint returned an empty answer")
+        if _copied_note(content):
+            # Nothing ran for it, so nothing runs twice. Asked again once, the line kept out of
+            # the thread; then the turn fails rather than answer with it.
+            if not note_again:
+                note_again = True
+                convo.append({"role": "assistant", "content": content})
+                convo.append({"role": "user", "content": COPIED_NOTE})
+                continue
+            raise _CopiedNote
         step = await _cardless_step(turn)
         if step is not None:
             # The step has no card and nothing was asked (#2475): asked once more, the reply kept

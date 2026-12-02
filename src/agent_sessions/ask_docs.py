@@ -186,7 +186,15 @@ async def routed_turn(turn, history, switched=False):
     """The router chose ``manual``: search on the server, answer from the excerpts in ONE bounded
     call under the guarded ``ask_manual`` prompt, or say the manual doesn't cover it."""
     from . import hq_usage, prompts, pulse_chat, review
-    from .ask_orchestrator import _assistant, _call_style, _handover, _persona, _status, _stoppable
+    from .ask_orchestrator import (
+        _assistant,
+        _call_style,
+        _handover,
+        _persona,
+        _status,
+        _stoppable,
+        no_note,
+    )
 
     def done(text: str) -> list[dict]:
         return [_assistant(turn, text), _status(turn, "done")]
@@ -240,4 +248,5 @@ async def routed_turn(turn, history, switched=False):
         answer = review._extract_json(content)
     except review.MalformedReplyError:
         answer = None  # an unusable answer is never stretched into one: the fixed reply
+    no_note(answer.get("answer") if isinstance(answer, dict) else None)  # before cites join it
     return done(_cited(answer, supplied, turn.via) or NOT_COVERED)

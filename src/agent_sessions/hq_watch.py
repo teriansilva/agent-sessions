@@ -402,7 +402,7 @@ def resolve_model() -> tuple[str, str | None]:
 async def judge_model(digest: str) -> dict | None:
     """One focused request: the registered, guarded `hq_turn_watch` prompt and the digest as
     quoted data, through the one transport. ``None`` for anything but a normal JSON answer."""
-    from . import ai_providers, hq_usage, prompts, review
+    from . import ai_providers, hq_usage, prompts, rate_wait, review
 
     cfg = review._require_config()
     model, thinking = resolve_model()
@@ -417,7 +417,11 @@ async def judge_model(digest: str) -> dict | None:
         "max_tokens": MAX_TOKENS,
         "response_format": {"type": "json_object"},
     }
-    with hq_usage.hq_call(), ai_providers.model_override(thinking=thinking, model=model):
+    with (
+        hq_usage.hq_call(),
+        ai_providers.model_override(thinking=thinking, model=model),
+        rate_wait.waiting(None),  # it never waits for a slot its own turn may need (#2480)
+    ):
         r = await review.post_chat_response(cfg, body)
     if r.status_code != 200:
         return None

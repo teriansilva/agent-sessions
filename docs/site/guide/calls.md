@@ -119,6 +119,9 @@ enter that server's key again or remove it.
   but "stop" ("cancel that", "never mind"; in German "stopp" or "abbrechen"), stops that answer;
   HQ says "Stopped." and keeps listening. It never ends the call, and a sentence that only
   contains the word ("stop the staging deploy") is a request like any other.
+- **A busy AI endpoint is waited for, briefly.** When your endpoint is at its limit HQ says "The AI
+  is busy right now. Give me a moment." and asks again for up to 12 seconds, then says what limited
+  it. "Stop" ends the wait, and so does hanging up.
 - **Ask the next thing while HQ is still working.** A question you ask while HQ works on
   another is queued behind it, in order, like one you typed (up to three; after that HQ says it
   already has questions waiting). "Stop" stops only what HQ is working on: the next question
