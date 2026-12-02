@@ -126,6 +126,23 @@ async def _handle_once(
     once_per = config["trigger"].get("once_per") or []
     which = webhook_events.item_label(once_per, payload)
     item = webhook_events.item_of(once_per, payload) if once_per else None
+    done_when = config["trigger"].get("done_when")
+    done_key = webhook_events.done_key(done_when, payload)
+    if done_key and webhook_events.matches(done_when["when"], payload):
+        # A verdict (#2481), whatever the automation's own conditions say about this event. Durable
+        # before the delivery counts as decided.
+        got = await asyncio.to_thread(
+            store.note_receipt,
+            aid,
+            done_key,
+            body=fp,
+            source=source,
+            received_at=received,
+            subject=str((item or {}).get("subject") or ""),
+            marks=webhook_events.run_marks(payload),
+        )
+        if got:
+            automation_queue.wake()
     if not webhook_events.matches(config["trigger"].get("when") or [], payload):
         if item is not None:
             # An event it doesn't act on still says its item closed or reopened (#2481).
@@ -167,6 +184,7 @@ async def _handle_once(
         item=item,
         received_at=received,
         delivery=entry,
+        done_key=done_key,
     )
     if res.get("stale_config"):
         return True

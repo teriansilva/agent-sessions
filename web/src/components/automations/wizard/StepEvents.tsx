@@ -9,10 +9,14 @@ import {
   CHOICES_MAX,
   CONDITIONS_MAX,
   ONCE_PER_MAX,
+  PR_REVISION,
   OP_TAKES,
   OP_WORDS,
   chosenPreset,
   conditionValues,
+  ISSUE_REVISION,
+  isPrRevision,
+  reviewedKind,
   valueTypeOf,
   withPreset,
   type ConditionDraft,
@@ -182,21 +186,67 @@ export function StepEvents({
         onChange={(oncePer) => update((x) => ({ ...x, oncePer }))}
       />
 
+      <PullRequestReviews form={form} update={update} f={f} />
+
       <StepIssues problems={problems} warnings={warnings} />
     </>
   );
 }
 
-/** The fields that name one pull request revision, when the last delivery has them: a push, a new
- *  base and an edited title or description each make a new one (#2481). */
-const PR_REVISION = [
-  "repository.full_name",
-  "pull_request.number",
-  "pull_request.head.sha",
-  "pull_request.title",
-  "pull_request.body",
-  "pull_request.base.ref",
-];
+/** Reviews (#2481): offered once the run is claimed per pull request or issue revision.
+ *  The choice is written into the automation as plain conditions and shown in the consent. */
+function PullRequestReviews({ form, update, f }: Pick<StepProps, "form" | "update" | "f">) {
+  const kind = reviewedKind(form.oncePer);
+  if (!kind) return null;
+  const custom = form.doneWhenKept;
+  return (
+    <section className={w.oncePer} aria-labelledby={f("reviews-head")} data-testid="pr-reviews">
+      <h3 id={f("reviews-head")} className={styles.label}>
+        {kind === "pr" ? "Pull request reviews (optional)" : "Issue reviews (optional)"}
+      </h3>
+      <div className={styles.field}>
+        <label htmlFor={f("reviewer")}>Reviewer’s account</label>
+        <input
+          id={f("reviewer")}
+          className={`${styles.control} ${styles.mono}`}
+          value={form.reviewer}
+          maxLength={100}
+          placeholder="review-bot"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          aria-describedby={f("reviewer-hint")}
+          onChange={(e) => update((x) => ({ ...x, reviewer: e.target.value.trim() }))}
+          data-testid="reviewer-account"
+        />
+        <p id={f("reviewer-hint")} className={styles.hint}>
+          The account on your forge that the review session posts with.
+        </p>
+      </div>
+      <label className={styles.check}>
+        <input
+          type="checkbox"
+          checked={form.reviewVerdict}
+          onChange={(e) => update((x) => ({ ...x, reviewVerdict: e.target.checked }))}
+          aria-describedby={f("verdict-hint")}
+          data-testid="review-verdict"
+        />
+        Run again if no verdict comes
+      </label>
+      <p id={f("verdict-hint")} className={styles.hint}>
+        When the session ends and this webhook has delivered no{" "}
+        {kind === "pr" ? "approval or rejection" : "comment"} from that account, it runs again, up to two
+        more times. Send {kind === "pr" ? "review" : "issue comment"} events to this webhook too. The
+        reviewer’s own instructions must still check that it has not already reviewed the revision.
+      </p>
+      {custom && (
+        <p className={styles.notice} data-testid="reviews-kept">
+          This automation has its own rules for this, set another way. They stay as they are.
+        </p>
+      )}
+    </section>
+  );
+}
 
 /** "Run once per" (#2222): the delivery fields whose values, together, make a run's claim. One run
  *  per distinct combination: a re-sent delivery with the same values (a CI re-send of the same pull
@@ -214,7 +264,9 @@ function OncePer({
   onChange: (paths: string[]) => void;
 }) {
   const hasRevision = PR_REVISION.every((p) => shape.some((s) => s.path === p));
-  const isRevision = paths.length === PR_REVISION.length && PR_REVISION.every((p, i) => paths[i] === p);
+  const isRevision = isPrRevision(paths);
+  const hasIssue = ISSUE_REVISION.every((p) => shape.some((x) => x.path === p));
+  const isIssue = reviewedKind(paths) === "issue";
   return (
     <section className={w.oncePer} aria-labelledby={f("once-head")} data-testid="once-per">
       <h3 id={f("once-head")} className={styles.label}>
@@ -272,6 +324,16 @@ function OncePer({
             data-testid="once-revision"
           >
             Once per pull request revision
+          </button>
+        )}
+        {hasIssue && !hasRevision && !isIssue && (
+          <button
+            type="button"
+            className={styles.ghost}
+            onClick={() => onChange([...ISSUE_REVISION])}
+            data-testid="once-issue"
+          >
+            Once per issue revision
           </button>
         )}
       </div>

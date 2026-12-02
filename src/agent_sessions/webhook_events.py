@@ -197,6 +197,56 @@ def validate_once_per(raw: object) -> list[str]:
     return out
 
 
+def validate_done_when(raw: object, once_per: list[str]) -> dict | None:
+    """``trigger.done_when`` (STRICT, #2481): which deliveries say a run's work is done —
+    ``{when: [conditions], same: ["once per" fields whose values must equal the run's]}``."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) != {"when", "same"}:
+        raise EventError("done_when is {when, same}")
+    when = validate_conditions(raw["when"])
+    if not when:
+        raise EventError("done_when needs at least one condition")
+    same = raw["same"]
+    if not isinstance(same, list) or not same or not all(isinstance(p, str) for p in same):
+        raise EventError("done_when: same lists at least one of the once_per fields")
+    if len(set(same)) != len(same) or not set(same) <= set(once_per):
+        raise EventError("done_when: same lists once_per fields, each once")
+    return {"when": when, "same": [p for p in once_per if p in same]}
+
+
+def done_key(done_when: dict | None, payload: object) -> str:
+    """What ties a run to the delivery that finishes it: the values of ``same`` (and the rule they
+    were read under, so a changed rule never matches an older run), or ``""`` when one is
+    missing."""
+    if not done_when:
+        return ""
+    rule = json.dumps(done_when, sort_keys=True, separators=(",", ":"))
+    try:
+        key = once_key(done_when["same"], payload)
+    except ValueRejected:
+        return ""
+    return hashlib.sha256(f"{rule}\n{key}".encode()).hexdigest()
+
+
+#: The line a session is asked to put in what it publishes (`automation_runner.RUN_MARK`), and where
+#: a delivery carries what was published. Read from the text, never stored. It says WHICH run a
+#: delivery is about; that it is the reviewer's own is the conditions' to say.
+RUN_MARK_RE = re.compile(r"battlelab-run: ([0-9a-f]{32})\b")
+_TEXT_PATHS = ("review.content", "comment.body")
+
+
+def run_marks(payload: object) -> list[str] | None:
+    """The run ids a delivery's published text names (in order, once each), or None when it names
+    none."""
+    out: list[str] = []
+    for path in _TEXT_PATHS:
+        for v in resolve(payload, path):
+            if isinstance(v, str):
+                out += [m for m in RUN_MARK_RE.findall(v) if m not in out]
+    return out or None
+
+
 def _canonical(path: str, v: object) -> str:
     """One text per value, whatever JSON type the sender used for it (#2222 review): ``41``,
     ``41.0`` and ``"41"`` are one key, as are ``true`` and ``"true"``. Merging two spellings can

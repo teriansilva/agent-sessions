@@ -236,7 +236,10 @@ def _hhmm(raw: object) -> str:
 
 def validate_trigger(raw: object, *, now: float | None = None) -> dict:
     t = _obj(
-        raw, "trigger", {"kind", "at", "tz", "cadence", "webhook_id", "when", "once_per"}, {"kind"}
+        raw,
+        "trigger",
+        {"kind", "at", "tz", "cadence", "webhook_id", "when", "once_per", "done_when"},
+        {"kind"},
     )
     kind = _word(t["kind"], "trigger kind")
     if kind in RESERVED_TRIGGERS:
@@ -249,7 +252,12 @@ def validate_trigger(raw: object, *, now: float | None = None) -> dict:
     if kind == "webhook":
         # A webhook picked from the list (#2221). The retired review loop's own (`scheme`, #2202)
         # is no longer a trigger: a stored one fails here, so its automation loads unreadable.
-        _obj(t, "a webhook trigger", {"kind", "webhook_id", "when", "once_per"}, {"webhook_id"})
+        _obj(
+            t,
+            "a webhook trigger",
+            {"kind", "webhook_id", "when", "once_per", "done_when"},
+            {"webhook_id"},
+        )
         wid = t["webhook_id"]
         if not isinstance(wid, str) or not _ID_RE.match(wid):
             raise AutomationError("webhook_id must be a webhook id")
@@ -258,6 +266,7 @@ def validate_trigger(raw: object, *, now: float | None = None) -> dict:
         try:
             when = webhook_events.validate_conditions(t.get("when"))
             once = webhook_events.validate_once_per(t.get("once_per"))
+            done = webhook_events.validate_done_when(t.get("done_when"), once)
         except webhook_events.EventError as e:
             raise AutomationError(str(e)) from None
         return {
@@ -265,6 +274,7 @@ def validate_trigger(raw: object, *, now: float | None = None) -> dict:
             "webhook_id": wid,
             **({"when": when} if when else {}),
             **({"once_per": once} if once else {}),
+            **({"done_when": done} if done else {}),
         }
     if kind == "once":
         _obj(t, "a once trigger", {"kind", "at", "tz"}, {"at"})
@@ -536,6 +546,8 @@ def validate_config(raw: object, *, now: float | None = None) -> dict:
         )
     if trig.get("when") and not trig.get("webhook_id"):
         raise AutomationError("conditions go with a webhook from the list")
+    if trig.get("done_when") and kind != "start_session":
+        raise AutomationError("only a session that is started can be run again (done_when)")
     if mapping_of(out["action"]) and not hook:
         raise AutomationError("only a webhook delivery can fill a value from the delivery")
     return out
@@ -1069,6 +1081,8 @@ def scope_of(config: dict, pins: dict) -> dict:
         **({"when": trigger["when"]} if trigger.get("when") else {}),
         # What one run is claimed by (#2222): an equality field, only when some were chosen.
         **({"once_per": trigger["once_per"]} if trigger.get("once_per") else {}),
+        # What says its work is done, so it runs again without it (#2481): only when chosen.
+        **({"done_when": trigger["done_when"]} if trigger.get("done_when") else {}),
         # A plugin action's other inputs (#2248 P2): only for one, so the five's scopes keep their
         # exact shape and digest.
         **({"inputs": _plugins().data(action)} if action["kind"] == "plugin" else {}),
@@ -1091,6 +1105,9 @@ LADDER_FIELDS = (
     "mapped",
 )
 
+#: How often a run may start again in all, retries included (`automations_store`'s tries less one).
+RERUNS_MAX = 2
+
 #: The operator's words for an equality field that changed (or that no receipt covers).
 _CHANGED = {
     "action": "a different action",
@@ -1100,6 +1117,7 @@ _CHANGED = {
     "trigger": "a different trigger",
     "webhook_source": "a different webhook",
     "when": "which events it acts on changed",
+    "done_when": "when it runs again without a verdict changed",
     # ANY change of when it runs — time, days, day of month, interval, zone, or a once's `at` — is
     # re-approved: "runs at 03:00" and "runs at 14:00" are different grants.
     "cadence": "the schedule changed",
@@ -1487,6 +1505,20 @@ def describe(scope: dict, preview: str | None = None) -> list[str]:
                 + ", ".join(str(p) for p in once)
                 + ": a later delivery with the same values starts nothing"
             )
+        done = scope.get("done_when")
+        if isinstance(done, dict):
+            lines.append(
+                "Runs again, up to "
+                f"{RERUNS_MAX} more times, when its session ended and no delivery came where:"
+            )
+            for c in done.get("when") or []:
+                lines.append(
+                    f"  {webhook_events.describe_condition(c)}"
+                    if isinstance(c, dict)
+                    else f"  {c!r}"
+                )
+            lines.append("  with the same " + ", ".join(str(p) for p in done.get("same") or []))
+            lines.append("Its message ends with a line asking to put the run's id in the verdict")
     elif trig == "webhook":
         lines.append("Starts when a webhook delivers a signed event")
     elif trig == "manual":

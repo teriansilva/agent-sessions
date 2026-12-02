@@ -508,6 +508,8 @@ const STEP_WORDS: Record<string, string> = {
   released: "Runs again",
   recovery: "Recovery",
   launching: "Starting the session",
+  session_ended: "Its session ended",
+  verdict: "Verdict seen",
   skipped: "Skipped",
   creating_mission: "Creating the mission",
   mission_created: "Mission created",
@@ -580,6 +582,11 @@ export interface EditorForm {
   fromDelivery: Record<string, MappingDraft>;
   /** "Run once per" (#2222): delivery fields whose values, together, make a run's claim. */
   oncePer: string[];
+  /** The pull request reviews block: the reviewer's account and what it is used for. */
+  reviewer: string;
+  reviewVerdict: boolean;
+  /** A stored `done_when` the block did not write: kept as it is, never edited. */
+  doneWhenKept: DoneWhen | null;
   /** "Run as a specialist" (#2222): the chosen specialist and the version it pins, or "" / null. */
   specialistId: string;
   specialistVersion: number | null;
@@ -715,6 +722,9 @@ export function blankForm(tz: string): EditorForm {
     when: [],
     fromDelivery: {},
     oncePer: [],
+    reviewer: "",
+    reviewVerdict: false,
+    doneWhenKept: null,
     specialistId: "",
     specialistVersion: null,
     connector: "",
@@ -787,6 +797,10 @@ export function formFromAutomation(a: Automation, tz: string): EditorForm {
       f.webhookId = t.webhook_id;
       f.when = (t.when ?? []).map(conditionDraft);
       f.oncePer = [...(t.once_per ?? [])];
+      const verdictOf = t.done_when ? reviewerOfDoneWhen(t.done_when, t.once_per ?? []) : "";
+      f.reviewer = verdictOf;
+      f.reviewVerdict = !!verdictOf;
+      f.doneWhenKept = t.done_when && !f.reviewVerdict ? t.done_when : null;
     } else if (t.kind === "schedule") {
       f.tz = t.tz;
       const c = t.cadence;
@@ -945,6 +959,7 @@ export function formTrigger(f: EditorForm): Trigger {
       webhook_id: f.webhookId,
       ...(when.length ? { when } : {}),
       ...(oncePer.length ? { once_per: oncePer } : {}),
+      ...reviewTrigger(f, oncePer),
     };
   }
   if (f.triggerKind === "once") return { kind: "once", at: f.onceAt, tz: f.tz };
@@ -1169,6 +1184,96 @@ function whenProblems(f: EditorForm): string[] {
 /** At most this many fields make a "Run once per" key (server: `webhook_events.ONCE_PER_MAX`). */
 export const ONCE_PER_MAX = 8;
 
+type HookTrigger = Extract<Trigger, { kind: "webhook" }>;
+export type DoneWhen = NonNullable<HookTrigger["done_when"]>;
+
+/** The fields that name one pull request revision, when the last delivery has them: a push, a new
+ *  base and an edited title or description each make a new one (#2481). */
+export const PR_REVISION = [
+  "repository.full_name",
+  "pull_request.number",
+  "pull_request.head.sha",
+  "pull_request.title",
+  "pull_request.body",
+  "pull_request.base.ref",
+];
+/** A forge account, as both forges allow it (never free text in a condition by accident). */
+const ACCOUNT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const VERDICTS = ["pull_request_review_approved", "pull_request_review_rejected"];
+
+/** The fields that name one issue revision: an edited title or description makes a new one. */
+export const ISSUE_REVISION = [
+  "repository.full_name",
+  "issue.number",
+  "issue.title",
+  "issue.body",
+];
+
+export function isPrRevision(paths: readonly string[]): boolean {
+  return samePaths(paths, PR_REVISION);
+}
+
+function samePaths(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && b.every((p, i) => a[i] === p);
+}
+
+/** What a "Run once per" reviews: a pull request or an issue, at a revision of it (any of its known
+ *  revision fields beside the repository and the number), or neither. */
+export function reviewedKind(paths: readonly string[]): "pr" | "issue" | null {
+  const is = (item: string[], revision: string[]) =>
+    item.every((p) => paths.includes(p)) &&
+    paths.length > item.length &&
+    paths.every((p) => item.includes(p) || revision.includes(p));
+  if (is(PR_REVISION.slice(0, 2), PR_REVISION.slice(2))) return "pr";
+  if (is(ISSUE_REVISION.slice(0, 2), [...ISSUE_REVISION.slice(2), "issue.updated_at"]))
+    return "issue";
+  return null;
+}
+
+/** The reviewer's own word on the same revision: a formal review of a pull request, a comment on an
+ *  issue. `issue.updated_at` is left out: the comment itself changes it. */
+export function verdictDoneWhen(account: string, oncePer: readonly string[]): DoneWhen {
+  const sender: WebhookCondition = { path: "sender.login", op: "is", value: account };
+  return {
+    when:
+      reviewedKind(oncePer) === "issue"
+        ? [
+            { path: "action", op: "is", value: "created" },
+            { path: "comment", op: "exists" },
+            { path: "issue.pull_request", op: "missing" },
+            sender,
+          ]
+        : [{ path: "review.type", op: "one_of", value: VERDICTS }, sender],
+    same: oncePer.filter((p) => p !== "issue.updated_at"),
+  };
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+function accountIn(when: WebhookCondition[], path: string): string {
+  const c = when.find((x) => x.path === path && x.op === "is");
+  return typeof c?.value === "string" ? c.value : "";
+}
+
+/** The reviewer account of a `done_when` this page writes, or "" for any other. */
+export function reviewerOfDoneWhen(d: DoneWhen, oncePer: readonly string[]): string {
+  const a = accountIn(d.when, "sender.login");
+  return a && same(d, verdictDoneWhen(a, oncePer)) ? a : "";
+}
+
+function reviewTrigger(f: EditorForm, oncePer: string[]): Partial<HookTrigger> {
+  if (f.actionKind !== "start_session" || !oncePer.length) return {};
+  const on = reviewedKind(oncePer) !== null && !!f.reviewer;
+  const done = f.reviewVerdict && on ? verdictDoneWhen(f.reviewer, oncePer) : f.doneWhenKept;
+  return done ? { done_when: done } : {};
+}
+
+export function reviewProblems(f: EditorForm): string[] {
+  if (!reviewedKind(f.oncePer) || !f.reviewVerdict) return [];
+  if (!f.reviewer) return ["Reviews: name the reviewer’s account"];
+  if (!ACCOUNT_RE.test(f.reviewer)) return ["Reviews: that is not an account name"];
+  return [];
+}
+
 /** "Run once per" as the server validates it (`webhook_events.validate_once_per`). */
 export function oncePerProblems(paths: readonly string[]): string[] {
   const out: string[] = [];
@@ -1188,6 +1293,7 @@ function eventsProblems(f: EditorForm): string[] {
   if (!fromListHook(f)) return [];
   const out: string[] = [];
   out.push(...oncePerProblems(f.oncePer));
+  out.push(...reviewProblems(f));
   if (f.when.length > CONDITIONS_MAX)
     out.push(`At most ${CONDITIONS_MAX} conditions`);
   f.when.forEach((c, i) => {

@@ -22,7 +22,7 @@ import time
 
 from . import automation_runner as runner
 from . import automations_store as store
-from . import native_runtime, native_state, notifications
+from . import native_runtime, native_state, notifications, webhook_channel, webhook_inbox
 
 log = logging.getLogger("agent_sessions.automation_recovery")
 
@@ -116,13 +116,15 @@ def _name(run: dict) -> str:
         return "automation"
 
 
-def tell(run: dict, why: str, *, title: str = "Automation is waiting on an event") -> None:
+def tell(
+    run: dict, why: str, *, title: str = "Automation is waiting on an event", kind: str = "owed"
+) -> None:
     """One bell row per delivery, naming it (`once`: a crash, or a second pass, rings nothing
     twice)."""
     runner._announce(
         f"{title}: {_name(run)}",
         f"{which(run)}: {why}",
-        f"automation:{run['automation_id']}:{run['root']}:owed",
+        f"automation:{run['automation_id']}:{run['root']}:{kind}",
         once=True,
     )
 
@@ -141,6 +143,8 @@ def _one(run: dict, now: float) -> str:
         return "told"
     got = evidence(run, now=now)
     if got == EFFECT:
+        if run["done_key"] and run["session_key"]:
+            return "watch"  # it started, and something says when its work is done
         store.settle_recovery(run["id"])
         return "settled"
     if got in (LIVE, UNKNOWN):
@@ -169,6 +173,120 @@ def _one(run: dict, now: float) -> str:
     return res["verdict"]
 
 
+#: Where a run's session stands, for its verdict.
+OPEN, ENDED, TAKEN, UNREADABLE = "open", "ended", "taken", "unreadable"
+NO_VERDICT = "No verdict seen"
+
+
+async def session_stage(run: dict) -> str:
+    """``open`` (it may still publish), ``ended`` (its one brief is over, nothing pending, nothing
+    in the background), ``taken`` (the operator wrote in it, or closed it themselves: theirs now)
+    or ``unreadable``."""
+    from . import structured_runtime
+
+    if await asyncio.to_thread(store.has_step, run["id"], store.SESSION_TAKEN_STEP):
+        return TAKEN  # once theirs, always theirs, whatever becomes of it
+    try:
+        snap = await structured_runtime.snapshot(str(run["session_key"]))
+    except structured_runtime.StructuredError as exc:
+        if exc.status != 404:
+            return UNREADABLE
+        # Archived by the close sweep is its own end; gone by any other hand is the operator's.
+        swept = await asyncio.to_thread(
+            store.step_at, run["id"], "session_closed", runner.CLOSED_BY_SWEEP
+        )
+        return ENDED if swept is not None else TAKEN
+    except Exception:  # noqa: BLE001 — could not look
+        return UNREADABLE
+    mine = [t for t in snap.get("turns") or [] if t.get("kind") != "agent"]
+    if len(mine) > 1 or snap.get("omitted_turns"):
+        return TAKEN
+    if (
+        len(mine) != 1
+        or mine[0].get("state") not in runner._DONE_TURN
+        or snap.get("state") not in runner._DONE_SESSION
+        or snap.get("active_turn")
+        or snap.get("pending_requests")
+        or (snap.get("native") or {}).get("background_active")
+    ):
+        return OPEN
+    return ENDED
+
+
+async def _watch(run: dict, now: float) -> str:
+    """A started run that something finishes (#2481 PR B). It is run again ONLY on positive
+    evidence: its session ended, its verdict never came, and nothing can have swallowed the
+    verdict's delivery. Everything else is told once, naming it, and never acted on."""
+    rid = run["id"]
+    facts = await asyncio.to_thread(store.verdict_facts, rid, now=now)
+    if facts["answered"] == "yes":
+        await asyncio.to_thread(store.mark_verdict, rid, now=now)
+        await asyncio.to_thread(store.settle_recovery, rid)
+        return "answered"
+    if facts["superseded"]:
+        await asyncio.to_thread(
+            store.settle_recovery, rid, facts["superseded"].removeprefix("skipped: ")
+        )
+        return "settled"
+    stage = await session_stage(run)
+    ended = stage == ENDED
+    if stage == TAKEN and not await asyncio.to_thread(
+        store.has_step, rid, store.SESSION_TAKEN_STEP
+    ):
+        await asyncio.to_thread(store.add_step, rid, store.SESSION_TAKEN_STEP, "", now=now)
+    since = None
+    if ended:
+        since = await asyncio.to_thread(store.step_at, rid, store.SESSION_ENDED_STEP, "")
+        if since is None:
+            await asyncio.to_thread(store.add_step, rid, store.SESSION_ENDED_STEP, "", now=now)
+            since = now
+    age = now - run["created_at"]
+    if not ended:
+        if age > store.VERDICT_OPEN_S:
+            why = (
+                "you took its session over, and no verdict has come."
+                if stage == TAKEN
+                else "its session is still open after 90 minutes, and no verdict has come."
+            )
+            await asyncio.to_thread(
+                tell, run, f"{why} Nothing is run again beside it.", title=NO_VERDICT, kind="open"
+            )
+        if age > store.VERDICT_KEEP_S:
+            await asyncio.to_thread(store.settle_recovery, rid, "no verdict in 24 h")
+            return "settled"
+        return stage
+    if now - since < store.VERDICT_GRACE_S:
+        return "grace"
+    if webhook_channel.pending() or await asyncio.to_thread(
+        webhook_inbox.waiting, facts["webhook_id"], before=now
+    ):
+        return "grace"  # what may hold its verdict is not decided yet
+    why = ""
+    if facts["answered"] == "unsure":
+        why = (
+            "a verdict arrived that does not name its session, and an older revision's session may "
+            "have given it. Nothing was run again; check it."
+        )
+    elif facts["gap"]:
+        why = f"{facts['gap']}, so its verdict may have been missed. Nothing was run again."
+    elif not facts["proven"]:
+        why = (
+            "this webhook has never delivered a verdict, so nothing was run again. Check that it "
+            "sends review events."
+        )
+    else:
+        res = await asyncio.to_thread(store.retry_run, rid, now=now, rerun=True)
+        if res["verdict"] == "retried":
+            return "rerun"
+        if res["verdict"] != "exhausted":
+            return res["verdict"]
+        n = run["reruns"] + 1
+        why = f"its session ended {n} times without one. Nothing more is run."
+    await asyncio.to_thread(tell, run, why, title=NO_VERDICT, kind="verdict")
+    await asyncio.to_thread(store.settle_recovery, rid, why)
+    return "told"
+
+
 async def recover(*, now: float | None = None) -> dict:
     """One pass. Owner-only (the caller checks)."""
     global _cursor
@@ -179,6 +297,8 @@ async def recover(*, now: float | None = None) -> dict:
     for run in runs:
         try:
             got = await asyncio.to_thread(_one, run, ts)
+            if got == "watch":
+                got = await _watch(run, ts)
         except Exception:  # noqa: BLE001 — one run's failure must not stop the rest
             log.warning("automation run %s: recovery failed", run["id"], exc_info=True)
             got = "error"

@@ -34,7 +34,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import automation_queue, automation_recovery, missions, webhook_inbox
+from . import automation_queue, automation_recovery, missions, webhook_channel, webhook_inbox
 from . import automation_runner as runner
 from . import automations as model
 from . import automations_store as store
@@ -309,6 +309,10 @@ class Scheduler:
         queue's drain, so what is owed joins the line in this tick."""
         from . import webhook_actions
 
+        try:
+            await asyncio.to_thread(webhook_channel.beat, now=now)
+        except Exception:  # noqa: BLE001 — retried next tick; the gap then covers this one
+            log.debug("automations: the receiver's beat failed", exc_info=True)
         try:
             await webhook_inbox.drain(
                 webhook_actions.handle,

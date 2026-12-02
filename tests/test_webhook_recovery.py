@@ -54,7 +54,7 @@ class World:
         self.now = time.time()
 
     def heads(self) -> list[str]:
-        return [b.split()[-1] for b in self.briefed]
+        return [b.split("\n")[0].split()[-1] for b in self.briefed]
 
 
 @pytest.fixture(autouse=True)

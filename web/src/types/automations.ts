@@ -37,6 +37,9 @@ export type Trigger =
       /** The delivery fields whose values make a run's claim (#2222): one run per distinct
        *  combination. Omitted when none were chosen. */
       once_per?: string[];
+      /** What says a run's work is done (#2481): a delivery matching `when` with the same values for
+       *  `same`. A session that ended without one is run again. Omitted when not used. */
+      done_when?: { when: WebhookCondition[]; same: string[] };
     };
 
 export type AutomationMessage =

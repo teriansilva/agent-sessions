@@ -330,3 +330,69 @@ async def test_a_session_that_worked_and_was_then_removed_is_never_run_again(
     for _ in range(4):
         await clock.tick(1000)
     assert len(store.list_runs(aid)["runs"]) == 1
+
+
+# ---- verdicts (#2481 PR B) -----------------------------------------------------------------------
+
+DONE = {
+    "when": [{"path": "review.type", "op": "is", "value": "approved"}],
+    "same": ["pull_request.number", "pull_request.head.sha"],
+}
+
+
+async def _review(aid: str, wid: str, number: int = 41) -> None:
+    body = json.dumps(
+        {
+            "review": {"type": "approved"},
+            "pull_request": {"number": number, "head": {"sha": "a" * 40}},
+        }
+    ).encode()
+    await webhook_actions.handle(aid, body, {}, registry=None, source=wid)
+
+
+async def test_an_ended_session_without_a_verdict_runs_again_and_one_with_it_does_not(
+    engine, project
+):
+    from agent_sessions import structured_runtime, webhook_channel
+
+    webhook_channel.reset_for_tests()
+    aid, wid = _made(engine, project)
+    cfg = store.get(aid)["config"]
+    when = [{"path": "review", "op": "missing"}]
+    trigger = {**cfg["trigger"], "done_when": DONE, "when": when}
+    store.mutate(aid, lambda _r: {"config": {**cfg, "trigger": trigger}})
+    pub = routes.public(store.get(aid))
+    routes._enable(
+        aid, {"revision": pub["revision"], "consent": True, "scope_digest": pub["scope_digest"]}
+    )
+    await _review(aid, wid, number=7)  # the channel is proven
+    clock = Clock()
+    await clock.tick(1)
+    await _deliver(aid, wid)
+    await _wait_idle(aid)
+
+    async def ended() -> bool:
+        for r in store.list_runs(aid)["runs"]:
+            if r["outcome"] != "ok":
+                continue
+            snap = await structured_runtime.snapshot(r["session_key"])
+            if snap["state"] not in ("idle", "failed", "interrupted") or snap["active_turn"]:
+                return False
+        return True
+
+    for _ in range(200):
+        if await ended():
+            break
+        await asyncio.sleep(0.05)
+    for _ in range(6):
+        await clock.tick(60)
+    for _ in range(200):
+        if len(_turns()) == 2 and await ended():
+            break
+        await asyncio.sleep(0.05)
+    assert len(_turns()) == 2, store.list_runs(aid)["runs"]
+    await _review(aid, wid)
+    for _ in range(10):
+        await clock.tick(60)
+    assert len(_turns()) == 2
+    await _stop_workers()

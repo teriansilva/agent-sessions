@@ -34,7 +34,7 @@ from pathlib import Path
 from . import automations as model
 from . import webhook_events
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 #: The claim's refusal when the consent receipt no longer equals the config's scope (a receipt from
 #: before a scope field existed, or a hand edit). Never run; the due check and Run now both flag it
@@ -141,6 +141,13 @@ PARKED_RELEASE_PER_PASS = 5
 CAP_DETAIL = "the daily cap is reached; it runs when the next day starts"
 PAUSED_BY_OPERATOR = "paused by you"
 PARKED_DETAIL = "kept while the automation is paused or waits for your approval"
+#: How long after its session ended a run's verdict may still be on its way.
+VERDICT_GRACE_S = 180.0
+#: A session with no verdict and no end this long after its run started is told (once), and looked
+#: at until `VERDICT_KEEP_S`.
+VERDICT_OPEN_S = 90 * 60.0
+VERDICT_KEEP_S = 24 * 3600.0
+ANSWERED_REASON = "skipped: its verdict arrived"
 CHANGED_REASON = "skipped: you changed which events it acts on; the event is decided again"
 SUPERSEDED_REASON = "skipped: a newer event replaced it"
 CLOSED_REASON = "skipped: the item it was about is closed"
@@ -409,6 +416,25 @@ def _to_v6(con: sqlite3.Connection) -> None:
     )
 
 
+def _to_v7(con: sqlite3.Connection) -> None:
+    """Verdicts (#2481 PR B): what finishes a run, the deliveries that did, and when this install
+    could not have received one."""
+    con.execute("ALTER TABLE automation_runs ADD COLUMN done_key TEXT NOT NULL DEFAULT ''")
+    con.execute("ALTER TABLE automation_runs ADD COLUMN reruns INTEGER NOT NULL DEFAULT 0")
+    con.execute(
+        "CREATE TABLE automation_receipts (automation_id TEXT NOT NULL, key TEXT NOT NULL, "
+        "body TEXT NOT NULL, webhook_id TEXT NOT NULL, at REAL NOT NULL, "
+        "PRIMARY KEY (automation_id, key, body))"
+    )
+    con.execute(
+        "CREATE TABLE webhook_gaps (from_at REAL NOT NULL, to_at REAL NOT NULL, "
+        "why TEXT NOT NULL DEFAULT '')"
+    )
+    con.execute(
+        "CREATE TABLE webhook_beat (one INTEGER PRIMARY KEY CHECK (one=1), at REAL NOT NULL)"
+    )
+
+
 #: ``{from_version: step}`` — each step brings a file from that version to the next.
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _to_v2,
@@ -416,6 +442,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     3: _to_v4,
     4: _to_v5,
     5: _to_v6,
+    6: _to_v7,
 }
 
 
@@ -705,6 +732,8 @@ def _run(r: sqlite3.Row) -> dict:
         "subject": r["subject"],
         "recovery": r["recovery"],
         "delivery": r["delivery"],
+        "done_key": r["done_key"],
+        "reruns": int(r["reruns"]),
     }
 
 
@@ -836,6 +865,7 @@ def delete(aid: str, *, expect_revision: int | None = None) -> None:
             "automation_review_records",
             "automation_items",
             "webhook_redecide",
+            "automation_receipts",
         ):
             con.execute(f"DELETE FROM {table} WHERE automation_id=?", (aid,))  # noqa: S608
         con.execute("DELETE FROM automations WHERE id=?", (aid,))
@@ -1053,19 +1083,19 @@ def _claim_detail(slot: str, covered: int) -> str:
 # ---- run progress -------------------------------------------------------------------------------
 
 
-def _step(con, run_id: str, step: str, detail: str = "") -> None:
+def _step(con, run_id: str, step: str, detail: str = "", *, now: float | None = None) -> None:
     seq = con.execute(
         "SELECT COALESCE(MAX(seq), 0) + 1 FROM automation_run_steps WHERE run_id=?", (run_id,)
     ).fetchone()[0]
     con.execute(
         "INSERT INTO automation_run_steps (run_id, seq, at, step, detail) VALUES (?,?,?,?,?)",
-        (run_id, seq, time.time(), step[:64], str(detail)[:1000]),
+        (run_id, seq, time.time() if now is None else now, step[:64], str(detail)[:1000]),
     )
 
 
-def add_step(run_id: str, step: str, detail: str = "") -> None:
+def add_step(run_id: str, step: str, detail: str = "", *, now: float | None = None) -> None:
     with _tx() as con:
-        _step(con, run_id, step, detail)
+        _step(con, run_id, step, detail, now=now)
 
 
 #: What a run's ADMISSION wrote into its inputs (`begin_delivery`: the event label and the typed
@@ -1729,11 +1759,109 @@ def _scope_json(row: dict) -> str:
     )
 
 
+def _done_key(row: dict, r: sqlite3.Row) -> str:
+    """The run's ``done_key`` under ``row``: its own while the rule is the one it was read under,
+    else none — then it is never watched, because what would finish it can't be known."""
+    old = ((_loads(r["scope"], {}) or {}).get("config") or {}).get("trigger") or {}
+    new = (row["config"] or {}).get("trigger") or {}
+    return r["done_key"] if old.get("done_when") == new.get("done_when") else ""
+
+
 def _rebind(con, row: dict, r: sqlite3.Row) -> None:
     con.execute(
-        "UPDATE automation_runs SET scope=? WHERE id=? AND state='queued'",
-        (_scope_json(row), r["id"]),
+        "UPDATE automation_runs SET scope=?, done_key=? WHERE id=? AND state='queued'",
+        (_scope_json(row), _done_key(row, r), r["id"]),
     )
+
+
+#: The step that says when a run's session was first seen ended.
+SESSION_ENDED_STEP = "session_ended"
+#: The operator wrote in the run's session, or closed it: theirs from then on, whatever becomes of
+#: it.
+SESSION_TAKEN_STEP = "session_taken"
+
+
+def _answered(con, r: sqlite3.Row) -> str:
+    """Whether the delivery that finishes this run came: ``yes``, ``unsure`` or ``""``. ``yes``: one
+    named this very run (or another of its chain), or one came for its revision since its first run
+    was admitted and no OTHER revision of the item ever had a session here. With one, an unnamed
+    verdict is unsure: that session may publish late, more than once, or after the operator took it
+    up again, on what is then the newest revision. Nothing it was seen to do earlier rules that out;
+    only a run's id does."""
+    if not r["done_key"]:
+        return ""
+    root = r["root"] or r["id"]
+    if con.execute(
+        "SELECT 1 FROM automation_receipts WHERE automation_id=? AND key IN "
+        "(SELECT 'run:' || id FROM automation_runs WHERE id=? OR root=?) LIMIT 1",
+        (r["automation_id"], root, root),
+    ).fetchone():
+        return "yes"
+    first = con.execute("SELECT created_at FROM automation_runs WHERE id=?", (root,)).fetchone()
+    got = con.execute(
+        "SELECT 1 FROM automation_receipts WHERE automation_id=? AND key=? AND at>=? LIMIT 1",
+        (r["automation_id"], r["done_key"], float((first or r)["created_at"])),
+    ).fetchone()
+    if got is None:
+        return ""
+    if not r["subject"]:
+        return "yes"
+    older = con.execute(
+        # A run from before schema v6 does not say its item: it may have been this one's.
+        "SELECT 1 FROM automation_runs WHERE automation_id=? AND slot!=? AND session_key IS NOT "
+        "NULL AND (subject=? OR (subject='' AND recovery='none' AND created_at>?)) LIMIT 1",
+        (r["automation_id"], r["slot"], r["subject"], float(r["created_at"]) - 7 * 86400.0),
+    ).fetchone()
+    return "yes" if older is None else "unsure"
+
+
+#: THE VERDICT EVENT: this step on a run, at the time its verdict was received (`verdict_at`).
+#: Written in the transaction that records the receipt, on exactly one run, once.
+VERDICT_STEP = "verdict"
+
+
+def _mark_verdicts(con, aid: str, rows: list[sqlite3.Row], at: float) -> list[str]:
+    """Write the verdict event on the newest STARTED run of each chain a receipt answers."""
+    out = []
+    for r in rows:
+        if _answered(con, r) != "yes":
+            continue
+        root = r["root"] or r["id"]
+        run = con.execute(
+            "SELECT id FROM automation_runs WHERE automation_id=? AND (id=? OR root=?) "
+            "AND session_key IS NOT NULL ORDER BY created_at DESC, id LIMIT 1",
+            (aid, root, root),
+        ).fetchone()
+        if (
+            run is None
+            or con.execute(
+                "SELECT 1 FROM automation_run_steps WHERE run_id=? AND step=?",
+                (run["id"], VERDICT_STEP),
+            ).fetchone()
+        ):
+            continue
+        _step(con, run["id"], VERDICT_STEP, "its verdict arrived", now=at)
+        out.append(run["id"])
+    return out
+
+
+def mark_verdict(run_id: str, *, now: float) -> None:
+    """The event for a verdict that came before its run was recorded started. Idempotent."""
+    with _tx() as con:
+        r = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
+        if r is not None:
+            _mark_verdicts(con, r["automation_id"], [r], now)
+
+
+def verdict_at(run_id: str) -> float | None:
+    """When this run's verdict was received, or None: the one internal event "verdict received for
+    run X", durable, for any reader (the close sweep, #2479)."""
+    with _read() as con:
+        r = con.execute(
+            "SELECT MIN(at) FROM automation_run_steps WHERE run_id=? AND step=?",
+            (run_id, VERDICT_STEP),
+        ).fetchone()
+    return None if r is None or r[0] is None else float(r[0])
 
 
 def _park(con, r: sqlite3.Row) -> None:
@@ -1835,7 +1963,7 @@ def claim_queued(run_id: str, *, passed: frozenset[str] | set[str] = frozenset()
                 got = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
                 return {"verdict": CLAIM_SETTLED, "run": _run(got)}
         if not why and r["recovery"] == RECOVERY_OPEN:
-            why = _superseded(con, r)
+            why = _superseded(con, r) or (ANSWERED_REASON if _answered(con, r) else "")
         if why:
             _settle_queued(con, run_id, why, ts)
             got = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
@@ -2320,15 +2448,17 @@ def settle_recovery(run_id: str, why: str = "", *, state: str = RECOVERY_SETTLED
         return cur.rowcount == 1
 
 
-def retry_run(run_id: str, *, now: float | None = None) -> dict:
-    """The next run of a delivery PROVED to have had no effect (the caller holds that proof) — ONE
-    transaction, so a crash leaves either the old state or exactly one new run.
+def retry_run(run_id: str, *, now: float | None = None, rerun: bool = False) -> dict:
+    """The next run of a delivery PROVED to have had no effect (the caller holds that proof), or,
+    with ``rerun``, of one whose session ended with no verdict (the caller holds THAT proof; at most
+    `model.RERUNS_MAX`) — ONE transaction, so a crash leaves either the old state or exactly one
+    new run.
 
     Inside it: the run is still unsettled and still the newest of its claim; the automation is on;
     and no newer event replaced it. Then the next one is ``queued`` (kept, while the automation is
     paused), the claim moves to it and the old run is settled. What decided the delivery changed →
     it is decided again. Returns ``{"verdict", "run"}``: ``retried`` | ``gone`` | ``settled`` (not
-    owed, or decided again)."""
+    owed, or decided again), and for a ``rerun`` ``exhausted`` | ``cap`` (nothing written)."""
     ts = time.time() if now is None else now
     with _tx() as con:
         r = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
@@ -2357,9 +2487,25 @@ def retry_run(run_id: str, *, now: float | None = None) -> dict:
         why = _superseded(con, r)
         if why:
             return settle(f"not tried again: {why.removeprefix('skipped: ')}")
-        if verdict == "changed":
+        if _answered(con, r):
+            return settle("not tried again: its verdict arrived")
+        if verdict == "changed" and not rerun:
             _redecide(con, r, ts)
             return {"verdict": "settled", "run": None}
+        if rerun:
+            if verdict == "changed" or not _done_key(row, r):
+                return settle("not run again: what finishes it changed")
+            if int(r["reruns"]) >= model.RERUNS_MAX:
+                return {"verdict": "exhausted", "run": _run(r)}
+            # It starts a session again, so it counts again: the cap, decided here.
+            start, end = model.day_bounds(ts, model.trigger_tz(row["config"]))
+            (fired,) = con.execute(
+                "SELECT COUNT(*) FROM automation_runs WHERE automation_id=? AND counts=1 "
+                "AND created_at>=? AND created_at<?",
+                (aid, start, end),
+            ).fetchone()
+            if fired >= row["config"]["policy"]["max_runs_per_day"]:
+                return {"verdict": "cap", "run": None}
         root = r["root"] or run_id
         # Skipped or stopped before any launch is not a try: nothing was attempted.
         attempt = int(r["attempt"]) + (0 if r["outcome"] in ("skipped", "stopped") else 1)
@@ -2367,15 +2513,18 @@ def retry_run(run_id: str, *, now: float | None = None) -> dict:
             "SELECT COUNT(*) FROM automation_runs WHERE id=? OR root=?", (root, root)
         ).fetchone()
         new_id = uuid.uuid4().hex
-        delay = RECOVERY_DELAYS_S[min(runs, len(RECOVERY_DELAYS_S)) - 1]
+        delay = RECOVERY_DELAYS_S[0 if rerun else min(runs, len(RECOVERY_DELAYS_S)) - 1]
         park = verdict == "park"
         detail = PARKED_DETAIL if park else f"trying again (try {attempt})"
+        if rerun and not park:
+            detail = "its session ended without a verdict; running it again"
         inputs = _loads(r["inputs"], {})
         con.execute(
             "INSERT INTO automation_runs (id, automation_id, trigger, slot, fire_at, catch_up, "
             "covered, state, outcome, reason, scope, inputs, counts, owner, created_at, "
-            "finished_at, queue_capacity, attempt, root, not_before, subject, recovery, delivery) "
-            "VALUES (?,?,?,?,NULL,0,1,'queued','',?,?,?,0,'',?,NULL,?,?,?,?,?,'open',?)",
+            "finished_at, queue_capacity, attempt, root, not_before, subject, recovery, delivery, "
+            "done_key, reruns) "
+            "VALUES (?,?,?,?,NULL,0,1,'queued','',?,?,?,?,'',?,NULL,?,?,?,?,?,'open',?,?,?)",
             (
                 new_id,
                 aid,
@@ -2384,6 +2533,7 @@ def retry_run(run_id: str, *, now: float | None = None) -> dict:
                 detail,
                 r["scope"] if park else _scope_json(row),
                 json.dumps({k: inputs[k] for k in ADMISSION_INPUTS if k in inputs}),
+                int(rerun),
                 ts,
                 "paused" if park else "retry",
                 attempt,
@@ -2391,6 +2541,8 @@ def retry_run(run_id: str, *, now: float | None = None) -> dict:
                 ts + delay,
                 r["subject"],
                 r["delivery"],
+                r["done_key"] if park else _done_key(row, r),
+                int(r["reruns"]) + int(rerun),
             ),
         )
         con.execute(
@@ -2404,6 +2556,122 @@ def retry_run(run_id: str, *, now: float | None = None) -> dict:
         _step(con, new_id, "queued", f"{detail}; the earlier run: {run_id}")
         got = con.execute("SELECT * FROM automation_runs WHERE id=?", (new_id,)).fetchone()
         return {"verdict": "retried", "run": _run(got)}
+
+
+def note_receipt(
+    aid: str,
+    key: str,
+    *,
+    body: str,
+    source: str,
+    received_at: float,
+    subject: str = "",
+    marks: list[str] | None = None,
+) -> list[str]:
+    """A delivery from the configured reviewer said a run's work is done (#2481). ``body`` is its
+    fingerprint, so a redelivered verdict is one. ONE transaction, durable before the delivery
+    counts as decided, idempotent; it writes the verdict event of the run it finishes.
+
+    ``marks``: the run ids its text names. Named: it counts for exactly the one of them that is an
+    unsettled run of this automation about this item, and for nothing here when none is (another
+    install's: two may share a reviewer account). Unnamed: it counts for the revision (``key``).
+    Returns the runs whose verdict this was."""
+    with _tx() as con:
+        row = _get(con, aid)
+        if source_of(aid, row["config"]) != source:
+            return []
+        live = con.execute(
+            f"SELECT * FROM automation_runs WHERE automation_id=? AND done_key!='' "  # noqa: S608
+            f"AND {_LIVE_SQL} AND (?='' OR subject=?)",
+            (aid, subject, subject),
+        ).fetchall()
+        if marks:
+            # Any run of an unsettled chain may be the one that published: the newest, the first, or
+            # one between whose session spoke late.
+            chains = {r["root"] or r["id"]: r for r in live}
+            hit = []
+            for m in marks:
+                named = con.execute(
+                    "SELECT id, root FROM automation_runs WHERE id=? AND automation_id=?", (m, aid)
+                ).fetchone()
+                if named is not None and (named["root"] or named["id"]) in chains:
+                    hit.append((m, chains[named["root"] or named["id"]]))
+            if len(hit) != 1:
+                return []
+            key, rows = f"run:{hit[0][0]}", [hit[0][1]]
+        else:
+            rows = [r for r in live if r["done_key"] == key]
+        con.execute(
+            "INSERT OR IGNORE INTO automation_receipts (automation_id, key, body, webhook_id, at) "
+            "VALUES (?,?,?,?,?)",
+            (aid, key, body, source, received_at),
+        )
+        return _mark_verdicts(con, aid, rows, received_at)
+
+
+def verdict_facts(run_id: str, *, now: float) -> dict:
+    """What the store knows about a started run's verdict, in one read: ``answered`` (`_answered`),
+    ``superseded`` (why, or ``""``), ``proven`` (this webhook has delivered a verdict to this
+    automation before), ``gap`` (why a delivery since the run began may have been missed, or
+    ``""``)."""
+    with _read() as con:
+        r = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
+        if r is None:
+            raise NotFound("run")
+        wid = source_of(r["automation_id"], ((_loads(r["scope"], {}) or {}).get("config")) or None)
+        gap = con.execute(
+            "SELECT why FROM webhook_gaps WHERE to_at>=? AND from_at<=? LIMIT 1",
+            (float(r["created_at"]), now),
+        ).fetchone()
+        return {
+            "answered": _answered(con, r),
+            "superseded": _superseded(con, r),
+            "proven": con.execute(
+                "SELECT 1 FROM automation_receipts WHERE automation_id=? AND webhook_id=? LIMIT 1",
+                (r["automation_id"], wid or ""),
+            ).fetchone()
+            is not None,
+            "gap": (gap["why"] or "a delivery may have been missed") if gap else "",
+            "webhook_id": wid or "",
+        }
+
+
+#: Gaps are kept as long as a run may still be looked at.
+GAP_KEEP_S = 8 * 86400.0
+#: A beat later than this is a gap: the loop stood still, and so may the receiver have.
+BEAT_LATE_S = 180.0
+
+
+def beat(*, now: float, restarted: bool, missed: list[tuple[float, float, str]]) -> None:
+    """The receiver is up (the owner's tick): what it can't have received since the last beat is
+    recorded as a gap — the whole time since then after a restart or a long pause, and every
+    ``missed`` window (a refused delivery, a relay that reconnected)."""
+    with _tx() as con:
+        r = con.execute("SELECT at FROM webhook_beat WHERE one=1").fetchone()
+        last = float(r["at"]) if r is not None else None
+        rows = list(missed)
+        if last is not None and (restarted or now - last > BEAT_LATE_S):
+            rows.append((last, now, "BattleLab was not receiving deliveries for a while"))
+        for a, b, why in rows:
+            # One row per stretch, however often it is said (a relay that is down: each poll).
+            (lo, hi) = con.execute(
+                "SELECT MIN(from_at), MAX(to_at) FROM webhook_gaps "
+                "WHERE why=? AND to_at>=? AND from_at<=?",
+                (why, a, b),
+            ).fetchone()
+            con.execute(
+                "DELETE FROM webhook_gaps WHERE why=? AND to_at>=? AND from_at<=?", (why, a, b)
+            )
+            con.execute(
+                "INSERT INTO webhook_gaps (from_at, to_at, why) VALUES (?,?,?)",
+                (a if lo is None else min(a, lo), b if hi is None else max(b, hi), why),
+            )
+        con.execute("DELETE FROM webhook_gaps WHERE to_at<?", (now - GAP_KEEP_S,))
+        con.execute(
+            "INSERT INTO webhook_beat (one, at) VALUES (1, ?) "
+            "ON CONFLICT(one) DO UPDATE SET at=excluded.at",
+            (now,),
+        )
 
 
 def unblock(run_id: str, *, now: float | None = None) -> str:
@@ -2538,6 +2806,7 @@ def begin_delivery(
     item: dict | None = None,
     received_at: float | None = None,
     delivery: str = "",
+    done_key: str = "",
 ) -> dict:
     """A generic webhook delivery's admission (#2221 P2) — ONE transaction, before any effect.
 
@@ -2612,8 +2881,8 @@ def begin_delivery(
         con.execute(
             "INSERT INTO automation_runs (id, automation_id, trigger, slot, fire_at, catch_up, "
             "covered, state, outcome, reason, scope, inputs, counts, owner, created_at, "
-            "finished_at, queue_capacity, subject, recovery, delivery) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "finished_at, queue_capacity, subject, recovery, delivery, done_key) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id,
                 aid,
@@ -2635,6 +2904,7 @@ def begin_delivery(
                 subject,
                 RECOVERY_OPEN if launches else RECOVERY_NONE,
                 delivery if launches else "",
+                done_key if launches else "",
             ),
         )
         if capped:

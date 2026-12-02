@@ -90,6 +90,13 @@ once.
   busy store, after a failed start, after a restart. If that takes long you get one notification
   that names the pull request. Only a newer revision, a closed pull request, or turning the
   automation off ends it.
+- **Run again if no verdict comes** (step 2, *Pull request reviews* or *Issue reviews*): name the account the reviewer
+  posts with, and send your forge's review events to the same webhook. If a review session ends and
+  no approval or rejection from that account arrives for that revision, it runs again, up to two more
+  times. (For issues, the account's comment is its verdict.) The message then ends with a line asking
+  the session to put its run's id in the verdict, so each verdict is matched to one session. BattleLab doesn't read your forge for this. When it can't be sure (it was restarted or not
+  reachable meanwhile, the session is still open, you took the session over, or the webhook has never
+  delivered a verdict), it notifies you instead of running a second review.
 - **Events during a pause are kept**, and while the automation waits for your approval. When it runs
   again, the newest revision of each pull request is reviewed. Turning the automation off drops them.
 - **What is a revision:** with the "Once per pull request revision" button, a push, a new base

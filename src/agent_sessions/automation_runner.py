@@ -572,6 +572,15 @@ def _specialist_launch(spec: dict) -> dict:
     }
 
 
+#: Added to the brief of a run whose verdict is awaited (#2481), disclosed by the consent: fixed
+#: words and the run's id, which its published verdict echoes (`webhook_events.run_marks`).
+RUN_MARK = (
+    "When you publish your verdict, end it with this exact line, so it is matched to this session:"
+    "\n"
+    "<!-- battlelab-run: {rid} -->"
+)
+
+
 def session_cwd_drift(pinned: dict, folder: str) -> str:
     """Why the session folder no longer resolves to the approved directory, or ``""``."""
     if _identity_drift(pinned, folder):
@@ -629,6 +638,8 @@ async def _start_session(run: dict, config: dict, pins: dict, *, registry) -> tu
             if e.status == 503:  # the template library could not be read now (#2479)
                 return _wait_for_store(rid, "the template's values could not be read")
             return "refused", e.detail
+        if (config.get("trigger") or {}).get("done_when"):
+            text = f"{text}\n\n{RUN_MARK.format(rid=rid)}"
         await asyncio.to_thread(store.set_inputs, rid, inputs)
         structured = _structured().is_api(engines.get(action["engine"]))
         if registry is None and not structured:
@@ -1602,6 +1613,9 @@ def retract(key: str) -> None:
 
 # ---- close the session when it's done (#2405) -------------------------------------------------
 
+#: The `session_closed` step of a session THIS sweep archived (one it found gone says otherwise).
+CLOSED_BY_SWEEP = "archived after its first message was done"
+
 #: A finished brief: the session reads as one of these and asks nothing.
 _DONE_SESSION = frozenset({"idle", "failed", "interrupted"})
 _DONE_TURN = frozenset({"completed", "failed", "interrupted"})
@@ -1881,9 +1895,7 @@ async def close_if_done(run: dict, *, now: float | None = None) -> str:
 
     ok, why = await session_routes.archive_key(key, precondition=unchanged)
     if ok:
-        await asyncio.to_thread(
-            store.add_step, rid, "session_closed", "archived after its first message was done"
-        )
+        await asyncio.to_thread(store.add_step, rid, "session_closed", CLOSED_BY_SWEEP)
         return "closed"
     if changed:
         return "waiting"  # it moved between the look and the fence: looked at again next tick

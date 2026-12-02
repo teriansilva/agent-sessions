@@ -40,7 +40,7 @@ import logging
 import time
 
 from . import automations_store as store
-from . import webhooks
+from . import webhook_channel, webhooks
 
 log = logging.getLogger("agent_sessions.webhook_relay")
 
@@ -120,6 +120,45 @@ def _now() -> float:
     return time.monotonic()
 
 
+_ok_at: float | None = None  # wall time the agent was last seen on the connection of `_seen`
+
+
+_down_since: float | None = None  # since when the relay could not be reached, while it can't
+
+
+def _relayed() -> bool:
+    return any(w.get("relay_url") for w in webhooks.list_all())
+
+
+async def _unreachable() -> None:
+    """The agent or the relay did not answer: from when it last did until it does again, a delivery
+    may have been missed, recorded at once (a verdict may be decided before it reconnects)."""
+    global _down_since
+    with contextlib.suppress(store.StoreError):
+        if not await asyncio.to_thread(_relayed):
+            return  # nothing is delivered through it
+    now = time.time()
+    if _down_since is None:
+        _down_since = now if _ok_at is None else _ok_at
+    webhook_channel.missed("the relay could not be reached", since=_down_since)
+
+
+def _channel(st: dict) -> None:
+    """Deliveries through the relay need its connection: whenever it is down, or was replaced since
+    it was last seen, a delivery may have been missed (#2481, `webhook_channel`)."""
+    global _ok_at, _down_since
+    now = time.time()
+    if _down_since is not None:
+        webhook_channel.missed("the relay could not be reached", since=_down_since)
+        _down_since = None
+    same = st.get("attached", True) is True and (st.get("boot"), st.get("epoch")) == _seen
+    if _seen is not None and not same:
+        webhook_channel.missed(
+            "the relay connection was interrupted", since=now if _ok_at is None else _ok_at
+        )
+    _ok_at = now
+
+
 def _owe(*, now: bool = False) -> None:
     """A sync is owed: at once (``now``), or after the current backoff, which then grows."""
     global _dirty, _retry_at, _retry_s
@@ -192,6 +231,7 @@ async def _sync_locked() -> dict:
             await asyncio.to_thread(webhooks.set_relay, wid, None, None)
         # Not reached this time (the relay stopped answering): its address, if any, stays shown;
         # the relay keeps a public id across re-registrations, and the retry confirms it.
+    _channel(answer)
     _seen = (answer.get("boot"), answer.get("epoch"))
     _last_sync = _now()
     if answer.get("complete") is True and rev == _want:
@@ -241,7 +281,23 @@ async def _due() -> bool:
     if _now() - _last_sync >= SYNC_S:
         return True
     st = await _ask({"op": "hook_status"})
+    _channel(st)
     return st.get("attached") is True and (st.get("boot"), st.get("epoch")) != _seen
+
+
+async def poll() -> None:
+    """One look: sync when one is owed, and say when the relay can't be reached: the agent's socket
+    being gone is that too (nothing to ask, and nothing can be delivered)."""
+    if not available():
+        await _unreachable()
+        return
+    try:
+        if await _due():
+            await sync_all()
+    except RelayError:
+        await _unreachable()
+    except store.StoreError:
+        pass
 
 
 async def run_loop() -> None:
@@ -249,8 +305,5 @@ async def run_loop() -> None:
     Home Free isn't set up."""
     await asyncio.sleep(STARTUP_DELAY_S)
     while True:
-        if available():
-            with contextlib.suppress(RelayError, store.StoreError):
-                if await _due():
-                    await sync_all()
+        await poll()
         await asyncio.sleep(POLL_S)
