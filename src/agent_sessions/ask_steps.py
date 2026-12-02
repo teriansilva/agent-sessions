@@ -192,6 +192,15 @@ def derive(lst: dict, rows: dict[str, dict]) -> dict:
     }
 
 
+def cardless(view: dict | None) -> dict | None:
+    """The current step when it has no card, else None (#2475): the one check of "this step still
+    needs its card". Pure."""
+    if view is None:
+        return None
+    cur = next((s for s in view["steps"] if s["sid"] == view["current"]), None)
+    return cur if cur is not None and cur["state"] == NOW and not cur["cards"] else None
+
+
 def owed(view: dict) -> tuple[str, str] | None:
     """What this list's settlements owe right now, as ``(key, kind)``: ``next`` — a step is done
     and the current one has no card yet; ``hold`` — the current step is held; ``done`` — every
@@ -277,6 +286,23 @@ def card_list(cid: str, pid: str) -> tuple[dict, dict] | None:
     return None
 
 
+def _busy_or_asked(records: list[dict]) -> bool:
+    """A turn of this conversation runs or waits, or the newest one ended on a question to the
+    Commander: a step without a card is then on its way, or waits for their answer. Pure."""
+    last: dict[str, str] = {}
+    newest = ""
+    asked: set[str] = set()
+    for r in records:
+        tid = str(r.get("turn_id") or "")
+        if r.get("type") == "user":
+            newest = tid
+        elif r.get("type") == "status":
+            last[tid] = str(r.get("status") or "")
+        elif r.get("type") == "question":
+            asked.add(tid)
+    return newest in asked or any(x in ("pending", "queued") for x in last.values())
+
+
 def public(view: dict | None, records: list[dict] | None = None) -> dict | None:
     """The list as the client draws it, with ``owed``: HQ is about to continue, keep reading."""
     if view is None:
@@ -304,6 +330,13 @@ def public(view: dict | None, records: list[dict] | None = None) -> dict | None:
     ]
     got = owed(view)
     out["owed"] = got is not None and (records is None or got[0] not in begun(records))
+    if records is not None and not out["owed"] and not _busy_or_asked(records):
+        # #2475: HQ answered and the current step still has no card. Said on the step, so it is
+        # never a step that waits for a card nobody is making.
+        cur = cardless(view)
+        for s in out["steps"]:
+            if cur is not None and s["sid"] == cur["sid"]:
+                s["no_card"] = True
     return out
 
 

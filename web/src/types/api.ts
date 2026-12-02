@@ -1727,6 +1727,8 @@ export interface AskStep {
   settled_at: number | null;
   /** A done step whose cards are all session starts: started, its work not tracked. */
   started?: boolean;
+  /** The current step, when HQ answered and created no card for it (#2475). */
+  no_card?: boolean;
 }
 
 /** HQ's ordered steps for a multi-part request (#2251): drawn ONCE, under `drawn_at_turn`. */

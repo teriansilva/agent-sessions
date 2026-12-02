@@ -311,6 +311,9 @@ with the sidebar open.
     reorder, add or skip a step, or to end the steps. When HQ changes a card, the old card goes
     and the new one says what changed (*Name ~~Housing~~ → Rentals*). Nothing of the old
     card ran.
+  - If HQ answers without creating the step's card, BattleLab asks it once more. If there is
+    still no card, the answer says so, with the reason when the attempt was refused. Typing
+    "Confirm" while no card is waiting confirms nothing, and HQ says that.
   - If you dismiss a step's card or it fails, the steps stop there and HQ asks once whether to
     change the step, skip it or end. **End steps** dismisses the waiting card; nothing that
     already ran is undone, and a card that is running can't be ended mid-way.

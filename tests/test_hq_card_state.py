@@ -57,7 +57,17 @@ def test_a_card_confirmed_while_hq_was_idle_reaches_the_next_turn_as_it_is(monke
 
 def test_a_settled_card_hq_was_already_told_about_is_not_repeated(monkeypatch):
     note, noted, _ = _facts(monkeypatch, [_proposal(X)], {X: "started"}, {X: "started"})
-    assert note == "" and noted == {}
+    assert noted == {}
+    # #2475: it is still SAID that no card waits; that is when HQ makes one up.
+    assert json.loads(note.split("\n", 3)[-1]) == {"waiting": 0, "cards": []}
+
+
+def test_no_card_waits_is_said_with_a_step_list_and_never_without_cards_or_steps(monkeypatch):
+    assert orch._card_facts("conv", [], {}) == ("", {})
+    note, noted = orch._card_facts("conv", [], {}, steps=True)
+    assert orch.CARD_FACTS_NOTE in note and '"waiting": 0' in note and noted == {}
+    _, _, body = _facts(monkeypatch, [_proposal(X)], {X: "pending"}, {X: "pending"})
+    assert body["waiting"] == 1
 
 
 def test_a_settlement_between_snapshot_and_answer_still_reaches_the_next_turn(monkeypatch):

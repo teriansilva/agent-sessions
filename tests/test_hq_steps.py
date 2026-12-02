@@ -17,6 +17,9 @@ Pinned here:
   under the turn lock — after a duplicate settlement, a crash before anything was written, two
   kicks at once; a Commander message takes it up; a state HQ caused itself asks nothing;
 - Stop (#2050): a card confirmed before a later Stop continues nothing on its own;
+- a step never goes without its card unsaid (#2475): a continuation that stages nothing and asks
+  nothing is asked once more in the same turn, then the server says so; a bare "Confirm" with no
+  card waiting is answered from the facts, never with a made-up success;
 - End steps: dismisses the waiting card, refuses while one runs;
 - a card that replaced another carries what changed (the Changed line).
 """
@@ -187,6 +190,10 @@ STEPS = {
 }
 
 
+#: The turn ends on a question to the Commander.
+ASKS = call("ask_operator", {"question": "Which agent?", "allow_text": True}, cid="q")
+
+
 def _first_turn():
     """Sort first, then ONLY step 1's card."""
     return (
@@ -292,7 +299,7 @@ def test_a_started_session_step_says_started_never_done_work(hq, world, monkeypa
             cid="s",
         ),
         answer("Now the session."),
-        answer("Step 3 next."),
+        ASKS,  # the next step: a question, so it owes no card (#2475)
     )
     cid = hq.new()
     assert hq.ask(cid, "set it all up").status_code == 200
@@ -435,7 +442,7 @@ def test_a_crash_before_anything_was_written_is_reconstructed_once(hq, monkeypat
     key and begins it exactly once; a second kick begins nothing."""
     folder = hq.home / "rentals"
     folder.mkdir()
-    model = _model(monkeypatch, *_first_turn(), answer("weiter"), answer("NEVER"))
+    model = _model(monkeypatch, *_first_turn(), ASKS, answer("NEVER"))
     cid = hq.new()
     assert hq.ask(cid, "set it up").status_code == 200
     (card,) = _cards(hq.get(cid)).values()
@@ -500,6 +507,241 @@ def test_a_card_confirmed_before_a_later_stop_continues_nothing():
     assert ask_orchestrator._stopped_after(rec, 100.0) is True
     assert ask_orchestrator._stopped_after(rec, 300.0) is False
     assert ask_orchestrator._stopped_after(rec, None) is False
+
+
+# ---- a step never goes without its card unsaid (#2475) -------------------------------------------
+
+CLAIM = "Card's up, Commander. Confirm it and I'll move to step 3."
+LIVE = "Session live, Commander. Moving on."
+
+
+def _to_continuation(hq, monkeypatch, *replies):
+    """Step 1's card confirmed; its continuation answers with ``replies``."""
+    folder = hq.home / "rentals"
+    folder.mkdir()
+    model = _model(monkeypatch, *_first_turn(), *replies)
+    cid = hq.new()
+    assert hq.ask(cid, "set it up").status_code == 200
+    _confirm_project(hq, cid, folder)
+    conv = _wait(hq, cid, lambda c: len(c["turns"]) == 2 and _settled(c))
+    return model, cid, conv
+
+
+def _session_for_step(b):
+    return call(
+        "propose_session",
+        {
+            "project_index": _index_of(b, "Rentals"),
+            "engine_index": 0,
+            "brief": "Lege das Repo Rentals an.",
+            "for_step": _sid_in_note(b),
+        },
+        cid="s2",
+    )
+
+
+def _last_user(b: dict) -> str:
+    m = [x for x in b["messages"] if x["role"] == "user"][-1]["content"]
+    return m if isinstance(m, str) else json.dumps(m)
+
+
+def _sid_in_note(b: dict) -> str:
+    return _last_user(b).split("for_step: ")[1][:9]
+
+
+LOOKUPS = calls(("list_projects", {}), ("list_agents", {}))
+
+
+def test_a_claimed_card_is_asked_for_once_more_and_the_claim_is_never_shown(hq, monkeypatch):
+    model, cid, conv = _to_continuation(
+        hq, monkeypatch, answer(CLAIM), LOOKUPS, _session_for_step, answer("Schritt 2 liegt vor.")
+    )
+    cont = conv["turns"][1]
+    assert cont["answer"] == "Schritt 2 liegt vor."
+    (card,) = cont["proposals"]
+    assert conv["step_lists"][0]["steps"][1]["cards"] == [card["action_id"]]
+    assert "was NOT shown" in model.questions()[4]
+    assert not any(r.get("text") == CLAIM for r in ask_store.read(cid))
+    assert len(model.bodies) == 7, "one repair, inside the same turn"
+
+
+def test_a_continuation_that_still_stages_nothing_says_so_and_never_repeats(hq, monkeypatch):
+    model, cid, conv = _to_continuation(hq, monkeypatch, answer(CLAIM), answer(CLAIM))
+    cont = conv["turns"][1]
+    assert cont["status"] == "done" and cont["proposals"] == []
+    assert cont["answer"].startswith("I did not create a card for step 2")
+    lst = conv["step_lists"][0]
+    assert [s["state"] for s in lst["steps"]] == ["done", "now", "next"]
+    assert lst["steps"][1]["no_card"] is True and lst["owed"] is False
+    assert [s.get("no_card") for s in lst["steps"]] == [None, True, None]
+    assert len(model.bodies) == 5, "asked exactly once more"
+    # Read again, kicked again: the key stays consumed and nothing runs by itself.
+    assert asyncio.run(ask_orchestrator.kick_steps(cid, operator=None, app=None)) is False
+    assert len(hq.get(cid)["turns"]) == 2 and len(model.bodies) == 5
+
+
+def test_a_refused_staging_call_is_named_in_the_repair_and_in_the_answer(hq, monkeypatch):
+    def refused(b):
+        return call("propose_session", {"engine_index": 0, "brief": "x"}, cid="bad")
+
+    model, _cid, conv = _to_continuation(hq, monkeypatch, refused, answer(CLAIM), answer(CLAIM))
+    assert "Your last attempt was refused" in model.questions()[-1]
+    said = conv["turns"][1]["answer"]
+    assert "My last attempt was refused" in said and "pass for_step" in said
+    assert CLAIM not in said
+
+
+def test_a_question_to_the_commander_is_no_missing_card(hq, monkeypatch):
+    model, _cid, conv = _to_continuation(
+        hq,
+        monkeypatch,
+        ASKS,
+    )
+    cont = conv["turns"][1]
+    assert cont["ask"]["question"] == "Which agent?" and len(model.bodies) == 4
+    assert "no_card" not in conv["step_lists"][0]["steps"][1]
+
+
+def test_a_question_in_prose_is_not_a_question_card(hq, monkeypatch):
+    model, _cid, conv = _to_continuation(
+        hq,
+        monkeypatch,
+        answer("Card's up. Confirm?"),
+        ASKS,
+    )
+    assert conv["turns"][1]["ask"]["question"] == "Which agent?" and len(model.bodies) == 5
+
+
+def test_a_card_that_could_not_join_its_step_is_never_staged_twice(hq, monkeypatch):
+    monkeypatch.setattr(ask_steps, "attach", _attach_only_first(ask_steps.attach))
+    model, _cid, conv = _to_continuation(
+        hq, monkeypatch, LOOKUPS, _session_for_step, answer("Die Karte steht."), _session_for_step
+    )
+    cont = conv["turns"][1]
+    assert len(cont["proposals"]) == 1 and cont["answer"] == "Die Karte steht."
+    assert len(model.bodies) == 6
+
+
+def _attach_only_first(real):
+    seen: list = []
+
+    def attach(*a):
+        seen.append(a)
+        return real(*a) if len(seen) == 1 else None
+
+    return attach
+
+
+def test_only_a_next_key_owes_a_card():
+    for key, due in (
+        ("next:0123456789abcdef:s01234567:0123456789abcdef", "0123456789abcdef"),
+        ("hold:0123456789abcdef:s01234567:0123456789abcdef", ""),
+        ("done:0123456789abcdef:s01234567:0123456789abcdef", ""),
+    ):
+        turn = _bare("", via="card", steps_key=key)
+        ask_orchestrator._arm_step_card(turn)
+        assert turn.step_due == due and turn.confirms_nothing is False
+
+
+def _bare(question, **kw):
+    return ask_orchestrator._Turn(
+        cid="c", turn_id="t", question=question, working_keys=set(), progress=lambda ev: None, **kw
+    )
+
+
+@pytest.mark.parametrize(
+    ("said", "bare"),
+    [
+        ("Confirm", True),
+        ("confirm it.", True),
+        ("Yes, confirm!", True),
+        ("Bestätigen", True),
+        ("ich bestätige", True),
+        ("yes", False),
+        ("ok", False),
+        ("Confirm the deploy ran", False),
+        ("please do not confirm", False),
+    ],
+)
+def test_only_a_message_that_is_nothing_but_a_confirmation_counts(said, bare):
+    turn = _bare(said)
+    ask_orchestrator._arm_step_card(turn)
+    assert turn.confirms_nothing is bare
+    waiting = _bare(said, cards_noted={"a" * 32: "pending"})
+    ask_orchestrator._arm_step_card(waiting)
+    assert waiting.confirms_nothing is False, "a card waits or just settled: HQ answers from it"
+    spoken = _bare(said, via="call")
+    ask_orchestrator._arm_step_card(spoken)
+    assert spoken.confirms_nothing is False
+
+
+def test_a_typed_confirm_with_an_empty_step_offers_its_card_again(hq, monkeypatch):
+    model, cid, _conv = _to_continuation(
+        hq,
+        monkeypatch,
+        answer(CLAIM),
+        answer(CLAIM),
+        answer(LIVE),
+        LOOKUPS,
+        _session_for_step,
+        answer("Jetzt steht sie."),
+    )
+    assert hq.ask(cid, "Confirm").status_code == 200
+    conv = _wait(hq, cid, lambda c: len(c["turns"]) == 3 and _settled(c))
+    asked = model.questions()[5]
+    assert "confirms nothing" in asked and '"waiting": 0' in asked and '"no_card": true' in asked
+    t = conv["turns"][2]
+    assert t["answer"] == "Jetzt steht sie." and len(t["proposals"]) == 1
+    assert "no_card" not in conv["step_lists"][0]["steps"][1]
+
+
+def test_a_typed_confirm_never_yields_a_made_up_success(hq, monkeypatch):
+    _model_, cid, _conv = _to_continuation(
+        hq, monkeypatch, answer(CLAIM), answer(CLAIM), answer(LIVE), answer(LIVE)
+    )
+    assert hq.ask(cid, "Confirm").status_code == 200
+    conv = _wait(hq, cid, lambda c: len(c["turns"]) == 3 and _settled(c))
+    assert conv["turns"][2]["answer"].startswith("I did not create a card for step 2")
+    assert not any(LIVE in str(r.get("text")) for r in ask_store.read(cid))
+    assert conv["turns"][2]["proposals"] == []
+
+
+def test_a_typed_confirm_without_steps_is_answered_from_the_facts(hq, monkeypatch):
+    model = _model(monkeypatch, answer("Hello."), answer(LIVE))
+    cid = hq.new()
+    assert hq.ask(cid, "hi").status_code == 200
+    assert hq.ask(cid, "Bestätigen").status_code == 200
+    conv = _wait(hq, cid, lambda c: len(c["turns"]) == 2 and _settled(c))
+    assert conv["turns"][1]["answer"] == ask_orchestrator.NOTHING_TO_CONFIRM
+    assert len(model.bodies) == 2
+
+
+@pytest.mark.parametrize("how", ["stop", "end"])
+def test_stop_and_end_during_the_repair_win(hq, monkeypatch, how):
+    async def during(b):
+        cid = ids[0]
+        if how == "stop":
+            ask_orchestrator.request_stop(cid, ask_orchestrator._RUNNING[cid].turn_id)
+        else:
+            _lists, views = ask_steps.read(cid)
+            new, _w = ask_steps.end_plan(cid, views[-1]["id"])
+            ask_steps.apply_revision(cid, new, new["revision"])
+        return answer("Aufgehört.")
+
+    ids: list = []
+    folder = hq.home / "rentals"
+    folder.mkdir()
+    model = _model(monkeypatch, *_first_turn(), answer(CLAIM), during, answer("never"))
+    ids.append(hq.new())
+    assert hq.ask(ids[0], "set it up").status_code == 200
+    _confirm_project(hq, ids[0], folder)
+    conv = _wait(hq, ids[0], lambda c: len(c["turns"]) == 2 and _settled(c))
+    cont = conv["turns"][1]
+    assert cont["proposals"] == [] and len(model.bodies) == 5
+    if how == "stop":
+        assert cont["status"] == "stopped" and cont["answer"] is None
+    else:
+        assert cont["answer"] == "Aufgehört.", "no list any more: no card is owed"
 
 
 # ---- End steps ----------------------------------------------------------------------------------
