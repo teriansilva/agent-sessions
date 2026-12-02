@@ -195,3 +195,20 @@ test("the server page shows the failed check in Activity, and Remove keeps the c
   const vars = await read(page, "/api/variables");
   expect(vars.json.variables.map((x: { name: string }) => x.name)).toContain("example_authorization");
 });
+
+test("the sign-in return page completes with a POST the real app accepts, straight after a full page load (#2472)", async ({
+  page,
+}) => {
+  // The provider's redirect is a FULL page load of the return page, which posts what its address
+  // carried as soon as it mounts. That POST must carry the CSRF token: sent before the app's first
+  // config read lands, it is refused (403) and the page can only say "could not be completed".
+  // No provider is involved here: an unknown state is answered by the real route with `expired`,
+  // and getting THAT answer is the proof the request passed the guard.
+  const posted = page.waitForResponse((r) => r.url().endsWith("/api/mcp/oauth/callback") && r.request().method() === "POST");
+  await page.goto(`${base()}/library/mcp/sign-in?state=${"s".repeat(43)}&code=not-a-real-code`);
+  const reply = await posted;
+  expect(reply.status()).toBe(200);
+  expect(await reply.json()).toEqual({ server_id: null, outcome: "expired" });
+  await expect(page.getByTestId("mcp-sign-in-return-error")).toContainText("expired or was already used");
+  await expect(page).not.toHaveURL(/code=/);
+});

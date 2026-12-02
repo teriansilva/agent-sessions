@@ -2134,8 +2134,14 @@ export const api = {
     mutateJson<{ authorize_url: string }>("POST", `/api/mcp/servers/${enc(id)}/sign-in`, {}),
   /** #2472: complete a sign-in with what the provider sent back. The answer names the server to
    *  show and a fixed outcome word. */
-  completeMcpSignIn: (body: { state: string; code?: string; error?: string }) =>
-    mutateJson<{ server_id: string | null; outcome: string }>("POST", "/api/mcp/oauth/callback", body),
+  completeMcpSignIn: async (body: { state: string; code?: string; error?: string }) => {
+    // The return page posts this as soon as it mounts, straight after a full page load from the
+    // provider: before ConfigProvider's first read lands there is no CSRF token yet, and the POST
+    // would be refused (403) with the one-time code already taken out of the address. Wait for
+    // the token, as every other mount-time POST does (#1440).
+    await csrfReady();
+    return mutateJson<{ server_id: string | null; outcome: string }>("POST", "/api/mcp/oauth/callback", body);
+  },
   /** #2472: end the sign-in. `revoked` says whether the provider confirmed. */
   signOutMcp: (id: string) =>
     mutateJson<McpServerDetail & { signed_out: boolean; revoked: boolean }>("POST", `/api/mcp/servers/${enc(id)}/sign-out`, {}),
