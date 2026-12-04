@@ -259,11 +259,20 @@ def test_list_agents_and_list_projects_mark_last_used(monkeypatch):
 def test_nothing_is_marked_and_no_note_is_added_without_a_last_session(monkeypatch):
     _sessions(monkeypatch, {"sessions": []})
     monkeypatch.setattr(ask_orchestrator, "_project_rows", lambda: [
-        {"id": "p", "name": "api", "cwd": "/a", "archived": False, "startable": True},
+        {"id": "p", "name": "api", "cwd": "/a", "folder": "/a", "archived": False,
+         "startable": True},
     ])  # fmt: skip
     projects, _ = asyncio.run(ask_orchestrator._list_projects(_turn(), {}))
     assert projects == {
-        "projects": [{"index": 0, "name": "api", "archived": False, "can_start_session": True}]
+        "projects": [
+            {
+                "index": 0,
+                "name": "api",
+                "folder": "/a",
+                "archived": False,
+                "can_start_session": True,
+            }
+        ]
     }
 
 

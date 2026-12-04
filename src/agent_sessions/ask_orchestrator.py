@@ -2279,11 +2279,12 @@ OTHER_PROJECTS_MAX = 50
 def _project_rows() -> list[dict]:
     """Startable projects first (``mission_targets.project_options``, the order `propose_session`
     has always used), then the rest — archived or folderless — so they can be acted on (#1559).
-    Names and flags only reach the model; ids and folders stay in the turn."""
+    Names, flags and each project's folder (read-only, #2503) reach the model; ids stay in the
+    turn, and a pick is the index, never a path."""
     from . import projects
 
     options = mission_targets.project_options()
-    rows = [dict(p, archived=False, startable=True) for p in options]
+    rows = [dict(p, folder=p["cwd"], archived=False, startable=True) for p in options]
     seen = {p["id"] for p in options}
     with contextlib.suppress(Exception):
         rest = sorted(
@@ -2291,8 +2292,16 @@ def _project_rows() -> list[dict]:
             key=lambda e: (e.archived, e.name.lower(), e.id),
         )
         for e in rest[:OTHER_PROJECTS_MAX]:
+            folder = e.default_folder or (e.folders[0] if e.folders else "")
             rows.append(
-                {"id": e.id, "name": e.name, "cwd": "", "archived": e.archived, "startable": False}
+                {
+                    "id": e.id,
+                    "name": e.name,
+                    "cwd": "",
+                    "folder": folder,
+                    "archived": e.archived,
+                    "startable": False,
+                }
             )
     return rows
 
@@ -2337,6 +2346,7 @@ async def _list_projects(turn: _Turn, args: dict) -> tuple[dict, dict]:
         {
             "index": i,
             "name": p["name"],
+            "folder": p.get("folder") or "",
             "archived": p["archived"],
             "can_start_session": p["startable"],
             **({"last_used": True} if last and p["id"] == last else {}),
@@ -6112,7 +6122,13 @@ TOOLS: dict[str, Tool] = {
         Tool(
             "list_projects",
             "read",
-            _spec("list_projects", "The operator's projects, by index and name.", {}, []),
+            _spec(
+                "list_projects",
+                "The operator's projects, by index and name, with each project's folder: where "
+                "its work goes (a clone, a command). Pick a project by its index, never by path.",
+                {},
+                [],
+            ),
             _list_projects,
         ),
         Tool(
@@ -6688,8 +6704,11 @@ TOOLS: dict[str, Tool] = {
                 "start there), add_folder, remove_folder, default_folder. Or, with no index: "
                 "create (name) or auto_sort (the AI endpoint sorts unassigned sessions into "
                 "projects). Folders are never yours to name: the operator picks the folder on "
-                "the card. The operator sees a card and confirms or dismisses it, unless their "
-                "Authority setting lets HQ run it at once: then the result says ran.",
+                "the card. create already attaches the folder picked on its card: never plan an "
+                "add_folder for it, and put the project's work (a clone, a command) INTO that "
+                "folder, read from list_projects. The operator sees a card and confirms or "
+                "dismisses it, unless their Authority setting lets HQ run it at once: then the "
+                "result says ran.",
                 {
                     "action": {"type": "string", "enum": ask_operations.actions("project")},
                     "project_index": {"type": "integer"},
@@ -7221,7 +7240,9 @@ TOOLS: dict[str, Tool] = {
                 "in it, 3. the playbook. The Commander sees the steps and decides one card at a "
                 "time. Runs nothing. Then propose only the first step's card (for_step). Use it "
                 "for different kinds of card or when one needs another's outcome; one card, or "
-                "several independent cards of the same kind, need no steps.",
+                "several independent cards of the same kind, need no steps. A created project "
+                "already holds the folder picked on its card: no step adds it again, and a step "
+                "that works in the project needs the create step and runs in its folder.",
                 {
                     "title": {"type": "string", "description": "the goal, a few words"},
                     "steps": {

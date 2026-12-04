@@ -798,19 +798,29 @@ def test_a_forged_mission_id_is_refused(app, ai):
     assert "returned in this turn" in json.loads(script.tool_results(1)[0]["content"])["error"]
 
 
-def test_projects_and_agents_are_names_by_index_never_paths(app, ai, monkeypatch):
+def test_projects_are_picked_by_index_and_show_their_folder_read_only(app, ai, monkeypatch):
+    """#2503 amends "names by index, never paths": the folder is shown so a command for a
+    project runs where it lives, but the pick is still the index and the id stays in the turn."""
     monkeypatch.setattr(
         ask_orchestrator.mission_targets,
         "project_options",
-        lambda: [{"id": "p1", "name": "api", "cwd": "/srv/secret/api"}],
+        lambda: [{"id": "p1", "name": "api", "cwd": "/srv/code/api"}],
     )
     script = ai(call("list_projects"), answer("api"))
     app.ask(app.new(), "projects?")
     result = json.loads(script.tool_results(1)[0]["content"])
     assert result == {
-        "projects": [{"index": 0, "name": "api", "archived": False, "can_start_session": True}]
+        "projects": [
+            {
+                "index": 0,
+                "name": "api",
+                "folder": "/srv/code/api",
+                "archived": False,
+                "can_start_session": True,
+            }
+        ]
     }
-    assert "/srv" not in script.tool_results(1)[0]["content"]
+    assert "p1" not in script.tool_results(1)[0]["content"]
 
 
 def test_a_truncated_completion_is_never_stored_as_an_answer(app, ai):

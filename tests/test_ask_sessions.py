@@ -272,10 +272,19 @@ def test_a_session_proposal_is_a_card_and_a_pending_entry_and_nothing_starts(app
     assert row["engine"] == "claude" and row["project_id"] == "p1"
     assert row["cwd"] == str(world["proj"]) and row["brief"] == BRIEF
     assert world["launches"] == []
-    # The model never saw a path: list_projects and list_agents answer names by index.
+    # The model picks by index: list_projects shows the folder read-only (#2503), and the card's
+    # cwd is the server's resolution of the index, never model text.
     listed = [json.loads(m["content"]) for m in got["script"].tool_results(1)]
     assert listed[0] == {
-        "projects": [{"index": 0, "name": "api", "archived": False, "can_start_session": True}]
+        "projects": [
+            {
+                "index": 0,
+                "name": "api",
+                "folder": str(world["proj"]),
+                "archived": False,
+                "can_start_session": True,
+            }
+        ]
     }
     assert listed[1]["agents"] == [
         {"index": 0, "name": "Claude Code", "kind": "terminal", "can_start": True}

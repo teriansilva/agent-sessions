@@ -335,6 +335,18 @@ def _plain(status: int, body: object, said: str) -> tuple[str, str]:
     return (DONE, said) if 200 <= status < 300 else (FAILED, "")
 
 
+def _created_in(body: object) -> str:
+    """A created project's outcome names the folder it lives in (#2503): the folder was picked
+    on the card, so a later step that works in the project (a clone, a command) reads it here
+    instead of guessing."""
+    folder = body.get("default_folder") if isinstance(body, dict) else None
+    if not isinstance(folder, str) or not folder:
+        return "Project created."
+    said = f"Project created in {folder}."
+    # A path the credential guard would withhold is left out, never shown as "[withheld]".
+    return said if ask_store.guard_text(said, SUMMARY_MAX) == said else "Project created."
+
+
 #: A bulk archive route refused because its own enumeration was not the bound set (#2396).
 MEMBERS_MOVED = "the sessions it covers changed since this was proposed; nothing ran"
 
@@ -468,6 +480,20 @@ def _folder_patch(pid: str, facts: dict, *, add: str = "", remove: str = "", def
     if default:
         body["default_folder"] = default
     return body
+
+
+def _refuse_folder_it_has(row: dict, inputs: dict) -> None:
+    """Adding a folder the project already has changes nothing (#2503): refused at the tap with
+    the reason, the card left pending for another pick, never a "Folder added." for a no-op."""
+    from . import ask_proposals, projects
+
+    entity = projects.load().get(str(row.get("target") or ""))
+    if entity is not None and inputs.get("folder") in entity.folders:
+        raise ask_proposals.ProposalError(
+            422,
+            f"that folder is already part of {entity.name}; nothing changed. Choose another "
+            "folder, or dismiss the card",
+        )
 
 
 def _if_dir(body: dict, fields: dict) -> dict:
@@ -823,7 +849,7 @@ def _ops() -> tuple[Operation, ...]:
                 ),
             ),
             lambda f, x: f"Creates the project “{f['name']}” in the folder you choose below.",
-            lambda st, b, x: _plain(st, b, "Project created."),
+            lambda st, b, x: _plain(st, b, _created_in(b)),
             inputs=("folder",),
         ),
         Operation(
@@ -1653,6 +1679,8 @@ async def _prepare(cid: str, row: dict, inputs: object = None):
         )
         return row or {}
     extras = gate_inputs(op, inputs)  # before `deciding`: a bad input leaves it pending
+    if op.id == "project.add_folder":
+        await asyncio.to_thread(_refuse_folder_it_has, row, extras)
     if _resumable(row):
         # An unfinished move confirmed again (#1786): its runner resumes where it stopped,
         # from what it committed, and facts that its own first steps changed (the chat copy
