@@ -189,7 +189,7 @@ def test_a_broader_grant_is_refused_before_the_grammar_and_the_judge(monkeypatch
     assert r.decided == [] and not any(p.endswith("/choose") for p, _ in _posts(r))
     assert (
         r.said_text()[-1]
-        == "By voice I can only allow it once. For anything more, you'll need to tap it."
+        == "I can only allow it once by voice. For more than that, use the screen."
     )
 
 

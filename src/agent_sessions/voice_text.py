@@ -311,6 +311,28 @@ def verbatim(text: str) -> str | None:
     return plain
 
 
+#: The longest first sentence a long session brief is summed up by on a call (#2496).
+SUMMARY_MAX = 160
+#: A brief's first sentence: up to the first ".", "!" or "?" that ends the text or is followed by
+#: a word that does not start in lower case ("e.g. the" does not end a sentence).
+_FIRST_SENTENCE = re.compile(r"(.+?[.!?])(?=\s+[^a-z]|$)")
+
+
+def brief_summary(text: str) -> str | None:
+    """The spoken summary of a session brief too long to read back (#2496): its OWN first
+    sentence, word for word (`verbatim`), at least three words and at most `SUMMARY_MAX`
+    characters. HQ is asked on a call to open every brief with one short sentence saying what the
+    session will do. ``None`` when there is no such sentence; never a cut piece of one."""
+    plain = " ".join((text or "").split())
+    m = _FIRST_SENTENCE.match(plain)
+    if m is None:
+        return None
+    first = m.group(1)
+    if len(first.split()) < 3 or len(first) > SUMMARY_MAX:
+        return None
+    return verbatim(first)
+
+
 #: Words per spoken chunk: shorter chunks give earlier first audio on slow TTS servers.
 CHUNK_WORDS = 14
 #: For a TTS server that STREAMS (`whole`): whole sentences, together up to this many words per
@@ -385,12 +407,46 @@ def _same_words(text: str) -> str:
     return " ".join(speakable(text).casefold().split())
 
 
+#: A card's LIVE state (`ask_orchestrator.with_live`) that still waits on the Commander (#2496):
+#: the sidecar's ``state`` for a session, operation or connector message, the ledger's
+#: ``projection`` for a nudge. Absent (a view not read live, as before) or pending: open. Anything
+#: else but ``unknown`` — a message HQ sent itself, a card HQ ran on its Authority, one a tap is
+#: deciding or decided, one gone — is settled, and HQ's own answer says what became of it.
+_OFFERABLE_STATES = frozenset({None, "", "pending"})
+_OFFERABLE_PROJECTIONS = frozenset({None, "", "actionable"})
+
+
+def _live_state(card: dict) -> object:
+    return card.get("projection") if card.get("kind") == "nudge" else card.get("state")
+
+
+def unread(card: dict) -> bool:
+    """The card's store could not be read just now (``unknown``): it may or may not still wait,
+    so it is never offered for a spoken yes and never said to be handled (#2496)."""
+    return _live_state(card) == "unknown"
+
+
+def offerable(card: dict) -> bool:
+    """May a voice confirm this card as far as its live state goes? Only one KNOWN to wait."""
+    live = _live_state(card)
+    pool = _OFFERABLE_PROJECTIONS if card.get("kind") == "nudge" else _OFFERABLE_STATES
+    return live in pool
+
+
+def still_open(card: dict) -> bool:
+    """Is this card anything the call should mention? A settled one is neither announced nor
+    offered (#2496): "you'll need to tap that one" for a card HQ already ran is not true. An
+    unreadable one (`unread`) is mentioned, as one to check on the screen."""
+    return offerable(card) or unread(card)
+
+
 def card_sentences(
     view: dict,
     *,
     skip: set[str] | frozenset = frozenset(),
     said: str = "",
     reasons: dict[str, str] | None = None,
+    voiceable: set[str] | frozenset = frozenset(),
     lang: object = None,
 ) -> list[str]:
     """Fixed, server-rendered sentences for what an HQ turn left on screen (D8), in the call's
@@ -402,23 +458,37 @@ def card_sentences(
     Exact containment only: a paraphrase is asked again, so nothing goes unsaid.
 
     ``reasons``: why a card the call can't confirm by voice stays on screen (#2120), a FIXED
-    sentence by card id, said before "You'll need to tap that one" so HQ is never taken to be
-    unable to confirm anything by voice. A card HQ replaced (``replaced_by``) is not announced."""
+    sentence by card id, said with the screen step so HQ is never taken to be unable to confirm
+    anything by voice. A card HQ replaced (``replaced_by``) is not announced, nor is one that no
+    longer waits on the Commander (`still_open`, #2496): HQ's own answer says what it did.
+
+    ``voiceable``: every card a voice could confirm (`voice_calls.confirmable_cards`), of which
+    ``skip`` is what this turn reads back. One left over only by the cap is counted in ONE line
+    ("Two more are on your screen.", #2496), never told it can't be confirmed by voice."""
     out: list[str] = []
+    more = 0
     for p in view.get("proposals") or []:
-        if p.get("action_id") in skip or p.get("replaced_by"):
-            continue  # read back as a confirmable card instead, or replaced by a newer one
+        if p.get("action_id") in skip or p.get("replaced_by") or not still_open(p):
+            continue  # read back instead, replaced by a newer one, or settled already (#2496)
+        if p.get("action_id") in voiceable:
+            more += 1  # a voice could confirm it; only the cap left it for the screen
+            continue
         kind = p.get("kind")
         title = (p.get("title") or "").strip()[:80] or call_line("default.title", lang)
-        if kind == "nudge":
+        if unread(p):
+            # Unreadable now: neither a reason it may not have nor a claim it was handled.
+            out.append(call_line("announce.unread", lang, title=title))
+        elif kind == "nudge":
+            # Not confirmable by voice: its text can't be read out word for word (#1631).
             out.append(call_line("announce.nudge", lang, title=title))
         elif kind == "session":
-            out.append(call_line("announce.session", lang))
+            out.append(call_line("announce.session", lang, title=title))
         elif kind == "operation":
             label = p.get("label") or p.get("verb") or call_line("default.change", lang)
             label = label.strip()[:60]
+            # The reason names the screen already; without one the step is said plainly.
             why = (reasons or {}).get(p.get("action_id") or "", "")
-            why = f" {why}" if why else ""
+            why = why or call_line("screen.step", lang)
             out.append(call_line("announce.operation", lang, label=label, title=title, why=why))
         elif kind == "message":
             # Reached only when the card is not confirmable by voice (#1833, Hermes 7610/7612): it
@@ -426,6 +496,9 @@ def card_sentences(
             # screen.
             to = (p.get("recipient") or "").strip()[:80] or call_line("default.recipient", lang)
             out.append(call_line("announce.message", lang, to=to))
+    if more:
+        key = "more.on_screen_one" if more == 1 else "more.on_screen"
+        out.append(call_line(key, lang, n=number_word(more, lang).capitalize()))
     ask = view.get("ask")
     if isinstance(ask, dict) and ask.get("question"):
         opts = [o for o in ask.get("options") or [] if isinstance(o, str)]
@@ -728,13 +801,19 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "ordinal.which": "the first|the second|the third|the fourth",
         "join.or": " or ",
         "tap": "You'll need to tap that one.",
-        "announce.nudge": "I've written a message for {title}. That one you'll want to check "
-        "yourself.",
-        "announce.session": "I've set up a new session. That one you'll want to check yourself.",
-        "announce.operation": "I've got this ready: {label}, for {title}.{why} You'll need to "
-        "tap that one.",
-        "announce.message": "I've written a message to {to}. It's too long to read out word for "
-        "word, so you'll need to tap that one to send it.",
+        # A card left for the screen (#2496): its real reason and the step, said once. A card HQ
+        # sent or ran itself is never announced, and one a voice can confirm is never "tapped".
+        "announce.nudge": "The message for {title} can't be read out word for word, so send it "
+        "from the screen.",
+        "announce.session": "The new session in {title} is on your screen.",
+        "announce.operation": "{label}, for {title}, is on your screen. {why}",
+        "announce.message": "The message to {to} can't be read out word for word, so send it "
+        "from the screen.",
+        "screen.step": "Confirm it there.",
+        "announce.unread": "I couldn't check the card for {title} just now, so look at it on the "
+        "screen.",
+        "more.on_screen_one": "One more is on your screen.",
+        "more.on_screen": "{n} more are on your screen.",
         "default.title": "that session",
         "default.recipient": "your recipient",
         "default.to": "that recipient",
@@ -743,8 +822,10 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "lead.nudge": "A message to {title}: {text}",
         "lead.message": "A message to {to} on {via}: {text}",
         "lead.session": "A new {noun} in {title}: {brief}",
-        "lead.session_long": "{what} in {title}. The brief's too long to read out; it's in the "
-        "chat",
+        # A brief too long to read back word for word (#2008 2c) is summed up by its own first
+        # sentence (#2496); without a usable one, the line points at the card.
+        "lead.session_summary": "{what} in {title}. In short: {summary}",
+        "lead.session_on_card": "{what} in {title}. The whole brief is on the card",
         # A session card that starts skipping permission prompts says so (#2351).
         "lead.skips_prompts": "It skips permission prompts.",
         "what.agent_session": "A new {agent} session",
@@ -770,23 +851,22 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "ask.refuse_only": "I can only refuse that one by voice. Should I?",
         "ask.send_answer": "Want me to send that answer?",
         "ask.menu": "Which one: {options}",
-        "reply.broader": "By voice I can only allow it once. For anything more, you'll need to "
-        "tap it.",
+        "reply.broader": "I can only allow it once by voice. For more than that, use the screen.",
         "reply.no_allow": "I can't allow this one by voice. Should I refuse it?",
         "reply.which_drop": "Which one should I drop?",
         "reply.drop_one_at_a_time": "I can only drop one at a time. {drop}",
         "reply.changed_left": "That one changed in the meantime, so I left it alone.",
         "out.not_through": "That didn't go through. It's still waiting.",
         "out.not_through_status": "That didn't go through ({status}). It's still waiting.",
-        "out.accepted": "Accepted. It's starting now.",
+        "out.accepted": "Okay, it's starting.",
         "out.sent": "Sent.",
-        "out.not_sent": "It wasn't sent. The card has the reason.",
+        "out.not_sent": "It wasn't sent. The card says why.",
         "out.dismissed": "Dismissed.",
         "out.changed_not_sent": "That one changed in the meantime, so I didn't send it.",
         "final.started": "The session is up.",
         "final.done": "Done.",
         "final.partly_done": "Partly done. The card has the details.",
-        "final.failed": "It failed. The card has the reason.",
+        "final.failed": "That failed. The card says why.",
         "final.stale": "That card changed, so nothing ran.",
         "final.dismissed": "It was dismissed, so nothing ran.",
         "final.interrupted": "It was interrupted. Check your sessions.",
@@ -794,7 +874,7 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "final.running": "Still running. The card will show when it's done.",
         "final.default": "The card has the result.",
         "message.sent": "Sent.",
-        "message.failed": "It wasn't sent. The card has the reason.",
+        "message.failed": "It wasn't sent. The card says why.",
         "message.stale": "That card changed, so nothing was sent.",
         "message.dismissed": "Dismissed, so nothing was sent.",
         "message.unconfirmed": "It may have been sent, but I couldn't confirm it. Check the chat; "
@@ -802,14 +882,14 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "message.interrupted": "It may have been sent, but I couldn't confirm it. Check the "
         "chat; I won't send it again.",
         "reason.new_folder": "Its folder doesn't exist yet, and I can't pick a new one by voice.",
-        "reason.mission": "A draft mission is confirmed on screen for now.",
+        "reason.mission": "Draft missions are confirmed on screen.",
         "reason.team": "A team change is confirmed on screen.",
         "reason.secret": "Secrets are only ever confirmed on screen.",
         "reason.mcp": "MCP servers are only ever set up on screen.",
         "reason.library": "Library changes are confirmed on screen, where their content is.",
         "reason.too_long": "It's too long to read out in full.",
         "reason.choice": "It needs a choice on screen.",
-        "batch.readback": "{kinds}, the details are on your screen. {question}",
+        "batch.readback": "{kinds}. {question}",
         "batch.both": "Shall I go ahead with both?",
         "batch.all": "Shall I go ahead with all {n}?",
         "batch.skip_both": "Both skip permission prompts.",
@@ -834,14 +914,17 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "ordinal.which": "die erste|die zweite|die dritte|die vierte",
         "join.or": " oder ",
         "tap": "Das musst du selbst antippen.",
-        "announce.nudge": "Ich hab eine Nachricht für {title} geschrieben. Die schaust du dir "
-        "am besten selbst an.",
-        "announce.session": "Ich hab eine neue Session vorbereitet. Die schaust du dir am besten "
-        "selbst an.",
-        "announce.operation": "Das hier ist bereit: {label}, für {title}.{why} Das musst du "
-        "selbst antippen.",
-        "announce.message": "Ich hab eine Nachricht an {to} geschrieben. Sie ist zu lang zum "
-        "Vorlesen, die musst du selbst antippen, um sie zu senden.",
+        "announce.nudge": "Die Nachricht für {title} kann ich nicht wörtlich vorlesen, schick sie "
+        "am Bildschirm ab.",
+        "announce.session": "Die neue Session in {title} steht am Bildschirm.",
+        "announce.operation": "{label}, für {title}, steht am Bildschirm. {why}",
+        "announce.message": "Die Nachricht an {to} kann ich nicht wörtlich vorlesen, schick sie "
+        "am Bildschirm ab.",
+        "screen.step": "Bestätige es dort.",
+        "announce.unread": "Die Karte für {title} konnte ich gerade nicht prüfen, schau sie dir am "
+        "Bildschirm an.",
+        "more.on_screen_one": "Eine weitere steht am Bildschirm.",
+        "more.on_screen": "{n} weitere stehen am Bildschirm.",
         "default.title": "diese Session",
         "default.recipient": "deinen Empfänger",
         "default.to": "diesen Empfänger",
@@ -850,8 +933,8 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "lead.nudge": "Eine Nachricht an {title}: {text}",
         "lead.message": "Eine Nachricht an {to} über {via}: {text}",
         "lead.session": "Eine neue {noun} in {title}: {brief}",
-        "lead.session_long": "{what} in {title}. Das Briefing ist zu lang zum Vorlesen; es "
-        "steht im Chat",
+        "lead.session_summary": "{what} in {title}. Kurz gesagt: {summary}",
+        "lead.session_on_card": "{what} in {title}. Das ganze Briefing steht auf der Karte",
         "lead.skips_prompts": "Sie überspringt Berechtigungsabfragen.",
         "what.agent_session": "Eine neue {agent}-Session",
         "what.session": "Eine neue Session",
@@ -876,15 +959,15 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "ask.refuse_only": "Das kann ich per Stimme nur ablehnen. Soll ich?",
         "ask.send_answer": "Soll ich die Antwort abschicken?",
         "ask.menu": "Welche: {options}",
-        "reply.broader": "Per Stimme kann ich das nur einmal erlauben. Für mehr musst du es selbst "
-        "antippen.",
+        "reply.broader": "Per Stimme kann ich das nur einmal erlauben. Für mehr nimm den "
+        "Bildschirm.",
         "reply.no_allow": "Das kann ich per Stimme nicht erlauben. Soll ich es ablehnen?",
         "reply.which_drop": "Welche soll ich verwerfen?",
         "reply.drop_one_at_a_time": "Ich kann nur eine nach der anderen verwerfen. {drop}",
         "reply.changed_left": "Das hat sich inzwischen geändert, also hab ich es gelassen.",
         "out.not_through": "Das hat nicht geklappt. Es wartet noch.",
         "out.not_through_status": "Das hat nicht geklappt ({status}). Es wartet noch.",
-        "out.accepted": "Angenommen. Es startet jetzt.",
+        "out.accepted": "Okay, es startet.",
         "out.sent": "Gesendet.",
         "out.not_sent": "Es wurde nicht gesendet. Den Grund siehst du auf der Karte.",
         "out.dismissed": "Verworfen.",
@@ -911,7 +994,7 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "bestätigen. Schau im Chat nach; ich sende sie nicht noch mal.",
         "reason.new_folder": "Der Ordner existiert noch nicht, und einen neuen kann ich per "
         "Stimme nicht auswählen.",
-        "reason.mission": "Ein Missions-Entwurf wird vorerst am Bildschirm bestätigt.",
+        "reason.mission": "Missions-Entwürfe werden am Bildschirm bestätigt.",
         "reason.team": "Eine Team-Änderung wird am Bildschirm bestätigt.",
         "reason.secret": "Secrets werden nur am Bildschirm bestätigt.",
         "reason.mcp": "MCP-Server werden nur am Bildschirm eingerichtet.",
@@ -919,7 +1002,7 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "steht.",
         "reason.too_long": "Das ist zu lang, um es ganz vorzulesen.",
         "reason.choice": "Dafür braucht es eine Auswahl am Bildschirm.",
-        "batch.readback": "{kinds}, die Details stehen am Bildschirm. {question}",
+        "batch.readback": "{kinds}. {question}",
         "batch.both": "Soll ich mit beiden loslegen?",
         "batch.all": "Soll ich mit allen {n} loslegen?",
         "batch.skip_both": "Beide überspringen Berechtigungsabfragen.",

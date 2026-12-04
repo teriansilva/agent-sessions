@@ -3,8 +3,9 @@ voice (the operator's own approval is recorded on the issue).
 
 On the operator's calls "confirm" never started a session: a card was offered for a spoken
 confirmation only when its brief could be read back word for word in 300 characters, and the
-briefs HQ wrote ran 350 to 600. Now such a card is ANNOUNCED — what starts, where, and that the
-brief was not read — and confirmed like any other. Only a new session: a message and an
+briefs HQ wrote ran 350 to 600. Now such a card is ANNOUNCED — what starts, where, and (#2496, the
+operator's direction on the call of 2026-12-03: "just summarize the brief") a short summary, the
+brief's own first sentence — and confirmed like any other. Only a new session: a message and an
 operation's effect are still read in full or stay on screen.
 """
 
@@ -28,14 +29,44 @@ def test_the_brief_really_is_too_long_to_read_back():
     assert len(LONG) > voice_text.READBACK_MAX and voice_text.verbatim(LONG) is None
 
 
-def test_a_long_brief_is_announced_not_read_and_marked_so():
+def test_a_long_brief_is_summed_up_by_its_first_sentence_and_marked_so():
     (card,) = voice_calls.confirmable_cards(SESSION)
     assert card["id"] == "prop-9" and card["kind"] == "session" and card["announced"] is True
     assert card["line"] == (
-        "A new Claude Code session in Gameplay. The brief's too long to read out; "
-        "it's in the chat."
+        "A new Claude Code session in Gameplay. In short: Conceptualize a teacher and "
+        "team-building mode."
     )
-    assert LONG[:40] not in card["line"]  # never a cut piece passed off as the brief
+    # No machine-sounding warning (#2496), and never the rest of the brief.
+    assert "too long" not in card["line"] and "in the chat" not in card["line"]
+    assert "playlist" not in card["line"]
+
+
+def test_the_summary_is_a_whole_sentence_or_nothing():
+    """Never a cut piece: a first sentence that is too long, too short or not plain speech is not
+    said at all, and the line points at the card instead."""
+    head = {"kind": "session", "action_id": "p1", "title": "docs", "agent": "Claude Code"}
+    rest = " " + LONG
+    cases = {
+        "too long": "Rework " + "the onboarding flow and " * 9 + "the docs." + rest,
+        "too short": "Hi there." + rest,
+        "marked up": "Fix `install.sh` for the docs." + rest,
+        "no sentence": "x" * 400,
+    }
+    for why, brief in cases.items():
+        (card,) = voice_calls.confirmable_cards({"proposals": [{**head, "text": brief}]})
+        assert card["line"] == (
+            "A new Claude Code session in docs. The whole brief is on the card."
+        ), why
+        assert card["announced"] is True
+
+
+def test_e_g_does_not_end_the_first_sentence():
+    assert (
+        voice_text.brief_summary(
+            "Compare the two installers, e.g. the curl one and the deb one, and pick one. " + LONG
+        )
+        == "Compare the two installers, e.g. the curl one and the deb one, and pick one."
+    )
 
 
 def test_a_short_brief_is_still_read_word_for_word():
@@ -52,8 +83,8 @@ def test_saying_confirm_starts_the_announced_session_through_its_own_route(monke
     async def go():
         await r.ask("Start a session for the team-building mode")
         assert r.said_text()[-1] == (
-            "A new Claude Code session in Gameplay. The brief's too long to read out; "
-            "it's in the chat. Shall I start it?"
+            "A new Claude Code session in Gameplay. In short: Conceptualize a teacher and "
+            "team-building mode. Shall I start it?"
         )
         await r.readback_played()
         await r.ask("confirm")
@@ -116,8 +147,8 @@ def test_the_read_back_says_api_or_terminal_session_as_the_card_will_start_it():
     long_api = {"proposals": [{**SESSION["proposals"][0], "agent": "Claude — API",
                                "runtime": "api"}]}  # fmt: skip
     assert voice_calls.confirmable_cards(long_api)[0]["line"] == (
-        "A new API session with Claude — API in Gameplay. The brief's too long to read out; "
-        "it's in the chat."
+        "A new API session with Claude — API in Gameplay. In short: Conceptualize a teacher "
+        "and team-building mode."
     )
 
 
@@ -135,3 +166,17 @@ def test_a_spoken_confirm_starts_an_api_card_without_bypass(monkeypatch):
     decide = [x for x in r.routes if x[1] == "/api/ask/proposals/prop-9/decide"]
     assert decide == [("POST", "/api/ask/proposals/prop-9/decide",
                        {"decision": "start", "bypass": False})]  # fmt: skip
+
+
+# ---- #2496: the summary keeps the real warning --------------------------------------------------
+
+
+def test_a_summed_up_brief_still_says_it_skips_permission_prompts():
+    card = {**SESSION["proposals"][0], "bypass_default": True, "can_bypass": True}
+    (got,) = voice_calls.confirmable_cards({"proposals": [card]})
+    assert got["line"] == (
+        "A new Claude Code session in Gameplay. In short: Conceptualize a teacher and "
+        "team-building mode. It skips permission prompts."
+    )
+    assert got["bypass"] is True
+    assert voice_text.readback([got]).endswith("It skips permission prompts. Shall I start it?")

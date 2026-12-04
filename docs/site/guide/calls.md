@@ -193,11 +193,15 @@ your most recent session, and tells you which it took.
 A message you tell HQ to send into one of your sessions is not read back: HQ sends it right away
 and tells you whether it arrived.
 
-- **A long brief is not read out.** If the brief for a new session is longer than a couple of
-  sentences, HQ says what would start and where, and that the brief is in the chat ("A new
-  Claude Code session in api. The brief's too long to read out; it's in the chat."). You
-  can still say yes: you are then starting a brief you have not heard in full. Messages
-  to a session and changes HQ proposes are always read in full, or stay on screen.
+- **A long brief is summed up.** If the brief for a new session is longer than a couple of
+  sentences, HQ says what would start and where, then sums the brief up in its own first
+  sentence ("A new Claude Code session in api. In short: Fix the flaky login test. Shall I
+  start it?"). The full brief is on the card. You can still say yes: you are then starting
+  a brief you have not heard in full. Messages to a session and changes HQ proposes are
+  always read in full, or stay on screen.
+- **Nothing is said about a card that's already handled.** If HQ sent a message or ran a
+  change itself, its answer says so and the call adds nothing. A card that has to be done
+  on screen is named once, with the reason.
 - Answer within 20 seconds of the read-back finishing. With several cards, HQ asks which one;
   say "the second one" (or "confirm the second").
 - Say **dismiss it** to throw the card away (with several cards, "dismiss the second"). Nothing of

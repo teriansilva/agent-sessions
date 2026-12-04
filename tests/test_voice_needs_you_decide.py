@@ -654,8 +654,9 @@ def test_a_broader_grant_is_said_back_as_screen_only_and_decides_nothing(monkeyp
         await r.ask("What needs me?")
         await r.readback_played()
         await r.ask("Allow it always.")
-        assert r.said_text()[-1] == (
-            "By voice I can only allow it once. For anything more, you'll need to tap it."
+        assert (
+            r.said_text()[-1]
+            == "I can only allow it once by voice. For more than that, use the screen."
         )
 
     run(go())

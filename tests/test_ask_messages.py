@@ -560,6 +560,5 @@ def test_a_message_card_not_read_out_says_to_use_the_screen():
         {"proposals": [{"action_id": "a" * 32, "kind": "message", "recipient": "Ops"}]}
     )
     assert out == [
-        "I've written a message to Ops. It's too long to read out word for word, "
-        "so you'll need to tap that one to send it."
+        "The message to Ops can't be read out word for word, so send it from the screen."
     ]

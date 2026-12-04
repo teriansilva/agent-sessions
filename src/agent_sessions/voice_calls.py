@@ -418,6 +418,7 @@ def _dismissable(cards: list[dict]) -> bool:
 from .voice_text import (  # noqa: E402,F401
     CHUNK_WORDS,
     batch_summary,
+    brief_summary,
     broader_grant,
     call_language,
     call_line,
@@ -429,6 +430,7 @@ from .voice_text import (  # noqa: E402,F401
     is_skip,
     is_stop_all_phrase,
     is_stop_phrase,
+    offerable,
     or_list,
     ordinal_list,
     pick_option,
@@ -2633,6 +2635,7 @@ class Call:
                 card_sentences(
                     voiced,
                     skip={c["id"] for c in cards},
+                    voiceable={c["id"] for c in found},
                     said=words,
                     reasons=screen_reasons(
                         voiced, summaries=summaries, suggestions=suggestions, lang=lang
@@ -4541,8 +4544,10 @@ def confirmable_cards(
     lang: object = None,
 ) -> list[dict]:
     """The cards of a settled HQ turn that a voice may confirm: nudges, new sessions, and HQ
-    operations that need no on-screen input. What will be SENT is read back in full, word for
-    word (`voice_text.verbatim`); a card whose text can't be is left to the screen (#1631). The
+    operations that need no on-screen input, each only while its live state is KNOWN to wait
+    (`voice_text.offerable`, #2496). What will be SENT is read back in full, word for word
+    (`voice_text.verbatim`); a card whose text can't be is left to the screen (#1631). The one
+    exception is a new session's brief, summed up by its own first sentence (#2008 2c, #2496). The
     lead-ins are in the call's language (``lang``, `voice_text.CALL_LINES`, #2342); a pick stays
     English, since its English grammar decides it."""
     from . import ask_proposals
@@ -4552,6 +4557,10 @@ def confirmable_cards(
         pid = p.get("action_id")
         if not isinstance(pid, str) or not pid or p.get("replaced_by"):
             continue  # a card HQ replaced is never offered (#2120)
+        if not offerable(p):
+            # HQ ran or sent it itself, a tap decided it, or its state can't be read now (#2496):
+            # nothing a spoken yes may decide.
+            continue
         title = (p.get("title") or "").strip()[:80] or call_line("default.title", lang)
         kind = p.get("kind")
         if kind == "nudge":
@@ -4587,11 +4596,12 @@ def confirmable_cards(
                 # A brief too long (or too marked up) to read back word for word is ANNOUNCED,
                 # and may still be confirmed (#2008 2c, the operator's own approval there): the
                 # briefs HQ wrote on real calls ran 350 to 600 characters, so "confirm" never
-                # started a session. The line says what starts, where, and that the brief was
-                # not read. The card's id binds the confirmation to exactly this brief: a
-                # changed brief is a new card with a new id. Only a NEW SESSION is announced
-                # this way; a message and an operation's effect are still read in full or stay
-                # on screen (`verbatim` is unchanged).
+                # started a session. The line says what starts, where, and sums the brief up by
+                # its own first sentence (#2496, the operator's direction: "just summarize the
+                # brief"), else says the whole brief is on the card. The card's id binds the
+                # confirmation to exactly this brief: a changed brief is a new card with a new
+                # id. Only a NEW SESSION is announced this way; a message and an operation's
+                # effect are still read in full or stay on screen (`verbatim` is unchanged).
                 agent = " ".join(str(p.get("agent") or "").split())[:40]
                 if runtime is None:  # no kind known: the words before #2014
                     what = (
@@ -4603,7 +4613,13 @@ def confirmable_cards(
                     what = call_line("what.kind_agent", lang, noun=noun, agent=agent)
                 else:
                     what = call_line("what.kind", lang, noun=noun)
-                line = call_line("lead.session_long", lang, what=what, title=title)
+                summary = brief_summary(p.get("text") or "")
+                line = (
+                    call_line("lead.session_summary", lang, what=what, title=title,
+                              summary=summary)
+                    if summary
+                    else call_line("lead.session_on_card", lang, what=what, title=title)
+                )  # fmt: skip
             # The card's starting permission value (#2351): the project's default, else the
             # global one — what the screen card's switch starts at. A confirmation starts it
             # exactly so, and the read-back says when it skips prompts: what is heard launches.

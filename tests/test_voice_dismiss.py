@@ -209,15 +209,15 @@ def test_a_project_without_its_folder_says_why_it_is_on_screen():
     view = {"proposals": [card]}
     reasons = voice_calls.screen_reasons(view, suggestions={})
     assert voice_text.card_sentences(view, reasons=reasons) == [
-        "I've got this ready: Create project, for Game Place Promotions. Its folder doesn't exist "
-        "yet, and I can't pick a new one by voice. You'll need to tap that one."
+        "Create project, for Game Place Promotions, is on your screen. Its folder doesn't exist "
+        "yet, and I can't pick a new one by voice."
     ]
 
 
 @pytest.mark.parametrize(
     ("op", "why"),
     [
-        ("mission.create", "A draft mission is confirmed on screen for now."),
+        ("mission.create", "Draft missions are confirmed on screen."),
         ("secret.create", "Secrets are only ever confirmed on screen."),
     ],
 )

@@ -73,10 +73,7 @@ def test_an_hq_card_ends_on_one_plain_question(card, question):
 def test_several_cards_are_one_short_question_not_a_menu():
     """#2389: a batch of HQ cards is one sentence and one plain question, never an ordinal menu."""
     said = readback(_hq_cards()[:3])
-    assert said == (
-        "One message, one new session and one change, the details are on your screen. "
-        "Shall I go ahead with all three?"
-    )
+    assert said == ("One message, one new session and one change. Shall I go ahead with all three?")
     # the existing grammar and the judge still take "confirm the second"
     assert classify_confirmation("confirm the second", 3) == ("confirm", 1)
 

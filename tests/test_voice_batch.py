@@ -138,9 +138,7 @@ def test_twelve_renames_are_offered_whole_and_one_yes_settles_exactly_that_set(m
 
     async def go():
         await offered(r)
-        assert r.said_text()[-1] == (
-            "Twelve renames, the details are on your screen. Shall I go ahead with all twelve?"
-        )
+        assert r.said_text()[-1] == ("Twelve renames. Shall I go ahead with all twelve?")
         armed = [c for c in challenges(r) if c["cards"]][-1]
         assert armed["cards"] == [c["action_id"] for c in cards]  # announced == authorised
         assert armed["batch"] is True
@@ -161,7 +159,8 @@ def test_cards_past_the_batch_cap_stay_on_the_screen(monkeypatch):
         await offered(r)
         armed = [c for c in challenges(r) if c["cards"]][-1]
         assert armed["cards"] == [c["action_id"] for c in cards[: voice_calls.BATCH_MAX]]
-        assert r.said_text()[-1].startswith("Twenty renames,")
+        assert r.said_text()[-1] == "Twenty renames. Shall I go ahead with all twenty?"
+        assert "Two more are on your screen." in r.said_text()  # the two past the cap (#2496)
         await r.ask("yes")
 
     run(go())
@@ -190,9 +189,7 @@ def test_three_cards_done_in_order_with_one_summary(monkeypatch):
 
     async def go():
         await offered(r)
-        assert r.said_text()[-1] == (
-            "Three renames, the details are on your screen. Shall I go ahead with all three?"
-        )
+        assert r.said_text()[-1] == ("Three renames. Shall I go ahead with all three?")
         before = len(r.said_text())
         await r.ask("do them all")
         assert r.said_text()[before:] == ["Done, all three."]
@@ -362,8 +359,7 @@ def test_a_202_card_still_running_past_its_bound_goes_to_the_watcher(monkeypatch
     async def go():
         await offered(r)
         assert r.said_text()[-1] == (
-            "One new session and two renames, the details are on your screen. "
-            "Shall I go ahead with all three?"
+            "One new session and two renames. " "Shall I go ahead with all three?"
         )
         await r.ask("yes")
         # The renames ran without waiting for the session to come up; one watcher follows it.
@@ -820,9 +816,7 @@ def test_several_offered_cards_are_one_short_batch(monkeypatch):
 
     async def go():
         await offered(r, "do those renames")
-        assert r.said_text()[-1] == (
-            "Two renames, the details are on your screen. Shall I go ahead with both?"
-        )
+        assert r.said_text()[-1] == ("Two renames. Shall I go ahead with both?")
         await r.ask("yes")
 
     run(go())
@@ -911,8 +905,8 @@ def test_mixed_kinds_are_one_clause_each_and_every_kind_is_named():
         {"kind": "operation", "op": "session.review", "label": "Review", "line": "w"},
     ]
     assert voice_text.readback(cards) == (
-        "Three renames, one project to delete, one new session and one review change, the "
-        "details are on your screen. Shall I go ahead with all six?"
+        "Three renames, one project to delete, one new session and one review change. "
+        "Shall I go ahead with all six?"
     )
 
 
@@ -972,8 +966,7 @@ def test_a_batch_of_sessions_that_skip_prompts_says_so_before_one_yes_starts_the
     async def go():
         await offered(r, "start both docs sessions")
         assert r.said_text()[-1] == (
-            "Two new sessions, the details are on your screen. "
-            "Both skip permission prompts. Shall I go ahead with both?"
+            "Two new sessions. " "Both skip permission prompts. Shall I go ahead with both?"
         )
         await r.ask("Yes, do them all.")
 
@@ -994,7 +987,7 @@ def test_a_mixed_batch_is_read_card_by_card_so_each_skip_is_said(monkeypatch):
     async def go():
         await offered(r, "start both docs sessions")
         said = r.said_text()[-1]
-        assert "the details are on your screen" not in said
+        assert not said.startswith("Two new sessions")  # not the short batch read-back
         first, second = said.split("Refresh docs page 2.")
         assert "Refresh docs page 1. It skips permission prompts." in first
         assert "skips permission prompts" not in second

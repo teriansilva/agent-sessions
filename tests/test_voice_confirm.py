@@ -294,7 +294,7 @@ def test_ordinals_pick_one_card_of_a_batch(monkeypatch):
     assert r.routes == [
         ("POST", "/api/ask/proposals/prop-2/decide", {"decision": "start", "bypass": False})
     ]
-    assert r.said_text()[-1] in ("Done.", "Accepted. It's starting now.")
+    assert r.said_text()[-1] in ("Done.", "Okay, it's starting.")
 
 
 def test_everything_is_refused_where_the_grammar_decides(monkeypatch):
@@ -450,7 +450,7 @@ def test_an_accepted_start_is_followed_to_its_end(monkeypatch):
         await r.ask("start the second")
 
     run(go())
-    assert r.said_text()[-2:] == ["Accepted. It's starting now.", "The session is up."]
+    assert r.said_text()[-2:] == ["Okay, it's starting.", "The session is up."]
 
 
 def test_operations_that_need_input_are_never_offered():
@@ -614,7 +614,7 @@ def test_what_cannot_be_heard_in_full_is_never_offered_by_voice(monkeypatch, tex
     run(go())
     assert r.call.challenge is None
     assert (
-        "I've written a message for api-rebase. That one you'll want to check yourself."
+        "The message for api-rebase can't be read out word for word, so send it from the screen."
         in r.said_text()
     )
 
@@ -673,7 +673,7 @@ def test_a_delivery_that_failed_is_not_reported_as_sent(monkeypatch):
         await r.ask("confirm")
 
     run(go())
-    assert r.said_text()[-1] == "It wasn't sent. The card has the reason."
+    assert r.said_text()[-1] == "It wasn't sent. The card says why."
     settled = [m for m in r.to_client if isinstance(m, dict) and m.get("t") == "settled"]
     assert settled and settled[-1]["ok"] is False
 
@@ -717,7 +717,8 @@ def test_a_hang_up_right_after_confirm_settles_nothing(monkeypatch):
 
 
 def test_a_card_past_the_cap_is_still_mentioned(monkeypatch):
-    """Judged cards are offered up to `BATCH_MAX` (#2389); one more is named for the screen."""
+    """Judged cards are offered up to `BATCH_MAX` (#2389); one more is counted for the screen,
+    never told it can't be confirmed by voice (#2496)."""
     n = voice_calls.BATCH_MAX
     view = {"proposals": [{"kind": "nudge", "action_id": f"act-{i}", "title": f"s{i}",
                            "text": "Rerun the tests."} for i in range(n + 1)]}  # fmt: skip
@@ -728,9 +729,8 @@ def test_a_card_past_the_cap_is_still_mentioned(monkeypatch):
 
     run(go())
     assert len(r.call.challenge["cards"]) == n
-    assert f"I've written a message for s{n}. That one you'll want to check yourself." in (
-        r.said_text()
-    )
+    assert "One more is on your screen." in r.said_text()
+    assert not any("word for word" in t for t in r.said_text())
 
 
 def test_a_played_ack_racing_the_said_marker_still_arms(monkeypatch):

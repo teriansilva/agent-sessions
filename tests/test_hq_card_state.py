@@ -244,7 +244,7 @@ def test_a_slow_launch_is_told_when_it_lands_once_with_the_card_on_every_record(
 
     asyncio.run(go())
     assert r.said_text()[-3:] == [
-        "Accepted. It's starting now.",
+        "Okay, it's starting.",
         voice_calls.STILL_STARTING_LINE,
         "The session is up.",
     ]
@@ -338,7 +338,7 @@ def test_an_outcome_line_is_recorded_as_said_only_once_played(monkeypatch):
 
     asyncio.run(go())
     texts = [x["text"] for x in recs if x.get("type") == "said" and x.get("card") == X]
-    assert texts == ["Accepted. It's starting now.", "The session is up."]
+    assert texts == ["Okay, it's starting.", "The session is up."]
 
 
 def test_a_hang_up_during_the_outcome_caption_records_and_sends_nothing(monkeypatch):

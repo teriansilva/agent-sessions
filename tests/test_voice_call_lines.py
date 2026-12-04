@@ -65,8 +65,7 @@ def test_a_card_is_read_back_in_german():
     )
     # two judged cards: the batch read-back (#2389), in German too
     assert readback(cards, lang="de") == (
-        "Eine Nachricht und eine neue Session, die Details stehen am Bildschirm. "
-        "Soll ich mit beiden loslegen?"
+        "Eine Nachricht und eine neue Session. Soll ich mit beiden loslegen?"
     )
     # a menu the judge hears but a Needs-you item is part of: by place, in German
     ask = {**cards[1], "ask": "Should I allow it, just this once?"}
@@ -79,8 +78,7 @@ def test_a_card_is_read_back_in_german():
 def test_a_batch_is_counted_and_summed_up_in_german():
     renames = [{"id": str(i), "kind": "operation", "op": "session.rename"} for i in range(12)]
     assert voice_text.batch_readback(renames, "de") == (
-        "Zwölf Umbenennungen, die Details stehen am Bildschirm. "
-        "Soll ich mit allen zwölf loslegen?"
+        "Zwölf Umbenennungen. Soll ich mit allen zwölf loslegen?"
     )
     mixed = [*renames[:3], {"id": "p", "kind": "operation", "op": "project.create"}]
     assert voice_text.batch_kinds(mixed, "de") == "Drei Umbenennungen und ein neues Projekt"
@@ -103,18 +101,22 @@ def test_a_batch_is_counted_and_summed_up_in_german():
 def test_english_is_unchanged_when_no_language_is_given():
     cards = voice_calls.confirmable_cards({"proposals": [NUDGE, SESSION]})
     assert readback(cards[:1]) == "A message to api-rebase: Rerun the tests. Want me to send it?"
-    assert readback(cards) == (
-        "One message and one new session, the details are on your screen. "
-        "Shall I go ahead with both?"
-    )
+    assert readback(cards) == ("One message and one new session. Shall I go ahead with both?")
 
 
 def test_a_long_brief_and_a_changed_card_are_announced_in_german():
     long = {**SESSION, "text": "x " * 400, "agent": "Claude"}
     (card,) = voice_calls.confirmable_cards({"proposals": [long]}, lang="de")
+    assert (
+        card["line"]
+        == "Eine neue API-Session mit Claude in docs. Das ganze Briefing steht auf der Karte."
+    )
+    # a brief with a usable first sentence is summed up by it (#2496), in German too
+    summed = {**long, "text": "Prüfe die Installationsdoku auf Lücken. Dann " + "x " * 400}
+    (card,) = voice_calls.confirmable_cards({"proposals": [summed]}, lang="de")
     assert card["line"] == (
-        "Eine neue API-Session mit Claude in docs. Das Briefing ist zu lang zum Vorlesen; es "
-        "steht im Chat."
+        "Eine neue API-Session mit Claude in docs. Kurz gesagt: Prüfe die Installationsdoku auf "
+        "Lücken."
     )
     changed = {**NUDGE, "replaces": "b" * 32}
     (card,) = voice_calls.confirmable_cards({"proposals": [changed]}, lang="de")
@@ -125,7 +127,7 @@ def test_cards_left_for_the_screen_and_hqs_own_question_are_said_in_german():
     ask = {"question": "Welches Projekt?", "options": ["Home Lab", "Web App"]}
     view = {"proposals": [{"kind": "session", "action_id": "x", "title": "docs"}], "ask": ask}
     assert voice_text.card_sentences(view, lang="de") == [
-        "Ich hab eine neue Session vorbereitet. Die schaust du dir am besten selbst an.",
+        "Die neue Session in docs steht am Bildschirm.",
         "Welches Projekt? Home Lab oder Web App?",
     ]
     assert or_list(["a", "b", "c"], "de") == "a, b oder c?"
