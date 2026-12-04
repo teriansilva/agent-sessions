@@ -51,6 +51,8 @@ describe("ArtifactViewer (#2068)", () => {
       "href",
       "https://battlelabos.com/",
     );
+    // A visitor has no BattleLab to go back to: no Back on a public link.
+    expect(screen.queryByTestId("public-bar-back")).not.toBeInTheDocument();
     // The title is set by a passive effect after the metadata lands; wait for it.
     await waitFor(() =>
       expect(document.title).toBe("Q4 latency report · BattleLab"),
@@ -245,6 +247,46 @@ describe("ArtifactViewer — the operator's own view (#2270)", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe(`/artifacts/o/${TOKEN}/~meta`);
     expect(calls[0].init?.credentials).toBe("omit");
+  });
+
+  test("Back returns to the artifact's details, in the open bar and the collapsed tab", async () => {
+    serve({
+      title: "Weekly build report",
+      kind: "site",
+      updated_at: Date.now() / 1000 - 3600,
+      back: "/library/artifacts/1234-5678-9012-3456",
+    });
+    at(`/artifacts/o/${TOKEN}/`);
+    render(<ArtifactViewer />);
+    const back = await screen.findByTestId("public-bar-back");
+    expect(back).toHaveAttribute("href", "/library/artifacts/1234-5678-9012-3456");
+    expect(back).toHaveTextContent("Back");
+    expect(back).not.toHaveAttribute("target");
+    // Full screen: the header collapses to its tab, and Back stays in it.
+    await userEvent.click(screen.getByTestId("public-bar-toggle"));
+    expect(screen.getByTestId("public-bar")).toHaveAttribute("data-collapsed", "true");
+    expect(screen.getByTestId("public-bar-back")).toHaveAttribute(
+      "href",
+      "/library/artifacts/1234-5678-9012-3456",
+    );
+  });
+
+  test("a Back that isn't an app artifacts path is never drawn", async () => {
+    for (const back of [
+      "javascript:alert(1)",
+      "https://evil.example/library/artifacts/1",
+      "//evil.example/x",
+      "/library/artifacts/../../logout",
+      "/settings",
+    ]) {
+      serve({ title: "T", kind: "file", updated_at: 1, back });
+      at(`/artifacts/o/${TOKEN}/`);
+      const { unmount } = render(<ArtifactViewer />);
+      await screen.findByTestId("artifact-frame");
+      expect(screen.queryByTestId("public-bar-back")).not.toBeInTheDocument();
+      unmount();
+      vi.unstubAllGlobals();
+    }
   });
 
   test("an expired view says to open the artifact again, and frames nothing", async () => {

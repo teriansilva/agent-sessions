@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronUp } from "lucide-react";
 import { useCallback, useState, type ReactNode } from "react";
 import { BrandMark } from "../brand/Brand";
 import { BATTLELAB_SITE_URL } from "../../lib/links";
@@ -13,7 +13,9 @@ import styles from "./PublicBar.module.css";
  *  - The bar collapses to a small tab (the mark and an expand control) floating over the page's
  *    top-right corner, so the content below gets the whole viewport. The choice lasts for the
  *    visit (`sessionStorage`); storage a browser refuses just means it isn't remembered.
- *  - `children` are the page's own facts (title, chips), shown only while the bar is open. */
+ *  - `children` are the page's own facts (title, chips), shown only while the bar is open.
+ *  - `back` (the operator's own artifact view only) is a Back link to the app page the view was
+ *    opened from, in this tab, kept in the collapsed tab too so a full-screen view still has it. */
 export const COLLAPSE_KEY = "battlelab.publicBar.collapsed";
 
 function readCollapsed(): boolean {
@@ -33,7 +35,13 @@ function writeCollapsed(collapsed: boolean): void {
   }
 }
 
-export function PublicBar({ children }: { children?: ReactNode }) {
+export function PublicBar({
+  children,
+  back,
+}: {
+  children?: ReactNode;
+  back?: string;
+}) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = useCallback(() => {
     setCollapsed((c) => {
@@ -56,9 +64,23 @@ export function PublicBar({ children }: { children?: ReactNode }) {
     </a>
   );
 
+  const backLink = back ? (
+    <a
+      className={styles.back}
+      href={back}
+      aria-label="Back to the artifact details"
+      title="Back to the artifact details"
+      data-testid="public-bar-back"
+    >
+      <ChevronLeft size={16} aria-hidden="true" />
+      {!collapsed && <span>Back</span>}
+    </a>
+  ) : null;
+
   if (collapsed)
     return (
       <header className={styles.tab} data-testid="public-bar" data-collapsed="true">
+        {backLink}
         {brand}
         <button
           type="button"
@@ -76,6 +98,7 @@ export function PublicBar({ children }: { children?: ReactNode }) {
 
   return (
     <header className={styles.bar} data-testid="public-bar" data-collapsed="false">
+      {backLink}
       {brand}
       {children}
       <button

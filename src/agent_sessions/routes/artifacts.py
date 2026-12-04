@@ -401,6 +401,9 @@ async def _json_body(request: Request) -> dict | None:
 #: The public viewer page (#2068) is the app's own page, not agent content: no sandbox CSP (the
 #: app's normal CSP applies), but never cached and never a Referer.
 _VIEWER_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+#: Where the operator's own view's Back goes: the SPA's artifact details page, or a repository
+#: item's repository page (web/src/lib/routes.ts `artifactPath` / `artifactRepoPath`).
+_ARTIFACTS_SPA = "/library/artifacts"
 #: The prefix a public artifact's own files live under, beneath the viewer page (#2068).
 CONTENT_PREFIX = "~/"
 #: A password link's files live under ``~u/<unlock token>/`` instead (#2217).
@@ -820,7 +823,9 @@ def register(
                 meta = None
             if meta is None:
                 return _hosted_error(404, "not found")
-            return JSONResponse({**meta, "header": True}, headers=_VIEWER_HEADERS)
+            repo_id = meta.pop("repo_id")
+            back = f"{_ARTIFACTS_SPA}/repositories/{quote(repo_id, safe='')}"
+            return JSONResponse({**meta, "header": True, "back": back}, headers=_VIEWER_HEADERS)
         try:
             art = await asyncio.to_thread(artifact_store.get, read[0])
         except (artifact_store.ArtifactRefused, artifact_store.ArtifactsUnavailable):
@@ -843,6 +848,9 @@ def register(
                 "updated_at": updated_at,
                 # The operator's own view always wears the header: hiding it is a share option.
                 "header": True,
+                # Back to the artifact's details in the app. Only the own view says this; a
+                # public link's `~meta` never names the artifact's id.
+                "back": f"{_ARTIFACTS_SPA}/{quote(read[0], safe='')}",
             },
             headers=_VIEWER_HEADERS,
         )

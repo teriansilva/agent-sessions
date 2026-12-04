@@ -139,7 +139,7 @@ export function ArtifactViewer() {
         data-header={bare ? "off" : "on"}
       >
         {!bare && (
-          <PublicBar>
+          <PublicBar back={open?.back}>
             {open ? (
               <>
                 <span className={styles.title}>{title}</span>

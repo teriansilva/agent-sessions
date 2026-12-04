@@ -6,3 +6,11 @@
 #md-doc td {
   overflow-wrap: normal;
 }
+
+/* The hosted page is the whole window, not a pane: the 80ch reading column the in-app viewer keeps
+   left a wide screen mostly empty. Here the document takes up to 1200px (inside the 1400px page
+   cap, docs/design.md), with more air at the sides as the window grows. */
+#md-doc [data-md-rendered] {
+  max-width: 1200px;
+  padding-inline: clamp(16px, 4vw, 48px);
+}

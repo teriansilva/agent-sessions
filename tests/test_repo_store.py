@@ -557,6 +557,9 @@ def test_an_item_opens_sandboxed_behind_a_view_token(client, auth_cfg, origin, p
     token = pinned.headers["location"].split("/")[3]
     meta = client.get(f"/artifacts/o/{token}/~meta").json()
     assert meta["title"] == "page.html" and meta["kind"] == "file" and meta["header"] is True
+    # The viewer's Back goes to the item's repository page; the repo id itself isn't echoed.
+    assert meta["back"] == f"/library/artifacts/repositories/{repo['id']}"
+    assert "repo_id" not in meta
     assert client.get(f"/artifacts/i/{item['id']}@9/", follow_redirects=False).status_code == 404
     assert (
         client.get("/artifacts/i/1234-5678-9012-3456/", follow_redirects=False).status_code == 404

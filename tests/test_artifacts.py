@@ -2157,6 +2157,8 @@ def test_opening_the_stable_link_in_a_tab_is_the_viewer_with_the_header(
         "kind": "site",
         "updated_at": meta.json()["updated_at"],
         "header": True,
+        # The viewer's Back: the artifact's details page in the app.
+        "back": f"/library/artifacts/{a['id']}",
     }
     assert meta.json()["updated_at"] > 0
     # What the viewer frames: the artifact under the same token, sandboxed.

@@ -8,7 +8,18 @@ export type ArtifactMeta = {
   updated_at: number;
   /** False: the link was shared without the BattleLab header — the artifact fills the page. */
   header: boolean;
+  /** The operator's own view only: the app page its Back returns to (the artifact's details, or a
+   *  repository item's repository). A public link never has one. */
+  back?: string;
 };
+
+/** A Back the viewer will follow: an app path under Library → Artifacts, nothing else (never
+ *  another origin, never a `javascript:` URL), whatever the read answered. */
+const BACK_RE = /^\/library\/artifacts\/[A-Za-z0-9_%-]+(?:\/[A-Za-z0-9_%-]+)?$/;
+
+export function backFrom(value: unknown): string | undefined {
+  return typeof value === "string" && BACK_RE.test(value) ? value : undefined;
+}
 
 /** A public artifact id is 128 bits, 22 url-safe base64 characters (artifact_store.PUBLIC_ID_RE). */
 const PATH_RE = /^\/artifacts\/p\/([A-Za-z0-9_-]{22})\/?$/;
@@ -41,7 +52,8 @@ export async function fetchOwnMeta(
   const r = await fetch(`/artifacts/o/${token}/~meta`, { ...OPTS, signal });
   if (r.status === 404) throw new GoneError("expired");
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return { ...meta((await r.json()) as Partial<ArtifactMeta>), header: true };
+  const body = (await r.json()) as Partial<ArtifactMeta>;
+  return { ...meta(body), header: true, back: backFrom(body.back) };
 }
 
 /** Where the artifact's own files live: under `~/`, so its relative links stay beneath it. A

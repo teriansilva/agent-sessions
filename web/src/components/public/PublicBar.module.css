@@ -46,7 +46,28 @@
 .brand:hover .name {
   color: var(--text-1);
 }
+/* Back to the app (the operator's own artifact view): first in the bar, an icon alone in the tab. */
+.back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 var(--sp-1);
+  font: 500 var(--fs-label) / 1 var(--font-mono);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  text-decoration: none;
+  border: 1px solid transparent;
+}
+.back:hover {
+  border-color: var(--hud-dim);
+}
 .brand:focus-visible,
+.back:focus-visible,
 .toggle:focus-visible {
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
@@ -75,8 +96,12 @@
 }
 
 @media (max-width: 800px) {
-  .brand {
+  .brand,
+  .back {
     min-height: 44px;
+  }
+  .back {
+    min-width: 44px;
   }
   .toggle {
     width: 44px;

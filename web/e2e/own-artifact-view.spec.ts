@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type TestInfo } from "@playwright/test";
+import { TOUCH_FLOOR } from "./touchTarget";
 
 // #2270: the operator's own artifact view wears the BattleLab header, in a real browser.
 //
@@ -12,6 +13,7 @@ import { expect, test, type Browser, type TestInfo } from "@playwright/test";
 const TOKEN = "eyJhIjoiNTQ0OS01NTkyLTIxMDctNDM3MiJ9.Zz-_9.s1g";
 const O = `/artifacts/o/${TOKEN}/`;
 const V = `/artifacts/v/${TOKEN}/`;
+const BACK = "/library/artifacts/5449-5592-2107-4372";
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Report</title></head>
 <body style="margin:0;padding:24px;font:16px system-ui"><h1 id="h">Weekly build report</h1></body></html>`;
@@ -37,7 +39,13 @@ async function operator(browser: Browser, testInfo: TestInfo, meta: "live" | "ex
     return meta === "live"
       ? r.fulfill({
           // The server always answers header:true here; the page must not depend on it.
-          json: { title: "Weekly build report", kind: "site", updated_at: Date.now() / 1000 - 3600, header: true },
+          json: {
+            title: "Weekly build report",
+            kind: "site",
+            updated_at: Date.now() / 1000 - 3600,
+            header: true,
+            back: BACK,
+          },
         })
       : r.fulfill({ status: 404, contentType: "text/plain", body: "this view link has expired; open the artifact again\n" });
   });
@@ -64,6 +72,29 @@ test("Open lands on the artifact under the BattleLab header, which collapses", a
   await page.getByRole("button", { name: "Collapse the header" }).click();
   await expect(bar).toHaveAttribute("data-collapsed", "true");
   await expect.poll(async () => (await frame.boundingBox())!.y).toBe(0);
+  await ctx.close();
+});
+
+test("Back returns to the artifact's details, from the open bar and from the collapsed tab", async ({ browser }, testInfo) => {
+  const { ctx, page } = await operator(browser, testInfo);
+  const mobile = testInfo.project.name === "mobile";
+  await page.goto(O);
+  const back = page.getByTestId("public-bar-back");
+  await expect(back).toBeVisible();
+  await expect(back).toHaveText("Back");
+  // Full screen: the header collapses to its tab, and Back is still there, an icon alone.
+  await page.getByRole("button", { name: "Collapse the header" }).click();
+  await expect(page.getByTestId("public-bar")).toHaveAttribute("data-collapsed", "true");
+  await expect(back).toBeVisible();
+  await expect(back).toHaveAccessibleName("Back to the artifact details");
+  if (mobile) {
+    const box = (await back.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+    expect(box.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  }
+  // It navigates this tab to the app's details page (whatever the stubbed app then draws there).
+  await back.click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe(BACK);
   await ctx.close();
 });
 

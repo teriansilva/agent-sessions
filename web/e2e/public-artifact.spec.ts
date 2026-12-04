@@ -263,6 +263,13 @@ test("a Markdown artifact reads as a document in the frame: rendered, Source, Do
   expect(fits.page).toBe(true);
   expect(fits.wrap).toBe("auto");
   expect(fits.wordWhole).toBe(true);
+  // The page is the whole window: on a desktop the document uses it (up to 1200px), not the
+  // in-app viewer's 80ch column that left a wide screen mostly empty.
+  if (testInfo.project.name === "desktop") {
+    const width = await doc.locator("[data-md-rendered]").evaluate((el) => el.getBoundingClientRect().width);
+    expect(width).toBeGreaterThan(1000);
+    expect(width).toBeLessThanOrEqual(1200);
+  }
   // The wide table is wider than a phone: it scrolls inside its own box, the page doesn't.
   if (testInfo.project.name === "mobile") expect(fits.scrolls).toBe(true);
 

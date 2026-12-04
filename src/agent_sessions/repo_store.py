@@ -467,9 +467,15 @@ def listing(iid: str, *, revision: int | None = None) -> list[dict]:
 
 
 def item_meta(iid: str, revision: int | None = None) -> dict | None:
-    """What the operator's viewer page shows of an item revision: title, kind and time."""
+    """What the operator's viewer page shows of an item revision: title, kind and time, and the
+    repository it belongs to (the viewer's Back goes to that repository's page)."""
     try:
         item, rev = _item_revision(iid, revision)
     except artifact_store.NotServed:
         return None
-    return {"title": item["title"], "kind": item["kind"], "updated_at": rev["created_at"]}
+    return {
+        "title": item["title"],
+        "kind": item["kind"],
+        "updated_at": rev["created_at"],
+        "repo_id": item["repo_id"],
+    }
