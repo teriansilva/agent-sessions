@@ -281,6 +281,54 @@ def test_a_direct_and_a_relay_only_instance_pair_in_either_direction(world, invi
     assert _connected(hidden)["reachable_by"] == ["direct", "relay"]
 
 
+def test_a_direct_instance_without_home_free_pairs_with_a_relay_only_one(world):
+    """The common mixed case: the direct instance runs no Home Free agent, so it can never call
+    through the relay. Its own invite works (the relay-only side dials the direct address, and
+    keeps dialing it afterwards); the relay-only side's invite cannot, and says to pair the
+    other way round instead of only "could not be reached"."""
+    w = world()
+    direct, hidden = w.box("alpha-box", direct=True, agent=False), w.box("beta-box")
+    _wait(lambda: direct.reachable() == ["direct"] and hidden.reachable() == ["relay"])
+
+    # The relay-only side's invite: the direct side cannot open it, and is told what works.
+    invite = hidden.app.post("/invites").json()
+    accepted = direct.app.post("/pairings", {"invite": invite["invite"]})
+    assert accepted.status_code == 200, accepted.text
+    failed = _wait(
+        lambda: (p := _pairing(direct, accepted.json()["id"])) and p["state"] == "failed" and p
+    )
+    assert failed["reverse"] is True
+    assert "create an invite here" in failed["error"]
+    assert not direct.app.state()["peers"] and not hidden.app.state()["peers"]
+    assert not w.relay.peer_calls  # nothing was ever placed through the relay
+
+    # The other way round pairs, and the channel comes up and stays up without the relay.
+    _pair(direct, hidden)
+    _wait(lambda: _connected(direct))
+    _wait(lambda: _connected(hidden))
+    assert _ping(direct) == {} and _ping(hidden) == {}
+    assert _connected(direct)["reachable_by"] == ["relay"]
+    assert _connected(hidden)["reachable_by"] == ["direct"]
+    assert not w.relay.peer_calls
+
+
+def test_no_reverse_hint_without_a_direct_address(world):
+    """Pairing the other way round needs an address the inviter can dial. Without one the
+    pairing fails as before, with no offer the page could not keep."""
+    w = world()
+    plain, hidden = w.box("alpha-box", agent=False), w.box("beta-box")
+    plain.fed.addresses = []
+    _wait(lambda: hidden.reachable() == ["relay"])
+    invite = hidden.app.post("/invites").json()
+    accepted = plain.app.post("/pairings", {"invite": invite["invite"]})
+    assert accepted.status_code == 200, accepted.text
+    failed = _wait(
+        lambda: (p := _pairing(plain, accepted.json()["id"])) and p["state"] == "failed" and p
+    )
+    assert failed["reverse"] is False
+    assert "Home Free is not set up on this instance" in failed["error"]
+
+
 def test_the_channel_comes_back_through_the_relay_after_it_drops(world):
     w = world()
     a, b = w.box("alpha-box"), w.box("beta-box")

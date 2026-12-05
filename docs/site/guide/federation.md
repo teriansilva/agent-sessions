@@ -82,6 +82,17 @@ may open the connection later.
 An instance with neither cannot create invites, and the page says so. It can still accept an
 invite from an instance that has an address.
 
+### A direct instance and a relay-only instance
+
+Calling an instance through the relay needs Home Free on the calling side. A direct address
+needs nothing. So when one instance only has a direct address and the other is only reachable
+through the relay, **make the invite on the direct instance and accept it on the relay-only
+one**. The relay-only instance then always opens the connection, straight to the direct
+address, and the relay is not used at all.
+
+If you start the other way round, accepting the relay-only instance's invite fails, and the
+card says why. Press **Create an invite here** and accept that invite on the other instance.
+
 ### What is encrypted, and by what
 
 The two BattleLab processes run a Noise XX handshake with each other (X25519, AES-256-GCM,
@@ -395,7 +406,9 @@ happened.
   side treats *busy* on a write as not confirmed.
 - **The relay transport needs both instances on the same relay**, with Home Free set up on the
   instance that opens the connection, and a relay that supports connections between
-  instances. If any of these is missing, the peer shows as offline.
+  instances. If any of these is missing, the peer shows as offline. An instance without Home
+  Free pairs with a relay-only one by making the invite itself
+  ([above](#a-direct-instance-and-a-relay-only-instance)).
 - **Only the owner's clock decides** when a share ends.
 - **Size limits.** A message is at most 20,000 characters, and a very long one can be refused
   as too large before it is sent. A note is at most 2,000 characters.

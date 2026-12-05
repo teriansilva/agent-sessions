@@ -38,6 +38,10 @@ export interface FederationPairing {
   remote_confirmed: boolean;
   expires_at: number;
   error: string;
+  /** A failed accept only: the inviter can be reached through the relay alone, which this
+   *  instance cannot use, but it can dial THIS instance. An invite made here works; the card
+   *  offers one. Absent from an older server. */
+  reverse?: boolean;
 }
 
 export interface FederationInviteRef {

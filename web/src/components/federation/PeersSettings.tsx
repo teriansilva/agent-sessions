@@ -878,6 +878,21 @@ export function PeersSettings() {
                 </p>
               )}
               <div className={styles.actions}>
+                {failed && owner && p.reverse && !noAddress && (
+                  // The other instance can dial this one, so pairing the other way round works:
+                  // the invite is made here and accepted there.
+                  <button
+                    type="button"
+                    className={btn.primary}
+                    disabled={busy !== null}
+                    onClick={() => {
+                      dismissPairing(p.id);
+                      void createInvite();
+                    }}
+                  >
+                    {busy === "create" ? "Creating…" : "Create an invite here"}
+                  </button>
+                )}
                 <button type="button" className={btn.ghost} onClick={() => dismissPairing(p.id)}>
                   {!owner ? "Dismiss" : failed ? "Try again" : kind === "gone" ? "Start again" : "Pair again"}
                 </button>

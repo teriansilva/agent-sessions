@@ -129,6 +129,10 @@ class DialError(Exception):
         self.code = code
 
 
+#: Dial failures that mean "this endpoint needs a relay this instance cannot use".
+RELAY_UNUSABLE = frozenset({"no_relay", "other_relay"})
+
+
 def short_code(handshake_hash: bytes) -> str:
     """The code both operators compare: six digits from the handshake transcript."""
     raw = HKDF(algorithm=hashes.SHA256(), length=4, salt=None, info=SAS_INFO).derive(handshake_hash)
@@ -221,6 +225,10 @@ class Pairing:
     #: ``settling`` only: when it fails without proof, and the probe asking for that proof.
     settle_until: float = 0.0
     probe: asyncio.Task | None = None
+    #: A failed acceptor only: the inviter can be reached through the relay alone, which this
+    #: instance cannot use, but THIS instance has a direct address the inviter can dial. Pairing
+    #: the other way round (an invite made here, accepted there) works, and the page offers it.
+    reverse: bool = False
 
     @property
     def open(self) -> bool:
@@ -243,6 +251,7 @@ class Pairing:
             "remote_confirmed": self.remote_confirmed,
             "expires_at": self.expires_at,
             "error": self.error,
+            "reverse": self.reverse,
         }
 
 
@@ -1127,6 +1136,8 @@ class Federation:
     # ── pairing ───────────────────────────────────────────────────────
     async def _accept(self, pairing: Pairing, invite_id: str, secret: bytes) -> None:
         last = "unreachable"
+        #: Every endpoint failed because it needs a relay this instance cannot use.
+        relay_only = True
         for endpoint in ep.ordered(pairing.remote_endpoints):
             if not pairing.open:
                 return  # denied or expired while dialing
@@ -1149,24 +1160,37 @@ class Federation:
                 raise
             except DialError as exc:
                 last = exc.code
+                relay_only = relay_only and exc.code in RELAY_UNUSABLE
                 continue
             except ch.HandshakeRefused:
+                relay_only = False
                 last = "refused"
                 if transport is not None:
                     await transport.close()
                 continue
             except Exception:
                 log.exception("federation pairing dial failed")
+                relay_only = False
                 if transport is not None:
                     await transport.close()
                 continue
             await self._run_pairing(transport, est, pairing)
             return
+        if relay_only and any(e["t"] == "direct" for e in self.reachable()):
+            # The inviter cannot be called from here, but it can call this instance (#1246 P3:
+            # a relay call needs a Home Free console; a direct dial needs nothing).
+            pairing.reverse = True
+            last = "reverse"
         detail = {
             "refused": "the other instance refused this invite (used, expired or wrong)",
             "refused_destination": "the invite points at an address this instance will not dial",
             "no_relay": "the invite needs the relay, and Home Free is not set up on this instance",
             "other_relay": "the other instance is on a different relay",
+            "reverse": (
+                "the other instance can only be reached through the Home Free relay, which this "
+                "instance does not use. It can reach this one: create an invite here and accept "
+                "it there"
+            ),
         }.get(last, "the other instance could not be reached")
         self._end_pairing(pairing, "failed", detail)
 

@@ -401,6 +401,50 @@ test("a failed pairing says the server's reason, and offers another try", async 
   await expect(page.getByTestId("peers-pairing")).toHaveCount(0);
 });
 
+test("a relay-only invite this instance cannot reach offers an invite made here instead", async ({
+  page,
+  isMobile,
+}) => {
+  const fake = await open(page);
+  await page.getByLabel("Invite").fill(INVITE);
+  await page.getByRole("button", { name: "Pair", exact: true }).click();
+  await expect(page.getByTestId("peers-pairing")).toContainText("Contacting the other instance…");
+
+  Object.assign(fake.state.pairings[0], {
+    state: "failed",
+    reverse: true,
+    error:
+      "the other instance can only be reached through the Home Free relay, which this instance " +
+      "does not use. It can reach this one: create an invite here and accept it there",
+  });
+  const settled = page.getByTestId("pairing-settled");
+  await expect(settled).toContainText("Pairing failed");
+  await expect(settled).toContainText("create an invite here and accept it there. Nothing was stored.");
+  const offer = page.getByRole("button", { name: "Create an invite here" });
+  await expect(offer).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expectPhoneLayout(page, isMobile);
+
+  await offer.click();
+  await expect(page.getByTestId("peers-pairing")).toHaveCount(0);
+  const card = page.getByTestId("peers-invite");
+  await expect(card.getByTestId("invite-string")).toHaveText(INVITE);
+  expect(fake.writes.at(-1)).toMatchObject({ method: "POST", path: "/invites", csrf: "x" });
+});
+
+test("a failed pairing without the reverse hint offers no invite", async ({ page }) => {
+  const fake = await open(page);
+  await page.getByLabel("Invite").fill(INVITE);
+  await page.getByRole("button", { name: "Pair", exact: true }).click();
+  Object.assign(fake.state.pairings[0], {
+    state: "failed",
+    error: "the invite needs the relay, and Home Free is not set up on this instance",
+  });
+  await expect(page.getByTestId("pairing-settled")).toContainText("Pairing failed");
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create an invite here" })).toHaveCount(0);
+});
+
 test("an expired pairing is quiet, with the server's reason", async ({ page }) => {
   const fake = await open(page);
   await page.getByLabel("Invite").fill(INVITE);
