@@ -1,4 +1,5 @@
 import type { SharedVariable, SharedVariableInput, SharedVariableUpdate, VariableDefinition, VariableType, VariableValue } from "../../types/variables";
+import { VARIABLE_NAME_MAX, VARIABLE_NAME_RE } from "../../lib/variableNames";
 
 export type SecretMode = "single" | "multi" | "file";
 export interface VariableDraft {
@@ -43,7 +44,7 @@ function typed(value: string, type: VariableType, field: string): VariableValue 
 }
 export function variablePayload(draft: VariableDraft, original?: SharedVariable, secretMin = 8): SharedVariableInput | SharedVariableUpdate {
   const { name, kind, valueType } = draft;
-  if (!/^[a-z][a-z0-9_]{0,31}$/.test(name)) throw new Error("Name: use lowercase letters, numbers and underscores, starting with a letter (up to 32).");
+  if (!VARIABLE_NAME_RE.test(name)) throw new Error(`Name: use lowercase letters, numbers and underscores, starting with a letter (up to ${VARIABLE_NAME_MAX}).`);
   const definition: VariableDefinition = { value_type: kind === "text" ? valueType : "text", label: draft.label || name, help: draft.help, required: draft.required };
   // Patterns apply to text secrets too. An ordinary label/value edit must never drop one.
   if (draft.pattern && (valueType === "text" || valueType === "path")) definition.pattern = draft.pattern;

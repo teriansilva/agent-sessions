@@ -1,6 +1,7 @@
 /** Library → MCP servers (#2163 P1c): the pages' pure logic — what a state, a source, a check and a
  *  project row SAY, the settings editor's rows ↔ the API's settings, and what Enable does per
  *  project. No React and no fetch here, so `mcpModel.test.ts` pins every word and every decision. */
+import { VARIABLE_NAME_RE } from "../../lib/variableNames";
 import type {
   McpCheckRow,
   McpCheckState,
@@ -21,7 +22,7 @@ export type Tone = "up" | "att" | "down" | "idle";
 /** `mcp_registry.NAME_RE`, the reserved prefix, and the variables store's name rule. */
 export const NAME_RE = /^[a-z][a-z0-9_-]{1,31}$/;
 export const RESERVED_PREFIX = "battlelab_";
-export const VARIABLE_RE = /^[a-z][a-z0-9_]{0,31}$/;
+export const VARIABLE_RE = VARIABLE_NAME_RE;
 export const ENV_KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/;
 export const HEADER_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 /** `template_secrets.SECRET_MIN`. */

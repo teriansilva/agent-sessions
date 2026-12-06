@@ -9,6 +9,7 @@
  *  Substitution is a literal replace of `{{name}}` for DECLARED fields only. There is no
  *  expression language, no escaping, and a token that names no field is left in the text
  *  verbatim (the editor flags it; the picker never invents a field). */
+import { VARIABLE_TOKEN_RE } from "./variableNames";
 
 export interface TemplateFieldLike {
   name: string;
@@ -74,7 +75,7 @@ export function shortSecrets(
 }
 
 /** The server's field-name shape (`templates.FIELD_NAME_RE`), global so it can be iterated. */
-export const FIELD_TOKEN_RE = /\{\{([a-z][a-z0-9_]{0,31})\}\}/g;
+export const FIELD_TOKEN_RE = VARIABLE_TOKEN_RE;
 
 /** `Compose.send()`'s message: trimmed text (if any) then every attachment path, space-joined. */
 export function assembleMessage(text: string, attachmentPaths: readonly string[]): string {

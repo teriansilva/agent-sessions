@@ -35,6 +35,7 @@ from ..plugins.manifest import (
     compile_id_pattern,
     relative_path,
 )
+from ..variable_names import VARIABLE_NAME_MAX
 from . import schema, step_prompts
 from .errors import PlaybookFormatError
 from .tree import Tree, check_segment
@@ -220,7 +221,7 @@ def _variable_default(
 def _variables(r: _Reader) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for vr in _records(r, "variables", max_items=schema.MAX_VARIABLES):
-        name = vr.str("name", pattern=schema.VARIABLE_NAME_RE, max_len=32)
+        name = vr.str("name", pattern=schema.VARIABLE_NAME_RE, max_len=VARIABLE_NAME_MAX)
         if name in out:
             raise _fail(vr._f("name"), f"duplicate variable {name!r}")
         kind = vr.str("kind", "text", one_of=frozenset(schema.VARIABLE_KINDS))
@@ -306,7 +307,9 @@ def _connections(
             targets.setdefault(ref, f"connection {name!r} {pname}")
         credential = None
         if cr.has("credential"):
-            credential = cr.str("credential", pattern=schema.VARIABLE_NAME_RE, max_len=32)
+            credential = cr.str(
+                "credential", pattern=schema.VARIABLE_NAME_RE, max_len=VARIABLE_NAME_MAX
+            )
             var = variables.get(credential)
             if var is None or var["kind"] != "secret":
                 raise _fail(cr._f("credential"), "must name a declared secret variable")

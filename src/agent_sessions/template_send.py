@@ -36,10 +36,18 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import engines, prefs, project_dirs, session_input, template_secrets, template_vars
+from . import (
+    engines,
+    prefs,
+    project_dirs,
+    session_input,
+    template_secrets,
+    template_vars,
+    variable_names,
+)
 from . import templates as tstore
 
-FIELD_TOKEN_RE = re.compile(r"\{\{([a-z][a-z0-9_]{0,31})\}\}")
+FIELD_TOKEN_RE = variable_names.FIELD_TOKEN_RE
 CLEAR_DELAY_S = 0.08
 ENTER_DELAY_S = 0.06
 ENTER_DELAY_AFTER_IMAGES_S = 0.12

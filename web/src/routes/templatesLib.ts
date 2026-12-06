@@ -1,6 +1,7 @@
 import { ApiError } from "../lib/api";
 import { relTime } from "../lib/format";
 import type { Template, TemplateInput, TemplateLimits } from "../types/api";
+import { VARIABLE_NAME_RE } from "../lib/variableNames";
 
 /** Non-component helpers for the TEMPLATES gallery + editor (#905), kept out of the route
  *  files so fast refresh keeps working there (the `react-refresh/only-export-components` rule). */
@@ -24,7 +25,7 @@ export function metaLine(t: Template): string {
   return parts.join(" · ");
 }
 
-export const FIELD_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/;
+export const FIELD_NAME_RE = VARIABLE_NAME_RE;
 export const TAG_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
 
 /** Code points, not UTF-16 units: the server caps in Python characters. */

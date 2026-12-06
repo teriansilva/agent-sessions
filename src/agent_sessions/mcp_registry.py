@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import variable_names
 from .atomicjson import atomic_write_json, json_write_lock
 
 log = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 RESERVED_PREFIX = "battlelab_"
 ENV_KEY_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
 HEADER_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
-VARIABLE_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+VARIABLE_RE = variable_names.VARIABLE_NAME_RE  # #2511
 _UUID_RE = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 PID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")

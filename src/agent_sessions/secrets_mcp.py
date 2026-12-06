@@ -23,6 +23,7 @@ import socket
 import sys
 
 from .memory_mcp import PROTOCOL_VERSIONS, ToolError, _error, _result, _text, one_line, serve
+from .variable_names import VARIABLE_NAME_MAX
 
 ENV_SOCKET = "BATTLELAB_SECRETS_SOCKET"
 ENV_TOKEN_FILE = "BATTLELAB_SECRETS_TOKEN_FILE"  # noqa: S105 — a variable NAME
@@ -93,7 +94,7 @@ TOOLS = [
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"name": {"type": "string", "maxLength": 32}},
+            "properties": {"name": {"type": "string", "maxLength": VARIABLE_NAME_MAX}},
             "required": ["name"],
             "additionalProperties": False,
         },
@@ -169,7 +170,7 @@ def _listing(reply: dict) -> str:
     for row in rows:
         if not isinstance(row, dict):
             continue
-        name = one_line(str(row.get("name", "")), 32)
+        name = one_line(str(row.get("name", "")), VARIABLE_NAME_MAX)
         kind = "file" if row.get("kind") == "secret_file" else "secret"
         extra = ""
         if kind == "file":

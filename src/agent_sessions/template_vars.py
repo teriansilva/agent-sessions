@@ -39,7 +39,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import template_secrets, variable_document, variable_types, vault_files
+from . import template_secrets, variable_document, variable_names, variable_types, vault_files
 from . import templates as tstore
 from .atomicjson import atomic_write_json, json_write_lock
 
@@ -72,7 +72,7 @@ PROJECT_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 LIMITS = {
     "variables_max": VARIABLES_MAX,
     "value_max": VALUE_MAX,
-    "name_max": 32,
+    "name_max": variable_names.VARIABLE_NAME_MAX,
     "secret_min": 8,
 }
 
@@ -160,10 +160,7 @@ def store_path() -> Path:
 
 def _name(raw: object) -> str:
     if not isinstance(raw, str) or not tstore.FIELD_NAME_RE.fullmatch(raw):
-        raise VariableError(
-            "a variable name is a lowercase letter followed by letters, digits or '_' "
-            "(max 32 characters)"
-        )
+        raise VariableError(f"a variable name is {variable_names.VARIABLE_NAME_RULE}")
     return raw
 
 

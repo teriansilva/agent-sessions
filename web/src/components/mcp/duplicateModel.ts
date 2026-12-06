@@ -6,16 +6,17 @@
  *  response) never stores it again. No React and no fetch here; `duplicateModel.test.ts` pins it. */
 import type { McpSetting } from "../../types/mcp";
 import { NAME_RE, SECRET_MIN, VARIABLE_RE, nameError } from "./mcpModel";
+import { VARIABLE_NAME_MAX } from "../../lib/variableNames";
 
-/** The registry's and the variables store's length caps (`NAME_RE`, `VARIABLE_RE`). */
+/** The registry's server-name cap (`NAME_RE`); a variable's is `VARIABLE_NAME_MAX` (#2511). */
 const NAME_MAX = 32;
 
-/** `<base>_2`, `_3`, … — the first one not taken that still fits `rule` (32 characters: the base is
- *  shortened, never the number). */
-function nextFree(base: string, taken: ReadonlySet<string>, rule: RegExp): string {
+/** `<base>_2`, `_3`, … — the first one not taken that still fits `rule` and `max` characters (the
+ *  base is shortened, never the number). */
+function nextFree(base: string, taken: ReadonlySet<string>, rule: RegExp, max: number): string {
   for (let n = 2; ; n++) {
     const tail = `_${n}`;
-    const head = base.slice(0, NAME_MAX - tail.length).replace(/[-_]+$/, "");
+    const head = base.slice(0, max - tail.length).replace(/[-_]+$/, "");
     const candidate = `${head}${tail}`;
     if (!taken.has(candidate) && rule.test(candidate)) return candidate;
     if (n > 999) return candidate; // a registry holds at most 64 servers: never reached
@@ -23,11 +24,11 @@ function nextFree(base: string, taken: ReadonlySet<string>, rule: RegExp): strin
 }
 
 /** The copy's name: `<name>_2`, or the next number free among the servers listed. */
-export const nextFreeName = (name: string, taken: Iterable<string>) => nextFree(name, new Set(taken), NAME_RE);
+export const nextFreeName = (name: string, taken: Iterable<string>) => nextFree(name, new Set(taken), NAME_RE, NAME_MAX);
 
 /** A new credential's suggested variable: `<variable>_2`, or the next free among the secrets. */
 export const nextFreeVariable = (variable: string, taken: Iterable<string>) =>
-  nextFree(variable, new Set(taken), VARIABLE_RE);
+  nextFree(variable, new Set(taken), VARIABLE_RE, VARIABLE_NAME_MAX);
 
 /** One credential variable the original names, with the settings that read it. */
 export interface CredentialGroup {

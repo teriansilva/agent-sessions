@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-from .. import missions, template_send, templates
+from .. import missions, template_send, templates, variable_names
 from ..plugins import kinds as plugin_kinds
 from ..plugins import manifest as plugin_manifest
 
@@ -255,7 +255,7 @@ VAR_TOKEN_RE = template_send.FIELD_TOKEN_RE
 STEP_TOKEN_RE = re.compile(r"\{\{steps\.([a-z][a-z0-9_-]{0,31})\.([a-z][a-z0-9_]{0,31})\}\}")
 #: The PATH of a declared secret variable's 0600 reference file (#1096 §3), never its value. Only a
 #: template material may carry it; apply writes the file outside the project (`secret_files`).
-SECRET_PATH_RE = re.compile(r"\{\{secret_path:([a-z][a-z0-9_]{0,31})\}\}")
+SECRET_PATH_RE = variable_names.SECRET_PATH_TOKEN_RE
 
 
 def binding_role(step: dict) -> dict | None:

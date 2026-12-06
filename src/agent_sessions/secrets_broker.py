@@ -71,7 +71,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import template_secrets, vault_files
+from . import template_secrets, variable_names, vault_files
 
 log = logging.getLogger(__name__)
 
@@ -135,7 +135,7 @@ REFUSALS = frozenset(
     }
 )
 _CAPABILITY_LABEL = "secrets-capability"
-_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
+_NAME_RE = re.compile(rf"[A-Za-z_][A-Za-z0-9_]{{0,{variable_names.VARIABLE_NAME_MAX - 1}}}")
 #: A project MCP server's id (op ``mcp``, #2163), and the copy name its settings live under in a
 #: launch directory: a leading dot, so it can never be a secret's name (`_NAME_RE`).
 _SERVER_ID_RE = re.compile(r"[0-9a-f]{16}")

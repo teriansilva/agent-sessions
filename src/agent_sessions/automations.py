@@ -41,7 +41,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import webhook_events
+from . import variable_names, webhook_events
 
 NAME_MAX = 80
 TEXT_MAX = 16000
@@ -86,7 +86,7 @@ CONCURRENCY = ("skip", "allow")
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _AT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$")
-_FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+_FIELD_RE = variable_names.VARIABLE_NAME_RE  # a template value key is a variable name (#2511)
 
 
 class AutomationError(ValueError):
@@ -326,7 +326,7 @@ def validate_message(raw: object, what: str) -> dict:
         raise AutomationError(f"{what}: values must be an object of at most {VALUES_MAX} fields")
     clean: dict[str, str] = {}
     for k, v in values.items():
-        if not isinstance(k, str) or not _FIELD_RE.match(k):
+        if not isinstance(k, str) or not _FIELD_RE.fullmatch(k):
             raise AutomationError(f"{what}: {k!r} is not a field name")
         clean[k] = _text(v, f"{what} value {k}", VALUE_MAX, multiline=True)
     # Template fields filled from each webhook delivery, typed (#2221 P2). Only when some are.

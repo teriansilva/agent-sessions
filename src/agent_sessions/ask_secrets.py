@@ -42,7 +42,7 @@ import logging
 import re
 from typing import TYPE_CHECKING
 
-from . import asgi_call
+from . import asgi_call, variable_names
 from .ask_library import LIST_MAX, Refused, _secrets, _short
 
 if TYPE_CHECKING:
@@ -66,7 +66,7 @@ def _digest(items) -> int:
 
 GROUP = "secret"
 _KINDS = ("secret", "secret_file")
-_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+_NAME_RE = variable_names.VARIABLE_NAME_RE  # the store's own rule (#2511)
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
 #: The longest value the card accepts: the store's own cap (`template_vars.VALUE_MAX`).
 VALUE_MAX = 2_000
@@ -78,10 +78,10 @@ DESCRIPTION_MAX = 200
 
 def secret_name(v: object) -> str:
     """A new secret's name, the store's own rule (lowercase, digits, underscores)."""
-    if not isinstance(v, str) or not _NAME_RE.match(v):
+    if not isinstance(v, str) or not _NAME_RE.fullmatch(v):
         raise _ops().Refused(
             "secret_name: lowercase letters, numbers and underscores, starting with a letter "
-            "(up to 32)"
+            f"(up to {variable_names.VARIABLE_NAME_MAX})"
         )
     return v
 

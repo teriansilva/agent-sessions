@@ -66,6 +66,7 @@ from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from . import variable_names
 from .atomicjson import atomic_write_json, json_write_lock
 from .routes.upload import STORED_RE, open_upload, uploads_dir
 
@@ -82,8 +83,9 @@ TAG_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,23}")
 #: anything the composer will hold as a draft can be kept as a template.
 BODY_MAX = 100_000
 FIELDS_MAX = 12
-FIELD_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
-LABEL_MAX = 60
+FIELD_NAME_RE = variable_names.VARIABLE_NAME_RE  # #2511: one definition
+#: A label defaults to its field's name, so it holds at least a whole name (#2511: was 60).
+LABEL_MAX = variable_names.VARIABLE_NAME_MAX
 DEFAULT_MAX = 500
 IMAGES_MAX = 8
 IMAGE_NAME_MAX = 200
@@ -228,10 +230,7 @@ def _fields(raw: object) -> list[dict]:
             raise TemplateError(f"unknown field keys: {unknown}")
         name = item.get("name")
         if not isinstance(name, str) or not FIELD_NAME_RE.fullmatch(name):
-            raise TemplateError(
-                "a field name is a lowercase letter followed by letters, digits or '_' "
-                "(max 32 characters)"
-            )
+            raise TemplateError(f"a field name is {variable_names.VARIABLE_NAME_RULE}")
         if name in seen:
             raise TemplateError(f"duplicate field: {name}")
         seen.add(name)

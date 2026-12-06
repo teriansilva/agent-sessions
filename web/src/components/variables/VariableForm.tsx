@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from "react";
 import type { SharedVariable, VariableType } from "../../types/variables";
 import { isSecret, type VariableDraft } from "./variableDraft";
 import { SecretSection } from "./SecretSection";
+import { VARIABLE_NAME_MAX } from "../../lib/variableNames";
 import styles from "../../routes/Variables.module.css";
 
 export function VariableForm({ draft, editing, disabled, onChange, original, projects = [], onFile = () => {} }: {
@@ -45,8 +46,8 @@ export function VariableForm({ draft, editing, disabled, onChange, original, pro
     <fieldset disabled={disabled} className={styles.fields}>
       <div className={styles.twoColumns}>
         <label className={styles.field}><span id={nameId}>Name</span>
-          <input ref={nameRef} aria-labelledby={nameId} aria-describedby={`${nameId}-help`} value={draft.name} readOnly={editing} maxLength={32} autoComplete="off" spellCheck={false} onChange={e => update({ name: e.target.value })} />
-          <small id={`${nameId}-help`}>{editing ? "The reference name stays fixed. You can change its label below." : "Lowercase letters, numbers and underscores; start with a letter."}</small>
+          <input ref={nameRef} aria-labelledby={nameId} aria-describedby={`${nameId}-help`} value={draft.name} readOnly={editing} maxLength={VARIABLE_NAME_MAX} autoComplete="off" spellCheck={false} onChange={e => update({ name: e.target.value })} />
+          <small id={`${nameId}-help`}>{editing ? "The reference name stays fixed. You can change its label below." : `Lowercase letters, numbers and underscores; start with a letter. Up to ${VARIABLE_NAME_MAX} characters.`}</small>
         </label>
         <label className={styles.field}><span id={typeId}>Value type</span>
           <select aria-labelledby={typeId} value={draft.valueType} disabled={secret} onChange={e => update({ valueType: e.target.value as VariableType, value: "", defaultValue: "", example: "", hasDefault: false, hasExample: false, pattern: "" })}>

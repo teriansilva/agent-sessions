@@ -66,7 +66,7 @@ const FALLBACK_LIMITS: TemplateLimits = {
   tags_max: 8,
   body_max: 100_000,
   fields_max: 12,
-  label_max: 60,
+  label_max: 64,
   default_max: 500,
   images_max: 8,
   image_suffixes: [".gif", ".jpeg", ".jpg", ".png", ".webp"],

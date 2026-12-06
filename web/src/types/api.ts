@@ -178,7 +178,7 @@ export interface DraftAttachment {
 }
 
 /** A `{{name}}` slot on an instruction template (#905), filled when the template is used.
- *  `name` is the token (`[a-z][a-z0-9_]{0,31}`); `label` is what the fill step shows. */
+ *  `name` is the token (`[a-z][a-z0-9_]{0,63}`, `lib/variableNames.ts`); `label` is what the fill step shows. */
 /** Where a field's value comes from (#1090): the template's own `default`, or the variable of
  *  the same name in the variables library. A `library` field carries no default of its own. */
 export type TemplateFieldSource = "template" | "library";
