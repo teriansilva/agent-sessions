@@ -938,6 +938,20 @@ def secret_values() -> dict[str, str]:
     return out
 
 
+def global_secret(name: str) -> str:
+    """The plaintext of ONE global secret, by name. SERVER-ONLY (#2519: a clone's sign-in, before
+    any project exists to bind it). ``BindingMissing`` when no global secret has that name,
+    ``BindingUnusable`` when it needs re-entry, ``ResolutionUnavailable`` on an incomplete read."""
+    _name(name)
+    for r in _globals(for_resolution=True):
+        if r["name"] == name and r["kind"] == "secret" and not r.get("unset"):
+            v = _decrypt(r)
+            if v is None:
+                raise BindingUnusable(name, "needs re-entry")
+            return v
+    raise BindingMissing(name)
+
+
 def _stored(fields: dict, scope: str, pid: str | None, created: float, updated: float) -> dict:
     """The record to store for validated ``fields``: a secret's plaintext becomes its envelope,
     bound to the scope-qualified identity."""

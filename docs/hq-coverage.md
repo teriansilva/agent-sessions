@@ -212,12 +212,17 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Working together, the receiving side (#2059): whether an access request was answered | GET /api/federation/remote/{peer_id}/{grant_id}/access | P6 R (a level and a state; presence, `watching` and `owner_present`, rides on the grants list and the snapshot read above) |
 | Working together, the receiving side (#2062): take one's own pending access request back | POST /api/federation/remote/{peer_id}/{grant_id}/access/withdraw | P6 W (it narrows: a request is a record, and withdrawing it changes no grant) |
 | Leaving a share (#2201): give up ONE session a peer shares with this instance, of either kind and any level; the share ends on the owner as its own revoke would end it | POST /api/federation/remote/{peer_id}/{grant_id}/leave | P6 W (it narrows: it ends this instance's own access to one session and nothing else; sent once, and only the owner's `ok` removes the row here) |
+| Library items shared with a peer (#2128): the library grants of this instance (list); end one | GET /api/federation/library/grants, POST /api/federation/library/grants/{grant_id}/revoke | P6 R/W (revoking narrows: the peer keeps a detached copy, nothing is deleted there) |
+| Library items shared with a peer (#2128): share a skill or a playbook, with the skills it needs, with a paired instance (`use`; no expiry unless one is named) | POST /api/federation/library/grants | **never** (decides which prompt text another instance's agents read, and that it follows every later save) |
+| Library items a peer shares with this instance (#2128): the list and each item's state; stop syncing one (the copies stay as ordinary local items); turn a waiting update down | GET /api/federation/library/shared, POST /api/federation/library/shared/{peer_id}/{grant_id}/stop, …/update/reject | P6 R/W (stopping and rejecting narrow: nothing reaches this instance's agents) |
+| Library items a peer shares with this instance (#2128): review a waiting update (its diff and the local items pinning what it changes); accept it; opt into applying updates automatically | GET /api/federation/library/shared/{peer_id}/{grant_id}/update, POST …/update/accept, POST …/apply-mode | **never** (the review returns prompt text another instance wrote, so it is in no model-facing read tool; accepting puts that text into the skills and playbooks this instance's agents read, and auto-apply does so for every later update) |
 | Continue here (#2059): start a new LOCAL session briefed from a session a peer shares (prepare, preview, create) | POST /api/federation/remote/{peer_id}/{grant_id}/continue, GET …/continue/{handle}, POST …/continue/{handle}/create | P7 W (as the handoff: it starts an agent, and the seed is shown verbatim on the card; the seed frames the shared record as data) |
 | Secrets shared with a peer (#2500): the variable grants of this instance with each peer copy's status and latest deletion time, and one grant's audit (list, events); end one | GET /api/federation/variable-grants, GET …/variable-grants/{grant_id}/events, POST …/variable-grants/{grant_id}/revoke | P6 R/W (ids, states and times, never a value; revoking narrows) |
 | Secrets shared with a peer (#2500): deliver ONE saved secret variable to a paired instance (level `use`, with its lease) | POST /api/federation/variable-grants | **never** (a credential leaves this instance for good: the Commander's explicit, per-secret disclosure) |
 | Secrets a peer shared with this instance (#2500): the delivered copies, their state, lease and bindings | GET /api/federation/shared-variables | P6 R (never a value) |
 | Secrets a peer shared with this instance (#2500): bind one into a project and decide whether its agents may request it; remove a binding | PUT /api/federation/shared-variables/{mirror_id}/bindings/{project_id}, DELETE …/bindings/{project_id} | **never** for bind (it hands a credential to a project's agents, `agent_access` included); remove is P6 W (it narrows) |
 | The peer channel (#1246): the verbs ANOTHER instance calls on this one over its paired, encrypted channel (the closed table in `federation/verbs.py`: `pair.*`, `peer.*`, `share.*`, `session.*`, `terminal.frame`, `input.*`, `access.*`, `decision.answer`, `note.*`, `variable.*`) | WS /ws/fed | n/a (not an operator capability and never a browser's: a verb is reachable only after the Noise handshake with a trusted key, each owner-answered one is checked against a grant on every call, and no HQ tool or model can call one. What this instance's operator does on a peer's session is the `…/remote/…` rows above. The verb table with each verb's phase: `docs/invariants/federation.md`) |
+| The peer channel (#1246): the verbs ANOTHER instance calls on this one over its paired, encrypted channel (the closed table in `federation/verbs.py`: `pair.*`, `peer.*`, `share.*`, `session.*`, `terminal.frame`, `input.*`, `access.*`, `decision.answer`, `note.*`, `library.*`) | WS /ws/fed | n/a (not an operator capability and never a browser's: a verb is reachable only after the Noise handshake with a trusted key, each owner-answered one is checked against a grant on every call, and no HQ tool or model can call one. What this instance's operator does on a peer's session is the `…/remote/…` rows above. The verb table with each verb's phase: `docs/invariants/federation.md`) |
 | What's new / onboarding done flags, tour, help | POST /api/prefs `onboarded`, `whats_new_seen`; client | n/a |
 
 #### Library
@@ -609,6 +614,9 @@ POST   /api/playbooks/authoring/prompts/compare                                 
 POST   /api/playbooks/authoring/prompts/import                                    P4
 GET    /api/playbooks/authoring/schema                                            have  # playbook_schema
 POST   /api/playbooks/clone                                                       P4
+GET    /api/playbooks/clone/{operation}                                           P4
+POST   /api/playbooks/discover                                                    P4
+POST   /api/playbooks/import-folder                                               P4
 DELETE /api/playbooks/{pid}                                                       P4
 GET    /api/playbooks/{pid}                                                       have  # playbook_detail
 PUT    /api/playbooks/{pid}                                                       have  # propose_library playbook edit (#1611)
@@ -897,6 +905,15 @@ GET    /api/federation/variable-grants/{grant_id}/events                        
 GET    /api/federation/shared-variables                                           P6  # secrets peers delivered here: states, never a value
 PUT    /api/federation/shared-variables/{mirror_id}/bindings/{project_id}         never  # hands a delivered credential to a project's agents
 DELETE /api/federation/shared-variables/{mirror_id}/bindings/{project_id}         P6  # narrows: removes one binding
+GET    /api/federation/library/grants                                             P6  # Library items this instance shares with peers (#2128)
+POST   /api/federation/library/grants                                             never  # decides which prompt text another instance's agents follow
+POST   /api/federation/library/grants/{grant_id}/revoke                           P6  # narrows: ends one library grant (the peer keeps a detached copy)
+GET    /api/federation/library/shared                                             P6  # Library items peers share with this instance (#2128)
+GET    /api/federation/library/shared/{peer_id}/{grant_id}/update                 never  # prompt text another instance wrote, before it is accepted
+POST   /api/federation/library/shared/{peer_id}/{grant_id}/update/accept          never  # puts another instance's text where agents read it
+POST   /api/federation/library/shared/{peer_id}/{grant_id}/update/reject          P6  # narrows: turns one waiting update down
+POST   /api/federation/library/shared/{peer_id}/{grant_id}/apply-mode             never  # auto-apply widens: every later update reaches agents unreviewed
+POST   /api/federation/library/shared/{peer_id}/{grant_id}/stop                   P6  # narrows: stops syncing (the copies stay)
 WS     /ws/fed                                                                    n/a  # another instance's channel; Noise-authenticated, never a browser's
 WS     /ws/agent-accounts/{engine}/{account}/signin                                never  # interactive vendor login (#1820)
 GET    /api/voice/settings                                                        never  # speech endpoints + tokens decide where call audio goes (voice-calls.md)

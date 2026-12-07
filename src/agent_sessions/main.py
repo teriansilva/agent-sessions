@@ -108,6 +108,7 @@ from .routes import automations as automations_routes
 from .routes import chat as chat_routes
 from .routes import clusters as clusters_routes
 from .routes import federation as federation_routes
+from .routes import federation_library as federation_library_routes
 from .routes import federation_secrets as federation_secrets_routes
 from .routes import files as files_routes
 from .routes import handoff as handoff_routes
@@ -432,6 +433,17 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
             await asyncio.get_running_loop().run_in_executor(None, template_vars.sweep_secret_files)
         except Exception as e:  # noqa: BLE001 — startup must not fail on it, but must not be silent
             log.warning("secret files: the startup sweep failed (%s)", type(e).__name__)
+        # A clone's sign-in file (#2519) is removed when the clone ends. A process that died
+        # mid-clone could not do that, and no clone of THIS process is running yet: empty the
+        # folder. Best-effort, off the loop; the next authenticated clone sweeps again.
+        try:
+            from .playbooks import repo_git
+
+            await asyncio.get_running_loop().run_in_executor(
+                None, repo_git.sweep_credentials_at_startup
+            )
+        except Exception as e:  # noqa: BLE001 — startup must not fail on it, but must not be silent
+            log.warning("clone sign-in files: the startup sweep failed (%s)", type(e).__name__)
         # Idle-session reaper (#279): tear down STALE (detached + long-idle) sessions so PTYs/
         # memory/tasks don't accumulate until the app slows. Disabled unless
         # AGENT_SESSIONS_REAP_IDLE_SECONDS > 0; defaults to dry-run (logs candidates, kills
@@ -997,6 +1009,10 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # Secrets shared with or by a paired instance (#2500 P1): the owner's grants and the
     # receiver's bindings.
     federation_secrets_routes.register(
+        app, federation=app.state.federation, logged_in=_logged_in, csrf_guard=_csrf_guard
+    )
+    # Library items shared with a peer (#2128): the operator's side of library grants and mirrors.
+    federation_library_routes.register(
         app, federation=app.state.federation, logged_in=_logged_in, csrf_guard=_csrf_guard
     )
     mission_plans_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)

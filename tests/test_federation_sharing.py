@@ -113,7 +113,7 @@ class Pair:
         monkeypatch.setattr(self.b, "_dial_round", nothing)
         idle = 0
         for _ in range(1000):
-            busy = self.b._refreshing or self.b._checking
+            busy = self.b._refreshing or self.b._checking or self.b._library_syncing
             idle = 0 if busy else idle + 1
             if idle >= 3 * 5:  # three round ticks (DIAL_TICK_S = 0.05) with nothing in flight
                 return
@@ -130,6 +130,9 @@ async def paired(tmp_path, monkeypatch):
     b.start()
     await _trusted_pair(net, a, b)
     await _same_channel(a, b)
+    # The connect starts each side's Library catch-up (#2128: a `library.list` call). Let it
+    # finish first, so a test that records the wire sees only its own calls.
+    await until(lambda: not a._library_syncing and not b._library_syncing, timeout=20)
     try:
         yield Pair(net, a, b)
     finally:

@@ -62,6 +62,9 @@ from . import (
     identity,
     inbox,
     inputs,
+    library,
+    library_gate,
+    library_sync,
     notices,
     presence,
     remote,
@@ -508,6 +511,21 @@ class Federation:
         #: Delivered secrets (#2500): the owner's delivery loop (one request in flight per peer,
         #: at most four peers at once). The receiver's side is the verb handlers.
         self.secrets = secret_delivery.Deliverer(self)
+        # Library sharing (#2128). The owner's side: what each connected peer was last told its
+        # library grants would send (`library.announce`). The receiving side: one catch-up per
+        # peer at a time (a hint during one runs another), one closure apply per peer at a time,
+        # and whether an interrupted apply was rolled back yet (`library_sync.recover`).
+        self._library_generation: int | None = None
+        self._library_announced = 0.0
+        self._library_marks: dict[str, str] = {}
+        self._library_syncing: set[str] = set()
+        self._library_again: set[str] = set()
+        self._library_synced_at: dict[str, float] = {}
+        self._library_locks: dict[str, asyncio.Lock] = {}
+        #: False from a `start` that found an interrupted apply it could not roll back, until a
+        #: round manages it: the door stays shut and no catch-up or apply runs meanwhile.
+        self._library_recovered = True
+        self._library_blocked = False
 
     # ── addresses and dialing ─────────────────────────────────────────
     def reachable(self) -> list[dict]:
@@ -571,6 +589,13 @@ class Federation:
         keeps asking, so it takes over when the owner goes away."""
         self._hold_owner_lock()
         if self._dialer_task is None:
+            # An apply of a shared Library update that a crash interrupted is rolled back from
+            # its journal BEFORE federation serves (#2128): here, before the dialer starts and
+            # while the door is still shut. One that can't be rolled back keeps the door shut
+            # (`accepting`) and is tried again every round.
+            if self._hold_owner_lock():
+                self._library_recovered = False
+                self._recover_library_now()
             self._dialer_task = asyncio.create_task(self._dialer())
             # Approvals a crash or a lost answer left between their two steps are replayed
             # (#2057): each under its grant's fence, with its eligibility checked again.
@@ -1059,8 +1084,9 @@ class Federation:
     # ── inbound ───────────────────────────────────────────────────────
     def accepting(self) -> bool:
         """Whether a handshake could possibly succeed. With no trusted peer and no open invite
-        the door stays shut and no byte is read."""
-        if not self.owner:
+        the door stays shut and no byte is read; and until an interrupted Library apply was
+        rolled back (#2128)."""
+        if not self.owner or not self._library_recovered:
             return False
         self._sweep()
         if self._invites or any(p.state == "settling" for p in self._pairings.values()):
@@ -1287,6 +1313,7 @@ class Federation:
         self.refresh_remote(peer_id)
         # …and deliver what this instance owes it (#2500), backoff forgotten on a reconnect.
         self.secrets.connected(peer_id)
+        self.library_hint(peer_id)  # and its shared Library items (#2128: catch-up)
         self._retracted.discard(peer_id)
         # Hints it may have missed while it was away (#2059): its `send` grants are compared
         # again on the next round, and threads holding a note it has not read are named now.
@@ -1475,8 +1502,86 @@ class Federation:
             self._refreshing.discard(peer_id)
             self._refresh_again.discard(peer_id)
 
+    # ── library sharing (#2128) ───────────────────────────────────────
+    def library_ready(self) -> bool:
+        return self._library_recovered and not self._library_blocked
+
+    def library_blocked(self) -> None:
+        """A failed apply could not be rolled back: no catch-up or apply runs (and the gate's
+        marker keeps mirror readers out) until a round's `recover` succeeds."""
+        self._library_blocked = True
+
+    def library_lock(self, peer_id: str) -> asyncio.Lock:
+        """The closure lock: one apply of a peer's shared items at a time in this process."""
+        lock = self._library_locks.get(peer_id)
+        if lock is None:
+            lock = self._library_locks[peer_id] = asyncio.Lock()
+        return lock
+
+    def hint_library(self, peer_id: str) -> None:
+        """Tell ``peer_id`` that what its library grants send changed (the owner's side). A
+        hint with no data, best effort: its own periodic catch-up covers a lost one."""
+        channel = self.channel_for(peer_id)
+        if channel is None or self._stopped:
+            return
+
+        async def send() -> None:
+            with contextlib.suppress(ch.CallError):
+                await channel.call("library.changed", timeout=5)
+
+        self._spawn(send())
+
+    def library_hint(self, peer_id: str) -> None:
+        """Catch up with what ``peer_id`` shares (the receiving side), in the background. One
+        catch-up per peer at a time; a request during one runs another when it ends."""
+        if self._stopped:
+            return
+        if peer_id in self._library_syncing:
+            self._library_again.add(peer_id)
+            return
+        self._library_syncing.add(peer_id)
+        self._spawn(self._library_catch_up(peer_id))
+
+    async def _library_catch_up(self, peer_id: str) -> None:
+        try:
+            while True:
+                self._library_again.discard(peer_id)
+                self._library_synced_at[peer_id] = time.monotonic()
+                await library_sync.catch_up(self, peer_id)
+                if peer_id not in self._library_again:
+                    return
+                await asyncio.sleep(library_sync.CATCH_UP_MIN_GAP_S)
+        except Exception:
+            log.exception("federation: catching up with a peer's shared Library items failed")
+        finally:
+            self._library_syncing.discard(peer_id)
+            self._library_again.discard(peer_id)
+
+    async def _library_round(self) -> None:
+        # A marker left up (a rollback that failed, or a failure before the first write in any
+        # process) is recovered by the ordinary round, not only by a restart or the next apply.
+        if self._library_blocked or await asyncio.to_thread(library_gate.marked):
+            try:
+                if await asyncio.to_thread(library_sync.recover, self.store):
+                    self._library_blocked = False
+            except Exception:
+                log.exception("federation: undoing a failed Library apply failed")
+        try:
+            await asyncio.to_thread(self.store.expire_library_grants)
+            await library.announce(self)
+        except Exception:
+            log.exception("federation: the Library sharing round failed")
+        now = time.monotonic()
+        for peer_id in list(self._channels):
+            if self.channel_for(peer_id) is None:
+                continue
+            last = self._library_synced_at.get(peer_id, -library_sync.CATCH_UP_EVERY_S)
+            if now - last >= library_sync.CATCH_UP_EVERY_S:
+                self.library_hint(peer_id)
+
     async def _shares_round(self) -> None:
         """The dialer round's share of the work. Never raises: sharing must not stop dialing."""
+        await self._library_round()
         try:
             await asyncio.to_thread(grants.sweep, self.store)
             # Approvals whose grant ended are withdrawn, and the bell rows of suggestions that
@@ -1537,10 +1642,28 @@ class Federation:
         self._lock_fd = fd
         return True
 
+    def _recover_library_now(self) -> None:
+        try:
+            self._library_recovered = library_sync.recover(self.store)
+        except Exception:
+            log.exception("federation: rolling back an interrupted Library apply failed")
+
+    async def _recover_library(self) -> None:
+        """Roll back what an interrupted Library apply left (#2128). Until it succeeded, the
+        door stays shut and no catch-up or apply runs; it is tried again every round."""
+        if self._library_recovered:
+            return
+        try:
+            self._library_recovered = await asyncio.to_thread(library_sync.recover, self.store)
+        except Exception:
+            log.exception("federation: rolling back an interrupted Library apply failed")
+
     async def _dialer(self) -> None:
         while not self._stopped:
             try:
                 if self._hold_owner_lock():
+                    await self._recover_library()
+                if self._library_recovered and self._hold_owner_lock():
                     await self.refresh_relay_address()
                     await self._dial_round()
             except store.StoreBusy:

@@ -356,7 +356,7 @@ def test_an_older_store_migrates_in_place_to_5_and_a_backup_is_taken_first(tmp_p
         assert st.get_suggestion("s1").text == "kept text"
     assert st.by_key(b"k" * 32).name == "old box"
     con = sqlite3.connect(path)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 6
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 7
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     new = {"access_requests", "peer_decisions", "decision_authors", "notes", "note_changes"}
     assert new | {"suggestions", "peer_turns", "grants", "remote_shares"} <= tables

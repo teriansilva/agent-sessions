@@ -18,6 +18,10 @@ read-only directory the skills tool (`skills_mcp`) serves to one session.
   published with ``renameat2(RENAME_NOREPLACE)`` (an existing name, even an empty directory, is
   never replaced; a filesystem without it refuses the bundle, never a check-then-rename); a
   refusal leaves nothing behind, and staging left by a crash is swept.
+* **A mirrored skill is read behind the mirror gate** (#2128, `federation.library_gate`): a launch
+  that pins one waits for a shared update being applied (it never reads a closure half written)
+  and is refused as *a shared item is updating* past the gate's wait. Its pin is proved like any
+  other: an update that moved a pinned mirror refuses the launch until the version is re-saved.
 * **Only a bundle can be served.** `verify` is what the launch seams call before they hand a path
   to the skills tool: an existing, private directory of this user, directly under the root.
 """
@@ -35,6 +39,7 @@ import stat
 import time
 from pathlib import Path
 
+from .federation import library_gate, library_ids
 from .gallery import contract, files
 from .gallery import skills as library
 from .memory_mcp import _RENAMEAT2, RENAME_NOREPLACE
@@ -224,10 +229,32 @@ def _sweep(root_fd: int) -> None:
                 _rmtree_at(root_fd, name)
 
 
+@contextlib.contextmanager
+def _mirrors_settled(refs: list[tuple[str, str]]):
+    """A launch that reads a MIRRORED skill (#2128) holds the mirror gate shared while it reads:
+    it waits for a shared update being applied, and never reads a closure half written. Past the
+    gate's wait it is refused as *a shared item is updating* (transient). A launch that pins no
+    mirror never touches the gate."""
+    if not any(library_ids.is_mirror_shape(sid) for sid, _ in refs):
+        yield
+        return
+    try:
+        cm = library_gate.reading()
+        cm.__enter__()
+    except library_gate.Updating as exc:
+        raise BundleRefused(str(exc), transient=True) from None
+    except OSError:
+        raise BundleRefused(LIBRARY_BUSY, transient=True) from None
+    try:
+        yield
+    finally:
+        cm.__exit__(None, None, None)
+
+
 def _copy_pinned(staging_fd: int, refs: list[tuple[str, str]]) -> None:
     try:
         # ONE shared lock over every check and copy: no library edit lands in between.
-        with library.locked(exclusive=False) as lib_fd:
+        with _mirrors_settled(refs), library.locked(exclusive=False) as lib_fd:
             for sid, pinned in refs:
                 tree = _snapshot(lib_fd, sid, pinned)
                 try:
@@ -244,7 +271,7 @@ def prove_pins(skills: list[dict]) -> None:
     of a held slot) is refused exactly when a fresh one would be."""
     refs = _check(skills)
     try:
-        with library.locked(exclusive=False) as lib_fd:
+        with _mirrors_settled(refs), library.locked(exclusive=False) as lib_fd:
             for sid, pinned in refs:
                 _snapshot(lib_fd, sid, pinned)
     except (store.StoreError, *_DIR_ERRORS):

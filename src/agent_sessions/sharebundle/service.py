@@ -28,6 +28,7 @@ import re
 import secrets
 import time
 
+from ..federation import library_ids
 from ..gallery import contract as gallery_contract
 from ..playbooks import store
 from . import format as fmt
@@ -261,6 +262,13 @@ def _fresh_id(
     within the store's ID length. A renamed copy also stays clear of `avoid`."""
     if item_id not in taken and not kinds.reserved(kind, item_id):
         return item_id
+    if kinds.reserved(kind, item_id) and kind in ("skill", "playbook"):
+        # A copy exported from a mirror (#2128) is imported as an unlinked local copy under the
+        # owner's own id, never in the reserved mirror shape.
+        base = library_ids.local_base(item_id)
+        if kinds.id_ok(kind, base) and base not in taken and not kinds.reserved(kind, base):
+            return base
+        item_id = base if kinds.id_ok(kind, base) else item_id
     sep, limit = kinds.RENAME.get(kind, ("-", 64))  # the stores' own ID shapes
     for n in range(2, MAX_RENAME + 1):
         suffix = f"{sep}{n}"

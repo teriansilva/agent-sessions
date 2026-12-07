@@ -1,4 +1,11 @@
-"""App-owned inert skill copies: every write publishes a new name with NOREPLACE."""
+"""App-owned inert skill copies: every write publishes a new name with NOREPLACE.
+
+The one exception is a **mirror** of a skill another instance shares with this one (#2128): its
+id is in the reserved shape (`federation.library_ids`), a local skill can never be created in
+it, and only the federation's mirror-apply path writes there (`save(..., mirror=True)`,
+`replace_mirror`, `remove_mirror`), compare-and-swapped against the revision it expects and
+displacing, never dropping, the tree it replaces.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +13,8 @@ import contextlib
 import os
 import secrets
 
+from .. import renameat
+from ..federation import library_ids
 from ..playbooks import store
 from . import contract, files, origins, repo_origin, storage
 
@@ -108,10 +117,20 @@ def _stage(fd, tree, local_id, pointer, repo=None):
             os.close(child)
 
 
-def save(local_id, contents, *, publication=None, repo=None):
+def save(local_id, contents, *, publication=None, repo=None, mirror=False):
     """Create a new skill only. Existing identities are never replaced. ``repo`` is an HQ
-    import's display-only source (`repo_origin.check`), never combined with a gallery origin."""
+    import's display-only source (`repo_origin.check`), never combined with a gallery origin.
+    An id in the reserved mirror shape is refused unless ``mirror`` (the federation's
+    mirror-apply path, #2128) asks for it."""
     store.skill_id(local_id)
+    if library_ids.is_mirror_shape(local_id) != bool(mirror):
+        raise store.Conflict(
+            "That skill ID is reserved for skills another instance shares with this one."
+            if not mirror
+            else "A mirrored skill takes a reserved ID."
+        )
+    if mirror and (publication is not None or repo is not None):
+        raise contract.GalleryError("A mirrored skill has no gallery or repository source.")
     tree = files.tree(contents)
     if repo is not None:
         if publication is not None:
@@ -148,3 +167,76 @@ def save(local_id, contents, *, publication=None, repo=None):
         if not_durable:
             result.update(durable=False, durable_reason=not_durable)
         return result
+
+
+def _digest_of(fd, name):
+    """The revision of the skill tree at ``name`` under the root, or None when unreadable."""
+    try:
+        dfd = os.open(name, files.DIR, dir_fd=fd)
+    except OSError:
+        return None
+    try:
+        return files.read(dfd).digest()
+    except (OSError, ValueError, contract.GalleryError):
+        return None
+    finally:
+        os.close(dfd)
+
+
+def replace_mirror(local_id, expect, contents):
+    """Replace the tree of the mirrored skill ``local_id`` (#2128), only while it still holds
+    ``expect`` (compare-and-swap under the library's exclusive lock). Called from the
+    federation's mirror-apply path only, for ids in the mirror map. The new tree is staged and
+    exchanged in one ``RENAME_EXCHANGE``, so the id names either the old tree or the new one at
+    every instant; the displaced tree is retained in the recovery area, never dropped."""
+    store.skill_id(local_id)
+    if not library_ids.is_mirror_shape(local_id):
+        raise store.Conflict("Only a mirrored skill is replaced in place.")
+    store.revision(expect)
+    tree = files.tree(contents)
+    with locked(exclusive=True) as fd:
+        try:
+            current = _read(fd, local_id)
+        except store.NotFound:
+            raise store.Conflict("The mirrored skill is gone.") from None
+        if current["revision"] != expect:
+            raise store.Conflict("The mirrored skill changed since this update was staged.")
+        if tree.digest() == expect:
+            return current
+        staging = _stage(fd, tree, local_id, None)
+        try:
+            renameat.renameat2(fd, staging, fd, local_id, renameat.RENAME_EXCHANGE)
+        except OSError as e:
+            store._retain(fd, staging, local_id)
+            raise store.StoreError(
+                f"this filesystem cannot replace a skill safely ({e.strerror})", status=503
+            ) from None
+        store._fsync_after(fd)
+        # DISPLACE, NEVER DROP: what the exchange displaced must be the revision checked.
+        if _digest_of(fd, staging) != expect:
+            store._put_back(fd, staging, local_id, exchange=True, staged=tree.digest())
+        store._retain(fd, staging, local_id)
+        result = _read(fd, local_id)
+        if result["revision"] != tree.digest():
+            store._publication_conflict(fd, local_id)
+        return result
+
+
+def remove_mirror(local_id, expect):
+    """Take the mirrored skill ``local_id`` out of the library, only while it holds ``expect``:
+    the apply journal's rollback of a mirror the failed apply had created (#2128). The tree is
+    moved into the recovery area, never deleted."""
+    store.skill_id(local_id)
+    if not library_ids.is_mirror_shape(local_id):
+        raise store.Conflict("Only a mirrored skill is removed this way.")
+    store.revision(expect)
+    with locked(exclusive=True) as fd:
+        try:
+            current = _read(fd, local_id)
+        except store.NotFound:
+            return False
+        if current["revision"] != expect:
+            raise store.Conflict("The mirrored skill changed; it was left in place.")
+        if store._retain(fd, local_id, local_id) is None:
+            raise store.StoreError("the mirrored skill could not be moved aside", status=503)
+        return True

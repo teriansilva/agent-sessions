@@ -41,6 +41,16 @@
   The values themselves are never in this file: they are sealed files beside it
   (``secret_delivery.py``). A peer revoke ends its variable grants and deletes its mirrors and
   bindings in the same transaction.
+* **Library sharing** (schema 7, #2128): ``library_grants`` (the owner's: one Library item, its
+  dependency closure travelling with it, shared with one peer at ``use``; ended by a revoke of
+  the grant or of its peer in the same transaction), and on the receiving side
+  ``library_mirrors`` (one row per grant a peer shares with this instance, kept as ``detached``
+  once the share ended: the local copies stay), ``library_mirror_items`` (THE mirror map: an
+  owner item -> the local id of its mirror, reused by every grant of that peer that needs it),
+  ``library_mirror_uses`` (which grant needs which mirrored item), ``library_staged`` (one
+  verified update per grant waiting for review or for its apply) and ``library_applies`` /
+  ``library_journal`` (the durable apply journal: each mirror's previous bytes before it is
+  overwritten; an apply without its commit is rolled back before federation serves).
 * **Every write that ends or changes a grant holds that grant's fence** (``fence.py``) around its
   transaction, taken before ``BEGIN``; one that cannot get it commits nothing and raises
   :class:`Busy`. The methods here take the fences themselves, so no caller can commit around a
@@ -69,7 +79,7 @@ from . import fence, identity
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 BUSY_TIMEOUT_MS = 5000
 #: How long the pre-migration backup (`_backup`) keeps retrying a source it cannot lock (#2240).
 #: Without it SQLite's backup retries a busy source with no end of its own, so with no request
@@ -514,6 +524,127 @@ _SCHEMA_V6 = (
 )
 
 
+# Schema 7 (#2128): Library items shared with a peer, and mirrors of what peers share here.
+# ``item_kind`` and ``level`` list every value the issue plans (P3's ``edit``, P4's kinds), so a
+# later phase serves them without a migration; which of them this build GRANTS is
+# ``federation/library.py``'s decision, as ``level`` was ``grants.py``'s in schema 2.
+LIBRARY_KINDS_STORED = ("skill", "playbook", "specialist", "template", "variable")
+LIBRARY_LEVELS_STORED = ("use", "edit")
+LIBRARY_APPLY_MODES = ("review", "auto")
+_SCHEMA_V7 = (
+    # The owner's grants. ``expires_at`` NULL is no expiry (the default: a sync that silently
+    # stops is what #2128 fixes). ``revision`` moves with every change of the row.
+    """
+    CREATE TABLE library_grants (
+        grant_id TEXT PRIMARY KEY,
+        item_kind TEXT NOT NULL CHECK (item_kind IN
+            ('skill', 'playbook', 'specialist', 'template', 'variable')),
+        item_id TEXT NOT NULL,
+        principal TEXT NOT NULL,
+        level TEXT NOT NULL CHECK (level IN ('use', 'edit')),
+        apply_mode TEXT NOT NULL DEFAULT 'review' CHECK (apply_mode IN ('review', 'auto')),
+        expires_at REAL,
+        revision INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('live', 'revoked', 'expired')),
+        created_at REAL NOT NULL,
+        ended_at REAL,
+        end_reason TEXT
+    )
+    """,
+    "CREATE UNIQUE INDEX library_grants_one_live ON library_grants (item_kind, item_id, principal)"
+    " WHERE state = 'live'",
+    "CREATE INDEX library_grants_by_principal ON library_grants (principal, state, grant_id)",
+    "INSERT INTO meta (key, value) VALUES ('library_generation', 0)",
+    # The receiving side: one row per grant a peer shares with this instance. ``content`` is
+    # the owner's content revision as last listed, ``applied`` the one the local mirror holds,
+    # ``rejected`` one the operator turned down (not fetched again; a newer one is).
+    # ``state`` is ``shared`` while the owner lists it, then ``detached`` for good: the local
+    # copies stay as ordinary items, marked "no longer shared".
+    """
+    CREATE TABLE library_mirrors (
+        peer_id TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        item_kind TEXT NOT NULL,
+        owner_item_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        level TEXT NOT NULL,
+        grant_revision INTEGER NOT NULL,
+        content TEXT,
+        applied TEXT,
+        rejected TEXT,
+        local_id TEXT,
+        apply_mode TEXT NOT NULL DEFAULT 'review' CHECK (apply_mode IN ('review', 'auto')),
+        state TEXT NOT NULL CHECK (state IN ('shared', 'detached')),
+        end_reason TEXT,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (peer_id, grant_id)
+    )
+    """,
+    # THE mirror map: (peer, kind, owner item) -> the local id that mirrors it. One mirror per
+    # owner item per peer, whatever number of grants need it; a local id is never two mirrors.
+    """
+    CREATE TABLE library_mirror_items (
+        peer_id TEXT NOT NULL,
+        item_kind TEXT NOT NULL,
+        owner_item_id TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        owner_revision TEXT NOT NULL,
+        local_revision TEXT NOT NULL,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (peer_id, item_kind, owner_item_id),
+        UNIQUE (item_kind, local_id)
+    )
+    """,
+    """
+    CREATE TABLE library_mirror_uses (
+        peer_id TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        item_kind TEXT NOT NULL,
+        owner_item_id TEXT NOT NULL,
+        PRIMARY KEY (peer_id, grant_id, item_kind, owner_item_id)
+    )
+    """,
+    # One verified update per grant, waiting. ``base`` is the local revision of every mirror it
+    # writes, as staged (JSON); the apply compares it and re-stages on any difference.
+    """
+    CREATE TABLE library_staged (
+        peer_id TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        content TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        base TEXT NOT NULL,
+        staged_at REAL NOT NULL,
+        PRIMARY KEY (peer_id, grant_id)
+    )
+    """,
+    # The apply journal. An ``open`` apply is one whose commit never happened: rolled back from
+    # its journal rows (each mirror's previous bytes, written BEFORE that mirror is) at start.
+    """
+    CREATE TABLE library_applies (
+        apply_id TEXT PRIMARY KEY,
+        peer_id TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        created_at REAL NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE library_journal (
+        apply_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        item_kind TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        previous BLOB,
+        previous_revision TEXT,
+        written_revision TEXT NOT NULL,
+        PRIMARY KEY (apply_id, seq)
+    )
+    """,
+)
+
+
 class StoreError(RuntimeError):
     def __init__(self, message: str, status: int = 500) -> None:
         super().__init__(message)
@@ -632,6 +763,14 @@ class StaleMirror(StoreError):
 
     def __init__(self) -> None:
         super().__init__("the list was read before a share was left; read it again", status=409)
+
+
+class Ineligible(StoreError):
+    """A Library apply lost its authorization while it ran (#2128): the update is no longer
+    the waiting one, the share ended, or auto-apply was turned off. Nothing was committed."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, status=409)
 
 
 class NotGranted(StoreError):
@@ -818,6 +957,64 @@ class RemoteShare:
     revision: int
     seen_at: float
     kind: str
+
+
+@dataclass(frozen=True)
+class LibraryGrant:
+    """One Library item (with its dependency closure) shared with one peer (#2128)."""
+
+    grant_id: str
+    item_kind: str
+    item_id: str
+    principal: str
+    level: str
+    apply_mode: str
+    expires_at: float | None
+    revision: int
+    state: str
+    created_at: float
+    ended_at: float | None
+    end_reason: str | None
+
+    @property
+    def peer_id(self) -> str:
+        return self.principal[len(PRINCIPAL_PEER) :]
+
+    def live(self, now: float) -> bool:
+        return self.state == "live" and (self.expires_at is None or self.expires_at > now)
+
+
+@dataclass(frozen=True)
+class LibraryMirror:
+    """The receiving side's record of one Library grant a peer shares with this instance."""
+
+    peer_id: str
+    grant_id: str
+    item_kind: str
+    owner_item_id: str
+    title: str
+    level: str
+    grant_revision: int
+    content: str | None
+    applied: str | None
+    rejected: str | None
+    local_id: str | None
+    apply_mode: str
+    state: str
+    end_reason: str | None
+    created_at: float
+    updated_at: float
+
+
+@dataclass(frozen=True)
+class LibraryStaged:
+    peer_id: str
+    grant_id: str
+    content: str
+    digest: str
+    size: int
+    base: dict
+    staged_at: float
 
 
 def principal_of(peer_id: str) -> str:
@@ -1186,6 +1383,60 @@ def _remote(row: sqlite3.Row) -> RemoteShare:
     )
 
 
+def _library_grant(row: sqlite3.Row) -> LibraryGrant:
+    return LibraryGrant(
+        grant_id=row["grant_id"],
+        item_kind=row["item_kind"],
+        item_id=row["item_id"],
+        principal=row["principal"],
+        level=row["level"],
+        apply_mode=row["apply_mode"],
+        expires_at=row["expires_at"],
+        revision=row["revision"],
+        state=row["state"],
+        created_at=row["created_at"],
+        ended_at=row["ended_at"],
+        end_reason=row["end_reason"],
+    )
+
+
+def _library_mirror(row: sqlite3.Row) -> LibraryMirror:
+    return LibraryMirror(
+        peer_id=row["peer_id"],
+        grant_id=row["grant_id"],
+        item_kind=row["item_kind"],
+        owner_item_id=row["owner_item_id"],
+        title=row["title"],
+        level=row["level"],
+        grant_revision=row["grant_revision"],
+        content=row["content"],
+        applied=row["applied"],
+        rejected=row["rejected"],
+        local_id=row["local_id"],
+        apply_mode=row["apply_mode"],
+        state=row["state"],
+        end_reason=row["end_reason"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def _library_staged(row: sqlite3.Row) -> LibraryStaged:
+    try:
+        base = json.loads(row["base"])
+    except ValueError:
+        base = None
+    return LibraryStaged(
+        peer_id=row["peer_id"],
+        grant_id=row["grant_id"],
+        content=row["content"],
+        digest=row["digest"],
+        size=row["size"],
+        base=base if isinstance(base, dict) else {},
+        staged_at=row["staged_at"],
+    )
+
+
 def _peer(row: sqlite3.Row) -> Peer:
     try:
         endpoints = tuple(e for e in json.loads(row["endpoints"]) if isinstance(e, dict))
@@ -1271,6 +1522,7 @@ class Store:
                     (4, _SCHEMA_V4),
                     (5, _SCHEMA_V5),
                     (6, _SCHEMA_V6),
+                    (7, _SCHEMA_V7),
                 ):
                     if v < step:
                         for stmt in statements:
@@ -1555,6 +1807,15 @@ class Store:
             # peer delivered here are gone at once. Their sealed values go after the commit
             # (`secret_delivery.purge_peer`, and the reconciler for any process).
             self._end_variables(con, peer_id, principal, now)
+            # Library sharing (#2128), the same transaction: what this instance shares with the
+            # peer ends, and what the peer shared here becomes detached local copies (nothing
+            # local is deleted: the copies stay, marked "no longer shared").
+            self._end_library_grants(con, "principal = ?", (principal,), "peer_revoked", now)
+            for row in con.execute(
+                "SELECT grant_id FROM library_mirrors WHERE peer_id = ? AND state = 'shared'",
+                (peer_id,),
+            ).fetchall():
+                self._detach_mirror(con, peer_id, row["grant_id"], "peer_revoked", now)
             return con.execute("SELECT * FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
 
         return _peer(
@@ -3423,3 +3684,598 @@ class Store:
                 (peer_id, grant_id),
             ).fetchone()
         return _remote(row) if row else None
+
+    # ── library sharing, the owner's side (#2128) ─────────────────────
+    @staticmethod
+    def _library_bump(con: sqlite3.Connection) -> None:
+        con.execute("UPDATE meta SET value = value + 1 WHERE key = 'library_generation'")
+
+    def _end_library_grants(
+        self, con: sqlite3.Connection, where: str, params: tuple, reason: str, now: float
+    ) -> list[LibraryGrant]:
+        """End every LIVE library grant matching ``where`` inside the caller's transaction.
+        ``where`` is a fixed fragment written in this module, never input."""
+        rows = con.execute(
+            f"SELECT * FROM library_grants WHERE state = 'live' AND {where}",  # noqa: S608
+            params,
+        ).fetchall()
+        state = "expired" if reason == "expired" else "revoked"
+        for row in rows:
+            con.execute(
+                "UPDATE library_grants SET state = ?, ended_at = ?, end_reason = ?,"
+                " revision = revision + 1 WHERE grant_id = ? AND state = 'live'",
+                (state, now, reason, row["grant_id"]),
+            )
+        if rows:
+            self._library_bump(con)
+        return [_library_grant(r) for r in rows]
+
+    def library_generation(self) -> int:
+        if not self.db_path.exists():
+            return 0  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute("SELECT value FROM meta WHERE key = 'library_generation'").fetchone()
+        return int(row[0]) if row else 0
+
+    def create_library_grant(
+        self,
+        *,
+        item_kind: str,
+        item_id: str,
+        peer_id: str,
+        level: str,
+        expires_at: float | None,
+        max_per_peer: int,
+        now: float | None = None,
+    ) -> LibraryGrant:
+        """Insert a live library grant in ONE transaction that re-reads the peer's state: never
+        for a peer whose revoke already committed, and a later revoke ends it. What may be
+        shared (the item, its kind, the level) is the caller's (``library.create_grant``)."""
+        if item_kind not in LIBRARY_KINDS_STORED or level not in LIBRARY_LEVELS_STORED:
+            raise Invalid("unknown library kind or level")
+        now = time.time() if now is None else now
+        principal = principal_of(peer_id)
+        with self._write() as con:
+            peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
+            if peer is None:
+                raise NotFound()
+            if peer["state"] != "trusted":
+                raise Conflict("this peer is no longer trusted")
+            self._end_library_grants(
+                con,
+                "principal = ? AND expires_at IS NOT NULL AND expires_at <= ?",
+                (principal, now),
+                "expired",
+                now,
+            )
+            if con.execute(
+                "SELECT 1 FROM library_grants WHERE item_kind = ? AND item_id = ?"
+                " AND principal = ? AND state = 'live'",
+                (item_kind, item_id, principal),
+            ).fetchone():
+                raise Conflict("this item is already shared with this peer")
+            count = con.execute(
+                "SELECT COUNT(*) FROM library_grants WHERE principal = ? AND state = 'live'",
+                (principal,),
+            ).fetchone()[0]
+            if count >= max_per_peer:
+                raise Conflict(f"at most {max_per_peer} Library items can be shared with one peer")
+            grant_id = new_grant_id()
+            con.execute(
+                "INSERT INTO library_grants (grant_id, item_kind, item_id, principal, level,"
+                " expires_at, revision, state, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, 'live', ?)",
+                (grant_id, item_kind, item_id, principal, level, expires_at, now),
+            )
+            self._library_bump(con)
+            row = con.execute(
+                "SELECT * FROM library_grants WHERE grant_id = ?", (grant_id,)
+            ).fetchone()
+        return _library_grant(row)
+
+    def revoke_library_grant(self, grant_id: str, *, now: float | None = None) -> LibraryGrant:
+        """End one library grant. Idempotent; any process may call it."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            if (
+                con.execute(
+                    "SELECT 1 FROM library_grants WHERE grant_id = ?", (grant_id,)
+                ).fetchone()
+                is None
+            ):
+                raise NotFound("unknown grant")
+            self._end_library_grants(con, "grant_id = ?", (grant_id,), "revoked", now)
+            row = con.execute(
+                "SELECT * FROM library_grants WHERE grant_id = ?", (grant_id,)
+            ).fetchone()
+        return _library_grant(row)
+
+    def expire_library_grants(self, *, now: float | None = None) -> list[LibraryGrant]:
+        """Tidy what expired. The per-call check never depends on this having run."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        now = time.time() if now is None else now
+        with self._connect() as con:  # a plain read first: the round asks every tick
+            due = con.execute(
+                "SELECT 1 FROM library_grants WHERE state = 'live' AND expires_at IS NOT NULL"
+                " AND expires_at <= ? LIMIT 1",
+                (now,),
+            ).fetchone()
+        if due is None:
+            return []
+        with self._write() as con:
+            return self._end_library_grants(
+                con, "expires_at IS NOT NULL AND expires_at <= ?", (now,), "expired", now
+            )
+
+    def get_library_grant(self, grant_id: str) -> LibraryGrant | None:
+        if not self.db_path.exists():
+            return None  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT * FROM library_grants WHERE grant_id = ?", (grant_id,)
+            ).fetchone()
+        return _library_grant(row) if row else None
+
+    def library_grant_and_peer_state(
+        self, grant_id: str, peer_id: str
+    ) -> tuple[LibraryGrant | None, str | None]:
+        """What the library per-call check reads, in ONE statement (as
+        :meth:`grant_and_peer_state`). A plain read."""
+        if not self.db_path.exists():
+            return None, None  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT g.*, (SELECT state FROM peers WHERE peer_id = ?) AS peer_state"
+                " FROM (SELECT 1) LEFT JOIN library_grants g ON g.grant_id = ?",
+                (peer_id, grant_id),
+            ).fetchone()
+        if row is None:
+            return None, None
+        grant = _library_grant(row) if row["grant_id"] is not None else None
+        return grant, row["peer_state"]
+
+    def list_library_grants(
+        self, *, peer_id: str | None = None, now: float | None = None
+    ) -> list[LibraryGrant]:
+        """The live library grants (to one peer, or all), oldest first."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        now = time.time() if now is None else now
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT * FROM library_grants WHERE state = 'live'"
+                " AND (expires_at IS NULL OR expires_at > ?)"
+                " AND (? IS NULL OR principal = ?) ORDER BY created_at, grant_id",
+                (now, peer_id and principal_of(peer_id), peer_id and principal_of(peer_id)),
+            ).fetchall()
+        return [_library_grant(r) for r in rows]
+
+    def live_library_grants_of(
+        self, peer_id: str, *, after: str | None = None, now: float | None = None
+    ) -> tuple[int, str | None, list[LibraryGrant]]:
+        """``(library generation, the peer's state, its live library grants after ``after`` in
+        grant-id order)``, in one transaction so the generation belongs to exactly these rows."""
+        if not self.db_path.exists():
+            return 0, None, []  # never used: reading creates nothing
+        now = time.time() if now is None else now
+        with self._read() as con:
+            generation = int(
+                con.execute("SELECT value FROM meta WHERE key = 'library_generation'").fetchone()[0]
+            )
+            peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
+            rows = con.execute(
+                "SELECT * FROM library_grants WHERE principal = ? AND state = 'live'"
+                " AND (expires_at IS NULL OR expires_at > ?) AND grant_id > ?"
+                " ORDER BY grant_id",
+                (principal_of(peer_id), now, after or ""),
+            ).fetchall()
+        return generation, (peer["state"] if peer else None), [_library_grant(r) for r in rows]
+
+    # ── library sharing, the receiving side (#2128) ───────────────────
+    @staticmethod
+    def _detach_mirror(
+        con: sqlite3.Connection, peer_id: str, grant_id: str, reason: str, now: float
+    ) -> None:
+        """The share ended (or the operator stopped syncing): the row stays as ``detached``, the
+        grant's uses and its waiting update go, and every mirrored item no other live grant of
+        this peer still needs leaves the mirror map. The local items themselves are untouched:
+        they stay under their ids as ordinary local copies. Inside the caller's transaction."""
+        con.execute(
+            "UPDATE library_mirrors SET state = 'detached', end_reason = ?, updated_at = ?"
+            " WHERE peer_id = ? AND grant_id = ? AND state = 'shared'",
+            (reason, now, peer_id, grant_id),
+        )
+        con.execute(
+            "DELETE FROM library_mirror_uses WHERE peer_id = ? AND grant_id = ?",
+            (peer_id, grant_id),
+        )
+        con.execute(
+            "DELETE FROM library_staged WHERE peer_id = ? AND grant_id = ?", (peer_id, grant_id)
+        )
+        con.execute(
+            "DELETE FROM library_mirror_items WHERE peer_id = ? AND NOT EXISTS ("
+            " SELECT 1 FROM library_mirror_uses u WHERE u.peer_id = library_mirror_items.peer_id"
+            " AND u.item_kind = library_mirror_items.item_kind"
+            " AND u.owner_item_id = library_mirror_items.owner_item_id)",
+            (peer_id,),
+        )
+
+    def swap_library_mirrors(
+        self, peer_id: str, entries: list[dict], *, now: float | None = None
+    ) -> list[str] | None:
+        """Apply a COMPLETE ``library.list`` from ``peer_id`` in ONE transaction: a listed grant
+        gets (or refreshes) its row; a ``shared`` row the list no longer has is detached. A row
+        that is already ``detached`` stays so (the operator stopped syncing it, or it ended).
+        Returns the grant ids detached here, or ``None`` (nothing written) for a peer that is not
+        trusted any more."""
+        now = time.time() if now is None else now
+        detached: list[str] = []
+        with self._write() as con:
+            peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
+            if peer is None or peer["state"] != "trusted":
+                return None
+            listed = set()
+            for e in entries:
+                listed.add(e["grant_id"])
+                if e.get("unavailable"):
+                    # The owner lists the grant but can't send it right now (its scan refused
+                    # it, or the item can't be read): still shared, nothing else is known.
+                    continue
+                row = con.execute(
+                    "SELECT state FROM library_mirrors WHERE peer_id = ? AND grant_id = ?",
+                    (peer_id, e["grant_id"]),
+                ).fetchone()
+                if row is None:
+                    con.execute(
+                        "INSERT INTO library_mirrors (peer_id, grant_id, item_kind, owner_item_id,"
+                        " title, level, grant_revision, content, state, created_at, updated_at)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'shared', ?, ?)",
+                        (
+                            peer_id,
+                            e["grant_id"],
+                            e["kind"],
+                            e["id"],
+                            e["title"],
+                            e["level"],
+                            e["revision"],
+                            e["content"],
+                            now,
+                            now,
+                        ),
+                    )
+                elif row["state"] == "shared":
+                    con.execute(
+                        "UPDATE library_mirrors SET title = ?, level = ?, grant_revision = ?,"
+                        " content = ?, updated_at = ? WHERE peer_id = ? AND grant_id = ?",
+                        (
+                            e["title"],
+                            e["level"],
+                            e["revision"],
+                            e["content"],
+                            now,
+                            peer_id,
+                            e["grant_id"],
+                        ),
+                    )
+            for row in con.execute(
+                "SELECT grant_id FROM library_mirrors WHERE peer_id = ? AND state = 'shared'",
+                (peer_id,),
+            ).fetchall():
+                if row["grant_id"] not in listed:
+                    self._detach_mirror(con, peer_id, row["grant_id"], "ended", now)
+                    detached.append(row["grant_id"])
+        return detached
+
+    def stop_library_mirror(self, peer_id: str, grant_id: str) -> LibraryMirror:
+        """The operator's *Stop syncing*: detach one mirror (its copies stay, editable)."""
+        with self._write() as con:
+            row = con.execute(
+                "SELECT * FROM library_mirrors WHERE peer_id = ? AND grant_id = ?",
+                (peer_id, grant_id),
+            ).fetchone()
+            if row is None:
+                raise NotFound("unknown shared item")
+            self._detach_mirror(con, peer_id, grant_id, "stopped", time.time())
+            row = con.execute(
+                "SELECT * FROM library_mirrors WHERE peer_id = ? AND grant_id = ?",
+                (peer_id, grant_id),
+            ).fetchone()
+        return _library_mirror(row)
+
+    def set_library_apply_mode(self, peer_id: str, grant_id: str, mode: str) -> LibraryMirror:
+        if mode not in LIBRARY_APPLY_MODES:
+            raise Invalid("apply mode is review or auto")
+        with self._write() as con:
+            cur = con.execute(
+                "UPDATE library_mirrors SET apply_mode = ?, updated_at = ?"
+                " WHERE peer_id = ? AND grant_id = ? AND state = 'shared'",
+                (mode, time.time(), peer_id, grant_id),
+            )
+            if cur.rowcount == 0:
+                raise NotFound("unknown shared item")
+            row = con.execute(
+                "SELECT * FROM library_mirrors WHERE peer_id = ? AND grant_id = ?",
+                (peer_id, grant_id),
+            ).fetchone()
+        return _library_mirror(row)
+
+    def library_mirrors(self, peer_id: str | None = None) -> list[LibraryMirror]:
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT * FROM library_mirrors WHERE (? IS NULL OR peer_id = ?)"
+                " ORDER BY peer_id, created_at, grant_id",
+                (peer_id, peer_id),
+            ).fetchall()
+        return [_library_mirror(r) for r in rows]
+
+    def library_mirror(self, peer_id: str, grant_id: str) -> LibraryMirror | None:
+        if not self.db_path.exists():
+            return None  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT * FROM library_mirrors WHERE peer_id = ? AND grant_id = ?",
+                (peer_id, grant_id),
+            ).fetchone()
+        return _library_mirror(row) if row else None
+
+    def library_mirror_items(self, peer_id: str | None = None) -> list[dict]:
+        """The mirror map (of one peer, or all): ``{peer_id, item_kind, owner_item_id,
+        local_id, owner_revision, local_revision}`` per mirrored item."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT * FROM library_mirror_items WHERE (? IS NULL OR peer_id = ?)"
+                " ORDER BY peer_id, item_kind, owner_item_id",
+                (peer_id, peer_id),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def library_mirror_uses(self, peer_id: str, grant_id: str) -> list[tuple[str, str]]:
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT item_kind, owner_item_id FROM library_mirror_uses"
+                " WHERE peer_id = ? AND grant_id = ? ORDER BY item_kind, owner_item_id",
+                (peer_id, grant_id),
+            ).fetchall()
+        return [(r["item_kind"], r["owner_item_id"]) for r in rows]
+
+    def is_synced_mirror(self, item_kind: str, local_id: str) -> bool:
+        """Whether ``local_id`` is a mirror a peer keeps in sync right now (it is in the mirror
+        map). A detached copy is not: it is an ordinary local item."""
+        if not self.db_path.exists():
+            return False  # never used: reading creates nothing
+        with self._connect() as con:
+            return (
+                con.execute(
+                    "SELECT 1 FROM library_mirror_items WHERE item_kind = ? AND local_id = ?",
+                    (item_kind, local_id),
+                ).fetchone()
+                is not None
+            )
+
+    def stage_library_update(
+        self,
+        *,
+        peer_id: str,
+        grant_id: str,
+        content: str,
+        digest: str,
+        size: int,
+        base: dict,
+        now: float | None = None,
+    ) -> bool:
+        """Record one verified update for a ``shared`` mirror, replacing a waiting one (a newer
+        update replaces a waiting one). ``False``, nothing written, when the mirror is not
+        shared any more."""
+        now = time.time() if now is None else now
+        doc = json.dumps(base, separators=(",", ":"), sort_keys=True)
+        with self._write() as con:
+            row = con.execute(
+                "SELECT state FROM library_mirrors WHERE peer_id = ? AND grant_id = ?",
+                (peer_id, grant_id),
+            ).fetchone()
+            if row is None or row["state"] != "shared":
+                return False
+            con.execute(
+                "INSERT INTO library_staged (peer_id, grant_id, content, digest, size, base,"
+                " staged_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(peer_id, grant_id) DO UPDATE"
+                " SET content = excluded.content, digest = excluded.digest, size = excluded.size,"
+                " base = excluded.base, staged_at = excluded.staged_at",
+                (peer_id, grant_id, content, digest, size, doc, now),
+            )
+        return True
+
+    def library_staged(self, peer_id: str, grant_id: str) -> LibraryStaged | None:
+        if not self.db_path.exists():
+            return None  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT * FROM library_staged WHERE peer_id = ? AND grant_id = ?",
+                (peer_id, grant_id),
+            ).fetchone()
+        return _library_staged(row) if row else None
+
+    def library_staged_all(self) -> list[LibraryStaged]:
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute("SELECT * FROM library_staged").fetchall()
+        return [_library_staged(r) for r in rows]
+
+    def drop_library_staged(self, peer_id: str, grant_id: str, digest: str) -> bool:
+        """Remove a waiting update, only while it is still the one named by ``digest``."""
+        with self._write() as con:
+            cur = con.execute(
+                "DELETE FROM library_staged WHERE peer_id = ? AND grant_id = ? AND digest = ?",
+                (peer_id, grant_id, digest),
+            )
+            return cur.rowcount > 0
+
+    # The apply journal. Each step is its own durable transaction, written BEFORE the store
+    # write it covers, so a crash between two writes leaves exactly what a rollback needs.
+    def open_library_apply(self, apply_id: str, peer_id: str, grant_id: str, digest: str) -> None:
+        with self._write() as con:
+            con.execute(
+                "INSERT INTO library_applies (apply_id, peer_id, grant_id, digest, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (apply_id, peer_id, grant_id, digest, time.time()),
+            )
+
+    def journal_library_write(
+        self,
+        apply_id: str,
+        seq: int,
+        *,
+        item_kind: str,
+        local_id: str,
+        previous: bytes | None,
+        previous_revision: str | None,
+        written_revision: str,
+    ) -> None:
+        with self._write() as con:
+            con.execute(
+                "INSERT INTO library_journal (apply_id, seq, item_kind, local_id, previous,"
+                " previous_revision, written_revision) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (apply_id, seq, item_kind, local_id, previous, previous_revision, written_revision),
+            )
+
+    def open_library_applies(self) -> list[dict]:
+        """Every apply without its commit, with its journal rows in write order."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._read() as con:
+            applies = con.execute("SELECT * FROM library_applies ORDER BY created_at").fetchall()
+            out = []
+            for a in applies:
+                rows = con.execute(
+                    "SELECT * FROM library_journal WHERE apply_id = ? ORDER BY seq",
+                    (a["apply_id"],),
+                ).fetchall()
+                out.append({**dict(a), "journal": [dict(r) for r in rows]})
+        return out
+
+    def close_library_apply(self, apply_id: str) -> None:
+        """Forget an apply that was rolled back (its journal served its purpose)."""
+        with self._write() as con:
+            con.execute("DELETE FROM library_journal WHERE apply_id = ?", (apply_id,))
+            con.execute("DELETE FROM library_applies WHERE apply_id = ?", (apply_id,))
+
+    def commit_library_apply(
+        self,
+        apply_id: str,
+        *,
+        peer_id: str,
+        grant_id: str,
+        content: str,
+        digest: str,
+        root_local_id: str,
+        items: list[dict],
+        require_auto: bool = False,
+        now: float | None = None,
+    ) -> None:
+        """THE commit record of an apply, in ONE transaction: the mirror map takes every item
+        written, the grant's uses become exactly this closure, the mirror row records what it
+        now holds, the waiting update and the journal go. ``items`` are ``{item_kind,
+        owner_item_id, local_id, owner_revision, local_revision}``.
+
+        It re-checks, inside the same transaction, what authorized the apply: the update named
+        by ``digest`` is still the one waiting (not rejected or replaced), the share is still
+        ``shared`` (not stopped, revoked or unpaired) and, for an automatic apply
+        (``require_auto``), auto-apply is still on. Any of them failing raises
+        :class:`Ineligible` and writes NOTHING: the caller rolls the files back."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            row = con.execute(
+                "SELECT state, apply_mode FROM library_mirrors WHERE peer_id = ? AND grant_id = ?",
+                (peer_id, grant_id),
+            ).fetchone()
+            if row is None or row["state"] != "shared":
+                raise Ineligible("this item is no longer shared")
+            if require_auto and row["apply_mode"] != "auto":
+                raise Ineligible("this share's updates wait for review")
+            if (
+                con.execute(
+                    "SELECT 1 FROM library_staged WHERE peer_id = ? AND grant_id = ?"
+                    " AND digest = ?",
+                    (peer_id, grant_id, digest),
+                ).fetchone()
+                is None
+            ):
+                raise Ineligible("that update is no longer waiting")
+            con.execute(
+                "DELETE FROM library_mirror_uses WHERE peer_id = ? AND grant_id = ?",
+                (peer_id, grant_id),
+            )
+            for it in items:
+                con.execute(
+                    "INSERT INTO library_mirror_items (peer_id, item_kind, owner_item_id,"
+                    " local_id, owner_revision, local_revision, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(peer_id, item_kind,"
+                    " owner_item_id) DO UPDATE SET local_id = excluded.local_id,"
+                    " owner_revision = excluded.owner_revision,"
+                    " local_revision = excluded.local_revision,"
+                    " updated_at = excluded.updated_at",
+                    (
+                        peer_id,
+                        it["item_kind"],
+                        it["owner_item_id"],
+                        it["local_id"],
+                        it["owner_revision"],
+                        it["local_revision"],
+                        now,
+                    ),
+                )
+                con.execute(
+                    "INSERT OR IGNORE INTO library_mirror_uses (peer_id, grant_id, item_kind,"
+                    " owner_item_id) VALUES (?, ?, ?, ?)",
+                    (peer_id, grant_id, it["item_kind"], it["owner_item_id"]),
+                )
+            con.execute(
+                "UPDATE library_mirrors SET applied = ?, local_id = ?, updated_at = ?"
+                " WHERE peer_id = ? AND grant_id = ?",
+                (content, root_local_id, now, peer_id, grant_id),
+            )
+            # Items the closure no longer needs and no other grant uses leave the map
+            # (their local copies stay, detached).
+            con.execute(
+                "DELETE FROM library_mirror_items WHERE peer_id = ? AND NOT EXISTS ("
+                " SELECT 1 FROM library_mirror_uses u"
+                " WHERE u.peer_id = library_mirror_items.peer_id"
+                " AND u.item_kind = library_mirror_items.item_kind"
+                " AND u.owner_item_id = library_mirror_items.owner_item_id)",
+                (peer_id,),
+            )
+            con.execute(
+                "DELETE FROM library_staged WHERE peer_id = ? AND grant_id = ? AND digest = ?",
+                (peer_id, grant_id, digest),
+            )
+            con.execute("DELETE FROM library_journal WHERE apply_id = ?", (apply_id,))
+            con.execute("DELETE FROM library_applies WHERE apply_id = ?", (apply_id,))
+
+    def reject_library_update(self, peer_id: str, grant_id: str, digest: str) -> bool:
+        """The operator turned the waiting update down: it goes, and its content revision is
+        remembered so it is not fetched again (a newer one is). Only while it is the update
+        named by ``digest``."""
+        with self._write() as con:
+            row = con.execute(
+                "SELECT content FROM library_staged WHERE peer_id = ? AND grant_id = ?"
+                " AND digest = ?",
+                (peer_id, grant_id, digest),
+            ).fetchone()
+            if row is None:
+                return False
+            con.execute(
+                "DELETE FROM library_staged WHERE peer_id = ? AND grant_id = ?",
+                (peer_id, grant_id),
+            )
+            con.execute(
+                "UPDATE library_mirrors SET rejected = ?, updated_at = ?"
+                " WHERE peer_id = ? AND grant_id = ?",
+                (row["content"], time.time(), peer_id, grant_id),
+            )
+        return True

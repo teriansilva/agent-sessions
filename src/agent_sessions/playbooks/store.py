@@ -76,6 +76,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import fileedit, renameat
+from ..federation import library_ids
 from . import deployments, loader, schema, tomlw
 from .errors import PlaybookFormatError
 from .tree import Tree, check_segment, read_tree_at
@@ -1351,11 +1352,52 @@ def _local_for_write(entries: list[Entry], pid: str, expect: str) -> Entry:
     return e
 
 
-def create_playbook(files: object, *, _publication=None) -> dict:
-    """A new `local` playbook from `files`; its id is its `identity.id`."""
+def _not_reserved(pid: str) -> None:
+    """A local playbook is never created in the reserved mirror shape (#2128): that id belongs to
+    playbooks another instance shares with this one, written by the mirror-apply path only."""
+    if library_ids.is_mirror_shape(pid):
+        raise Conflict(
+            f"the playbook id {pid} is reserved for playbooks another instance shares with this one"
+        )
+
+
+def synced_mirror(pid: str) -> bool:
+    """Whether ``pid`` is a mirror another instance keeps in sync right now (#2128). Only an id
+    in the reserved shape is looked up; a store that can't be read counts as synced (a write is
+    refused, never let through on a guess)."""
+    if not library_ids.is_mirror_shape(pid):
+        return False
+    from ..federation import store as fed_store
+
+    try:
+        return fed_store.Store().is_synced_mirror("playbook", pid)
+    except Exception:  # noqa: BLE001 — unreadable: refuse the local write
+        return True
+
+
+def _not_synced(pid: str) -> None:
+    """A mirror is changed only by its owner (#2128): a local edit, delete or revert of one the
+    peer keeps in sync is refused. *Make a local copy* (duplicate) gives an editable copy, and a
+    detached mirror (the share ended, or the operator stopped syncing) is an ordinary item."""
+    if synced_mirror(pid):
+        raise StoreError(
+            "another instance keeps this playbook in sync; make a local copy to change it",
+            status=409,
+        )
+
+
+def create_playbook(files: object, *, _publication=None, _mirror: bool = False) -> dict:
+    """A new `local` playbook from `files`; its id is its `identity.id`. An id in the reserved
+    mirror shape is created only by the mirror-apply path (``_mirror``, #2128), and that path
+    creates nothing else."""
     tree = tree_from_files(files)
     pid = _identity_id(tree)
     _validate(tree, pid)
+    if _mirror:
+        if not library_ids.is_mirror_shape(pid) or _publication is not None:
+            raise Conflict("a mirrored playbook takes a reserved id and no gallery source")
+    else:
+        _not_reserved(pid)
     with root_lock(exclusive=True) as root_fd:
         assert root_fd is not None
         entries = _all_entries(root_fd, strict=True)
@@ -1379,10 +1421,16 @@ def create_playbook(files: object, *, _publication=None) -> dict:
     return out
 
 
-def update_playbook(pid: str, expect: str, files: object) -> dict:
+def update_playbook(pid: str, expect: str, files: object, *, _mirror: bool = False) -> dict:
     """Replace a `local` playbook's whole tree, fenced by the revision the operator loaded. The id
-    is the identity: `identity.id` must stay `pid` (no rename — duplicate, then delete)."""
+    is the identity: `identity.id` must stay `pid` (no rename — duplicate, then delete). A synced
+    mirror (#2128) is replaced by the mirror-apply path only (``_mirror``)."""
     playbook_id(pid)
+    if _mirror:
+        if not library_ids.is_mirror_shape(pid):
+            raise Conflict("only a mirrored playbook is replaced by the mirror-apply path")
+    else:
+        _not_synced(pid)
     with root_lock(exclusive=True) as root_fd:
         assert root_fd is not None
         entries = _all_entries(root_fd, strict=True)
@@ -1545,14 +1593,20 @@ def revert_format(pid: str, expect: str) -> dict:
             "revert to",
             status=404,
         )
-    out = update_playbook(pid, revision(expect), legacy["files"])
+    out = update_playbook(pid, revision(expect), legacy["files"])  # refuses a synced mirror
     out["reverted_from"] = legacy["name"]
     return out
 
 
-def delete_playbook(pid: str, expect: str) -> dict:
-    """Delete a `local` playbook: refused while projects run it; clears the default if it was it."""
+def delete_playbook(pid: str, expect: str, *, _mirror: bool = False) -> dict:
+    """Delete a `local` playbook: refused while projects run it; clears the default if it was it.
+    A synced mirror (#2128) is removed only by the apply journal's rollback (``_mirror``)."""
     playbook_id(pid)
+    if _mirror:
+        if not library_ids.is_mirror_shape(pid):
+            raise Conflict("only a mirrored playbook is removed by the mirror-apply path")
+    else:
+        _not_synced(pid)
     with root_lock(exclusive=True) as root_fd:
         assert root_fd is not None
         entries = _all_entries(root_fd, strict=True)
@@ -1796,7 +1850,10 @@ def duplicate_playbook(pid: str, body: dict) -> dict:
                 revision=e.revision,
             )
         taken = {x.id for x in entries}
-        new_id = want_id or _fresh(pid, schema.PLAYBOOK_ID_RE, 48, taken)
+        # A copy of a mirror (#2128, "Make a local copy") starts from the owner's id, never the
+        # reserved shape: it is an ordinary local playbook.
+        new_id = want_id or _fresh(library_ids.local_base(pid), schema.PLAYBOOK_ID_RE, 48, taken)
+        _not_reserved(new_id)
         _ensure_free(root_fd, entries, new_id)
         name = want_name if want_name is not None else e.pb["identity"]["name"] + COPY_SUFFIX
         if len(name) > schema.NAME_MAX:
@@ -1827,7 +1884,7 @@ def copy_draft(files: object) -> dict:
     pb = _validate(tree, pid)
     with root_lock(exclusive=False) as root_fd:
         taken = {e.id for e in _all_entries(root_fd, strict=True)} | {pid}
-    new_id = _fresh(pid, schema.PLAYBOOK_ID_RE, 48, taken)
+    new_id = _fresh(library_ids.local_base(pid), schema.PLAYBOOK_ID_RE, 48, taken)
     name = (pb["identity"]["name"] + COPY_SUFFIX)[: schema.NAME_MAX]
     try:
         copied = _duplicate_tree(Entry(pid, "local", tree=tree, pb=pb), new_id, name)

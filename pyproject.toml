@@ -40,6 +40,8 @@ agent-sessions = "agent_sessions.cli:main"
 # The secrets helper (#1786): agents without the MCP channel run it from their own shell.
 battlelab-secrets = "agent_sessions.secrets_mcp:cli"
 battlelab-memory = "agent_sessions.memory_client:cli"
+# What git asks for the username and token of an authenticated clone (#2519); never run by hand.
+battlelab-git-askpass = "agent_sessions.git_askpass:main"
 
 [dependency-groups]
 # The catalog mirror workflow (#2082 P3, `.forgejo/scripts/catalog_mirror.py`): its only third-party

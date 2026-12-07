@@ -32,6 +32,11 @@ Delivered secrets (#2500 P1, handlers in :mod:`secret_delivery`): ``variable.del
 ``variable.ack`` is the receiver's acknowledgement after durable application. They address a
 copy by grant id and ``variable_uid`` only; the receiver stores it under a namespaced id of the
 authenticated peer, never under a name or target from the payload.
+Library sharing (#2128, handlers in :mod:`library`): ``library.list`` (the caller's own live
+library grants, each with the content revision it would send now) and ``library.fetch`` (one
+chunk of ONE content revision's share-bundle bytes) are answered by the OWNER;
+``library.changed`` is the owner's hint to the receiver and carries no data. No library verb
+takes a path, a file or an item id: a shared item is addressed by its grant.
 """
 
 from __future__ import annotations
@@ -49,6 +54,7 @@ from . import (
     grants,
     inbox,
     inputs,
+    library,
     notes,
     offers,
     secret_delivery,
@@ -383,6 +389,32 @@ def _note_read_args(args: dict) -> dict:
     }
 
 
+def _library_list_args(args: dict) -> dict:
+    _only(args, "after", "limit")
+    after = args.get("after")
+    if after is not None and not grants.valid_grant_id(after):
+        raise ch.BadArgs("after")
+    limit = _int(args, "limit", default=library.LIST_LIMIT_MAX, low=1, high=library.LIST_LIMIT_MAX)
+    return {"after": after, "limit": limit}
+
+
+def _library_fetch_args(args: dict) -> dict:
+    """``library.fetch``: the grant, the content revision the caller was listed, the digest of
+    the file its first chunk named (absent for the first chunk) and the offset. Nothing else."""
+    _only(args, "grant_id", "revision", "content", "digest", "offset")
+    content, digest = args.get("content"), args.get("digest")
+    if not library.valid_content(content):
+        raise ch.BadArgs("content")
+    if digest is not None and not library.valid_content(digest):
+        raise ch.BadArgs("digest")
+    return {
+        **_grant_ref(args),
+        "content": content,
+        "digest": digest,
+        "offset": _int(args, "offset", default=0, low=0, high=64 * 1024 * 1024),
+    }
+
+
 def _hint_args(args: dict) -> dict:
     """A hint names a grant and carries nothing else: no revision, no count, no content."""
     _only(args, "grant_id")
@@ -522,4 +554,10 @@ PEER = _table(
     ("variable.renew", secret_delivery.renew_args, secret_delivery.variable_renew),
     ("variable.revoke", secret_delivery.revoke_args, secret_delivery.variable_revoke),
     ("variable.ack", secret_delivery.ack_args, secret_delivery.variable_ack),
+    # Library items shared with a peer (#2128). The first two are answered by the OWNER (each
+    # checked against its library grant on every call); `library.changed` is the owner's hint
+    # to the RECEIVER and carries no data.
+    ("library.list", _library_list_args, library.library_list),
+    ("library.fetch", _library_fetch_args, library.library_fetch),
+    ("library.changed", _no_args, library.library_changed),
 )

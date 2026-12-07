@@ -18,6 +18,7 @@ import unicodedata
 
 from .. import specialists
 from .. import specialists_store as specialist_store
+from ..federation import library_ids
 from ..gallery import contract as gallery_contract
 from ..gallery import files as skill_files
 from ..gallery import skills as skill_library
@@ -563,7 +564,10 @@ def view(kind: str, item_id: str, files: dict[str, bytes]) -> dict | None:
 
 def reserved(kind: str, value: str) -> bool:
     """Whether the store refuses a new item `value` that no item holds yet (see
-    `template_kinds.variable_reserved`): never planned as a destination."""
+    `template_kinds.variable_reserved`; a skill or playbook id in the reserved mirror shape,
+    #2128): never planned as a destination."""
+    if kind in ("skill", "playbook") and library_ids.is_mirror_shape(value):
+        return True
     return kind == "variable" and template_kinds.variable_reserved(value)
 
 

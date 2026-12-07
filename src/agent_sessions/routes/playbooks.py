@@ -33,7 +33,13 @@ Single-project deployment lifecycle (#1191), under ``/api/projects/{project}/pla
 
 Playbooks and git (#1196):
 
-* ``POST   /api/playbooks/clone``                — ``{url, parent, name}``: clone, fresh folder
+* ``POST   /api/playbooks/clone``                — ``{url, parent, name, auth?}``: clone, fresh
+  folder; with ``operation_id`` it answers 202 and runs as an operation (#2519)
+* ``GET    /api/playbooks/clone/{operation}``    — that operation: running, done or failed
+* ``POST   /api/playbooks/discover``             — ``{path}``: the bundles committed at HEAD of
+  that repository, read from git objects, bounded (#2519)
+* ``POST   /api/playbooks/import-folder``        — ``{path, commit, dir, tree}``: add exactly that
+  bundle to the Library; an identical one is returned, another with its id is refused
 * ``POST   …/playbook/git/seed``                 — ``git init`` + commit exactly the applied paths
 * ``POST   …/playbook/git/remote/plan``          — the forge target, shown first, and its digest
 * ``POST   …/playbook/git/remote``               — ``{…plan inputs, digest, operation_id}``: create,
@@ -63,10 +69,12 @@ from .. import template_secrets, template_vars
 from ..playbooks import (
     apply,
     authoring,
+    clone_ops,
     fleet,
     lifecycle,
     publication,
     remove,
+    repo_bundle,
     repo_git,
     review,
     store,
@@ -528,8 +536,41 @@ def register(app: FastAPI, *, logged_in, csrf_guard, signing_key: str) -> None:
         body = await _read_body(request)
         if isinstance(body, JSONResponse):
             return body
+        if isinstance(body, dict) and "operation_id" in body:
+            # As an operation (#2519): answered at once, asked about at the status route below.
+            op = body.pop("operation_id")
+            out = await _run(_guarded(clone_ops.start), op, body)
+            return out if isinstance(out, JSONResponse) else _json(out, 202)
         out = await _run(_guarded(repo_git.clone), body)
         return out if isinstance(out, JSONResponse) else _json(out, 201)
+
+    @app.post(PREFIX + "/discover")
+    async def discover_playbooks(
+        request: Request, _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
+    ) -> JSONResponse:
+        # Read-only, but a POST with the write guard: it takes a folder and spends server time.
+        body = await _read_body(request)
+        if isinstance(body, JSONResponse):
+            return body
+        out = await _run(repo_bundle.discover, body)
+        return out if isinstance(out, JSONResponse) else _json(out)
+
+    @app.post(PREFIX + "/import-folder")
+    async def import_playbook_folder(
+        request: Request, _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
+    ) -> JSONResponse:
+        body = await _read_body(request)
+        if isinstance(body, JSONResponse):
+            return body
+        out = await _run(repo_bundle.import_folder, body)
+        if isinstance(out, JSONResponse):
+            return out
+        return _json(out, 201 if out["imported"] else 200)
+
+    @app.get(PREFIX + "/clone/{operation}")
+    async def clone_status(operation: str, _user: str = Depends(logged_in)) -> JSONResponse:
+        out = await _run(clone_ops.status, operation)
+        return out if isinstance(out, JSONResponse) else _json(out)
 
     def _seed(project: str, body: dict) -> dict:
         return repo_git.seed(project, body)
