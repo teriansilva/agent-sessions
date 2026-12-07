@@ -52,8 +52,9 @@ function refusal(e: unknown): { status: number; code: string | null } {
 }
 
 /** One row of the screen. Text the monospace face covers is a text node; any other character
- *  (a masked `█`, a box-drawing line) sits in a box one column wide, so the columns after it stay
- *  where the frame put them (`screenRuns`). Either way it is a string given to React: a text
+ *  (a masked `█`, a box-drawing line) sits in a box one column wide, or two for a two-cell
+ *  character (CJK, kana, Hangul), so the columns after it stay where the frame put them
+ *  (`screenRuns`). Either way it is a string given to React: a text
  *  node, whatever it spells. Memoized on the line: a frame that changes one row redraws one. */
 const ScreenLine = memo(function ScreenLine({ line }: { line: string }) {
   return (
@@ -62,7 +63,7 @@ const ScreenLine = memo(function ScreenLine({ line }: { line: string }) {
         typeof run === "string" ? (
           run
         ) : (
-          <span key={i} className={styles.screenCell}>
+          <span key={i} className={run.wide ? `${styles.screenCell} ${styles.screenCellWide}` : styles.screenCell}>
             {run.cell}
           </span>
         ),

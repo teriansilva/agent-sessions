@@ -355,8 +355,8 @@ export const PEER_DISCLOSURE_DETAIL =
  *  words, and nothing more: masked is a complete known secret on one line or wrapped at the
  *  screen's edge; not masked is a value cut off, a value a program lays out across lines itself,
  *  and a secret BattleLab does not know; not shown at all is a screen after a control the renderer
- *  does not model, and a screen with any character outside `vtscreen._one_cell`'s allowlist. A
- *  change that claims more must change that paragraph in the same commit. */
+ *  does not model, and a screen with any character whose width `vtscreen._cell_width` does not pin
+ *  (#2327). A change that claims more must change that paragraph in the same commit. */
 export const TERMINAL_LIMIT_WORD = "Know the limit";
 export const TERMINAL_LIMIT_LEAD =
   "The peer sees this terminal's screen. A secret we know of is hidden when all of it is on one" +
@@ -368,9 +368,9 @@ export const TERMINAL_LIMIT_UNPROTECTED =
  *  mask. Shared by the dialog and the screen pane's "can't be shown" state. */
 export const TERMINAL_NOT_SHOWN =
   "No screen is sent after a control we can't redraw exactly, such as an edit in the middle of a" +
-  " shell line, or while the screen shows any character outside plain Latin, Greek and Cyrillic text," +
-  " punctuation, arrows, symbols and box drawing: emoji, CJK, Hangul, Arabic, Indic and similar" +
-  " scripts, or combining characters. An agent that draws emoji is often not viewable.";
+  " shell line, or while the screen shows a character we can't place exactly: combining accents, emoji" +
+  " joined or styled with an invisible character, and scripts such as Arabic, Indic or Thai. Chinese," +
+  " Japanese and Korean text and single emoji are shown.";
 export const TERMINAL_LIMIT_DETAIL =
   "It is a picture of the screen as text. The peer cannot type, resize or scroll back.";
 export const TERMINAL_VIEW_ONLY = "A terminal can only be watched.";

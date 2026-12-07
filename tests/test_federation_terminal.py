@@ -371,6 +371,65 @@ async def test_a_secret_containing_spaces_wrapped_so_a_row_ends_in_blanks_is_mas
         assert got["lines"][:2] == ["xx" + MASK * 6, MASK * 7 + "!"]
 
 
+WIDE_SECRET = "密码SYNTH-12345"
+
+
+def _cells(line: str) -> list[str]:
+    """A frame line as the cells it fills: a two-cell character, then its second half (`""`)."""
+    return [c for ch in line for c in ((ch, "") if frames.line_cells(ch) == 2 else (ch,))]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "lead,rows,cols",
+    [("中文 ", 6, 40), ("中文xyz", 6, 8), ("k=", 6, 7)],
+    ids=["after_wide_text", "pushed_past_a_pad", "wrapped_twice"],
+)
+async def test_a_secret_with_wide_text_is_masked_end_to_end_and_every_other_cell_keeps_its_place(
+    tmp_path,
+    monkeypatch,
+    wire,  # noqa: F811
+    live,  # noqa: F811
+    lead,
+    rows,
+    cols,
+):
+    """#2327, from the owner's ring through the verb to the receiver's check: a complete secret
+    after wide text, across a wrap (once with its first glyph pushed to the next row, leaving a
+    blank in the last column) and itself containing wide text never leaves, not even in part,
+    and every cell that is not masked is where the owner's screen has it."""
+    monkeypatch.setattr(template_secrets, "redaction_values", lambda: [WIDE_SECRET])
+    async with paired(tmp_path, monkeypatch) as p:
+        made, key = await terminal_grant(
+            p, (lead + WIDE_SECRET + " ok").encode(), rows=rows, cols=cols
+        )
+        plain = scrollback.screen_export(key).grid
+        wire.clear()
+        got = await p.call("terminal.frame", ref(made))
+        assert remote.check_frame(got) is got  # what the receiver accepts
+        everything = b"".join(wire).decode()
+        for part in (WIDE_SECRET, "密码", "密", "码", "SYNTH", "12345"):
+            assert part not in everything
+        # The grid's internal cell markers never reach the envelope, raw or JSON-escaped.
+        for marker in (vtscreen.WIDE_TAIL, vtscreen.WRAP_PAD):
+            assert marker not in everything and f"\\u{ord(marker):04x}" not in everything
+        masked = 0
+        for row, line in zip(plain, got["lines"], strict=True):
+            owner = [
+                "" if c == vtscreen.WIDE_TAIL else " " if c == vtscreen.WRAP_PAD else c for c in row
+            ]
+            shown = _cells(line)
+            assert len(shown) <= cols
+            for col, cell in enumerate(shown):
+                if cell == MASK:
+                    masked += 1
+                else:
+                    assert cell == owner[col], (row, line, col)
+            assert all(c in (" ", "") for c in owner[len(shown) :])  # only blanks were cut
+        assert masked == sum(frames.line_cells(ch) for ch in WIDE_SECRET)
+        sent(wire, got)
+
+
 @pytest.mark.anyio
 async def test_a_read_between_the_two_writes_of_a_secret_gets_no_frame_with_its_first_part(
     tmp_path,

@@ -316,6 +316,12 @@ describe("the fence and what is never trusted", () => {
     expect(SCREEN_NOT_A_FRAME).toBe("What arrived is not a screen this page can draw.");
     // A line is measured in characters, as the server measures it: an astral one counts once.
     expect(screenFrame(frame({ cols: 2, lines: ["😀█"] }))).not.toBeNull();
+    // ...and in cells (#2327): a two-cell character counts two, so a line that fits by its
+    // character count but not by its cells is not viewable.
+    expect(screenFrame(frame({ cols: 10, lines: ["中文字카나"] }))).not.toBeNull();
+    expect(screenFrame(frame({ cols: 10, lines: ["中文字카나x"] }))).toBeNull();
+    expect(screenFrame(frame({ cols: 10, lines: ["中文字카나나"] }))).toBeNull();
+    expect(screenFrame(frame({ cols: 3, lines: ["a中"] }))).not.toBeNull();
   });
 
   // #2055 review, the same class here: a number a peer sends is untrusted. `rows`, `cols` and the
@@ -384,6 +390,8 @@ describe("a row keeps its columns", () => {
     expect(screenRuns("TOKEN=██ x")).toEqual(["TOKEN=", { cell: "█" }, { cell: "█" }, " x"]);
     expect(screenRuns("│ok│")).toEqual([{ cell: "│" }, "ok", { cell: "│" }]);
     expect(screenRuns("é ü ÿ")).toEqual(["é ü ÿ"]); // Latin-1 is in the face
+    // A two-cell character (#2327) gets a box two columns wide; an emoji is one cell.
+    expect(screenRuns("ab中█✅")).toEqual(["ab", { cell: "中", wide: true }, { cell: "█" }, { cell: "✅" }]);
     expect(screenRuns("a😀b")).toEqual(["a", { cell: "😀" }, "b"]); // one character, one column
   });
 
@@ -417,7 +425,7 @@ describe("what the dialog and the rows say of a terminal", () => {
   });
 
   test("the limit text says what is masked, what is not, and what is never sent, word for word", () => {
-    // docs/invariants/federation.md, "The stated limits" and `vtscreen._one_cell`.
+    // docs/invariants/federation.md, "The stated limits" and `vtscreen._cell_width` (#2327).
     expect(TERMINAL_LIMIT_LEAD).toBe(
       "The peer sees this terminal's screen. A secret we know of is hidden when all of it is on one line or it wraps at the screen's edge.",
     );
@@ -425,7 +433,7 @@ describe("what the dialog and the rows say of a terminal", () => {
       "A secret that is cut off, one a program lays out across lines itself, or one we don't know about is not hidden.",
     );
     expect(TERMINAL_NOT_SHOWN).toBe(
-      "No screen is sent after a control we can't redraw exactly, such as an edit in the middle of a shell line, or while the screen shows any character outside plain Latin, Greek and Cyrillic text, punctuation, arrows, symbols and box drawing: emoji, CJK, Hangul, Arabic, Indic and similar scripts, or combining characters. An agent that draws emoji is often not viewable.",
+      "No screen is sent after a control we can't redraw exactly, such as an edit in the middle of a shell line, or while the screen shows a character we can't place exactly: combining accents, emoji joined or styled with an invisible character, and scripts such as Arabic, Indic or Thai. Chinese, Japanese and Korean text and single emoji are shown.",
     );
     expect(TERMINAL_LIMIT_DETAIL).toBe(
       "It is a picture of the screen as text. The peer cannot type, resize or scroll back.",

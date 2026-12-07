@@ -485,6 +485,10 @@
   text-align: center;
   vertical-align: top;
 }
+/* A two-cell character (CJK, kana, Hangul: #2327) takes the two columns the owner's terminal gave it. */
+.screenCellWide {
+  width: 2ch;
+}
 /* Updating: the last frame stays, in the secondary ink, under a marker that says so. */
 .screenDimmed .screenText {
   color: var(--text-2);

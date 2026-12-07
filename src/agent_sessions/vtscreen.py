@@ -194,9 +194,12 @@ class _Screen:
         "inexact",
         "unpinned",
         "lost",
+        "widths",
     )
 
-    def __init__(self, rows: int, cols: int, *, colours: bool = False) -> None:
+    def __init__(
+        self, rows: int, cols: int, *, colours: bool = False, widths: bool = False
+    ) -> None:
         self.rows = rows
         self.cols = cols
         self.grid: list[list[str]] = [[" "] * cols for _ in range(rows)]
@@ -218,10 +221,11 @@ class _Screen:
         #: the strict readers (`render_cells`, `render_grid`) consult it.
         self.untrusted: str | None = None
         #: Why this screen's COLUMNS cannot be trusted, or None: the first written character
-        #: that does not occupy exactly one cell (see :func:`_one_cell`). :meth:`write` gives
-        #: every character one column, so after such a character every later coordinate, and
-        #: what has scrolled off, may differ from the real terminal. Readers that only need the
-        #: text ignore this; :func:`render_grid`, whose coordinates are relied on, refuses.
+        #: that does not occupy exactly one cell (see :func:`_one_cell`), or, with
+        #: :attr:`widths`, the first whose width is not pinned (:func:`_cell_width`). After such
+        #: a character every later coordinate, and what has scrolled off, may differ from the
+        #: real terminal. Readers that only need the text ignore this; :func:`render_grid`,
+        #: whose coordinates are relied on, refuses.
         self.inexact: str | None = None
         #: The cursor's column may differ from the app's reference terminal (xterm.js) by one,
         #: since it was last set absolutely (CR, CUP/HVP, CHA inside the screen). Only a printable
@@ -241,6 +245,13 @@ class _Screen:
         #: it again, no saved value can carry an old position back. CR and CHA fix the column
         #: alone, so they do not. Only :meth:`backspace` consults it.
         self.lost = False
+        #: Cell widths are modelled (#2327): a character the reference terminal draws in two
+        #: cells takes two (its second cell holds :data:`WIDE_TAIL`), the cell such a character
+        #: leaves blank when it does not fit in the last column holds :data:`WRAP_PAD`, and
+        #: :attr:`inexact` is set only by a character whose width is not pinned
+        #: (:func:`_cell_width`). Only :func:`render_grid` turns it on; with it off, every
+        #: character takes one column and every other reader is byte-identical to before.
+        self.widths = widths
 
     def alt(self, on: bool) -> None:
         """DECSET/DECRST 1049 / 1047 / 47 — switch between the normal and alternate buffers.
@@ -348,7 +359,9 @@ class _Screen:
           forces the wrap (``SP CR``) as soon as a line reaches the last column.
         * **After a character that is not one cell wide** (:attr:`inexact`). The cursor's column
           is no longer the real screen's, so the cell a BS steps onto, and what is then written
-          over, would not be the one a terminal overwrites.
+          over, would not be the one a terminal overwrites. With :attr:`widths` (#2327) a pinned
+          two-cell character does not count: BS steps onto its second half, as xterm.js does,
+          and a write there blanks its first half (:meth:`_put`).
 
         In each, the cursor stays where it is: the forgiving readers, which ignore
         :attr:`untrusted`, get what they got before BS was modelled."""
@@ -390,6 +403,8 @@ class _Screen:
             elif ch == "\t":
                 self.col = min(self.cols, (self.col // 8 + 1) * 8)
                 self.unpinned = self.unpinned or self.col >= self.cols
+            elif self.widths:
+                self._put(ch)
             else:
                 if self.inexact is None and not _one_cell(ch):
                     self.inexact = f"a character that is not one cell wide (U+{ord(ch):04X})"
@@ -402,8 +417,60 @@ class _Screen:
                     self.bgs[self.row][self.col] = self.bg
                 self.col += 1
 
+    def _put(self, ch: str) -> None:
+        """Write one printable with its cell width, as xterm.js 5.5.0 prints it (#2327).
+
+        * A character that does not fit before the right margin wraps first. A two-cell one in
+          the last column leaves that cell blank (:data:`WRAP_PAD`) and is drawn at the start of
+          the next row; one written at the pending wrap (``col == cols``) leaves nothing behind.
+        * Writing onto the second half of a two-cell character blanks its first half; a write
+          that ends on the first half of one blanks its second half (xterm.js's two fix-ups
+          around every printed run, which per character give the same cells).
+        * A character whose width is not pinned (:func:`_cell_width`), or a two-cell one on a
+          grid one column wide, sets :attr:`inexact` and takes one column: the frame is refused.
+        """
+        width = 1 if " " <= ch <= "~" else _cell_width(ch)  # printable ASCII: no call
+        if width is None or width > self.cols:
+            if self.inexact is None:
+                self.inexact = f"a character whose cell width is not pinned (U+{ord(ch):04X})"
+            width = 1
+        row, col, cols = self.row, self.col, self.cols
+        line = self.grid[row]
+        if 0 < col < cols and line[col] == WIDE_TAIL:
+            self._set(row, col - 1, " ")
+        if col + width > cols:  # autowrap
+            for c in range(col, cols):
+                self._set(row, c, WRAP_PAD)
+            col = self.col = 0
+            self._newline()
+            row = self.row
+            line = self.grid[row]
+        line[col] = ch
+        if width == 2:
+            line[col + 1] = WIDE_TAIL
+        if self.fgs is not None and self.bgs is not None:
+            for c in range(col, col + width):
+                self.fgs[row][c] = self.fg
+                self.bgs[row][c] = self.bg
+        col = self.col = col + width
+        if col < cols and line[col] == WIDE_TAIL:
+            self._set(row, col, " ")
+
+    def _set(self, row: int, col: int, ch: str) -> None:
+        """A cell a fix-up blanks (or pads): no foreground, the current background."""
+        self.grid[row][col] = ch
+        if self.fgs is not None and self.bgs is not None:
+            self.fgs[row][col] = ""
+            self.bgs[row][col] = self.bg
+
     def _erase_row(self, row: int, start: int, end: int) -> None:
         line = self.grid[row]
+        if self.widths:
+            # xterm.js erases a two-cell character whole when the range holds either half of it.
+            if 0 < start < self.cols and line[start] == WIDE_TAIL:
+                self._set(row, start - 1, " ")
+            if 0 <= end < self.cols and line[end] == WIDE_TAIL:
+                self._set(row, end, " ")
         for c in range(max(0, start), min(self.cols, end)):
             line[c] = " "
         if self.fgs is not None and self.bgs is not None:
@@ -609,8 +676,10 @@ def _untrusted(m: re.Match) -> str | None:
     return f"control {tok[:8]!r}"
 
 
-def _feed_screen(data: bytes, rows: int, cols: int, *, colours: bool = False) -> _Screen:
-    screen = _Screen(rows, cols, colours=colours)
+def _feed_screen(
+    data: bytes, rows: int, cols: int, *, colours: bool = False, widths: bool = False
+) -> _Screen:
+    screen = _Screen(rows, cols, colours=colours, widths=widths)
     pos = 0
     for m in _TOKEN.finditer(data):
         if m.start() > pos:
@@ -748,6 +817,85 @@ _ONE_CELL_BLOCKS = (
 _NOT_ONE_CELL_CATEGORIES = frozenset({"Mn", "Me", "Mc", "Cf", "Cc", "Cs", "Co", "Cn", "Zl", "Zp"})
 
 
+#: What :func:`render_grid` puts in the SECOND cell of a two-cell character (#2327). A control
+#: character, which no grid it returns can otherwise hold (a frame with one is refused), so it is
+#: never mistaken for text. ``federation.frames`` matches text without it and drops it for
+#: transport.
+WIDE_TAIL = "\x00"
+#: What :func:`render_grid` puts in the last cell of a row that a two-cell character did not fit
+#: in: xterm.js leaves that cell blank and draws the character at the start of the next row. It is
+#: not text that was written, so the row-joined match of a wrapped value skips it; it travels as a
+#: blank.
+WRAP_PAD = "\x01"
+
+#: The reference terminal whose cell widths :func:`_cell_width` reproduces: the app's own
+#: xterm.js, at the version ``web/package-lock.json`` pins, with its default Unicode width
+#: provider (no ``@xterm/addon-unicode11``; nothing sets ``unicode.activeVersion``). A test pins
+#: both, and ``tests/fixtures/xterm_widths.json`` lists every range below, which a web test
+#: checks code point by code point against that terminal's real write path.
+REFERENCE_TERMINAL = ("xterm.js", "5.5.0", "6")  # name, version, unicode.activeVersion
+
+#: Ranges xterm.js 5.5.0 (Unicode 6) draws in TWO cells, every code point in them, assigned or not:
+#: CJK punctuation, kana, CJK ideographs, Hangul syllables, compatibility ideographs, fullwidth
+#: forms. Deliberately a small subset of its wide table: the combining marks inside these blocks
+#: (U+302A..U+302F, U+3099..U+309A) and every other wide range stay refused.
+_TWO_CELL_BLOCKS = (
+    (0x3000, 0x3029),  # CJK symbols and punctuation, up to the tone marks
+    (0x3030, 0x303E),  # the rest of it (U+303F is one cell in xterm.js and stays refused)
+    (0x3041, 0x3096),  # Hiragana
+    (0x309B, 0x30FF),  # Hiragana marks and Katakana
+    (0x3400, 0x4DBF),  # CJK Unified Ideographs Extension A
+    (0x4E00, 0x9FFF),  # CJK Unified Ideographs
+    (0xAC00, 0xD7A3),  # Hangul syllables
+    (0xF900, 0xFAFF),  # CJK Compatibility Ideographs
+    (0xFF01, 0xFF60),  # fullwidth ASCII variants and brackets
+    (0xFFE0, 0xFFE6),  # fullwidth signs
+)
+#: Emoji blocks, which xterm.js 5.5.0 (Unicode 6) draws in ONE cell like any character outside the
+#: BMP that its table does not name: the glyph overflows, the cursor advances one column.
+_EMOJI_ONE_CELL_BLOCKS = (
+    (0x1F300, 0x1F5FF),  # miscellaneous symbols and pictographs
+    (0x1F600, 0x1F64F),  # emoticons
+    (0x1F680, 0x1F6FF),  # transport and map symbols
+    (0x1F900, 0x1F9FF),  # supplemental symbols and pictographs
+    (0x1FA70, 0x1FAFF),  # symbols and pictographs extended-A
+)
+#: Code points inside :data:`_ONE_CELL_BLOCKS` that xterm.js 5.5.0 does NOT draw in one cell:
+#: Cyrillic combining marks (no column) and the two angle brackets its table makes wide. The
+#: renderer refuses them; the web test checks that every other code point of those blocks is one
+#: cell there.
+_XTERM_NOT_ONE_CELL = ((0x0483, 0x0486), (0x0488, 0x0489), (0x2329, 0x232A))
+
+
+def _in(code: int, blocks: tuple[tuple[int, int], ...]) -> bool:
+    return any(low <= code <= high for low, high in blocks)
+
+
+def _cell_width(ch: str) -> int | None:
+    """How many cells the reference terminal (:data:`REFERENCE_TERMINAL`) gives ``ch``: 1 or 2, or
+    ``None`` when that is not pinned, and the strict renderer refuses the frame (#2327).
+
+    Widths come from evidence, never from Unicode properties alone: two cells for
+    :data:`_TWO_CELL_BLOCKS`; one cell for the emoji blocks, and for the base allowlist
+    (:data:`_ONE_CELL_BLOCKS` minus marks, format and control characters and unassigned code
+    points, as :func:`_one_cell` reads it), where East Asian *wide* symbols (``✅``, ``⌛``) count
+    as one cell too because xterm.js's table draws them so, except :data:`_XTERM_NOT_ONE_CELL`.
+    Everything else is ``None``: combining marks, zero-width joiners and variation selectors
+    (which xterm.js joins to the cell before), format characters, every other script, U+FFFD."""
+    if " " <= ch <= "~":
+        return 1
+    code = ord(ch)
+    if _in(code, _TWO_CELL_BLOCKS):
+        return 2
+    if _in(code, _EMOJI_ONE_CELL_BLOCKS):
+        return 1
+    if _in(code, _XTERM_NOT_ONE_CELL) or not _in(code, _ONE_CELL_BLOCKS):
+        return None
+    if unicodedata.combining(ch) or unicodedata.category(ch) in _NOT_ONE_CELL_CATEGORIES:
+        return None
+    return 1
+
+
 def render_grid(data: bytes, rows: int, cols: int) -> list[str] | None:
     """The CURRENT grid, UNTRIMMED: exactly ``rows`` strings of exactly ``cols`` characters, one
     per cell, blanks included, every cell at the coordinate it was written to (#2056).
@@ -758,19 +906,24 @@ def render_grid(data: bytes, rows: int, cols: int) -> list[str] | None:
     same fail-closed trust checks (any control this module does not model exactly makes the whole
     frame untrusted) and without :func:`render`'s fallback to the frame before a trailing erase.
 
+    **Cell widths are modelled** (#2327), as the reference terminal draws them
+    (:func:`_cell_width`): a two-cell character is followed by :data:`WIDE_TAIL` in its second
+    cell, and the last cell of a row such a character did not fit in holds :data:`WRAP_PAD`. So a
+    row is still exactly ``cols`` characters, one per cell, but not all of them are text: a caller
+    must read them through ``federation.frames``, which knows both.
+
     ``None`` when there is nothing to trust: no data, a geometry outside
     ``1..MAX_ROWS × 1..MAX_COLS`` (refused, never clamped: a clamped grid would not have the rows
     it was asked for), an untrusted frame, or a frame whose columns are inexact: any character
-    written in it that a terminal does not draw in exactly one cell (:func:`_one_cell`). This
-    renderer gives every character one column, so one combining mark or wide character shifts
-    everything after it and can scroll text off this grid that the real screen still shows
-    whole. A caller that matches text by position (the secret mask of a shared frame) must never
-    be handed such a grid. A grid that is entirely blank IS returned; the caller decides what an
-    empty screen means.
+    written in it whose cell width is not pinned (a combining mark, a zero-width joiner or
+    variation selector, another script, U+FFFD). Its columns after it would not be the screen's,
+    and text the real screen shows whole could scroll off this grid. A caller that matches text by
+    position (the secret mask of a shared frame) must never be handed such a grid. A grid that is
+    entirely blank IS returned; the caller decides what an empty screen means.
     """
     if not data or not 1 <= rows <= MAX_ROWS or not 1 <= cols <= MAX_COLS:
         return None
-    screen = _feed_screen(data, rows, cols, colours=True)
+    screen = _feed_screen(data, rows, cols, colours=True, widths=True)
     if screen.untrusted is not None or screen.inexact is not None:
         return None
     return screen.full_rows()

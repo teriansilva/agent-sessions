@@ -774,16 +774,35 @@ def test_the_renderer_knows_which_characters_are_exactly_one_cell():
         assert not all(vtscreen._one_cell(ch) for ch in text), name
 
 
-@pytest.mark.parametrize("name", sorted(NOT_ONE_CELL))
+#: Not one cell, but their width is pinned to the reference terminal's (#2327): the strict
+#: renderer places them as xterm.js does (`test_vtscreen_cell_widths.py`), so they are exported.
+WIDTH_MODELLED = {
+    "a wide CJK character": ["before 中" + vtscreen.WIDE_TAIL + " after"],
+    "a fullwidth letter": ["before Ａ" + vtscreen.WIDE_TAIL + " after"],
+    "an emoji": ["before \U0001f600 after"],
+    "a Hangul syllable": ["before \ud55c" + vtscreen.WIDE_TAIL + " after"],
+}
+
+
+@pytest.mark.parametrize("name", sorted(set(NOT_ONE_CELL) - set(WIDTH_MODELLED)))
 def test_a_frame_holding_a_character_that_is_not_one_cell_wide_is_refused(name):
-    """This renderer gives every character one column. One that a terminal draws in none or in
-    two shifts everything after it, so the grid is not the screen: no export, no fallback."""
+    """A character a terminal draws in no column, or whose width is not pinned, shifts everything
+    after it, so the grid is not the screen: no export, no fallback."""
     text = NOT_ONE_CELL[name]
     assert vtscreen.render_grid(f"before {text} after".encode("utf-8", "replace"), 4, 40) is None
     paint(f"$ echo {text}\r\n".encode("utf-8", "replace"), 24, 80)
     assert refused() == "untrusted"
     # The readers that only need the text are unchanged: they still show the frame.
     assert vtscreen.render(f"x{text}y".encode("utf-8", "replace"), 4, 40) is not None
+
+
+@pytest.mark.parametrize("name", sorted(WIDTH_MODELLED))
+def test_a_frame_holding_a_character_of_pinned_width_is_exported_in_its_cells(name):
+    text = NOT_ONE_CELL[name]
+    grid = vtscreen.render_grid(f"before {text} after".encode(), 4, 40)
+    assert grid is not None and grid[0] == WIDTH_MODELLED[name][0].ljust(40)
+    export = export_of(f"$ echo {text}\r\n".encode(), 24, 80)
+    assert frames.transport_lines(list(export.grid))[0] == f"$ echo {text}"
 
 
 def test_a_wholly_visible_secret_behind_combining_marks_never_leaves_as_a_fragment():

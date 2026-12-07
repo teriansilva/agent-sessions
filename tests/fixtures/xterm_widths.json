@@ -1,0 +1,10 @@
+{
+ "_about": "Every range vtscreen._cell_width reads (#2327) and the width xterm.js gives it. Pinned to vtscreen by tests/test_vtscreen_cell_widths.py and to xterm.js, code point by code point, by web/src/lib/xtermCellWidths.test.ts. See xterm_cell_widths.PROVENANCE.md.",
+ "terminal": "xterm.js",
+ "version": "5.5.0",
+ "unicode": "6",
+ "two_cell": [[12288, 12329], [12336, 12350], [12353, 12438], [12443, 12543], [13312, 19903], [19968, 40959], [44032, 55203], [63744, 64255], [65281, 65376], [65504, 65510]],
+ "emoji_one_cell": [[127744, 128511], [128512, 128591], [128640, 128767], [129280, 129535], [129648, 129791]],
+ "base_one_cell": [[160, 255], [256, 591], [880, 1023], [1024, 1279], [8208, 8231], [8240, 8286], [8352, 8383], [8448, 8527], [8592, 8703], [8704, 8959], [8960, 9215], [9472, 9599], [9600, 9631], [9632, 9727], [9728, 9983], [9984, 10175], [10240, 10495], [11008, 11263], [119808, 120831]],
+ "base_not_one_cell": [[1155, 1158], [1160, 1161], [9001, 9002]]
+}

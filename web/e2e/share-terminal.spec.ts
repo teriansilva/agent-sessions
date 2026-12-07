@@ -66,7 +66,7 @@ const LEAD =
 const UNPROTECTED =
   "A secret that is cut off, one a program lays out across lines itself, or one we don't know about is not hidden.";
 const NOT_SHOWN =
-  "No screen is sent after a control we can't redraw exactly, such as an edit in the middle of a shell line, or while the screen shows any character outside plain Latin, Greek and Cyrillic text, punctuation, arrows, symbols and box drawing: emoji, CJK, Hangul, Arabic, Indic and similar scripts, or combining characters. An agent that draws emoji is often not viewable.";
+  "No screen is sent after a control we can't redraw exactly, such as an edit in the middle of a shell line, or while the screen shows a character we can't place exactly: combining accents, emoji joined or styled with an invisible character, and scripts such as Arabic, Indic or Thai. Chinese, Japanese and Korean text and single emoji are shown.";
 const DETAIL = "It is a picture of the screen as text. The peer cannot type, resize or scroll back.";
 const LIMIT_TEXT = `Know the limit${LEAD} ${UNPROTECTED}${NOT_SHOWN}${DETAIL}`;
 const UNAVAILABLE = "This screen can't be shown right now.";
@@ -490,6 +490,62 @@ test("the screen pane: head, banner, the frame with its columns intact and a mas
   expect(Math.abs(m.ruler - m.hundred)).toBeLessThan(0.75); // a 100-character line fills it exactly
   expect(Math.abs(m.cells - m.hundred)).toBeLessThan(0.75); // ...and so does one with a masked run
   expect(m.heights).toHaveLength(1); // every row the same height, the empty ones too
+  await noHorizontalOverflow(page);
+});
+
+test("CJK text takes two columns per character and emoji one, so the columns after them line up (#2327)", async ({
+  page,
+}) => {
+  const ruler = `+${"-".repeat(98)}+`;
+  // 100 cells: 47 two-cell characters, a masked two-cell one (two █), an emoji, a wide symbol.
+  const mixed = `|${"中文카".repeat(15)}中文${MASK.repeat(2)}😀✅|`;
+  await setup(page, (f) => {
+    withTerminals(f);
+    f.onRead = () => ({ json: frame({ lines: [ruler, mixed, "x"] }) });
+  });
+  const pane = await openScreen(page);
+  const text = pane.getByTestId("remote-screen-text");
+  await expect(text).toContainText("中文카");
+  const m = await text.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    const probe = document.createElement("span");
+    probe.style.font = cs.font;
+    probe.style.letterSpacing = cs.letterSpacing;
+    probe.style.whiteSpace = "pre";
+    probe.style.position = "absolute";
+    probe.textContent = "0".repeat(100);
+    el.append(probe);
+    const hundred = probe.getBoundingClientRect().width;
+    probe.remove();
+    const rows = [...el.children];
+    const span = (row: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(row);
+      return range.getBoundingClientRect();
+    };
+    // Where the last `|` of each row starts, from the row's left edge.
+    const lastBar = (row: Element) => {
+      const node = [...row.childNodes].at(-1)!;
+      const range = document.createRange();
+      range.setStart(node, node.textContent!.length - 1);
+      range.setEnd(node, node.textContent!.length);
+      return range.getBoundingClientRect().left - span(row).left;
+    };
+    const wide = [...rows[1].querySelectorAll("span")].filter((c) => /[\u4e00-\u9fff\uac00-\ud7a3]/u.test(c.textContent!));
+    return {
+      hundred,
+      bars: [lastBar(rows[0]), lastBar(rows[1])],
+      wide: wide.length,
+      wideWidths: [...new Set(wide.map((c) => Math.round((c.getBoundingClientRect().width / hundred) * 1000)))],
+    };
+  });
+  expect(m.wide).toBe(47);
+  expect(m.wideWidths).toEqual([20]); // every two-cell character is two columns (of 100) wide
+  // The last character of each row starts at column 100: the wide boxes took exactly the columns
+  // the owner's terminal gave them. (A row's text extent is not used: an emoji's glyph overflows
+  // its one-column box.)
+  expect(Math.abs(m.bars[0] - (m.hundred * 99) / 100)).toBeLessThan(0.75);
+  expect(Math.abs(m.bars[1] - m.bars[0])).toBeLessThan(0.75);
   await noHorizontalOverflow(page);
 });
 

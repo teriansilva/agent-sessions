@@ -1636,7 +1636,7 @@ def screen_export(key: str) -> ScreenExport:
     grid = vtscreen.render_grid(raw, rows, cols)
     if grid is None:
         raise ScreenUnavailable("untrusted", version)
-    if not any(row.strip() for row in grid):
+    if not any(row.replace(vtscreen.WRAP_PAD, " ").strip() for row in grid):
         raise ScreenUnavailable("empty", version)
     return ScreenExport(rows, cols, tuple(grid), version)
 

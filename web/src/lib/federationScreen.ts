@@ -136,9 +136,9 @@ const inRange = (v: unknown, max: number): v is number =>
  *  browser not trusting a shape it is about to index into. Every number the pane sizes, pads or
  *  loops by (`rows`, `cols`, each line's length) is checked here against the server's own bounds
  *  BEFORE anything is allocated from it: `rows` and `cols` must be whole numbers in range, there
- *  are no more lines than `rows`, and each line is a string of at most `cols` characters, measured
- *  without building anything as long as the line. Lines stay strings: they are only ever handed
- *  to React as text. */
+ *  are no more lines than `rows`, and each line is a string that takes at most `cols` cells (a
+ *  two-cell character counts two, #2327), measured without building anything as long as the line.
+ *  Lines stay strings: they are only ever handed to React as text. */
 export function screenFrame(raw: unknown): RemoteScreenFrame | null {
   if (!raw || typeof raw !== "object") return null;
   const x = raw as Record<string, unknown>;
@@ -151,19 +151,23 @@ export function screenFrame(raw: unknown): RemoteScreenFrame | null {
   return { fingerprint, cols, rows, lines: [...(lines as string[])], settled };
 }
 
-/** Whether `line` has at most `cols` characters (code points, as the server counts them). It
- *  stops at the first one past `cols`, so a line of any length costs at most `cols` steps. */
+/** Whether `line` takes at most `cols` cells, as the server counts them (`frames.line_cells`):
+ *  two for a two-cell character (`isTwoCell`), one for any other code point. It stops at the first
+ *  cell past `cols`, so a line of any length costs at most `cols` steps. */
 function fitsColumns(line: string, cols: number): boolean {
-  if (line.length <= cols) return true; // UTF-16 units: never fewer than the characters
+  // Every character is at least one UTF-16 unit and at most two cells.
+  if (line.length * 2 <= cols) return true;
   let n = 0;
   for (let i = 0; i < line.length; i++) {
     const unit = line.charCodeAt(i);
-    // A high surrogate followed by a low one is ONE character (an astral code point).
+    // A high surrogate followed by a low one is ONE character (an astral code point), one cell:
+    // no two-cell range lies outside the BMP.
     if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < line.length) {
       const next = line.charCodeAt(i + 1);
       if (next >= 0xdc00 && next <= 0xdfff) i++;
     }
-    if (++n > cols) return false;
+    n += twoCellUnit(unit) ? 2 : 1;
+    if (n > cols) return false;
   }
   return true;
 }
@@ -285,13 +289,32 @@ export function screenLines(frame: RemoteScreenFrame): string[] {
 /** One row as the pane draws it: runs of text the bundled monospace face has a glyph for, and
  *  every other character on its own (a `cell`).
  *
- *  A frame is a grid: one character per column. The bundled face is a Latin subset, so a masked
- *  run (`█`), a box-drawing line or any other character falls back to another font, whose advance
- *  is not this one's; left inline, everything after it on the row would drift off its column. The
- *  pane gives each such character a box exactly one column wide. Both kinds are handed to React
- *  as strings and end up as text nodes: nothing here inspects what a character means. */
-export type ScreenRun = string | { cell: string };
+ *  A frame is a grid: one character per column, except a two-cell character (CJK, kana, Hangul,
+ *  fullwidth forms: `isTwoCell`), which the owner's renderer placed in two columns (#2327). The
+ *  bundled face is a Latin subset, so a masked run (`█`), a box-drawing line or any other character
+ *  falls back to another font, whose advance is not this one's; left inline, everything after it
+ *  on the row would drift off its column. The pane gives each such character a box exactly one
+ *  column wide, or two for a two-cell one (`wide`). Both kinds are handed to React as strings and
+ *  end up as text nodes: nothing here inspects what a character means. */
+export type ScreenRun = string | { cell: string; wide?: true };
 const OUTSIDE_FACE = /[^\u0020-\u007e\u00a0-\u00ff]/u;
+/** The ranges the owner's renderer draws in two cells (`vtscreen._TWO_CELL_BLOCKS`), all in the
+ *  BMP. A test checks them against `tests/fixtures/xterm_widths.json`, which pytest pins to the
+ *  renderer. A mismatch could only misplace columns in this pane (the masks were applied by the
+ *  owner), and `screenFrame` bounds a line by the same count. */
+const TWO_CELL_RANGES: readonly (readonly [number, number])[] = [
+  [0x3000, 0x3029], [0x3030, 0x303e], [0x3041, 0x3096], [0x309b, 0x30ff], [0x3400, 0x4dbf],
+  [0x4e00, 0x9fff], [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xff01, 0xff60], [0xffe0, 0xffe6],
+];
+function twoCellUnit(unit: number): boolean {
+  if (unit < 0x3000) return false; // the common case: one comparison
+  for (const [lo, hi] of TWO_CELL_RANGES) if (unit >= lo && unit <= hi) return true;
+  return false;
+}
+/** Whether `ch` (one character) is drawn in two cells. */
+export function isTwoCell(ch: string): boolean {
+  return ch.length === 1 && twoCellUnit(ch.charCodeAt(0));
+}
 export function screenRuns(line: string): ScreenRun[] {
   if (!OUTSIDE_FACE.test(line)) return line ? [line] : [];
   const out: ScreenRun[] = [];
@@ -303,7 +326,7 @@ export function screenRuns(line: string): ScreenRun[] {
     }
     if (text) out.push(text);
     text = "";
-    out.push({ cell: ch });
+    out.push(isTwoCell(ch) ? { cell: ch, wide: true } : { cell: ch });
   }
   if (text) out.push(text);
   return out;
