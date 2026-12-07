@@ -78,6 +78,7 @@ def moved(now: object) -> str:
     """Why a drive card is out of date, by who drives the session now."""
     return {
         "mission": "a mission holds it now",
+        "room": "it is a bot in a room now",
         "commander": "the Commander took it over",
         "other": "another HQ conversation drives it now",
         "here": "HQ drives it from here now",
@@ -88,6 +89,8 @@ def _relation(view: dict, cid: str) -> str:
     who = view.get("who")
     if who == session_driver.MISSION:
         return "mission"
+    if who == session_driver.ROOM:
+        return "room"
     if who == session_driver.HQ:
         return "here" if view.get("cid") == cid else "other"
     if who == session_driver.COMMANDER and view.get("generation"):
@@ -102,8 +105,9 @@ def _drive_facts(key: str, cid: str, op_id: str) -> dict:
 
     rec = session_driver.record(key)
     held = missions.all_active_memberships().get(key)
+    room = session_driver._room(key)
     out = {
-        "driver": _relation(session_driver.view_of(key, rec, held), cid),
+        "driver": _relation(session_driver.view_of(key, rec, held, room), cid),
         "generation": int((rec or {}).get("generation") or 0),
         "bypass": session_driver.bypass_now(key),
     }

@@ -448,6 +448,34 @@ def session_transaction(key: str):
 
 
 @contextlib.contextmanager
+def session_claim(key: str):
+    """Hold the write fence across a change to THIS session's authorization that may turn out
+    to be NO change (#2527): an idempotent repeat, or a refusal.
+
+    `session_transaction` withdraws the session's native authority on entry, which is right when
+    the caller is certain to change who may write. A caller that first has to read whether there
+    is anything to change (a room binding a session it may already hold) would withdraw the
+    authority of work that was admitted correctly, for nothing. This holds the SAME lock and the
+    same cross-process fence, so the read and the change are ordered against every admission and
+    every other transaction exactly as there, and yields ``withdraw``: the caller calls it
+    BEFORE it writes an actual change. Not called, nothing is withdrawn and no epoch moves."""
+    with _lock, _authority_fence():
+        moved = False
+
+        def withdraw() -> None:
+            nonlocal moved
+            if not moved:
+                _withdraw_native_locked([key])  # before the change commits (#1897)
+                moved = True
+
+        try:
+            yield withdraw
+        finally:
+            if moved:
+                _bump_epoch_locked(key)
+
+
+@contextlib.contextmanager
 def sessions_transaction(keys):
     """Hold the write fence across a change affecting SEVERAL sessions, bumping each on exit.
 

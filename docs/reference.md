@@ -278,6 +278,8 @@ Storage: the three prompts that predate the catalog keep their existing prefs fi
 | `AGENT_SESSIONS_PRUNE_LOOP` | Kill-switch for the maintenance schedule (#1042). `0` ⇒ no scheduled maintenance runs on this server, whatever Settings → Maintenance → Prune → Schedule says (the card shows it); any other value (default) arms the loop, which still only runs a schedule the operator turned on with consent. Manual maintenance is unaffected. |
 | `AGENT_SESSIONS_AUTOMATIONS_DB` | The automations store (`~/.config/agent-sessions/automations.db`, `0600`): automations, consent receipts, slot claims, runs. Its scheduler lock is `<db>.owner.lock` beside it. |
 | `AGENT_SESSIONS_SPECIALISTS_DB` | The specialist pool (`~/.config/agent-sessions/specialists.db`, `0600`): specialists and their immutable versions (#1693). |
+| `AGENT_SESSIONS_ROOMS_DB` | Rooms (`~/.config/agent-sessions/rooms.db`, `0600`): each room's members, messages and the messages stored for its bots (#2527). |
+| `AGENT_SESSIONS_ROOMS_LOOP` | `0` stops the rooms dispatcher: messages to bots are stored and not submitted. Default on. |
 | `AGENT_SESSIONS_MISSION_PLANS_DB` | The mission-plan Library (`~/.config/agent-sessions/mission-plans.db`, `0600`): saved, slot-only mission plans and their immutable versions (#1924). |
 | `AGENT_SESSIONS_INSTANCE` | Label for running multiple instances on one host. |
 

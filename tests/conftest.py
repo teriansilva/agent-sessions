@@ -83,6 +83,7 @@ STORE_ENV_PATHS: dict[str, str] = {
     "AGENT_SESSIONS_WEBHOOK_INBOX": ".config/agent-sessions/webhook-inbox",  # #2481
     "AGENT_SESSIONS_SPECIALISTS_DB": ".config/agent-sessions/specialists.db",  # #1693
     "AGENT_SESSIONS_MISSION_PLANS_DB": ".config/agent-sessions/mission-plans.db",  # #1924
+    "AGENT_SESSIONS_ROOMS_DB": ".config/agent-sessions/rooms.db",  # #2527 rooms
     "AGENT_SESSIONS_SHARES_DB": ".config/agent-sessions/shares.db",  # #1404 public links
     "AGENT_SESSIONS_FEDERATION_DIR": ".config/agent-sessions/federation",  # #1246 peers
     "AGENT_SESSIONS_ARTIFACTS_DB": ".config/agent-sessions/artifact_store.db",  # #1932 artifacts
@@ -490,6 +491,8 @@ os.environ.setdefault("AGENT_SESSIONS_HQ_DISPATCH_LOOP", "0")
 os.environ.setdefault("AGENT_SESSIONS_HQ_TASK_NOTICES", "0")
 # The notify-route worker (#1841): a test drives `notify_routes.pass_once` itself.
 os.environ.setdefault("AGENT_SESSIONS_NOTIFY_ROUTES_LOOP", "0")
+# The rooms dispatcher (#2527): a test drives `rooms.pass_once` itself.
+os.environ.setdefault("AGENT_SESSIONS_ROOMS_LOOP", "0")
 # The automation scheduler (#1201) fires unattended work from the lifespan. No test that merely
 # enters the lifespan may start one; its tests drive `automation_loop.Scheduler.tick` directly and
 # opt back in with `monkeypatch.setenv("AGENT_SESSIONS_AUTOMATION_LOOP", "1")`.
@@ -1054,6 +1057,19 @@ def _isolate_mission_plans_db(tmp_path, monkeypatch) -> None:
     mission_plan_library.reset_schema_cache_for_test()
     yield
     mission_plan_library.reset_schema_cache_for_test()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_rooms_db(tmp_path, monkeypatch) -> None:
+    """Point the rooms store (#2527) at a per-test tmp file, like the stores above."""
+    from agent_sessions import rooms
+
+    monkeypatch.setenv(
+        "AGENT_SESSIONS_ROOMS_DB", str(tmp_path / ".config" / "agent-sessions" / "rooms.db")
+    )
+    rooms.reset_schema_cache_for_test()
+    yield
+    rooms.reset_schema_cache_for_test()
 
 
 @pytest.fixture(autouse=True)

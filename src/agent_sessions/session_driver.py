@@ -50,8 +50,8 @@ from .atomicjson import atomic_write_json, json_write_lock, read_json_doc
 
 log = logging.getLogger(__name__)
 
-HQ, COMMANDER, MISSION = "hq", "commander", "mission"
-#: What a stored record may say. ``mission`` is derived, never stored.
+HQ, COMMANDER, MISSION, ROOM = "hq", "commander", "mission", "room"
+#: What a stored record may say. ``mission`` and ``room`` are derived, never stored.
 STORED = frozenset({HQ, COMMANDER})
 #: The verbs an HQ drive request names (the catalog's `session.*` drive entries).
 VERBS = frozenset({"send", "interrupt", "withdraw", "adopt"})
@@ -63,6 +63,7 @@ TITLE_MAX = 120
 #: What a refused drive request says (the route answers 409 with it; the catalog reads stale).
 TAKEN_OVER = "the Commander took this session over"
 MISSION_HELD = "a mission holds this session"
+ROOM_HELD = "this session is a bot in a room"
 OTHER_CONVERSATION = "another HQ conversation drives this session"
 NOT_DRIVEN = "HQ does not drive this session"
 MOVED = "who drives this session changed"
@@ -250,6 +251,8 @@ def hand_back(key: str, generation: int) -> dict:
     def change(cur):
         if _held(key, missions):
             raise DriverError(409, MISSION_HELD)
+        if _room(key):
+            raise DriverError(409, ROOM_HELD)
         now = cur["generation"] if cur is not None else 0
         if now != generation:
             raise DriverError(409, "who drives this session changed; reload and choose again")
@@ -273,6 +276,8 @@ def adopt(
     def change(cur):
         if _held(key, missions):
             raise DriverError(409, MISSION_HELD)
+        if _room(key):
+            raise DriverError(409, ROOM_HELD)
         now = cur["generation"] if cur is not None else 0
         if now != generation:
             raise DriverError(409, MOVED)
@@ -325,11 +330,41 @@ def _held(key: str, missions) -> str | None:
     return held if isinstance(held, str) and held else None
 
 
-def view_of(key: str, rec: dict | None, held: str | None) -> dict:
-    """The driver as the header, HQ's tools and the session list read it. Pure."""
+def _room(key: str) -> str | None:
+    """The room ``key`` is a current bot of (#2527), or None. Raises when it can't be read: the
+    callers that admit (`check`, `adopt`, `hand_back`) then refuse."""
+    from . import rooms
+
+    return rooms.bot_room(key)
+
+
+def refuse_room_bot(key: str) -> None:
+    """A mission may not adopt a room's bot (#2527). Called INSIDE the adoption's fence, before
+    anything is written; an unreadable rooms store refuses too. Raises `missions.MissionError`
+    (409)."""
+    from . import missions
+
+    try:
+        room = _room(key)
+    except Exception as exc:  # noqa: BLE001 — unverifiable: adopt nothing
+        raise missions.MissionError(
+            f"whether this session is a bot in a room could not be read ({type(exc).__name__})",
+            status=503,
+        ) from None
+    if room:
+        raise missions.MissionError(
+            "this session is a bot in a room; remove it from the room first", status=409
+        )
+
+
+def view_of(key: str, rec: dict | None, held: str | None, room: str | None = None) -> dict:
+    """The driver as the header, HQ's tools and the session list read it. Pure. A mission's
+    hold comes first; a room's bot is the room's (#2527)."""
     gen = rec["generation"] if rec is not None else 0
     if held:
         return {"who": MISSION, "generation": gen, "mission_id": held, "cid": None}
+    if room:
+        return {"who": ROOM, "generation": gen, "room_id": room, "cid": None}
     if rec is None:
         return {"who": COMMANDER, "generation": 0, "cid": None, "since": None}
     out = {"who": rec["who"], "generation": gen, "cid": rec["cid"], "since": rec["since"]}
@@ -338,12 +373,14 @@ def view_of(key: str, rec: dict | None, held: str | None) -> dict:
     return out
 
 
-def row_fact(rec: dict | None, held: bool) -> dict:
+def row_fact(rec: dict | None, held: bool, room: bool = False) -> dict:
     """The driver as a `GET /api/sessions` row carries it (#2398): ``{"who": "hq" | "commander" |
     "mission", "task_label"?, "cid"?}``. A mission's is derived from the row's own membership
     stamp, so the badge and the mission tag can never disagree. Pure."""
     if held:
         return {"who": MISSION}
+    if room:
+        return {"who": ROOM}
     if rec is None or rec.get("who") != HQ:
         return {"who": COMMANDER}
     out: dict = {"who": HQ, "cid": rec.get("cid")}
@@ -359,9 +396,10 @@ def view(key: str) -> dict:
 
     try:
         held = _held(key, missions)
+        room = _room(key)
     except Exception:  # noqa: BLE001 — unreadable membership: never reported as HQ's
         return {"who": "unknown", "generation": None, "cid": None}
-    return view_of(key, record(key), held)
+    return view_of(key, record(key), held, room)
 
 
 def views(keys) -> dict[str, dict]:
@@ -371,11 +409,14 @@ def views(keys) -> dict[str, dict]:
 
     keys = list(keys)
     recs = records()
+    from . import rooms
+
     try:
         held = missions.all_active_memberships()
+        bots = rooms.bot_rooms()
     except Exception:  # noqa: BLE001
         return {k: {"who": "unknown", "generation": None, "cid": None} for k in keys}
-    return {k: view_of(k, recs.get(k), held.get(k)) for k in keys}
+    return {k: view_of(k, recs.get(k), held.get(k), (bots.get(k) or {}).get("id")) for k in keys}
 
 
 # ---- the session's own facts, read synchronously (inside the fence) -----------------------------
@@ -421,6 +462,8 @@ def check(key: str, binding: dict) -> tuple[bool, str]:
     try:
         if _held(key, missions):
             return False, MISSION_HELD
+        if _room(key):
+            return False, ROOM_HELD
         rec = record(key)
         if rec is None:
             return False, NOT_DRIVEN

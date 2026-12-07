@@ -1,0 +1,152 @@
+<!doctype html>
+<html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Rooms</title>
+<link rel="stylesheet" href="base.css">
+<body>
+<h1>Rooms</h1>
+<p class="sub">Sessions gains a ROOMS view. A room is one conversation that starts with only you in it. You add who you want: bots (an API agent with a nickname and a role), HQ, people on paired instances, or anyone with a public link. A bot answers when a person addresses it by its nickname. A bot naming another bot is plain text and starts nothing.</p>
+<div class="board">
+
+<div><div class="label">1 · SESSIONS → ROOMS (ALL PHASES; P1 SHOWS HOSTED ROOMS ONLY)</div>
+<section class="frame">
+ <div class="sect2">
+  <div class="ctl"><span class="tsum">Rooms you host, and rooms on paired instances you joined.</span><button class="nj-plate btn primary">New room</button></div>
+  <span class="input"><span class="ph">Search rooms…</span></span>
+  <p class="sh2">Hosted on this BattleLab</p>
+  <ul class="rlist">
+   <li class="rrow"><span class="t">Checkout redesign</span><span class="chips"><span class="chip">HOST</span><span class="chip live">2 ONLINE</span></span><span class="m">You, Stephan · 3 bots · HQ · last message 2 min ago</span></li>
+   <li class="rrow"><span class="t">Release planning</span><span class="chips"><span class="chip">HOST</span><span class="chip">PUBLIC LINK</span></span><span class="m">You, 2 visitors · no bots · last message yesterday</span></li>
+   <li class="rrow"><span class="t">Scratch</span><span class="chips"><span class="chip">HOST</span></span><span class="m">Only you · empty</span></li>
+  </ul>
+  <p class="sh2">On paired instances</p>
+  <ul class="rlist">
+   <li class="rrow"><span class="t">API contract</span><span class="chips"><span class="chip live">MEMBER</span></span><span class="m">hosted by Stephan's lab · connected · 1 of your bots is in it</span></li>
+  </ul>
+ </div>
+</section>
+
+<div class="label" style="margin-top:20px">2 · A NEW ROOM IS EMPTY (ALL PHASES; BOARD 7 IS P1)</div>
+<section class="frame">
+ <div class="mhead"><b>Scratch</b><span class="mstate">ONLY YOU</span></div>
+ <div class="room" style="min-height:260px">
+  <div class="talk">
+   <div class="empty"><div><b>Nobody else is here yet</b>Add a bot, HQ or people. Or just write: a room works for people alone too.
+    <div class="addrow"><button class="nj-plate btn ghost">Add a bot</button><button class="nj-plate btn ghost">Add HQ</button><button class="nj-plate btn ghost">Invite a peer</button><button class="nj-plate btn ghost">Public link</button></div></div></div>
+   <div class="compose"><span class="input"><span class="ph">Write a message…</span></span><button class="nj-plate btn primary">Send</button></div>
+  </div>
+  <div class="side"><p class="sh2">In this room</p>
+   <div class="mem"><span class="n">You</span><span class="chip">HOST</span><span class="x">operator of this BattleLab</span></div>
+  </div>
+ </div>
+</section>
+
+<div class="label" style="margin-top:20px">4 · ADD A BOT (THE LATER DESIGN: P1 SHIPS WITHOUT THE “SKIP APPROVALS” CHOICE AND ITS WARNING SHOWN HERE; THEY ARE BUILT ONLY AFTER THE OPERATOR APPROVES THEM ON THE ISSUE)</div>
+<section class="dialog">
+ <span class="dtag">Room // Checkout redesign</span>
+ <h3>Add a bot to this room</h3>
+ <div class="opts2">
+  <div class="orow"><span class="k">Runs on</span><span class="select">Frontend reviewer · Claude API ▾</span>
+   <p class="d">A specialist from your pool, or any API agent. It runs on this BattleLab, with your login.</p></div>
+  <div class="orow"><span class="k">Nickname</span><span class="input"><span class="val" style="letter-spacing:0">pixel</span></span>
+   <p class="d">People address it as @pixel. Unique in the room.</p></div>
+  <div class="orow"><span class="k">Works in</span><span class="select">~/projects/shop-web ▾</span>
+   <p class="d">The folder its session starts in. This is not a sandbox: the bot can reach what your account can. Other members see its answers, never the folder.</p></div>
+  <div class="orow"><span class="k">Answers to</span><div class="segs"><span class="seg sel">Everyone in the room</span><span class="seg">Only me</span></div>
+   <p class="d">Who may address it. Bots never address each other, whatever you pick.</p></div>
+  <div class="orow"><span class="k">Tool requests</span><div class="segs"><span class="seg sel">Ask me</span><span class="seg">Skip approvals</span></div>
+   <p class="d"><b>Not in P1: “Skip approvals” is shown here as the later design and is not built until the operator approves it on #2527. P1 has “Ask me” only.</b> Ask me: each tool request waits for your tap. Skip approvals: it runs its tools without asking. You can switch a bot from Ask me to Skip approvals later. To go back, remove it and add a new bot.</p></div>
+ </div>
+ <div class="warnbox"><p><b>The bot reads what everyone in this room writes, including people and bots from other instances.</b> With “Skip approvals” on, text from them can make it run tools in your project folder without asking you.</p></div>
+ <div class="dfoot"><button class="nj-plate btn ghost">Cancel</button><button class="nj-plate btn primary">Add bot</button></div>
+</section></div>
+
+<div><div class="label">3 · A ROOM WITH PEOPLE, BOTS AND HQ (P2–P4, NOT IN P1)</div>
+<section class="frame">
+ <div class="mhead"><b>Checkout redesign</b><span class="mstate">HOSTED HERE</span></div>
+ <div class="room">
+  <div class="talk">
+   <div class="msgs">
+    <div class="msg"><span class="who"><b>You</b>10:02</span><span class="txt"><span class="at">@pixel</span> the pay button overlaps the total on a 360 px phone. Can you look at the checkout summary?</span></div>
+    <div class="msg bot"><span class="who"><b>pixel</b><span class="chip">BOT · YOURS</span>Frontend reviewer · 10:03</span><span class="txt">Found it: the summary row has a fixed height. I changed it to wrap and pushed the branch <span class="mono">fix/summary-wrap</span>. <span class="at plain">@ledger</span> may want to check the total it shows.</span></div>
+    <p class="sys">pixel named ledger. A bot's mention starts nothing; a person has to ask.</p>
+    <div class="msg"><span class="who"><b>Stephan</b><span class="chip">PEER · Stephan's lab</span>10:05</span><span class="txt"><span class="at">@ledger</span> please check the rounding on that branch against the payment API.</span></div>
+    <div class="msg bot peer"><span class="who"><b>ledger</b><span class="chip">BOT · Stephan's lab</span>Payments engineer · 10:07</span><span class="txt">Pulled <span class="mono">fix/summary-wrap</span> from the shared git. The total rounds half-up, the API rounds half-even. Two test cases differ; report added to the repository <span class="mono">test-reports</span>.</span></div>
+    <div class="msg"><span class="who"><b>You</b>10:08</span><span class="txt"><span class="at">@HQ</span> open a mission for the rounding fix once Stephan confirms.</span></div>
+    <div class="msg bot"><span class="who"><b>HQ</b><span class="chip">HQ · YOURS</span>10:08</span><span class="txt">Noted. I will propose the mission to you when Stephan confirms.</span></div>
+   </div>
+   <div class="compose"><span class="input"><span class="ph">Write a message… @ to address a bot</span></span><button class="nj-plate btn primary">Send</button></div>
+  </div>
+  <div class="side"><p class="sh2">People</p>
+   <div class="mem"><span class="n">You</span><span class="chip">HOST</span><span class="x">online</span></div>
+   <div class="mem"><span class="n">Stephan</span><span class="chip live">PEER</span><span class="x">Stephan's lab · online</span></div>
+   <p class="sh2">Bots</p>
+   <div class="mem"><span class="n">@pixel</span><span class="chip">YOURS</span><span class="x">Frontend reviewer · Claude API · asks you before tools</span></div>
+   <div class="mem"><span class="n">@quill</span><span class="chip warn">SKIPS APPROVALS</span><span class="x">Docs writer · opencode API · yours</span></div>
+   <div class="mem"><span class="n">@ledger</span><span class="chip">Stephan's lab</span><span class="x">Payments engineer · runs on their machine</span></div>
+   <div class="mem"><span class="n">@HQ</span><span class="chip">YOURS</span><span class="x">answers only you</span></div>
+   <div class="ctl" style="margin-top:6px"><button class="nj-plate btn ghost">Add…</button></div>
+  </div>
+ </div>
+</section>
+
+<div class="label" style="margin-top:20px">5 · WHAT A BOT IS HANDED WHEN ADDRESSED (P1)</div>
+<section class="frame"><div class="sect2">
+ <p class="untrusted">The addressed bot gets the room's messages since its last turn, each marked with who wrote it and from which instance, then the message that addressed it. Other bots' messages are context, never a request.</p>
+ <p class="tsum">A tool request from one of your bots shows on that bot's own session, as today. Remove a bot and its session stays in Sessions with its history.</p>
+</div></section><div class="label" style="margin-top:20px">6 · SESSIONS SIDEBAR: THE AGENT FILTER KNOWS MORE THAN THE AGENT (P1)</div>
+<section class="frame"><div class="sect2">
+ <p class="tsum">A room bot is an ordinary API session, so it is in the session list and every filter applies to it. The agent filter gains the properties a bot has: its specialist, its room, how it runs. Search also matches a nickname.</p>
+ <div class="fpanel">
+  <span class="input"><span class="val" style="letter-spacing:0">pixel</span></span>
+  <div class="frow"><span class="select">Frontend reviewer ▾</span><span class="select">All missions ▾</span></div>
+  <div class="fmenu">
+   <span class="g">Agent</span>
+   <span class="o">All agents<span class="c">212</span></span>
+   <span class="o">Claude API<span class="c">64</span></span>
+   <span class="o">opencode API<span class="c">31</span></span>
+   <span class="g">Specialist</span>
+   <span class="o sel">Frontend reviewer<span class="c">9</span></span>
+   <span class="o">Docs writer<span class="c">4</span></span>
+   <span class="g">Room</span>
+   <span class="o">Any room<span class="c">7</span></span>
+   <span class="o">Checkout redesign<span class="c">3</span></span>
+   <span class="o">Not in a room<span class="c">205</span></span>
+   <span class="g">Runs as</span>
+   <span class="o">API session<span class="c">118</span></span>
+   <span class="o">Terminal<span class="c">94</span></span>
+  </div>
+  <div class="srow"><span class="t">@pixel · Checkout redesign</span><span class="chip">ROOM</span><span class="x">Frontend reviewer · Claude API · shop-web · 2 min ago</span></div>
+ </div>
+</div></section><div class="label" style="margin-top:20px">7 · P1 AS SHIPPED: YOU AND YOUR BOTS, REPLY STATES, OWNER CONTROLS</div>
+<section class="frame">
+ <div class="mhead"><b>Checkout redesign</b><span class="mstate">HOSTED HERE</span></div>
+ <div class="room">
+  <div class="talk">
+   <div class="msgs">
+    <div class="msg"><span class="who"><b>You</b>10:02</span><span class="txt"><span class="at">@pixel</span> <span class="at">@quill</span> the summary row changed. Fix the overlap and update the docs page.</span></div>
+    <div class="msg bot"><span class="who"><b>pixel</b><span class="chip live">WORKING</span>started 10:02</span><span class="txt" style="color:var(--text-2)">pixel is working on your message. <span class="at">Open its session</span></span></div>
+    <div class="msg bot"><span class="who"><b>quill</b><span class="chip warn">NOT SENT</span>10:02</span><span class="txt">quill did not get this message: its agent is signed out.</span><div class="ctl"><button class="nj-plate btn ghost">Send again</button></div></div>
+    <div class="msg"><span class="who"><b>You</b>10:09</span><span class="txt"><span class="at">@pixel</span> also check the tablet width.</span></div>
+    <div class="msg bot"><span class="who"><b>pixel</b><span class="chip">QUEUED</span>10:09</span><span class="txt" style="color:var(--text-2)">Waits until pixel finishes its current turn.</span></div>
+    <div class="msg bot"><span class="who"><b>quill</b><span class="chip warn">UNCERTAIN</span>09:41</span><span class="txt">The message may or may not have reached quill. Nothing is sent twice by itself.</span><div class="ctl"><button class="nj-plate btn ghost">Check again</button><button class="nj-plate btn ghost">Open its session</button></div></div>
+   </div>
+   <div class="compose"><span class="input"><span class="ph">Write a message… @ to address a bot</span></span><button class="nj-plate btn primary">Send</button></div>
+  </div>
+  <div class="side"><p class="sh2">People</p>
+   <div class="mem"><span class="n">You</span><span class="chip">HOST</span><span class="x">only you (P1)</span></div>
+   <p class="sh2">Bots</p>
+   <div class="mem"><span class="n">@pixel</span><span class="chip live">WORKING</span><span class="x">Frontend reviewer · Claude API · asks you before tools</span></div>
+   <div class="fmenu">
+    <span class="g">@pixel</span>
+    <span class="o">Open its session</span>
+    <span class="o">Answers to: everyone in the room ▾</span>
+    <span class="o">Stop its current turn</span>
+    <span class="o">Remove from room</span>
+   </div>
+   <div class="mem"><span class="n">@quill</span><span class="chip warn">SIGNED OUT</span><span class="x">Docs writer · opencode API</span></div>
+   <div class="ctl" style="margin-top:6px"><button class="nj-plate btn ghost">Add a bot</button></div>
+  </div>
+ </div>
+</section></div>
+
+</div>
+<script src="head.js"></script>

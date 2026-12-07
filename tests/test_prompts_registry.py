@@ -804,7 +804,7 @@ def test_every_id_used_by_a_call_site_is_declared():
 
 #: Registered prompts that are never a system message (#2341): their effective text travels to an
 #: agent INSIDE a turn, visibly marked. Each is pinned to the one module that reads it.
-TURN_PROMPTS = {"session_call": "voice_session.py"}
+TURN_PROMPTS = {"session_call": "voice_session.py", "room_bot": "rooms.py"}
 
 
 def test_every_declared_prompt_is_actually_reached():

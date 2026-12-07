@@ -65,6 +65,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Open in map / full screen, focus, minimise, arrange, close a window, close all | client | have (`show`, `screen`: a closed directive to the asking device only, applied once; #2102) |
 | Window cap, cluster layout, group-by | client | device (HQ answers carry Open / Open in map links) |
 | Compose box state, sent-message history, dictation, always-send-now | localStorage | device |
+| Rooms (#2527 P1): list, open, page messages; create, rename, archive, delete; post a message; add, change, remove a bot; send a refused message again; check an uncertain one | GET/POST /api/rooms, GET/PATCH/DELETE /api/rooms/{id}, GET/POST …/messages, POST …/bots, PATCH/DELETE …/bots/{mid}, POST …/dispatches/{did}/send-again, …/check | → #2527 (HQ joins a room as a member in P2; until then a room is the operator's own surface) |
 
 #### New session and projects
 | Capability | Route(s) | HQ |
@@ -843,6 +844,18 @@ DELETE /api/repos/{rid}                                                         
 GET    /api/repos/{rid}/items                                                     P4
 POST   /api/repos/{rid}/items                                                     never  # chooses what paired instances read once shared (P2)
 DELETE /api/repos/{rid}/items/{iid}                                               never  # destructive
+GET    /api/rooms                                                                #2527  # rooms (#2527 P1): HQ joins a room in P2
+POST   /api/rooms                                                                #2527
+GET    /api/rooms/{rid}                                                          #2527
+PATCH  /api/rooms/{rid}                                                          #2527
+DELETE /api/rooms/{rid}                                                          never  # destructive
+GET    /api/rooms/{rid}/messages                                                 #2527
+POST   /api/rooms/{rid}/messages                                                 #2527
+POST   /api/rooms/{rid}/bots                                                     #2527
+PATCH  /api/rooms/{rid}/bots/{mid}                                               #2527
+DELETE /api/rooms/{rid}/bots/{mid}                                               #2527
+POST   /api/rooms/{rid}/dispatches/{did}/send-again                              #2527
+POST   /api/rooms/{rid}/dispatches/{did}/check                                   #2527
 GET    /artifacts/{ref}                                                           n/a  # hosted bytes
 GET    /artifacts/{ref}/{rest:path}                                               n/a  # hosted bytes
 GET    /p/                                                                        n/a  # public share visitor surface

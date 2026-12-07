@@ -128,6 +128,7 @@ from .routes import prompts as prompts_routes
 from .routes import public_api as public_api_routes
 from .routes import pulse as pulse_routes
 from .routes import repos as repos_routes
+from .routes import rooms as rooms_routes
 from .routes import scrollback as scrollback_routes
 from .routes import sessions as sessions_routes
 from .routes import shares as shares_routes
@@ -508,6 +509,10 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
         from . import voice_callbacks
 
         voice_callbacks_task = asyncio.create_task(voice_callbacks.run())
+        # Rooms (#2527): submits a room's stored messages to its bots and posts their answers.
+        from . import rooms
+
+        rooms_task = asyncio.create_task(rooms.run())
         # Buffer-cap sweeper (#678): enforces the scrollback ring cap OFF the event loop
         # (periodic + kick-coalesced), so the byte pump never probes dtach sockets.
         cap_sweep_task = asyncio.create_task(scrollback.run_cap_sweeper())
@@ -716,6 +721,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
                 catalog_task,
                 feed_alerts_task,
                 voice_callbacks_task,
+                rooms_task,
                 cap_sweep_task,
                 mission_task,
                 usage_task,
@@ -987,6 +993,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     )
     # Shared artifact repositories (#2347 P1): the operator API, the same login + CSRF + Origin.
     repos_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
+    rooms_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     # Automations (#1201): same auth surface as missions; Run now dispatches with this registry.
     automations_routes.register(
         app, logged_in=_logged_in, csrf_guard=_csrf_guard, registry=registry

@@ -1228,7 +1228,9 @@ def _driver_said(turn: _Turn, view: dict) -> dict:
     """Who drives a session, as HQ is told (server facts)."""
     who = view.get("who")
     out = {
-        "who": {"hq": "hq", "commander": "you", "mission": "mission"}.get(str(who), "unknown"),
+        "who": {"hq": "hq", "commander": "you", "mission": "mission", "room": "room"}.get(
+            str(who), "unknown"
+        ),
     }
     if who == "hq":
         out["from_this_conversation"] = view.get("cid") == turn.cid

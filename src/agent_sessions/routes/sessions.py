@@ -37,6 +37,7 @@ from .. import (
     ptybridge,
     resource_limits,
     review,
+    rooms,
     runtime_cleanup,
     runtime_freeze,
     scanner,
@@ -388,6 +389,12 @@ async def _archive_reserved(prov, native, key, precondition=None) -> JSONRespons
     engines.invalidate_scan_cache()  # Claude moved the JSONL → next list must re-walk (#561)
     # An archived session no longer needs anyone: retract its notification now (#1086 P4).
     needs_you_notify.poke()
+    # A bot whose session is archived leaves its room (#2527). Best-effort: the archive stands,
+    # and a turn into an archived session is refused by the session itself.
+    try:
+        await asyncio.to_thread(rooms.session_archived, key)
+    except Exception:  # noqa: BLE001
+        log.warning("archive %s: its room membership was not ended", key, exc_info=True)
     return JSONResponse({"id": key, "archived": True})
 
 

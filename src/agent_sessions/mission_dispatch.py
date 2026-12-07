@@ -197,6 +197,7 @@ def fenced_adopt(mission_id: str, key: str, *, role: str = "primary") -> dict:
     with session_input.sessions_transaction(mission_fence.adoption_keys(mission_id, key)):
         # HQ stops driving it, inside the same fence (#2397): an HQ send admitted before this
         # ran; one after it is refused (its generation moved, the mission holds the session).
+        session_driver.refuse_room_bot(key)  # a room's bot is the room's (#2527)
         session_driver.mission_takes(key)
         return missions.adopt(mission_id, key, role=role)
 

@@ -1189,6 +1189,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                         with session_input.sessions_transaction(
                             mission_fence.adoption_keys(mission_id, key)
                         ):
+                            # A room's bot is the room's (#2527): refused inside the fence
+                            # a removal from the room commits in.
+                            session_driver.refuse_room_bot(key)
                             # HQ stops driving it in the same fence (#2397).
                             session_driver.mission_takes(key)
                             # THE TOKEN, not just the lock (#896 review 21). The heartbeat above
