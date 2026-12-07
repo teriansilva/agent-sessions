@@ -41,7 +41,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import agent_accounts
+from . import agent_accounts, agent_tokens
 from .atomicjson import atomic_write_json, json_write_lock
 
 VERSION = 1
@@ -75,9 +75,38 @@ class Launch:
     recipe: agent_accounts.Recipe
     home: Path
 
+    @property
+    def token_file(self) -> Path:
+        """Where this login's long-lived token is kept (#2515), stored or not."""
+        return agent_tokens.path(self.engine, self.account_id)
+
+    @property
+    def is_default(self) -> bool:
+        """The agent's default login (only a sign-in or a status check names it): its home is the
+        vendor's own, which a launch never names in the home variable."""
+        return self.account_id == DEFAULT
+
     def apply(self, env: dict[str, str]) -> None:
-        """Edit ``env`` in place: the account's home set, outranking credentials removed."""
-        fresh = agent_accounts.launch_env(self.recipe, self.home, env)
+        """Edit ``env`` in place: the account's home set, outranking credentials removed, and its
+        stored long-lived token (#2515) handed over."""
+        fresh = agent_accounts.launch_env(
+            self.recipe, self.home, env, agent_tokens.load_file(self.token_file)
+        )
+        env.clear()
+        env.update(fresh)
+
+
+def apply_login(prov, account: Launch | None, env: dict[str, str]) -> None:
+    """Edit a launch's ``env`` for the login it runs on: an account's home and token, or, on the
+    default login (``account`` None), the default login's stored long-lived token if there is one,
+    with the credentials that would outrank it removed (#2515, `default_token_env`). With no
+    token, nothing at all."""
+    if account is not None:
+        account.apply(env)
+        return
+    found = agent_tokens.default_token(prov)
+    if found is not None:
+        fresh = agent_accounts.default_token_env(found[0], env, found[1])
         env.clear()
         env.update(fresh)
 
@@ -202,6 +231,7 @@ def listing(prov) -> dict:
                 "label": acc["label"],
                 "created_at": acc.get("created_at"),
                 "problems": agent_accounts.problems(rec, home, shared),
+                "token": agent_tokens.stored(prov.engine_id, acc["id"]),
             }
         )
     return {
@@ -209,6 +239,10 @@ def listing(prov) -> dict:
         "new_sessions": pool.get("new_sessions", DEFAULT),
         "max_accounts": MAX_ACCOUNTS,
         "accounts": rows,
+        # #2515: whether this agent's sign-in keeps a long-lived token, and whether the default
+        # login has one. Booleans only.
+        "token_signin": bool(rec.token_login),
+        "default_token": agent_tokens.stored(prov.engine_id, DEFAULT),
     }
 
 
@@ -315,6 +349,8 @@ def remove(prov, account_id: str) -> None:
             pool["new_sessions"] = DEFAULT
 
     _mutate(change)
+    # Its sessions refuse for good, so its token can open nothing any more (#2515).
+    agent_tokens.remove(prov.engine_id, account_id)
 
 
 def set_new_sessions(prov, account_id: object) -> None:
@@ -344,6 +380,24 @@ def assignment(keys: Iterable[str]) -> str | None:
         if row is not None:
             return None if row["account"] == DEFAULT else row["account"]
     return None
+
+
+def session_account(prov, key: str) -> dict:
+    """Which login a session runs on, for its Sign-in button (#2515): ``{"account", "label"}``,
+    ``default`` for the default login (recorded or never assigned) and for an account that was
+    removed (its session refuses anyway; signing in the default is the useful offer). Labels and
+    ids only."""
+    _recipe_for(prov)
+    account_id = assignment([key]) if isinstance(key, str) and 0 < len(key) <= 200 else None
+    if account_id is not None:
+        try:
+            pool = _read()["engines"].get(prov.engine_id) or {"accounts": []}
+        except AccountRefused:
+            pool = {"accounts": []}
+        acc = next((a for a in pool["accounts"] if a["id"] == account_id), None)
+        if acc is not None:
+            return {"account": acc["id"], "label": acc["label"]}
+    return {"account": DEFAULT, "label": "default login"}
 
 
 # --- the launch ----------------------------------------------------------------------------------
@@ -466,8 +520,17 @@ def _record_new(engine: str, keys: list[str]) -> str:
 
 
 def for_signin(prov, account_id: str) -> Launch:
-    """The account a sign-in runs on: it must be in the pool and its home sound."""
+    """The account a sign-in runs on: it must be in the pool and its home sound. ``default``
+    (#2515) is the agent's default login, in the vendor's own home."""
     rec = _recipe_for(prov)
+    if account_id == DEFAULT:
+        return Launch(
+            engine=prov.engine_id,
+            account_id=DEFAULT,
+            label="default login",
+            recipe=rec,
+            home=agent_accounts.default_home(rec),
+        )
     try:
         pool = _read()["engines"].get(prov.engine_id) or {"accounts": []}
     except AccountRefused as exc:
@@ -493,9 +556,12 @@ def signed_in(prov, account_id: str) -> bool | None:
     gets a minimal environment, never the app's, and its own process group, ended on timeout.
     """
     rec = _recipe_for(prov)
-    home = agent_accounts.home(prov.engine_id, account_id)
-    if agent_accounts.problems(rec, home, agent_accounts.default_home(rec)):
-        return None
+    if account_id == DEFAULT:
+        home = agent_accounts.default_home(rec)
+    else:
+        home = agent_accounts.home(prov.engine_id, account_id)
+        if agent_accounts.problems(rec, home, agent_accounts.default_home(rec)):
+            return None
     try:
         binary = prov.entrypoint_path()
     except Exception:
@@ -505,7 +571,15 @@ def signed_in(prov, account_id: str) -> bool | None:
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "LANG": "C.UTF-8",
     }
-    env = agent_accounts.launch_env(rec, home, base)
+    token = agent_tokens.load(prov.engine_id, account_id)
+    if account_id == DEFAULT:
+        # The default login (#2515): its home variable only as the operator configured it (as its
+        # sessions see it), never introduced; a stored token outranks nothing left behind.
+        if os.environ.get(rec.home_env):
+            base[rec.home_env] = os.environ[rec.home_env]
+        env = agent_accounts.default_token_env(rec, base, token)
+    else:
+        env = agent_accounts.launch_env(rec, home, base, token)
     from .plugins.provider import forced_env
 
     try:

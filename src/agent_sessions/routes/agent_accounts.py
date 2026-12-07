@@ -9,6 +9,8 @@
 * ``PUT    /api/agent-accounts/{engine}/order`` ``{order}`` — the pool's order.
 * ``PUT    /api/agent-accounts/{engine}/new-sessions`` ``{account}`` — an account id, or
   ``default``: what NEW sessions of this agent start on.
+* ``GET    /api/agent-accounts/{engine}/session-account?key=`` — the login a session runs on
+  (id + label, ``default`` for the default login), for its Sign-in button (#2515).
 * ``POST   /api/agent-accounts/{engine}/{account}/status`` — ask the vendor's status command
   whether it is signed in (a subprocess: a POST, like the usage refresh).
 * ``POST   /api/agent-accounts/{engine}/{account}/signin/cancel`` — end a running sign-in.
@@ -84,6 +86,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, cfg, must_change) -> None:
             is not None
         ]
         return {"agents": [await _call(agent_account_store.listing, p) for p in provs]}
+
+    @app.get("/api/agent-accounts/{engine}/session-account", dependencies=read)
+    async def session_account(engine: str, key: str):
+        # #2515: the login a session's Sign-in button signs in. Id and label only.
+        prov = _provider(engine)
+        return await _call(agent_account_store.session_account, prov, key)
 
     @app.post("/api/agent-accounts/{engine}", dependencies=write)
     async def add_account(engine: str, request: Request):

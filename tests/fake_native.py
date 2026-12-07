@@ -76,6 +76,7 @@ Every frame received is appended to ``$PWD/native-frames.jsonl`` so tests can pr
 was written exactly once. ``--version`` prints a version above the protocol floors.
 """
 
+import hashlib
 import json
 import os
 import stat
@@ -93,6 +94,12 @@ LOG = os.path.join(os.getcwd(), "native-frames.jsonl")
 EXTRA: dict = {
     "battlelab_session": os.environ.get("BATTLELAB_SESSION"),
     "account_home": os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("CODEX_HOME"),
+    # And a digest of the long-lived login token it was handed (#2515), never the token.
+    "login_token": (
+        hashlib.sha256(os.environ["CLAUDE_CODE_OAUTH_TOKEN"].encode()).hexdigest()[:16]
+        if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
+        else None
+    ),
 }
 
 

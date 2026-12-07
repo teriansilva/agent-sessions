@@ -5,8 +5,9 @@ import { TOUCH_FLOOR } from "./touchTarget";
 
 // An API session's turn failed because the agent's login expired (`remedy: "signin"`, from Claude's
 // `error: authentication_failed`): next to the failed chip, a primary Sign in to the console agent
-// whose login the session uses, opening Settings → Agents setup at its waiting candidate
-// generation. Red on origin/main: the failed chip was all there was.
+// whose login the session uses. #2515: it signs in THAT session's own login (an account or the
+// default login) right there, on the account sign-in socket; it no longer opens the plugin setup
+// wizard ("review a new copy"). Red on origin/main: the button was a link to that wizard.
 const ENGINE = "claude-api";
 const SOURCE = ROSTER.engines.find((e) => e.id === ENGINE)!.api as { source: string };
 const LABEL = ROSTER.engines.find((e) => e.id === SOURCE.source)!.label as string;
@@ -36,76 +37,110 @@ async function setup(page: Parameters<typeof mockStructuredGuidance>[0], candida
   return plugins;
 }
 
-test("a sign-in failure offers Sign in to the console agent, and it opens that agent's setup", async ({ page }, testInfo) => {
-  const plugins = await setup(page);
-  await page.goto(`/s/${ENGINE}/${ID}`);
-  const turns = page.getByTestId("structured-turn");
-  await expect(turns).toHaveCount(2);
+async function signinSocket(page: Parameters<typeof mockStructuredGuidance>[0]) {
+  const sockets: string[] = [];
+  await page.routeWebSocket(/\/ws\/agent-accounts\//, (ws) => {
+    sockets.push(new URL(ws.url()).pathname);
+    ws.send(Buffer.from("Browser didn't open? Use the url below to sign in\r\nhttps://claude.ai/oauth/authorize?code=true\r\n"));
+  });
+  return sockets;
+}
 
-  // A failure without the remedy is unchanged: the chip, no Sign in.
-  await expect(turns.nth(0).getByTestId("structured-failed")).toBeVisible();
-  await expect(turns.nth(0).getByTestId("structured-signin")).toHaveCount(0);
+for (const login of [
+  { account: "a-11111111", label: "Max 2", says: "Signing in Max 2." },
+  { account: "default", label: "default login", says: `Signing in ${LABEL}’s default login.` },
+]) {
+  test(`Sign in on a failed turn signs in its own login in place (${login.account})`, async ({ page }, testInfo) => {
+    const plugins = await setup(page);
+    const lookups: string[] = [];
+    await page.route("**/api/agent-accounts/*/session-account*", (r) => {
+      lookups.push(new URL(r.request().url()).pathname + new URL(r.request().url()).search);
+      return r.fulfill({ json: { account: login.account, label: login.label } });
+    });
+    const sockets = await signinSocket(page);
+    await page.goto(`/s/${ENGINE}/${ID}`);
+    const turns = page.getByTestId("structured-turn");
+    await expect(turns).toHaveCount(2);
 
-  const failed = turns.nth(1);
-  const chip = failed.getByTestId("structured-failed");
-  await expect(chip).toHaveText(/^failed/);
-  const link = failed.getByRole("link", { name: `Sign in to ${LABEL}` });
-  await expect(link).toBeVisible();
-  await expect(link).toHaveAttribute("href", "/settings/agents/setup/new?plugin=" + SOURCE.source + "&generation=gen-new&step=signin");
-  expect(plugins.length).toBeGreaterThan(0);
+    // A failure without the remedy is unchanged: the chip, no Sign in.
+    await expect(turns.nth(0).getByTestId("structured-failed")).toBeVisible();
+    await expect(turns.nth(0).getByTestId("structured-signin")).toHaveCount(0);
 
-  // Right after the chip, inside the pane, not clipped.
-  const [chipBox, linkBox] = await Promise.all([chip.boundingBox(), link.boundingBox()]);
-  expect(linkBox!.y).toBeGreaterThanOrEqual(chipBox!.y + chipBox!.height - 1);
-  expect(linkBox!.x + linkBox!.width).toBeLessThanOrEqual((page.viewportSize()?.width ?? 0) + 1);
-  expect(linkBox!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
-  await page.screenshot({ path: testInfo.outputPath("signin-failed-turn.png"), fullPage: true });
+    const failed = turns.nth(1);
+    const chip = failed.getByTestId("structured-failed");
+    await expect(chip).toHaveText(/^failed/);
+    const button = failed.getByRole("button", { name: `Sign in to ${LABEL}` });
+    await expect(button).toBeEnabled();
+    // No wizard: no link, no "spare copy" note, no plugin catalog read.
+    await expect(failed.getByRole("link", { name: `Sign in to ${LABEL}` })).toHaveCount(0);
+    await expect(failed.getByText(/spare copy|review a new copy/)).toHaveCount(0);
+    expect(plugins).toEqual([]);
+    expect(lookups).toEqual([`/api/agent-accounts/${SOURCE.source}/session-account?key=${encodeURIComponent(`${ENGINE}:${ID}`)}`]);
 
-  // A real click (no overlay in the way) lands on that agent's setup.
-  await link.click();
-  await expect(page).toHaveURL(
-    new RegExp(`/settings/agents/setup/new\\?plugin=${SOURCE.source}&generation=gen-new&step=signin$`),
-  );
-});
+    // Right after the chip, inside the pane, not clipped, a real touch target.
+    const [chipBox, box] = await Promise.all([chip.boundingBox(), button.boundingBox()]);
+    expect(box!.y).toBeGreaterThanOrEqual(chipBox!.y + chipBox!.height - 1);
+    expect(box!.x + box!.width).toBeLessThanOrEqual((page.viewportSize()?.width ?? 0) + 1);
+    expect(box!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
 
-test("with only the active copy installed, Sign in says it opens setup and disables nothing", async ({ page }) => {
-  await setup(page, null);
-  const writes: string[] = [];
-  page.on("request", (r) => { if (r.method() !== "GET" && r.url().includes("/api/")) writes.push(r.url()); });
-  await page.goto(`/s/${ENGINE}/${ID}`);
-  const failed = page.getByTestId("structured-turn").nth(1);
-  const link = failed.getByRole("link", { name: `Sign in to ${LABEL}` });
-  await expect(link).toHaveAttribute("href", "/settings/agents/setup/new?plugin=" + SOURCE.source);
-  const note = failed.getByTestId("structured-signin-via-setup");
-  await expect(note).toContainText("review a new copy, then sign in there");
-  await expect(note).toContainText("keep running");
-  await link.click();
-  await expect(page).toHaveURL(new RegExp(`/settings/agents/setup/new\\?plugin=${SOURCE.source}$`));
-  // Opening setup is a navigation, never a disable / activate / any other write.
-  expect(writes.filter((u) => /\/api\/plugins\//.test(u))).toEqual([]);
-});
+    // A real click opens the sign-in right here, on that login's own socket; the URL stays put.
+    await button.click();
+    const panel = failed.getByTestId("structured-signin-terminal");
+    await expect(panel).toContainText(login.says);
+    await expect.poll(() => sockets).toEqual([`/ws/agent-accounts/${SOURCE.source}/${login.account}/signin`]);
+    await expect(page).toHaveURL(new RegExp(`/s/${ENGINE}/${ID}$`));
+    const panelBox = await panel.boundingBox();
+    expect(panelBox!.x + panelBox!.width).toBeLessThanOrEqual((page.viewportSize()?.width ?? 0) + 1);
+    await page.screenshot({ path: testInfo.outputPath(`signin-in-place-${login.account}.png`), fullPage: true });
 
-// #1852: the waiting candidate was a leftover installed from an OLDER catalog recipe. Signing in
-// there and enabling it replaced a newer host binary and disabled the API client. A stale copy is
-// never the target: Sign in opens a fresh setup from the current catalog instead.
-test("a stale leftover copy is never where Sign in goes", async ({ page }) => {
+    await failed.getByRole("button", { name: "Close sign-in" }).click();
+    await expect(failed.getByRole("button", { name: `Sign in to ${LABEL}` })).toBeVisible();
+  });
+}
+
+// A running agent keeps the login it started with: once the sign-in took, THIS session's worker is
+// stopped (confirming nothing runs) so the next message relaunches it on the new login.
+test("after a sign-in that took, the session's worker is stopped so the next message uses the new login", async ({ page }) => {
   await setup(page);
-  await page.route("**/api/plugins", (r) => r.fulfill({ json: {
-    plugins: [{ id: SOURCE.source, enabled: null, active: null, candidate: "gen-old",
-      generations: [{ id: "gen-old", review: { plugin_id: SOURCE.source, source: "bundled", recipe_digest: "a".repeat(64) } }] }],
-    catalog: [{ manifest: { identity: { id: SOURCE.source, label: LABEL, publisher: "p", version: "2.1.310" } }, digest: "b".repeat(64) }],
-    operations: [], feed: { state: "ready", sequence: 1, error: null },
-  } }));
+  await page.route("**/api/agent-accounts/*/session-account*", (r) =>
+    r.fulfill({ json: { account: "a-11111111", label: "Max 2" } }));
+  const posts: { path: string; body: string | null }[] = [];
+  await page.route("**/api/agent-accounts/*/a-11111111/status", (r) => {
+    posts.push({ path: new URL(r.request().url()).pathname, body: r.request().postData() });
+    return r.fulfill({ json: { signed_in: true } });
+  });
+  await page.route(`**/api/structured/sessions/*/stop`, (r) => {
+    posts.push({ path: new URL(r.request().url()).pathname, body: r.request().postData() });
+    return r.fulfill({ json: { containment: {} } });
+  });
+  await page.routeWebSocket(/\/ws\/agent-accounts\//, (ws) => {
+    ws.send(Buffer.from("\r\n✓ Signed in. BattleLab keeps this login for its sessions\r\n"));
+    setTimeout(() => ws.close({ code: 1000 }), 300);
+  });
   await page.goto(`/s/${ENGINE}/${ID}`);
   const failed = page.getByTestId("structured-turn").nth(1);
-  const link = failed.getByRole("link", { name: `Sign in to ${LABEL}` });
-  await expect(failed.getByTestId("structured-signin-via-setup")).toContainText("you don’t need to enable the new copy");
+  await failed.getByRole("button", { name: `Sign in to ${LABEL}` }).click();
+  await expect(failed.getByTestId("structured-signin-after")).toContainText("Send your message again");
+  expect(posts.map((p) => p.path)).toEqual([
+    `/api/agent-accounts/${SOURCE.source}/a-11111111/status`,
+    `/api/structured/sessions/${encodeURIComponent(`${ENGINE}:${ID}`)}/stop`,
+  ]);
+  expect(posts[1].body ?? "").toBe(""); // no confirmation: "nothing runs", rechecked by the worker
+});
+
+test("an agent that holds no accounts still offers its setup", async ({ page }) => {
+  await setup(page);
+  await page.route("**/api/agent-accounts/*/session-account*", (r) =>
+    r.fulfill({ status: 404, json: { detail: "this agent does not hold several accounts" } }));
+  await page.goto(`/s/${ENGINE}/${ID}`);
+  const link = page.getByTestId("structured-turn").nth(1).getByRole("link", { name: `Sign in to ${LABEL}` });
   await expect(link).toHaveAttribute("href", "/settings/agents/setup/new?plugin=" + SOURCE.source);
 });
 
 // The waiting copy had already passed verification, so setup opened it at Enable ("Ready to
-// enable", Verify / Enable): Sign in led to verification, never to a sign-in. Red on origin/main.
-test("Sign in opens the sign-in step even when the waiting copy is already verified", async ({ page }) => {
+// enable", Verify / Enable): its sign-in step led to verification, never to a sign-in. Since #2515
+// the failed turn no longer links here, but the setup wizard's own sign-in step still holds.
+test("setup's sign-in step opens even when the waiting copy is already verified", async ({ page }) => {
   await setup(page);
   const checks = ["binary", "version"];
   const review = {
@@ -123,8 +158,7 @@ test("Sign in opens the sign-in step even when the waiting copy is already verif
   } }));
   const writes: string[] = [];
   page.on("request", (r) => { if (r.method() !== "GET" && r.url().includes("/api/plugins")) writes.push(r.url()); });
-  await page.goto(`/s/${ENGINE}/${ID}`);
-  await page.getByTestId("structured-turn").nth(1).getByRole("link", { name: `Sign in to ${LABEL}` }).click();
+  await page.goto(`/settings/agents/setup/new?plugin=${SOURCE.source}&generation=gen-new&step=signin`);
   await expect(page.getByRole("heading", { name: "Connect your account" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start sign-in", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Ready to enable" })).toHaveCount(0);

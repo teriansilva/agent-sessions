@@ -356,6 +356,7 @@ GET    /api/agent-accounts                                                      
 POST   /api/agent-accounts/{engine}                                                P2
 PUT    /api/agent-accounts/{engine}/order                                          P2
 PUT    /api/agent-accounts/{engine}/new-sessions                                   P2
+GET    /api/agent-accounts/{engine}/session-account                                P2  # read: the login a session's Sign in signs in, id + label only (#2515)
 PATCH  /api/agent-accounts/{engine}/{account}                                      P2
 DELETE /api/agent-accounts/{engine}/{account}                                      P2
 POST   /api/agent-accounts/{engine}/{account}/status                               P2  # external: the vendor's status command

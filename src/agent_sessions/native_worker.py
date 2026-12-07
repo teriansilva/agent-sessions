@@ -622,21 +622,29 @@ def account_environment(config: dict, env: dict[str, str]) -> dict[str, str]:
     value = config.get("account")
     if value is None:
         return env
-    from . import agent_accounts
+    from . import agent_accounts, agent_tokens
 
-    if not isinstance(value, dict) or set(value) != {"kind", "home"}:
-        raise WorkerError("invalid account")
-    kind, home = value["kind"], value["home"]
-    rec = agent_accounts.recipe(kind) if isinstance(kind, str) else None
-    if (
-        rec is None
-        or not isinstance(home, str)
-        or not home.startswith("/")
-        or "\0" in home
-        or "\n" in home
+    def _path(raw: object) -> bool:
+        return isinstance(raw, str) and raw.startswith("/") and "\0" not in raw and "\n" not in raw
+
+    if not isinstance(value, dict) or set(value) not in (
+        {"kind", "home"},
+        {"kind", "home", "token"},
+        {"kind", "token"},
     ):
         raise WorkerError("invalid account")
-    return agent_accounts.launch_env(rec, Path(home), env)
+    kind = value["kind"]
+    rec = agent_accounts.recipe(kind) if isinstance(kind, str) else None
+    if rec is None or not all(_path(value[k]) for k in ("home", "token") if k in value):
+        raise WorkerError("invalid account")
+    # #2515: the login's long-lived token, opened here from its sealed file; absent or
+    # undecryptable is no token, and the launch runs as it did before tokens existed.
+    token = agent_tokens.load_file(value["token"]) if "token" in value else None
+    if "home" not in value:
+        # The default login with a stored token: outranking credentials removed and the token set;
+        # the home variable stays as the child's environment has it, never introduced.
+        return agent_accounts.default_token_env(rec, env, token)
+    return agent_accounts.launch_env(rec, Path(value["home"]), env, token)
 
 
 #: Listener passwords a 2.x child must never be handed (#2084): its ACP client mints its own

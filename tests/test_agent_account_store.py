@@ -178,6 +178,7 @@ def test_adding_an_account_builds_its_home_and_lists_no_path(pool):
         "label": "Max 2",
         "created_at": acc["created_at"],
         "problems": [],
+        "token": False,
     }
     assert str(agent_accounts.root()) not in json.dumps(listing)
     mode = stat.S_IMODE(os.stat(agent_accounts.root() / "state.json").st_mode)
@@ -373,9 +374,11 @@ def test_every_launch_seam_resolves_and_applies_the_account():
     assert "agent_account_store.for_launch" in terminal and "account=account_launch" in terminal
     headless = _source("headless_dispatch.py")
     assert "agent_account_store.for_launch" in headless
-    assert "account_launch.apply(env)" in headless
-    # The auth probe asks about the account's login, not the default one.
-    assert '{"env": dict(env)} if account_launch is not None' in headless
+    assert "agent_account_store.apply_login(prov, account_launch, env)" in headless
+    # The auth probe asks about the account's login (or a default login's token), not the
+    # default one's file.
+    assert "token_login = account_launch is not None or" in headless  # noqa: E501
+    assert '{"env": dict(env)} if token_login' in headless
     # The API seam (#2169): resolved in the web process, applied by the worker.
     native = _source("native_runtime.py")
     assert "agent_account_store.for_launch(binding.source" in native

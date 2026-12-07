@@ -57,6 +57,10 @@ class Recipe:
     clear_env: tuple[str, ...]
     login: tuple[str, ...]
     status: tuple[str, ...]
+    #: #2515: the sign-in that mints a long-lived token instead of a refreshing login, and the
+    #: variable a launch hands it in (`agent_tokens`). Empty: the vendor login, as before.
+    token_login: tuple[str, ...] = ()
+    token_env: str = ""
 
 
 def recipe(kind: str) -> Recipe | None:
@@ -231,9 +235,31 @@ def build(rec: Recipe, account_home: Path, shared_home: Path) -> None:
         raise AccountError("; ".join(found))
 
 
-def launch_env(rec: Recipe, account_home: Path, base: Mapping[str, str]) -> dict[str, str]:
+def default_token_env(rec: Recipe, base: Mapping[str, str], token: str | None) -> dict[str, str]:
+    """``base`` as a launch on the agent's DEFAULT login must see it once that login has a stored
+    long-lived token (#2515): every credential variable that would outrank it removed (as on an
+    account), and the token set. The home variable is left exactly as ``base`` has it: an
+    operator-configured one stays, and an unset one is never introduced (Claude would read another
+    global config file). Without a token, ``base`` unchanged. Pure."""
+    if not token or not rec.token_env:
+        return dict(base)
+    env = {k: v for k, v in base.items() if k not in rec.clear_env}
+    env[rec.token_env] = token
+    return env
+
+
+def launch_env(
+    rec: Recipe,
+    account_home: Path,
+    base: Mapping[str, str],
+    token: str | None = None,
+) -> dict[str, str]:
     """``base`` as a launch on this account must see it: the vendor's home variable set, and every
-    credential variable that would outrank the account's login removed. Pure."""
+    credential variable that would outrank the account's login removed. ``token`` (#2515) is the
+    account's stored long-lived token (`agent_tokens.load`), set in the recipe's ``token_env``
+    after the clearing. Pure."""
     env = {k: v for k, v in base.items() if k not in rec.clear_env}
     env[rec.home_env] = str(account_home)
+    if token and rec.token_env:
+        env[rec.token_env] = token
     return env

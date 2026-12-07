@@ -527,3 +527,50 @@ async def test_a_pick_changed_during_the_model_probe_runs_on_the_recorded_accoun
     _snap, done = await settle(key, turn)
     assert done["reply"] == "echo:hi"
     assert {f["account_home"] for f in frames(project)} == {str(home)}
+
+
+# --- #2515: a long-lived token signed in after the session started ------------------------------
+
+
+@pytest.mark.anyio
+async def test_a_token_signed_in_later_reaches_the_next_generation_after_stop(
+    host, project, configs, monkeypatch, tmp_path
+):
+    """The failed turn's Sign in stores the login's token, then stops THIS session's worker (with
+    the confirmation that nothing runs). The next message relaunches it, and that generation is
+    told where the token file is; never the token itself."""
+    from agent_sessions import agent_tokens
+
+    monkeypatch.setenv("AGENT_SESSIONS_TEMPLATE_SECRETS_KEY", str(tmp_path / "keys" / "k.key"))
+    account, home = _pick("claude", "B")
+    key = (await runtime.create_session(ENGINES["claude"], str(project), operation_id=ident()))[
+        "session_key"
+    ]
+    first = ident()
+    await runtime.submit_turn(key, operation_id=first, text="one")
+    await settle(key, first)
+    assert "token" not in configs[-1]["account"]  # no token yet: the config it always wrote
+    token = "sk-ant-oat01-" + "T" * 90
+    agent_tokens.save("claude", account, token)
+    await runtime.operator_stop(key)
+    launched = len(configs)
+    nxt = ident()
+    await runtime.submit_turn(key, operation_id=nxt, text="two")
+    snap, done = await settle(key, nxt)
+    assert done["reply"] == "echo:two"
+    assert len(configs) == launched + 1
+    assert configs[-1]["account"] == {
+        "kind": "claude-config-dir",
+        "home": str(home),
+        "token": str(agent_tokens.path("claude", account)),
+    }
+    assert token not in json.dumps(configs[-1])
+    # …and the relaunched agent really ran with it (the real worker opened the sealed file).
+    import hashlib
+
+    assert frames(project)[-1]["login_token"] == hashlib.sha256(token.encode()).hexdigest()[:16]
+    assert frames(project)[0]["login_token"] is None
+    # The worker can open it: the key file's path is a setting it is given.
+    assert configs[-1]["server_env"]["AGENT_SESSIONS_TEMPLATE_SECRETS_KEY"] == str(
+        tmp_path / "keys" / "k.key"
+    )

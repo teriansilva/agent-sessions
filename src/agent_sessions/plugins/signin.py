@@ -134,14 +134,27 @@ async def _flush(live: _Live, sock: WebSocket) -> None:
         del live.pending[: len(data)]
 
 
-async def _drive(live: _Live, terminal, ws: WebSocket) -> tuple[str, str | None]:
-    """Pump one sign-in across its sockets until it ends; return the operation outcome."""
+async def _drive(live: _Live, terminal, ws: WebSocket, capture=None) -> tuple[str, str | None]:
+    """Pump one sign-in across its sockets until it ends; return the operation outcome.
+
+    ``capture`` (#2515, an account sign-in that mints a long-lived token) sees every output chunk
+    first and returns what may reach the browser (``feed``), plus a closing line once the vendor
+    exits (``finish``)."""
     loop = asyncio.get_running_loop()
 
     async def output():
         while data := await terminal.read():
+            if capture is not None:
+                data = capture.feed(data)
+                if not data:
+                    continue
             await live.deliver(data)
-        return await terminal.proc.wait()
+        code = await terminal.proc.wait()
+        if capture is not None:
+            tail = capture.finish(code)
+            if tail:
+                await live.deliver(tail)
+        return code
 
     def outcome(code: int) -> tuple[str, str | None]:
         if code == 0:

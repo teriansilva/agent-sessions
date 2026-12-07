@@ -792,8 +792,11 @@ async def run(
         ):
             env.pop(name, None)  # incl. a specialist's notebook (#1693) and a capability (#1786)
         env.update(launch_env or {})
-        if account is not None:
-            account.apply(env)  # the account's home, and no credential that outranks its login
+        from . import agent_account_store
+
+        # The account's home, no credential that outranks its login, and its long-lived token;
+        # on the default login, only its token if one is stored (#2515).
+        agent_account_store.apply_login(launch_provider, account, env)
         env.update(forced)  # last: nothing assembled above may override the agent's isolation
 
     def create():

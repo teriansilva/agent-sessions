@@ -40,7 +40,9 @@ interface Pool {
   engine: string;
   new_sessions: string;
   max_accounts: number;
-  accounts: { id: string; label: string; created_at: number; problems: string[] }[];
+  accounts: { id: string; label: string; created_at: number; problems: string[]; token?: boolean }[];
+  token_signin?: boolean;
+  default_token?: boolean;
 }
 
 function pool(): Pool {
@@ -61,8 +63,8 @@ interface Calls {
   body: unknown;
 }
 
-async function mock(page: Page, listed: boolean) {
-  const state = pool();
+async function mock(page: Page, listed: boolean, over: Partial<Pool> = {}) {
+  const state = { ...pool(), ...over };
   const calls: Calls[] = [];
   await page.route("**/api/**", (r) => r.fulfill({ json: {} }));
   await page.route("**/api/config", (r) =>
@@ -231,4 +233,41 @@ test("adding an account opens the vendor's sign-in on that account's socket; clo
   await expect(output).toHaveCount(0);
   await expect.poll(() => calls.some((c) => c.path === `/api/agent-accounts/${CLAUDE.id}/a-33333333/signin/cancel`)).toBe(true);
   await assertNoHorizontalOverflow(s, "after sign-in");
+});
+
+// #2515: an agent whose sign-in keeps a long-lived token (Claude) lets the DEFAULT login sign in
+// here too, on its own socket; that is what stops a BattleLab without extra accounts from being
+// logged out every day. Red on origin/main: the default row had no Sign in.
+test("the default login signs in here when the agent keeps a long-lived token", async ({ page }) => {
+  const calls = await mock(page, true, {
+    token_signin: true,
+    accounts: [{ id: "a-11111111", label: "Max 2", created_at: 1, problems: [], token: true }],
+  });
+  const sockets: string[] = [];
+  await page.routeWebSocket(/\/ws\/agent-accounts\//, (ws) => {
+    sockets.push(new URL(ws.url()).pathname);
+    ws.send(Buffer.from("Visit https://claude.ai/oauth/authorize?code=demo to sign in\r\nPaste code here if prompted > "));
+  });
+  await page.goto(agentPath(CLAUDE.id));
+  const s = section(page);
+  const row = s.getByTestId("account-default");
+  await expect(row).toContainText("BattleLab keeps it for a year");
+  await expect(s.getByTestId("account-a-11111111")).toContainText("kept for a year");
+  await assertTargets(row.getByRole("button"));
+  await row.getByRole("button", { name: "Sign in" }).click();
+  await expect(row.getByRole("log", { name: "Sign-in output" })).toContainText("Paste code here if prompted");
+  await expect.poll(() => sockets).toEqual([`/ws/agent-accounts/${CLAUDE.id}/default/signin`]);
+  await assertNoHorizontalOverflow(s, "default sign-in");
+  await row.getByRole("button", { name: "Close sign-in" }).click();
+  await expect.poll(() => calls.some((c) => c.path === `/api/agent-accounts/${CLAUDE.id}/default/signin/cancel`)).toBe(true);
+  await row.getByRole("button", { name: "Check" }).click();
+  await expect.poll(() => calls.some((c) => c.path === `/api/agent-accounts/${CLAUDE.id}/default/status`)).toBe(true);
+});
+
+test("an agent without a long-lived token keeps the default login read-only", async ({ page }) => {
+  await mock(page, true);
+  await page.goto(agentPath(CLAUDE.id));
+  const row = section(page).getByTestId("account-default");
+  await expect(row).toContainText("BattleLab never changes it");
+  await expect(row.getByRole("button", { name: "Sign in" })).toHaveCount(0);
 });

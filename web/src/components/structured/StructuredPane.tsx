@@ -1296,6 +1296,7 @@ function TurnView({
   question,
   notSent,
   signinAgent,
+  signinKey,
 }: {
   folder?: string;
   turn: StructuredTurn;
@@ -1336,6 +1337,8 @@ function TurnView({
   /** The agent a `signin` failure signs in to (the session's console agent), or null while the
    *  roster cannot say which. */
   signinAgent?: string | null;
+  /** The session's logical key: which of `signinAgent`'s logins Sign in signs in (#2515). */
+  signinKey?: string;
 }) {
   const active = turn.state === "running" || turn.state === "awaiting_approval";
   const failed = ["failed", "interrupted", "uncertain", "unavailable"].includes(turn.state);
@@ -1594,7 +1597,7 @@ function TurnView({
               " BattleLab will not send it again by itself; check the folder before you repeat it."}
           </div>
           {turn.state === "failed" && turn.remedy === "signin" && !readOnly && signinAgent && (
-            <SigninLink agent={signinAgent} label={agent} />
+            <SigninLink agent={signinAgent} label={agent} sessionKey={signinKey ?? ""} />
           )}
         </div>
       )}
@@ -3850,6 +3853,7 @@ export function StructuredPane({
       canRemove={!!snap?.native?.withdraw && !pendingAnswerIds.has(t.turn_id)}
       question={questionFor(t)}
       signinAgent={signinAgent}
+      signinKey={key}
       notSent={t.not_sent && (
         <NotSentRow
           turn={t}

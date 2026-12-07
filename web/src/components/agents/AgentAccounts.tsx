@@ -11,7 +11,8 @@ import s from "./AgentAccounts.module.css";
 /** Settings → Agents → agent → Accounts (#1820 P1b).
  *
  *  Several logins of one agent. Each lives in a home only the vendor's CLI writes; BattleLab keeps
- *  a label and asks the CLI whether it is signed in. A NEW session starts on the account picked
+ *  a label and asks the CLI whether it is signed in. For an agent whose sign-in mints a long-lived
+ *  token (#2515, Claude), BattleLab keeps that token encrypted, the default login's included. A NEW session starts on the account picked
  *  here and keeps it; a running or older session never changes account from this page.
  *
  *  Renders nothing for an agent the server does not list (its manifest names no account kind), so
@@ -171,19 +172,67 @@ export function AgentAccounts({
                 {defaultUsage?.plan ? ` · ${defaultUsage.plan}` : ""}
               </span>
             ) : null}
-            <span className={s.meta}>The login {label} already has. BattleLab never changes it.</span>
+            <span className={s.meta}>
+              {pool.token_signin
+                ? pool.default_token
+                  ? `Signed in through BattleLab: kept for a year.`
+                  : `The login ${label} already has. Sign in here and BattleLab keeps it for a year, so it no longer expires every day.`
+                : `The login ${label} already has. BattleLab never changes it.`}
+            </span>
+            {pool.token_signin && <SignedState signed={signed[DEFAULT]} />}
           </div>
+          {pool.token_signin && (
+            <div className={s.actions}>
+              <button
+                className={button.primary}
+                type="button"
+                disabled={busy || signingIn === DEFAULT}
+                onClick={() => setSigningIn(DEFAULT)}
+              >
+                Sign in
+              </button>
+              <button
+                className={button.ghost}
+                type="button"
+                disabled={busy || signed[DEFAULT] === "checking"}
+                onClick={() => void check(DEFAULT)}
+              >
+                Check
+              </button>
+            </div>
+          )}
           {defaultUsage ? (
             <div className={s.usage}>
               <UsageWindows row={defaultUsage} threshold={threshold} compact />
             </div>
           ) : null}
+          {signingIn === DEFAULT && (
+            <div className={s.signin}>
+              <p className={s.meta}>
+                The vendor&apos;s own sign-in, for the default login. Nothing in this terminal is kept
+                or shown to HQ, except the login itself, which BattleLab keeps encrypted.
+              </p>
+              <SignInTerminal
+                target={accountSignIn(engine, DEFAULT)}
+                onEnded={() => {
+                  void check(DEFAULT);
+                  setNonce((n) => n + 1);
+                }}
+              />
+              <div className={p.row}>
+                <button className={button.ghost} type="button" onClick={() => setSigningIn(null)}>
+                  Close sign-in
+                </button>
+              </div>
+            </div>
+          )}
         </li>
         {pool.accounts.map((a) => (
           <AccountRow
             key={a.id}
             engine={engine}
             agentLabel={label}
+            tokenSignin={!!pool.token_signin}
             account={a}
             usage={usageOf(a.id)}
             threshold={threshold}
@@ -194,6 +243,7 @@ export function AgentAccounts({
             onSignIn={() => setSigningIn(a.id)}
             onSignInEnded={() => {
               void check(a.id);
+              setNonce((n) => n + 1);
             }}
             onCloseSignIn={() => setSigningIn(null)}
             onRename={(next) => run(() => api.renameAgentAccount(engine, a.id, next))}
@@ -220,6 +270,7 @@ export function AgentAccounts({
 function AccountRow({
   engine,
   agentLabel,
+  tokenSignin,
   account,
   usage,
   threshold,
@@ -235,6 +286,7 @@ function AccountRow({
 }: {
   engine: string;
   agentLabel: string;
+  tokenSignin: boolean;
   account: AgentAccount;
   usage?: AgentUsageRow;
   threshold: number;
@@ -252,16 +304,6 @@ function AccountRow({
   const [draft, setDraft] = useState(account.label);
   const [confirming, setConfirming] = useState(false);
   const problems = account.problems ?? [];
-  const state =
-    problems.length > 0
-      ? { tone: s.down, text: "Cannot be used" }
-      : signed === true
-        ? { tone: s.up, text: "Signed in" }
-        : signed === false
-          ? { tone: s.down, text: "Needs sign-in" }
-          : signed === "checking"
-            ? { tone: s.unknown, text: "Checking…" }
-            : { tone: s.unknown, text: signed === null ? "Could not check" : "Not checked" };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -307,10 +349,8 @@ function AccountRow({
             {usage.plan ? ` · ${usage.plan}` : ""}
           </span>
         ) : null}
-        <span className={s.state} role="status">
-          <i className={`${s.dot} ${state.tone}`} aria-hidden="true" />
-          {state.text}
-        </span>
+        <SignedState signed={signed} broken={problems.length > 0} />
+        {account.token && <span className={s.meta}>Signed in through BattleLab: kept for a year.</span>}
         {problems.length > 0 && (
           <ul className={s.problems}>
             {problems.map((x) => (
@@ -362,7 +402,8 @@ function AccountRow({
         <div className={s.signin}>
           <p className={s.meta}>
             The vendor&apos;s own sign-in, for this account only. Choose the account you want here, not
-            the one {agentLabel} already uses. Nothing in this terminal is kept or shown to HQ.
+            the one {agentLabel} already uses. Nothing in this terminal is kept or shown to HQ
+            {tokenSignin ? ", except the login itself, which BattleLab keeps encrypted." : "."}
           </p>
           <SignInTerminal target={accountSignIn(engine, account.id)} onEnded={onSignInEnded} />
           <div className={p.row}>
@@ -373,6 +414,25 @@ function AccountRow({
         </div>
       )}
     </li>
+  );
+}
+
+/** Whether a login is signed in, as its last Check answered. */
+function SignedState({ signed, broken = false }: { signed: Signed | undefined; broken?: boolean }) {
+  const state = broken
+    ? { tone: s.down, text: "Cannot be used" }
+    : signed === true
+      ? { tone: s.up, text: "Signed in" }
+      : signed === false
+        ? { tone: s.down, text: "Needs sign-in" }
+        : signed === "checking"
+          ? { tone: s.unknown, text: "Checking…" }
+          : { tone: s.unknown, text: signed === null ? "Could not check" : "Not checked" };
+  return (
+    <span className={s.state} role="status">
+      <i className={`${s.dot} ${state.tone}`} aria-hidden="true" />
+      {state.text}
+    </span>
   );
 }
 

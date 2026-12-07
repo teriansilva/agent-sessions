@@ -6,12 +6,12 @@ import { api } from "../../lib/api";
 import fixture from "../../test/roster.fixture.json";
 import type { EngineInfo, StructuredSnapshot, StructuredTurn } from "../../types/api";
 import type { PluginCatalog, PluginGeneration, PluginInstallation } from "../../types/plugins";
-import { signinPath } from "../agents/agentStatus";
 import { setupPath } from "../plugins/model";
 import { StructuredPane } from "./StructuredPane";
 
 /** A turn that failed on the agent's login (`remedy: "signin"`) offers Sign in to the console
- *  agent whose login the session uses, read from the roster's `api.source`. */
+ *  agent whose login the session uses, read from the roster's `api.source` — and since #2515 it
+ *  signs in that session's own login in place, never through the plugin setup wizard. */
 
 vi.mock("../../lib/api", async () => {
   const actual = await vi.importActual<typeof import("../../lib/api")>("../../lib/api");
@@ -24,6 +24,7 @@ vi.mock("../../lib/api", async () => {
       templates: vi.fn(),
       templateVariables: vi.fn(() => Promise.resolve({ variables: [], limits: {} })),
       plugins: vi.fn(),
+      agentSessionAccount: vi.fn(),
       session: vi.fn(() => new Promise(() => {})),
     },
   };
@@ -100,23 +101,25 @@ afterEach(() => {
   resetRoster();
 });
 
-test("a sign-in failure offers Sign in to the source console agent, by its label", async () => {
+test("a sign-in failure signs in the session's own login, in place, with no setup wizard", async () => {
   vi.mocked(api.structuredSnapshot).mockResolvedValue(snap([turn({ remedy: "signin" })]));
+  vi.mocked(api.agentSessionAccount).mockResolvedValue({ account: "a-11111111", label: "Max 2" });
   renderPane();
-  const link = await screen.findByRole("link", { name: `Sign in to ${SOURCE.label}` });
+  const button = await screen.findByRole("button", { name: `Sign in to ${SOURCE.label}` });
   expect(screen.getByTestId("structured-failed")).toHaveTextContent("failed");
-  await waitFor(() => expect(api.plugins).toHaveBeenCalled());
-  expect(link).toHaveAttribute("href", setupPath({ plugin: SOURCE.id }));
+  await waitFor(() => expect(button).toBeEnabled());
+  expect(api.agentSessionAccount).toHaveBeenCalledWith(SOURCE.id, KEY);
+  expect(screen.queryByRole("link", { name: `Sign in to ${SOURCE.label}` })).toBeNull();
+  expect(screen.queryByText(/spare copy/)).toBeNull();
+  expect(api.plugins).not.toHaveBeenCalled();
 });
 
-test("a waiting candidate generation is where Sign in goes", async () => {
-  vi.mocked(api.plugins).mockResolvedValue(catalog({ active: "g-active", candidate: "g-new" }));
+test("an agent that holds no accounts still offers its setup", async () => {
   vi.mocked(api.structuredSnapshot).mockResolvedValue(snap([turn({ remedy: "signin" })]));
+  vi.mocked(api.agentSessionAccount).mockRejectedValue(new Error("404"));
   renderPane();
   const link = await screen.findByRole("link", { name: `Sign in to ${SOURCE.label}` });
-  await waitFor(() =>
-    expect(link).toHaveAttribute("href", setupPath({ plugin: SOURCE.id, generation: "g-new", step: "signin" })),
-  );
+  expect(link).toHaveAttribute("href", setupPath({ plugin: SOURCE.id }));
 });
 
 test.each([
@@ -128,7 +131,7 @@ test.each([
   renderPane();
   await screen.findByTestId("structured-reply");
   expect(screen.queryByTestId("structured-signin")).toBeNull();
-  expect(api.plugins).not.toHaveBeenCalled();
+  expect(api.agentSessionAccount).not.toHaveBeenCalled();
 });
 
 test("a read-only view offers no Sign in", async () => {
@@ -138,53 +141,4 @@ test("a read-only view offers no Sign in", async () => {
   renderPane();
   await screen.findByTestId("structured-failed");
   expect(screen.queryByTestId("structured-signin")).toBeNull();
-});
-
-test("signinPath never sends sign-in to the active generation", () => {
-  const id = SOURCE.id;
-  expect(signinPath(id, null)).toBe(setupPath({ plugin: id }));
-  expect(signinPath(id, catalog({ active: "g-active", candidate: "g-active" }))).toBe(setupPath({ plugin: id }));
-  expect(signinPath(id, catalog({ active: "g-active", candidate: null }))).toBe(setupPath({ plugin: id }));
-  expect(signinPath(id, catalog({ active: "g-active", candidate: "g-gone" }))).toBe(setupPath({ plugin: id }));
-  expect(signinPath(id, catalog({ active: null, candidate: "g-new" }))).toBe(
-    setupPath({ plugin: id, generation: "g-new", step: "signin" }),
-  );
-});
-
-/** #1852: a leftover copy installed from an older catalog recipe is never the sign-in target. */
-function withCandidate(review: Partial<PluginGeneration["review"]> | null, entry?: { digest: string; installable?: boolean }) {
-  const data = catalog({ active: null, candidate: "g-old" });
-  data.plugins[0].generations = [
-    { id: "g-old", review: review && { plugin_id: SOURCE.id, source: "signed", recipe_digest: "old", ...review } } as unknown as PluginGeneration,
-  ];
-  data.catalog = entry ? [{ manifest: { identity: { id: SOURCE.id, label: SOURCE.label, publisher: "p", version: "2" } }, ...entry }] : [];
-  return data;
-}
-
-test("signinPath skips a stale candidate and keeps a current, local or uncatalogued one", () => {
-  const id = SOURCE.id;
-  const atGeneration = setupPath({ plugin: id, generation: "g-old", step: "signin" });
-  expect(signinPath(id, withCandidate({}, { digest: "new" }))).toBe(setupPath({ plugin: id }));
-  expect(signinPath(id, withCandidate({ source: "bundled" }, { digest: "new" }))).toBe(setupPath({ plugin: id }));
-  expect(signinPath(id, withCandidate({}, { digest: "old" }))).toBe(atGeneration);
-  expect(signinPath(id, withCandidate({ source: "local" }, { digest: "new" }))).toBe(atGeneration);
-  expect(signinPath(id, withCandidate({}, { digest: "new", installable: false }))).toBe(atGeneration);
-  expect(signinPath(id, withCandidate({}))).toBe(atGeneration);
-  // A once-enabled copy is a kept version, not a leftover.
-  const kept = withCandidate({}, { digest: "new" });
-  kept.operations = [{ plugin_id: id, kind: "activate", state: "complete", generation_id: "g-old" } as PluginCatalog["operations"][number]];
-  expect(signinPath(id, kept)).toBe(atGeneration);
-});
-
-test("a stale candidate's Sign in opens a fresh setup and says the new copy need not be enabled", async () => {
-  vi.mocked(api.plugins).mockResolvedValue(withCandidate({}, { digest: "new" }));
-  vi.mocked(api.structuredSnapshot).mockResolvedValue(snap([turn({ remedy: "signin" })]));
-  renderPane();
-  const note = await screen.findByTestId("structured-signin-via-setup");
-  expect(note).toHaveTextContent("No current spare copy");
-  expect(note).toHaveTextContent("you don’t need to enable the new copy");
-  expect(screen.getByRole("link", { name: `Sign in to ${SOURCE.label}` })).toHaveAttribute(
-    "href",
-    setupPath({ plugin: SOURCE.id }),
-  );
 });

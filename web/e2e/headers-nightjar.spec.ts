@@ -13,9 +13,13 @@
  */
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
+import { ROSTER } from "./roster";
 import { ID, mockStructuredGuidance } from "./structuredGuidanceFixture";
 import { setupBench } from "./terminal/harness";
 import { TOUCH_FLOOR } from "./touchTarget";
+
+const CODEX_API_BADGE = (ROSTER.engines.find((e) => e.id === "codex-api") as unknown as { display: { badge: string } })
+  .display.badge;
 
 const ENGINE = "claude";
 const UUID = "ffffffff-1111-2222-3333-444444444444";
@@ -403,6 +407,9 @@ test.describe("the session head on a touch tablet (#1589)", () => {
       await desk.page.goto(`/s/codex-api/${ID}`);
       const deskHead = sessionHead(desk.page);
       await expect(deskHead.locator("[data-head-action]").first()).toBeVisible();
+      // The badge reads the id's first two letters ("CO") until the roster arrives: read the
+      // desktop's facts only once they show the roster's badge, as the tablet's already do.
+      await expect(deskHead.locator('[class*="headLeft"]')).toContainText(new RegExp(CODEX_API_BADGE, "i"));
       const deskFacts = (await factsOf(deskHead)).text;
       const full = await headActionNames(desk.page, deskHead);
       await desk.ctx.close();

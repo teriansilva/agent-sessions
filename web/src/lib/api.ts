@@ -288,6 +288,8 @@ export interface AgentAccount {
   label: string;
   created_at?: number | null;
   problems?: string[];
+  /** #2515: BattleLab keeps a long-lived token for this login (signed in through BattleLab). */
+  token?: boolean;
 }
 export interface AgentAccountPool {
   engine: string;
@@ -297,6 +299,9 @@ export interface AgentAccountPool {
   accounts: AgentAccount[];
   /** Set when the account store could not be read; nothing else is then known. */
   error?: string;
+  /** #2515: this agent's sign-in keeps a long-lived token, and whether the default login has one. */
+  token_signin?: boolean;
+  default_token?: boolean;
 }
 
 export class ApiError extends Error {
@@ -1803,6 +1808,12 @@ export const api = {
   /** Asks the vendor's own status command (a subprocess): true, false, or null for unknown. */
   agentAccountStatus: (engine: string, account: string) =>
     mutateJson<{ signed_in: boolean | null }>("POST", `/api/agent-accounts/${enc(engine)}/${enc(account)}/status`),
+  /** Which login a session runs on (#2515): an account id + label, or "default". 404 for an
+   *  agent that holds no accounts. */
+  agentSessionAccount: (engine: string, key: string) =>
+    getJson<{ account: string; label: string }>(
+      `/api/agent-accounts/${enc(engine)}/session-account?key=${encodeURIComponent(key)}`,
+    ),
   cancelAgentAccountSignin: (engine: string, account: string) =>
     mutateJson<{ closed: boolean }>("POST", `/api/agent-accounts/${enc(engine)}/${enc(account)}/signin/cancel`),
   agentAccountSigninCallback: (engine: string, account: string, url: string) =>

@@ -83,6 +83,7 @@ from functools import partial
 from . import (
     agent_account_store,
     agent_env,
+    agent_tokens,
     agent_tools,
     engine_auth,
     engines,
@@ -876,8 +877,10 @@ async def dispatch(
             *artifact_broker.ALL_ENV_KEYS,
         ):
             env.pop(name, None)  # incl. a specialist's notebook (#1693) and a capability (#1786)
-        if account_launch is not None:
-            account_launch.apply(env)  # #1820: the account's home, no credential outranking it
+        # #1820: the account's home, no credential outranking it; #2515: the login's long-lived
+        # token (the default login's too).
+        agent_account_store.apply_login(prov, account_launch, env)
+        token_login = account_launch is not None or agent_tokens.default_token(prov) is not None
         # OWNERSHIP STARTS HERE, not at `transfer()` (#898 review 5, finding 2).
         #
         # The moment `create_subprocess_exec` is entered, the lock fd may already have been
@@ -980,7 +983,7 @@ async def dispatch(
                     gate=_probe_gate,
                     # The launch's own environment (`check`'s contract): on an account, the probe
                     # asks about that login, not the default one.
-                    **({"env": dict(env)} if account_launch is not None else {}),
+                    **({"env": dict(env)} if token_login else {}),
                 ),
             )
         try:

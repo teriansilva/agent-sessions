@@ -247,6 +247,14 @@ every account, the Default login included, with its email and a meter per window
 account for new sessions switches **Usage**, the dashboard and the usage alerts to that account.
 Every account is asked on the usual 15-minute sweep, or when you press Refresh.
 
+**Signing in to Claude Code.** Press **Sign in** on an account, or on the Default login, and approve
+it in the browser tab that opens. BattleLab then keeps that login for its sessions for a year, so
+it no longer runs out every day. (Claude Code's normal login refreshes itself, and with many
+sessions running at once those refreshes trip over each other and log every session out.) The
+login is stored encrypted on this machine, never shown again and never sent anywhere else. If a
+session's turn fails because its login ran out, the **Sign in** button under that turn signs in
+exactly the account the session uses, right there.
+
 **Agents › Defaults** holds the default agent, the permission-bypass default, and **Usage
 alerts**: the **Alert at** threshold and whether you are notified.
 

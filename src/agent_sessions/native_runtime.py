@@ -550,13 +550,21 @@ def _entrypoint(source) -> tuple[str, dict]:
     return ep.path, api_source.selection(ep, source.trust)
 
 
+#: Path settings whose NAME looks secret but whose value is only a path. The template-secrets key
+#: file's location lets the worker open a login's sealed long-lived token (#2515); the file itself
+#: is this same user's, readable by the worker either way.
+_SERVER_ENV_PATHS = frozenset({"AGENT_SESSIONS_TEMPLATE_SECRETS_KEY"})
+
+
 def _server_env() -> dict[str, str]:
     """Path settings the worker needs to resolve the SAME shared state; no secrets."""
     keep = {}
     for key, value in os.environ.items():
         if not key.startswith("AGENT_SESSIONS_"):
             continue
-        if any(word in key for word in ("SECRET", "PASSWORD", "TOKEN", "KEY", "HASH", "TOTP")):
+        if key not in _SERVER_ENV_PATHS and any(
+            word in key for word in ("SECRET", "PASSWORD", "TOKEN", "KEY", "HASH", "TOTP")
+        ):
             continue
         keep[key] = value
     return keep
@@ -621,12 +629,23 @@ def _account_id(account) -> object:
     return account.account_id
 
 
-def _account_config(account) -> dict | None:
-    """What the worker needs to apply ``account``: the reviewed recipe's kind and the home's path.
-    Never anything read from the home."""
+def _account_config(account, source=None) -> dict | None:
+    """What the worker needs to apply ``account``: the reviewed recipe's kind, the home's path and
+    the path of its long-lived token file when one is stored (#2515; the worker opens it, so the
+    token itself is never in the config). Never anything read from the home. On the default
+    login (``account`` None), ``{"kind", "token"}`` when ``source`` has a stored default token,
+    else None: the config it always wrote."""
+    from . import agent_accounts, agent_tokens
+
     if account is None:
-        return None
-    return {"kind": account.recipe.kind, "home": str(account.home)}
+        rec = agent_accounts.recipe(getattr(getattr(source, "manifest", None), "accounts_kind", ""))
+        if rec is None or not rec.token_env or not agent_tokens.stored(source.engine_id, "default"):
+            return None
+        return {"kind": rec.kind, "token": str(agent_tokens.path(source.engine_id, "default"))}
+    config = {"kind": account.recipe.kind, "home": str(account.home)}
+    if account.recipe.token_env and agent_tokens.stored(account.engine, account.account_id):
+        config["token"] = str(account.token_file)
+    return config
 
 
 def _launch_locked(
@@ -763,7 +782,7 @@ def _launch_generation(
     if forced:
         # Applied by the worker LAST over its child's environment (`forced_environment`).
         config["forced_env"] = forced
-    account_config = _account_config(account)
+    account_config = _account_config(account, binding.source)
     if account_config is not None:
         # Applied by the worker before the forced tree (`account_environment`). Absent on the
         # default login, so a launch without an account writes the config it always did.

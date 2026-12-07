@@ -425,9 +425,13 @@ async def spawn(
         except EngineError as exc:
             raise ProcessError(str(exc)) from None
         if account is not None:
-            # The account's home, under the agent's own isolation (which still wins).
-            agent_env = {account.recipe.home_env: str(account.home), **agent_env}
-            inner = [prov.entrypoint_path(), *account.recipe.login]
+            # The account's home, under the agent's own isolation (which still wins). The default
+            # login's home variable only as the operator configured it, never introduced (#2515):
+            # Claude given CLAUDE_CONFIG_DIR=~/.claude would read another global config file.
+            if not account.is_default or os.environ.get(account.recipe.home_env):
+                agent_env = {account.recipe.home_env: str(account.home), **agent_env}
+            # #2515: a recipe with a long-lived token signs in by minting one.
+            inner = [prov.entrypoint_path(), *(account.recipe.token_login or account.recipe.login)]
         else:
             inner = _argv(prov, purpose, cwd, native_id, operation_id)
         argv = _wrapped(

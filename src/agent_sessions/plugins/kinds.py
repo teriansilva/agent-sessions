@@ -436,6 +436,11 @@ ACCOUNT_RECIPES = {
         "clear_env": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"),
         "login": ("auth", "login"),
         "status": ("auth", "status"),
+        # #2515: the vendor's long-lived token (one year, never refreshed). Many processes sharing
+        # one rotating refresh token log each other out (anthropics/claude-code#54443), so a
+        # BattleLab sign-in mints this instead and hands it to launches on the login.
+        "token_login": ("setup-token",),
+        "token_env": "CLAUDE_CODE_OAUTH_TOKEN",
     },
     "codex-home": {
         "home_env": "CODEX_HOME",

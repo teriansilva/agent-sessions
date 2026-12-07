@@ -10,6 +10,7 @@ GET	/api/agent-accounts	agent_accounts	credentials	use	login	read	cold	unscoped	
 POST	/api/agent-accounts/{engine}	agent_accounts	credentials	manage	login	mutate	cold	unscoped	agent accounts (#1820) are vendor logins of one runtime account; never shared between people
 PUT	/api/agent-accounts/{engine}/new-sessions	agent_accounts	credentials	manage	login	mutate	cold	unscoped	agent accounts (#1820) are vendor logins of one runtime account; never shared between people
 PUT	/api/agent-accounts/{engine}/order	agent_accounts	credentials	manage	login	mutate	cold	unscoped	agent accounts (#1820) are vendor logins of one runtime account; never shared between people
+GET	/api/agent-accounts/{engine}/session-account	agent_accounts	credentials	use	login	read	cold	unscoped	which vendor login a session runs on, for its Sign-in button (#2515): an id and a label, never a path or a token
 DELETE	/api/agent-accounts/{engine}/{account}	agent_accounts	credentials	manage	login	mutate	cold	unscoped	agent accounts (#1820) are vendor logins of one runtime account; never shared between people
 PATCH	/api/agent-accounts/{engine}/{account}	agent_accounts	credentials	manage	login	mutate	cold	unscoped	agent accounts (#1820) are vendor logins of one runtime account; never shared between people
 POST	/api/agent-accounts/{engine}/{account}/signin/callback	agent_accounts	credentials	manage	login	mutate	cold	unscoped	agent accounts (#1820) are vendor logins of one runtime account; never shared between people
