@@ -8,15 +8,16 @@ import {
   NOTE_DELETED,
   NOTE_RATE,
   NOTE_UNCONFIRMED,
-  NOTES_ENDED_OWNER,
   NOTES_ENDED_PEER,
   NOTES_POLL_MS,
+  NOTES_READ_TIMEOUT_MS,
   cursorOf,
   noteActions,
   noteCounter,
   noteFailure,
   noteFits,
   noteMarks,
+  notesEndedOwner,
   notesLine,
   notesOffline,
   operatorOf,
@@ -39,6 +40,47 @@ const codeOf = (e: unknown) =>
 const uuid = () => crypto.randomUUID();
 const PAGES_MAX = 30;
 const seconds = () => Date.now() / 1000;
+
+/** ONE request of a read, given up after `NOTES_READ_TIMEOUT_MS` (#2062). A read that never
+ *  answers must not hold the poll back for good: `pump` starts nothing while a read is in
+ *  flight. Given up, it rejects (an `AbortError`), its own request is aborted, and whatever it
+ *  answers later is never applied; the next tick reads again from the thread's cursor. The
+ *  outer signal (the drawer closed, the pane cleared) ends it the same way. */
+function timed<T>(outer: AbortSignal, call: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ctl = new AbortController();
+  return new Promise<T>((resolve, reject) => {
+    const given = () => new DOMException("the notes read did not answer", "AbortError");
+    if (outer.aborted) return reject(given());
+    const timer = setTimeout(stop, NOTES_READ_TIMEOUT_MS);
+    function settle() {
+      clearTimeout(timer);
+      outer.removeEventListener("abort", stop);
+    }
+    function stop() {
+      settle();
+      ctl.abort();
+      reject(given());
+    }
+    outer.addEventListener("abort", stop, { once: true });
+    // Called at once (not a microtask later): the request starts when the read does.
+    let sent: Promise<T>;
+    try {
+      sent = Promise.resolve(call(ctl.signal));
+    } catch (err) {
+      sent = Promise.reject(err);
+    }
+    sent.then(
+      (value) => {
+        settle();
+        resolve(value);
+      },
+      (err) => {
+        settle();
+        reject(err);
+      },
+    );
+  });
+}
 
 /** The notes between the two operators of ONE grant (#2062): a drawer on a wide screen, a sheet
  *  on a phone. Both sides use it; `side` picks the routes and what may be done to a note.
@@ -75,6 +117,8 @@ export function NotesDrawer({
   onClose,
   returnFocusTo,
   stillCurrent,
+  readOnly = false,
+  readableUntil,
 }: {
   side: "owner" | "peer";
   grantId: string;
@@ -94,6 +138,11 @@ export function NotesDrawer({
    *  answer outlives this drawer: it lands in its own grant's thread after the drawer closed or
    *  another thread opened, and is dropped only once the pane cleared or left. */
   stillCurrent: (epoch: number) => boolean;
+  /** The owner opened the thread of a grant that already ENDED (from the strip's ended row):
+   *  nothing can be written, so no composer is offered, not even while the first read loads. */
+  readOnly?: boolean;
+  /** When an ended thread's notes are deleted, as the grants list named it. */
+  readableUntil?: number;
 }) {
   const sheet = useIsMobile();
   const panelRef = useRef<HTMLElement | null>(null);
@@ -127,7 +176,7 @@ export function NotesDrawer({
       try {
         let newest = 0;
         if (side === "owner") {
-          const answer = await api.federationNotes(grantId, signal);
+          const answer = await timed(signal, (s) => api.federationNotes(grantId, s));
           if (signal.aborted || !current(e)) return;
           dispatch({
             type: "thread",
@@ -143,18 +192,17 @@ export function NotesDrawer({
           // What changed since the cursor; a `reset` is the thread again, page by page.
           let after = seq.current;
           for (let i = 0; i < PAGES_MAX; i++) {
-            let page = (await api.federationRemoteNotes(peerId, grantId, after, null, signal)) as Record<
-              string,
-              unknown
-            > | null;
+            let page = (await timed(signal, (s) =>
+              api.federationRemoteNotes(peerId, grantId, after, null, s),
+            )) as Record<string, unknown> | null;
             if (signal.aborted || !current(e)) return;
             if (page?.reset === true) {
               const changes = Array.isArray(page.changes) ? [...page.changes] : [];
               for (let j = 0; j < PAGES_MAX && page?.more === true && typeof page.next === "string"; j++) {
-                page = (await api.federationRemoteNotes(peerId, grantId, after, page.next, signal)) as Record<
-                  string,
-                  unknown
-                > | null;
+                const next = page.next;
+                page = (await timed(signal, (s) =>
+                  api.federationRemoteNotes(peerId, grantId, after, next, s),
+                )) as Record<string, unknown> | null;
                 if (signal.aborted || !current(e)) return;
                 if (Array.isArray(page?.changes)) changes.push(...page.changes);
               }
@@ -243,7 +291,7 @@ export function NotesDrawer({
   }, [pump, stopped, epoch]);
 
   // ---- the surface ---------------------------------------------------------------------------
-  const writable = thread.status === "live" || thread.status === "loading";
+  const writable = !readOnly && (thread.status === "live" || thread.status === "loading");
   useEffect(() => {
     (boxRef.current ?? closeRef.current)?.focus({ preventScroll: true });
   }, []);
@@ -308,6 +356,8 @@ export function NotesDrawer({
         client_key,
         note: answer?.note,
         seq: (answer as { seq?: unknown } | null | undefined)?.seq,
+        // The owner reads its thread whole: the add's number may move its order mark.
+        whole: side === "owner",
       });
       // An answer with no change number inserts nothing: the read brings the note.
       reread();
@@ -574,7 +624,7 @@ export function NotesDrawer({
       )}
       {(thread.status === "gone" || thread.status === "ended") && (
         <p className={styles.notesEnded} role="status" data-testid="notes-ended">
-          {thread.status === "gone" ? NOTES_ENDED_PEER : NOTES_ENDED_OWNER}
+          {thread.status === "gone" ? NOTES_ENDED_PEER : notesEndedOwner(readableUntil)}
         </p>
       )}
       {(writable || thread.draft) && (

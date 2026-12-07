@@ -9,7 +9,7 @@
  *  attempt and a prepared brief live in component state; a reload forgets them and asks again.
  */
 import type { FederationGrant } from "./federation";
-import { grantEnds, isEpochS, remoteAccessWords, shareKind, writeFailure } from "./federation";
+import { grantEnds, isEpochS, remoteAccessWords, shareKind, shortDate, writeFailure } from "./federation";
 import type { GrantLevel } from "./federationInput";
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -104,6 +104,38 @@ export function stripState(
     summary: `Shared with ${rows.length} instances`,
   };
 }
+
+/** A thread of this session whose grant ENDED and which the operator may still read (#2062):
+ *  the server lists those for seven days (`ended_threads`), so the strip can open one again. */
+export interface EndedThread {
+  grantId: string;
+  peer: string;
+  notes: number;
+  /** When the notes are deleted: a date (`isEpochS`) or 0 (unknown). */
+  until: number;
+}
+/** At most this many ended threads are shown (the server's bound). */
+export const ENDED_SHOWN_MAX = 16;
+export function cleanEndedThreads(raw: unknown): EndedThread[] {
+  const out: EndedThread[] = [];
+  const seen = new Set<string>();
+  for (const entry of Array.isArray(raw) ? raw.slice(0, ENDED_SHOWN_MAX) : []) {
+    const o = obj(entry);
+    const grantId = str(o.grant_id);
+    if (!ID_RE.test(grantId) || seen.has(grantId)) continue;
+    seen.add(grantId);
+    out.push({
+      grantId,
+      peer: str(o.peer_name) || "a paired instance",
+      notes: countOf(o.notes),
+      until: isEpochS(o.readable_until) ? o.readable_until : 0,
+    });
+  }
+  return out;
+}
+export const endedThreadWords = (t: Pick<EndedThread, "until">) =>
+  t.until ? `share ended · notes until ${shortDate(t.until)}` : "share ended";
+export const endedSummary = (n: number) => `Notes from ${n} ended shares`;
 
 export const watchingLine = (peer: string) => `${peer} is watching`;
 export const ownerHereLine = (owner: string) => `${operatorOf(owner)} is here`;
@@ -209,6 +241,10 @@ export function accessFailure(status: number, code: unknown): AccessFailure {
 }
 export const ASK_UNCONFIRMED =
   "Could not confirm that the request arrived. This pane shows the request once it did. Ask again only if it does not.";
+/** After an unconfirmed request, while the dialog reads what the owner holds. */
+export const askChecking = (owner: string) => `Checking with ${owner}…`;
+/** A read answered and shows no request waiting: none arrived, or it is already over. */
+export const askNotWaiting = (owner: string) => `${owner} has no request from you waiting. You can send it again.`;
 export const WITHDRAW_UNCONFIRMED =
   "Could not confirm that the request was withdrawn. The line above is what the owner reports.";
 
@@ -678,6 +714,12 @@ export const notesLine = (other: string) =>
   `Notes are between you and ${operatorOf(other)}. The agent never sees them.`;
 export const NOTES_ENDED_PEER = "Notes ended with the share.";
 export const NOTES_ENDED_OWNER = "You can read these for 7 more days.";
+/** The owner's ended thread, opened again from the strip: until the date the server named. */
+export const notesEndedOwner = (until?: number | null) =>
+  until && isEpochS(until) ? `You can read these until ${shortDate(until)}.` : NOTES_ENDED_OWNER;
+/** A notes read that has not answered by then is given up: the poll goes on with a new one.
+ *  Longer than the server's own channel call bound (20 s), which answers `504` first. */
+export const NOTES_READ_TIMEOUT_MS = 30_000;
 export const NOTE_UNCONFIRMED = "It may have been saved. Retry sends the same note, not a second one.";
 export const NOTE_CHANGE_UNCONFIRMED = "Could not confirm that change. The thread shows what the other side has.";
 export const NOTE_RATE = "You have sent many notes in the last hour. Try again later.";
@@ -800,9 +842,11 @@ export type NotesEvent =
   | { type: "failed"; grantId: string; status: number }
   | { type: "draft"; grantId: string; text: string }
   | { type: "submit"; grantId: string; client_key: string; text: string; now: number }
-  /** An add's answer. `seq`: the change number the owner gave the add (`note.add` answers it;
-   *  this instance's own route does not). See THE ORDER RULE. */
-  | { type: "confirmed"; grantId: string; client_key: string; note: unknown; seq?: unknown }
+  /** An add's answer. `seq`: the change number the owner gave the add (`note.add` answers it,
+   *  and so does this instance's own route since #2062; an older owner may not). `whole`: the
+   *  thread is read WHOLE (the owner's own store, `thread`), so its cursor is only an order
+   *  mark and may move to the add. See THE ORDER RULE. */
+  | { type: "confirmed"; grantId: string; client_key: string; note: unknown; seq?: unknown; whole?: boolean }
   | { type: "unconfirmed"; grantId: string; client_key: string }
   | { type: "refused"; grantId: string; client_key: string; text: string }
   /** The owner answered `not_found` to a note write: that note is not in the thread for this
@@ -915,12 +959,16 @@ function threadReduce(thread: NoteThread, event: Exclude<NotesEvent, { type: "re
       const at = cursorOf(event.seq, -1);
       const reading = thread.status === "live" || thread.status === "loading";
       const ahead = note !== null && reading && at > thread.seq;
-      // No change number (this instance's own route): the row stays, marked saved, until the
+      // No change number (an owner on an older build): the row stays, marked saved, until the
       // next read that is applied brings the note (or shows it is not there).
       const waits = note !== null && reading && at < 0;
       return {
         ...thread,
         notes: ahead && note ? put(thread.notes, note) : thread.notes,
+        // A WHOLE read (`thread`) cut before the add has a `seq` behind it and is dropped; one
+        // at or past it holds the add, or what became of the note since. A cursor read (`page`)
+        // must still ask from before the add, so its cursor stays.
+        seq: ahead && event.whole ? at : thread.seq,
         pending: waits
           ? thread.pending.map((p) => (p.client_key === event.client_key ? { ...p, state: "saved" as const } : p))
           : thread.pending.filter((p) => p.client_key !== event.client_key),

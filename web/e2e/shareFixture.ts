@@ -276,6 +276,9 @@ export class FakeShare {
   localDecisions: Json[] = [];
   /** The owner's note threads, by grant. `ended`: the grant ended (read-only, seven days). */
   threads: Record<string, { notes: Json[]; ended: boolean; seq: number }> = {};
+  /** Threads of ENDED grants the operator may still read, as `GET /grants?session=` lists them
+   *  (`ended_threads`): each with the `session_key` it belongs to (not sent). */
+  endedThreads: Json[] = [];
   /** Every `client_key` a note was submitted under, per grant, in order. */
   noteKeys: Record<string, string[]> = {};
   /** How a note write is answered; `undefined` = saved. `side`: whose route it came through. */
@@ -514,7 +517,16 @@ export class FakeShare {
           watching: this.watching.has(g.grant_id),
           notes: (this.threads[g.grant_id]?.notes ?? []).filter((n) => !n.deleted).length,
         });
-        return json(this.list((peerId ? live : live.map(untitled)).map(counted)));
+        const listed = this.list((peerId ? live : live.map(untitled)).map(counted)) as Json;
+        if (session && !peerId)
+          listed.ended_threads = this.endedThreads
+            .filter((t) => t.session_key === session)
+            .map((t) => {
+              const copy = { ...t };
+              delete copy.session_key;
+              return copy;
+            });
+        return json(listed);
       }
       if (path === "/access-requests") {
         const session = url.searchParams.get("session");
@@ -663,7 +675,8 @@ export class FakeShare {
         const key = String(body?.client_key);
         const before = t.notes.find((x) => x.client_key === key);
         const row = before ?? this.ownerNote(grant, String(body?.text), true, { client_key: key, created_at: NOW() });
-        return json({ note: row }, 201);
+        // The add's change number, as the route answers since #2062.
+        return json({ note: row, seq: row.seq }, 201);
       }
       const row = t.notes.find((x) => x.note_id === tail);
       if (!row) return json({ detail: "no such note", code: "not_found" }, 404);

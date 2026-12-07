@@ -557,7 +557,9 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
     }
     return true;
   };
-  const readAccess = useCallback(async () => {
+  /** One read of what the owner holds. `null`: no answer (or the pane moved on); otherwise the
+   *  status read and whether it was APPLIED (an answer older than one already applied is not). */
+  const readAccess = useCallback(async (): Promise<{ status: AccessStatus | null; applied: boolean } | null> => {
     const signal = signalRef.current;
     if (!signal || signal.aborted) return null;
     const g = generation;
@@ -566,9 +568,10 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
     try {
       const answer = await api.federationRemoteAccess(peerId, grantId, signal);
       const status = cleanAccessStatus(answer);
-      if (signal.aborted || !current(g, t) || !newerAccess(n, status)) return null;
+      if (signal.aborted || !current(g, t)) return null;
+      if (!newerAccess(n, status)) return { status, applied: false };
       setAccess({ target: t, generation: g, status });
-      return status;
+      return { status, applied: true };
     } catch {
       /* the pane's own reads say when the share is gone or the peer offline */
       return null;
@@ -591,6 +594,29 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   }, [canAsk, asking, readAccess]);
   const foot = accessFoot(accessNow, mirrored, peer);
   const [askOpen, setAskOpen] = useState<{ target: string; trigger: HTMLElement | null } | null>(null);
+  // Which opening of the ask dialog is current: a check started under one ends with it.
+  const askOpening = useRef(askOpen);
+  askOpening.current = askOpen;
+  /** After a request whose answer proved nothing: read what the owner holds until a read
+   *  ANSWERS (#2062), never the write again. `waiting`: the request arrived (the pane's line
+   *  says so). `absent`: no request of this pane is waiting, so none arrived or it is already
+   *  over, and the dialog may offer Send again. `null`: the dialog closed or the pane moved on.
+   *  A read that fails is asked again every `ACCESS_POLL_MS`, so a failed re-read can no longer
+   *  leave the dialog open on a guess. */
+  const checkAsk = async (): Promise<"waiting" | "absent" | null> => {
+    const g = generation;
+    const t = target;
+    const opening = askOpening.current;
+    const signal = signalRef.current;
+    const still = () => current(g, t) && askOpening.current === opening && !!signal && !signal.aborted;
+    while (still()) {
+      const read = await readAccess();
+      if (!still()) return null;
+      if (read?.applied) return read.status?.request?.state === "pending" ? "waiting" : "absent";
+      await new Promise((resolve) => setTimeout(resolve, ACCESS_POLL_MS));
+    }
+    return null;
+  };
   const [withdrawingAsk, setWithdrawingAsk] = useState(false);
   // What the last Withdraw was answered, when it was not taken: the server's real outcome, shown
   // once. A write is never sent again by this pane; pressing Withdraw again is the operator's.
@@ -860,11 +886,12 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
             } else if (result.failure === "offline") dispatch({ type: "failed", generation: g, status: 503 });
             else if (result.failure === "rejected") void readAccess();
             else
-              // Not confirmed: neither "sent" nor "not sent". What the owner holds is read now;
-              // when it shows the request waiting, it arrived, and the dialog closes on the
-              // pane's own line. Otherwise the dialog stays, saying it could not confirm.
-              void readAccess().then((status) => {
-                if (status?.request?.state === "pending" && current(g, t)) setAskOpen(null);
+              // Not confirmed: neither "sent" nor "not sent". What the owner holds is read until
+              // a read answers; when it shows the request waiting, it arrived, and the dialog
+              // closes on the pane's own line. When it shows none, the dialog offers Send again.
+              return checkAsk().then((found) => {
+                if (found === "waiting" && current(g, t)) setAskOpen(null);
+                return found;
               });
           }}
           returnFocusTo={askOpen.trigger}

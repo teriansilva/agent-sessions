@@ -1313,3 +1313,187 @@ test("nothing typed and nothing received is written to browser storage", async (
   const stored = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage });
   expect(stored).not.toContain("SECRET");
 });
+
+// ---- the four gaps closed after #2212 (#2062) ---------------------------------------------------
+
+test("(f) the owner's own add answers with its change number: the note is in the thread at once, with no 'saved' row", async () => {
+  const saved = note("o", { author: "owner", mine: true, text: "OWNER-NOTE", created_at: nowS() });
+  const threads = [deferred<unknown>(), deferred<unknown>(), deferred<unknown>()];
+  let n = 0;
+  api.federationNotes.mockImplementation(() => (threads[n++] ?? deferred<unknown>()).promise);
+  Object.assign(api, { addFederationNote: vi.fn().mockResolvedValue({ note: saved, seq: 3 }) });
+  render(<Thread side="owner" grantId={GRANT} />);
+  await act(async () => threads[0].resolve({ grant: {}, ended: false, notes: [], seq: 2, unread: 0 }));
+  fireEvent.change(screen.getByTestId("notes-box"), { target: { value: "OWNER-NOTE" } });
+  await userEvent.click(screen.getByTestId("notes-send"));
+  // The answer alone puts the note in: no read has answered since.
+  await waitFor(() => expect(rows()).toHaveLength(1));
+  expect(rows()[0]).toHaveTextContent("OWNER-NOTE");
+  expect(screen.queryByTestId("note-pending")).toBeNull();
+  expect(screen.getByTestId("notes-box")).toHaveValue("");
+  // A read cut BEFORE the add (seq 2) lands late: it is older than the add and changes nothing.
+  await waitFor(() => expect(api.federationNotes).toHaveBeenCalledTimes(2));
+  await act(async () => threads[1].resolve({ grant: {}, ended: false, notes: [], seq: 2, unread: 0 }));
+  expect(rows()).toHaveLength(1);
+  // A read at or past the add is the thread: here the owner deleted it since (a tombstone).
+  await act(async () => void (await new Promise((r) => setTimeout(r, 4_100))));
+  await waitFor(() => expect(api.federationNotes).toHaveBeenCalledTimes(3));
+  await act(async () =>
+    threads[2].resolve({ grant: {}, ended: false, notes: [{ ...saved, text: "", deleted: true }], seq: 4, unread: 0 }),
+  );
+  expect(rows()[0]).toHaveTextContent("This note was deleted.");
+}, 15_000);
+
+test("a notes read that never answers is given up: the poll goes on, and its late answer applies nothing", () =>
+  fakeTicks(async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    const calls: { after: unknown; signal: AbortSignal; answer: (page: unknown) => void }[] = [];
+    api.federationRemoteNotes.mockImplementation(
+      (_peer: string, _grant: string, after: unknown, _cursor: unknown, signal: AbortSignal) =>
+        new Promise((resolve) => calls.push({ after, signal, answer: resolve })),
+    );
+    render(<Thread side="peer" grantId={GRANT} />);
+    await act(async () => {});
+    expect(calls).toHaveLength(1);
+    // Poll ticks while it hangs start nothing (one read at a time)…
+    await act(async () => void vi.advanceTimersByTime(29_000));
+    expect(calls).toHaveLength(1);
+    // …until it is given up: its request is aborted and the next tick reads again.
+    await act(async () => void vi.advanceTimersByTime(1_500));
+    expect(calls[0].signal.aborted).toBe(true);
+    await act(async () => void vi.advanceTimersByTime(4_000));
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    expect(calls[1].after).toBe(0);
+    await act(async () => calls[1].answer(changes(0, [])));
+    // The abandoned read answers at last, with a note: nothing of it is applied.
+    const LATE = note("late", { text: "LATE-NOTE" });
+    await act(async () => calls[0].answer(changes(1, [{ seq: 1, note_id: LATE.note_id, note: LATE }])));
+    expect(screen.queryByText("LATE-NOTE")).toBeNull();
+    expect(screen.getByTestId("notes-empty")).toBeInTheDocument();
+  }));
+
+test("an unconfirmed access request whose re-read fails keeps Send off and reads again by itself", () =>
+  fakeTicks(async () => {
+    await pane();
+    await userEvent.click((await screen.findAllByTestId("remote-access-ask"))[0]);
+    const dialog = await screen.findByTestId("ask-access");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    api.askFederationRemoteAccess.mockRejectedValueOnce(LOST());
+    const reads = api.federationRemoteAccess.mock.calls.length;
+    api.federationRemoteAccess.mockRejectedValueOnce(LOST()); // the one re-read fails too
+    fireEvent.click(within(dialog).getByTestId("ask-access-go"));
+    await act(async () => {});
+    await act(async () => {});
+    expect(within(dialog).getByTestId("ask-access-error")).toHaveTextContent("Could not confirm that the request arrived.");
+    expect(within(dialog).getByTestId("ask-access-checking")).toHaveTextContent("Checking with gpu-box…");
+    expect(within(dialog).getByTestId("ask-access-go")).toBeDisabled(); // no second press on a guess
+    expect(api.federationRemoteAccess.mock.calls.length).toBe(reads + 1);
+    // It asks again by itself; this read answers: no request is waiting. Send is offered again.
+    await act(async () => void vi.advanceTimersByTime(5_000));
+    await act(async () => {});
+    expect(api.federationRemoteAccess.mock.calls.length).toBe(reads + 2);
+    expect(within(dialog).queryByTestId("ask-access-checking")).toBeNull();
+    expect(within(dialog).getByTestId("ask-access-not-waiting")).toHaveTextContent(
+      "gpu-box has no request from you waiting. You can send it again.",
+    );
+    expect(within(dialog).getByTestId("ask-access-go")).toBeEnabled();
+    expect(api.askFederationRemoteAccess).toHaveBeenCalledTimes(1);
+  }));
+
+test("an unconfirmed access request that did arrive: a later re-read shows it waiting and the dialog closes", () =>
+  fakeTicks(async () => {
+    await pane();
+    await userEvent.click((await screen.findAllByTestId("remote-access-ask"))[0]);
+    const dialog = await screen.findByTestId("ask-access");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    api.askFederationRemoteAccess.mockRejectedValueOnce(LOST());
+    api.federationRemoteAccess.mockRejectedValueOnce(LOST()).mockRejectedValueOnce(LOST());
+    const reads = api.federationRemoteAccess.mock.calls.length;
+    fireEvent.click(within(dialog).getByTestId("ask-access-go"));
+    await act(async () => {});
+    await act(async () => {});
+    expect(api.federationRemoteAccess.mock.calls.length).toBe(reads + 1); // failed
+    await act(async () => void vi.advanceTimersByTime(5_000));
+    await act(async () => {});
+    expect(api.federationRemoteAccess.mock.calls.length).toBe(reads + 2); // failed again
+    expect(within(dialog).getByTestId("ask-access-go")).toBeDisabled();
+    api.federationRemoteAccess.mockResolvedValue({
+      level: "view",
+      request: { request_id: "r".repeat(22), level: "suggest", state: "pending" },
+    });
+    await act(async () => void vi.advanceTimersByTime(5_000));
+    for (let i = 0; i < 5; i++) await act(async () => {});
+    expect(screen.queryByTestId("ask-access")).toBeNull();
+    expect(screen.getByTestId("remote-access-text")).toHaveTextContent("Request sent · waiting for gpu-box's operator");
+    expect(api.askFederationRemoteAccess).toHaveBeenCalledTimes(1);
+  }));
+
+test("closing the dialog during the check stops it: no read is asked after", () =>
+  fakeTicks(async () => {
+    await pane();
+    await userEvent.click((await screen.findAllByTestId("remote-access-ask"))[0]);
+    const dialog = await screen.findByTestId("ask-access");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    api.askFederationRemoteAccess.mockRejectedValueOnce(LOST());
+    api.federationRemoteAccess.mockRejectedValue(LOST());
+    fireEvent.click(within(dialog).getByTestId("ask-access-go"));
+    await act(async () => {});
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByTestId("ask-access")).toBeNull();
+    const reads = api.federationRemoteAccess.mock.calls.length;
+    await act(async () => void vi.advanceTimersByTime(20_000));
+    expect(api.federationRemoteAccess.mock.calls.length).toBe(reads);
+  }));
+
+test("an ended share's thread is listed on the strip and opens read-only, until the date the server named", async () => {
+  const until = nowS() + 3 * 86400;
+  api.federationGrants.mockResolvedValue({
+    grants: [],
+    generation: 1,
+    ended_threads: [{ grant_id: GRANT_B, peer_id: GPU, peer_name: "gpu-box", notes: 2, readable_until: until }],
+  });
+  api.federationNotes.mockResolvedValue({
+    grant: {},
+    ended: true,
+    notes: [note("e", { author: "peer", text: "From before the end." })],
+    seq: 1,
+    unread: 0,
+  });
+  strip();
+  const row = await screen.findByTestId("strip-ended-row");
+  expect(row).toHaveTextContent("Notes with");
+  expect(row).toHaveTextContent("gpu-box");
+  expect(row).toHaveTextContent("share ended · notes until");
+  expect(screen.queryByTestId("share-strip")).toBeNull(); // no live grant: no live strip
+  await userEvent.click(within(row).getByTestId("strip-ended-notes"));
+  const drawer = await screen.findByTestId("notes-drawer");
+  expect(drawer).toHaveAttribute("data-grant", GRANT_B);
+  expect(screen.queryByTestId("notes-box")).toBeNull(); // read-only from the first frame
+  expect(await within(drawer).findByTestId("note")).toHaveTextContent("From before the end.");
+  expect(within(drawer).getByTestId("notes-ended")).toHaveTextContent(/^You can read these until /);
+  expect(within(drawer).getByTestId("note").querySelectorAll("button")).toHaveLength(0);
+  expect(api.federationNotes).toHaveBeenCalledWith(GRANT_B, expect.anything());
+});
+
+test("several ended threads fold into one Notes control with a picker; hostile entries are dropped", async () => {
+  api.federationGrants.mockResolvedValue({
+    grants: [grantRow()],
+    generation: 1,
+    ended_threads: [
+      { grant_id: GRANT_B, peer_name: "render-box", notes: 1, readable_until: nowS() + 86400 },
+      { grant_id: "c".repeat(22), peer_name: "laptop", notes: Number.NaN, readable_until: Number.POSITIVE_INFINITY },
+      { grant_id: "../x", peer_name: "bad" },
+      { grant_id: GRANT_B, peer_name: "duplicate" },
+      { grant_id: GRANT, peer_name: "the live one" }, // live in the same answer: the live row wins
+    ],
+  });
+  strip();
+  expect(await screen.findByTestId("share-strip")).toHaveTextContent("Shared with");
+  const ended = await screen.findByTestId("strip-ended");
+  expect(ended).toHaveTextContent("Notes from 2 ended shares");
+  await userEvent.click(within(ended).getByTestId("strip-ended-pick"));
+  const picker = await screen.findByTestId("strip-ended-picker");
+  const items = within(picker).getAllByRole("menuitem");
+  expect(items.map((i) => i.dataset.grant)).toEqual([GRANT_B, "c".repeat(22)]);
+  expect(items[1]).toHaveTextContent("no notes · share ended");
+});

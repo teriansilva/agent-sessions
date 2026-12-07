@@ -304,6 +304,9 @@ export interface FederationGrantList {
   max_expires_in: number;
   max_expires_in_by_level?: Record<string, number>;
   send_risk?: string;
+  /** With `?session=`: that session's ENDED grants whose notes the operator may still read
+   *  (seven days, #2062). Raw: `cleanEndedThreads` decides what is shown. */
+  ended_threads?: unknown[];
 }
 
 /** One session a peer shares with this instance: everything `GET /api/federation/remote` knows

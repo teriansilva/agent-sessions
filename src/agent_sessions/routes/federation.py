@@ -72,13 +72,17 @@ Working together on a shared session (#2059). The owner's side:
 
 * ``GET    /api/federation/grants`` entries carry ``watching`` (the peer read the session within
   the last 30 s; in memory, a bit, nothing more) and ``notes`` (how many notes that grant's
-  thread shows, #2062; a number)
+  thread shows, #2062; a number). With ``?session=`` the answer also has ``ended_threads``:
+  that session's grants that ended within the seven-day notes grace and still hold a thread
+  (``grant_id``, ``peer_id``, ``peer_name``, ``notes``, ``readable_until``), so the operator can
+  open one again; nothing of any note
 * ``GET    /api/federation/access-requests?session=<key>`` — what peers ask for, with their note
 * ``POST   /api/federation/access-requests/{id}/decline`` — there is NO approve route: granting
   is the grant change above (``PATCH …/grants/{grant_id}``, ``accept_risk`` for ``send``)
 * ``GET    /api/federation/grants/{grant_id}/notes`` — the thread (also for 7 days after the
   grant ended; no verb reads it then)
-* ``POST   /api/federation/grants/{grant_id}/notes`` — ``{client_key, text, actor?}``
+* ``POST   /api/federation/grants/{grant_id}/notes`` — ``{client_key, text, actor?}`` →
+  ``{note, seq}`` (``seq``: the add's change number)
 * ``PATCH  /api/federation/grants/{grant_id}/notes/{note_id}`` — ``{text}``: one's own note
 * ``DELETE /api/federation/grants/{grant_id}/notes/{note_id}`` — one's own note; a tombstone stays
 * ``POST   /api/federation/grants/{grant_id}/notes/{note_id}/hide`` — any note: gone for the peer
@@ -529,6 +533,23 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             shown = [g for g in rows if not peer or g.peer_id == peer]
             counts = federation.store.note_counts([g.grant_id for g in shown])
             views = [_grant_view(g, peers, counts) for g in shown]
+            ended: list[dict] = []
+            if session and not peer:
+                # The threads of this session's ENDED grants that the operator may still read
+                # (seven days, #2062): the strip's way back into one. A grant, a name, a count
+                # and when the notes go; nothing of any note.
+                gone = grants.ended_threads(federation.store, session)
+                gone_counts = federation.store.note_counts([g.grant_id for g in gone])
+                ended = [
+                    {
+                        "grant_id": g.grant_id,
+                        "peer_id": g.peer_id,
+                        "peer_name": peers[g.peer_id].name if g.peer_id in peers else "",
+                        "notes": gone_counts.get(g.grant_id, 0),
+                        "readable_until": (g.ended_at or g.expires_at) + store.NOTES_GRACE_S,
+                    }
+                    for g in gone
+                ]
             if peer:
                 # The per-peer list is shown without its sessions' panes around it (Settings →
                 # Peers), so it carries each session's title: the operator's own, on their own
@@ -538,6 +559,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                     view["title"] = titles.get(view["session_key"], "")
             return {
                 "grants": views,
+                **({"ended_threads": ended} if session and not peer else {}),
                 "generation": federation.store.generation(),
                 "levels": list(grants.LEVELS),
                 # What a request that names no level gets. Never `send`.
@@ -713,7 +735,9 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                     actor=_owner_actor(body),
                 )
             )
-            return await _note_answer(grant_id, note)
+            # The add's change number, as `note.add` answers the peer: the browser puts the
+            # note into its thread at once, ordered against its reads (#2062).
+            return {**(await _note_answer(grant_id, note)), "seq": note.position}
 
         return await guarded(run, 201)()
 

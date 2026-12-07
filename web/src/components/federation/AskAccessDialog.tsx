@@ -8,8 +8,10 @@ import {
   ASK_UNCONFIRMED,
   accessFailure,
   type AccessFailure,
+  askChecking,
   askLead,
   askLevels,
+  askNotWaiting,
 } from "../../lib/federationTogether";
 import dlg from "../HudDialog.module.css";
 import { useFocusContainment } from "../pulse/useModalDrawer";
@@ -28,7 +30,9 @@ import { useAnswerFence } from "./useAnswerFence";
  *  **An answer that proves nothing says nothing** (#2061's `writeFailure`). `504 peer_lost`, a
  *  timeout, `429 busy`, the network or any unlisted answer may mean the request arrived: the
  *  dialog says it could not confirm, never "sent" or "not sent", and the pane reads `access`
- *  again; when that read shows the request waiting, the pane closes this dialog. */
+ *  again until a read answers (#2062): when it shows the request waiting, the pane closes this
+ *  dialog; when it shows none, Send is offered again. Until then Send is OFF: a second press on
+ *  a guess could be a second request. */
 export function AskAccessDialog({
   peerId,
   grantId,
@@ -46,8 +50,10 @@ export function AskAccessDialog({
   /** The level this instance holds now. */
   level: string;
   onClose: () => void;
-  /** What the owner answered: a request (`201`), or what the failure was (`accessFailure`). */
-  onAnswer: (result: { ok: true } | { ok: false; failure: AccessFailure }) => void;
+  /** What the owner answered: a request (`201`), or what the failure was (`accessFailure`).
+   *  For `unconfirmed` the pane answers with what its reads found: `waiting` (it closes this
+   *  dialog), `absent` (no request is waiting: Send again is safe) or `null` (moved on). */
+  onAnswer: (result: { ok: true } | { ok: false; failure: AccessFailure }) => void | Promise<"waiting" | "absent" | null>;
   returnFocusTo?: HTMLElement | null;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -58,6 +64,9 @@ export function AskAccessDialog({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // After an unconfirmed request: the pane is reading what the owner holds. Send is off.
+  const [checking, setChecking] = useState(false);
+  const [notWaiting, setNotWaiting] = useState(false);
   // An answer may change this dialog only while it is open for the share it was sent for. Armed
   // in an effect body, so StrictMode's replay arms it again (`useAnswerFence`, #2061).
   const ticket = useAnswerFence(`${peerId}/${grantId}`);
@@ -79,10 +88,11 @@ export function AskAccessDialog({
 
   const length = [...note].length;
   const send = async () => {
-    if (!chosen || busy || length > ACCESS_NOTE_MAX) return;
+    if (!chosen || busy || checking || length > ACCESS_NOTE_MAX) return;
     const current = ticket();
     setBusy(true);
     setError(null);
+    setNotWaiting(false);
     try {
       const text = note.trim();
       await api.askFederationRemoteAccess(peerId, grantId, text ? { level: chosen, note: text } : { level: chosen });
@@ -94,7 +104,7 @@ export function AskAccessDialog({
         e instanceof ApiError ? (e.record as { code?: unknown } | null | undefined)?.code : undefined,
       );
       // The real outcome, once: nothing here sends the request again.
-      onAnswer({ ok: false, failure });
+      const found = onAnswer({ ok: false, failure });
       if (!current()) return;
       if (failure === "ended" || failure === "offline") return onClose(); // the pane says why
       setError(
@@ -103,6 +113,13 @@ export function AskAccessDialog({
           : ASK_UNCONFIRMED,
       );
       setBusy(false);
+      if (failure !== "unconfirmed" || !found) return;
+      setChecking(true);
+      const outcome = await found;
+      if (!current()) return;
+      setChecking(false);
+      // None waiting: it did not arrive, or it is already over. Sending again is one request.
+      if (outcome === "absent") setNotWaiting(true);
     }
   };
 
@@ -192,6 +209,16 @@ export function AskAccessDialog({
               {error}
             </p>
           )}
+          {checking && (
+            <p className={styles.help} role="status" data-testid="ask-access-checking">
+              {askChecking(owner)}
+            </p>
+          )}
+          {notWaiting && (
+            <p className={styles.help} role="status" data-testid="ask-access-not-waiting">
+              {askNotWaiting(owner)}
+            </p>
+          )}
         </div>
         <div className={`${dlg.actions} ${share.actions}`}>
           <button type="button" className={dlg.cancel} disabled={busy} onClick={onClose}>
@@ -200,7 +227,7 @@ export function AskAccessDialog({
           <button
             type="button"
             className={dlg.go}
-            disabled={!chosen || busy || length > ACCESS_NOTE_MAX}
+            disabled={!chosen || busy || checking || length > ACCESS_NOTE_MAX}
             data-testid="ask-access-go"
             onClick={() => void send()}
           >

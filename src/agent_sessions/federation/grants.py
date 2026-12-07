@@ -353,6 +353,14 @@ def listing(st: store.Store, session_key: object = None) -> list[store.Grant]:
     return st.list_grants(session_key=key, now=_clock())
 
 
+def ended_threads(st: store.Store, session_key: object) -> list[store.Grant]:
+    """The grants of one session that ended within the notes grace and still hold a thread
+    (#2062): the operator may read those for seven days, and this is how it finds them again
+    once they left :func:`listing`. The owner's clock decides, as for every expiry."""
+    prov, native, _kind = _shareable(session_key)
+    return st.ended_note_grants(session_key=f"{prov.engine_id}:{native}", now=_clock())
+
+
 def titles(session_keys: list[str]) -> dict[str, str]:
     """``{session key: display title}`` for the OPERATOR's own lists (never sent to a peer:
     ``sharing._list_entry`` builds that one, redacted). One provider scan per engine; a session

@@ -159,6 +159,8 @@ NOTE_CHANGES = ("add", "edit", "hide", "delete", "evict")
 #: After a grant ended its notes stay readable by THIS instance's operator for this long (by
 #: the operator's routes, by no verb), then the sweep deletes them.
 NOTES_GRACE_S = 7 * 86400
+#: How many ended threads of one session the operator's grants list names (#2062).
+ENDED_THREADS_MAX = 16
 DECISION_OUTCOMES = ("accepted", "settled", "not_pending")
 
 _SCHEMA_V1 = (
@@ -1860,6 +1862,28 @@ class Store:
                 "SELECT * FROM grants WHERE state = 'live' AND expires_at > ?"
                 " AND (? IS NULL OR session_key = ?) ORDER BY created_at, grant_id",
                 (now, session_key, session_key),
+            ).fetchall()
+        return [_grant(r) for r in rows]
+
+    def ended_note_grants(
+        self, *, session_key: str, now: float | None = None, limit: int = ENDED_THREADS_MAX
+    ) -> list[Grant]:
+        """The grants of one session that ended less than :data:`NOTES_GRACE_S` ago and still
+        hold a notes thread, newest end first (#2062): how the operator gets back into a thread
+        it may still read once its grant left the live list. Grants only, nothing of any note.
+        An expired grant the sweep has not stamped yet ended at its expiry, as
+        :meth:`owner_notes` decides."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        now = time.time() if now is None else now
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT g.* FROM grants g WHERE g.session_key = ?"
+                " AND NOT (g.state = 'live' AND g.expires_at > ?)"
+                " AND COALESCE(g.ended_at, g.expires_at) + ? > ?"
+                " AND EXISTS (SELECT 1 FROM notes n WHERE n.grant_id = g.grant_id)"
+                " ORDER BY COALESCE(g.ended_at, g.expires_at) DESC, g.grant_id LIMIT ?",
+                (session_key, now, NOTES_GRACE_S, now, limit),
             ).fetchall()
         return [_grant(r) for r in rows]
 

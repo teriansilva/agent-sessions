@@ -6,12 +6,16 @@ import type { FederationGrant } from "../../lib/federation";
 import {
   NOTES_QUERY,
   STRIP_POLL_MS,
+  cleanEndedThreads,
+  endedSummary,
+  endedThreadWords,
   noteCountWords,
   notesInit,
   notesReduce,
   stripState,
   threadOf,
   watchingLine,
+  type EndedThread,
   type StripRow,
 } from "../../lib/federationTogether";
 import { nowSeconds } from "../../lib/shareFormat";
@@ -37,7 +41,12 @@ const attempt = <T,>(call: () => Promise<T>): Promise<T> => Promise.resolve().th
  *  collapsed strip's control opens a picker that lists each peer. The open thread is a grant id,
  *  and the drawer is keyed by it, so a draft for one peer is never in the box for another.
  *
- *  With no live grant it renders nothing. */
+ *  **An ended thread can be opened again** (#2062). The operator may read a thread for seven days
+ *  after its grant ended; the grants read names those (`ended_threads`), and the strip lists them
+ *  below the live rows, grey and read-only: one row, or one control with a picker for several.
+ *  A bell link to such a thread opens it too.
+ *
+ *  With no live grant and no ended thread it renders nothing. */
 export function ShareStrip({
   sessionKey,
   sharesOpen,
@@ -55,12 +64,17 @@ export function ShareStrip({
   onGrants?: (grants: FederationGrant[]) => void;
 }) {
   const [grants, setGrants] = useState<FederationGrant[]>([]);
+  const [ended, setEnded] = useState<EndedThread[]>([]);
   const [now, setNow] = useState(nowSeconds);
   const [open, setOpen] = useState<boolean | null>(null);
   const [notes, dispatch] = useReducer(notesReduce, notesInit);
-  const [thread, setThread] = useState<{ grantId: string; peer: string; trigger: HTMLElement | null } | null>(
-    null,
-  );
+  const [thread, setThread] = useState<{
+    grantId: string;
+    peer: string;
+    trigger: HTMLElement | null;
+    /** Opened from an ended row: read-only, readable until this date. */
+    ended?: { until: number };
+  } | null>(null);
   const [epoch, setEpoch] = useState(0);
   // The epoch of the latest render, for a note write whose answer outlives its drawer.
   const epochNow = useRef(epoch);
@@ -80,6 +94,7 @@ export function ShareStrip({
   if (shown !== sessionKey) {
     setShown(sessionKey);
     setGrants([]);
+    setEnded([]);
     setThread(null);
     setOpen(null);
     setEpoch((n) => n + 1);
@@ -106,6 +121,7 @@ export function ShareStrip({
         order.applied = n;
         const list = Array.isArray(answer?.grants) ? answer.grants : [];
         setGrants(list);
+        setEnded(cleanEndedThreads(answer?.ended_threads));
         setNow(nowSeconds());
         tell.current?.(list);
       } catch {
@@ -128,9 +144,13 @@ export function ShareStrip({
   const wanted = params.get(NOTES_QUERY);
   const [handled, setHandled] = useState<string | null>(null);
   const linked = wanted && wanted !== handled ? rows.find((r) => r.grantId === wanted) : undefined;
+  const linkedEnded = wanted && wanted !== handled && !linked ? ended.find((t) => t.grantId === wanted) : undefined;
   if (wanted && linked) {
     setHandled(wanted);
     setThread({ grantId: linked.grantId, peer: linked.peer, trigger: null });
+  } else if (wanted && linkedEnded) {
+    setHandled(wanted);
+    setThread({ grantId: linkedEnded.grantId, peer: linkedEnded.peer, trigger: null, ended: { until: linkedEnded.until } });
   } else if (!wanted && handled) setHandled(null);
   useEffect(() => {
     if (!handled || params.get(NOTES_QUERY) !== handled) return;
@@ -139,7 +159,79 @@ export function ShareStrip({
     setParams(next, { replace: true });
   }, [handled, params, setParams]);
 
-  if (rows.length === 0 && !thread) return null;
+  // A live row wins over an ended entry of the same grant (it cannot happen: a grant id never
+  // comes back), as the writable thread.
+  const endedRows = ended.filter((t) => !rows.some((r) => r.grantId === t.grantId));
+  if (rows.length === 0 && endedRows.length === 0 && !thread) return null;
+
+  const openEnded = (t: EndedThread, trigger: HTMLElement | null) =>
+    setThread({ grantId: t.grantId, peer: t.peer, trigger, ended: { until: t.until } });
+  const endedStrip = endedRows.length > 0 && (
+    <div
+      className={`${styles.strip} ${styles.stripEnded}`}
+      role="note"
+      aria-label="Notes from ended shares"
+      data-testid="strip-ended"
+    >
+      {endedRows.length === 1 ? (
+        <div className={styles.stripRow} data-testid="strip-ended-row" data-grant={endedRows[0].grantId}>
+          <span className={styles.stripMain}>
+            <span>Notes with</span> <PeerBadge name={endedRows[0].peer} />
+            <span>· {endedThreadWords(endedRows[0])}</span>
+          </span>
+          <button
+            type="button"
+            className={`${btn.ghost} ${btn.compact} ${styles.stripTool}`}
+            aria-label={`Notes with ${endedRows[0].peer}, share ended`}
+            data-testid="strip-ended-notes"
+            data-grant={endedRows[0].grantId}
+            onClick={(e) => openEnded(endedRows[0], e.currentTarget)}
+          >
+            <StickyNote size={13} aria-hidden="true" /> Notes
+          </button>
+        </div>
+      ) : (
+        <div className={styles.stripRow}>
+          <span className={styles.stripMain}>{endedSummary(endedRows.length)}</span>
+          <AnchoredMenu
+            label="Notes from ended shares: choose a peer"
+            trigger={
+              <>
+                <StickyNote size={13} aria-hidden="true" /> Notes
+              </>
+            }
+            triggerClassName={`${btn.ghost} ${btn.compact} ${styles.stripTool}`}
+            triggerTestId="strip-ended-pick"
+            menuTestId="strip-ended-picker"
+            focus="first-item"
+            portal
+            classes={{ wrap: styles.pickerWrap, panel: styles.pickerPanel, items: styles.pickerItems }}
+          >
+            {(close, trigger) =>
+              endedRows.map((t) => (
+                <button
+                  key={t.grantId}
+                  type="button"
+                  role="menuitem"
+                  className={menu.item}
+                  data-grant={t.grantId}
+                  onClick={() => {
+                    close();
+                    openEnded(t, trigger());
+                  }}
+                >
+                  <PeerBadge name={t.peer} />
+                  <span className={styles.pickerCount}>
+                    {noteCountWords(t.notes)} · {endedThreadWords(t)}
+                  </span>
+                </button>
+              ))
+            }
+          </AnchoredMenu>
+        </div>
+      )}
+    </div>
+  );
 
   const notesButton = (row: StripRow) => (
     <button
@@ -256,6 +348,7 @@ export function ShareStrip({
           )}
         </div>
       )}
+      {endedStrip}
       {thread && (
         <NotesDrawer
           // Keyed by the grant: another peer's thread is another drawer, with its own box.
@@ -270,6 +363,8 @@ export function ShareStrip({
           anchor={anchor}
           onClose={() => setThread(null)}
           returnFocusTo={thread.trigger}
+          readOnly={thread.ended !== undefined}
+          readableUntil={thread.ended?.until || undefined}
         />
       )}
     </>

@@ -1325,7 +1325,7 @@ export const api = {
       NO_STORE,
     ),
   addFederationNote: (grantId: string, body: { client_key: string; text: string }) =>
-    mutateJson<{ note: unknown }>("POST", `/api/federation/grants/${enc(grantId)}/notes`, body),
+    mutateJson<{ note: unknown; seq?: number }>("POST", `/api/federation/grants/${enc(grantId)}/notes`, body),
   editFederationNote: (grantId: string, noteId: string, text: string) =>
     mutateJson<{ note: unknown }>(
       "PATCH",

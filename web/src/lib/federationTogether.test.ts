@@ -9,6 +9,14 @@ import type { StructuredRequest } from "../types/api";
 import type { FederationGrant } from "./federation";
 import { writeFailure } from "./federation";
 import {
+  cleanEndedThreads as cleanEnded,
+  endedThreadWords as endedWords,
+  notesEndedOwner as endedOwner,
+  notesInit as init,
+  notesReduce as reduce,
+  threadOf as threadIn,
+} from "./federationTogether";
+import {
   CONTINUE_EXPIRED,
   CONTINUE_UNCONFIRMED,
   accessFailure,
@@ -919,5 +927,81 @@ describe("a terminal grant", () => {
   test("never names a peer who may answer a decision, even a row that claims send", () => {
     expect(sendPeers([grant({ kind: "terminal", level: "send" })], NOW)).toEqual([]);
     expect(sendPeers([grant({ kind: "api", level: "send" })], NOW)).toEqual(["gpu-box"]);
+  });
+});
+
+// ---- after #2212 (#2062): the owner's add is ordered, ended threads are listed ----------------
+
+describe("the owner's add, read whole", () => {
+  const G = "g7Jx9aBcDeFgHiJkLmNoPq";
+  const mine = (text: string) => ({
+    note_id: "n".repeat(22),
+    author: "owner",
+    mine: true,
+    text,
+    created_at: 1_800_000_000,
+    edited_at: null,
+    deleted: false,
+  });
+  const live = () =>
+    [
+      { type: "thread", grantId: G, notes: [], ended: false, seq: 2 },
+      { type: "draft", grantId: G, text: "hi" },
+      { type: "submit", grantId: G, client_key: "k", text: "hi", now: 1_800_000_000 },
+    ].reduce((s, e) => reduce(s, e as never), init);
+
+  test("an answer with its change number inserts the note at once and moves the order mark", () => {
+    const s = reduce(live(), { type: "confirmed", grantId: G, client_key: "k", note: mine("hi"), seq: 3, whole: true });
+    const t = threadIn(s, G);
+    expect(t.notes.map((n) => n.text)).toEqual(["hi"]);
+    expect(t.pending).toEqual([]);
+    expect(t.seq).toBe(3);
+    expect(t.draft).toBe("");
+    // A whole read cut before the add is older: dropped. One at or past it is the thread.
+    const stale = reduce(s, { type: "thread", grantId: G, notes: [], ended: false, seq: 2 });
+    expect(threadIn(stale, G).notes).toHaveLength(1);
+    const newer = reduce(s, { type: "thread", grantId: G, notes: [], ended: false, seq: 4 });
+    expect(threadIn(newer, G).notes).toHaveLength(0);
+  });
+
+  test("a cursor reader's add never moves its cursor; an answer with no number still waits as saved", () => {
+    const peer = reduce(live(), { type: "confirmed", grantId: G, client_key: "k", note: mine("hi"), seq: 3 });
+    expect(threadIn(peer, G).seq).toBe(2);
+    expect(threadIn(peer, G).notes).toHaveLength(1);
+    const old = reduce(live(), { type: "confirmed", grantId: G, client_key: "k", note: mine("hi"), whole: true });
+    expect(threadIn(old, G).notes).toHaveLength(0);
+    expect(threadIn(old, G).pending.map((p) => p.state)).toEqual(["saved"]);
+    expect(threadIn(old, G).seq).toBe(2);
+  });
+
+  test("an answer at or behind the order mark settles the submission and inserts nothing", () => {
+    const s = reduce(live(), { type: "confirmed", grantId: G, client_key: "k", note: mine("hi"), seq: 2, whole: true });
+    expect(threadIn(s, G).notes).toHaveLength(0);
+    expect(threadIn(s, G).pending).toEqual([]);
+    expect(threadIn(s, G).seq).toBe(2);
+  });
+});
+
+describe("ended threads", () => {
+  test("only well-formed, distinct grant ids; counts and dates through the safe helpers", () => {
+    const got = cleanEnded([
+      { grant_id: "a".repeat(22), peer_name: "gpu-box", notes: 3, readable_until: 1_800_000_000 },
+      { grant_id: "a".repeat(22), peer_name: "again" },
+      { grant_id: "<b>", peer_name: "x" },
+      { grant_id: "b".repeat(22), peer_name: 7, notes: Number.NaN, readable_until: 1e300 },
+      null,
+      "x",
+    ]);
+    expect(got).toEqual([
+      { grantId: "a".repeat(22), peer: "gpu-box", notes: 3, until: 1_800_000_000 },
+      { grantId: "b".repeat(22), peer: "a paired instance", notes: 0, until: 0 },
+    ]);
+    expect(cleanEnded(undefined)).toEqual([]);
+    expect(cleanEnded(Array.from({ length: 40 }, (_, i) => ({ grant_id: `g${i}`.padEnd(22, "x") })))).toHaveLength(16);
+    expect(endedWords({ until: 0 })).toBe("share ended");
+    expect(endedWords({ until: 1_800_000_000 })).toMatch(/^share ended · notes until /);
+    expect(endedOwner()).toBe("You can read these for 7 more days.");
+    expect(endedOwner(Number.NaN)).toBe("You can read these for 7 more days.");
+    expect(endedOwner(1_800_000_000)).toMatch(/^You can read these until /);
   });
 });

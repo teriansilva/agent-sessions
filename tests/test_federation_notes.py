@@ -891,6 +891,78 @@ async def test_the_seven_day_grace_is_the_operators_routes_only(owner, live, act
     assert not _names(SRC / "federation" / "verbs.py") & {"owner_thread", "owner_notes"}
 
 
+def test_the_ended_threads_a_session_lists_are_the_ones_its_operator_may_still_read(owner):
+    """`Store.ended_note_grants` (#2062): an ended grant of THIS session whose thread still has
+    a note, for exactly the seven days `owner_notes` serves it, newest end first."""
+    st = owner.st
+    session = owner.grant("view").session_key  # live: never listed as ended
+    peer = trusted(st, "render box")
+
+    def ended(text: str | None, *, ago: float, session_key: str = session) -> store.Grant:
+        made = st.create_grant(
+            session_key=session_key,
+            peer_id=peer.peer_id,
+            level="view",
+            expires_at=time.time() + 3600,
+            kind="api",
+        )
+        if text is not None:
+            st.add_note(
+                grant_id=made.grant_id,
+                author=store.AUTHOR_OWNER,
+                actor="",
+                client_key=str(uuid.uuid4()),
+                text=text,
+            )
+        con = sqlite3.connect(st.db_path)
+        with con:
+            con.execute(
+                "UPDATE grants SET state = 'revoked', ended_at = ? WHERE grant_id = ?",
+                (time.time() - ago, made.grant_id),
+            )
+        con.close()
+        return st.get_grant(made.grant_id)
+
+    recent = ended(MINE, ago=60)
+    older = ended("six days ago", ago=6 * 86400)
+    ended("past the grace", ago=store.NOTES_GRACE_S + 60)
+    ended(None, ago=60)  # no thread: nothing to read again
+    other = "claude:" + "f" * 8 + "-0000-4000-8000-" + "0" * 12
+    ended("another session", ago=60, session_key=other)
+    expired = st.create_grant(
+        session_key=session,
+        peer_id=peer.peer_id,
+        level="view",
+        expires_at=time.time() + 3600,
+        kind="api",
+    )
+    st.add_note(
+        grant_id=expired.grant_id,
+        author=store.AUTHOR_OWNER,
+        actor="",
+        client_key=str(uuid.uuid4()),
+        text="expired, not swept",
+    )
+    con = sqlite3.connect(st.db_path)
+    with con:  # expired an hour ago; the sweep has not stamped it
+        con.execute(
+            "UPDATE grants SET expires_at = ? WHERE grant_id = ?",
+            (time.time() - 3600, expired.grant_id),
+        )
+    con.close()
+
+    listed = st.ended_note_grants(session_key=session)
+    assert [g.grant_id for g in listed] == [recent.grant_id, expired.grant_id, older.grant_id]
+    # Each is one `owner_notes` still serves, and the first past the grace is one it refuses.
+    for g in listed:
+        assert st.owner_notes(g.grant_id)[0].grant_id == g.grant_id
+    assert st.ended_note_grants(session_key=session, now=time.time() + 86400 + 120) == [
+        st.get_grant(recent.grant_id),
+        st.get_grant(expired.grant_id),
+    ]
+    assert len(st.ended_note_grants(session_key=session, limit=1)) == 1
+
+
 # ── the owner's bell row ──────────────────────────────────────────────
 
 
@@ -956,6 +1028,8 @@ def test_the_operator_reads_writes_and_hides_through_the_api(auth_cfg, monkeypat
     posted = c.post(base, json={"client_key": key, "text": MINE, "actor": "Marcus"}, headers=hdr)
     assert posted.status_code == 201 and posted.headers["cache-control"] == "no-store"
     mine = posted.json()["note"]
+    # The add's change number, as `note.add` answers the peer: the browser orders it (#2062).
+    assert posted.json()["seq"] == 2
     assert (mine["text"], mine["mine"], mine["actor"], mine["author"]) == (
         MINE,
         True,
@@ -994,9 +1068,30 @@ def test_the_operator_reads_writes_and_hides_through_the_api(auth_cfg, monkeypat
     assert c.get("/api/federation/grants/..%2Fx/notes").status_code in (404, 405)
     # after the grant ended the operator still reads; nothing more is written or hinted
     count = len(hinted)
+    listed = c.get("/api/federation/grants", params={"session": made.session_key}).json()
+    assert [g["grant_id"] for g in listed["grants"]] == [made.grant_id]
+    assert listed["ended_threads"] == []  # a live grant is not an ended thread
     assert c.post(f"/api/federation/grants/{made.grant_id}/revoke", headers=hdr).status_code == 200
     after = c.get(base).json()
     assert after["ended"] is True and len(after["notes"]) == 2
+    # …and the session's grants list names that thread, so the operator can open it again
+    # (#2062): a grant, a name, a count and when the notes go. Nothing of any note.
+    listed = c.get("/api/federation/grants", params={"session": made.session_key}).json()
+    assert listed["grants"] == []
+    (gone,) = listed["ended_threads"]
+    ended_at = fed.store.get_grant(made.grant_id).ended_at
+    assert gone == {
+        "grant_id": made.grant_id,
+        "peer_id": peer.peer_id,
+        "peer_name": "GPU box",
+        "notes": 1,  # the operator's own note is a tombstone now
+        "readable_until": ended_at + store.NOTES_GRACE_S,
+    }
+    unseen(listed)
+    # The per-peer list (Settings → Peers) has no pane around it: no ended threads there.
+    assert (
+        "ended_threads" not in c.get("/api/federation/grants", params={"peer": peer.peer_id}).json()
+    )
     late = c.post(base, json={"client_key": str(uuid.uuid4()), "text": "late"}, headers=hdr)
     assert late.status_code == 409 and late.json()["code"] == "ended"
     assert len(hinted) == count

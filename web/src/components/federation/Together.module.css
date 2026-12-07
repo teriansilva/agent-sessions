@@ -72,6 +72,17 @@
 .stripTool {
   flex: none;
 }
+/* Threads of ENDED shares (#2062): read-only for seven days, so grey, and the line is text,
+ * not a control (only its Notes button is). */
+.stripEnded {
+  color: var(--text-2);
+}
+.stripEnded .stripMain {
+  cursor: default;
+}
+.wordMuted {
+  color: var(--text-2);
+}
 .pickerWrap {
   position: relative;
   flex: none;

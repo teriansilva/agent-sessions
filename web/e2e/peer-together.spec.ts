@@ -1769,3 +1769,181 @@ test("the remote pane's menu has no session action, and the notes sheet holds an
   await expect(drawer(page)).toHaveCount(0);
   await expect(opener).toBeFocused();
 });
+
+// =================================================================================================
+// Closed after #2212 (#2062): an ended thread can be opened again, the owner's own note shows at
+// once, an unconfirmed access request keeps checking, and a notes read that hangs is given up
+// =================================================================================================
+
+test("an ended share's thread opens again from the strip and from a bell link, read-only", async ({ page }) => {
+  const fake = await setup(page, (f) => {
+    f.ownerNote(GRANT_1, "Is the old batch entry point still needed by the render jobs?");
+    f.ownerNote(GRANT_1, "Yes, for one more release.", true);
+    f.threads[GRANT_1].ended = true;
+    // No live grant: the share ended two days ago; its notes are readable for five more.
+    f.endedThreads = [
+      { grant_id: GRANT_1, peer_id: GPU, peer_name: "gpu-box", notes: 2, readable_until: NOW() + 5 * DAY, session_key: KEY },
+    ];
+  });
+  const pane = await ownerPane(page);
+  const row = pane.getByTestId("strip-ended-row");
+  await expect(row).toBeVisible();
+  await expect(row).toContainText("Notes with");
+  await expect(row).toContainText("gpu-box");
+  await expect(row).toContainText("share ended · notes until");
+  await expect(pane.getByTestId("share-strip")).toHaveCount(0); // nothing live: no live strip
+  if (isMobile(page)) await controlsAtLeast44(row);
+  await noHorizontalOverflow(page);
+  const opener = row.getByTestId("strip-ended-notes");
+  await opener.click();
+  await expect(drawer(page)).toHaveAttribute("data-grant", GRANT_1);
+  await expect(drawer(page).getByTestId("notes-title")).toHaveText("Notes with gpu-box");
+  await expect(drawer(page).getByTestId("note")).toHaveCount(2);
+  await expect(drawer(page).getByTestId("notes-ended")).toHaveText(/^You can read these until .+\.$/);
+  await expect(drawer(page).getByTestId("notes-line")).toBeVisible();
+  await expect(notesBox(page)).toHaveCount(0); // read-only: no composer at all
+  await expect(drawer(page).getByTestId("note").getByRole("button")).toHaveCount(0);
+  await noHorizontalOverflow(page);
+  await drawer(page).getByRole("button", { name: "Close notes" }).click();
+  await expect(drawer(page)).toHaveCount(0);
+  await expect(opener).toBeFocused();
+
+  // A bell link to that thread opens it too.
+  await page.goto(`${URL_PATH}?notes=${GRANT_1}`);
+  await expect(drawer(page)).toHaveAttribute("data-grant", GRANT_1);
+  await expect(drawer(page).getByTestId("note")).toHaveCount(2);
+  await expect(page).toHaveURL(new RegExp(`/s/codex-api/${ID}$`)); // the query is consumed
+  expect(writes(fake, /notes/)).toHaveLength(0); // nothing written, not even a read mark
+});
+
+test("the owner's own note is in its thread at once: no 'saved' row waiting for a read", async ({ page }) => {
+  const held = gate();
+  const fake = await setup(page, (f) => {
+    f.grants = [f.grant(GPU)];
+    f.ownerNote(GRANT_1, "Is the old batch entry point still needed by the render jobs?");
+    // Every read after the first is held and answers what the thread was BEFORE the add (seq 1):
+    // only the add's own answer can put the note on screen, and that late read, cut before the
+    // add, must not take it away again.
+    let cut: Json[] = [];
+    f.onOwnerRead = (kind, _key, n) => {
+      if (kind !== "owner-notes") return undefined;
+      if (n === 1) {
+        cut = [...f.threads[GRANT_1].notes];
+        return undefined;
+      }
+      return { hold: held.promise, json: { grant: {}, ended: false, notes: cut, seq: 1, unread: 0 } };
+    };
+  });
+  const pane = await ownerPane(page);
+  await pane.getByTestId("strip-notes").click();
+  await expect(drawer(page).getByTestId("note")).toHaveCount(1);
+  await notesBox(page).fill("Yes, for one more release.");
+  await notesSend(page).click();
+  await expect(drawer(page).getByTestId("note")).toHaveCount(2);
+  await expect(drawer(page).getByTestId("note").last().getByTestId("note-text")).toHaveText("Yes, for one more release.");
+  await expect(drawer(page).getByTestId("note").last()).toHaveAttribute("data-mine", "1");
+  await expect(drawer(page).getByTestId("note-pending")).toHaveCount(0);
+  await expect(notesBox(page)).toHaveValue("");
+  held.open(); // the older read lands: dropped, the note stays
+  await page.waitForTimeout(1_000);
+  await expect(drawer(page).getByTestId("note")).toHaveCount(2);
+  expect(writes(fake, `/grants/${GRANT_1}/notes`)).toHaveLength(1);
+});
+
+test("an unconfirmed access request whose re-read fails keeps Send off and keeps checking by itself", async ({
+  page,
+}) => {
+  let failing = false;
+  const { fake } = await peerSetup(page, "view", (f) => {
+    const base = f.onRead;
+    f.onRead = (kind, grant, url, n) =>
+      kind === "access" && failing
+        ? { status: 504, json: { detail: "the other instance did not answer in time", code: "timeout" } }
+        : base(kind, grant, url, n);
+  });
+  const accessReads = () => fake.reads.filter((r) => r.kind === "access").length;
+  const pane = await openPane(page);
+  await pane.getByTestId("remote-access-ask").click();
+  const dialog = page.getByRole("dialog", { name: "Ask for access" });
+  await expect(dialog).toBeVisible();
+  // The request's answer is lost, and so is the one re-read after it.
+  fake.refuseCoded[`POST /remote/${GPU}/${GRANT_A}/access`] = {
+    status: 504,
+    json: { detail: "the connection ended before it answered", code: "peer_lost" },
+  };
+  failing = true;
+  const before = accessReads();
+  await dialog.getByTestId("ask-access-go").click();
+  await expect(dialog.getByTestId("ask-access-error")).toContainText("Could not confirm that the request arrived.");
+  await expect(dialog.getByTestId("ask-access-checking")).toHaveText("Checking with gpu-box…");
+  await expect(dialog.getByTestId("ask-access-go")).toBeDisabled(); // no second press on a guess
+  if (isMobile(page)) await controlsAtLeast44(dialog);
+  // It reads again by itself, more than once, while the reads fail; Send stays off.
+  await expect.poll(accessReads, { timeout: 15_000 }).toBeGreaterThanOrEqual(before + 2);
+  await expect(dialog.getByTestId("ask-access-go")).toBeDisabled();
+  const asks = () => writes(fake, `/remote/${GPU}/${GRANT_A}/access`);
+  expect(asks()).toHaveLength(1);
+  // A read answers: no request is waiting. Send is offered again, and is one new request.
+  failing = false;
+  await expect(dialog.getByTestId("ask-access-not-waiting")).toHaveText(
+    "gpu-box has no request from you waiting. You can send it again.",
+    { timeout: 15_000 },
+  );
+  await expect(dialog.getByTestId("ask-access-checking")).toHaveCount(0);
+  await expect(dialog.getByTestId("ask-access-go")).toBeEnabled();
+  await dialog.getByTestId("ask-access-go").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(pane.getByTestId("remote-access")).toHaveAttribute("data-state", "waiting");
+  expect(asks()).toHaveLength(2);
+  await noHorizontalOverflow(page);
+});
+
+test("a notes read that never answers is given up: the poll goes on, and its late answer shows nothing", async ({
+  page,
+}) => {
+  const hung = gate();
+  const LATE = "A note from a read that never answered.";
+  const { fake } = await peerSetup(page, "view", (f) => {
+    const base = f.onRead;
+    // The first notes read hangs; what it would carry, when it finally answers, is a note.
+    f.onRead = (kind, grant, url, n) =>
+      kind === "notes" && grant === GRANT_A && n === 1
+        ? {
+            hold: hung.promise,
+            json: {
+              reset: false,
+              seq: 1,
+              changes: [
+                {
+                  seq: 1,
+                  note_id: "late".padEnd(22, "x"),
+                  note: { note_id: "late".padEnd(22, "x"), author: "owner", mine: false, text: LATE, created_at: NOW(), edited_at: null, deleted: false },
+                },
+              ],
+              more: false,
+              next: null,
+              unread: 0,
+            },
+          }
+        : base(kind, grant, url, n);
+  });
+  const reads = () => fake.reads.filter((r) => r.kind === "notes" && r.grant === GRANT_A);
+  const pane = await openPane(page);
+  await page.clock.install();
+  await menuItem(page, pane, "Notes");
+  await expect(drawer(page)).toBeVisible();
+  await expect.poll(() => reads().length).toBe(1);
+  // Many poll intervals pass while it hangs: one read at a time, so none starts…
+  await page.clock.runFor(20_000);
+  expect(reads()).toHaveLength(1);
+  // …until it is given up; then the poll reads again from the thread's cursor.
+  await page.clock.runFor(16_000);
+  await expect.poll(() => reads().length).toBeGreaterThanOrEqual(2);
+  expect(new URLSearchParams(reads()[1].search).get("after")).toBe("0");
+  await expect(drawer(page).getByTestId("notes-empty")).toBeVisible();
+  hung.open(); // the abandoned read answers at last: nothing of it is applied
+  await painted(page);
+  await page.clock.runFor(1_000);
+  await expect(drawer(page).getByText(LATE)).toHaveCount(0);
+  await expect(drawer(page).getByTestId("notes-empty")).toBeVisible();
+});
