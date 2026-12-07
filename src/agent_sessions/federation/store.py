@@ -31,6 +31,16 @@
   nothing else: it never reaches an agent or a model (``docs/invariants/federation-notes.md``).
   A grant that ends ends its pending access request in the same transaction, and no note read
   or write that a peer can cause succeeds for a grant that is not live.
+* **Delivered secrets** (schema 6, #2500): ``variable_grants`` with ``variable_grant_events`` (the
+  owner's: ONE global secret variable shared with one peer at level ``use``, its value revision,
+  its persisted ``renewal_seq`` and the latest time the peer's copy can still exist), and on the
+  receiving side ``variable_mirrors`` (one row per delivered secret, under the namespaced id
+  ``peer-<peer8>-<uid>``, with its committed revision and its lease on THIS clock),
+  ``variable_tombstones`` (terminal: a revoked grant is never applied again) and
+  ``variable_bindings`` (the receiving operator's explicit project binding and ``agent_access``).
+  The values themselves are never in this file: they are sealed files beside it
+  (``secret_delivery.py``). A peer revoke ends its variable grants and deletes its mirrors and
+  bindings in the same transaction.
 * **Every write that ends or changes a grant holds that grant's fence** (``fence.py``) around its
   transaction, taken before ``BEGIN``; one that cannot get it commits nothing and raises
   :class:`Busy`. The methods here take the fences themselves, so no caller can commit around a
@@ -59,7 +69,7 @@ from . import fence, identity
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 BUSY_TIMEOUT_MS = 5000
 #: How long the pre-migration backup (`_backup`) keeps retrying a source it cannot lock (#2240).
 #: Without it SQLite's backup retries a busy source with no end of its own, so with no request
@@ -396,6 +406,109 @@ _SCHEMA_V5 = (
         change TEXT NOT NULL CHECK (change IN ('add', 'edit', 'hide', 'delete', 'evict')),
         at REAL NOT NULL,
         PRIMARY KEY (grant_id, seq)
+    )
+    """,
+)
+
+# Schema 6 (#2500): secret variables delivered to a paired instance. Separate tables, not a third
+# ``grants.kind``: a variable grant shares no session, so none of the session paths (``share.list``,
+# the archive fence, the session-keyed listing) may ever see one. The level is ``use`` and nothing
+# else, by CHECK.
+_SCHEMA_V6 = (
+    # The OWNER's grant. ``revision`` is the value revision the peer is to hold (it moves when the
+    # value changes, detected by ``value_digest``, a keyed digest that is never the value).
+    # ``renewal_seq`` is the last sequence number a ``variable.deliver`` or ``variable.renew`` took;
+    # it only grows. ``latest_deletion_at`` is the maximum over every frame SENT (acknowledged or
+    # not) of ``sent_at + lease_seconds + APPLY_WINDOW_S + SKEW_TOLERANCE_S``.
+    """
+    CREATE TABLE variable_grants (
+        grant_id TEXT PRIMARY KEY,
+        variable_id TEXT NOT NULL,
+        principal TEXT NOT NULL,
+        level TEXT NOT NULL CHECK (level = 'use'),
+        expires_at REAL NOT NULL,
+        lease_seconds INTEGER NOT NULL,
+        revision INTEGER NOT NULL,
+        value_digest TEXT NOT NULL,
+        renewal_seq INTEGER NOT NULL DEFAULT 0,
+        acked_revision INTEGER NOT NULL DEFAULT 0,
+        acked_at REAL,
+        last_sent_at REAL,
+        latest_deletion_at REAL,
+        refusal TEXT,
+        revoke_acked_at REAL,
+        state TEXT NOT NULL CHECK (state IN ('live', 'revoked', 'expired')),
+        created_at REAL NOT NULL,
+        ended_at REAL,
+        end_reason TEXT
+    )
+    """,
+    "CREATE UNIQUE INDEX variable_grants_one_live ON variable_grants (variable_id, principal)"
+    " WHERE state = 'live'",
+    "CREATE INDEX variable_grants_by_principal ON variable_grants (principal, state, grant_id)",
+    """
+    CREATE TABLE variable_grant_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        grant_id TEXT NOT NULL,
+        at REAL NOT NULL,
+        event TEXT NOT NULL,
+        revision INTEGER,
+        renewal_seq INTEGER
+    )
+    """,
+    "CREATE INDEX variable_grant_events_by_grant ON variable_grant_events (grant_id, id)",
+    """
+    CREATE TRIGGER variable_grant_events_no_update BEFORE UPDATE ON variable_grant_events
+    BEGIN SELECT RAISE(ABORT, 'variable_grant_events is append-only'); END
+    """,
+    """
+    CREATE TRIGGER variable_grant_events_no_delete BEFORE DELETE ON variable_grant_events
+    BEGIN SELECT RAISE(ABORT, 'variable_grant_events is append-only'); END
+    """,
+    # The RECEIVER's copy of one delivered secret. ``revision`` is the COMMITTED revision; a launch
+    # uses a value only when its sealed file is that revision's and visible. ``lease_until`` is on
+    # this instance's clock, set at durable application.
+    """
+    CREATE TABLE variable_mirrors (
+        mirror_id TEXT PRIMARY KEY,
+        peer_id TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        variable_uid TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        renewal_seq INTEGER NOT NULL,
+        lease_until REAL NOT NULL,
+        needs_repair INTEGER NOT NULL DEFAULT 0,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL,
+        UNIQUE (peer_id, variable_uid)
+    )
+    """,
+    "CREATE INDEX variable_mirrors_by_peer ON variable_mirrors (peer_id)",
+    # Terminal: a revoked grant is refused whatever revision a later frame carries.
+    """
+    CREATE TABLE variable_tombstones (
+        peer_id TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        max_revision INTEGER NOT NULL,
+        at REAL NOT NULL,
+        PRIMARY KEY (peer_id, grant_id)
+    )
+    """,
+    # The receiving operator's explicit binding of a mirror into ONE project, under the name that
+    # project's agents know it by. ``agent_access`` is off unless that operator turns it on. It
+    # names the grant it was made under: a binding serves only that grant's copy, so a re-grant
+    # (a new grant id) needs a new consent.
+    """
+    CREATE TABLE variable_bindings (
+        mirror_id TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        agent_access INTEGER NOT NULL DEFAULT 0 CHECK (agent_access IN (0, 1)),
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (mirror_id, project_id),
+        UNIQUE (project_id, name)
     )
     """,
 )
@@ -1157,6 +1270,7 @@ class Store:
                     (3, _SCHEMA_V3),
                     (4, _SCHEMA_V4),
                     (5, _SCHEMA_V5),
+                    (6, _SCHEMA_V6),
                 ):
                     if v < step:
                         for stmt in statements:
@@ -1436,6 +1550,11 @@ class Store:
                 con, "principal = ?", (principal,), reason="peer_revoked", actor="system", now=now
             )
             con.execute("DELETE FROM remote_shares WHERE peer_id = ?", (peer_id,))
+            # #2500, the same transaction: the secrets this instance delivered to the peer end
+            # (their copies lapse at their lease, which the owner shows), and the secrets the
+            # peer delivered here are gone at once. Their sealed values go after the commit
+            # (`secret_delivery.purge_peer`, and the reconciler for any process).
+            self._end_variables(con, peer_id, principal, now)
             return con.execute("SELECT * FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
 
         return _peer(
@@ -1541,6 +1660,32 @@ class Store:
         if rows:
             self._bump(con)
         return [_grant(r) for r in rows]
+
+    @staticmethod
+    def _end_variables(con: sqlite3.Connection, peer_id: str, principal: str, now: float) -> None:
+        """A peer revoke's share of #2500, inside its transaction: end the peer's live variable
+        grants (``peer_revoked``, one audit row each) and delete every mirror and binding of a
+        secret the peer delivered here. Tombstones stay: re-pairing the same key keeps the fence."""
+        rows = con.execute(
+            "SELECT grant_id FROM variable_grants WHERE principal = ? AND state = 'live'",
+            (principal,),
+        ).fetchall()
+        for row in rows:
+            con.execute(
+                "UPDATE variable_grants SET state = 'revoked', ended_at = ?,"
+                " end_reason = 'peer_revoked' WHERE grant_id = ?",
+                (now, row["grant_id"]),
+            )
+            con.execute(
+                "INSERT INTO variable_grant_events (grant_id, at, event) VALUES (?, ?, ?)",
+                (row["grant_id"], now, "peer_revoked"),
+            )
+        con.execute(
+            "DELETE FROM variable_bindings WHERE mirror_id IN"
+            " (SELECT mirror_id FROM variable_mirrors WHERE peer_id = ?)",
+            (peer_id,),
+        )
+        con.execute("DELETE FROM variable_mirrors WHERE peer_id = ?", (peer_id,))
 
     @staticmethod
     def _end_access(con: sqlite3.Connection, grant_id: str, reason: str, now: float) -> None:

@@ -573,12 +573,15 @@ def _stored_values() -> frozenset[str]:
         # The connector tokens (#1750) are stored secrets too: their store is part of the key. So
         # are the secret files' blobs (#1786): the JSON names a revision, the blob holds the bytes.
         from . import memory_settings, vault_files
+        from .federation import secret_delivery
 
         sig = (
             sig,
             connector_store.signature(),
             vault_files.signature(),
             memory_settings.signature(),
+            # Secrets a paired instance delivered here (#2500): sealed files of their own.
+            secret_delivery.signature(),
         )
         with _lock:
             if _stored_cache is not None and _stored_cache[0] == sig:
@@ -587,6 +590,7 @@ def _stored_values() -> frozenset[str]:
             *template_vars.secret_values_checked(),
             *connector_store.token_values_checked(),
             *memory_settings.secret_values_checked(),
+            *secret_delivery.secret_values_checked(),
         ]
         values = frozenset(v for v in _with_fragments(stored) if len(v) >= SECRET_MIN)
     except Exception as e:  # noqa: BLE001 — any failure to establish the set
@@ -615,12 +619,14 @@ def redaction_values_for_labels() -> list[str]:
     an unrelated write). Uncached; never used for a send: the transport keeps `redaction_values`."""
     from . import memory_settings, template_vars
     from .connectors import store as connector_store
+    from .federation import secret_delivery
 
     try:
         stored = [
             *template_vars.secret_values_checked(lenient_files=True),
             *connector_store.token_values_checked(),
             *memory_settings.secret_values_checked(),
+            *secret_delivery.secret_values_checked(lenient=True),
         ]
     except Exception as e:  # noqa: BLE001 — any failure to establish the set
         raise RedactionUnavailable(

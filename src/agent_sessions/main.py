@@ -108,6 +108,7 @@ from .routes import automations as automations_routes
 from .routes import chat as chat_routes
 from .routes import clusters as clusters_routes
 from .routes import federation as federation_routes
+from .routes import federation_secrets as federation_secrets_routes
 from .routes import files as files_routes
 from .routes import handoff as handoff_routes
 from .routes import history as history_routes
@@ -991,6 +992,11 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # another instance by the Noise handshake inside it and takes no cookie at all.
     app.state.federation = Federation(origin=cfg.origin)
     federation_routes.register(
+        app, federation=app.state.federation, logged_in=_logged_in, csrf_guard=_csrf_guard
+    )
+    # Secrets shared with or by a paired instance (#2500 P1): the owner's grants and the
+    # receiver's bindings.
+    federation_secrets_routes.register(
         app, federation=app.state.federation, logged_in=_logged_in, csrf_guard=_csrf_guard
     )
     mission_plans_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)

@@ -37,6 +37,12 @@ extends, raises or re-creates one, and nothing renews one in the background.
 **A peer can give a grant up** (:func:`leave`, the ``share.leave`` verb, #2201): the one thing a
 verb may do to a grant, and it only narrows. The check and the end are one fenced transaction.
 
+**A variable grant** (#2500, ``kind="variable"``, level ``use`` only) shares one secret variable
+of the library, delivered to the peer (``secret_delivery.py``). It lives in its own table and is
+never a session grant: :func:`authorize` gets a variable branch that checks, besides the grant
+and the peer, that the variable still exists, is still a secret and is still the same
+``variable_uid``. The same single refusal and the same two store reads around the slow step.
+
 **Every change holds the grant's fence** (``fence.py``, taken inside the store's methods): a
 revoke, a level or expiry change, a peer revoke, an archive and the expiry sweep land before a
 delivery or after it. One that cannot get the fence commits nothing and is ``503 busy``.
@@ -80,6 +86,9 @@ REVISION_MAX = 2**53
 KIND_API = store.KIND_API
 KIND_TERMINAL = store.KIND_TERMINAL
 KINDS = store.GRANT_KINDS
+#: A shared secret variable (#2500): its own table and its own branch of :func:`authorize`.
+KIND_VARIABLE = "variable"
+VARIABLE_LEVEL = "use"
 #: The kind of session each agent runtime is. Any other runtime (``chat``) cannot be shared.
 KIND_OF_RUNTIME = {"api": KIND_API, "pty": KIND_TERMINAL}
 #: A terminal session is shared view only, now and later (#1246 §5, D17): whatever ``LEVELS``
@@ -508,7 +517,11 @@ def authorize(
     store and can take a while; a revoke, a revision change or an expiry that lands during it
     must not be missed. So the store is read once to learn which session to check, the session
     is checked, and then the store is read AGAIN: the grant returned is that second read's, and
-    it must still name the same session. Nothing slow runs after it. Do not reorder these."""
+    it must still name the same session. Nothing slow runs after it. Do not reorder these.
+
+    ``kind="variable"`` (#2500) is the variable branch (:func:`_authorize_variable`)."""
+    if kind == KIND_VARIABLE:
+        return _authorize_variable(st, grant_id, peer_id, revision, need=need)
     if kind not in KINDS:
         return _refused("unknown kind asked for", peer_id, grant_id)
     first = _granted(st, grant_id, peer_id, revision, kind=kind, need=need)
@@ -574,3 +587,54 @@ def still_granted(st: store.Store, grant_id: object, peer_id: str, revision: obj
     in the store). It only ever ENDS a wait early. It never lets an answer out: that is
     :func:`authorize`, which runs again directly before the answer is returned."""
     return _granted(st, grant_id, peer_id, revision) is not None
+
+
+def _variable_granted(st: store.Store, grant_id: object, peer_id: str, revision: object, need: str):
+    """The store's half of the variable branch: the variable grant exists, its principal is this
+    peer, it is live and unexpired on this clock, the peer is trusted, the level is ``use`` and
+    ``need`` is ``use``, and ``revision`` (when given) is one the owner sent: at most the grant's
+    current revision."""
+    from . import secret_delivery
+
+    if not valid_grant_id(grant_id) or (revision is not None and not valid_revision(revision)):
+        return _refused("malformed", peer_id, grant_id)
+    try:
+        grant, peer_state = secret_delivery.grant_and_peer_state(st, grant_id, peer_id)
+    except (store.StoreError, OSError, ValueError) as exc:
+        return _refused(f"store unreadable: {type(exc).__name__}", peer_id, grant_id)
+    if peer_state != "trusted":
+        return _refused("peer not trusted", peer_id, grant_id)
+    if grant is None:
+        return _refused("unknown grant", peer_id, grant_id)
+    if grant.principal != store.principal_of(peer_id):
+        return _refused("another principal's grant", peer_id, grant_id)
+    if grant.state != "live":
+        return _refused(f"grant ended ({grant.end_reason})", peer_id, grant_id)
+    if grant.expires_at <= _clock():
+        return _refused("grant expired", peer_id, grant_id)
+    if grant.level != VARIABLE_LEVEL or need != VARIABLE_LEVEL:
+        return _refused(f"level {grant.level} does not serve {need}", peer_id, grant_id)
+    if revision is not None and revision > grant.revision:
+        return _refused("a revision the owner never sent", peer_id, grant_id)
+    return grant
+
+
+def _authorize_variable(st: store.Store, grant_id: object, peer_id: str, revision, *, need: str):
+    """THE per-call check for a variable grant (#2500). As for a session: the store is read, the
+    slow step runs (here: one strict read of the variables library, which must still hold the
+    grant's ``variable_uid`` as a set, decryptable GLOBAL secret), and the store is read AGAIN;
+    the grant returned is that second read's and must still name the same variable."""
+    from . import secret_delivery
+
+    first = _variable_granted(st, grant_id, peer_id, revision, need)
+    if first is None:
+        return None
+    state, _value = secret_delivery.variable_state(first.variable_id)
+    if state != "ok":
+        return _refused(f"variable {state}", peer_id, grant_id)
+    grant = _variable_granted(st, grant_id, peer_id, revision, need)
+    if grant is None:
+        return None
+    if grant.variable_id != first.variable_id:
+        return _refused("the grant names another variable now", peer_id, grant_id)
+    return grant

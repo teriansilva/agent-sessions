@@ -382,7 +382,9 @@ happened.
 - **Shared memory.** Project, specialist and HQ memory stay on their instance.
 - **Sharing Library content with a peer.** Playbooks, templates, variables, skills and
   specialists move between installs as a file. See
-  [Sharing specialists, skills & playbooks](/guide/sharing).
+  [Sharing specialists, skills & playbooks](/guide/sharing). The one exception so far is a
+  single secret variable delivered to a peer under an explicit grant (below); it has no screen
+  yet, only its server routes.
 - **Typing into a peer's terminal**, resizing it or reading its scrollback. A terminal is a
   screen to watch.
 - **A public link for a terminal session.** *Share → Public…* is listed but off for a terminal.
@@ -413,6 +415,14 @@ happened.
 - **Only the owner's clock decides** when a share ends.
 - **Size limits.** A message is at most 20,000 characters, and a very long one can be refused
   as too large before it is sent. A note is at most 2,000 characters.
+- **A delivered secret cannot be taken back from the other host** (#2500, server routes only
+  so far). Sharing a secret variable sends its value to the peer, sealed there; its operator
+  decides which project uses it and whether agents may request it (off by default). A revoke
+  deletes the copy when the peer acknowledges it, or at the latest when its lease ends (24
+  hours by default, never past the grant's expiry), plus up to 2.5 minutes. That bound assumes
+  both clocks within 2 minutes of each other (NTP); further apart, deliveries are refused and the
+  copy lapses at its lease. These are cooperative guarantees: the other host's administrator
+  can copy a value the app delivered. A secret is at most 8 KiB.
 
 ## Security
 

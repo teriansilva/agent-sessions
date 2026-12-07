@@ -26,6 +26,12 @@ names the request id it saw and a decision KIND, never a turn, a decision id, a 
 option's text), and the five ``note.*`` verbs. ``note.changed`` and ``decision.changed`` are
 the OWNER's hints to the receiver: a grant id and nothing else, and the receiver reads the
 owner before it believes anything.
+
+Delivered secrets (#2500 P1, handlers in :mod:`secret_delivery`): ``variable.deliver``,
+``variable.renew`` and ``variable.revoke`` are the OWNER's frames to the receiver, and
+``variable.ack`` is the receiver's acknowledgement after durable application. They address a
+copy by grant id and ``variable_uid`` only; the receiver stores it under a namespaced id of the
+authenticated peer, never under a name or target from the payload.
 """
 
 from __future__ import annotations
@@ -38,7 +44,19 @@ import uuid
 from .. import chat_store, native_questions
 from . import channel as ch
 from . import endpoints as ep
-from . import frames, grants, inbox, inputs, notes, offers, sharing, store, terminal, together
+from . import (
+    frames,
+    grants,
+    inbox,
+    inputs,
+    notes,
+    offers,
+    secret_delivery,
+    sharing,
+    store,
+    terminal,
+    together,
+)
 
 APP_PROTOCOL = 1
 
@@ -497,4 +515,11 @@ PEER = _table(
     # A terminal session's current screen as a redacted text frame, view only (#2056). Answered
     # by the OWNER; it reads, and nothing on this channel types into or resizes a terminal.
     ("terminal.frame", _frame_args, terminal.terminal_frame),
+    # Delivered secrets (#2500 P1). `deliver`, `renew` and `revoke` are the OWNER's frames, answered
+    # by the RECEIVER; `ack` is the receiver's acknowledgement, answered by the owner under the
+    # variable branch of `grants.authorize`. None of them changes a session grant.
+    ("variable.deliver", secret_delivery.deliver_args, secret_delivery.variable_deliver),
+    ("variable.renew", secret_delivery.renew_args, secret_delivery.variable_renew),
+    ("variable.revoke", secret_delivery.revoke_args, secret_delivery.variable_revoke),
+    ("variable.ack", secret_delivery.ack_args, secret_delivery.variable_ack),
 )

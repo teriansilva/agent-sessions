@@ -578,6 +578,24 @@ def _offered(pid: str) -> tuple[dict[str, dict], dict[str, str]]:
             refused[rec["name"]] = "access_off"
         else:
             offered[rec["name"]] = holder
+    # Secrets a paired instance delivered here (#2500), bound into THIS project by this
+    # instance's operator under a name, offered only with that binding's own agent access on. A
+    # name the project already holds in its own store is the project's: the delivered one is not
+    # offered under it. A federation store that cannot be read offers none of them.
+    from .federation import secret_delivery
+
+    try:
+        fed_offered, fed_refused = secret_delivery.offered(secret_delivery.default_store(), pid)
+    except Exception:  # noqa: BLE001 — unreadable: nothing delivered is offered
+        log.warning("secrets broker: delivered secrets could not be read; none is offered")
+        fed_offered, fed_refused = {}, {}
+    for name, why in fed_refused.items():
+        if name not in offered:
+            refused.setdefault(name, why)
+    for name, holder in fed_offered.items():
+        if name in offered or name in refused:
+            continue
+        offered[name] = holder
     return offered, refused
 
 
@@ -624,6 +642,12 @@ def _describe(name: str, rec: dict, secrets_now: list[str]) -> dict:
 def _value(rec: dict) -> bytes | None:
     from . import template_vars as store
 
+    if rec.get("federated"):
+        # A delivered secret (#2500): re-checked now (live, unexpired, untombstoned, the same
+        # committed revision, visible), never read from the variables store.
+        from .federation import secret_delivery
+
+        return secret_delivery.value_for(secret_delivery.default_store(), rec)
     if rec["kind"] == "secret_file":
         return store.file_bytes(rec)
     text = store._decrypt(rec)

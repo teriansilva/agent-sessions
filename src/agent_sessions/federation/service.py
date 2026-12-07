@@ -65,6 +65,7 @@ from . import (
     notices,
     presence,
     remote,
+    secret_delivery,
     store,
     terminal,
     together,
@@ -504,6 +505,9 @@ class Federation:
         self._decision_marks: dict[str, frozenset] = {}
         #: Revoked peers whose receiver-side bell rows this process already retracted.
         self._retracted: set[str] = set()
+        #: Delivered secrets (#2500): the owner's delivery loop (one request in flight per peer,
+        #: at most four peers at once). The receiver's side is the verb handlers.
+        self.secrets = secret_delivery.Deliverer(self)
 
     # ── addresses and dialing ─────────────────────────────────────────
     def reachable(self) -> list[dict]:
@@ -571,6 +575,10 @@ class Federation:
             # Approvals a crash or a lost answer left between their two steps are replayed
             # (#2057): each under its grant's fence, with its eligibility checked again.
             self._spawn(inputs.resume_all(self))
+            # Delivered secrets (#2500): a crash between application steps is settled before
+            # any launch reads a copy, when this process owns the store.
+            if self._lock_fd is not None:
+                self._spawn(self._reconcile_secrets())
 
     async def stop(self) -> None:
         self._stopped = True
@@ -1029,6 +1037,9 @@ class Federation:
         except store.StoreError as exc:
             raise FederationError("not_found", str(exc), status=exc.status) from exc
         self.background(asyncio.to_thread(notices.retract, self.store))
+        # #2500: the secrets this peer delivered here left the store with the revoke; their
+        # sealed values go now (retired into redaction first), before this request is answered.
+        await self._reconcile_secrets()
         # Its rows on THIS instance's bell (sessions it shared with us) go at once (#2059):
         # before this request is answered, not on a later round.
         await asyncio.to_thread(notices.retract_peer, peer_id)
@@ -1274,6 +1285,8 @@ class Federation:
         self._backoff.pop(peer_id, None)
         # The channel is up: ask what this peer shares with this instance.
         self.refresh_remote(peer_id)
+        # …and deliver what this instance owes it (#2500), backoff forgotten on a reconnect.
+        self.secrets.connected(peer_id)
         self._retracted.discard(peer_id)
         # Hints it may have missed while it was away (#2059): its `send` grants are compared
         # again on the next round, and threads holding a note it has not read are named now.
@@ -1289,8 +1302,32 @@ class Federation:
 
     def peer_left(self, peer_id: str) -> None:
         """The peer told us, over its authenticated channel, that it no longer trusts this
-        instance. Shown to the operator; this side's own trust is the operator's to end."""
+        instance. Shown to the operator; this side's own trust is the operator's to end. The
+        secrets it delivered here go at once (#2500: unpairing on either side deletes them)."""
         self._refused.add(peer_id)
+        self.background(self._forget_secrets(peer_id))
+
+    async def _forget_secrets(self, peer_id: str) -> None:
+        try:
+            await asyncio.to_thread(secret_delivery.forget_peer, self.store, peer_id)
+        except Exception:
+            log.exception("federation: deleting a peer's delivered secrets failed")
+        self.secrets_changed()
+
+    async def _reconcile_secrets(self) -> None:
+        """The receiver's reconcile of delivered secrets (#2500). Never raises."""
+        try:
+            await asyncio.to_thread(secret_delivery.reconcile, self.store)
+        except Exception:
+            log.exception("federation: reconciling delivered secrets failed")
+        self.secrets_changed()
+
+    def secrets_changed(self) -> None:
+        """A delivered secret was applied, rotated or deleted here: agents' copies are re-judged
+        (``secrets_broker``), so a copy of a rotated or deleted value goes."""
+        from .. import secrets_broker
+
+        self.background(asyncio.to_thread(secrets_broker.after_store_commit))
 
     def channel_for(self, peer_id: str) -> ch.Channel | None:
         channel = self._channels.get(peer_id)
@@ -1464,6 +1501,11 @@ class Federation:
                 for principal in () if first else changed:
                     if principal.startswith(store.PRINCIPAL_PEER):
                         self.notify_share_changed(principal[len(store.PRINCIPAL_PEER) :])
+            # Delivered secrets (#2500): leases, expiry, and what each connected peer is owed.
+            try:
+                await self.secrets.round()
+            except Exception:
+                log.exception("federation: the shared-secrets round failed")
             now = time.monotonic()
             for peer_id in list(self._channels):
                 if self.channel_for(peer_id) is None:
