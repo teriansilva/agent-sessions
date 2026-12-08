@@ -1039,7 +1039,7 @@ def test_schema_5_migrates_to_6_with_a_backup_first_and_a_newer_file_is_refused(
     st = store.Store(d)
     assert st.list_peers() == []
     con = sqlite3.connect(db)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 9
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 10
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {
         "variable_grants",

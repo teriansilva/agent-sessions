@@ -1,4 +1,5 @@
 import { ApiError } from "../../lib/api";
+import type { ReviewFile } from "../../lib/librarySharing";
 
 function message(e: unknown, fallback: string): string {
   return e instanceof ApiError && e.message ? e.message : fallback;
@@ -56,4 +57,25 @@ export function acceptRefusal(e: unknown): string {
       return `Nothing was written: ${e.message || "a shared item is updating"}. Try again in a moment.`;
   }
   return `Nothing was written: ${message(e, "the update couldn’t be applied")}`;
+}
+
+/** "+3 −1" for a file's diff. */
+export function diffCounts(f: ReviewFile): { add: number; del: number } {
+  const lines = f.diff ? parseDiff(f.diff) : [];
+  return {
+    add: lines.filter((l) => l.kind === "add").length,
+    del: lines.filter((l) => l.kind === "del").length,
+  };
+}
+
+/** What an accept of a proposed change that wrote nothing says (#2128 P3). Never success. */
+export function proposalRefusal(e: unknown): string {
+  if (e instanceof ApiError) {
+    const code = (e.record as { code?: unknown } | undefined)?.code;
+    if (code === "stale")
+      return "Nothing was written: your item changed since this change was made. Ask them to send it again on top of your current revision.";
+    if (code === "gone") return `Nothing was written: ${e.message || "this change is no longer waiting"}.`;
+    if (code === "refused") return `Nothing was written: ${e.message || "the change holds a secret"}.`;
+  }
+  return `Nothing was written: ${message(e, "the change couldn’t be applied")}`;
 }

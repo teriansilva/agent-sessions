@@ -5,8 +5,10 @@ import {
   alongText,
   applyModeWord,
   kindLabel,
+  proposalWord,
   sharedState,
   type LibraryGrant,
+  type Proposal,
   type SharedItem,
 } from "../../lib/librarySharing";
 import { Disclosure } from "../hud/Controls";
@@ -16,10 +18,24 @@ import btn from "../ui/actionButton.module.css";
 import styles from "../federation/Peers.module.css";
 import { useAnswerFence } from "../federation/useAnswerFence";
 import own from "./librarySharing.module.css";
-import { UpdateReview } from "./lazySheets";
+import { ProposalReview, ProposeChange, UpdateReview } from "./lazySheets";
+
+/** The decided proposals a row keeps showing, newest first, beside every waiting one. */
+const DECIDED_SHOWN = 3;
+
+const PROPOSAL_WORD: Record<string, string> = {
+  pending: "Waiting for you",
+  applying: "Being applied",
+  applied: "Accepted",
+  stale: "Stale",
+  rejected: "Turned down",
+  withdrawn: "Withdrawn",
+  refused: "Refused",
+};
 
 type Confirm =
   | { what: "revoke"; grant: LibraryGrant; from: HTMLElement }
+  | { what: "edits"; grant: LibraryGrant; from: HTMLElement }
   | { what: "stop"; item: SharedItem; from: HTMLElement }
   | { what: "auto"; item: SharedItem; from: HTMLElement };
 
@@ -59,6 +75,9 @@ export function PeerLibraryShares({
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [reviewing, setReviewing] = useState<{ item: SharedItem; from: HTMLElement } | null>(null);
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [judging, setJudging] = useState<{ proposal: Proposal; from: HTMLElement } | null>(null);
+  const [proposing, setProposing] = useState<{ item: SharedItem; from: HTMLElement } | null>(null);
   // Open while an update waits, also when the shared list arrives after this row mounted, until
   // the operator opens or closes it themselves.
   const [opened, setOpened] = useState<boolean | null>(null);
@@ -68,14 +87,24 @@ export function PeerLibraryShares({
 
   const load = useCallback(() => {
     const current = ticket();
-    return api.libraryGrants(peerId).then(
-      (r) => {
-        if (current()) setGrants(Array.isArray(r?.grants) ? r.grants : []);
-      },
-      () => {
-        if (current()) setGrants((prev) => prev ?? []);
-      },
-    );
+    return Promise.all([
+      api.libraryGrants(peerId).then(
+        (r) => {
+          if (current()) setGrants(Array.isArray(r?.grants) ? r.grants : []);
+        },
+        () => {
+          if (current()) setGrants((prev) => prev ?? []);
+        },
+      ),
+      // Changes this peer proposed to items shared with it at Edit (#2128 P3).
+      api.libraryProposals().then(
+        (r) => {
+          if (current())
+            setProposals((Array.isArray(r?.proposals) ? r.proposals : []).filter((p) => p.peer_id === peerId));
+        },
+        () => undefined,
+      ),
+    ]);
   }, [peerId, ticket]);
   useEffect(() => {
     void load();
@@ -88,6 +117,7 @@ export function PeerLibraryShares({
     setError(null);
     try {
       if (confirm.what === "revoke") await api.revokeLibraryGrant(confirm.grant.grant_id);
+      else if (confirm.what === "edits") await api.setLibraryGrantApplyMode(confirm.grant.grant_id, "auto");
       else if (confirm.what === "auto")
         await api.setLibraryApplyMode(confirm.item.peer_id, confirm.item.grant_id, "auto");
       else await api.stopLibrarySync(confirm.item.peer_id, confirm.item.grant_id);
@@ -99,7 +129,7 @@ export function PeerLibraryShares({
             e,
             confirm.what === "revoke"
               ? "Couldn’t revoke that share."
-              : confirm.what === "auto"
+              : confirm.what === "auto" || confirm.what === "edits"
                 ? "Couldn’t change how its updates land."
                 : "Couldn’t stop syncing it.",
           ),
@@ -108,6 +138,22 @@ export function PeerLibraryShares({
     } finally {
       await load();
       onChanged();
+      if (current()) setBusy(false);
+    }
+  };
+
+  /** Back to reviewing each change a peer proposes: a narrowing, so no confirm. */
+  const reviewEachChange = async (grant: LibraryGrant) => {
+    if (busy) return;
+    const current = ticket();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setLibraryGrantApplyMode(grant.grant_id, "review");
+    } catch (e) {
+      if (current()) setError(message(e, "Couldn’t change how their changes land."));
+    } finally {
+      await load();
       if (current()) setBusy(false);
     }
   };
@@ -131,17 +177,25 @@ export function PeerLibraryShares({
   const out = grants ?? [];
   const received = shared.filter((s) => s.peer_id === peerId);
   const waiting = received.some((s) => s.state === "shared" && s.update);
+  const proposed = proposals.filter((p) => p.state === "pending" || p.state === "applying");
+  const decided = proposals.filter((p) => p.state !== "pending" && p.state !== "applying").slice(0, DECIDED_SHOWN);
 
   return (
     <Disclosure
       className={styles.shares}
       testId="peer-library-shares"
-      open={opened ?? waiting}
+      open={opened ?? (waiting || proposed.length > 0)}
       onOpenChange={setOpened}
       summary={
         <span data-testid="peer-library-counts">
           Library · <b>{out.length} shared · {received.length} received</b>
           {waiting && <span className={own.waitWord}> · update waiting</span>}
+          {proposed.length > 0 && (
+            <span className={own.waitWord} data-testid="peer-library-proposed-count">
+              {" "}
+              · {proposed.length} {proposed.length === 1 ? "change" : "changes"} proposed
+            </span>
+          )}
         </span>
       }
     >
@@ -170,6 +224,30 @@ export function PeerLibraryShares({
                       </span>
                       <span className={own.useTag}>{g.level}</span>
                       <span className={own.rowActions}>
+                        {g.level === "edit" &&
+                          (g.apply_mode === "auto" ? (
+                            <button
+                              type="button"
+                              className={`${btn.ghost} ${btn.compact} ${own.rowAction}`}
+                              aria-label={`Review each change ${peerName} proposes to ${g.title || g.id}`}
+                              data-testid="peer-library-edits-mode"
+                              disabled={busy}
+                              onClick={() => void reviewEachChange(g)}
+                            >
+                              Review each change
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className={`${btn.ghost} ${btn.compact} ${own.rowAction}`}
+                              aria-label={`Apply changes ${peerName} proposes to ${g.title || g.id} automatically`}
+                              data-testid="peer-library-edits-mode"
+                              disabled={busy}
+                              onClick={(e) => setConfirm({ what: "edits", grant: g, from: e.currentTarget })}
+                            >
+                              Apply their changes automatically…
+                            </button>
+                          ))}
                         <button
                           type="button"
                           className={`${btn.danger} ${btn.compact} ${own.rowAction}`}
@@ -189,6 +267,46 @@ export function PeerLibraryShares({
                 values never travel.
               </p>
             </>
+          )}
+          {(proposed.length > 0 || decided.length > 0) && (
+            <div data-testid="peer-library-proposals">
+              <h4 className={styles.sharesHead}>
+                Changes {peerName} proposed · {proposed.length} waiting
+              </h4>
+              <ul className={styles.grants}>
+                {[...proposed, ...decided].map((p) => {
+                  const open = p.state === "pending";
+                  return (
+                    <li
+                      key={p.operation_id}
+                      className={`${styles.grant} ${own.libRow}`}
+                      data-testid="peer-library-proposal"
+                      data-state={p.stale && open ? "stale" : p.state}
+                    >
+                      <span className={own.kindChip}>{kindLabel(p.kind)}</span>
+                      <span className={own.rowMain}>
+                        <span className={styles.grantTitle}>{p.title || p.id}</span>
+                        <span className={styles.rowMeta}>proposed {shortDate(p.received_at)}</span>
+                      </span>
+                      <span className={own.stateWord}>
+                        <Led tone={open && !p.stale ? "att" : "idle"} />
+                        {p.stale && open ? "Changed since" : (PROPOSAL_WORD[p.state] ?? p.state)}
+                      </span>
+                      <span className={own.rowActions}>
+                        <button
+                          type="button"
+                          className={`${open && !p.stale ? btn.primary : btn.ghost} ${btn.compact} ${own.rowAction}`}
+                          data-testid="peer-library-proposal-review"
+                          onClick={(e) => setJudging({ proposal: p, from: e.currentTarget })}
+                        >
+                          {open ? "Review change" : "View"}
+                        </button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )}
         </section>
         <section aria-labelledby={inId} data-testid="peer-library-in">
@@ -216,6 +334,11 @@ export function PeerLibraryShares({
                         shared by {s.peer_name} ·{" "}
                         {synced ? applyModeWord(s.apply_mode) : "a local copy you can edit"}
                       </span>
+                      {synced && proposalWord(s.proposal, s.peer_name) && (
+                        <span className={styles.rowMeta} data-testid="peer-library-proposal-state">
+                          {proposalWord(s.proposal, s.peer_name)}
+                        </span>
+                      )}
                     </span>
                     {synced ? (
                       <span className={own.stateWord} data-testid="peer-library-state">
@@ -235,6 +358,18 @@ export function PeerLibraryShares({
                             onClick={(e) => setReviewing({ item: s, from: e.currentTarget })}
                           >
                             Review update
+                          </button>
+                        )}
+                        {s.level === "edit" && s.local_id && !s.update && (
+                          <button
+                            type="button"
+                            className={`${btn.ghost} ${btn.compact} ${own.rowAction}`}
+                            aria-label={`Propose a change to ${s.title || s.owner_item_id}`}
+                            data-testid="peer-library-propose"
+                            disabled={busy || s.proposal?.state === "sending" || s.proposal?.state === "pending"}
+                            onClick={(e) => setProposing({ item: s, from: e.currentTarget })}
+                          >
+                            Propose a change…
                           </button>
                         )}
                         {s.apply_mode === "auto" ? (
@@ -294,24 +429,28 @@ export function PeerLibraryShares({
           tag={
             confirm.what === "revoke"
               ? "Revoke share"
-              : confirm.what === "auto"
-                ? "Automatic updates"
-                : "Stop syncing"
+              : confirm.what === "edits"
+                ? "Automatic changes"
+                : confirm.what === "auto"
+                  ? "Automatic updates"
+                  : "Stop syncing"
           }
           title={
             confirm.what === "revoke"
               ? `Revoke “${confirm.grant.title || confirm.grant.id}” for ${peerName}?`
-              : confirm.what === "auto"
+              : confirm.what === "edits"
+                ? `Apply the changes ${peerName} proposes to “${confirm.grant.title || confirm.grant.id}” automatically?`
+                : confirm.what === "auto"
                 ? `Apply ${peerName}’s updates to “${confirm.item.title || confirm.item.owner_item_id}” automatically?`
                 : `Stop syncing “${confirm.item.title || confirm.item.owner_item_id}”?`
           }
-          danger={confirm.what !== "auto"}
+          danger={confirm.what === "revoke" || confirm.what === "stop"}
           busy={busy}
           returnFocusTo={confirm.from}
           confirmLabel={
             confirm.what === "revoke"
               ? "Revoke"
-              : confirm.what === "auto"
+              : confirm.what === "auto" || confirm.what === "edits"
                 ? "Apply automatically"
                 : "Stop syncing"
           }
@@ -319,7 +458,9 @@ export function PeerLibraryShares({
           onConfirm={() => void decide()}
         >
           <p>
-            {confirm.what === "revoke"
+            {confirm.what === "edits"
+              ? `Each change ${peerName} proposes is saved into your ${kindLabel(confirm.grant.kind).toLowerCase()} without your review, if it was made against your current revision and holds none of your stored secrets. Your agents, and everyone else it is shared with, get it from then on. Turn it back to Review each change here at any time.`
+              : confirm.what === "revoke"
               ? `${peerName} stops getting updates. Its copy${confirm.grant.along ? ` of the ${kindLabel(confirm.grant.kind).toLowerCase()} and its ${alongText(confirm.grant.along).slice(2)}` : ""} stays there, marked no longer shared. Nothing is deleted on either side.`
               : confirm.what === "auto"
                 ? `Each update ${peerName} saves lands without a review, and your agents read it from then on. An update that changes something a specialist pins still waits for you. Turn it back to Review each update here at any time.`
@@ -327,6 +468,26 @@ export function PeerLibraryShares({
           </p>
         </PlaybookDialog>
       )}
+      <Suspense fallback={null}>
+        {judging && (
+          <ProposalReview
+            proposal={judging.proposal}
+            returnFocusTo={judging.from}
+            onClose={() => setJudging(null)}
+            onSettled={() => void load()}
+          />
+        )}
+      </Suspense>
+      <Suspense fallback={null}>
+        {proposing && (
+          <ProposeChange
+            item={proposing.item}
+            returnFocusTo={proposing.from}
+            onClose={() => setProposing(null)}
+            onSent={onChanged}
+          />
+        )}
+      </Suspense>
       <Suspense fallback={null}>
         {reviewing && (
           <UpdateReview

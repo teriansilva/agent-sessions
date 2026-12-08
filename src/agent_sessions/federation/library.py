@@ -56,8 +56,9 @@ log = logging.getLogger(__name__)
 
 #: The kinds this build shares (P1). P4 adds specialists, templates and variables.
 KINDS = ("skill", "playbook")
-#: The levels this build grants. ``edit`` is P3: refused until then.
-LEVELS = ("use",)
+#: The levels this build grants. ``edit`` (#2128 P3) lets the peer PROPOSE changes; the owner
+#: decides each one (:mod:`library_edit`).
+LEVELS = ("use", "edit")
 DEFAULT_LEVEL = "use"
 MIN_EXPIRY_S = 60
 MAX_EXPIRY_S = 365 * 86400
@@ -339,10 +340,8 @@ def grant_item(
     pass the credential scan NOW, so the operator learns of a refusal in the dialog; it is
     scanned again before anything leaves. Blocking."""
     kind, item_id = shareable(kind, item_id)
-    if level == "edit":
-        raise LibraryError("invalid", "sharing with edit access is not available yet")
     if level not in LEVELS:
-        raise LibraryError("invalid", "the level is use")
+        raise LibraryError("invalid", "the level is use or edit")
     if not isinstance(peer_id, str) or not identity.PEER_ID_RE.fullmatch(peer_id):
         raise LibraryError("not_found", "unknown peer", status=404)
     expires_at = _expiry(expires_in)
@@ -378,6 +377,7 @@ def public(grant: store.LibraryGrant) -> dict:
         "id": grant.item_id,
         "peer_id": grant.peer_id,
         "level": grant.level,
+        "apply_mode": grant.apply_mode,
         "expires_at": grant.expires_at,
         "revision": grant.revision,
         "state": grant.state,

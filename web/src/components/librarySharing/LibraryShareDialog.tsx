@@ -12,6 +12,7 @@ import {
 import {
   ACCESS_TILES,
   LIBRARY_EXPIRIES,
+  editNote,
   SECRETS_HEADLINE,
   SECRETS_LIMIT,
   kindLabel,
@@ -55,7 +56,8 @@ function refusalOf(e: unknown): Refusal | null {
  *  read-only copy of a skill or a playbook (with the skills its roles use) and see or end who
  *  already has it.
  *
- *  - Access is **Use**. **Edit** is drawn and says it is not available yet (#2128 P3).
+ *  - Access is **Use** (the default) or **Edit** (#2128 P3): the peer can also propose changes,
+ *    and each one waits for this operator's review unless they opt into applying them.
  *  - **Expires** opens on **Never**: a sync that silently stops is what this replaces.
  *  - **Goes along** lists the item and its closure from the server's preview, which runs the same
  *    credential scan a share does. A scan hit names the place, never the value, and Share stays
@@ -86,6 +88,7 @@ export function LibraryShareDialog({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [seconds, setSeconds] = useState<number | null>(null);
+  const [level, setLevel] = useState<"use" | "edit">("use");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -162,10 +165,10 @@ export function LibraryShareDialog({
     setError(null);
     setDone(null);
     try {
-      await api.createLibraryGrant({ kind, id, peer_id: chosen.peer_id, expires_in: seconds });
+      await api.createLibraryGrant({ kind, id, peer_id: chosen.peer_id, expires_in: seconds, level });
       if (current())
         setDone(
-          `Shared with ${chosen.name} (Use) · ${seconds === null ? "no expiry" : `until ${shortDate(nowSeconds() + seconds)}`}. ${chosen.name} reviews the first copy before it lands there.`,
+          `Shared with ${chosen.name} (${ACCESS_TILES[level].name}) · ${seconds === null ? "no expiry" : `until ${shortDate(nowSeconds() + seconds)}`}. ${chosen.name} reviews the first copy before it lands there.`,
         );
     } catch (e) {
       if (!current()) return;
@@ -296,22 +299,20 @@ export function LibraryShareDialog({
                 role="radiogroup"
                 aria-labelledby="library-share-access"
               >
-                {(["use", "edit"] as const).map((level) => (
+                {(["use", "edit"] as const).map((tile) => (
                   <button
-                    key={level}
+                    key={tile}
                     type="button"
                     role="radio"
-                    aria-checked={level === "use"}
+                    aria-checked={level === tile}
                     className={styles.tile}
-                    data-level={level}
-                    disabled={level === "edit"}
+                    data-level={tile}
+                    disabled={busy !== null}
+                    onClick={() => setLevel(tile)}
                   >
                     <span className={styles.tileBody}>
-                      <span className={styles.tileName}>
-                        {ACCESS_TILES[level].name}
-                        {level === "edit" && <span className={`${styles.tagBox} ${styles.later}`}>later</span>}
-                      </span>
-                      <span className={styles.tileDesc}>{ACCESS_TILES[level].desc}</span>
+                      <span className={styles.tileName}>{ACCESS_TILES[tile].name}</span>
+                      <span className={styles.tileDesc}>{ACCESS_TILES[tile].desc}</span>
                     </span>
                   </button>
                 ))}
@@ -319,6 +320,7 @@ export function LibraryShareDialog({
               <p className={styles.help} data-testid="library-share-gets">
                 <b>What {chosen?.name ?? "the peer"} gets:</b>{" "}
                 {whatTheyGet(chosen?.name ?? "The peer", fed?.self.name ?? "this instance")}
+                {level === "edit" && ` ${editNote(chosen?.name ?? "The peer")}`}
               </p>
 
               <span className={`${dlg.label} ${styles.label}`}>

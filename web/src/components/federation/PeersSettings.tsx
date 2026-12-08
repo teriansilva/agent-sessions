@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  Suspense,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -36,7 +37,7 @@ import btn from "../ui/actionButton.module.css";
 import styles from "./Peers.module.css";
 import { qrShape } from "./qr";
 import { PeerShares } from "./PeerShares";
-import { PeerLibraryShares } from "../librarySharing/PeerLibraryShares";
+import { PeerLibraryShares } from "../librarySharing/lazySheets";
 import { useLibraryShared } from "../librarySharing/useLibraryShared";
 import { useRemoteShares } from "../../app/remoteShares";
 
@@ -676,13 +677,15 @@ export function PeersSettings() {
                   )}
                   {/* #2128: Library items shared with this peer and by it. */}
                   {peer.state === "trusted" && (
-                    <PeerLibraryShares
-                      peerId={peer.peer_id}
-                      peerName={peer.name}
-                      owner={owner}
-                      shared={library.data?.shared ?? []}
-                      onChanged={() => void library.reload()}
-                    />
+                    <Suspense fallback={null}>
+                      <PeerLibraryShares
+                        peerId={peer.peer_id}
+                        peerName={peer.name}
+                        owner={owner}
+                        shared={library.data?.shared ?? []}
+                        onChanged={() => void library.reload()}
+                      />
+                    </Suspense>
                   )}
                 </li>
               );

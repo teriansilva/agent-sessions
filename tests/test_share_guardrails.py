@@ -427,7 +427,7 @@ def test_a_federation_store_at_schema_7_gains_guardrails_and_keeps_its_library_t
     assert changed.guardrails == "G"
     con = sqlite3.connect(st.db_path)
     assert "preamble" in {r[1] for r in con.execute("PRAGMA table_info(peer_turns)")}
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 9
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 10
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"library_grants", "variable_grants"} <= tables
     assert con.execute("SELECT COUNT(*) FROM library_grants").fetchone()[0] == 0

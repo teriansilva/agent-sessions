@@ -89,10 +89,11 @@ test("opens on Use and Never, lists what goes along, and states the secrets rule
   const dialog = await screen.findByRole("dialog", { name: "Share with a peer" });
   const access = within(dialog).getByRole("radiogroup", { name: "Access" });
   expect(within(access).getByRole("radio", { name: /^Use/ })).toHaveAttribute("aria-checked", "true");
-  // Edit is drawn, says it is not available yet, and can't be chosen.
+  // Edit (#2128 P3) can be chosen and says each change waits for review.
   const edit = within(access).getByRole("radio", { name: /^Edit/ });
-  expect(edit).toBeDisabled();
-  expect(edit).toHaveTextContent("Not available yet");
+  expect(edit).toBeEnabled();
+  expect(edit).toHaveAttribute("aria-checked", "false");
+  expect(edit).toHaveTextContent("Each one waits for your review");
   expect(within(dialog).getByRole("radio", { name: "Never" })).toHaveAttribute("aria-checked", "true");
   const items = await within(dialog).findByTestId("library-share-items");
   expect(within(items).getAllByRole("listitem")).toHaveLength(3);
@@ -119,6 +120,7 @@ test("Share sends use, the chosen peer and no expiry, then lists the share", asy
     id: "release-checklist",
     peer_id: LAB,
     expires_in: null,
+    level: "use",
   });
   expect(await screen.findByTestId("library-share-done")).toHaveTextContent("Shared with lab-west (Use) · no expiry");
   expect(screen.getByTestId("library-share-grant")).toHaveTextContent(/lab-west\s*use\s*no expiry/);
@@ -182,4 +184,20 @@ test("no paired instance: the dialog says so and links to Settings → Peers", a
   expect(await screen.findByTestId("library-share-none")).toHaveTextContent("No paired instances yet.");
   expect(screen.getByRole("link", { name: "Open Settings → Peers" })).toBeInTheDocument();
   expect(screen.getByTestId("library-share-go")).toBeDisabled();
+});
+
+test("Edit sends edit and says the peer's changes wait for review (#2128 P3)", async () => {
+  api.createLibraryGrant.mockResolvedValue(grant({ peer_id: LAB, level: "edit" }));
+  render(shown());
+  const dialog = await screen.findByRole("dialog", { name: "Share with a peer" });
+  const go = await screen.findByTestId("library-share-go");
+  await waitFor(() => expect(go).toBeEnabled());
+  await userEvent.click(within(dialog).getByRole("radio", { name: /^Edit/ }));
+  expect(within(dialog).getByRole("radio", { name: /^Edit/ })).toHaveAttribute("aria-checked", "true");
+  expect(within(dialog).getByTestId("library-share-gets")).toHaveTextContent(
+    "With Edit, lab-west can propose changes. Nothing changes here until you accept one",
+  );
+  await userEvent.click(go);
+  expect(api.createLibraryGrant).toHaveBeenCalledWith(expect.objectContaining({ level: "edit" }));
+  expect(await screen.findByTestId("library-share-done")).toHaveTextContent("Shared with lab-west (Edit)");
 });

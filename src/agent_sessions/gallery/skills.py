@@ -192,15 +192,31 @@ def replace_mirror(local_id, expect, contents):
     store.skill_id(local_id)
     if not library_ids.is_mirror_shape(local_id):
         raise store.Conflict("Only a mirrored skill is replaced in place.")
+    return _replace_in_place(local_id, expect, contents, "mirrored skill")
+
+
+def replace_shared(local_id, expect, contents):
+    """Replace the tree of THIS instance's skill ``local_id`` in place, only while it still holds
+    ``expect``: the owner accepting a peer's proposed change to a skill it shares at ``edit``
+    (#2128 P3). The one in-place write a local skill has; called only from the federation's
+    accept-proposal path. Same compare-and-swap, exchange and retention as
+    :func:`replace_mirror`. A mirror is never written here (only the mirror-apply path does)."""
+    store.skill_id(local_id)
+    if library_ids.is_mirror_shape(local_id):
+        raise store.Conflict("A mirrored skill is changed by its owner, not here.")
+    return _replace_in_place(local_id, expect, contents, "shared skill")
+
+
+def _replace_in_place(local_id, expect, contents, what):
     store.revision(expect)
     tree = files.tree(contents)
     with locked(exclusive=True) as fd:
         try:
             current = _read(fd, local_id)
         except store.NotFound:
-            raise store.Conflict("The mirrored skill is gone.") from None
+            raise store.Conflict(f"The {what} is gone.") from None
         if current["revision"] != expect:
-            raise store.Conflict("The mirrored skill changed since this update was staged.")
+            raise store.Conflict(f"The {what} changed since this change was based on it.")
         if tree.digest() == expect:
             return current
         staging = _stage(fd, tree, local_id, None)

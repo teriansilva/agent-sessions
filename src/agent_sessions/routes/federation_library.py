@@ -15,6 +15,15 @@ The owner's side:
   skill or a playbook (with its closure) at ``use``; no expiry unless ``expires_in`` names one.
   The item passes the credential scan first (``422 refused`` names the place, never the value)
 * ``POST /api/federation/library/grants/{grant_id}/revoke``
+* ``POST /api/federation/library/grants/{grant_id}/apply-mode`` — ``{mode: review | auto}``: whether
+  changes the peer proposes under an ``edit`` share wait for review (the default) or apply on
+  arrival, through the same fence (#2128 P3)
+* ``GET  /api/federation/library/proposals`` — every proposed change waiting, and the recent
+  decided ones
+* ``GET  /api/federation/library/proposals/{peer_id}/{operation_id}`` — one proposal to review:
+  the current item against the proposed one, file by file, and this instance's own re-scan
+* ``POST …/accept`` / ``POST …/reject`` — decide it; accept writes through the store's
+  compare-and-swap against the revision the change was made against (``409 stale`` otherwise)
 
 The receiving side (what peers share with this instance; the mirrors are local items):
 
@@ -29,6 +38,10 @@ The receiving side (what peers share with this instance; the mirrors are local i
 * ``POST …/apply-mode`` — ``{mode: review | auto}``: auto-apply is an explicit opt-in per share,
   and an update that changes a pinned revision still waits for review
 * ``POST …/stop`` — *Stop syncing*: the copies stay as ordinary local items
+* ``GET  …/files`` — an ``edit`` share's files as the proposer edits them (#2128 P3)
+* ``POST …/propose`` — ``{files: {path: text}}``: scan with THIS instance's inventory, then
+  queue the change for the owner (``422 refused`` names the place, never the value; an
+  unreadable inventory queues nothing)
 """
 
 from __future__ import annotations
@@ -38,7 +51,7 @@ import asyncio
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from ..federation import grants, identity, library, library_sync, store
+from ..federation import grants, identity, library, library_edit, library_sync, store
 from ..federation.service import Federation, FederationError
 from ..sharebundle import kinds as bundle_kinds
 from .federation import NO_STORE, PREFIX, _body
@@ -104,6 +117,11 @@ def _mirror_view(m: store.LibraryMirror, staged: store.LibraryStaged | None, nam
             else None
         ),
     }
+
+
+def _proposal_ids(peer_id: str, operation_id: str) -> None:
+    if not identity.PEER_ID_RE.fullmatch(peer_id) or not library_edit.valid_operation(operation_id):
+        raise FederationError("not_found", "unknown proposed change", status=404)
 
 
 def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> None:
@@ -206,6 +224,72 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
 
         return await guarded(run)()
 
+    @app.post(
+        f"{LIBRARY}/grants/{{grant_id}}/apply-mode",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def library_grant_apply_mode(grant_id: str, request: Request) -> JSONResponse:
+        async def run() -> dict:
+            if not grants.valid_grant_id(grant_id):
+                raise FederationError("not_found", "unknown grant", status=404)
+            body = await _body(request)
+            mode = body.get("mode")
+            if mode not in store.LIBRARY_APPLY_MODES:
+                raise FederationError("invalid", "the apply mode is review or auto")
+            try:
+                grant = await asyncio.to_thread(
+                    federation.store.set_library_grant_apply_mode, grant_id, mode
+                )
+            except store.NotFound as exc:
+                raise FederationError("not_found", str(exc), status=404) from None
+            except store.Invalid as exc:
+                raise FederationError("invalid", str(exc)) from None
+            federation.hint_library(grant.peer_id)
+            return library.public(grant)
+
+        return await guarded(run)()
+
+    @app.get(f"{LIBRARY}/proposals", dependencies=[Depends(logged_in)])
+    async def library_proposals() -> JSONResponse:
+        async def run() -> dict:
+            return {"proposals": await asyncio.to_thread(library_edit.proposals, federation.store)}
+
+        return await guarded(run)()
+
+    @app.get(f"{LIBRARY}/proposals/{{peer_id}}/{{operation_id}}", dependencies=[Depends(logged_in)])
+    async def library_proposal(peer_id: str, operation_id: str) -> JSONResponse:
+        async def run() -> dict:
+            _proposal_ids(peer_id, operation_id)
+            return await asyncio.to_thread(
+                library_edit.review, federation.store, peer_id, operation_id
+            )
+
+        return await guarded(run)()
+
+    @app.post(
+        f"{LIBRARY}/proposals/{{peer_id}}/{{operation_id}}/accept",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def library_proposal_accept(peer_id: str, operation_id: str) -> JSONResponse:
+        async def run() -> dict:
+            _proposal_ids(peer_id, operation_id)
+            return await library_edit.accept(federation, peer_id, operation_id, reviewed=True)
+
+        return await guarded(run)()
+
+    @app.post(
+        f"{LIBRARY}/proposals/{{peer_id}}/{{operation_id}}/reject",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def library_proposal_reject(peer_id: str, operation_id: str) -> JSONResponse:
+        async def run() -> dict:
+            _proposal_ids(peer_id, operation_id)
+            await asyncio.to_thread(library_edit.reject, federation.store, peer_id, operation_id)
+            federation.hint_library(peer_id)  # the proposer reads its receipt
+            return {"rejected": True}
+
+        return await guarded(run)()
+
     # ── the receiving side ────────────────────────────────────────────
     @app.get(f"{LIBRARY}/shared", dependencies=[Depends(logged_in)])
     async def library_shared() -> JSONResponse:
@@ -213,9 +297,16 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             def read() -> dict:
                 names = _names()
                 staged = {(s.peer_id, s.grant_id): s for s in federation.store.library_staged_all()}
+                outbox = {(o.peer_id, o.grant_id): o for o in federation.store.library_outbox()}
                 return {
                     "shared": [
-                        _mirror_view(m, staged.get((m.peer_id, m.grant_id)), names)
+                        {
+                            **_mirror_view(m, staged.get((m.peer_id, m.grant_id)), names),
+                            # The last change this instance proposed to it (#2128 P3).
+                            "proposal": library_edit.outbox_view(
+                                outbox.get((m.peer_id, m.grant_id))
+                            ),
+                        }
                         for m in federation.store.library_mirrors()
                     ],
                     # Every local item a peer keeps in sync right now (shared roots and the
@@ -337,3 +428,34 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             return _mirror_view(m, None, await asyncio.to_thread(_names))
 
         return await guarded(run)()
+
+    @app.get(f"{LIBRARY}/shared/{{peer_id}}/{{grant_id}}/files", dependencies=[Depends(logged_in)])
+    async def library_files(peer_id: str, grant_id: str) -> JSONResponse:
+        async def run() -> dict:
+            _ids(peer_id, grant_id)
+            return await asyncio.to_thread(
+                library_edit.editable, federation.store, peer_id, grant_id
+            )
+
+        return await guarded(run)()
+
+    @app.post(
+        f"{LIBRARY}/shared/{{peer_id}}/{{grant_id}}/propose",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def library_propose(peer_id: str, grant_id: str, request: Request) -> JSONResponse:
+        async def run() -> dict:
+            _ids(peer_id, grant_id)
+            body = await _body(request)
+            row = await asyncio.to_thread(
+                library_edit.prepare,
+                federation.store,
+                peer_id,
+                grant_id,
+                body.get("files"),
+                body.get("base_revision"),
+            )
+            federation.library_hint(peer_id)  # the catch-up sends what is queued
+            return library_edit.outbox_view(row)
+
+        return await guarded(run, 202)()

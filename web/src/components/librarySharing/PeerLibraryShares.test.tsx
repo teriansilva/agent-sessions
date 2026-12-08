@@ -11,6 +11,13 @@ const api = vi.hoisted(() => ({
   revokeLibraryGrant: vi.fn(),
   stopLibrarySync: vi.fn(),
   libraryUpdate: vi.fn(),
+  libraryProposals: vi.fn(),
+  libraryProposal: vi.fn(),
+  acceptLibraryProposal: vi.fn(),
+  rejectLibraryProposal: vi.fn(),
+  setLibraryGrantApplyMode: vi.fn(),
+  libraryEditable: vi.fn(),
+  proposeLibraryChange: vi.fn(),
 }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
@@ -75,6 +82,7 @@ const shown = (props: Partial<{ owner: boolean; shared: SharedItem[]; onChanged:
 beforeEach(() => {
   Object.values(api).forEach((f) => f.mockReset());
   api.libraryGrants.mockResolvedValue({ grants: [GRANT] });
+  api.libraryProposals.mockResolvedValue({ proposals: [] });
   // jsdom has no modal dialog: the confirm (PlaybookDialog) opens it natively.
   HTMLDialogElement.prototype.showModal = function () {
     this.setAttribute("open", "");
@@ -171,4 +179,66 @@ test("a waiting update that arrives after the row mounted opens the list, until 
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   rerender(shown({ shared: [...SHARED] }));
   expect(toggle).toHaveAttribute("aria-expanded", "false");
+});
+
+const PROPOSAL = {
+  peer_id: LAB,
+  peer_name: "Lab West",
+  operation_id: "o7Jx9aBcDeFgHiJkLmNoPq",
+  grant_id: "k7Jx9aBcDeFgHiJkLmNoPq",
+  kind: "playbook",
+  id: "research-brief",
+  title: "Research brief",
+  state: "pending",
+  detail: null,
+  received_at: 1,
+  decided_at: null,
+  base_revision: "a".repeat(64),
+  current_revision: "a".repeat(64),
+  stale: false,
+};
+
+test("a change the peer proposed opens the list and is reviewed from its row (#2128 P3)", async () => {
+  api.libraryGrants.mockResolvedValue({ grants: [{ ...GRANT, level: "edit", apply_mode: "review" }] });
+  api.libraryProposals.mockResolvedValue({
+    proposals: [PROPOSAL, { ...PROPOSAL, operation_id: "p7Jx9aBcDeFgHiJkLmNoPq", state: "applied" }],
+  });
+  render(shown({ shared: [] }));
+  await waitFor(() => expect(screen.getByTestId("peer-library-proposed-count")).toHaveTextContent("1 change proposed"));
+  expect(screen.getByRole("button", { expanded: true })).toBeInTheDocument();
+  const rows = screen.getAllByTestId("peer-library-proposal");
+  expect(rows.map((r) => r.getAttribute("data-state"))).toEqual(["pending", "applied"]);
+  expect(rows[0]).toHaveTextContent(/Research brief.*Waiting for you/);
+  api.libraryProposal.mockResolvedValue({ ...PROPOSAL, files: [], scan: { ok: true }, shared_with: ["Lab West"] });
+  await userEvent.click(screen.getAllByTestId("peer-library-proposal-review")[0]);
+  expect(await screen.findByRole("dialog", { name: "Review proposed change" })).toBeInTheDocument();
+  // The read is the dialog's passive effect: it can trail the first paint on a loaded runner.
+  await waitFor(() => expect(api.libraryProposal).toHaveBeenCalledWith(LAB, PROPOSAL.operation_id));
+});
+
+test("applying the peer's changes automatically is a confirmed opt-in per Edit share", async () => {
+  api.libraryGrants.mockResolvedValue({ grants: [{ ...GRANT, level: "edit", apply_mode: "review" }] });
+  api.setLibraryGrantApplyMode.mockResolvedValue({ ...GRANT, level: "edit", apply_mode: "auto" });
+  render(shown({ shared: [] }));
+  const mode = await screen.findByRole("button", {
+    name: "Apply changes Lab West proposes to Research brief automatically",
+    hidden: true,
+  });
+  expect(mode).toHaveTextContent("Apply their changes automatically…");
+  await userEvent.click(mode);
+  const confirm = screen.getByRole("dialog", {
+    name: "Apply the changes Lab West proposes to “Research brief” automatically?",
+  });
+  expect(confirm).toHaveTextContent("without your review, if it was made against your current revision");
+  expect(api.setLibraryGrantApplyMode).not.toHaveBeenCalled();
+  await userEvent.click(within(confirm).getByRole("button", { name: "Apply automatically" }));
+  expect(api.setLibraryGrantApplyMode).toHaveBeenCalledWith(GRANT.grant_id, "auto");
+});
+
+test("an Edit share received here offers Propose a change and shows the last one's state", async () => {
+  const edit = received({ level: "edit", proposal: { operation_id: "o".repeat(22), state: "pending", detail: null, created_at: 1, updated_at: 1 } });
+  render(shown({ shared: [edit] }));
+  expect(await screen.findByTestId("peer-library-proposal-state")).toHaveTextContent("Your change waits for Lab West’s review.");
+  // One change at a time: the button waits for the last one.
+  expect(screen.getByTestId("peer-library-propose")).toBeDisabled();
 });

@@ -79,7 +79,7 @@ from . import fence, identity
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 BUSY_TIMEOUT_MS = 5000
 #: How long the pre-migration backup (`_backup`) keeps retrying a source it cannot lock (#2240).
 #: Without it SQLite's backup retries a busy source with no end of its own, so with no request
@@ -651,7 +651,6 @@ _SCHEMA_V8 = (
     "ALTER TABLE peer_turns ADD COLUMN preamble TEXT",
 )
 
-
 #: #2500 P3: a delivered copy is a scalar secret or a secret FILE. ``kind`` says which;
 #: ``file_name`` (validated display text, the name a tool may need) and ``file_size`` are a
 #: file's only metadata. Existing rows are scalars. (Schema 9: #2518/#2525 took 8.)
@@ -660,6 +659,75 @@ _SCHEMA_V9 = (
     " CHECK (kind IN ('secret', 'secret_file'))",
     "ALTER TABLE variable_mirrors ADD COLUMN file_name TEXT",
     "ALTER TABLE variable_mirrors ADD COLUMN file_size INTEGER",
+)
+
+# Schema 10: Library sharing at ``edit`` (#2128 P3). The OWNER keeps every proposal a peer sent,
+# keyed by the operation id the peer minted: a repeat of the id returns the stored receipt and one
+# id is applied at most once. ``data`` (the proposed share-bundle file) is kept only while the
+# proposal can still be accepted. ``revision`` is the tree the proposal writes, ``base_revision``
+# the one it was made against: the accept's compare-and-swap.
+# The PROPOSER keeps its outbox: what it sent (or is still sending) and the owner's last receipt.
+LIBRARY_PROPOSAL_STATES = (
+    "pending",
+    "applying",
+    "applied",
+    "stale",
+    "rejected",
+    "withdrawn",
+    "refused",
+)
+LIBRARY_OUTBOX_STATES = (
+    "sending",
+    "pending",
+    "applied",
+    "stale",
+    "rejected",
+    "withdrawn",
+    "refused",
+)
+_SCHEMA_V10 = (
+    """
+    CREATE TABLE library_proposals (
+        peer_id TEXT NOT NULL,
+        operation_id TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        item_kind TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        base_revision TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        data BLOB,
+        state TEXT NOT NULL CHECK (state IN
+            ('pending', 'applying', 'applied', 'stale', 'rejected', 'withdrawn', 'refused')),
+        detail TEXT,
+        received_at REAL NOT NULL,
+        decided_at REAL,
+        PRIMARY KEY (peer_id, operation_id)
+    )
+    """,
+    "CREATE INDEX library_proposals_by_grant ON library_proposals (grant_id, state)",
+    """
+    CREATE TABLE library_outbox (
+        operation_id TEXT PRIMARY KEY,
+        peer_id TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        item_kind TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        owner_item_id TEXT NOT NULL,
+        base_revision TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        data BLOB,
+        state TEXT NOT NULL CHECK (state IN
+            ('sending', 'pending', 'applied', 'stale', 'rejected', 'withdrawn', 'refused')),
+        detail TEXT,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    )
+    """,
+    "CREATE INDEX library_outbox_by_grant ON library_outbox (peer_id, grant_id, state)",
 )
 
 
@@ -1035,6 +1103,50 @@ class LibraryStaged:
     size: int
     base: dict
     staged_at: float
+
+
+@dataclass(frozen=True)
+class LibraryProposal:
+    """A change a peer proposed to an item this instance shares with it at ``edit`` (#2128 P3)."""
+
+    peer_id: str
+    operation_id: str
+    grant_id: str
+    item_kind: str
+    item_id: str
+    title: str
+    base_revision: str
+    revision: str
+    digest: str
+    size: int
+    state: str
+    detail: str | None
+    received_at: float
+    decided_at: float | None
+
+    def receipt(self) -> dict:
+        """What the proposer is told, now and on every repeat of its operation id."""
+        state = "pending" if self.state == "applying" else self.state
+        return {"operation_id": self.operation_id, "state": state, "detail": self.detail}
+
+
+@dataclass(frozen=True)
+class LibraryOutbox:
+    """A change this instance proposed to a peer's shared item, and the owner's last receipt."""
+
+    operation_id: str
+    peer_id: str
+    grant_id: str
+    item_kind: str
+    local_id: str
+    owner_item_id: str
+    base_revision: str
+    digest: str
+    size: int
+    state: str
+    detail: str | None
+    created_at: float
+    updated_at: float
 
 
 def principal_of(peer_id: str) -> str:
@@ -1442,6 +1554,24 @@ def _library_mirror(row: sqlite3.Row) -> LibraryMirror:
     )
 
 
+_PROPOSAL_COLS = (
+    "peer_id, operation_id, grant_id, item_kind, item_id, title, base_revision, revision,"
+    " digest, size, state, detail, received_at, decided_at"
+)
+_OUTBOX_COLS = (
+    "operation_id, peer_id, grant_id, item_kind, local_id, owner_item_id, base_revision,"
+    " digest, size, state, detail, created_at, updated_at"
+)
+
+
+def _library_proposal(row: sqlite3.Row) -> LibraryProposal:
+    return LibraryProposal(**{k: row[k] for k in LibraryProposal.__dataclass_fields__})
+
+
+def _library_outbox(row: sqlite3.Row) -> LibraryOutbox:
+    return LibraryOutbox(**{k: row[k] for k in LibraryOutbox.__dataclass_fields__})
+
+
 def _library_staged(row: sqlite3.Row) -> LibraryStaged:
     try:
         base = json.loads(row["base"])
@@ -1546,6 +1676,7 @@ class Store:
                     (7, _SCHEMA_V7),
                     (8, _SCHEMA_V8),
                     (9, _SCHEMA_V9),
+                    (10, _SCHEMA_V10),
                 ):
                     if v < step:
                         for stmt in statements:
@@ -3756,6 +3887,14 @@ class Store:
                 " revision = revision + 1 WHERE grant_id = ? AND state = 'live'",
                 (state, now, reason, row["grant_id"]),
             )
+            # #2128 P3, the same transaction: a proposal still waiting under the grant is
+            # withdrawn and its bytes go. One already being applied finishes (it began first).
+            con.execute(
+                "UPDATE library_proposals SET state = 'withdrawn', data = NULL, decided_at = ?,"
+                " detail = 'the share ended before the change was accepted'"
+                " WHERE grant_id = ? AND state = 'pending'",
+                (now, row["grant_id"]),
+            )
         if rows:
             self._library_bump(con)
         return [_library_grant(r) for r in rows]
@@ -3941,6 +4080,14 @@ class Store:
         )
         con.execute(
             "DELETE FROM library_staged WHERE peer_id = ? AND grant_id = ?", (peer_id, grant_id)
+        )
+        # #2128 P3: a change still being sent, or waiting for the owner, is withdrawn here too
+        # (the owner withdraws its side when the grant ends).
+        con.execute(
+            "UPDATE library_outbox SET state = 'withdrawn', data = NULL, updated_at = ?,"
+            " detail = 'the share ended before the owner accepted the change'"
+            " WHERE peer_id = ? AND grant_id = ? AND state IN ('sending', 'pending')",
+            (now, peer_id, grant_id),
         )
         con.execute(
             "DELETE FROM library_mirror_items WHERE peer_id = ? AND NOT EXISTS ("
@@ -4329,3 +4476,348 @@ class Store:
                 (row["content"], time.time(), peer_id, grant_id),
             )
         return True
+
+    # ── library sharing at edit, the owner's side (#2128 P3) ──────────
+    def set_library_grant_apply_mode(self, grant_id: str, mode: str) -> LibraryGrant:
+        """Whether proposals under a live ``edit`` grant wait for the owner's review (the
+        default) or apply on arrival. Moves the grant's revision (the peer is told)."""
+        if mode not in LIBRARY_APPLY_MODES:
+            raise Invalid("apply mode is review or auto")
+        with self._write() as con:
+            row = con.execute(
+                "SELECT * FROM library_grants WHERE grant_id = ?", (grant_id,)
+            ).fetchone()
+            if row is None or row["state"] != "live":
+                raise NotFound("unknown grant")
+            if row["level"] != "edit":
+                raise Invalid("only a share with edit access takes proposed changes")
+            if row["apply_mode"] != mode:
+                con.execute(
+                    "UPDATE library_grants SET apply_mode = ?, revision = revision + 1"
+                    " WHERE grant_id = ?",
+                    (mode, grant_id),
+                )
+                self._library_bump(con)
+            row = con.execute(
+                "SELECT * FROM library_grants WHERE grant_id = ?", (grant_id,)
+            ).fetchone()
+        return _library_grant(row)
+
+    @staticmethod
+    def _editable(con: sqlite3.Connection, peer_id: str, grant_id: str, now: float) -> str | None:
+        """Why a proposal under ``grant_id`` from ``peer_id`` can't be taken or applied right
+        now, or ``None``: the peer is trusted and the grant is ITS live, unexpired ``edit``
+        grant. Inside the caller's transaction."""
+        peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
+        if peer is None or peer["state"] != "trusted":
+            return "the peer is no longer trusted"
+        g = con.execute("SELECT * FROM library_grants WHERE grant_id = ?", (grant_id,)).fetchone()
+        if g is None or g["principal"] != principal_of(peer_id) or g["state"] != "live":
+            return "the share ended"
+        if g["expires_at"] is not None and g["expires_at"] <= now:
+            return "the share expired"
+        if g["level"] != "edit":
+            return "the share no longer allows edits"
+        return None
+
+    def record_library_proposal(
+        self,
+        *,
+        peer_id: str,
+        operation_id: str,
+        grant_id: str,
+        item_kind: str,
+        item_id: str,
+        title: str,
+        base_revision: str,
+        revision: str,
+        digest: str,
+        size: int,
+        data: bytes | None,
+        state: str,
+        detail: str | None,
+        max_pending: int,
+        now: float | None = None,
+    ) -> LibraryProposal:
+        """Store a received proposal and return it, in ONE transaction that re-reads the grant:
+        never under a grant that ended, and a later end withdraws it. A repeat of
+        ``operation_id`` returns the stored proposal unchanged (one id is one proposal).
+        :class:`Ineligible` when the grant no longer takes proposals (nothing stored)."""
+        if state not in ("pending", "stale", "refused"):
+            raise Invalid("a proposal arrives pending, stale or refused")
+        now = time.time() if now is None else now
+        with self._write() as con:
+            row = con.execute(
+                f"SELECT {_PROPOSAL_COLS} FROM library_proposals"  # noqa: S608
+                " WHERE peer_id = ? AND operation_id = ?",
+                (peer_id, operation_id),
+            ).fetchone()
+            if row is not None:
+                return _library_proposal(row)
+            why = self._editable(con, peer_id, grant_id, now)
+            if why is not None:
+                raise Ineligible(why)
+            if state == "pending":
+                waiting = con.execute(
+                    "SELECT COUNT(*) FROM library_proposals WHERE peer_id = ?"
+                    " AND state IN ('pending', 'applying')",
+                    (peer_id,),
+                ).fetchone()[0]
+                if waiting >= max_pending:
+                    state, data = "refused", None
+                    detail = f"{max_pending} proposed changes from you are already waiting"
+            con.execute(
+                "INSERT INTO library_proposals (peer_id, operation_id, grant_id, item_kind,"
+                " item_id, title, base_revision, revision, digest, size, data, state, detail,"
+                " received_at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    peer_id,
+                    operation_id,
+                    grant_id,
+                    item_kind,
+                    item_id,
+                    title,
+                    base_revision,
+                    revision,
+                    digest,
+                    size,
+                    data if state == "pending" else None,
+                    state,
+                    detail,
+                    now,
+                    None if state == "pending" else now,
+                ),
+            )
+            row = con.execute(
+                f"SELECT {_PROPOSAL_COLS} FROM library_proposals"  # noqa: S608
+                " WHERE peer_id = ? AND operation_id = ?",
+                (peer_id, operation_id),
+            ).fetchone()
+        return _library_proposal(row)
+
+    def library_proposal(self, peer_id: str, operation_id: str) -> LibraryProposal | None:
+        if not self.db_path.exists():
+            return None  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute(
+                f"SELECT {_PROPOSAL_COLS} FROM library_proposals"  # noqa: S608
+                " WHERE peer_id = ? AND operation_id = ?",
+                (peer_id, operation_id),
+            ).fetchone()
+        return _library_proposal(row) if row else None
+
+    def library_proposal_data(self, peer_id: str, operation_id: str) -> bytes | None:
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT data FROM library_proposals WHERE peer_id = ? AND operation_id = ?",
+                (peer_id, operation_id),
+            ).fetchone()
+        return bytes(row["data"]) if row and row["data"] is not None else None
+
+    def library_proposals(self, *, limit: int = 200) -> list[LibraryProposal]:
+        """Every proposal still waiting (or being applied), and the most recent decided ones,
+        newest first."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                f"SELECT {_PROPOSAL_COLS} FROM library_proposals"  # noqa: S608
+                " ORDER BY state NOT IN ('pending', 'applying'), received_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [_library_proposal(r) for r in rows]
+
+    def claim_library_proposal(
+        self, peer_id: str, operation_id: str, *, require_auto: bool, now: float | None = None
+    ) -> LibraryProposal:
+        """``pending`` -> ``applying`` in ONE transaction that re-reads the grant and the peer:
+        THE fence an accept (or an automatic apply) passes before it writes. A grant that ended
+        withdraws the proposal here and raises :class:`Ineligible`; so does a proposal that is
+        no longer pending (decided, or claimed by a concurrent accept)."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            row = con.execute(
+                f"SELECT {_PROPOSAL_COLS} FROM library_proposals"  # noqa: S608
+                " WHERE peer_id = ? AND operation_id = ?",
+                (peer_id, operation_id),
+            ).fetchone()
+            if row is None:
+                raise NotFound("unknown proposal")
+            if row["state"] != "pending":
+                raise Ineligible("this proposed change is no longer waiting")
+            why = self._editable(con, peer_id, row["grant_id"], now)
+            if why is not None:
+                con.execute(
+                    "UPDATE library_proposals SET state = 'withdrawn', data = NULL,"
+                    " decided_at = ?, detail = ? WHERE peer_id = ? AND operation_id = ?",
+                    (now, why, peer_id, operation_id),
+                )
+                raise Ineligible(why)
+            if require_auto and (
+                con.execute(
+                    "SELECT apply_mode FROM library_grants WHERE grant_id = ?",
+                    (row["grant_id"],),
+                ).fetchone()["apply_mode"]
+                != "auto"
+            ):
+                raise Ineligible("this share's proposed changes wait for review")
+            con.execute(
+                "UPDATE library_proposals SET state = 'applying'"
+                " WHERE peer_id = ? AND operation_id = ? AND state = 'pending'",
+                (peer_id, operation_id),
+            )
+            row = con.execute(
+                f"SELECT {_PROPOSAL_COLS} FROM library_proposals"  # noqa: S608
+                " WHERE peer_id = ? AND operation_id = ?",
+                (peer_id, operation_id),
+            ).fetchone()
+        return _library_proposal(row)
+
+    def finish_library_proposal(
+        self,
+        peer_id: str,
+        operation_id: str,
+        state: str,
+        detail: str | None = None,
+        *,
+        now: float | None = None,
+    ) -> bool:
+        """Decide a proposal: ``applying`` -> ``applied`` / ``stale`` / ``pending`` (the write
+        did not happen and may be tried again), or ``pending`` -> ``rejected`` / ``stale``.
+        The bytes go with every final state. False when it was not in a state that allows it."""
+        allowed = {
+            "applied": ("applying",),
+            "stale": ("applying", "pending"),
+            "pending": ("applying",),
+            "rejected": ("pending",),
+            "refused": ("pending",),
+        }
+        if state not in allowed:
+            raise Invalid("not a decision")
+        now = time.time() if now is None else now
+        final = state != "pending"
+        with self._write() as con:
+            row = con.execute(
+                "SELECT state FROM library_proposals WHERE peer_id = ? AND operation_id = ?",
+                (peer_id, operation_id),
+            ).fetchone()
+            if row is None or row["state"] not in allowed[state]:
+                return False
+            con.execute(
+                "UPDATE library_proposals SET state = ?, detail = ?,"
+                " decided_at = CASE WHEN ? THEN ? ELSE decided_at END,"
+                " data = CASE WHEN ? THEN NULL ELSE data END"
+                " WHERE peer_id = ? AND operation_id = ?",
+                (state, detail, final, now, final, peer_id, operation_id),
+            )
+        return True
+
+    def applying_library_proposals(self) -> list[LibraryProposal]:
+        """Proposals a crash left between their claim and their decision."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                f"SELECT {_PROPOSAL_COLS} FROM library_proposals"  # noqa: S608
+                " WHERE state = 'applying'"
+            ).fetchall()
+        return [_library_proposal(r) for r in rows]
+
+    # ── library sharing at edit, the proposer's side (#2128 P3) ───────
+    def add_library_outbox(
+        self,
+        *,
+        operation_id: str,
+        peer_id: str,
+        grant_id: str,
+        item_kind: str,
+        local_id: str,
+        owner_item_id: str,
+        base_revision: str,
+        digest: str,
+        size: int,
+        data: bytes,
+        now: float | None = None,
+    ) -> LibraryOutbox:
+        """Queue one proposed change in ONE transaction that re-reads the mirror: it must still
+        be shared at ``edit``, and no other change to it may still be sending or waiting."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            m = con.execute(
+                "SELECT state, level FROM library_mirrors WHERE peer_id = ? AND grant_id = ?",
+                (peer_id, grant_id),
+            ).fetchone()
+            if m is None:
+                raise NotFound("unknown shared item")
+            if m["state"] != "shared":
+                raise Conflict("this item is no longer shared")
+            if m["level"] != "edit":
+                raise Conflict("this item is shared with you to use, not to edit")
+            if con.execute(
+                "SELECT 1 FROM library_outbox WHERE peer_id = ? AND grant_id = ?"
+                " AND state IN ('sending', 'pending')",
+                (peer_id, grant_id),
+            ).fetchone():
+                raise Conflict("a change you proposed to this item is still waiting")
+            con.execute(
+                "INSERT INTO library_outbox (operation_id, peer_id, grant_id, item_kind, local_id,"
+                " owner_item_id, base_revision, digest, size, data, state, created_at,"
+                " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sending', ?, ?)",
+                (
+                    operation_id,
+                    peer_id,
+                    grant_id,
+                    item_kind,
+                    local_id,
+                    owner_item_id,
+                    base_revision,
+                    digest,
+                    size,
+                    data,
+                    now,
+                    now,
+                ),
+            )
+            row = con.execute(
+                f"SELECT {_OUTBOX_COLS} FROM library_outbox WHERE operation_id = ?",  # noqa: S608
+                (operation_id,),
+            ).fetchone()
+        return _library_outbox(row)
+
+    def library_outbox(self, peer_id: str | None = None) -> list[LibraryOutbox]:
+        """The newest outbox row of every shared item (to one peer, or all)."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                f"SELECT {_OUTBOX_COLS} FROM library_outbox o"  # noqa: S608
+                " WHERE (? IS NULL OR peer_id = ?) AND NOT EXISTS (SELECT 1 FROM library_outbox n"
+                " WHERE n.peer_id = o.peer_id AND n.grant_id = o.grant_id"
+                " AND (n.created_at, n.operation_id) > (o.created_at, o.operation_id))"
+                " ORDER BY created_at",
+                (peer_id, peer_id),
+            ).fetchall()
+        return [_library_outbox(r) for r in rows]
+
+    def library_outbox_data(self, operation_id: str) -> bytes | None:
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT data FROM library_outbox WHERE operation_id = ?", (operation_id,)
+            ).fetchone()
+        return bytes(row["data"]) if row and row["data"] is not None else None
+
+    def set_library_outbox(
+        self, operation_id: str, state: str, detail: str | None, *, now: float | None = None
+    ) -> bool:
+        """Record the owner's receipt. Only a row still sending or waiting moves; the bytes go
+        once the owner has them (``pending``) or the change is decided."""
+        if state not in LIBRARY_OUTBOX_STATES or state == "sending":
+            raise Invalid("not a receipt state")
+        now = time.time() if now is None else now
+        with self._write() as con:
+            cur = con.execute(
+                "UPDATE library_outbox SET state = ?, detail = ?, updated_at = ?, data = NULL"
+                " WHERE operation_id = ? AND state IN ('sending', 'pending')",
+                (state, detail, now, operation_id),
+            )
+        return cur.rowcount == 1

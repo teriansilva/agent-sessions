@@ -51,7 +51,17 @@ import type {
   RemoteSnapshot,
 } from "./federation";
 import type { PeerSuggestion } from "./federationInput";
-import type { LibraryGrant, LibraryPreview, LibraryUpdate, SharedItem, SharedList } from "./librarySharing";
+import type {
+  EditableFiles,
+  LibraryGrant,
+  LibraryPreview,
+  LibraryUpdate,
+  OutboxProposal,
+  Proposal,
+  ProposalReviewData,
+  SharedItem,
+  SharedList,
+} from "./librarySharing";
 import type { RemoteFrameAnswer } from "./federationScreen";
 import type { ConnectorCatalog, ConnectorDelivery, ConnectorInstance, ConnectorTestResult, NotifyBody, RecipientCandidate } from "./connectors";
 import type { DeploymentReceipt, DeploymentRemoval, DeploymentReview, DeploymentStatus, PlaybookInputs } from "../types/playbookDeployment";
@@ -1308,10 +1318,33 @@ export const api = {
     getJsonWithDetail<LibraryPreview>(
       `/api/federation/library/preview?kind=${enc(kind)}&id=${enc(id)}`,
     ),
-  createLibraryGrant: (body: { kind: string; id: string; peer_id: string; expires_in: number | null }) =>
-    mutateJson<LibraryGrant>("POST", "/api/federation/library/grants", { level: "use", ...body }),
+  createLibraryGrant: (body: {
+    kind: string;
+    id: string;
+    peer_id: string;
+    expires_in: number | null;
+    level?: "use" | "edit";
+  }) => mutateJson<LibraryGrant>("POST", "/api/federation/library/grants", { level: "use", ...body }),
   revokeLibraryGrant: (grantId: string) =>
     mutateJson<LibraryGrant>("POST", `/api/federation/library/grants/${enc(grantId)}/revoke`),
+  // Changes a peer proposes under an `edit` share (#2128 P3): the owner reviews and decides.
+  setLibraryGrantApplyMode: (grantId: string, mode: "review" | "auto") =>
+    mutateJson<LibraryGrant>("POST", `/api/federation/library/grants/${enc(grantId)}/apply-mode`, { mode }),
+  libraryProposals: () => getJsonWithDetail<{ proposals: Proposal[] }>("/api/federation/library/proposals"),
+  libraryProposal: (peerId: string, operationId: string) =>
+    getJsonWithDetail<ProposalReviewData>(
+      `/api/federation/library/proposals/${enc(peerId)}/${enc(operationId)}`,
+    ),
+  acceptLibraryProposal: (peerId: string, operationId: string) =>
+    mutateJson<{ applied: boolean; revision: string }>(
+      "POST",
+      `/api/federation/library/proposals/${enc(peerId)}/${enc(operationId)}/accept`,
+    ),
+  rejectLibraryProposal: (peerId: string, operationId: string) =>
+    mutateJson<{ rejected: boolean }>(
+      "POST",
+      `/api/federation/library/proposals/${enc(peerId)}/${enc(operationId)}/reject`,
+    ),
   // The receiving side: what peers share here, the waiting update to review, and its decisions.
   libraryShared: () => getJsonWithDetail<SharedList>("/api/federation/library/shared"),
   libraryUpdate: (peerId: string, grantId: string) =>
@@ -1340,6 +1373,23 @@ export const api = {
     mutateJson<SharedItem>(
       "POST",
       `/api/federation/library/shared/${enc(peerId)}/${enc(grantId)}/stop`,
+    ),
+  // The proposer's side of an `edit` share (#2128 P3).
+  libraryEditable: (peerId: string, grantId: string) =>
+    getJsonWithDetail<EditableFiles>(
+      `/api/federation/library/shared/${enc(peerId)}/${enc(grantId)}/files`,
+    ),
+  // `baseRevision` is the one `libraryEditable` returned: a copy that moved since is refused.
+  proposeLibraryChange: (
+    peerId: string,
+    grantId: string,
+    files: Record<string, string>,
+    baseRevision: string,
+  ) =>
+    mutateJson<OutboxProposal>(
+      "POST",
+      `/api/federation/library/shared/${enc(peerId)}/${enc(grantId)}/propose`,
+      { files, base_revision: baseRevision },
     ),
   // Sharing a session with a peer (#2054, #2055). The owner's side: grants. A refused write
   // carries the server's `detail` as the error's message.

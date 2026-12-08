@@ -4,10 +4,11 @@ import { CSRF, GPU, LAPTOP, isMobile, noHorizontalOverflow, setup, type FakeShar
 import { SKILLS_PATH } from "../src/lib/routes";
 import { settingsPath } from "../src/routes/settingsTabs";
 
-// Library items shared with a paired instance (#2128 P2), in a real browser on both projects,
+// Library items shared with a paired instance (#2128 P2, P3), in a real browser on both projects,
 // against a small in-test model of `routes/federation_library.py`. Four surfaces: the Library's
 // Shared with me (board 2) and its update review (board 3), the share dialog (board 1), and
-// Settings → Peers' library rows (board 5). What only a browser shows is asserted here: real
+// Settings → Peers' library rows (board 5); under Edit (P3) the proposer's editor and the owner's
+// review of a proposed change (board 4). What only a browser shows is asserted here: real
 // fonts wrapping in the cards and rows, the 44 px floor, the phone sheet keeping Accept on screen
 // under a long diff, and no horizontal overflow. The two real servers are
 // `appmode-federation-library.spec.ts`.
@@ -23,6 +24,10 @@ const G3 = "j9Lz1cDeFgHiJkLmNoPqRs";
 const G4 = "k1Ma2dEfGhIjKlMnOpQrSt";
 const OUT = "m2Nb3eFgHiJkLmNoPqRsTu";
 const NOW = () => Math.floor(Date.now() / 1000);
+const R7 = "7a1b2c3" + "0".repeat(57);
+const R9 = "9f8e7d6" + "0".repeat(57);
+const OP = "p3Oc4fGhIjKlMnOpQrStUv";
+const SKILL_TEXT = "# Changelog writer\n\n## Style\n- One line per change, starting with a verb.\n- Link the PR at the end of the line.\n";
 
 /** A long, realistic diff, so the phone sheet has to scroll above its pinned action row. */
 const DIFF =
@@ -37,6 +42,8 @@ class FakeLibrary {
   owner = true;
   previewRefusal: string | null = null;
   acceptAnswer: { status: number; json: Json } = { status: 200, json: { applied: true } };
+  proposals: Json[] = [];
+  proposalAccept: { status: number; json: Json } = { status: 200, json: { applied: true, revision: R9 } };
   sharedDelayMs = 0;
 
   constructor() {
@@ -52,7 +59,7 @@ class FakeLibrary {
       owner_online: true,
     };
     this.shared = [
-      { ...base, grant_id: G1, owner_item_id: "changelog-writer", title: "Changelog writer", local_id: MIRROR, in_sync: true, update: null },
+      { ...base, grant_id: G1, owner_item_id: "changelog-writer", title: "Changelog writer", local_id: MIRROR, in_sync: true, update: null, level: "edit", proposal: null },
       {
         ...base,
         grant_id: G2,
@@ -66,7 +73,7 @@ class FakeLibrary {
       { ...base, grant_id: G4, owner_item_id: "pr-triage", title: "PR triage", local_id: "pr-triage", in_sync: false, update: null, state: "detached", end_reason: "ended" },
     ];
     this.grants = [
-      { grant_id: OUT, kind: "playbook", id: "research-brief", peer_id: GPU, level: "use", expires_at: null, revision: 1, state: "live", created_at: NOW() - 86400, ended_at: null, end_reason: null, title: "Research brief", along: 2 },
+      { grant_id: OUT, kind: "playbook", id: "research-brief", peer_id: GPU, level: "edit", apply_mode: "review", expires_at: null, revision: 1, state: "live", created_at: NOW() - 86400, ended_at: null, end_reason: null, title: "Research brief", along: 2 },
     ];
   }
 
@@ -112,15 +119,55 @@ class FakeLibrary {
       this.grants.push(g);
       return route.fulfill({ status: 201, json: g });
     }
+    if (req.method() === "GET" && path === "/proposals") return route.fulfill({ json: { proposals: this.proposals } });
+    const prop = path.match(/^\/proposals\/([^/]+)\/([^/]+)(\/accept|\/reject)?$/);
+    if (prop) {
+      const p = this.proposals.find((x) => x.operation_id === prop[2]);
+      if (!p) return route.fulfill({ status: 404, json: { detail: "unknown proposed change", code: "not_found" } });
+      if (!prop[3]) return route.fulfill({ json: this.proposalReview(p) });
+      if (prop[3] === "/reject") {
+        Object.assign(p, { state: "rejected" });
+        return route.fulfill({ json: { rejected: true } });
+      }
+      if (this.proposalAccept.status === 200) Object.assign(p, { state: "applied" });
+      else Object.assign(p, { state: "stale", stale: true, current_revision: R9 });
+      return route.fulfill(this.proposalAccept);
+    }
+    const editsMode = path.match(/^\/grants\/([^/]+)\/apply-mode$/);
+    if (editsMode) {
+      const g = this.grants.find((x) => x.grant_id === editsMode[1]);
+      if (g) Object.assign(g, { apply_mode: body?.mode });
+      return route.fulfill({ json: g ?? {} });
+    }
     const revoke = path.match(/^\/grants\/([^/]+)\/revoke$/);
     if (revoke) {
       this.grants = this.grants.filter((g) => g.grant_id !== revoke[1]);
       return route.fulfill({ json: { grant_id: revoke[1], state: "revoked" } });
     }
-    const m = path.match(/^\/shared\/([^/]+)\/([^/]+)\/(update|update\/accept|update\/reject|apply-mode|stop)$/);
+    const m = path.match(/^\/shared\/([^/]+)\/([^/]+)\/(update|update\/accept|update\/reject|apply-mode|stop|files|propose)$/);
     if (m) {
       const row = this.shared.find((s) => s.grant_id === m[2]);
       if (!row) return route.fulfill({ status: 404, json: { detail: "unknown shared item", code: "not_found" } });
+      if (m[3] === "files")
+        return route.fulfill({
+          json: {
+            peer_id: row.peer_id,
+            grant_id: row.grant_id,
+            kind: row.kind,
+            local_id: row.local_id,
+            title: row.title,
+            base_revision: R7,
+            files: [
+              { path: "SKILL.md", text: SKILL_TEXT },
+              { path: "references/style-guide-for-long-release-notes.md", text: "Keep it plain.\n" },
+            ],
+          },
+        });
+      if (m[3] === "propose") {
+        const made = { operation_id: "q4Pd5gHiJkLmNoPqRsTuVw", state: "sending", detail: null, created_at: NOW(), updated_at: NOW() };
+        Object.assign(row, { proposal: made });
+        return route.fulfill({ status: 202, json: made });
+      }
       if (m[3] === "update") return route.fulfill({ json: this.review(row) });
       if (m[3] === "update/accept") {
         if (this.acceptAnswer.status === 200) Object.assign(row, { update: null, in_sync: true });
@@ -138,6 +185,16 @@ class FakeLibrary {
       return route.fulfill({ json: row });
     }
     return route.fulfill({ status: 404, json: { detail: "not mocked" } });
+  }
+
+  proposalReview(p: Json) {
+    const open = p.state === "pending";
+    return {
+      ...p,
+      files: [{ path: "SKILL.md", change: "changed", diff: DIFF, cut: false }],
+      scan: open || p.state === "stale" ? { ok: true } : null,
+      shared_with: ["gpu-box", "ci-box"],
+    };
   }
 
   review(row: Json) {
@@ -265,7 +322,9 @@ test("Share with a peer… from a skill: Use, Never, what goes along, the secret
   await page.getByTestId("library-more").click();
   await page.getByTestId("library-share-open").click();
   const dialog = page.getByRole("dialog", { name: "Share with a peer" });
-  await expect(dialog.getByRole("radiogroup", { name: "Access" }).getByRole("radio", { name: /^Edit/ })).toBeDisabled();
+  const access = dialog.getByRole("radiogroup", { name: "Access" });
+  await expect(access.getByRole("radio", { name: /^Use/ })).toHaveAttribute("aria-checked", "true");
+  await expect(access.getByRole("radio", { name: /^Edit/ })).toBeEnabled();
   await expect(dialog.getByRole("radio", { name: "Never" })).toHaveAttribute("aria-checked", "true");
   await expect(dialog.getByTestId("library-share-secrets")).toContainText("Known secret values never travel.");
   await expect(dialog.getByTestId("library-share-items")).toContainText("Tidy commits");
@@ -343,4 +402,86 @@ test("Settings → Peers lists library shares in both directions; revoke and sto
   await quietToggle.click();
   await expect(quietToggle).toHaveAttribute("aria-expanded", "true");
   await expect(quiet.getByTestId("peer-library-out")).toBeVisible();
+});
+
+test("an Edit share: Propose a change opens an editor, and Send writes every text file (#2128 P3)", async ({ page }) => {
+  const { lib } = await prepare(page);
+  await page.goto(`${SKILLS_PATH}?view=shared`);
+  const card = page.getByTestId("shared-card").nth(0);
+  await card.getByTestId("shared-more").click();
+  await page.getByTestId("shared-propose").click();
+  const sheet = page.getByRole("dialog", { name: "Propose a change" });
+  await expect(sheet.getByTestId("library-propose-lead")).toContainText("nothing changes here until gpu-box accepts it");
+  const text = sheet.getByTestId("library-propose-text");
+  await expect(text).toHaveValue(SKILL_TEXT);
+  const send = sheet.getByTestId("library-propose-send");
+  await expect(send).toBeDisabled();
+  await text.fill(SKILL_TEXT.replace("end of the line.", "end of the line: (#123)."));
+  await expect(sheet.getByTestId("library-propose-file").first()).toContainText("edited");
+  if (isMobile(page)) await expect(send).toBeInViewport();
+  expect((await send.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  await phoneTargets(page, sheet.locator('[aria-label="Files"]'));
+  await noHorizontalOverflow(page);
+  await send.click();
+  await expect(sheet.getByTestId("library-propose-done")).toContainText("Your copy stays as it is until gpu-box accepts");
+  const w = lib.writes.find((x) => x.path.endsWith("/propose"));
+  expect(w).toEqual({
+    path: `/shared/${GPU}/${G1}/propose`,
+    body: {
+      files: {
+        "SKILL.md": SKILL_TEXT.replace("end of the line.", "end of the line: (#123)."),
+        "references/style-guide-for-long-release-notes.md": "Keep it plain.\n",
+      },
+      base_revision: R7,
+    },
+    csrf: CSRF,
+  });
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await expect(card.getByTestId("shared-proposal")).toContainText("Sending your change to gpu-box");
+});
+
+test("the owner reviews a proposed change (board 4): base, current, the re-scan, the diff, and a stale one", async ({ page }) => {
+  const { lib } = await prepare(page);
+  const proposal = {
+    peer_id: GPU,
+    peer_name: "gpu-box",
+    operation_id: OP,
+    grant_id: OUT,
+    kind: "skill",
+    id: "changelog-writer",
+    title: "Changelog writer",
+    state: "pending",
+    detail: null,
+    received_at: NOW() - 300,
+    decided_at: null,
+    base_revision: R7,
+    current_revision: R7,
+    stale: false,
+  };
+  lib.proposals = [proposal];
+  await page.goto(settingsPath("peers"));
+  const shares = page.locator(`[data-testid="peer-row"][data-peer="${GPU}"]`).getByTestId("peer-library-shares");
+  await expect(shares.getByTestId("peer-library-proposed-count")).toContainText("1 change proposed");
+  await expect(shares.getByTestId("peer-library-edits-mode")).toHaveText("Apply their changes automatically…");
+  await shares.getByTestId("peer-library-proposal-review").click();
+  const sheet = page.getByRole("dialog", { name: "Review proposed change" });
+  await expect(sheet.getByTestId("library-proposal-meta")).toContainText("Based on 7a1b2c3");
+  await expect(sheet.getByTestId("library-proposal-scan")).toHaveText("Checked for your stored secrets: none found");
+  await expect(sheet.getByTestId("library-proposal-diff")).toContainText("Skip any PR labelled");
+  await expect(sheet.getByTestId("library-proposal-reach")).toContainText("(gpu-box, ci-box)");
+  // Reading the proposal wrote nothing.
+  expect(lib.writes).toEqual([]);
+  const accept = sheet.getByTestId("library-proposal-accept");
+  if (isMobile(page)) await expect(accept).toBeInViewport();
+  expect((await accept.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  await noHorizontalOverflow(page);
+  // The owner saved in between: the accept is refused and the change reads stale.
+  lib.proposalAccept = { status: 409, json: { detail: "the item changed since this change was made", code: "stale" } };
+  await accept.click();
+  await expect(sheet.getByTestId("library-proposal-error")).toContainText("Nothing was written");
+  await expect(sheet.getByTestId("library-proposal-stale")).toContainText("Changed since they wrote this");
+  await expect(accept).toBeDisabled();
+  await sheet.getByText("Close", { exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(shares.getByTestId("peer-library-proposal")).toHaveAttribute("data-state", "stale");
 });

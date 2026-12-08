@@ -36,8 +36,10 @@ authenticated peer, never under a name or target from the payload.
 Library sharing (#2128, handlers in :mod:`library`): ``library.list`` (the caller's own live
 library grants, each with the content revision it would send now) and ``library.fetch`` (one
 chunk of ONE content revision's share-bundle bytes) are answered by the OWNER;
-``library.changed`` is the owner's hint to the receiver and carries no data. No library verb
-takes a path, a file or an item id: a shared item is addressed by its grant.
+``library.changed`` is the owner's hint to the receiver and carries no data. Under an ``edit``
+grant (#2128 P3, handlers in :mod:`library_edit`) ``library.propose`` carries one chunk of a
+proposed change and ``library.proposal_status`` reads its receipt, both answered by the OWNER.
+No library verb takes a path or an item id: a shared item is addressed by its grant.
 """
 
 from __future__ import annotations
@@ -56,6 +58,7 @@ from . import (
     inbox,
     inputs,
     library,
+    library_edit,
     notes,
     offers,
     secret_delivery,
@@ -416,6 +419,55 @@ def _library_fetch_args(args: dict) -> dict:
     }
 
 
+def _library_propose_args(args: dict) -> dict:
+    """``library.propose`` (#2128 P3): the grant, the operation id the proposer minted, the
+    revision the change was made against, the digest and size of the whole file, and one chunk
+    at its offset. Nothing else: no path and no item id (the grant names the item)."""
+    _only(
+        args,
+        "grant_id",
+        "revision",
+        "operation_id",
+        "base_revision",
+        "digest",
+        "size",
+        "offset",
+        "data",
+    )
+    op, base, digest, data = (
+        args.get("operation_id"),
+        args.get("base_revision"),
+        args.get("digest"),
+        args.get("data"),
+    )
+    if not library_edit.valid_operation(op):
+        raise ch.BadArgs("operation")
+    if not library.valid_content(base):
+        raise ch.BadArgs("base_revision")
+    if not library.valid_content(digest):
+        raise ch.BadArgs("digest")
+    if not isinstance(data, str) or not data or len(data) > ch.OPEN_INFO_MAX:
+        raise ch.BadArgs("data")
+    return {
+        **_grant_ref(args),
+        "operation_id": op,
+        "base_revision": base,
+        "digest": digest,
+        "size": _int(args, "size", default=0, low=1, high=library_edit.PROPOSAL_BYTES_MAX),
+        "offset": _int(args, "offset", default=0, low=0, high=library_edit.PROPOSAL_BYTES_MAX),
+        "data": data,
+    }
+
+
+def _library_proposal_status_args(args: dict) -> dict:
+    _only(args, "grant_id", "operation_id")
+    if not grants.valid_grant_id(args.get("grant_id")):
+        raise ch.BadArgs("grant")
+    if not library_edit.valid_operation(args.get("operation_id")):
+        raise ch.BadArgs("operation")
+    return {"grant_id": args["grant_id"], "operation_id": args["operation_id"]}
+
+
 def _hint_args(args: dict) -> dict:
     """A hint names a grant and carries nothing else: no revision, no count, no content."""
     _only(args, "grant_id")
@@ -562,4 +614,12 @@ PEER = _table(
     ("library.list", _library_list_args, library.library_list),
     ("library.fetch", _library_fetch_args, library.library_fetch),
     ("library.changed", _no_args, library.library_changed),
+    # Proposed changes under an `edit` grant (#2128 P3), answered by the OWNER: the change is
+    # recorded with its receipt and waits for the owner (or its opt-in automatic apply).
+    ("library.propose", _library_propose_args, library_edit.library_propose),
+    (
+        "library.proposal_status",
+        _library_proposal_status_args,
+        library_edit.library_proposal_status,
+    ),
 )

@@ -1,4 +1,4 @@
-import { ArrowRight, Copy, Download, FileText, GitCompare, Unlink, WifiOff, Workflow } from "lucide-react";
+import { ArrowRight, Copy, Download, FileText, GitCompare, PencilLine, Unlink, WifiOff, Workflow } from "lucide-react";
 import { Suspense, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, api } from "../../lib/api";
@@ -7,6 +7,7 @@ import {
   detachedLine,
   itemPath,
   kindLabel,
+  proposalWord,
   sharedState,
   type LibraryKind,
   type SharedItem,
@@ -22,7 +23,7 @@ import btn from "../ui/actionButton.module.css";
 import lib from "../library/library.module.css";
 import own from "./librarySharing.module.css";
 import { makeLocalCopy } from "./localCopy";
-import { UpdateReview } from "./lazySheets";
+import { ProposeChange, UpdateReview } from "./lazySheets";
 import { useLibraryShared } from "./useLibraryShared";
 
 function message(e: unknown, fallback: string): string {
@@ -36,13 +37,15 @@ function message(e: unknown, fallback: string): string {
  *  status colour). Status colour means state only: amber for an update waiting (its one primary
  *  action is **Review update**), grey for an owner offline, green for in sync. A detached copy
  *  carries a neutral *no longer shared* stamp. The ⋯ menu holds Open, **Make a local copy**,
- *  Export as file and **Stop syncing**. */
+ *  Export as file, **Propose a change…** on an Edit share (#2128 P3: the change goes to the
+ *  owner, the copy stays as it is) and **Stop syncing**. */
 export function SharedWithMe({ kind }: { kind: LibraryKind }) {
   const navigate = useNavigate();
   const shared = useLibraryShared();
   const exporter = useExportEntry(kind);
   const [reviewing, setReviewing] = useState<{ item: SharedItem; from: HTMLElement } | null>(null);
   const [stopping, setStopping] = useState<{ item: SharedItem; from: HTMLElement } | null>(null);
+  const [proposing, setProposing] = useState<{ item: SharedItem; from: HTMLElement } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -117,6 +120,24 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
         },
       );
     }
+    // An Edit share (#2128 P3): the copy stays read-only here; a change goes to its owner.
+    const waitingChange = item.proposal?.state === "sending" || item.proposal?.state === "pending";
+    if (item.state === "shared" && item.level === "edit" && item.local_id && !item.update)
+      entries.push({
+        key: "propose",
+        label: "Propose a change…",
+        hint: waitingChange
+          ? `Your last change still waits for ${item.peer_name}`
+          : `${item.peer_name} reviews it before anything changes`,
+        icon: <PencilLine size={16} aria-hidden />,
+        disabled: busy !== null || waitingChange,
+        onSelect: () => {
+          const from =
+            document.querySelector<HTMLElement>(`[data-shared-menu="${item.grant_id}"]`) ?? document.body;
+          setProposing({ item, from });
+        },
+        data: { "data-testid": "shared-propose" },
+      });
     if (item.state === "shared")
       entries.push("separator", {
         key: "stop",
@@ -246,6 +267,11 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
                     )}
                   </span>
                 </div>
+                {!detached && proposalWord(item.proposal, item.peer_name) && (
+                  <p className={own.proposalLine} data-testid="shared-proposal" data-state={item.proposal?.state}>
+                    {proposalWord(item.proposal, item.peer_name)}
+                  </p>
+                )}
                 <div className={own.cardActions}>
                   {!detached && item.update ? (
                     <button
@@ -286,6 +312,16 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
             returnFocusTo={reviewing.from}
             onClose={() => setReviewing(null)}
             onSettled={() => void shared.reload()}
+          />
+        )}
+      </Suspense>
+      <Suspense fallback={null}>
+        {proposing && (
+          <ProposeChange
+            item={proposing.item}
+            returnFocusTo={proposing.from}
+            onClose={() => setProposing(null)}
+            onSent={() => void shared.reload()}
           />
         )}
       </Suspense>

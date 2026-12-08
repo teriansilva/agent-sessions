@@ -63,6 +63,7 @@ from . import (
     inbox,
     inputs,
     library,
+    library_edit,
     library_gate,
     library_sync,
     notices,
@@ -1558,6 +1559,9 @@ class Federation:
                 self._library_synced_at[peer_id] = time.monotonic()
                 if await library_sync.catch_up(self, peer_id):
                     self.library_checked_at[peer_id] = time.time()
+                # Changes this instance proposed to the peer (#2128 P3): send what is queued,
+                # read the receipt of what waits there.
+                await library_edit.poll(self, peer_id)
                 if peer_id not in self._library_again:
                     return
                 await asyncio.sleep(library_sync.CATCH_UP_MIN_GAP_S)
@@ -1657,6 +1661,10 @@ class Federation:
             self._library_recovered = library_sync.recover(self.store)
         except Exception:
             log.exception("federation: rolling back an interrupted Library apply failed")
+        try:
+            library_edit.recover(self.store)  # a proposal a crash left mid-accept (#2128 P3)
+        except Exception:
+            log.exception("federation: settling an interrupted proposal accept failed")
 
     async def _recover_library(self) -> None:
         """Roll back what an interrupted Library apply left (#2128). Until it succeeded, the

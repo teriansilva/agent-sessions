@@ -16,22 +16,8 @@ import { useAnswerFence } from "../federation/useAnswerFence";
 import { useFocusContainment } from "../pulse/useModalDrawer";
 import styles from "../federation/SharePeer.module.css";
 import own from "./librarySharing.module.css";
-import { acceptRefusal, parseDiff, type DiffLine } from "./reviewText";
-
-const LINE: Record<DiffLine["kind"], string> = {
-  hunk: own.lHunk,
-  add: own.lAdd,
-  del: own.lDel,
-  ctx: own.lCtx,
-};
-
-const counts = (f: ReviewFile) => {
-  const lines = f.diff ? parseDiff(f.diff) : [];
-  return {
-    add: lines.filter((l) => l.kind === "add").length,
-    del: lines.filter((l) => l.kind === "del").length,
-  };
-};
+import { DiffPane } from "./DiffPane";
+import { acceptRefusal, diffCounts as counts } from "./reviewText";
 
 function message(e: unknown, fallback: string): string {
   return e instanceof ApiError && e.message ? e.message : fallback;
@@ -276,36 +262,18 @@ export function UpdateReview({
                   )}
                 </ul>
                 {shown && (
-                  <div className={own.diff} data-testid="library-review-diff">
-                    <div className={own.diffHead}>
-                      <b>
-                        {shown.it.local_id} / {shown.f.path}
-                      </b>
-                      <span>{shown.f.change}</span>
-                    </div>
-                    {shown.f.binary ? (
-                      <p className={styles.help}>A binary file: its content isn’t shown as text.</p>
-                    ) : (
-                      <pre className={own.diffBody}>
-                        {parseDiff(shown.f.diff ?? "").map((l, i) => (
-                          <span key={i} className={`${own.l} ${LINE[l.kind]}`} data-kind={l.kind}>
-                            <span className={own.ln}>{l.n ?? ""}</span>
-                            <span className={own.sg} aria-hidden="true">
-                              {l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}
-                            </span>
-                            <span className={own.tx}>
-                              {l.kind === "add" && <span className={own.sr}>added: </span>}
-                              {l.kind === "del" && <span className={own.sr}>removed: </span>}
-                              {l.text}
-                            </span>
-                          </span>
-                        ))}
-                      </pre>
-                    )}
-                    {shown.f.cut && (
-                      <p className={styles.help}>The diff is long; only its start is shown.</p>
-                    )}
-                  </div>
+                  <DiffPane
+                    testId="library-review-diff"
+                    file={shown.f}
+                    head={
+                      <>
+                        <b>
+                          {shown.it.local_id} / {shown.f.path}
+                        </b>
+                        <span>{shown.f.change}</span>
+                      </>
+                    }
+                  />
                 )}
               </div>
 

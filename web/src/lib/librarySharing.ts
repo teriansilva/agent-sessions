@@ -29,6 +29,8 @@ export interface LibraryGrant {
   title: string;
   /** How many items go along with it (a playbook's role skills). */
   along?: number;
+  /** Under `edit`: whether the peer's proposed changes wait for review or apply on arrival. */
+  apply_mode?: "review" | "auto" | (string & {});
 }
 
 /** `GET /api/federation/library/preview`: what a share would send, after the scan. */
@@ -62,6 +64,95 @@ export interface SharedItem {
   owner_online?: boolean | null;
   /** When this process last read the owner's whole list (epoch seconds), if it has. */
   checked_at?: number | null;
+  /** The last change this instance proposed to it (`edit` shares, #2128 P3). */
+  proposal?: OutboxProposal | null;
+}
+
+// ---- proposed changes (`edit`, #2128 P3) -------------------------------------------------------
+
+export type ProposalState =
+  | "sending"
+  | "pending"
+  | "applying"
+  | "applied"
+  | "stale"
+  | "rejected"
+  | "withdrawn"
+  | "refused";
+
+/** A change this instance proposed to a peer's item, as its outbox records it. */
+export interface OutboxProposal {
+  operation_id: string;
+  state: ProposalState | (string & {});
+  detail: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+/** `GET …/shared/{peer}/{grant}/files`: an `edit` share's files, as the proposer edits them. */
+export interface EditableFiles {
+  peer_id: string;
+  grant_id: string;
+  kind: LibraryKind | (string & {});
+  local_id: string;
+  title: string;
+  base_revision: string;
+  /** `text: null` is a binary file: kept as it is, not editable here. */
+  files: { path: string; text: string | null }[];
+}
+
+/** A change a peer proposed to one of this instance's items (`GET /api/federation/library/proposals`). */
+export interface Proposal {
+  peer_id: string;
+  peer_name: string;
+  operation_id: string;
+  grant_id: string;
+  kind: LibraryKind | (string & {});
+  id: string;
+  title: string;
+  state: ProposalState | (string & {});
+  detail: string | null;
+  received_at: number;
+  decided_at: number | null;
+  base_revision: string;
+  current_revision: string | null;
+  /** The item moved since they wrote it: Accept would refuse. */
+  stale: boolean;
+}
+
+/** `GET /api/federation/library/proposals/{peer}/{op}`: one proposal to review. */
+export interface ProposalReviewData extends Proposal {
+  files: ReviewFile[];
+  /** This instance's own re-scan of the proposed files (`null` once decided). */
+  scan: { ok: true } | { ok: false; code: string; detail: string } | null;
+  /** Who this item is shared with: an accepted change reaches each of them. */
+  shared_with: string[];
+}
+
+/** A short revision label: the first 7 hex digits. */
+export const shortRev = (rev: string | null | undefined): string => (rev ? rev.slice(0, 7) : "—");
+
+/** What the proposer's card and row say about its last proposed change. */
+export function proposalWord(p: OutboxProposal | null | undefined, owner: string): string | null {
+  if (!p) return null;
+  switch (p.state) {
+    case "sending":
+      return `Sending your change to ${owner}…`;
+    case "pending":
+      return `Your change waits for ${owner}’s review.`;
+    case "applied":
+      return `${owner} accepted your change; it arrives as an update.`;
+    case "stale":
+      return `${owner}’s copy changed since you wrote it. Get the latest and propose again.`;
+    case "rejected":
+      return `${owner} turned your change down.`;
+    case "withdrawn":
+      return "Your change was withdrawn: the share ended first.";
+    case "refused":
+      return `${owner} refused your change${p.detail ? `: ${p.detail}` : "."}`;
+    default:
+      return null;
+  }
 }
 
 /** A local item a peer keeps in sync right now (a shared item or a skill that came with one). */
@@ -204,7 +295,7 @@ export const secretsBody = (n: number): string =>
 export const SECRETS_LIMIT =
   "Secret variables go as definitions only, and playbook-secrets files are never shared. A secret this instance has never been told about, in a format it doesn't recognise, is not caught: read the text before you share it.";
 
-/** The access tiles. `edit` is drawn and stated as not available yet (#2128 P3). */
+/** The access tiles. `edit` (#2128 P3): the peer can also PROPOSE changes; the owner decides. */
 export const ACCESS_TILES = {
   use: {
     name: "Use",
@@ -212,9 +303,12 @@ export const ACCESS_TILES = {
   },
   edit: {
     name: "Edit",
-    desc: "They could also send you changes to review. Not available yet.",
+    desc: "They can also send you changes. Each one waits for your review.",
   },
 } as const;
+
+export const editNote = (peer: string): string =>
+  `With Edit, ${peer} can propose changes. Nothing changes here until you accept one, unless you choose to apply their changes automatically in Settings → Peers.`;
 
 /** Expiry choices: Never is the default (a sync that silently stops is what this replaces). */
 export const LIBRARY_EXPIRIES: readonly { label: string; seconds: number | null }[] = [

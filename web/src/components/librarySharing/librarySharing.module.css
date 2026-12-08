@@ -336,6 +336,63 @@ button.fileopt:focus-visible {
   text-transform: uppercase;
   color: var(--text-1);
 }
+/* ---- the owner's review of a proposed change (#2128 P3, board 4) ---- */
+.warnBox {
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--status-degraded) 8%, var(--bg-1));
+  border-left: 3px solid var(--status-degraded);
+}
+.warnHead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-1);
+  font-weight: 600;
+  color: var(--warn-text);
+}
+.actionNote {
+  flex: 1 1 auto;
+  align-self: center;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.proposalLine {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.editor {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+  gap: var(--sp-3);
+  margin-top: var(--sp-2);
+}
+.editorField {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.editorText {
+  width: 100%;
+  min-height: 320px;
+  box-sizing: border-box;
+  padding: var(--sp-2);
+  font: var(--fs-meta) / 1.5 var(--font-mono);
+  color: var(--text-1);
+  background: var(--bg-0);
+  border: 1px solid var(--line-strong);
+  resize: vertical;
+}
+.editorText:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 
 /* ---- Settings → Peers: a library row ---- */
 .libRow {
@@ -543,5 +600,14 @@ button.fileopt:focus-visible {
   }
   .card {
     padding: var(--sp-3);
+  }
+  .editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .editorText {
+    min-height: 240px;
+  }
+  .actionNote {
+    flex-basis: 100%;
   }
 }
