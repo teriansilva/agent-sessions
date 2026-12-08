@@ -221,10 +221,20 @@ def resolve_target(session: object) -> tuple[str, str | None]:
     return engines.physical_key(key), cwd
 
 
-def snapshot(template_id: str, library_names: tuple[str, ...]) -> str:
+#: ``(project id, names)``: the library secret fields a send resolves from secrets a paired
+#: instance delivered and this instance's operator bound into the session's project (#2500).
+Delivered = tuple[str | None, tuple[str, ...]]
+NO_DELIVERED: Delivered = (None, ())
+
+
+def snapshot(
+    template_id: str, library_names: tuple[str, ...], delivered: Delivered = NO_DELIVERED
+) -> str:
     """Everything a rendered message was resolved AGAINST, as one comparable digest: the scope
     boundary, the secret key's id, the template's revision and the revision of every library
-    variable it used (Hermes on #1105).
+    variable it used (Hermes on #1105), and for every delivered secret it used (#2500) the copy,
+    grant and committed revision it was resolved from while the copy was live and its binding's
+    agent access on (a revoke, lapse, rotation or binding change since is a different digest).
 
     Taken ONCE, before the secrets are read, and BOUND to the send. Every stage compares against
     the bound value — the guard (``precondition`` and ``final_guard``) with ``==``, and the seam's
@@ -242,6 +252,13 @@ def snapshot(template_id: str, library_names: tuple[str, ...]) -> str:
     except template_vars.ResolutionUnavailable as exc:
         raise SendRefused(503, str(exc)) from None
     lib = [f"{n}={revs.get(n, 'missing')}" for n in library_names]
+    pid, names = delivered
+    if names:
+        from .federation import secret_delivery
+
+        held = secret_delivery.bound_or_none(pid, need_access=True)
+        lib += ["|delivered", str(pid)]
+        lib += [f"{n}={secret_delivery.marker(held.get(n))}" for n in names]
     raw = "\0".join(
         [*roots, "|", *exclusions, "|", template_secrets.current_kid(), "|", rev, "|", *lib]
     )
@@ -358,16 +375,17 @@ def deliver(
     bound: str | None = None,
     library_names: tuple[str, ...] = (),
     extra_guard: Callable[[], tuple[bool, str]] | None = None,
+    delivered: Delivered = NO_DELIVERED,
 ) -> None:
     """Clear, paste, Enter — three fenced writes. BLOCKING; run under ``asyncio.to_thread``.
 
     ``bound`` is the ``snapshot`` the message was resolved against; every stage refuses if the
     current snapshot differs. Omitted (tests of the write sequence alone) it is taken here."""
     if bound is None:
-        bound = snapshot(template_id, library_names)
+        bound = snapshot(template_id, library_names, delivered)
 
     def current() -> str:
-        return snapshot(template_id, library_names)
+        return snapshot(template_id, library_names, delivered)
 
     def guard() -> tuple[bool, str]:
         if not _scope_ok(cwd):
@@ -420,6 +438,70 @@ def deliver(
         )
 
 
+def _library_secret(field: dict) -> bool:
+    return field["source"] == "library" and field["kind"] == "secret"
+
+
+def _delivered(template: dict, session: object, cwd: str | None) -> Delivered:
+    """Which library secret fields of ``template`` a send into ``session`` resolves from a
+    delivered secret (#2500): a name no GLOBAL record holds (a global of that name, usable or
+    not, always decides) and the session's project holds no record of, in a session that
+    resolves to a project. Names only; nothing is decrypted here."""
+    fields = template["fields"]
+    names = sorted({f["name"] for f in fields if _library_secret(f)})
+    if not names or not isinstance(session, str) or cwd is None:
+        return NO_DELIVERED
+    try:
+        records = template_vars._read_strictly()
+    except template_vars.ResolutionUnavailable as exc:
+        raise SendRefused(503, str(exc)) from None
+    taken_global = {r["name"] for r in records if r["scope"] == template_vars.SCOPE_GLOBAL}
+    names = [n for n in names if n not in taken_global]
+    if not names:
+        return NO_DELIVERED
+    from . import secrets_broker
+
+    pid = secrets_broker.project_for(session, cwd)
+    if pid is None:
+        return NO_DELIVERED
+    own = {
+        r["name"]
+        for r in records
+        if r["scope"] == template_vars.SCOPE_PROJECT and r["project_id"] == pid
+    }
+    names = [n for n in names if n not in own]
+    return (pid, tuple(names)) if names else NO_DELIVERED
+
+
+def _add_delivered(
+    delivered: Delivered, secrets: dict[str, str], secret_state: dict[str, str]
+) -> None:
+    """Put the value of every delivered secret ``delivered`` names into ``secrets`` (SERVER-ONLY),
+    each re-checked against the copy it was bound from: live, unexpired, untombstoned, its
+    committed revision, its binding's agent access on. One that is not usable now is left out, so
+    the render refuses it like a missing library secret; never a value of another revision."""
+    pid, names = delivered
+    if not names:
+        return
+    from .federation import secret_delivery
+
+    held = secret_delivery.bound_or_none(pid, need_access=True)
+    st = secret_delivery.default_store()
+    for name in names:
+        holder = held.get(name)
+        value = None if holder is None else secret_delivery.text_for(st, holder, need_access=True)
+        if value is None:
+            continue
+        if not secret_delivery.holds_local_rules(value):
+            # Refused before the clear: a value a local secret could not hold (a control
+            # character, a CR, too long) is never typed into a terminal.
+            raise SendRefused(
+                409, f"The shared secret {name} holds characters a template can't type"
+            )
+        secrets[name] = value
+        secret_state[name] = "ok"
+
+
 def send(
     template_id: str,
     payload: object,
@@ -439,20 +521,24 @@ def send(
         raise SendRefused(409, "This template was edited — review and send again")
     phys, cwd = resolve_target(payload.get("session"))
     library_names = tuple(sorted(f["name"] for f in template["fields"] if f["source"] == "library"))
+    delivered = _delivered(template, payload.get("session"), cwd)
     # Bound BEFORE any secret is read, and verified after: the values below were resolved against
     # exactly this key, template revision and variable revisions (Hermes on #1105).
-    bound = snapshot(template_id, library_names)
+    bound = snapshot(template_id, library_names, delivered)
     try:
+        secrets = template_vars.secret_values()
+        secret_state = template_vars.secret_state()
+        _add_delivered(delivered, secrets, secret_state)
         rendered = render(
             template,
             payload.get("values"),
             library=template_vars.values(),
-            secrets=template_vars.secret_values(),
-            secret_state=template_vars.secret_state(),
+            secrets=secrets,
+            secret_state=secret_state,
         )
     except template_vars.ResolutionUnavailable as exc:
         raise SendRefused(503, str(exc)) from None
-    if snapshot(template_id, library_names) != bound:
+    if snapshot(template_id, library_names, delivered) != bound:
         raise SendRefused(409, "The template, its variables or the secret key changed — try again")
     with _reserve(phys):
         # EVERY secret this message carries — stored and typed — into the redaction set BEFORE
@@ -468,6 +554,7 @@ def send(
             bound=bound,
             library_names=library_names,
             extra_guard=extra_guard,
+            delivered=delivered,
         )
     # The message IS delivered. Nothing after this line may turn that into a failure: a 503 "try
     # again" here would invite a retry that submits the instruction twice (Hermes on #1105,

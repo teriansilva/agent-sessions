@@ -103,7 +103,13 @@ export function projectsSummary(
 }
 
 export function credentialWords(c: McpCredentialSource): string {
-  return { own: "Own", shared: "Shared", missing: "Missing", none_needed: "None needed" }[c];
+  return {
+    own: "Own",
+    shared: "Shared",
+    delivered: "From a paired instance",
+    missing: "Missing",
+    none_needed: "None needed",
+  }[c];
 }
 
 /** `today 14:02`, `yesterday 18:40`, `3 Nov` — local time, from epoch SECONDS. */
@@ -167,7 +173,9 @@ export function projectRowView(
     .filter(Boolean)
     .join(" · ");
   const credential =
-    row.credentials === "own" || row.credentials === "shared" ? credentialWords(row.credentials) : null;
+    row.credentials === "own" || row.credentials === "shared" || row.credentials === "delivered"
+      ? credentialWords(row.credentials)
+      : null;
   if (!server.enabled) return { tone: "idle", words: "Disabled", sub, credential };
   if (row.credentials === "missing")
     return { tone: "att", words: `Needs ${row.missing.join(", ") || "credentials"}`, sub, credential };

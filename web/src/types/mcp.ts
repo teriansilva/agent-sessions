@@ -94,7 +94,8 @@ export interface McpUpdateCheck {
   update: McpUpdateHint | null;
 }
 
-export type McpCredentialSource = "none_needed" | "own" | "shared" | "missing";
+/** `delivered`: a secret a paired instance delivered here, bound into the project (#2500). */
+export type McpCredentialSource = "none_needed" | "own" | "shared" | "delivered" | "missing";
 export type McpCheckState = "passed" | "failed" | "stale" | "not_run" | "needs_credentials";
 
 export interface McpProjectStatus {

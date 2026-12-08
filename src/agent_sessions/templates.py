@@ -637,7 +637,16 @@ def _check_library_fields(fields: dict, previous: dict | None = None) -> None:
         ) from None
     available = {(r["name"], r["kind"]) for r in records if r["scope"] == "global"}
     retained = references(previous) if previous is not None else set()
-    for name, kind in sorted(wanted - retained):
+    missing = sorted(wanted - retained - available)
+    if any(kind == "secret" for _name, kind in missing):
+        # A secret a paired instance delivered here and this instance's operator bound into a
+        # project under that name (#2500): a send into that project resolves it. A global
+        # record of the name, of either kind, always decides (no delivered name shadows one).
+        from .federation import secret_delivery
+
+        taken = {r["name"] for r in records if r["scope"] == "global"}
+        available |= {(n, "secret") for n in secret_delivery.binding_names() - taken}
+    for name, kind in missing:
         if (name, kind) not in available:
             raise TemplateError(
                 f"field {name}: choose an existing {kind} variable from the library"

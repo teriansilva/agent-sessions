@@ -464,6 +464,25 @@ def _locked(st: store.Store, wait: float = LOCK_WAIT_S):
     apply, renew, revoke, reconcile and purge holds it. Past ``wait``: :class:`Refusal` busy."""
     with st._connect():
         pass  # the directory and the schema exist before the lock file is made
+    # FIRST the writers' cross-process fence (`session_input.mutation_fence`, the one template
+    # and variable edits take): a template send re-reads its delivered secrets' markers inside
+    # it right before byte one (`template_send.snapshot`), so a revoke, unbind, access change or
+    # rotation commits either before that re-read (the send refuses) or after the byte. Order:
+    # this fence, then the delivery lock; nothing under the delivery lock takes the fence. The
+    # receiver's peer revoke (`Store.revoke(inner=…)`) takes a grant's fence and THEN this one,
+    # so no path may hold this fence and then a grant's fence (`fence.hold`): none does today.
+    from .. import session_input
+
+    try:
+        with session_input.mutation_fence():
+            with _delivery_lock(st, wait):
+                yield
+    except session_input.AuthorityFenceBusy:
+        raise Refusal("busy", "the writers' fence is held") from None
+
+
+@contextlib.contextmanager
+def _delivery_lock(st: store.Store, wait: float):
     key = str(st.directory)
     with _THREAD_LOCKS_GUARD:
         lock = _THREAD_LOCKS.setdefault(key, threading.Lock())
@@ -869,10 +888,35 @@ def resolve(st: store.Store, project_id: str, name: str, *, now: float | None = 
     return value
 
 
-def offered(st: store.Store, project_id: str, *, now: float | None = None):
-    """What the secrets broker may offer an agent of ``project_id`` (``secrets_broker._offered``):
-    ``(offered, refused)`` keyed by binding name. A holder dict carries no value; its ``secret``
-    field changes with the committed revision, so a copy of an older revision is not current."""
+def _holder(row, project_id: str) -> dict:
+    """A holder dict for a usable binding row: what the broker, MCP resolution and template sends
+    carry. No value. Its ``secret`` marker changes with the committed revision (and grant), so a
+    copy, a check or a send bound to an older revision is not current."""
+    return {
+        "id": row["mirror_id"],
+        "name": row["name"],
+        "kind": "secret",
+        "scope": "project",
+        "project_id": project_id,
+        "agent_access": bool(row["agent_access"]),
+        "definition": {},
+        "federated": True,
+        "secret": {
+            "mirror": row["mirror_id"],
+            "grant": row["grant_id"],
+            "revision": row["revision"],
+        },
+    }
+
+
+def bound(
+    st: store.Store, project_id: str, *, need_access: bool, now: float | None = None
+) -> tuple[dict[str, dict], dict[str, str]]:
+    """The delivered secrets bound into ``project_id`` that a use may take NOW:
+    ``(usable, refused)`` keyed by binding name. ``need_access``: the use hands the value to an
+    AGENT (the secrets broker, a template send into its terminal), so the binding's own
+    ``agent_access`` must be on; ``False`` only for server-side use (an MCP server's credential),
+    for which the binding itself is the receiving operator's consent. A holder carries no value."""
     now = _wall() if now is None else now
     out: dict[str, dict] = {}
     refused: dict[str, str] = {}
@@ -885,34 +929,35 @@ def offered(st: store.Store, project_id: str, *, now: float | None = None):
         if why is not None:
             refused[row["name"]] = why
             continue
-        if not row["agent_access"]:
+        if need_access and not row["agent_access"]:
             refused[row["name"]] = "access_off"
             continue
-        out[row["name"]] = {
-            "id": row["mirror_id"],
-            "name": row["name"],
-            "kind": "secret",
-            "scope": "project",
-            "project_id": project_id,
-            "agent_access": True,
-            "definition": {},
-            "federated": True,
-            "secret": {
-                "mirror": row["mirror_id"],
-                "grant": row["grant_id"],
-                "revision": row["revision"],
-            },
-        }
+        out[row["name"]] = _holder(row, project_id)
     return out, refused
 
 
-def value_for(st: store.Store, holder: dict) -> bytes | None:
-    """The bytes of an :func:`offered` holder, re-checked NOW against the holder's own copy, never
+def offered(st: store.Store, project_id: str, *, now: float | None = None):
+    """What the secrets broker may offer an agent of ``project_id`` (``secrets_broker._offered``):
+    ``(offered, refused)`` keyed by binding name, ``agent_access`` required (:func:`bound`)."""
+    return bound(st, project_id, need_access=True, now=now)
+
+
+def marker(holder: dict | None) -> str:
+    """A comparable marker of a :func:`bound` holder (``missing`` for none): the copy, its grant
+    and its committed revision. Never a value or a digest of one."""
+    if not holder:
+        return "missing"
+    m = holder.get("secret") or {}
+    return f"{holder.get('id')}:{m.get('grant')}:{m.get('revision')}"
+
+
+def value_for(st: store.Store, holder: dict, *, need_access: bool = True) -> bytes | None:
+    """The bytes of a :func:`bound` holder, re-checked NOW against the holder's own copy, never
     against whatever holds its name today: the binding of THAT copy into the holder's project
-    under the holder's name still exists, was made under the copy's current grant and has
-    ``agent_access`` on; the copy is live, unexpired, untombstoned, its peer trusted, and its
-    committed revision and grant are the holder's marker; its value is visible. ``None``
-    otherwise."""
+    under the holder's name still exists, was made under the copy's current grant (and, with
+    ``need_access``, has ``agent_access`` on); the copy is live, unexpired, untombstoned, its peer
+    trusted, and its committed revision and grant are the holder's marker; its value is visible.
+    ``None`` otherwise."""
     marker = holder.get("secret") or {}
     mirror_id, pid, name = holder.get("id"), holder.get("project_id"), holder.get("name")
     if not isinstance(mirror_id, str) or not MIRROR_RE.fullmatch(mirror_id):
@@ -932,7 +977,7 @@ def value_for(st: store.Store, holder: dict) -> bytes | None:
     if len(rows) != 1:
         return None
     row = rows[0]
-    if _why_not(row, now) is not None or not row["agent_access"]:
+    if _why_not(row, now) is not None or (need_access and not row["agent_access"]):
         return None
     if row["mirror_id"] != mirror_id or (row["grant_id"], row["revision"]) != (
         marker.get("grant"),
@@ -941,6 +986,61 @@ def value_for(st: store.Store, holder: dict) -> bytes | None:
         return None
     value = _committed_value(st, row)
     return None if value is None else value.encode("utf-8")
+
+
+def text_for(st: store.Store, holder: dict, *, need_access: bool) -> str | None:
+    """:func:`value_for` as text (a delivered value is always UTF-8). SERVER-ONLY."""
+    raw = value_for(st, holder, need_access=need_access)
+    return None if raw is None else raw.decode("utf-8")
+
+
+def binding_names() -> set[str]:
+    """Every name a delivered secret is bound under in some project of THIS instance, whatever
+    its state: what a template's library secret field may name (``templates``). Names only;
+    ``set()`` when the store cannot be read."""
+    try:
+        st = default_store()
+        if not st.db_path.exists():
+            return set()
+        with st._read() as con:
+            return {r["name"] for r in con.execute("SELECT name FROM variable_bindings")}
+    except Exception:  # noqa: BLE001 — unreadable: no delivered name is offered
+        return set()
+
+
+def holds_local_rules(value: str, *, single_line: bool = False) -> bool:
+    """Whether a delivered value would be accepted as a LOCAL secret's value: no control
+    character (ESC would end a bracketed paste), no CR (it would submit a line), no lone
+    surrogate, at most ``template_vars.VALUE_MAX`` characters. A line feed IS allowed by these
+    rules (a multi-line secret pastes as one message), so a sink that must stay on one line (an
+    MCP credential, a header or an environment value) passes ``single_line=True``, which
+    refuses any LF too. The wire admits more (8 KiB, any text but NUL); the sinks that type or
+    send a value as text take only a value that holds these rules (Hermes 9471, 9486)."""
+    from .. import template_vars, templates
+
+    try:
+        checked = templates._text(
+            {"value": value},
+            "value",
+            max_len=template_vars.VALUE_MAX,
+            required=True,
+            multiline=True,
+        )
+    except templates.TemplateError:
+        return False
+    return checked == value and not (single_line and "\n" in value)
+
+
+def bound_or_none(project_id: str | None, *, need_access: bool) -> dict[str, dict]:
+    """:func:`bound`'s usable holders on THIS process's store, or ``{}`` when there is no project
+    or the store cannot be read (fail closed: nothing delivered is used)."""
+    if not project_id:
+        return {}
+    try:
+        return bound(default_store(), project_id, need_access=need_access)[0]
+    except Exception:  # noqa: BLE001 — unreadable: nothing delivered is used
+        log.warning("delivered secrets could not be read; none is used")
+        return {}
 
 
 # ── the receiving operator: list and bind ─────────────────────────────

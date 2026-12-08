@@ -1050,15 +1050,22 @@ class Federation:
         return self.snapshot()
 
     async def revoke(self, peer_id: str) -> dict:
+        from .. import session_input
+
         self._check_id(peer_id)
         try:
             # Trust ends FIRST: from here a handshake with this key is refused, whatever happens
             # to the goodbye below. Under the fences of the peer's suggest and send grants: while
             # one of its deliveries is in flight this waits, and past the wait NOTHING is
             # committed (503 `busy`): the peer is still trusted and the operator retries.
-            await asyncio.to_thread(self.store.revoke, peer_id)
+            # #2500: inside the grant fences, under the writers' fence too (the order a send
+            # into a session takes them): the secrets this peer delivered here leave either
+            # before a template send's last re-read or after its byte.
+            await asyncio.to_thread(self.store.revoke, peer_id, inner=session_input.mutation_fence)
         except store.Busy as exc:
             raise FederationError("busy", str(exc), status=exc.status) from exc
+        except session_input.AuthorityFenceBusy as exc:
+            raise FederationError("busy", str(exc), status=503) from exc
         except store.StoreError as exc:
             raise FederationError("not_found", str(exc), status=exc.status) from exc
         self.background(asyncio.to_thread(notices.retract, self.store))

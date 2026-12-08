@@ -452,7 +452,9 @@ happened.
   as too large before it is sent. A note is at most 2,000 characters.
 - **A delivered secret cannot be taken back from the other host**
   ([Sharing a secret](#sharing-a-secret)). Sharing a secret variable sends its value to the peer, sealed there; its operator
-  decides which project uses it and whether agents may request it (off by default). A revoke
+  decides which project uses it: there, a project MCP server can use it as a credential, and
+  only if they also turn on agent access may agents request it or a template send type it (off
+  by default). A revoke
   deletes the copy when the peer acknowledges it, or at the latest when its lease ends (24
   hours by default, never past the grant's expiry), plus up to 2.5 minutes. That bound assumes
   both clocks within 2 minutes of each other (NTP); further apart, deliveries are refused and the

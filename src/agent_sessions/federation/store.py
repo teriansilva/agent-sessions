@@ -1638,7 +1638,7 @@ class Store:
     def directory(self) -> Path:
         return self.db_path.parent
 
-    def _with_fences(self, ids_of, work, *, wait: float | None = None):
+    def _with_fences(self, ids_of, work, *, wait: float | None = None, inner=None):
         """Run ``work(con)`` in ONE write transaction while holding the fence of every grant
         ``ids_of(con)`` names (``fence.py``; grant-id order, before ``BEGIN``).
 
@@ -1653,10 +1653,11 @@ class Store:
                 ids = set(ids_of(con))
             try:
                 with fence.hold(self.directory, ids, timeout=budget):
-                    with self._write() as con:
-                        if not set(ids_of(con)) <= ids:
-                            raise _Refence()
-                        return work(con)
+                    with inner() if inner is not None else contextlib.nullcontext():
+                        with self._write() as con:
+                            if not set(ids_of(con)) <= ids:
+                                raise _Refence()
+                            return work(con)
             except _Refence:
                 continue
             except fence.FenceBusy:
@@ -1776,7 +1777,7 @@ class Store:
             row = con.execute("SELECT * FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
         return _peer(row)
 
-    def revoke(self, peer_id: str, *, wait: float | None = None) -> Peer:
+    def revoke(self, peer_id: str, *, wait: float | None = None, inner=None) -> Peer:
         """End trust in this peer AND everything it was granted, in ONE transaction: its live
         grants end (``peer_revoked``) and what it shared with this instance leaves the mirror.
         Idempotent in what it shows: a revoked peer stays revoked. Any process may call it.
@@ -1789,7 +1790,10 @@ class Store:
         It holds the fence of each of the peer's ``suggest`` and ``send`` grants (grant-id
         order) around that transaction, so it lands before a delivery or after it. A ``view``
         grant has no effect to fence: revoking a peer that only views waits for nothing. When a
-        fence cannot be had, NOTHING is committed and :class:`Busy` is raised."""
+        fence cannot be had, NOTHING is committed and :class:`Busy` is raised.
+
+        ``inner``: a context the transaction runs in, INSIDE the grant fences (the service
+        passes the writers' fence, so the secrets a peer delivered here leave under it, #2500)."""
         principal = principal_of(peer_id)
 
         def work(con: sqlite3.Connection) -> sqlite3.Row:
@@ -1834,6 +1838,7 @@ class Store:
                 lambda con: self._input_grant_ids(con, "principal = ?", (principal,)),
                 work,
                 wait=wait,
+                inner=inner,
             )
         )
 

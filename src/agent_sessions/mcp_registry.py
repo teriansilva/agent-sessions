@@ -916,7 +916,7 @@ class Resolved:
     missing: tuple[str, ...]
     env: Mapping[str, str]
     headers: Mapping[str, str]
-    sources: Mapping[str, str]  # variable → "own" | "shared" | "missing"
+    sources: Mapping[str, str]  # variable → "own" | "shared" | "delivered" | "missing"
     #: The raw credential values (``with_values`` only) — for withholding server output.
     secret_values: tuple[str, ...] = ()
     #: When a signed-in server's access token ends (``with_values`` only), else None (#2472),
@@ -1057,6 +1057,16 @@ def _holder(
     return None, "missing"
 
 
+def _project_names(records: list[dict], pid: str, name: str) -> bool:
+    """Whether project ``pid`` holds a record of ``name`` of any kind in the variables store."""
+    from . import template_vars as store
+
+    return any(
+        r["scope"] == store.SCOPE_PROJECT and r["project_id"] == pid and r["name"] == name
+        for r in records
+    )
+
+
 def resolve(
     rec: dict, scope: str, *, records: list[dict] | None = None, with_values: bool = False
 ) -> Resolved:
@@ -1083,6 +1093,7 @@ def resolve(
     expires_at: float | None = None
     renew_at: float | None = None
     renewal: TokenNeeded | None = None
+    delivered: dict[str, dict] | None = None  # read once, only when a credential needs it
     for s in rec["settings"]:
         target = env if s["deliver"] == "env" else headers
         if s["kind"] == "sign_in":
@@ -1115,13 +1126,40 @@ def resolve(
             target[s["key"]] = value
             continue
         holder, src = _holder(records, s["variable"], scope)
+        if holder is None and scope != SHARED and not _project_names(records, scope, s["variable"]):
+            # #2500: a secret a paired instance delivered here, bound into THIS project under
+            # this name by this instance's operator. Only where the project holds no record of
+            # the name: a project's own record (or its `ref`) is always the project's.
+            if delivered is None:
+                from .federation import secret_delivery
+
+                delivered = secret_delivery.bound_or_none(scope, need_access=False)
+            holder = delivered.get(s["variable"])
+            src = "delivered" if holder is not None else src
         sources[s["variable"]] = src
         if holder is None:
             missing.append(s["variable"])
             parts.append(["missing", s["key"], s["variable"]])
             continue
         parts.append(["credential", s["key"], s["prefix"], secrets_broker._marker(holder)])
-        if with_values:
+        if with_values and holder.get("federated"):
+            from .federation import secret_delivery
+
+            # Re-checked NOW against the marker the digest carries: a rotation, revoke or lapse
+            # since the read above is missing, never a value of another revision.
+            value = secret_delivery.text_for(
+                secret_delivery.default_store(), holder, need_access=False
+            )
+            if value is None or not secret_delivery.holds_local_rules(value, single_line=True):
+                # A value a local secret could not hold (a control character, a CR, too long),
+                # or any line feed (it would split a header; an env value stays one line too),
+                # is never delivered to a server: missing.
+                missing.append(s["variable"])
+                sources[s["variable"]] = "missing"
+                continue
+            target[s["key"]] = s["prefix"] + value
+            secret_values.append(value)
+        elif with_values:
             value = store._decrypt(holder)
             if value is None:
                 missing.append(s["variable"])
@@ -1416,6 +1454,7 @@ def status(rec: dict, project_ids: list[str]) -> dict:
         else:
             state = "not_run"
         own = [v for v, src in r.sources.items() if src == "own"]
+        delivered = [v for v, src in r.sources.items() if src == "delivered"]
         credentials = (
             "none_needed"
             if not r.sources
@@ -1423,6 +1462,8 @@ def status(rec: dict, project_ids: list[str]) -> dict:
             if r.missing
             else "own"
             if own
+            else "delivered"
+            if delivered
             else "shared"
         )
         rows.append(
