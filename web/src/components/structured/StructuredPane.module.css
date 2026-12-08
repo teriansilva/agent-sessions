@@ -1083,3 +1083,14 @@ button.callOn:hover {
     margin-block: -11px;
   }
 }
+/* #2518: this shared user's turn carried the owner's guardrails to the agent (owner's pane only). */
+.guardedChip {
+  align-self: flex-end;
+  margin: 2px 0;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: calc(10px * var(--api-scale, 1));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}

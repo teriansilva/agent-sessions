@@ -659,9 +659,16 @@ test("no_grant makes the pane unavailable; an unconfirmed answer retries under t
     { status: 504, json: { detail: "timeout", code: "timeout" } },
   ];
   let n = 0;
-  const { fake, convo } = await peerSetup(page, "send", (f, c) => {
+  const { fake } = await peerSetup(page, "send", (f, c) => {
     c.pending = [command({ choices: ["approve", "reject"] })];
-    f.onAnswer = () => LOST[n++] ?? GONE;
+    f.onAnswer = () => {
+      const lost = LOST[n++];
+      // The share ends AS the owner refuses the third delivery, never before the operator's
+      // press: set ahead of it, the pane's own poll could see "gone" first on a loaded runner
+      // and take the card (and the button being pressed) away.
+      if (!lost) c.mode = "gone";
+      return lost ?? GONE;
+    };
   });
   const pane = await openPane(page);
   const card = pane.getByTestId("peer-decision");
@@ -688,7 +695,6 @@ test("no_grant makes the pane unavailable; an unconfirmed answer retries under t
   await expect(reject).toBeDisabled();
   // The share ended meanwhile: the owner refuses the retry, and the pane's own read says it is
   // gone. Still the same key: a third delivery of the one answer, never a second answer.
-  convo.mode = "gone";
   await approve.click();
   await expect.poll(() => calls().length).toBe(3);
   expect(calls()[2].body?.client_key).toBe(calls()[0].body?.client_key);

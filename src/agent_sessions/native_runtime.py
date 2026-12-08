@@ -63,6 +63,7 @@ from . import (
     risk_marks,
     secrets_broker,
     session_capacity,
+    share_guardrails,
 )
 from .plugins import api_source, kinds, storage
 
@@ -3203,6 +3204,8 @@ def project(
                 "attachments": [
                     native_attachments.public(a) for a in params.get("attachments") or ()
                 ],
+                # The bit only (#2518): whether a shared user's agent-only note went with it.
+                **({"guarded": True} if params.get("preamble") else {}),
                 "reply": "",
                 "reply_ts": None,
                 "partial": "",
@@ -4447,8 +4450,11 @@ async def submit(
     idempotent: bool = True,
     reply_to: str | None = None,
     no_relaunch: bool = False,
+    preamble: str | None = None,
 ) -> dict:
     """``attachments``: files/pictures already admitted by ``native_attachments.admit``.
+    ``preamble``: a shared user's agent-only note (#2518): part of the turn's identity, joined
+    before the words only where the worker builds what it hands the agent.
     ``reply_to``: the async question this message answers (#1463); the journal admits it only
     while that question is still open.
     ``no_relaunch``: an automatic turn (#1983) refuses at the generation choice instead of
@@ -4487,6 +4493,8 @@ async def submit(
         params["attachments"] = attachments
     if reply_to is not None:
         params["reply_to"] = reply_to
+    if preamble:
+        params["preamble"] = preamble
     if execution_admission is not None:
         # The binding is part of the turn's identity; its tokens are not (they are per attempt).
         params["authority"] = execution_admission.binding
@@ -4496,7 +4504,12 @@ async def submit(
         raise NativeError(422, str(exc)) from None
     try:
         native_protocol.validate_text(
-            native_attachments.text_with_files(text, immutable["params"].get("attachments") or []),
+            share_guardrails.deliver(
+                immutable["params"].get("preamble"),
+                native_attachments.text_with_files(
+                    text, immutable["params"].get("attachments") or []
+                ),
+            ),
             allow_empty=bool(attachments),
         )
     except native_protocol.ProtocolError as exc:

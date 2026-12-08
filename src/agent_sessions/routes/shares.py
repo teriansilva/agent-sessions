@@ -384,6 +384,9 @@ def register(
         password = body.get("password")
         expires_at = body.get("expires_at")
         title = body.get("title", "")
+        guardrails = body.get("guardrails", "")
+        if guardrails is not None and not isinstance(guardrails, str):
+            raise HTTPException(status_code=422, detail="guardrails must be text")
         if not isinstance(session, str) or not session:
             raise HTTPException(status_code=422, detail="session is required")
         if password is not None and not isinstance(password, str):
@@ -421,6 +424,7 @@ def register(
                 mode=mode,
                 title=title,
                 expires_at=expires_at,
+                guardrails=guardrails or "",
             )
         except shares.ShareError as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
@@ -430,6 +434,34 @@ def register(
         if share.mode == "send":
             made["risk"] = SEND_RISK
         return _no_store(JSONResponse(made, 201))
+
+    @app.patch("/api/shares/{share_id}")
+    async def edit_share(
+        share_id: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> Response:
+        """Change a live link's guardrails (#2518), the one thing about a link that changes after
+        it is made. The next visitor turn uses them; turns already sent keep what they had."""
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(status_code=422, detail="invalid JSON") from None
+        if not isinstance(body, dict) or set(body) != {"guardrails"}:
+            raise HTTPException(status_code=422, detail='send exactly {"guardrails": text}')
+        guardrails = body["guardrails"]
+        if guardrails is not None and not isinstance(guardrails, str):
+            raise HTTPException(status_code=422, detail="guardrails must be text")
+        if await asyncio.to_thread(store.get, share_id) is None:
+            raise HTTPException(status_code=404, detail="unknown link")
+        try:
+            share = await asyncio.to_thread(store.set_guardrails, share_id, guardrails or "")
+        except shares.ShareError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from None
+        if share is None:
+            raise HTTPException(status_code=409, detail="this link has ended")
+        return _no_store(JSONResponse({"share": share.public()}))
 
     @app.delete("/api/shares/{share_id}")
     async def revoke_share(

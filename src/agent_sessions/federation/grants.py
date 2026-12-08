@@ -58,7 +58,7 @@ import math
 import re
 import time
 
-from .. import engines, metadata, missions, prefs, shares
+from .. import engines, metadata, missions, prefs, share_guardrails, shares
 from . import identity, store
 
 log = logging.getLogger(__name__)
@@ -204,9 +204,11 @@ def create(
     level: object,
     expires_in: object,
     accept_risk: object = False,
+    guardrails: object = "",
 ) -> store.Grant:
     """Grant ``peer_id`` access to one local session: an API session, or a terminal session
-    (``view`` only). Under the session's archive fence."""
+    (``view`` only). Under the session's archive fence. ``guardrails`` (#2518): the owner's
+    agent-only instructions for this peer's turns."""
     if not isinstance(peer_id, str) or not identity.PEER_ID_RE.fullmatch(peer_id):
         raise GrantError("not_found", "unknown peer", status=404)
     if not isinstance(level, str) or level not in LEVELS:
@@ -217,6 +219,10 @@ def create(
         raise GrantError("invalid", "a terminal session can only be shared view only")
     _accepted(level, accept_risk)
     seconds = _expiry(level, expires_in)
+    try:
+        guardrails_text = share_guardrails.normalize(guardrails)
+    except share_guardrails.GuardrailsError as exc:
+        raise GrantError("invalid", str(exc)) from None
     key = f"{prov.engine_id}:{native}"
     lock = shares.store().session_lock(key)
     if not lock.acquire(timeout=shares.SESSION_LOCK_TIMEOUT_S):
@@ -246,6 +252,7 @@ def create(
                 expires_at=now + seconds,
                 kind=kind,
                 now=now,
+                guardrails=guardrails_text,
             )
         except store.StoreError as exc:
             raise GrantError(_code(exc), str(exc), status=exc.status) from exc
@@ -271,9 +278,12 @@ def change(
     revision: object,
     level: object = None,
     accept_risk: object = False,
+    guardrails: object = None,
 ) -> store.Grant:
     """A new expiry (counted from now), a new level, or both. Bumps the revision, under the
-    grant's fence.
+    grant's fence. ``guardrails`` (#2518), when given, replace the grant's in the same
+    transaction: a raised grant is never live under the instructions it replaced, and a refused
+    change leaves both as they were.
 
     This is the ONLY way a grant is extended or raised, and only the operator route calls it.
     A grant that ends up at ``send`` (raised to it, or a ``send`` grant given more time) needs
@@ -296,6 +306,12 @@ def change(
         raise GrantError("invalid", "a terminal session can only be shared view only")
     if expires_in is None and level is None:
         raise GrantError("invalid", "expires_in or level is required")
+    guardrails_text = None
+    if guardrails is not None:
+        try:
+            guardrails_text = share_guardrails.normalize(guardrails)
+        except share_guardrails.GuardrailsError as exc:
+            raise GrantError("invalid", str(exc)) from None
     _accepted(target, accept_risk)
     now = _clock()
     if expires_in is None:
@@ -305,7 +321,12 @@ def change(
     _not_held(target, current.session_key)
     try:
         return st.change_grant(
-            grant_id, expires_at=expires_at, revision=revision, level=level, now=now
+            grant_id,
+            expires_at=expires_at,
+            revision=revision,
+            level=level,
+            guardrails=guardrails_text,
+            now=now,
         )
     except store.StoreError as exc:
         raise GrantError(_code(exc), str(exc), status=exc.status) from exc
@@ -413,7 +434,8 @@ def sweep(st: store.Store) -> list[store.Grant]:
 
 
 def public(grant: store.Grant) -> dict:
-    """A grant as the operator API shows it."""
+    """A grant as the operator API shows it. NOT its guardrails (#2518): this view also reaches
+    a peer (a note's grant), so the operator's own list adds them itself."""
     return {
         "grant_id": grant.grant_id,
         "session_key": grant.session_key,

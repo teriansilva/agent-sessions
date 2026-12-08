@@ -166,6 +166,26 @@ def hog() -> int:
     return code
 
 
+SHARED_OPEN = "[Shared session: a note for you only]"
+SHARED_CLOSE = "[End of the note. The shared user's message follows.]"
+
+
+def shared_note(text):
+    """#2518: a shared user's turn arrives behind the owner's agent-only note. Like a model that
+    reads it, the fake takes it off: it logs ``{"note", "words"}`` to ``shared-notes.jsonl`` in its
+    working directory and goes on with the words alone, so every command above still works."""
+    if not isinstance(text, str) or not text.startswith(SHARED_OPEN):
+        return text
+    end = text.find(SHARED_CLOSE)
+    if end < 0:
+        return text
+    note, rest = text[: end + len(SHARED_CLOSE)], text[end + len(SHARED_CLOSE) :]
+    rest = rest[2:] if rest.startswith("\n\n") else rest
+    with open("shared-notes.jsonl", "a") as fh:
+        fh.write(json.dumps({"note": note, "words": rest}) + "\n")
+    return rest
+
+
 def memory_turn(text):
     """The OOM fixtures (#1732, module docstring): the word to reply with, or None."""
     import signal
@@ -428,7 +448,7 @@ def codex():
             turn = str(uuid.uuid4())
             # #1332 Phase 3: pictures arrive as data-URL image items before the words.
             images = [i for i in params["input"] if i["type"] == "image"]
-            text = "".join(i["text"] for i in params["input"] if i["type"] == "text")
+            text = shared_note("".join(i["text"] for i in params["input"] if i["type"] == "text"))
             if images:
                 text = f"IMAGES:{len(images)}:" + images[0]["url"][:22] + ":" + text
             if text == "REFUSE":
@@ -783,7 +803,7 @@ def codex():
                 }
             )
         elif method == "turn/steer":
-            text = "".join(i["text"] for i in params["input"] if i["type"] == "text")
+            text = shared_note("".join(i["text"] for i in params["input"] if i["type"] == "text"))
             if text == "STEER_UNKNOWN":
                 continue
             if text == "STEER_REFUSE" or params["expectedTurnId"] != turn:
@@ -1160,10 +1180,10 @@ def claude():
 
 
 def claude_turn(frame, stream, session, notification_turn):
-    text = frame["message"]["content"]
+    text = shared_note(frame["message"]["content"])
     if isinstance(text, list):  # #1332 Phase 3: base64 image blocks, then the words
         images = [b for b in text if b["type"] == "image"]
-        words = "".join(b["text"] for b in text if b["type"] == "text")
+        words = shared_note("".join(b["text"] for b in text if b["type"] == "text"))
         text = f"IMAGES:{len(images)}:{images[0]['source']['media_type']}:" + words
     # Like the real CLI: the history file appears with the first turn, not before.
     slug = os.getcwd().replace("/", "-")
@@ -1776,7 +1796,7 @@ def opencode():
                 reply(prompt, {"stopReason": "cancelled", "usage": {"totalTokens": 0}})
                 prompt = None
         elif method == "session/prompt":
-            text = params["prompt"][0]["text"]
+            text = shared_note(params["prompt"][0]["text"])
             prompt = rid
             if text == "DIE":
                 sys.exit(9)
@@ -2161,7 +2181,7 @@ def copilot():
                 reply(prompt, {"stopReason": "cancelled", "usage": {"totalTokens": 0}})
                 prompt = None
         elif method == "session/prompt":
-            text = params["prompt"][0]["text"]
+            text = shared_note(params["prompt"][0]["text"])
             prompt = rid
             if text == "DIE":
                 sys.exit(9)

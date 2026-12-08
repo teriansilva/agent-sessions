@@ -20,6 +20,8 @@ export interface PublicShare {
   revoked_reason: string | null;
   open_count: number;
   last_opened_at: number | null;
+  /** The owner's agent-only instructions (#2518). Only the operator's own list carries them. */
+  guardrails?: string;
 }
 
 export interface ShareList {

@@ -155,3 +155,20 @@ test("an unshared session nobody else has open shows no count", async () => {
   await screen.findByText("solo");
   expect(screen.queryByTestId("structured-present")).toBeNull();
 });
+
+test("a shared user's turn that carried the owner's guardrails is marked, and only that one (#2518)", async () => {
+  vi.mocked(api.structuredSnapshot).mockResolvedValue(
+    snap({
+      turns: [
+        turn({ text: "mine" }),
+        turn({ text: "guarded", author: { name: "jana", via: "public_link" }, guarded: true }),
+      ],
+    }),
+  );
+  renderPane();
+  await screen.findByText("guarded");
+  const chips = screen.getAllByTestId("structured-guarded");
+  expect(chips).toHaveLength(1);
+  expect(chips[0]).toHaveTextContent("Guardrails");
+  expect(chips[0].closest("[data-testid='structured-turn']")).toHaveTextContent("guarded");
+});

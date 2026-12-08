@@ -16,6 +16,7 @@ import {
 import { settingsPath } from "../../routes/settingsTabs";
 import dlg from "../HudDialog.module.css";
 import { useFocusContainment } from "../pulse/useModalDrawer";
+import { GuardrailsField } from "./GuardrailsField";
 import { ShareRow } from "./ShareRow";
 import styles from "./Shares.module.css";
 
@@ -75,6 +76,8 @@ export function SharePubliclyModal({
   const [showPw, setShowPw] = useState(false);
   const [preset, setPreset] = useState<ExpiryPreset>("1d");
   const [picked, setPicked] = useState("");
+  // The owner's agent-only instructions for a send link (#2518).
+  const [guardrails, setGuardrails] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedShare | null>(null);
@@ -146,6 +149,7 @@ export function SharePubliclyModal({
         ...(password ? { password } : {}),
         expires_at: expiryFor(preset, nowSeconds(), picked),
         ...(mode === "send" ? { accept_risk: true as const } : {}),
+        ...(mode === "send" && guardrails.trim() ? { guardrails } : {}),
       });
       setCreated(made);
       setPassword("");
@@ -247,6 +251,9 @@ export function SharePubliclyModal({
                   ? "NEVER EXPIRES"
                   : `ENDS ${formatWhen(created.share.expires_at).toUpperCase()}`}
               </span>
+              {createdMode === "send" && created.share.guardrails?.trim() && (
+                <span className={styles.chip}>GUARDRAILS</span>
+              )}
             </div>
             {createdMode === "send" && (
               <p className={styles.risk} data-testid="share-risk">
@@ -332,6 +339,9 @@ export function SharePubliclyModal({
             <p className={styles.disclosure} data-testid="share-disclosure">
               {API_DISCLOSURE}
             </p>
+            {mode === "send" && (
+              <GuardrailsField value={guardrails} onChange={setGuardrails} audience="visitors" disabled={creating} />
+            )}
             <label className={dlg.label} htmlFor="share-title">
               Title visitors see
             </label>
@@ -444,6 +454,7 @@ export function SharePubliclyModal({
                   now={now}
                   busy={revoking === s.share_id}
                   onRevoke={() => void revoke(s.share_id)}
+                  onGuardrailsSaved={() => void reload()}
                 />
               ))}
             </ul>

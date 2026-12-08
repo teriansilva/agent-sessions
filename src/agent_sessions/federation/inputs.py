@@ -46,7 +46,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from .. import orchestrator_ledger
+from .. import orchestrator_ledger, share_guardrails
 from .. import structured_runtime as runtime
 from . import channel as ch
 from . import fence, grants, notices, sharing, store
@@ -139,11 +139,25 @@ async def _submit(session_key: str, operation_id: str, text: str, **kwargs) -> s
     return receipt(out)
 
 
+def _note(st: store.Store, grant: store.Grant) -> str:
+    """The agent-only note a turn this grant causes is admitted with (#2518): the registered
+    shared-session note and the grant's guardrails as they are NOW, naming the peer as this
+    instance knows it. Blocking."""
+    name = next((p.name for p in st.list_peers() if p.peer_id == grant.peer_id), None)
+    return share_guardrails.preamble(grant.guardrails, via=share_guardrails.VIA_PEER, who=name)
+
+
+def _bound_note(st: store.Store, grant: store.Grant, operation_id: str) -> str:
+    """The note bound to ``operation_id`` at its first admission; a turn recorded before #2518
+    gets today's, so it is never delivered unguarded. Blocking."""
+    return st.peer_turn_preamble(operation_id) or _note(st, grant)
+
+
 # ── input.send ────────────────────────────────────────────────────────
-def _admit_send(st: store.Store, peer_id: str, args: dict) -> tuple[store.Grant, str]:
+def _admit_send(st: store.Store, peer_id: str, args: dict) -> tuple[store.Grant, str, str]:
     """INSIDE the fence: the grant again (state, expiry, level, revision, the peer, the
-    session), no mission, then the operation looked up or minted and recorded with its author.
-    Blocking."""
+    session), no mission, then the operation looked up or minted and recorded with its author
+    and its agent-only note (#2518). Blocking."""
     grant = grants.authorize(
         st, args["grant_id"], peer_id, args["revision"], kind=grants.KIND_API, need="send"
     )
@@ -159,10 +173,12 @@ def _admit_send(st: store.Store, peer_id: str, args: dict) -> tuple[store.Grant,
             client_key=args["client_key"],
             actor=args["actor"],
             via="send",
+            preamble=_note(st, grant),
         )
+        note = _bound_note(st, grant, operation_id)
     except (grants.GrantError, store.StoreError):
         raise ch.VerbError(sharing.UNAVAILABLE) from None
-    return grant, operation_id
+    return grant, operation_id, note
 
 
 def _record_delivery(st: store.Store, grant: store.Grant, operation_id: str, handoff, actor: str):
@@ -189,13 +205,14 @@ async def _send(fed, peer_id: str, args: dict) -> dict:
     st = fed.store
 
     async def body() -> dict:
-        grant, operation_id = await asyncio.to_thread(_admit_send, st, peer_id, args)
+        grant, operation_id, note = await asyncio.to_thread(_admit_send, st, peer_id, args)
         try:
             handoff = await _submit(
                 grant.session_key,
                 operation_id,
                 args["text"],
                 expected_revision=args["expected_revision"],
+                preamble=note,
             )
         except runtime.StructuredError as exc:
             raise sharing._runtime_refusal(exc) from None
@@ -468,7 +485,12 @@ async def _deliver_approved(st: store.Store, suggestion_id: str) -> store.Sugges
     if row.state != "approving":
         return row
 
-    def record_author() -> None:
+    def record_author() -> str:
+        # An approved suggestion is still a peer's words (#2518): it reaches the agent with the
+        # grant's guardrails, bound at its first delivery so a replay sends the same request.
+        grant = st.get_grant(row.grant_id)
+        if grant is None:
+            raise store.NotFound()
         st.record_peer_turn(
             grant_id=row.grant_id,
             session_key=row.session_key,
@@ -478,11 +500,15 @@ async def _deliver_approved(st: store.Store, suggestion_id: str) -> store.Sugges
             via="suggestion",
             operation_id=row.operation_id,
             edited=row.edited,
+            preamble=_note(st, grant),
         )
+        return _bound_note(st, grant, row.operation_id)
 
     try:
-        await asyncio.to_thread(record_author)
-        handoff = await _submit(row.session_key, row.operation_id, row.approved_text or "")
+        note = await asyncio.to_thread(record_author)
+        handoff = await _submit(
+            row.session_key, row.operation_id, row.approved_text or "", preamble=note
+        )
     except runtime.StructuredError as exc:
         # Still `approving`: the next approve call replays it with the same operation id.
         raise InputError("runtime", exc.detail, exc.status) from None

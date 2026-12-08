@@ -79,7 +79,7 @@ from . import fence, identity
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 BUSY_TIMEOUT_MS = 5000
 #: How long the pre-migration backup (`_backup`) keeps retrying a source it cannot lock (#2240).
 #: Without it SQLite's backup retries a busy source with no end of its own, so with no request
@@ -523,7 +523,6 @@ _SCHEMA_V6 = (
     """,
 )
 
-
 # Schema 7 (#2128): Library items shared with a peer, and mirrors of what peers share here.
 # ``item_kind`` and ``level`` list every value the issue plans (P3's ``edit``, P4's kinds), so a
 # later phase serves them without a migration; which of them this build GRANTS is
@@ -642,6 +641,14 @@ _SCHEMA_V7 = (
         PRIMARY KEY (apply_id, seq)
     )
     """,
+)
+
+# Schema 8 (#2518): the owner's guardrails for a grant (agent-only, never in a frame a peer
+# reads), and the agent-only note each peer turn was admitted with, bound at its first admission
+# so a retry replays the same request whatever the owner edited since.
+_SCHEMA_V8 = (
+    "ALTER TABLE grants ADD COLUMN guardrails TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE peer_turns ADD COLUMN preamble TEXT",
 )
 
 
@@ -840,6 +847,8 @@ class Grant:
     ended_at: float | None
     end_reason: str | None
     kind: str
+    #: The owner's guardrails (#2518). Owner-side only: no frame a peer reads names it.
+    guardrails: str = ""
 
     @property
     def peer_id(self) -> str:
@@ -1365,6 +1374,7 @@ def _grant(row: sqlite3.Row) -> Grant:
         ended_at=row["ended_at"],
         end_reason=row["end_reason"],
         kind=row["kind"],
+        guardrails=row["guardrails"] or "",
     )
 
 
@@ -1523,6 +1533,7 @@ class Store:
                     (5, _SCHEMA_V5),
                     (6, _SCHEMA_V6),
                     (7, _SCHEMA_V7),
+                    (8, _SCHEMA_V8),
                 ):
                     if v < step:
                         for stmt in statements:
@@ -1980,6 +1991,7 @@ class Store:
         kind: str,
         now: float | None = None,
         wait: float | None = None,
+        guardrails: str = "",
     ) -> Grant:
         """Insert a live grant. ONE transaction that re-reads the peer's state: a grant is never
         created for a peer whose revoke already committed, and a revoke that commits later ends
@@ -2027,8 +2039,9 @@ class Store:
             grant_id = new_grant_id()
             con.execute(
                 "INSERT INTO grants (grant_id, session_key, principal, level, expires_at,"
-                " revision, state, created_at, kind) VALUES (?, ?, ?, ?, ?, 1, 'live', ?, ?)",
-                (grant_id, session_key, principal, level, expires_at, now, kind),
+                " revision, state, created_at, kind, guardrails)"
+                " VALUES (?, ?, ?, ?, ?, 1, 'live', ?, ?, ?)",
+                (grant_id, session_key, principal, level, expires_at, now, kind, guardrails),
             )
             self._event(con, grant_id, "granted", "operator", now)
             self._bump(con)
@@ -2058,14 +2071,17 @@ class Store:
         expires_at: float,
         revision: int,
         level: str | None = None,
+        guardrails: str | None = None,
         now: float | None = None,
         wait: float | None = None,
     ) -> Grant:
-        """A new expiry, and optionally a new level, for a live grant. ``revision`` is the one
-        the operator saw; EVERY change bumps it, so a peer holding the old one is refused until
-        it lists again. Under the grant's fence, whether the change extends, lowers or raises:
-        it cannot slip between a delivery's re-check and its submit. A level below ``suggest``
-        withdraws the grant's pending suggestions in the same transaction."""
+        """A new expiry, and optionally a new level and new guardrails, for a live grant. The
+        guardrails (#2518) land in the same transaction: no turn is ever admitted under the new
+        level with the old instructions. ``revision`` is the one the operator saw; EVERY change
+        bumps it, so a peer holding the old one is refused until it lists again. Under the grant's
+        fence, whether the change extends, lowers or raises: it cannot slip between a delivery's
+        re-check and its submit. A level below ``suggest`` withdraws the grant's pending
+        suggestions in the same transaction."""
         now = time.time() if now is None else now
 
         def work(con: sqlite3.Connection) -> sqlite3.Row:
@@ -2084,6 +2100,10 @@ class Store:
                 " WHERE grant_id = ?",
                 (expires_at, new_level, grant_id),
             )
+            if guardrails is not None:
+                con.execute(
+                    "UPDATE grants SET guardrails = ? WHERE grant_id = ?", (guardrails, grant_id)
+                )
             if not level_includes(new_level, "suggest"):
                 self._withdraw_pending(con, grant_id, "lowered", now)
             # A pending access request is GRANTED by this change when the grant now has the
@@ -2672,12 +2692,14 @@ class Store:
         operation_id: str | None = None,
         edited: bool = False,
         now: float | None = None,
+        preamble: str | None = None,
     ) -> tuple[str, bool]:
         """The operation id of a turn a peer causes, recorded with its author BEFORE the submit.
         ``(operation_id, fresh)``. The same ``client_key`` on the same grant returns the same
         id (a retry never mints a second one, across a restart too); a retry under another actor
         label keeps the first. The id is minted here, or is the suggestion's own; a peer never
-        chooses one."""
+        chooses one. ``preamble`` (#2518) is stored with a FRESH turn only: a retry keeps the
+        note the turn was first admitted with (:meth:`peer_turn_preamble`)."""
         now = time.time() if now is None else now
         with self._write() as con:
             row = con.execute(
@@ -2692,7 +2714,8 @@ class Store:
             op = operation_id or str(uuid.uuid4())
             con.execute(
                 "INSERT INTO peer_turns (operation_id, grant_id, session_key, client_key,"
-                " principal, actor, via, edited, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " principal, actor, via, edited, created_at, preamble)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     op,
                     grant_id,
@@ -2703,9 +2726,19 @@ class Store:
                     via,
                     int(bool(edited)),
                     now,
+                    preamble,
                 ),
             )
             return op, True
+
+    def peer_turn_preamble(self, operation_id: str) -> str | None:
+        """The agent-only note a peer turn was first admitted with (#2518), or ``None`` (a turn
+        recorded before it, or no such turn). Owner-side only."""
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT preamble FROM peer_turns WHERE operation_id = ?", (operation_id,)
+            ).fetchone()
+        return row["preamble"] if row else None
 
     def note_peer_turn(
         self, operation_id: str, *, handoff: str | None, now: float | None = None

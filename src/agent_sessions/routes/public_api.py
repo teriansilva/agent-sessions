@@ -38,6 +38,7 @@ from .. import (
     presence,
     profile_avatar,
     share_api,
+    share_guardrails,
     shares,
     template_secrets,
 )
@@ -526,11 +527,22 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         await asyncio.to_thread(_not_mission_held, share.session_key)  # early, cheap refusal
 
         def effect():
-            op, _fresh = store.record_turn(
+            # The link's guardrails as they are NOW (#2518), read under the fence with the row
+            # re-checked; bound to the turn at its first admission, so a retry replays them.
+            def note() -> str:
+                current = store.get(share.share_id)
+                return share_guardrails.preamble(
+                    current.guardrails if current is not None else "",
+                    via=share_guardrails.VIA_PUBLIC_LINK,
+                    who=visitor.name,
+                )
+
+            op, _fresh, preamble = store.record_turn(
                 share_id=share.share_id,
                 session_key=share.session_key,
                 client_key=client_key,
                 author=visitor.name,
+                preamble=note,
             )
             return runtime.submit_turn(
                 share.session_key,
@@ -538,6 +550,10 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
                 text=text,
                 expected_revision=expected,
                 attachments=attachments or None,
+                # A retry key recorded before #2518 has no stored note: it is sent with today's,
+                # never unguarded. If that turn had already reached the session, the request no
+                # longer matches and this one retry is refused instead of replayed.
+                preamble=preamble or note(),
             )
 
         out = await _fenced(store, share.share_id, effect, session_key=share.session_key)

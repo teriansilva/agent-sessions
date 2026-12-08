@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   revokeFederationGrant: vi.fn(),
   federationAccessRequests: vi.fn(),
   declineFederationAccess: vi.fn(),
+  templates: vi.fn(),
 }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
@@ -102,6 +103,7 @@ beforeEach(() => {
     ]),
   );
   api.federationGrants.mockResolvedValue(list([]));
+  api.templates.mockResolvedValue({ templates: [] });
 });
 
 test("it lists trusted peers with their state, View chosen, 7 days, and the disclosure", async () => {
@@ -825,4 +827,68 @@ test("under StrictMode a pending request's card is read and shown", async () => 
     </StrictMode>,
   );
   expect(await screen.findByTestId("access-request")).toBeInTheDocument();
+});
+
+// Guardrails (#2518): the owner's agent-only instructions for a peer's turns.
+test("guardrails are offered for Suggest and Send, never View, and go with a new grant", async () => {
+  api.createFederationGrant.mockResolvedValue({ grant: grant({ level: "send" }), generation: 2 });
+  open();
+  await screen.findByRole("radiogroup", { name: "Peer" });
+  expect(screen.queryByTestId("share-guardrails")).toBeNull();
+  await userEvent.click(level("Suggest"));
+  expect(screen.getByTestId("share-guardrails")).toHaveTextContent("hidden from gpu-box");
+  await userEvent.click(level("Send"));
+  await userEvent.type(screen.getByTestId("share-guardrails-text"), "Stay in ./docs.");
+  await userEvent.click(ack());
+  await userEvent.click(share());
+  await waitFor(() =>
+    expect(api.createFederationGrant).toHaveBeenCalledWith({
+      session_key: KEY,
+      peer_id: GPU,
+      level: "send",
+      expires_in: 3600,
+      accept_risk: true,
+      guardrails: "Stay in ./docs.",
+    }),
+  );
+});
+
+test("an existing grant's guardrails load into the field and go with the change only when changed", async () => {
+  const live = grant({ level: "suggest", guardrails: "Old." });
+  api.federationGrants.mockResolvedValue(list([live]));
+  api.changeFederationGrant.mockResolvedValue({ grant: { ...live, revision: 5 }, generation: 3 });
+  open();
+  await screen.findByTestId("share-peer-existing");
+  await userEvent.click(level("Suggest"));
+  const text = screen.getByTestId("share-guardrails-text");
+  expect(text).toHaveValue("Old.");
+  await userEvent.click(share());
+  await waitFor(() => expect(api.changeFederationGrant).toHaveBeenCalledTimes(1));
+  expect(api.changeFederationGrant.mock.calls[0][1]).not.toHaveProperty("guardrails");
+
+  await userEvent.clear(text);
+  await userEvent.type(text, "New.");
+  await userEvent.click(share());
+  // One request: the guardrails ride on the change, committed with the level (Hermes on #2525).
+  await waitFor(() => expect(api.changeFederationGrant).toHaveBeenCalledTimes(2));
+  expect(api.changeFederationGrant.mock.calls[1]).toEqual([
+    live.grant_id,
+    { level: "suggest", expires_in: 7 * 86400, revision: 4, guardrails: "New." },
+  ]);
+});
+
+test("a refused raise reports the refusal and saves nothing on its own", async () => {
+  const live = grant({ level: "view" });
+  api.federationGrants.mockResolvedValue(list([live]));
+  api.changeFederationGrant.mockRejectedValue(new ApiError(409, "this grant changed since it was read"));
+  open();
+  await screen.findByTestId("share-peer-existing");
+  await userEvent.click(level("Send"));
+  await userEvent.type(screen.getByTestId("share-guardrails-text"), "Read only.");
+  await userEvent.click(ack());
+  await userEvent.click(share());
+  await waitFor(() => expect(api.changeFederationGrant).toHaveBeenCalledTimes(1));
+  expect(api.changeFederationGrant.mock.calls[0][1]).toMatchObject({ level: "send", guardrails: "Read only." });
+  expect(await screen.findByTestId("share-peer-error")).toHaveTextContent("this grant changed since it was read");
+  expect(screen.queryByTestId("share-peer-done")).toBeNull();
 });

@@ -2512,6 +2512,9 @@ export interface StructuredTurn {
     | { name: string; via: "peer"; actor?: string; edited?: boolean }
     | { name: null; via: "unknown" }
     | null;
+  /** The agent got the owner's share guardrails with this turn (#2518). The owner's pane only:
+   *  never the text, and never on a visitor's or a peer's answer. */
+  guarded?: boolean;
   /** The newest question the agent asked in this turn, with its options (#1463). */
   questions?: StructuredQuestion[];
   /** That question's id, which an answer names as its `reply_to`; present with `questions`. */

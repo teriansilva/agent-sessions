@@ -1409,6 +1409,15 @@ function TurnView({
           ts={turn.ts}
           author={turn.author}
         />
+        {turn.guarded && (
+          <span
+            className={styles.guardedChip}
+            data-testid="structured-guarded"
+            title="The agent got your share guardrails with this message. The sender didn't see them."
+          >
+            Guardrails
+          </span>
+        )}
         {!!turn.attachments?.length && (
           <div className={styles.turnImages}>
             {turn.attachments.map((a) => a.mime.startsWith("image/") ? (

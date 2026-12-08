@@ -596,10 +596,10 @@ async def test_a_retry_key_from_another_session_is_refused(env, host, project): 
 def test_the_server_mints_operation_ids(tmp_path):
     st = shares.ShareStore(tmp_path / "shares.db")
     share, _ = st.create(session_key="codex-api:a", kind="api", mode="send")
-    op1, fresh1 = st.record_turn(
+    op1, fresh1, _ = st.record_turn(
         share_id=share.share_id, session_key="codex-api:a", client_key="k1", author="A"
     )
-    op2, fresh2 = st.record_turn(
+    op2, fresh2, _ = st.record_turn(
         share_id=share.share_id, session_key="codex-api:a", client_key="k1", author="B"
     )
     assert op1 == op2 and fresh1 and not fresh2

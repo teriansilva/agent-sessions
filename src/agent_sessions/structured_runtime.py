@@ -553,6 +553,9 @@ def _turn(turn: dict, text_budget: list[int] | None = None) -> dict:
         # Images use read-back thumbnails; files expose only an inert display name (#1396).
         "attachments": [native_attachments.public(a) for a in turn.get("attachments") or ()],
         "reply_truncated": reply_cut or bool(turn.get("truncated")),
+        # A shared user's turn reached the agent with the share's guardrails (#2518): one bit,
+        # for the owner's pane. The note itself is never in any snapshot.
+        **({"guarded": True} if turn.get("guarded") else {}),
         **shape,
         "reason": turn.get("reason"),
         # What the operator can do about this failure (`native_protocol.TURN_REMEDIES`), as its
@@ -840,8 +843,12 @@ async def submit_turn(
     execution_admission: ExecutionGuard | None = None,
     reply_to: str | None = None,
     no_relaunch: bool = False,
+    preamble: str | None = None,
 ) -> dict:
     """``attachments``: upload names (#1332 Phase 3), admitted here before anything durable.
+    ``preamble``: agent-only text a shared user's turn carries (#2518, `share_guardrails`). It is
+    journaled with the turn and joined to the words only at handoff, never shown as its text. A
+    client that can't carry one refuses the turn: a shared turn is never delivered unguarded.
     ``reply_to``: the async question this message answers (#1463), native clients only.
     ``no_relaunch``: an automatic turn (#1983) never resumes an idled-out worker; a chat
     conversation launches no worker, so it needs no such flag."""
@@ -880,6 +887,12 @@ async def submit_turn(
         if not isinstance(reply_to, str):
             raise StructuredError(422, "reply_to must be a question id")
         uploaded["reply_to"] = reply_to
+    if preamble:
+        if not isinstance(adapter, _NativeAdapter):
+            raise StructuredError(422, "this session can't take messages from a shared user")
+        if not isinstance(preamble, str):
+            raise StructuredError(422, "preamble must be text")
+        uploaded["preamble"] = preamble
     receipt = await adapter.submit(
         engine,
         native,

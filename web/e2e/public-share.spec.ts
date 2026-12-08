@@ -44,6 +44,8 @@ interface Row {
 class FakeServer {
   rows: Row[] = [];
   created: Json[] = [];
+  /** Guardrails edits the operator saved (#2518): `[share_id, body]`. */
+  edited: [string, Json][] = [];
   /** The visitor's share cookie, modelled: which link it names and the name it carries. */
   cookie: { shareId: string; name: string | null } | null = null;
   turnBodies: { body: Json; csrf: string | undefined }[] = [];
@@ -220,6 +222,7 @@ async function operatorSetup(page: Page, server: FakeServer, theme: "dark" | "li
         revoked_reason: null,
         open_count: 0,
         last_opened_at: null,
+        guardrails: (body.guardrails as string | undefined) ?? "",
       };
       server.rows.push({ share, token, password: (body.password as string) || null });
       const made: Json = { share, url: `${url.origin}/p/${token}` };
@@ -232,6 +235,14 @@ async function operatorSetup(page: Page, server: FakeServer, theme: "dark" | "li
       return r.fulfill({ json: { revoked: live.length } });
     }
     const m = /^\/api\/shares\/([^/]+)$/.exec(url.pathname);
+    if (req.method() === "PATCH" && m) {
+      const row = server.live().find((x) => x.share.share_id === m[1]);
+      if (!row) return r.fulfill({ status: 404, json: { detail: "unknown link" } });
+      const body = req.postDataJSON() as Json;
+      server.edited.push([m[1], body]);
+      row.share.guardrails = body.guardrails;
+      return r.fulfill({ json: { share: row.share } });
+    }
     if (req.method() === "DELETE" && m) {
       const row = server.rows.find((x) => x.share.share_id === m[1]);
       if (!row) return r.fulfill({ status: 404, json: { detail: "unknown link" } });
@@ -784,4 +795,69 @@ test("a turn a paired instance caused is labelled with that peer for a visitor, 
   await expect(turns.nth(2).getByTestId("peer-attribution").locator("b")).toHaveCount(0); // text, not markup
   await noHorizontalOverflow(visitor);
   await ctx.close();
+});
+
+test("send link guardrails: typed, the default inserted, a template inserted, sent once; edited from the row (#2518)", async ({
+  page,
+}) => {
+  const server = new FakeServer();
+  await operatorSetup(page, server);
+  await page.route(/\/api\/templates(\?.*)?$/, (r) =>
+    r.fulfill({
+      json: {
+        templates: [
+          {
+            id: "t1",
+            name: "Workshop rules",
+            description: "",
+            tags: [],
+            body: "Only work in {{dir}}.",
+            fields: [{ name: "dir", default: "./workshop" }],
+            images: [],
+            created_at: 1,
+            updated_at: 1,
+            used_count: 0,
+            last_used_at: null,
+          },
+        ],
+      },
+    }),
+  );
+  const dialog = await openDialog(page);
+  // A view link has no turns to guard: no field.
+  await expect(dialog.getByTestId("share-guardrails")).toHaveCount(0);
+  await dialog.getByRole("radio", { name: /Can send messages/ }).click();
+  const field = dialog.getByTestId("share-guardrails");
+  await expect(field).toContainText("Guardrails for the agent · hidden from visitors");
+  await expect(field).toContainText("Guidance for the agent, not a sandbox");
+  const text = field.getByTestId("share-guardrails-text");
+  await text.fill("Be brief.");
+  await field.getByTestId("share-guardrails-default").click();
+  await expect(text).toHaveValue(/^Be brief\.\n\n\S[\s\S]+/);
+  await field.getByTestId("share-guardrails-template").selectOption("t1");
+  await expect(text).toHaveValue(/Only work in \.\/workshop\.$/);
+  await controlsAtLeast44(field);
+  await noHorizontalOverflow(page);
+  const value = await text.inputValue();
+  await dialog.getByRole("button", { name: "Never" }).click();
+  await dialog.getByRole("button", { name: /Create public link/ }).click();
+  await expect(dialog.getByTestId("share-url")).toHaveValue(/\/p\/tok1x+$/);
+  expect(server.created).toHaveLength(1);
+  expect(server.created[0]).toMatchObject({ mode: "send", accept_risk: true, guardrails: value });
+  await expect(dialog.getByTestId("share-created")).toContainText("GUARDRAILS");
+
+  // The listed link: its chip, and its guardrails edited in place.
+  const row = dialog.locator("[data-share-row]");
+  await expect(row.getByTestId("share-row-guarded")).toBeVisible();
+  await row.getByTestId("share-row-guardrails").click();
+  const edit = row.getByTestId("share-guardrails-text");
+  await expect(edit).toHaveValue(value);
+  await edit.fill("Read-only today.");
+  await noHorizontalOverflow(page);
+  await row.getByTestId("share-guardrails-save").click();
+  await expect(edit).toHaveCount(0);
+  expect(server.edited).toEqual([["share1", { guardrails: "Read-only today." }]]);
+  // Escape still belongs to the dialog after the template select and the row editor were used.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
 });

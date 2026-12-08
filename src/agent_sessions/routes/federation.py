@@ -21,7 +21,8 @@ session (#2056; view only, always). The owner's side:
   accept_risk}``; ``level`` is ``view`` unless named, ``send`` needs ``accept_risk: true``, and
   a terminal session takes ``view`` only
 * ``PATCH  /api/federation/grants/{grant_id}``       — ``{revision, expires_in?, level?,
-  accept_risk?}``
+  accept_risk?, guardrails?}``; ``guardrails`` (#2518) is committed in the SAME transaction as
+  the level and expiry, so a raised grant never runs a turn under the instructions it replaced
 * ``POST   /api/federation/grants/{grant_id}/revoke``
 
 A revoke or a change that cannot get the grant's fence (a delivery under it is in flight) commits
@@ -487,6 +488,8 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         peer = peers.get(grant.peer_id)
         view = {
             **grants.public(grant),
+            # The owner's own text (#2518), on the owner's own list only.
+            "guardrails": grant.guardrails,
             "peer_name": peer.name if peer else "",
             # The peer read this session within the last 30 s (#2059). In memory; one bit.
             "watching": grant.state == "live" and federation.watching.watching(grant.grant_id),
@@ -589,6 +592,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                     level=body.get("level", grants.DEFAULT_LEVEL),
                     expires_in=body.get("expires_in"),
                     accept_risk=body.get("accept_risk", False),
+                    guardrails=body.get("guardrails", ""),
                 )
             )
             return await _changed(grant)
@@ -609,6 +613,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                     revision=body.get("revision"),
                     level=body.get("level"),
                     accept_risk=body.get("accept_risk", False),
+                    guardrails=body.get("guardrails"),
                 )
             )
             return await _changed(grant)

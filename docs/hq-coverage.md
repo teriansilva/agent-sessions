@@ -190,6 +190,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Public shares: list; revoke one; revoke all | GET /api/shares, DELETE /api/shares/{id}, POST …/revoke-all | P6 R/W |
 | Public shares: create (view only) | POST /api/shares mode=view | P6 W (external: public exposure; password and expiry typed on the card) |
 | Public shares: create "can send messages" | POST /api/shares mode=send | **never** (lets outsiders drive an agent) |
+| Share guardrails (#2518): a send link's or a peer grant's agent-only instructions (edit) | PATCH /api/shares/{share_id}, PATCH /api/federation/grants/{grant_id} `guardrails` | **never** (they tell the agent what outsiders may have it do, and can widen it; a model never writes another session's instructions) |
 | Reply links (#1956): create; list; revoke; revoke all | POST /api/reply-shares; GET /api/reply-shares, DELETE /api/reply-shares/{id}, POST …/revoke-all | **never** to create (publishes to anyone with the link); P6 to list and revoke |
 | Updates: version, settings, check; auto-update, channel | GET /api/version, /api/update/*, POST /api/update/settings | P6 R/W |
 | Update now / reinstall (restarts the service) | POST /api/update/apply, GET /api/update/progress | P6 W (external; the card says the conversation reconnects) |
@@ -737,6 +738,7 @@ GET    /api/shares                                                              
 POST   /api/shares                                                                P6
 POST   /api/shares/revoke-all                                                     P6
 DELETE /api/shares/{share_id}                                                     P6
+PATCH  /api/shares/{share_id}                                                     never  # guardrails: what the agent is told for outsiders (#2518)
 GET    /api/structured/clients/{engine}                                           P7
 GET    /api/structured/clients/{engine}/models                                    P7
 POST   /api/structured/sessions                                                   P7  # API/chat agents on new sessions

@@ -59,6 +59,7 @@ from . import (
     native_questions,
     native_segments,
     native_state,
+    share_guardrails,
 )
 from .plugins import kinds
 
@@ -3293,6 +3294,10 @@ class Worker:
                     text, images = native_attachments.prepare(text, params["attachments"])
                 except native_attachments.AttachmentError as exc:
                     raise native_protocol.ProtocolError(str(exc)) from None
+            # A shared user's turn (#2518): the owner's agent-only note goes before the words,
+            # here and nowhere else — after the typed-text refusals above, which judge only what
+            # the shared user typed, and outside the journaled `text` every view reads.
+            text = share_guardrails.deliver(params.get("preamble"), text)
             method = (
                 self.codec.steer
                 if action == "steer"

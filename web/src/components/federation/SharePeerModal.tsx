@@ -58,6 +58,7 @@ import { useFocusContainment } from "../pulse/useModalDrawer";
 import btn from "../ui/actionButton.module.css";
 import { PeerBadge } from "./PeerBadge";
 import card from "./PeerSuggestions.module.css";
+import { GuardrailsField } from "../shares/GuardrailsField";
 import styles from "./SharePeer.module.css";
 import together from "./Together.module.css";
 import { useAnswerFence } from "./useAnswerFence";
@@ -139,6 +140,10 @@ export function SharePeerModal({
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [now, setNow] = useState(nowSeconds);
+  // The owner's agent-only instructions for this peer's turns (#2518), loaded from the chosen
+  // peer's live grant; `guardrailsOf` is the grant (or peer) the draft was loaded for.
+  const [guardrails, setGuardrails] = useState("");
+  const [guardrailsOf, setGuardrailsOf] = useState<string | null>(null);
   // What peers ask for on this session (#2062), oldest first. `null` until the first read.
   const [requests, setRequests] = useState<AccessRequest[]>([]);
   const [declining, setDeclining] = useState<string | null>(null);
@@ -226,6 +231,13 @@ export function SharePeerModal({
   const ticked = acknowledged(ackFor, peerId, chosenLevel);
   const choice = { peerId, level: chosenLevel, seconds: expiry.seconds, ackFor, missionHeld: held, kind };
   const shareable = canShare(choice);
+  // Guardrails ride on turns, so they are offered where the peer can make one (#2518).
+  const guardable = !terminal && (chosenLevel === "send" || chosenLevel === "suggest");
+  const loadedFor = existing ? `grant:${existing.grant_id}` : peerId ? `peer:${peerId}` : null;
+  if (loadedFor !== guardrailsOf) {
+    setGuardrailsOf(loadedFor);
+    setGuardrails(existing?.guardrails ?? "");
+  }
 
   // A countdown moves: while a listed grant ends within a day, the clock is re-read.
   const counting = live.some((g) => grantEnds(g.expires_at, now).countdown);
@@ -261,15 +273,20 @@ export function SharePeerModal({
     setDone(null);
     setStuck(null);
     try {
+      // Guardrails go WITH the change (#2518, Hermes on #2525): the server commits them with the
+      // level in one transaction, so a raise is never live under the instructions it replaced,
+      // and a refused change keeps both. Sent only when the operator changed them here.
       const { grant } = existing
         ? await api.changeFederationGrant(existing.grant_id, {
             ...body,
             revision: existing.revision,
+            ...(guardable && guardrails !== (existing.guardrails ?? "") ? { guardrails } : {}),
           })
         : await api.createFederationGrant({
             session_key: sessionKey,
             peer_id: chosen.peer_id,
             ...body,
+            ...(guardable && guardrails.trim() ? { guardrails } : {}),
           });
       if (current()) {
         const until = grantEnds(grant.expires_at, nowSeconds());
@@ -615,6 +632,14 @@ export function SharePeerModal({
                   Ends {shortDate(now + expiry.seconds)}. You can revoke it before then. It also ends
                   when this session is archived or the peer is revoked.
                 </p>
+              )}
+              {guardable && (
+                <GuardrailsField
+                  value={guardrails}
+                  onChange={setGuardrails}
+                  audience={chosen?.name ?? "the peer"}
+                  disabled={busy !== null}
+                />
               )}
               {chosen && chosen.connected === false && (
                 <p className={styles.help} data-testid="share-peer-offline">

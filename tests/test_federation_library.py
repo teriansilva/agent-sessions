@@ -247,7 +247,7 @@ def test_schema_7_is_taken_by_a_store_at_5_through_6_in_place_after_a_complete_b
     st = store.Store(d)
     assert st.list_library_grants() == [] and st.library_mirrors() == []
     con = sqlite3.connect(db)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 7
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 8
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {
         "variable_grants",  # schema 6 (#2500), taken on the way
@@ -269,9 +269,9 @@ def test_schema_7_is_taken_by_a_store_at_5_through_6_in_place_after_a_complete_b
 
 
 def test_a_store_at_6_takes_schema_7_after_a_backup_and_an_older_build_refuses_it(tmp_path):
-    """The order #2500 then #2128: a file at schema 6 (delivered secrets) takes only step 7, in
-    place, after a complete backup; its schema-6 rows stay. A build that knows 6 at most refuses
-    the migrated file untouched."""
+    """The order #2500 then #2128: a file at schema 6 (delivered secrets) takes the steps after it
+    (7, and 8 for #2518) in place, after a complete backup; its schema-6 rows stay. A build that
+    knows 6 at most refuses the migrated file untouched."""
     d = tmp_path / "fed"
     d.mkdir()
     db = d / store.DB_FILE
@@ -296,7 +296,7 @@ def test_a_store_at_6_takes_schema_7_after_a_backup_and_an_older_build_refuses_i
     st = store.Store(d)
     assert st.list_library_grants() == []
     con = sqlite3.connect(db)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == 7
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"variable_grants", "library_grants", "library_journal"} <= tables
     assert con.execute("SELECT name FROM peers").fetchone()[0] == "old"

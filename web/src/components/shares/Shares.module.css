@@ -210,6 +210,7 @@
 }
 .row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 9px 0;
@@ -238,6 +239,12 @@
 /* Full height (44 px) at every width: public-share pins every Sharing control as a real target. */
 .revoke {
   composes: danger from "../ui/actionButton.module.css";
+  flex: none;
+  min-width: 88px;
+}
+/* #2518: the row's neutral action beside Revoke. */
+.rowAction {
+  composes: ghost from "../ui/actionButton.module.css";
   flex: none;
   min-width: 88px;
 }
@@ -271,4 +278,42 @@
   .tile {
     padding: 7px 10px;
   }
+}
+
+/* Share guardrails (#2518): the owner's agent-only instructions, in both share dialogs. */
+.guardrails {
+  margin: 0 0 12px;
+}
+.guardrailsText {
+  width: 100%;
+  min-height: 112px;
+  max-height: 40vh;
+  padding: 10px 11px;
+  resize: vertical;
+  line-height: 1.45;
+}
+.guardrailsTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0;
+}
+.guardrailsSelect {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.guardrailsCount {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+/* #2518: the row's guardrails editor takes a line of its own, under the row. */
+.rowEdit {
+  flex-basis: 100%;
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }

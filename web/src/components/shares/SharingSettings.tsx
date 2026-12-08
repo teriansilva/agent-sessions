@@ -119,6 +119,7 @@ export function SharingSettings() {
               showTitle
               busy={busy === s.share_id || busy === "*"}
               onRevoke={() => void revoke(s.share_id)}
+              onGuardrailsSaved={() => void reload()}
             />
           ))}
         </ul>

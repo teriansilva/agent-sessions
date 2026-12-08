@@ -289,6 +289,8 @@ export interface FederationGrant {
   end_reason: string | null;
   /** The session's title: only on the per-peer list (`?peer=`), which has no pane around it. */
   title?: string;
+  /** The owner's agent-only instructions for this peer's turns (#2518). Owner's list only. */
+  guardrails?: string;
   /** The peer read this session within the last 30 s (#2059): one bit, nothing more. */
   watching?: boolean;
   /** How many notes the thread with this peer shows (#2062). A number. */

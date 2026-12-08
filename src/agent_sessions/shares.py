@@ -47,7 +47,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import auth, metadata, template_secrets
+from . import auth, metadata, share_guardrails, template_secrets
 from .federation import store as federation_store
 
 log = logging.getLogger("agent_sessions.shares")
@@ -88,7 +88,9 @@ CREATE TABLE IF NOT EXISTS shares (
   last_opened_at  REAL,
   -- The template-secrets key id the digest was made under. A row whose key is no longer the
   -- current one is dead: rotating the key ends every link, cookies included.
-  key_id          TEXT NOT NULL DEFAULT ''
+  key_id          TEXT NOT NULL DEFAULT '',
+  -- The owner's guardrails for this link (#2518): agent-only, never in a visitor's answer.
+  guardrails      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS shares_by_session ON shares(session_key);
 -- Turns a visitor sent through a `send` link (#1404 P2): the operation id the SERVER minted for
@@ -101,6 +103,9 @@ CREATE TABLE IF NOT EXISTS share_turns (
   client_key    TEXT NOT NULL,
   author        TEXT NOT NULL,
   created_at    REAL NOT NULL,
+  -- The agent-only note this turn was admitted with (#2518), bound at its first admission so a
+  -- retry replays the same request even if the owner edited the guardrails since.
+  preamble      TEXT,
   UNIQUE (share_id, client_key)
 );
 CREATE INDEX IF NOT EXISTS share_turns_by_session ON share_turns(session_key);
@@ -131,6 +136,24 @@ CREATE TABLE IF NOT EXISTS share_uploads (
 );
 """
 
+#: Columns added after a store may already exist (#2518): ``(table, column, declaration)``.
+#: `CREATE TABLE IF NOT EXISTS` leaves an existing table as it was, so each is added on open.
+_ADDED_COLUMNS = (
+    ("shares", "guardrails", "TEXT NOT NULL DEFAULT ''"),
+    ("share_turns", "preamble", "TEXT"),
+)
+
+
+def _add_columns(con: sqlite3.Connection) -> None:
+    for table, column, decl in _ADDED_COLUMNS:
+        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+        if column not in have:
+            try:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            except sqlite3.OperationalError as e:  # a concurrent opener added it first
+                if "duplicate column" not in str(e):
+                    raise
+
 
 class ShareError(Exception):
     """A refused create — the message is safe to show the operator."""
@@ -155,6 +178,9 @@ class Share:
     open_count: int
     last_opened_at: float | None
     key_id: str = ""
+    #: The owner's guardrails (#2518). The operator's row carries them; a visitor's never does
+    #: (`routes.shares.visitor_view` is an allowlist).
+    guardrails: str = ""
 
     def public(self) -> dict:
         """The operator-facing row. Never carries the token, its digest or the password hash."""
@@ -252,6 +278,7 @@ class ShareStore:
             con.execute("PRAGMA secure_delete=ON")
             if str(p) not in self._schema_ready:
                 con.executescript(_SCHEMA)
+                _add_columns(con)
                 self._schema_ready.add(str(p))
             yield con
         finally:
@@ -273,6 +300,7 @@ class ShareStore:
             open_count=int(r["open_count"] or 0),
             last_opened_at=r["last_opened_at"],
             key_id=r["key_id"] or "",
+            guardrails=r["guardrails"] or "",
         )
 
     # -- create / list -----------------------------------------------------------------
@@ -287,6 +315,7 @@ class ShareStore:
         password: str | None = None,
         password_hash: str | None = None,
         expires_at: float | None = None,
+        guardrails: str = "",
     ) -> tuple[Share, str]:
         """Mint a link. Returns ``(share, token)`` — the ONLY time the token exists in the clear.
 
@@ -310,12 +339,17 @@ class ShareStore:
         token = secrets.token_urlsafe(_TOKEN_BYTES)
         share_id = secrets.token_urlsafe(_SHARE_ID_BYTES)
         title = (title or "").strip()[:MAX_TITLE]
+        try:
+            guardrails = share_guardrails.normalize(guardrails)
+        except share_guardrails.GuardrailsError as e:
+            raise ShareError(str(e)) from None
         token_digest = digest(token)  # creates the key file on first use, so read the id after
         kid = template_secrets.current_kid()
         with self._con() as con:
             con.execute(
                 "INSERT INTO shares (share_id, token_digest, session_key, kind, mode, title,"
-                " password_hash, expires_at, created_at, key_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                " password_hash, expires_at, created_at, key_id, guardrails)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     share_id,
                     token_digest,
@@ -327,6 +361,7 @@ class ShareStore:
                     expires_at,
                     now,
                     kid,
+                    guardrails,
                 ),
             )
         self.sweep()
@@ -582,29 +617,57 @@ class ShareStore:
     # -- visitor turns and uploads (P2) ------------------------------------------------
 
     def record_turn(
-        self, *, share_id: str, session_key: str, client_key: str, author: str
-    ) -> tuple[str, bool]:
+        self,
+        *,
+        share_id: str,
+        session_key: str,
+        client_key: str,
+        author: str,
+        preamble: Callable[[], str] | None = None,
+    ) -> tuple[str, bool, str | None]:
         """The operation id for a visitor's send, minted HERE (never chosen by the visitor, so
         one can't claim an operator turn by reusing its id). ``client_key`` is the visitor's retry
         key: the same key on the same link returns the same operation id. Returns
-        ``(operation_id, fresh)``. A retry under a different name keeps the first name."""
+        ``(operation_id, fresh, preamble)``. A retry under a different name keeps the first name.
+
+        ``preamble`` builds the turn's agent-only note (#2518) from the link's guardrails as they
+        are NOW; it is called only for a fresh turn, and what it returned is stored with the
+        turn, so a retry replays the very same request whatever the owner edited since."""
         with self._con() as con:
             row = con.execute(
-                "SELECT operation_id, session_key FROM share_turns"
+                "SELECT operation_id, session_key, preamble FROM share_turns"
                 " WHERE share_id = ? AND client_key = ?",
                 (share_id, client_key),
             ).fetchone()
             if row is not None:
                 if row["session_key"] != session_key:
                     raise ShareError("that retry key belongs to another session")
-                return row["operation_id"], False
+                return row["operation_id"], False, row["preamble"]
             op = str(uuid.uuid4())
+            note = preamble() if preamble is not None else None
             con.execute(
                 "INSERT INTO share_turns (operation_id, session_key, share_id, client_key, author,"
-                " created_at) VALUES (?,?,?,?,?,?)",
-                (op, session_key, share_id, client_key, author, self._clock()),
+                " created_at, preamble) VALUES (?,?,?,?,?,?,?)",
+                (op, session_key, share_id, client_key, author, self._clock(), note),
             )
-            return op, True
+            return op, True, note
+
+    def set_guardrails(self, share_id: str, guardrails: str) -> Share | None:
+        """Replace a link's guardrails (#2518). The next visitor turn is admitted with them;
+        turns already admitted keep theirs. ``None`` for a link that is unknown or has ended."""
+        try:
+            text = share_guardrails.normalize(guardrails)
+        except share_guardrails.GuardrailsError as e:
+            raise ShareError(str(e)) from None
+        with self._con() as con:
+            cur = con.execute(
+                "UPDATE shares SET guardrails = ? WHERE share_id = ? AND revoked_at IS NULL",
+                (text, share_id),
+            )
+        if cur.rowcount != 1:
+            return None
+        share = self.get(share_id)
+        return share if self._live(share) else None
 
     def authors(self, session_key: str) -> dict[str, dict]:
         """``{operation_id: {"name", "share_id"}}`` for every visitor turn of a session.

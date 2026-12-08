@@ -34,6 +34,9 @@ PROTOCOL = 1
 ADAPTER_VERSION = 1
 MAX_FRAME_BYTES = 1_048_576
 MAX_TEXT = 200_000
+#: A shared user's agent-only note (#2518): the 4,000-char registered note, 8,000 chars of
+#: guardrails and the framing around them, with room to spare.
+MAX_PREAMBLE = 16_384
 MAX_EVENT_TEXT = 20_000
 MAX_EVENTS = 100
 MAX_INTEGER = 2**53 - 1
@@ -408,7 +411,9 @@ def _params(action, value, *, immutable=False):
     # operator's own words. Older records never carry it.
     optional = (
         (keys[action] & {"actor"} if immutable else set())
-        | ({"attachments", "reply_to"} if action == "submit" else set())
+        # `preamble` (#2518): a shared user's agent-only note, part of the turn's identity. Older
+        # records never carry it.
+        | ({"attachments", "reply_to", "preamble"} if action == "submit" else set())
         # A guarded turn (#1897), or a guarded interrupt (#1960 Phase 2: HQ's stop): its caller's
         # opaque binding is part of its identity; the tokens the worker re-checks at its claim are
         # per attempt, never stored with the identity.
@@ -464,6 +469,12 @@ def _params(action, value, *, immutable=False):
         elif key == "text":
             # Checked below, once it is known whether pictures carry the turn.
             out[key] = _text(item, MAX_TEXT)
+        elif key == "preamble":
+            # A shared user's agent-only note (#2518): the registered note plus the share's
+            # bounded guardrails. Never empty: a turn without one simply has no such key.
+            out[key] = _text(item, MAX_PREAMBLE)
+            if not out[key].strip():
+                raise IPCError("invalid private IPC preamble")
         elif key == "attachments":
             try:
                 out[key] = native_attachments.normalize(item)

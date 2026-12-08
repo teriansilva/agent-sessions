@@ -31,6 +31,7 @@ import type { SessionCapacity, Resources, ResourceSettings, ResourceValues } fro
 import type {
   CreatedReplyShare,
   CreatedShare,
+  PublicShare,
   ReplyExpiry,
   ReplyShare,
   ShareList,
@@ -1202,7 +1203,14 @@ export const api = {
     password?: string;
     expires_at?: number | null;
     accept_risk?: true;
+    /** The owner's agent-only instructions (#2518). Never shown to a visitor. */
+    guardrails?: string;
   }) => mutateJson<CreatedShare>("POST", "/api/shares", body),
+  /** Replace a live link's guardrails (#2518): newly admitted visitor turns use them. */
+  editShareGuardrails: (shareId: string, guardrails: string) =>
+    mutateJson<{ share: PublicShare }>("PATCH", `/api/shares/${encodeURIComponent(shareId)}`, {
+      guardrails,
+    }),
   revokeShare: (shareId: string) =>
     mutateJson<{ revoked: boolean }>("DELETE", `/api/shares/${encodeURIComponent(shareId)}`),
   revokeAllShares: () => mutateJson<{ revoked: number }>("POST", "/api/shares/revoke-all"),
@@ -1273,7 +1281,12 @@ export const api = {
   /** The live grants to ONE peer, each with its session's title (Settings → Peers). */
   federationGrantsToPeer: (peerId: string) =>
     getJsonWithDetail<FederationGrantList>(`/api/federation/grants?peer=${enc(peerId)}`),
-  createFederationGrant: (body: { session_key: string; peer_id: string; expires_in: number }) =>
+  createFederationGrant: (body: {
+    session_key: string;
+    peer_id: string;
+    expires_in: number;
+    guardrails?: string;
+  }) =>
     mutateJson<{ grant: FederationGrant; generation: number }>("POST", "/api/federation/grants", {
       level: "view",
       ...body,
@@ -1282,7 +1295,14 @@ export const api = {
    *  it moved). `accept_risk` as for a creation: a grant that ends up at `send` needs it. */
   changeFederationGrant: (
     grantId: string,
-    body: { expires_in: number; revision: number; level?: string; accept_risk?: true },
+    body: {
+      expires_in: number;
+      revision: number;
+      level?: string;
+      accept_risk?: true;
+      /** Committed with the level and expiry in one transaction (#2518). */
+      guardrails?: string;
+    },
   ) =>
     mutateJson<{ grant: FederationGrant; generation: number }>(
       "PATCH",
