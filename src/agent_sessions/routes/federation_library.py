@@ -8,7 +8,9 @@ through ``WS /ws/fed`` and the named verbs (``library.list``, ``library.fetch``,
 The owner's side:
 
 * ``GET  /api/federation/library/grants?peer=<peer_id>`` — the live library grants (to one peer),
-  with each item's title as this instance shows it
+  with each item's title as this instance shows it and how many items go along with it
+* ``GET  /api/federation/library/preview?kind=&id=`` — what sharing that item would send (the item
+  and its closure, by title), after the credential scan; shares nothing
 * ``POST /api/federation/library/grants`` — ``{kind, id, peer_id, level?, expires_in?}``: share a
   skill or a playbook (with its closure) at ``use``; no expiry unless ``expires_in`` names one.
   The item passes the credential scan first (``422 refused`` names the place, never the value)
@@ -16,7 +18,9 @@ The owner's side:
 
 The receiving side (what peers share with this instance; the mirrors are local items):
 
-* ``GET  /api/federation/library/shared`` — every shared item, its state and its waiting update
+* ``GET  /api/federation/library/shared`` — every shared item, its state and its waiting update,
+  every local item a peer keeps in sync (``mirrored``), and whether this process serves
+  federation (``owner``: only it can accept)
 * ``GET  /api/federation/library/shared/{peer_id}/{grant_id}/update`` — the waiting update to
   review: per item a diff against the current mirror, and the local items pinning a revision it
   changes
@@ -46,14 +50,30 @@ def _json(payload: object, status: int = 200) -> JSONResponse:
     return JSONResponse(payload, status_code=status, headers=NO_STORE)
 
 
-def _title(kind: str, item_id: str) -> str:
-    """The item's title as THIS instance's operator sees it (never what a peer is sent)."""
+def _held() -> set[str]:
+    """The skills the library can send (a readable revision): read once per request."""
+    return {k for k, rev in bundle_kinds.ids("skill").items() if rev is not None}
+
+
+def _describe(kind: str, item_id: str, held: set[str] | None = None) -> tuple[str, list[str]]:
+    """The item's title as THIS instance's operator sees it (never what a peer is sent), and the
+    ``kind:id`` of each item that goes along with it (a playbook's role skills the library
+    holds: the closure ``sharebundle.export`` carries). Read from the store, never exported or
+    scanned, so a list of many grants stays cheap. Blocking."""
     try:
         data = bundle_kinds.export(kind, item_id)
     except Exception:  # noqa: BLE001 — a title that can't be read is the id
-        return item_id
+        return item_id, []
     title = data.get("title")
-    return title if isinstance(title, str) and title else item_id
+    deps = [d for d in data.get("depends_on") or () if isinstance(d, str) and ":" in d]
+    if deps:
+        held = _held() if held is None else held
+        deps = [d for d in deps if d.split(":", 1)[1] in held]
+    return (title if isinstance(title, str) and title else item_id), deps
+
+
+def _title(kind: str, item_id: str) -> str:
+    return _describe(kind, item_id)[0]
 
 
 def _mirror_view(m: store.LibraryMirror, staged: store.LibraryStaged | None, names: dict) -> dict:
@@ -70,6 +90,9 @@ def _mirror_view(m: store.LibraryMirror, staged: store.LibraryStaged | None, nam
         "end_reason": m.end_reason,
         "apply_mode": m.apply_mode,
         "in_sync": m.state == "shared" and m.content is not None and m.content == m.applied,
+        # The operator turned the owner's current revision down: nothing is fetched again until
+        # the owner saves a newer one.
+        "rejected": m.state == "shared" and m.content is not None and m.content == m.rejected,
         "update": (
             {
                 "content": staged.content,
@@ -117,10 +140,35 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
 
             def read() -> dict:
                 rows = federation.store.list_library_grants(peer_id=peer or None)
+                out = []
+                held = _held() if rows else set()
+                for g in rows:
+                    title, along = _describe(g.item_kind, g.item_id, held)
+                    out.append({**library.public(g), "title": title, "along": len(along)})
+                return {"grants": out}
+
+            return await asyncio.to_thread(read)
+
+        return await guarded(run)()
+
+    @app.get(f"{LIBRARY}/preview", dependencies=[Depends(logged_in)])
+    async def library_preview(kind: str = "", id: str = "") -> JSONResponse:  # noqa: A002
+        """What a share of ``(kind, id)`` would send: the item and every item that goes along,
+        by title, after the same credential scan a grant runs (``422 refused`` names the place,
+        never the value). Shares nothing (#2128 P2, the share dialog)."""
+
+        async def run() -> dict:
+            def read() -> dict:
+                k, item_id = library.shareable(kind, id)
+                built = library.build(k, item_id)
                 return {
-                    "grants": [
-                        {**library.public(g), "title": _title(g.item_kind, g.item_id)} for g in rows
-                    ]
+                    "kind": k,
+                    "id": item_id,
+                    "title": built.title,
+                    "items": [
+                        {"kind": ik, "id": iid, "title": _title(ik, iid)}
+                        for ik, iid, _rev in built.items
+                    ],
                 }
 
             return await asyncio.to_thread(read)
@@ -169,10 +217,24 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                     "shared": [
                         _mirror_view(m, staged.get((m.peer_id, m.grant_id)), names)
                         for m in federation.store.library_mirrors()
-                    ]
+                    ],
+                    # Every local item a peer keeps in sync right now (shared roots and the
+                    # skills that came along), so a Library screen can mark it read-only.
+                    "mirrored": [
+                        {
+                            "peer_id": i["peer_id"],
+                            "peer_name": names.get(i["peer_id"], i["peer_id"][:8]),
+                            "kind": i["item_kind"],
+                            "local_id": i["local_id"],
+                            "owner_item_id": i["owner_item_id"],
+                        }
+                        for i in federation.store.library_mirror_items()
+                    ],
                 }
 
             out = await asyncio.to_thread(read)
+            # Whether THIS process serves federation: only it can accept an update.
+            out["owner"] = bool(federation.owner)
             for row in out["shared"]:
                 row["owner_online"] = (
                     None

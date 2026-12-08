@@ -4,7 +4,7 @@
  *  the grid. Mutations retain the revision the operator saw. */
 import { PLAYBOOK_NEW_PATH } from "../lib/routes";
 import { useCallback, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { LandingNote, ViewTabs } from "../components/gallery/ViewTabs";
 import { NewPlaybookLink, PlaybookCard } from "../components/playbooks/PlaybookCard";
 import { playbookSource } from "../components/playbooks/playbookSource";
@@ -15,6 +15,9 @@ import type { LibrarySource } from "../components/library/LibraryCard";
 import { useImportEntry } from "../components/share/useLibraryShare";
 import { useShareImports } from "../components/share/useShareImports";
 import { api } from "../lib/api";
+import { SHARED_VIEW } from "../lib/librarySharing";
+import { SharedWithMe } from "../components/librarySharing/SharedWithMe";
+import { mirrorOf, useLibraryShared } from "../components/librarySharing/useLibraryShared";
 import buttons from "../components/ui/actionButton.module.css";
 import styles from "../components/library/library.module.css";
 // The playbook pages' element rules (fleet, flow preview, instructions) still live here.
@@ -22,11 +25,14 @@ import legacy from "../components/playbooks/playbooks.module.css";
 
 export default function Playbooks() {
   const { playbookId } = useParams();
+  const [params] = useSearchParams();
   return (
     <main className={`${legacy.page} ${styles.page}`} data-testid="playbooks-page">
       <LandingNote />
       {playbookId ? (
         <PlaybookDetailPage key={playbookId} id={playbookId} />
+      ) : params.get("view") === SHARED_VIEW ? (
+        <SharedView />
       ) : (
         <Library />
       )}
@@ -41,8 +47,20 @@ const FACETS: { value: Show; label: string }[] = [
   { value: "imported", label: "Imported" },
   { value: "gallery", label: "Gallery" },
   { value: "bundled", label: "Bundled" },
+  { value: "shared", label: "Shared" },
   { value: "catalog", label: "Catalog" },
 ];
+
+/** Library → Playbooks → Shared with me (#2128): what paired instances share with this one. */
+function SharedView() {
+  return (
+    <>
+      <LibraryHead section="playbooks" title="Playbooks" primary={<NewPlaybookLink />} />
+      <ViewTabs kind="playbook" view="shared" />
+      <SharedWithMe kind="playbook" />
+    </>
+  );
+}
 
 function Library() {
   const read = useCallback(() => api.playbooks(), []);
@@ -55,9 +73,10 @@ function Library() {
     setRound((n) => n + 1);
     void reload();
   });
+  const { mirrors } = useLibraryShared({ poll: false });
   const rows = (data?.playbooks ?? []).map((p) => ({
     p,
-    source: playbookSource(p, imported.has(`playbook:${p.id}`)),
+    source: playbookSource(p, imported.has(`playbook:${p.id}`), !!mirrorOf(mirrors, "playbook", p.id)),
   }));
   const needle = search.trim().toLowerCase();
   const matching = rows.filter(({ p }) =>
@@ -148,7 +167,12 @@ function Library() {
           onImport={importer.open}
         >
           {shown.map(({ p, source }, i) => (
-            <PlaybookCard key={`${p.source}:${p.id}:${i}`} card={p} source={source} />
+            <PlaybookCard
+              key={`${p.source}:${p.id}:${i}`}
+              card={p}
+              source={source}
+              sharedBy={mirrorOf(mirrors, "playbook", p.id)?.peer_name}
+            />
           ))}
         </LibraryGrid>
       )}

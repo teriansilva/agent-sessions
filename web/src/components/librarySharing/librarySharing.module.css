@@ -1,0 +1,547 @@
+/* Library items shared with a paired instance (#2128): the share dialog's own rows, the update
+ * review (diff + pinned dependents), Settings → Peers' library rows and the Library's *Shared
+ * with me* cards. The dialogs sit on HudDialog + SharePeer.module.css; this adds only what they
+ * don't have. Tokens only (cssGuard.test.ts, nightjarLedger.test.ts).
+ *
+ * Colour (docs/design.md): *shared by <peer>* is an origin, so neutral ink and a dashed hairline,
+ * never a status hue. Status colour is state only: amber for an update waiting, grey for an owner
+ * offline, green for in sync. A detached copy wears a neutral dashed stamp and no light. */
+
+/* ---- shared bits ---- */
+.kindChip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-right: var(--sp-2);
+  padding: 1px 6px;
+  font: 500 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  border: 1px solid var(--border);
+}
+.useTag {
+  flex: none;
+  padding: 1px 6px;
+  font: 600 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--hud-text);
+  border: 1px solid var(--hud-dim);
+}
+.detachedStamp {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 1px 6px;
+  font: 500 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  border: 1px dashed var(--line-strong);
+}
+.muted {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.linkAction {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--text-1);
+  font-size: var(--fs-row);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--hud);
+  text-underline-offset: 3px;
+}
+.linkAction:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+/* ---- the share dialog ---- */
+.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.item,
+.dep {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+.itemMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.itemTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) 0;
+  font-size: var(--fs-row);
+  font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.itemTitle :global(span) + :global(span) {
+  margin-left: var(--sp-2);
+}
+.itemLine {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.stamp {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 1px 6px;
+  font: 500 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  border: 1px solid var(--border);
+}
+.stampLit {
+  color: var(--hud-text);
+  border-color: var(--hud-dim);
+}
+.secretsHead {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text-1);
+}
+.refusal b {
+  display: block;
+  margin-bottom: var(--sp-1);
+}
+
+/* ---- the update review ---- */
+/* Doubled: HudDialog's `.dialog` width comes later in the cascade. */
+.review.review {
+  width: min(880px, 100%);
+}
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.metaRow b {
+  color: var(--text-1);
+  font-weight: 600;
+}
+.verified {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.revgrid {
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+.files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.fileopt {
+  appearance: none;
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--bg-2);
+  color: var(--text-1);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.fileopt:hover,
+button.fileopt:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+}
+button.fileopt:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+.fileopt[aria-current="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-2));
+}
+.same {
+  cursor: default;
+  color: var(--text-2);
+}
+.fo1 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-row);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.fo2 {
+  font: 400 var(--fs-meta) / 1.4 var(--font-mono);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.add {
+  color: var(--ok-text);
+}
+.del {
+  color: var(--danger-text);
+}
+.diff {
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+}
+.diffHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  font: 400 var(--fs-meta) / 1.4 var(--font-mono);
+  color: var(--text-2);
+}
+.diffHead b {
+  color: var(--text-1);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.diffBody {
+  margin: 0;
+  max-height: 340px;
+  overflow: auto;
+  padding: var(--sp-1) 0;
+  font: 400 var(--fs-meta) / 1.55 var(--font-mono);
+  color: var(--text-1);
+}
+.l {
+  display: grid;
+  grid-template-columns: 3.5em 1.5em minmax(0, 1fr);
+}
+.ln {
+  padding-right: var(--sp-2);
+  text-align: right;
+  color: var(--text-3);
+  user-select: none;
+}
+.sg {
+  color: var(--text-2);
+}
+.tx {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-right: var(--sp-2);
+}
+.lAdd {
+  background: color-mix(in srgb, var(--status-up) 12%, transparent);
+}
+.lAdd .sg {
+  color: var(--ok-text);
+}
+.lDel {
+  background: color-mix(in srgb, var(--status-down) 12%, transparent);
+}
+.lDel .sg {
+  color: var(--danger-text);
+}
+.lHunk {
+  color: var(--text-2);
+}
+.lCtx {
+  color: var(--text-1);
+}
+/* The words a screen reader says for an added or removed line (the sign is decoration). */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.deps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.need {
+  flex: none;
+  font: 600 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--warn-text);
+}
+.check {
+  align-items: flex-start;
+}
+.check > span {
+  padding-top: 11px;
+}
+.checkDesc {
+  display: block;
+  margin-top: var(--sp-1);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.neutralBox {
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--text-1) 4%, var(--bg-1));
+  border-left: 3px solid var(--line-strong);
+}
+.neutralHead {
+  display: block;
+  margin-bottom: var(--sp-1);
+  font: 600 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-1);
+}
+
+/* ---- Settings → Peers: a library row ---- */
+.libRow {
+  flex-wrap: wrap;
+}
+.rowMain {
+  flex: 1 1 12em;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stateWord {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-meta);
+  color: var(--text-1);
+}
+.rowActions {
+  flex: none;
+  display: flex;
+  gap: var(--sp-2);
+}
+.rowAction {
+  flex: none;
+}
+.waitWord {
+  color: var(--warn-text);
+  letter-spacing: 0.08em;
+}
+
+/* ---- Library › Shared with me ---- */
+.waitLine {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-row);
+  color: var(--text-1);
+}
+.empty {
+  margin: var(--sp-4) 0;
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px dashed var(--line-strong);
+  background: var(--bg-1);
+  color: var(--text-2);
+}
+.empty h2 {
+  margin: 0 0 var(--sp-2);
+  font: 500 var(--fs-label) / 1.3 var(--font-mono);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--text-1);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: var(--sp-4);
+  align-items: stretch;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--bg-1);
+  color: var(--text-1);
+}
+/* A live copy: the dashed hairline says "shared", an origin, never a status. */
+.mirrorCard {
+  border: 1px dashed var(--line-strong);
+}
+.detachedCard {
+  border: 1px solid var(--line);
+}
+.cardTag {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font: 500 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.cardTitle {
+  margin: 0;
+  font: 600 var(--fs-title) / 1.25 var(--font-display);
+  letter-spacing: 0.02em;
+  color: var(--text-1);
+}
+.idLine {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.prov {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.sharedBy {
+  font: 500 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.cardState {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  color: var(--text-2);
+  background: var(--bg-2);
+  border-left: 3px solid var(--line-strong);
+}
+.cardState b {
+  color: var(--text-1);
+  font-weight: 600;
+}
+.cardState :global(.nj-led) {
+  margin-top: 5px;
+}
+.cardState svg {
+  flex: none;
+  margin-top: 2px;
+}
+.cardStateWait {
+  border-left-color: var(--status-degraded);
+}
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: auto;
+}
+.menuSlot {
+  margin-left: auto;
+}
+.more.more {
+  min-width: 44px;
+  justify-content: center;
+}
+
+/* ---- the note on a synced copy's own page ---- */
+.mirrorNote {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-1);
+  background: color-mix(in srgb, var(--text-1) 4%, var(--bg-1));
+  border-left: 3px dashed var(--line-strong);
+}
+.mirrorNote svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--text-2);
+}
+.mirrorNote a {
+  color: var(--text-1);
+  text-decoration-color: var(--hud);
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 800px) {
+  .two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .revgrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* A phone: chip · title · tag on one row, the state under it, the actions full width. */
+  .libRow {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: var(--sp-1) var(--sp-2);
+  }
+  .libRow > .stateWord,
+  .libRow > .detachedStamp {
+    grid-column: 2 / -1;
+    justify-self: start;
+  }
+  .rowActions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+  .rowAction {
+    flex: 1 1 40%;
+    min-height: 44px;
+  }
+  .cardActions > :global(a),
+  .cardActions > :global(button) {
+    min-height: 44px;
+  }
+  .card {
+    padding: var(--sp-3);
+  }
+}

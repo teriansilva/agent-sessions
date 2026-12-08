@@ -413,11 +413,13 @@ happened.
 - **Missions across instances.** A mission, its plan and its checks run on one instance. A
   step cannot be given to an agent on a peer.
 - **Shared memory.** Project, specialist and HQ memory stay on their instance.
-- **Sharing Library content with a peer from the Library's screens.** Skills and playbooks
-  can already be kept in sync with a peer by the server (#2128), but have no screens yet, only
-  server routes. A single secret variable can be shared with a peer under an explicit grant
-  ([Sharing a secret](#sharing-a-secret)). Templates, other variables and specialists move
-  between installs as a file. See [Sharing specialists, skills & playbooks](/guide/sharing).
+- **Changing a skill or playbook a peer shares with you** (an Edit share), and keeping
+  templates, variables or specialists in sync. Skills and playbooks are shared at Use from the
+  Library (*Share with a peer…* on the item, *Shared with me* beside *Yours*, and Settings →
+  Peers); to change a shared copy, make a local copy. A single secret variable can be shared
+  with a peer under an explicit grant ([Sharing a secret](#sharing-a-secret)). Templates, other
+  variables and specialists move between installs as a file. See
+  [Sharing specialists, skills & playbooks](/guide/sharing).
 - **Typing into a peer's terminal**, resizing it or reading its scrollback. A terminal is a
   screen to watch.
 - **A public link for a terminal session.** *Share → Public…* is listed but off for a terminal.

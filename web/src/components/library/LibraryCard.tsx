@@ -7,7 +7,7 @@
  *  controls (Export, a specialist's Release) sit above that layer and act on their own. */
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Box, Check, Download, FileText, GalleryHorizontal, Library, Sparkles } from "lucide-react";
+import { Box, Check, Download, FileText, GalleryHorizontal, Library, Link2, Sparkles } from "lucide-react";
 import type { ShareKind } from "../../types/share";
 import { Stamp } from "../hud/Meters";
 import { useExportEntry } from "../share/useLibraryShare";
@@ -21,7 +21,8 @@ export type LibrarySource =
   | "gallery"
   | "bundled"
   | "catalog"
-  | "mission";
+  | "mission"
+  | "shared";
 
 const SOURCE: Record<LibrarySource, { word: string; icon: ReactNode }> = {
   local: { word: "Local", icon: <span className={styles.sq} aria-hidden="true" /> },
@@ -30,6 +31,8 @@ const SOURCE: Record<LibrarySource, { word: string; icon: ReactNode }> = {
   bundled: { word: "Bundled", icon: <Box size={12} aria-hidden /> },
   catalog: { word: "Catalog", icon: <Library size={12} aria-hidden /> },
   mission: { word: "From a mission", icon: <Sparkles size={12} aria-hidden /> },
+  // A copy a paired instance keeps in sync here (#2128): changed only by its owner.
+  shared: { word: "Shared", icon: <Link2 size={12} aria-hidden /> },
 };
 
 export function SourceTag({ source }: { source: LibrarySource }) {

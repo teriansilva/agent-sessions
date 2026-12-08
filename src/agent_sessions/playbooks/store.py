@@ -993,7 +993,9 @@ def _card(e: Entry, default: str | None) -> dict:
     return {
         **base,
         "source": e.source,
-        "editable": e.source == SOURCE_LOCAL and e.addressable,
+        # A mirror another instance keeps in sync (#2128) is changed by its owner only; its
+        # local copy (duplicate) is what the operator edits.
+        "editable": e.source == SOURCE_LOCAL and e.addressable and not synced_mirror(e.id),
         "revision": e.revision,
         "default": e.addressable and e.id == default,
         "gallery_origin": {"state": "unavailable", "error": e.origin_error}

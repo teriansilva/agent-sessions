@@ -104,6 +104,11 @@ class FakeFederation {
     // them. Here nothing is shared, and these reads are not the page's own poll (`reads`).
     if (method === "GET" && path.startsWith("/grants")) return json({ grants: [], generation: 0 });
     if (method === "GET" && path.startsWith("/remote")) return json({ remote: [] });
+    // Library items shared with and by each peer (#2128): their own reads, covered by
+    // library-sharing.spec.ts; nothing is shared here.
+    if (method === "GET" && path.startsWith("/library/shared"))
+      return json({ shared: [], mirrored: [], owner: true });
+    if (method === "GET" && path.startsWith("/library")) return json({ grants: [] });
     if (method === "GET") {
       this.reads++;
       return json(this.state);

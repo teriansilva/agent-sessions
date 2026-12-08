@@ -94,9 +94,12 @@ export function NewPlaybookLink() {
 export function PlaybookCard({
   card,
   source,
+  sharedBy,
 }: {
   card: PlaybookCardData;
   source: LibrarySource;
+  /** The peer that keeps this copy in sync here (#2128), for a `shared` card. */
+  sharedBy?: string;
 }) {
   const flows = card.flows ?? [];
   const steps = flows.reduce((n, f) => n + f.steps.length, 0);
@@ -128,7 +131,7 @@ export function PlaybookCard({
           </>
         ) : undefined
       }
-      provenance={playbookProvenance(card, source)}
+      provenance={playbookProvenance(card, source, sharedBy)}
       actions={
         card.ok && card.source === "local" ? (
           <CardExport kind="playbook" id={card.id} title={title} />

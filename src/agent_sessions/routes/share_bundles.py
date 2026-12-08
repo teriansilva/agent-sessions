@@ -16,6 +16,7 @@ import json
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse, Response
 
+from ..federation import library as fed_library
 from ..gallery import contract as gallery_contract
 from ..gallery import gallery_client
 from ..playbooks import store
@@ -155,7 +156,15 @@ def register(app, *, logged_in, csrf_guard) -> None:
                 status=422,
             )
         report: dict = {}
-        name, data = await call(service.export, value["items"], value.get("source"), report)
+        source = value.get("source")
+        if source is None:
+            # A mirror another instance keeps in sync here travels as an ordinary item; the file
+            # says where it came from in its `source` label only (#2128 P2).
+            fed = getattr(request.app.state, "federation", None)
+            source = await asyncio.to_thread(
+                fed_library.mirror_source, value["items"], getattr(fed, "store", None)
+            )
+        name, data = await call(service.export, value["items"], source, report)
         headers = {**NO_STORE, "Content-Disposition": f'attachment; filename="{name}"'}
         if report:
             # What the export left out of the memory it carries: counts only (#1714 P4).

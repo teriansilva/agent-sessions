@@ -14,7 +14,10 @@ import type {
 } from "../../types/playbooks";
 import { PlaybookDialog } from "./PlaybookDialog";
 import { playbookProvenance, playbookSource } from "./playbookSource";
-import { ArrowLeft, Copy, Pencil, Star, Trash2 } from "lucide-react";
+import { ArrowLeft, Copy, Pencil, Share2, Star, Trash2 } from "lucide-react";
+import { LibraryShareDialog } from "../librarySharing/LibraryShareDialog";
+import { MirrorNote } from "../librarySharing/MirrorNote";
+import { mirrorOf, useLibraryShared } from "../librarySharing/useLibraryShared";
 import type { RowMenuEntry } from "../sidebar/RowMenu";
 import { DefaultMark, type LibrarySource } from "../library/LibraryCard";
 import {
@@ -70,6 +73,10 @@ export function PlaybookDetailPage({ id }: { id: string }) {
     void gallery.reload();
   });
   const exporter = useExportEntry("playbook");
+  // A copy a paired instance keeps in sync here (#2128): read-only, with its local copy offered.
+  const { mirrors } = useLibraryShared({ poll: false });
+  const mirror = mirrorOf(mirrors, "playbook", id);
+  const [sharing, setSharing] = useState<HTMLElement | null>(null);
 
   async function reload() {
     const [fresh, list] = await Promise.all([
@@ -138,7 +145,7 @@ export function PlaybookDetailPage({ id }: { id: string }) {
       if (live.current) setBusy(false);
     }
   }
-  const source = pb ? playbookSource(pb, imported.has(`playbook:${pb.id}`)) : "local";
+  const source = pb ? playbookSource(pb, imported.has(`playbook:${pb.id}`), !!mirror) : "local";
   const isDefault = gallery.data ? gallery.data.default === id : !!pb?.default;
   const reloadAlert = detail.error && (
     <div role="alert" className={lib.error}>
@@ -187,7 +194,7 @@ export function PlaybookDetailPage({ id }: { id: string }) {
                     onClick={() => void act("duplicate")}
                   >
                     <Copy size={16} aria-hidden />
-                    Duplicate to local
+                    {mirror ? "Make a local copy" : "Duplicate to local"}
                   </button>
                 ) : undefined
               }
@@ -199,12 +206,17 @@ export function PlaybookDetailPage({ id }: { id: string }) {
                 ok={pb.ok}
                 editable={pb.editable}
                 isDefault={isDefault}
+                shareable={pb.ok && pb.source === "local" && !mirror}
                 writeHeld={busy || conflict || !pb.revision}
                 defaultHeld={
                   busy || conflict || gallery.loading || !!gallery.error || !gallery.data
                 }
                 onAction={(kind, from) =>
-                  kind === "delete" ? setDeleting(from) : void act(kind)
+                  kind === "delete"
+                    ? setDeleting(from)
+                    : kind === "share"
+                      ? setSharing(from)
+                      : void act(kind)
                 }
               />
             </ActionBar>
@@ -228,8 +240,11 @@ export function PlaybookDetailPage({ id }: { id: string }) {
             </>
           }
           lead={pb.summary}
-          facts={<BundleFacts pb={pb} source={source} isDefault={isDefault} />}
+          facts={
+            <BundleFacts pb={pb} source={source} isDefault={isDefault} sharedBy={mirror?.peer_name} />
+          }
         >
+          {mirror && <MirrorNote kind="playbook" mirror={mirror} />}
           <Origin value={pb.gallery_origin} kind="playbook" id={pb.id} revision={pb.revision} />
           {!pb.ok ? (
             <p role="alert" className={lib.error}>
@@ -293,6 +308,15 @@ export function PlaybookDetailPage({ id }: { id: string }) {
       )}
       {importer.dialog}
       {exporter.dialog}
+      {sharing && pb && (
+        <LibraryShareDialog
+          kind="playbook"
+          id={pb.id}
+          title={pb.name || pb.id}
+          returnFocusTo={sharing}
+          onClose={() => setSharing(null)}
+        />
+      )}
       {deleting && pb && (
         <PlaybookDialog
           tag="Delete playbook"
@@ -329,6 +353,7 @@ function PlaybookMenu({
   ok,
   editable,
   isDefault,
+  shareable,
   writeHeld,
   defaultHeld,
   onAction,
@@ -337,10 +362,12 @@ function PlaybookMenu({
   ok: boolean;
   editable: boolean;
   isDefault: boolean;
+  /** A local playbook this instance owns: it can be shared with a paired instance (#2128). */
+  shareable: boolean;
   writeHeld: boolean;
   defaultHeld: boolean;
   /** `from` is the ⋯ trigger, for the delete confirm to hand focus back to. */
-  onAction: (kind: "duplicate" | "default" | "delete", from: HTMLElement) => void;
+  onAction: (kind: "duplicate" | "default" | "delete" | "share", from: HTMLElement) => void;
 }) {
   const trigger = () =>
     document.querySelector<HTMLElement>("[data-testid='library-more']") ?? document.body;
@@ -352,6 +379,14 @@ function PlaybookMenu({
       icon: <Copy size={16} aria-hidden />,
       disabled: writeHeld,
       onSelect: () => onAction("duplicate", trigger()),
+    });
+  if (shareable)
+    items.push({
+      key: "share",
+      label: "Share with a peer…",
+      icon: <Share2 size={16} aria-hidden />,
+      onSelect: () => onAction("share", trigger()),
+      data: { "data-testid": "library-share-open" },
     });
   if (ok)
     items.push({
@@ -395,10 +430,12 @@ function BundleFacts({
   pb,
   source,
   isDefault,
+  sharedBy,
 }: {
   pb: PlaybookDetail;
   source: LibrarySource;
   isDefault: boolean;
+  sharedBy?: string;
 }) {
   const manifest = pb.documents?.["playbook.toml"] ?? {};
   const variables = (manifest.variables ?? []) as {
@@ -424,7 +461,7 @@ function BundleFacts({
         </span>
       </Fact>
       <SourceFact
-        word={playbookProvenance(pb, source)}
+        word={playbookProvenance(pb, source, sharedBy)}
         note={isDefault ? "Default for new projects." : undefined}
       />
       <Fact label="Requires">

@@ -2,21 +2,34 @@
  *  detail's Source fact. */
 import type { ReactNode } from "react";
 import { Box, GalleryHorizontal } from "lucide-react";
+import { SharedMark } from "../librarySharing/SharedMark";
 import type { PlaybookCardData } from "../../types/playbooks";
 import type { LibrarySource } from "../library/LibraryCard";
 import { ImportedMark } from "../share/ShareDialogs";
 
 /** What a playbook copy IS (#2144): bundled and catalog by its store; a local one by where it came
  *  from — the public gallery (its recorded origin), a file (the share-import ledger) or this host. */
-export function playbookSource(card: PlaybookCardData, fromFile: boolean): LibrarySource {
+export function playbookSource(
+  card: PlaybookCardData,
+  fromFile: boolean,
+  /** A paired instance keeps this copy in sync here (#2128). */
+  mirrored = false,
+): LibrarySource {
   if (card.source !== "local") return card.source;
+  if (mirrored) return "shared";
   if (card.gallery_origin) return "gallery";
   return fromFile ? "imported" : "local";
 }
 
 /** The provenance line a card's footer and a detail's Source fact share. */
-export function playbookProvenance(card: PlaybookCardData, source: LibrarySource): ReactNode {
+export function playbookProvenance(
+  card: PlaybookCardData,
+  source: LibrarySource,
+  sharedBy?: string,
+): ReactNode {
   switch (source) {
+    case "shared":
+      return <SharedMark peer={sharedBy} />;
     case "gallery":
       return (
         <>
@@ -45,4 +58,3 @@ export function playbookProvenance(card: PlaybookCardData, source: LibrarySource
       return "Unsigned · made on this host";
   }
 }
-

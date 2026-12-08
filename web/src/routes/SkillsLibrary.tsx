@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Copy, GalleryHorizontal, Pencil, Plus } from "lucide-react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { ArrowLeft, Copy, GalleryHorizontal, Pencil, Plus, Share2 } from "lucide-react";
 import { api } from "../lib/api";
 import { SKILL_LOCAL_ID } from "../components/gallery/galleryRules";
 import { GALLERY_SKILLS_PATH, SKILLS_PATH } from "../lib/routes";
@@ -36,14 +36,32 @@ import {
 import { beginOperation, finishOperation, errorText, ownValue } from "../components/gallery/operations";
 import buttons from "../components/ui/actionButton.module.css";
 import styles from "../components/gallery/gallery.module.css";
+import { localBase, SHARED_VIEW, type MirroredItem } from "../lib/librarySharing";
+import { LibraryShareDialog } from "../components/librarySharing/LibraryShareDialog";
+import { MirrorNote } from "../components/librarySharing/MirrorNote";
+import { SharedWithMe } from "../components/librarySharing/SharedWithMe";
+import { skillCopyId } from "../components/librarySharing/localCopy";
+import { mirrorOf, useLibraryShared } from "../components/librarySharing/useLibraryShared";
+import { SharedMark } from "../components/librarySharing/SharedMark";
 
 export default function SkillsLibrary() {
   const { skillId } = useParams();
+  const [params] = useSearchParams();
   return (
     <main className={styles.page} data-testid="skills-page">
       <LandingNote />
       <PendingOperation />
-      {skillId ? <Detail key={skillId} id={skillId} /> : <List />}
+      {skillId ? (
+        <Detail key={skillId} id={skillId} />
+      ) : params.get("view") === SHARED_VIEW ? (
+        <>
+          <LibraryHead section="skills" title="Skills" />
+          <ViewTabs kind="skill" view="shared" />
+          <SharedWithMe kind="skill" />
+        </>
+      ) : (
+        <List />
+      )}
     </main>
   );
 }
@@ -54,11 +72,13 @@ const FACETS: { value: Show; label: string }[] = [
   { value: "local", label: "Local" },
   { value: "imported", label: "Imported" },
   { value: "gallery", label: "Gallery" },
+  { value: "shared", label: "Shared" },
 ];
 
 /** What a local skill copy IS: from the public gallery (its recorded origin), a file (the
  *  share-import ledger) or this host. */
-function skillSource(skill: LocalSkill, fromFile: boolean): LibrarySource {
+function skillSource(skill: LocalSkill, fromFile: boolean, mirrored = false): LibrarySource {
+  if (mirrored) return "shared";
   if (skill.gallery_origin) return "gallery";
   return fromFile ? "imported" : "local";
 }
@@ -69,7 +89,8 @@ function sizeText(files: Record<string, string>): string {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-function skillProvenance(skill: LocalSkill, source: LibrarySource) {
+function skillProvenance(skill: LocalSkill, source: LibrarySource, sharedBy?: string) {
+  if (source === "shared") return <SharedMark peer={sharedBy} />;
   if (source === "gallery")
     return (
       <>
@@ -91,7 +112,15 @@ function skillProvenance(skill: LocalSkill, source: LibrarySource) {
 
 /** One local skill on the Library grid (#2144). The list carries no summary or version of its
  *  own: the title is the gallery origin's (else the ID), and the meta row is what the list has. */
-function SkillCard({ skill, source }: { skill: LocalSkill; source: LibrarySource }) {
+function SkillCard({
+  skill,
+  source,
+  sharedBy,
+}: {
+  skill: LocalSkill;
+  source: LibrarySource;
+  sharedBy?: string;
+}) {
   const title = skill.gallery_origin?.title ?? skill.id;
   const files = Object.keys(skill.files ?? {}).length;
   return (
@@ -122,7 +151,7 @@ function SkillCard({ skill, source }: { skill: LocalSkill; source: LibrarySource
           )}
         </>
       }
-      provenance={skillProvenance(skill, source)}
+      provenance={skillProvenance(skill, source, sharedBy)}
       actions={skill.error ? undefined : <CardExport kind="skill" id={skill.id} title={title} />}
     >
       {skill.error && (
@@ -144,10 +173,15 @@ function List() {
     setRound((n) => n + 1);
     void read.reload();
   });
-  const rows = (read.data?.skills ?? []).map((skill) => ({
-    skill,
-    source: skillSource(skill, imported.has(`skill:${skill.id}`)),
-  }));
+  const { mirrors } = useLibraryShared({ poll: false });
+  const rows = (read.data?.skills ?? []).map((skill) => {
+    const mirror = mirrorOf(mirrors, "skill", skill.id);
+    return {
+      skill,
+      mirror,
+      source: skillSource(skill, imported.has(`skill:${skill.id}`), !!mirror),
+    };
+  });
   const needle = search.trim().toLowerCase();
   const matching = rows.filter(({ skill }) =>
     [skill.id, skill.gallery_origin?.title, ...Object.keys(skill.files ?? {})]
@@ -215,8 +249,8 @@ function List() {
           onImport={importer.open}
           importHint="A .battlelab file someone shared with you. Skills also arrive from the public gallery and from HQ."
         >
-          {shown.map(({ skill, source }) => (
-            <SkillCard key={skill.id} skill={skill} source={source} />
+          {shown.map(({ skill, source, mirror }) => (
+            <SkillCard key={skill.id} skill={skill} source={source} sharedBy={mirror?.peer_name} />
           ))}
         </LibraryGrid>
       )}
@@ -230,6 +264,8 @@ function Detail({ id }: { id: string }) {
   const imported = useShareImports(round);
   // Import… here makes NEW copies only, so this skill is unchanged; the list re-reads on return.
   const importer = useImportEntry(() => setRound((n) => n + 1));
+  const { mirrors } = useLibraryShared({ poll: false });
+  const mirror = mirrorOf(mirrors, "skill", id);
   if (!read.data)
     return (
       <>
@@ -250,7 +286,8 @@ function Detail({ id }: { id: string }) {
       <Editor
         initial={read.data}
         reload={read.reload}
-        source={skillSource(read.data, imported.has(`skill:${read.data.id}`))}
+        source={skillSource(read.data, imported.has(`skill:${read.data.id}`), !!mirror)}
+        mirror={mirror}
         onImport={importer.open}
       />
       {importer.dialog}
@@ -258,19 +295,46 @@ function Detail({ id }: { id: string }) {
   );
 }
 
-/** The skill detail's ⋯ (#2144): Duplicate saves an unchanged copy under a free ID. */
-function SkillMenu({ title, onDuplicate, held }: { title: string; onDuplicate: () => void; held: boolean }) {
+/** The skill detail's ⋯ (#2144): Duplicate saves an unchanged copy under a free ID (for a copy a
+ *  peer keeps in sync, #2128, that is *Make a local copy*); Share with a peer… for a skill this
+ *  instance owns. */
+function SkillMenu({
+  title,
+  onDuplicate,
+  onShare,
+  held,
+  mirrored,
+}: {
+  title: string;
+  onDuplicate: () => void;
+  onShare?: (from: HTMLElement) => void;
+  held: boolean;
+  mirrored: boolean;
+}) {
+  const trigger = () =>
+    document.querySelector<HTMLElement>("[data-testid='library-more']") ?? document.body;
   return (
     <MoreMenu
       title={title}
       items={[
         {
           key: "duplicate",
-          label: "Duplicate",
+          label: mirrored ? "Make a local copy" : "Duplicate",
           icon: <Copy size={16} aria-hidden />,
           disabled: held,
           onSelect: onDuplicate,
         },
+        ...(onShare
+          ? [
+              {
+                key: "share",
+                label: "Share with a peer…",
+                icon: <Share2 size={16} aria-hidden />,
+                onSelect: () => onShare(trigger()),
+                data: { "data-testid": "library-share-open" } as Record<`data-${string}`, string>,
+              },
+            ]
+          : []),
       ]}
     />
   );
@@ -280,11 +344,14 @@ function Editor({
   initial,
   reload,
   source,
+  mirror,
   onImport,
 }: {
   initial: LocalSkill;
   reload: () => Promise<LocalSkill | null>;
   source: LibrarySource;
+  /** A paired instance keeps this skill in sync here (#2128): every copy starts from its id. */
+  mirror?: MirroredItem;
   onImport: () => void;
 }) {
   const navigate = useNavigate();
@@ -297,7 +364,9 @@ function Editor({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [compared, setCompared] = useState(false);
-  const [newId, setNewId] = useState(`${initial.id.slice(0, 41)}-edited`);
+  // A mirror's copies start from the owner's id: the reserved shape is never a local id (#2128).
+  const [newId, setNewId] = useState(`${localBase(initial.id).slice(0, 41)}-edited`);
+  const [sharing, setSharing] = useState<HTMLElement | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const hint = useId();
   const live = useRef(true);
@@ -326,9 +395,7 @@ function Editor({
     setError("");
     try {
       const taken = new Set((await api.localSkills()).skills.map((s) => s.id));
-      const stem = `${base.id.slice(0, 43)}-copy`;
-      let copyId = stem;
-      for (let n = 2; taken.has(copyId); n += 1) copyId = `${stem}-${n}`;
+      const copyId = skillCopyId(base.id, taken);
       const operation = beginOperation();
       const value = await api.saveLocalSkill(
         base.id, copyId, base.revision, base.gallery_origin?.pointer ?? null, base.files, operation,
@@ -380,7 +447,13 @@ function Editor({
           onExport={() => exporter.open(base.id)}
           onImport={onImport}
         >
-          <SkillMenu title={title} held={busy || dirty || base.gallery_origin?.state === "unavailable"} onDuplicate={() => void duplicate()} />
+          <SkillMenu
+            title={title}
+            held={busy || dirty || base.gallery_origin?.state === "unavailable"}
+            mirrored={!!mirror}
+            onDuplicate={() => void duplicate()}
+            onShare={mirror ? undefined : (from) => setSharing(from)}
+          />
         </ActionBar>
       }
       facts={
@@ -389,7 +462,7 @@ function Editor({
             {base.gallery_origin?.version ? `v${base.gallery_origin.version}` : "Unversioned"}
             <span className={lib.small}>revision {base.revision.slice(0, 7)}</span>
           </Fact>
-          <SourceFact word={skillProvenance(base, source)} />
+          <SourceFact word={skillProvenance(base, source, mirror?.peer_name)} />
           <Fact label={`Files · ${Object.keys(base.files).length}`}>
             {sizeText(base.files)}
             <span className={lib.small}>Saving here doesn't turn the skill on in any agent.</span>
@@ -398,6 +471,16 @@ function Editor({
       }
     >
       <LeaveGuard dirty={dirty || busy} released={released} />
+      {mirror && <MirrorNote kind="skill" mirror={mirror} />}
+      {sharing && (
+        <LibraryShareDialog
+          kind="skill"
+          id={base.id}
+          title={title}
+          returnFocusTo={sharing}
+          onClose={() => setSharing(null)}
+        />
+      )}
       <Origin
         value={base.gallery_origin}
         kind="skill"

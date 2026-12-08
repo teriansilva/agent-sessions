@@ -51,6 +51,7 @@ import type {
   RemoteSnapshot,
 } from "./federation";
 import type { PeerSuggestion } from "./federationInput";
+import type { LibraryGrant, LibraryPreview, LibraryUpdate, SharedItem, SharedList } from "./librarySharing";
 import type { RemoteFrameAnswer } from "./federationScreen";
 import type { ConnectorCatalog, ConnectorDelivery, ConnectorInstance, ConnectorTestResult, NotifyBody, RecipientCandidate } from "./connectors";
 import type { DeploymentReceipt, DeploymentRemoval, DeploymentReview, DeploymentStatus, PlaybookInputs } from "../types/playbookDeployment";
@@ -1273,6 +1274,49 @@ export const api = {
     mutateJson<Record<string, never>>(
       "DELETE",
       `/api/federation/shared-variables/${enc(mirrorId)}/bindings/${enc(projectId)}`,
+    ),
+  // Library items shared with a peer (#2128). The owner's side: grants of a skill or a playbook
+  // (with what goes along), and the preview the share dialog reads (after the credential scan).
+  libraryGrants: (peerId?: string) =>
+    getJsonWithDetail<{ grants: LibraryGrant[] }>(
+      `/api/federation/library/grants${peerId ? `?peer=${enc(peerId)}` : ""}`,
+    ),
+  libraryPreview: (kind: string, id: string) =>
+    getJsonWithDetail<LibraryPreview>(
+      `/api/federation/library/preview?kind=${enc(kind)}&id=${enc(id)}`,
+    ),
+  createLibraryGrant: (body: { kind: string; id: string; peer_id: string; expires_in: number | null }) =>
+    mutateJson<LibraryGrant>("POST", "/api/federation/library/grants", { level: "use", ...body }),
+  revokeLibraryGrant: (grantId: string) =>
+    mutateJson<LibraryGrant>("POST", `/api/federation/library/grants/${enc(grantId)}/revoke`),
+  // The receiving side: what peers share here, the waiting update to review, and its decisions.
+  libraryShared: () => getJsonWithDetail<SharedList>("/api/federation/library/shared"),
+  libraryUpdate: (peerId: string, grantId: string) =>
+    getJsonWithDetail<LibraryUpdate>(
+      `/api/federation/library/shared/${enc(peerId)}/${enc(grantId)}/update`,
+    ),
+  acceptLibraryUpdate: (peerId: string, grantId: string, digest: string) =>
+    mutateJson<Record<string, unknown>>(
+      "POST",
+      `/api/federation/library/shared/${enc(peerId)}/${enc(grantId)}/update/accept`,
+      { digest },
+    ),
+  rejectLibraryUpdate: (peerId: string, grantId: string, digest: string) =>
+    mutateJson<{ rejected: boolean }>(
+      "POST",
+      `/api/federation/library/shared/${enc(peerId)}/${enc(grantId)}/update/reject`,
+      { digest },
+    ),
+  setLibraryApplyMode: (peerId: string, grantId: string, mode: "review" | "auto") =>
+    mutateJson<SharedItem>(
+      "POST",
+      `/api/federation/library/shared/${enc(peerId)}/${enc(grantId)}/apply-mode`,
+      { mode },
+    ),
+  stopLibrarySync: (peerId: string, grantId: string) =>
+    mutateJson<SharedItem>(
+      "POST",
+      `/api/federation/library/shared/${enc(peerId)}/${enc(grantId)}/stop`,
     ),
   // Sharing a session with a peer (#2054, #2055). The owner's side: grants. A refused write
   // carries the server's `detail` as the error's message.

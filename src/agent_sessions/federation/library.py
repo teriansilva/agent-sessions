@@ -285,7 +285,7 @@ def forget_builds() -> None:
 
 
 # ── the operator's side ───────────────────────────────────────────────
-def _shareable(kind: object, item_id: object) -> tuple[str, str]:
+def shareable(kind: object, item_id: object) -> tuple[str, str]:
     if kind not in KINDS:
         raise LibraryError("invalid", "a skill or a playbook can be shared with a peer")
     if not isinstance(item_id, str) or not bundle_kinds.id_ok(kind, item_id):
@@ -333,7 +333,7 @@ def grant_item(
     """Share ``(kind, item_id)`` with ``peer_id`` (the operator's route). The item must exist and
     pass the credential scan NOW, so the operator learns of a refusal in the dialog; it is
     scanned again before anything leaves. Blocking."""
-    kind, item_id = _shareable(kind, item_id)
+    kind, item_id = shareable(kind, item_id)
     if level == "edit":
         raise LibraryError("invalid", "sharing with edit access is not available yet")
     if level not in LEVELS:
@@ -380,6 +380,42 @@ def public(grant: store.LibraryGrant) -> dict:
         "ended_at": grant.ended_at,
         "end_reason": grant.end_reason,
     }
+
+
+def mirror_source(items: object, st: store.Store | None = None) -> str | None:
+    """The ``source`` label a share-bundle file gets when it exports a mirror (#2128 P2):
+    ``shared by <peer>`` for each peer that keeps one of the exported items in sync here. It
+    is a label only: the file carries the mirror's current content as an ordinary item, and
+    importing it anywhere makes an unlinked local copy. ``None`` when no exported item is a
+    synced mirror, or the federation store can't be read (a label is provenance, never a
+    check). Blocking."""
+    if not isinstance(items, list):
+        return None
+    wanted = {
+        (i.get("kind"), i.get("id"))
+        for i in items
+        if isinstance(i, dict) and library_ids.is_mirror_shape(i.get("id"))
+    }
+    if not wanted:
+        return None
+    try:
+        st = st if st is not None else store.Store()
+        peers = {
+            m["peer_id"]
+            for m in st.library_mirror_items()
+            if (m["item_kind"], m["local_id"]) in wanted
+        }
+        if not peers:
+            return None
+        names = sorted(p.name for p in st.list_peers() if p.peer_id in peers) or sorted(
+            p[:8] for p in peers
+        )
+    except (store.StoreError, OSError):
+        return None
+    label = "shared by " + ", ".join(names)
+    if len(label) > fmt.SOURCE_MAX:
+        label = label[: fmt.SOURCE_MAX - 1].rstrip(", ") + "…"
+    return label
 
 
 # ── the per-call check ────────────────────────────────────────────────

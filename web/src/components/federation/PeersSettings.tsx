@@ -36,6 +36,8 @@ import btn from "../ui/actionButton.module.css";
 import styles from "./Peers.module.css";
 import { qrShape } from "./qr";
 import { PeerShares } from "./PeerShares";
+import { PeerLibraryShares } from "../librarySharing/PeerLibraryShares";
+import { useLibraryShared } from "../librarySharing/useLibraryShared";
 import { useRemoteShares } from "../../app/remoteShares";
 
 const NO_ADDRESS =
@@ -184,6 +186,8 @@ export function PeersSettings() {
   const [now, setNow] = useState(nowSeconds);
   // What peers share with this instance (#2055): the same read the session list shows.
   const remote = useRemoteShares();
+  // Library items peers share with this instance (#2128): one read for every peer's card.
+  const library = useLibraryShared();
 
   // The same values as refs, for the read path: it must fold a read into the LATEST followed
   // pairings and invite without being re-created (and so restarting the poll) on every change.
@@ -669,6 +673,16 @@ export function PeersSettings() {
                       shares in either direction (its revoke ended them). */}
                   {peer.state === "trusted" && (
                     <PeerShares peerId={peer.peer_id} peerName={peer.name} remote={remote} />
+                  )}
+                  {/* #2128: Library items shared with this peer and by it. */}
+                  {peer.state === "trusted" && (
+                    <PeerLibraryShares
+                      peerId={peer.peer_id}
+                      peerName={peer.name}
+                      owner={owner}
+                      shared={library.data?.shared ?? []}
+                      onChanged={() => void library.reload()}
+                    />
                   )}
                 </li>
               );

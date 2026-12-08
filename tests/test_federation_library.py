@@ -1113,6 +1113,9 @@ async def test_a_withdrawal_while_an_apply_writes_undoes_it_and_nothing_stays_re
     refuses, every written mirror is restored, and the bytes are the previous ones."""
     async with paired(tmp_path, monkeypatch) as p:
         await quiet(p, monkeypatch)
+        # The marker file is shared by both instances of this process: alpha's own round
+        # would run `recover` on ITS store and take a marker beta still needs down.
+        p.pause_owner_rounds(monkeypatch)
         made, shared, old, pb, old_pb = await _two_dependents(p)
         digest = staged(p, made).digest
         if withdrawal == "review":
@@ -1185,6 +1188,9 @@ async def test_a_failed_commit_record_is_undone_before_any_reader_gets_the_gate(
 ):
     async with paired(tmp_path, monkeypatch) as p:
         await quiet(p, monkeypatch)
+        # The marker file is shared by both instances of this process: alpha's own round
+        # would run `recover` on ITS store and take a marker beta still needs down.
+        p.pause_owner_rounds(monkeypatch)
         made, shared, old, pb, old_pb = await _two_dependents(p)
         written = {}
 
@@ -1215,6 +1221,9 @@ async def test_a_rollback_that_fails_keeps_readers_and_applies_out_until_it_is_r
 ):
     async with paired(tmp_path, monkeypatch) as p:
         await quiet(p, monkeypatch)
+        # The marker file is shared by both instances of this process: alpha's own round
+        # would run `recover` on ITS store and take a marker beta still needs down.
+        p.pause_owner_rounds(monkeypatch)
         made, shared, old, pb, old_pb = await _two_dependents(p)
 
         def fail(kind, local_id):
@@ -1258,6 +1267,9 @@ async def test_an_apply_queued_behind_a_failed_one_neither_runs_nor_clears_its_m
     `recover`."""
     async with paired(tmp_path, monkeypatch) as p:
         await quiet(p, monkeypatch)
+        # The marker file is shared by both instances of this process: alpha's own round
+        # would run `recover` on ITS store and take a marker beta still needs down.
+        p.pause_owner_rounds(monkeypatch)
         made, shared, old, pb, old_pb = await _two_dependents(p)
         skill("solo")
         solo = await share(p, "skill", "solo")
@@ -1332,6 +1344,9 @@ async def test_a_failure_before_the_first_write_takes_the_marker_down_again(
 ):
     async with paired(tmp_path, monkeypatch) as p:
         await quiet(p, monkeypatch)
+        # The marker file is shared by both instances of this process: alpha's own round
+        # would run `recover` on ITS store and take a marker beta still needs down.
+        p.pause_owner_rounds(monkeypatch)
         made, shared, old, pb, old_pb = await _two_dependents(p)
         writes = []
         library_sync._after_write = lambda kind, local_id: writes.append(local_id)
@@ -1364,6 +1379,9 @@ async def test_a_failure_before_the_first_write_takes_the_marker_down_again(
 async def test_the_ordinary_round_recovers_a_stray_marker(lib, tmp_path, monkeypatch):
     async with paired(tmp_path, monkeypatch) as p:
         await quiet(p, monkeypatch)
+        # The marker file is shared by both instances of this process: alpha's own round
+        # would run `recover` on ITS store and take a marker beta still needs down.
+        p.pause_owner_rounds(monkeypatch)
         rev = skill("brief")
         made = await share(p, "skill", "brief")
         await catch_up(p)
@@ -1503,7 +1521,9 @@ def test_the_routes_answer_their_refusals(auth_cfg, lib):
     with _client(auth_cfg) as c:
         headers = _login(c, auth_cfg)
         assert c.get("/api/federation/library/grants", headers=headers).json() == {"grants": []}
-        assert c.get("/api/federation/library/shared", headers=headers).json() == {"shared": []}
+        listed = c.get("/api/federation/library/shared", headers=headers).json()
+        assert (listed["shared"], listed["mirrored"]) == ([], [])
+        assert isinstance(listed["owner"], bool)
         r = c.post(
             "/api/federation/library/grants",
             json={"kind": "skill", "id": "missing", "peer_id": "a" * 32},
@@ -1542,7 +1562,9 @@ def test_two_running_apps_share_a_playbook_and_keep_it_in_sync(
         assert r.status_code == 201, r.text
         assert r.json()["level"] == "use" and r.json()["expires_at"] is None
         listed = a.http.get("/api/federation/library/grants", headers=a.read).json()["grants"]
-        assert [(g["id"], g["title"]) for g in listed] == [("brief-kit", "Research brief")]
+        assert [(g["id"], g["title"], g["along"]) for g in listed] == [
+            ("brief-kit", "Research brief", len(ROLE_SKILLS))
+        ]
 
         def waiting():
             rows = b.http.get("/api/federation/library/shared", headers=b.read).json()["shared"]
@@ -1561,6 +1583,18 @@ def test_two_running_apps_share_a_playbook_and_keep_it_in_sync(
         assert r.status_code == 200, r.text
         pb = library_ids.mirror_id("playbook", alpha, "brief-kit")
         assert playbook_store.get_playbook(pb)["revision"]
+        shared = b.http.get("/api/federation/library/shared", headers=b.read).json()
+        name = next(x["name"] for x in b.state()["peers"] if x["peer_id"] == alpha)
+        assert {(m["kind"], m["local_id"], m["peer_name"]) for m in shared["mirrored"]} == {
+            ("playbook", pb, name),
+            *(("skill", library_ids.mirror_id("skill", alpha, s), name) for s in ROLE_SKILLS),
+        }
+        # Exported to a file, the mirror says where it came from in the label only.
+        r = b.http.post(
+            "/api/share/export", json={"items": [{"kind": "playbook", "id": pb}]}, headers=b.write
+        )
+        assert r.status_code == 200, r.text
+        assert fmt.read(r.content).source == f"shared by {name}"
         # The owner saves; the receiver stages the update by itself and applies it on accept.
         playbook_store.update_playbook("brief-kit", rev, playbook_files("brief-kit", "Kit two"))
         row = _wait(lambda: (waiting() or None), timeout=40)

@@ -1,27 +1,47 @@
-/** "Yours | Public gallery" — the two views one Library entry holds (#1440; named so by #2144, which
+/** "Yours | Shared with me | Public gallery" — the views one Library entry holds (#2128 added the
+ *  middle one) (#1440; named so by #2144, which
  *  gives both one toolbar and one card). Plain links, so each view keeps its own URL and the back
  *  button works. */
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { X } from "lucide-react";
 import { galleryPath, PLAYBOOKS_PATH, SKILLS_PATH } from "../../lib/routes";
+import { sharedViewPath } from "../../lib/librarySharing";
 import type { GalleryKind } from "../../types/gallery";
 import styles from "./viewTabs.module.css";
 
-export function ViewTabs({ kind, view }: { kind: GalleryKind; view: "local" | "gallery" }) {
+export function ViewTabs({
+  kind,
+  view,
+}: {
+  kind: GalleryKind;
+  view: "local" | "shared" | "gallery";
+}) {
   const local = kind === "playbook" ? PLAYBOOKS_PATH : SKILLS_PATH;
+  // A phone shortens the two long labels so three tabs fit one row; the link's name stays whole.
+  const tab = (to: string, here: boolean, label: string, short?: string) => (
+    <Link
+      className={styles.tab}
+      to={to}
+      aria-current={here ? "page" : undefined}
+      aria-label={short ? label : undefined}
+    >
+      {short ? (
+        <>
+          <span className={styles.long}>{label}</span>
+          <span className={styles.short}>{short}</span>
+        </>
+      ) : (
+        label
+      )}
+    </Link>
+  );
   return (
     <nav className={styles.tabs} aria-label={kind === "playbook" ? "Playbook views" : "Skill views"}>
-      <Link className={styles.tab} to={local} aria-current={view === "local" ? "page" : undefined}>
-        Yours
-      </Link>
-      <Link
-        className={styles.tab}
-        to={galleryPath(kind)}
-        aria-current={view === "gallery" ? "page" : undefined}
-      >
-        Public gallery
-      </Link>
+      {tab(local, view === "local", "Yours")}
+      {/* What paired instances share with this one (#2128): live copies kept in sync. */}
+      {tab(sharedViewPath(kind), view === "shared", "Shared with me", "Shared")}
+      {tab(galleryPath(kind), view === "gallery", "Public gallery", "Gallery")}
     </nav>
   );
 }
