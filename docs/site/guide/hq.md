@@ -463,9 +463,11 @@ phone HQ's drawer closes when something opens, as it does when you tap a link in
 ## Sharing files
 
 A question can carry **files** (#1707) — a screenshot of the failing page, a log tail, a photo of
-an error on a rack screen. **Attach** takes any file; **Camera** takes a photo through the phone's
-own camera app (a desktop gets a plain file picker). Cancelling the picker does nothing and says
-nothing.
+an error on a rack screen. **Attach** (the paperclip) takes any file, several at once; on a phone its
+picker also offers taking a photo with the camera. Cancelling the picker does nothing and says
+nothing. **Pasting** works too: paste a screenshot, a copied image or a file copied in your file
+manager into the field (Ctrl/⌘+V) and it becomes a file, exactly like one you picked. Text copied
+from Word, Excel or a spreadsheet pastes as text, not as a picture of it.
 
 - **All types are welcome.** Images (png, jpeg, gif, webp) render **inline** in the conversation.
   Plain text — including SVG, which is only ever shown **as text** — is **viewable** (a bounded,

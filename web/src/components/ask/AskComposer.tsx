@@ -8,26 +8,30 @@
  *  composition's own, never a send — otherwise confirming a Japanese word would submit half a
  *  question.
  *
- *  **Files (#1707).** **Attach** takes any type; **Camera** is `accept="image/*" capture="environment"`
- *  — capture goes through the OS picker, so there is no `getUserMedia` permission prompt to manage,
- *  and desktop ignores `capture` and gets a plain picker. A cancelled or denied picker is a silent
+ *  **Files (#1707).** ONE **Attach** plate opens the OS picker for any type, several at once. There
+ *  is no separate Camera plate: a phone's own picker already offers Take Photo / Camera for a plain
+ *  file input (no `accept`, no `capture`), so there is no `getUserMedia` permission prompt to
+ *  manage and one plate covers files and photos. A cancelled or denied picker is a silent
  *  no-op: no pill, no error. Staged files are pills above the box (uploading / ready / named
  *  failure) with a labeled, focusable remove button. **Send is blocked while a file uploads or a
  *  failure is unresolved** (#1605's rule, both halves) and a blocked attempt never fires later on
  *  its own — removing the failed pill is the only unblock. A file-only message is a message: with
- *  something ready and no text, Send sends the files.
+ *  something ready and no text, Send sends the files. **Paste** stages too: a screenshot, a copied
+ *  image or a file copied in the file manager, pasted into the field, becomes a pill exactly like a
+ *  picked file (`pastedFiles` — a rich-document paste from Word/Excel stays text).
  *
  *  The box, its foot and its Send are the console's primitives (`mission.module.css`) and the
- *  session pane's Send (#967), as before — one box, drawn one way, wherever it appears. Attach,
- *  Camera and the row actions are the shared `ui/actionButton.module.css` plates (NIGHTJAR §6).
+ *  session pane's Send (#967), as before — one box, drawn one way, wherever it appears. Attach
+ *  and the row actions are the shared `ui/actionButton.module.css` plates (NIGHTJAR §6).
  */
-import { Camera, Paperclip, Send } from "lucide-react";
+import { Paperclip, Send } from "lucide-react";
 import { useEffect, useRef, useState, type Ref } from "react";
 
 import type { AskAttachment } from "../../types/api";
 import compose from "../terminal/Compose.module.css";
 import styles from "../pulse/mission.module.css";
 import a from "./AskConsole.module.css";
+import { pastedFiles } from "./pastedFiles";
 import { secretByDefault } from "./secretFiles";
 
 /** A staged pill's own identity (never shown, never sent). */
@@ -142,7 +146,6 @@ export function AskComposer({
   }
   const [staged, setStaged] = useState<StagedFile[]>([]);
   const attachRef = useRef<HTMLInputElement>(null);
-  const cameraRef = useRef<HTMLInputElement>(null);
 
   const unresolved = staged.some((s) => s.status !== "ready");
   const ready = staged.filter((s) => s.status === "ready" && s.attachment);
@@ -290,7 +293,7 @@ export function AskComposer({
     );
   };
 
-  const stage = (files: FileList | null) => {
+  const stage = (files: FileList | File[] | null) => {
     if (!files?.length || !uploadFile) return;
     draftRev.current += 1; // a new staged file is an edit the restore must not overwrite
     for (const file of Array.from(files)) {
@@ -359,8 +362,8 @@ export function AskComposer({
       }}
       data-testid="ask-form"
     >
-      {/* The pickers: any type (Attach) and image capture (Camera). Hidden — the plates open
-          them. A cancelled picker changes nothing, which is the whole error handling. */}
+      {/* The picker: any type, several at once; on a phone its own sheet offers the camera.
+          Hidden — the Attach plate opens it. A cancelled picker changes nothing, which is the whole error handling. */}
       <input
         ref={attachRef}
         type="file"
@@ -370,18 +373,6 @@ export function AskComposer({
         onChange={(e) => {
           stage(e.target.files);
           e.target.value = ""; // the same file can be re-picked after a remove
-        }}
-      />
-      <input
-        ref={cameraRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        hidden
-        data-testid="ask-camera-input"
-        onChange={(e) => {
-          stage(e.target.files);
-          e.target.value = "";
         }}
       />
       {recovered.map((r, i) => (
@@ -430,7 +421,7 @@ export function AskComposer({
               className={`${a.pill} ${s.status === "failed" ? a.pillFailed : ""}`}
               data-testid="ask-staged-pill"
             >
-              <span className={`${styles.led} ${s.status === "ready" ? "up" : s.status === "failed" ? "down" : "draft"}`} aria-hidden="true" />
+              <span className={`hud-led ${s.status === "ready" ? "up" : s.status === "failed" ? "down" : "draft"}`} aria-hidden="true" />
               <span className={a.pillName}>{s.name}</span>
               <span className={a.pillMeta}>{formatSize(s.size)}</span>
               <button
@@ -478,6 +469,13 @@ export function AskComposer({
           draftRev.current += 1;
           setText(e.target.value);
         }}
+        onPaste={(e) => {
+          if (!uploadFile) return;
+          const files = pastedFiles(e.clipboardData);
+          if (!files.length) return; // plain text pastes as text
+          e.preventDefault();
+          stage(files);
+        }}
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.shiftKey) return;
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -499,24 +497,13 @@ export function AskComposer({
           <button
             type="button"
             className={a.iconBtn}
-            aria-label="Attach file"
-            title="Attach file"
+            aria-label="Attach file or photo"
+            title="Attach file or photo"
             disabled={!configured || !uploadFile}
             data-testid="ask-attach"
             onClick={() => attachRef.current?.click()}
           >
             <Paperclip size={16} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className={a.iconBtn}
-            aria-label="Take photo"
-            title="Take photo"
-            disabled={!configured || !uploadFile}
-            data-testid="ask-camera"
-            onClick={() => cameraRef.current?.click()}
-          >
-            <Camera size={16} aria-hidden="true" />
           </button>
           {/* The shortcut, for the eye. The textarea's `aria-keyshortcuts` is its accessible
               form. */}

@@ -2,7 +2,7 @@
  *
  *  What a DOM emulator cannot prove: actual box overlap and horizontal overflow at the widths
  *  the HQ sidebar really runs at. The composer's hint was `flex: none` + nowrap in a lead that
- *  may shrink below its content, so at ~460px it painted over Attach/Camera/Send. Pinned here
+ *  may shrink below its content, so at ~460px it painted over Attach/Camera/Send (now Attach/Send). Pinned here
  *  on both projects: the hint's box never intersects a control's box, the row never overflows
  *  the panel, and the full hint still shows where there is room for it.
  */
@@ -81,7 +81,7 @@ for (const width of [390, 460]) {
     await page.goto("/");
     const panel = await openAsk(page);
     const boxes = [];
-    for (const id of ["ask-attach", "ask-camera", "composer-send"]) {
+    for (const id of ["ask-attach", "composer-send"]) {
       const el = panel.getByTestId(id);
       await expect(el).toBeVisible();
       boxes.push((await el.boundingBox())!);
@@ -114,7 +114,7 @@ test("on a wide desktop the sidebar hint shows what fits and nothing overlaps", 
   await expect(hint).toContainText("Enter to send");
   expect((await hint.innerText()).includes("Shift + Enter")).toBe(false);
   const hb = (await hint.boundingBox())!;
-  for (const id of ["ask-attach", "ask-camera", "composer-send"]) {
+  for (const id of ["ask-attach", "composer-send"]) {
     const b = (await panel.getByTestId(id).boundingBox())!;
     expect(intersects(hb, b)).toBe(false);
   }

@@ -620,7 +620,7 @@
 }
 
 /* ---- shared files (#1707) ------------------------------------------------------------------
- * Staged pills above the composer and the composer's Attach / Camera plates. The buttons are
+ * Staged pills above the composer and the composer's Attach plate. The buttons are
  * the shared `ui/actionButton.module.css` variants (NIGHTJAR §6, docs/design.md): one primitive,
  * never a look-alike. A component sheet keeps only layout here. */
 .iconBtn {

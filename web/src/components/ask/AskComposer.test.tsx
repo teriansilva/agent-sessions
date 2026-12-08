@@ -130,13 +130,14 @@ test("while a file uploads, Send is blocked and a blocked attempt never fires la
   await waitFor(() => expect(onAsk).toHaveBeenCalledTimes(1));
 });
 
-test("the camera picker is the OS capture picker and takes only images", () => {
+test("one Attach plate takes files and photos — no separate camera control", () => {
   mount();
-  const cam = screen.getByTestId("ask-camera-input") as HTMLInputElement;
-  expect(cam.getAttribute("accept")).toBe("image/*");
-  expect(cam.getAttribute("capture")).toBe("environment");
-  // Attach, by contrast, takes anything
+  expect(screen.queryByTestId("ask-camera")).toBeNull();
+  expect(screen.queryByTestId("ask-camera-input")).toBeNull();
+  expect(screen.getByTestId("ask-attach").getAttribute("aria-label")).toBe("Attach file or photo");
+  // a plain picker: any type, several at once, no capture (a phone's sheet offers the camera)
   const all = screen.getByTestId("ask-attach-input") as HTMLInputElement;
+  expect(all.hasAttribute("capture")).toBe(false);
   expect(all.getAttribute("accept")).toBeNull();
   expect(all.hasAttribute("multiple")).toBe(true);
 });

@@ -6,8 +6,8 @@
  *  a native `/api/…` src), that the text card's View opens a scrollable excerpt and its Download
  *  is a real download, that the three card kinds render identically for the just-sent turn and on
  *  a reload (the conversation is durable), that a failed pill blocks Send AND Enter until the
- *  labeled removal, and that a long file name never scrolls a phone sideways. The camera input is
- *  the OS capture picker (`accept="image/*" capture="environment"`) — no getUserMedia prompt.
+ *  labeled removal, and that a long file name never scrolls a phone sideways. There is ONE Attach
+ *  plate: a plain picker whose phone sheet offers the camera — no getUserMedia prompt.
  *
  *  On `main` this spec is RED: the composer has no Attach/Camera controls and the thread renders
  *  no attachment cards. It goes green with the feature and stays as its guard.
@@ -207,17 +207,17 @@ test("the cards survive a reload — the conversation is durable", async ({ page
   );
 });
 
-test("attach stages a pill, Send carries it, and the camera picker is the OS capture picker", async ({
+test("one Attach plate (no separate camera) stages a pill, and Send carries it", async ({
   page,
 }) => {
   const fake = await mockShell(page);
   await page.goto("/");
   const panel = await openAsk(page);
 
-  // the camera input is the capture picker — no getUserMedia permission surface to manage
-  const cam = panel.getByTestId("ask-camera-input");
-  await expect(cam).toHaveAttribute("accept", "image/*");
-  await expect(cam).toHaveAttribute("capture", "environment");
+  // ONE plate: a plain picker whose phone sheet offers the camera — no second control
+  await expect(panel.getByTestId("ask-attach")).toBeVisible();
+  await expect(panel.getByTestId("ask-camera")).toHaveCount(0);
+  await expect(panel.getByTestId("ask-attach-input")).not.toHaveAttribute("capture", /.*/);
 
   // stage one through the real file input; the pill appears and settles on Ready
   await panel.getByTestId("ask-attach-input").setInputFiles({
@@ -234,6 +234,61 @@ test("attach stages a pill, Send carries it, and the camera picker is the OS cap
   await panel.getByTestId("composer-send").click();
   await expect(panel.getByTestId("ask-attachment").first()).toBeVisible();
   expect(fake.deleted ?? []).toEqual([]); // nothing else happened on the side
+});
+
+/** Fire a real `paste` on the composer's field with a clipboard built in the page. */
+async function pasteInto(
+  page: Page,
+  files: { name: string; type: string; bytes: number[] }[],
+  data: Record<string, string> = {},
+): Promise<boolean> {
+  return page.getByTestId("composer-input").evaluate(
+    (el, { files, data }) => {
+      const dt = new DataTransfer();
+      for (const [t, v] of Object.entries(data)) dt.setData(t, v);
+      for (const f of files) dt.items.add(new File([new Uint8Array(f.bytes)], f.name, { type: f.type }));
+      const ev = new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    },
+    { files, data },
+  );
+}
+
+test("a pasted screenshot stages a pill like a picked file, and Send carries it", async ({ page }) => {
+  await mockShell(page);
+  await page.goto("/");
+  const panel = await openAsk(page);
+  await panel.getByTestId("composer-input").focus();
+
+  const consumed = await pasteInto(page, [{ name: "image.png", type: "image/png", bytes: [...PNG] }]);
+  expect(consumed).toBe(true); // the paste became a file, not junk text in the field
+  const pill = panel.getByTestId("ask-staged-pill");
+  await expect(pill).toHaveCount(1);
+  await expect(pill).toContainText("image.png");
+  await expect(pill.getByTestId("ask-staged-state")).toHaveText("Ready");
+  await expect(panel.getByTestId("composer-input")).toHaveValue("");
+
+  await panel.getByTestId("composer-input").fill("what is this?");
+  await panel.getByTestId("composer-send").click();
+  await expect(panel.getByTestId("ask-attachment").first()).toBeVisible();
+});
+
+test("a rich-document paste (text + html + a rendered picture) stays text — no pill", async ({
+  page,
+}) => {
+  await mockShell(page);
+  await page.goto("/");
+  const panel = await openAsk(page);
+  await panel.getByTestId("composer-input").focus();
+
+  const consumed = await pasteInto(
+    page,
+    [{ name: "image.png", type: "image/png", bytes: [...PNG] }],
+    { "text/plain": "a\tb", "text/html": "<table><tr><td>a</td><td>b</td></tr></table>" },
+  );
+  expect(consumed).toBe(false); // the browser's own text paste goes ahead
+  await expect(panel.getByTestId("ask-staged-pill")).toHaveCount(0);
 });
 
 test("a named failure blocks Send and Enter until its labeled removal", async ({ page }) => {
