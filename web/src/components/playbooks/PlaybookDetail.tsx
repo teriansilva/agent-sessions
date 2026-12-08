@@ -1,5 +1,5 @@
 import { FileRow, Origin } from "../gallery/Shared";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import { ApiError, api } from "../../lib/api";
@@ -15,7 +15,7 @@ import type {
 import { PlaybookDialog } from "./PlaybookDialog";
 import { playbookProvenance, playbookSource } from "./playbookSource";
 import { ArrowLeft, Copy, Pencil, Share2, Star, Trash2 } from "lucide-react";
-import { LibraryShareDialog } from "../librarySharing/LibraryShareDialog";
+import { LibraryShareDialog } from "../librarySharing/lazySheets";
 import { MirrorNote } from "../librarySharing/MirrorNote";
 import { mirrorOf, useLibraryShared } from "../librarySharing/useLibraryShared";
 import type { RowMenuEntry } from "../sidebar/RowMenu";
@@ -308,15 +308,17 @@ export function PlaybookDetailPage({ id }: { id: string }) {
       )}
       {importer.dialog}
       {exporter.dialog}
-      {sharing && pb && (
-        <LibraryShareDialog
-          kind="playbook"
-          id={pb.id}
-          title={pb.name || pb.id}
-          returnFocusTo={sharing}
-          onClose={() => setSharing(null)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {sharing && pb && (
+          <LibraryShareDialog
+            kind="playbook"
+            id={pb.id}
+            title={pb.name || pb.id}
+            returnFocusTo={sharing}
+            onClose={() => setSharing(null)}
+          />
+        )}
+      </Suspense>
       {deleting && pb && (
         <PlaybookDialog
           tag="Delete playbook"

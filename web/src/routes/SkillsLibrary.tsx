@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Copy, GalleryHorizontal, Pencil, Plus, Share2 } from "lucide-react";
 import { api } from "../lib/api";
@@ -37,7 +37,7 @@ import { beginOperation, finishOperation, errorText, ownValue } from "../compone
 import buttons from "../components/ui/actionButton.module.css";
 import styles from "../components/gallery/gallery.module.css";
 import { localBase, SHARED_VIEW, type MirroredItem } from "../lib/librarySharing";
-import { LibraryShareDialog } from "../components/librarySharing/LibraryShareDialog";
+import { LibraryShareDialog } from "../components/librarySharing/lazySheets";
 import { MirrorNote } from "../components/librarySharing/MirrorNote";
 import { SharedWithMe } from "../components/librarySharing/SharedWithMe";
 import { skillCopyId } from "../components/librarySharing/localCopy";
@@ -472,15 +472,17 @@ function Editor({
     >
       <LeaveGuard dirty={dirty || busy} released={released} />
       {mirror && <MirrorNote kind="skill" mirror={mirror} />}
-      {sharing && (
-        <LibraryShareDialog
-          kind="skill"
-          id={base.id}
-          title={title}
-          returnFocusTo={sharing}
-          onClose={() => setSharing(null)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {sharing && (
+          <LibraryShareDialog
+            kind="skill"
+            id={base.id}
+            title={title}
+            returnFocusTo={sharing}
+            onClose={() => setSharing(null)}
+          />
+        )}
+      </Suspense>
       <Origin
         value={base.gallery_origin}
         kind="skill"

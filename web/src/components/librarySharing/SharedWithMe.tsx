@@ -1,5 +1,5 @@
 import { ArrowRight, Copy, Download, FileText, GitCompare, Unlink, WifiOff, Workflow } from "lucide-react";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, api } from "../../lib/api";
 import {
@@ -21,7 +21,7 @@ import btn from "../ui/actionButton.module.css";
 import lib from "../library/library.module.css";
 import own from "./librarySharing.module.css";
 import { makeLocalCopy } from "./localCopy";
-import { UpdateReview } from "./UpdateReview";
+import { UpdateReview } from "./lazySheets";
 import { useLibraryShared } from "./useLibraryShared";
 
 function message(e: unknown, fallback: string): string {
@@ -276,15 +276,17 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
         </div>
       )}
       {exporter.dialog}
-      {reviewing && (
-        <UpdateReview
-          item={reviewing.item}
-          owner={owner}
-          returnFocusTo={reviewing.from}
-          onClose={() => setReviewing(null)}
-          onSettled={() => void shared.reload()}
-        />
-      )}
+      <Suspense fallback={null}>
+        {reviewing && (
+          <UpdateReview
+            item={reviewing.item}
+            owner={owner}
+            returnFocusTo={reviewing.from}
+            onClose={() => setReviewing(null)}
+            onSettled={() => void shared.reload()}
+          />
+        )}
+      </Suspense>
       {stopping && (
         <PlaybookDialog
           tag="Stop syncing"

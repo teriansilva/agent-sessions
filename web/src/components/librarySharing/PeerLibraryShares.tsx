@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { Suspense, useCallback, useEffect, useId, useState } from "react";
 import { ApiError, api } from "../../lib/api";
 import { shortDate } from "../../lib/federation";
 import {
@@ -16,7 +16,7 @@ import btn from "../ui/actionButton.module.css";
 import styles from "../federation/Peers.module.css";
 import { useAnswerFence } from "../federation/useAnswerFence";
 import own from "./librarySharing.module.css";
-import { UpdateReview } from "./UpdateReview";
+import { UpdateReview } from "./lazySheets";
 
 type Confirm =
   | { what: "revoke"; grant: LibraryGrant; from: HTMLElement }
@@ -326,15 +326,17 @@ export function PeerLibraryShares({
           </p>
         </PlaybookDialog>
       )}
-      {reviewing && (
-        <UpdateReview
-          item={reviewing.item}
-          owner={owner}
-          returnFocusTo={reviewing.from}
-          onClose={() => setReviewing(null)}
-          onSettled={onChanged}
-        />
-      )}
+      <Suspense fallback={null}>
+        {reviewing && (
+          <UpdateReview
+            item={reviewing.item}
+            owner={owner}
+            returnFocusTo={reviewing.from}
+            onClose={() => setReviewing(null)}
+            onSettled={onChanged}
+          />
+        )}
+      </Suspense>
     </Disclosure>
   );
 }
