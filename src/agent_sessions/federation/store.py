@@ -79,7 +79,7 @@ from . import fence, identity
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 BUSY_TIMEOUT_MS = 5000
 #: How long the pre-migration backup (`_backup`) keeps retrying a source it cannot lock (#2240).
 #: Without it SQLite's backup retries a busy source with no end of its own, so with no request
@@ -649,6 +649,17 @@ _SCHEMA_V7 = (
 _SCHEMA_V8 = (
     "ALTER TABLE grants ADD COLUMN guardrails TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE peer_turns ADD COLUMN preamble TEXT",
+)
+
+
+#: #2500 P3: a delivered copy is a scalar secret or a secret FILE. ``kind`` says which;
+#: ``file_name`` (validated display text, the name a tool may need) and ``file_size`` are a
+#: file's only metadata. Existing rows are scalars. (Schema 9: #2518/#2525 took 8.)
+_SCHEMA_V9 = (
+    "ALTER TABLE variable_mirrors ADD COLUMN kind TEXT NOT NULL DEFAULT 'secret'"
+    " CHECK (kind IN ('secret', 'secret_file'))",
+    "ALTER TABLE variable_mirrors ADD COLUMN file_name TEXT",
+    "ALTER TABLE variable_mirrors ADD COLUMN file_size INTEGER",
 )
 
 
@@ -1534,6 +1545,7 @@ class Store:
                     (6, _SCHEMA_V6),
                     (7, _SCHEMA_V7),
                     (8, _SCHEMA_V8),
+                    (9, _SCHEMA_V9),
                 ):
                     if v < step:
                         for stmt in statements:

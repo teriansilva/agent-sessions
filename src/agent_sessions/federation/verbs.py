@@ -29,7 +29,8 @@ owner before it believes anything.
 
 Delivered secrets (#2500 P1, handlers in :mod:`secret_delivery`): ``variable.deliver``,
 ``variable.renew`` and ``variable.revoke`` are the OWNER's frames to the receiver, and
-``variable.ack`` is the receiver's acknowledgement after durable application. They address a
+``variable.ack`` is the receiver's acknowledgement after durable application; ``variable.fetch``
+(P3) is the receiver asking the owner for one chunk of a shared secret FILE. They address a
 copy by grant id and ``variable_uid`` only; the receiver stores it under a namespaced id of the
 authenticated peer, never under a name or target from the payload.
 Library sharing (#2128, handlers in :mod:`library`): ``library.list`` (the caller's own live
@@ -554,6 +555,7 @@ PEER = _table(
     ("variable.renew", secret_delivery.renew_args, secret_delivery.variable_renew),
     ("variable.revoke", secret_delivery.revoke_args, secret_delivery.variable_revoke),
     ("variable.ack", secret_delivery.ack_args, secret_delivery.variable_ack),
+    ("variable.fetch", secret_delivery.fetch_args, secret_delivery.variable_fetch),
     # Library items shared with a peer (#2128). The first two are answered by the OWNER (each
     # checked against its library grant on every call); `library.changed` is the owner's hint
     # to the RECEIVER and carries no data.

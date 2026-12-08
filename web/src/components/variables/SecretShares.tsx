@@ -32,6 +32,7 @@ import {
 } from "../../lib/secretShares";
 import type { SharedVariable } from "../../types/variables";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
+import { formatSize } from "./secretFile";
 import buttons from "../ui/actionButton.module.css";
 import vstyles from "../../routes/Variables.module.css";
 import s from "./SecretShares.module.css";
@@ -80,47 +81,69 @@ function Choice({ label, options, value, onChange, disabled }: {
   );
 }
 
-/** Share ONE secret with ONE paired instance. Confirms only with an instance chosen and the
- *  operator's explicit word (`accept_risk: true` is sent only then). */
-export function ShareSecretDialog({ variable, peers, returnFocusTo, onClose, onShared }: {
-  variable: SharedVariable;
+/** Share secrets with ONE paired instance: one secret, or (#2500 P3) an explicit selection
+ *  of a collection's secrets, nothing pre-selected. Each selected secret is its own grant (one
+ *  grant per value). Confirms only with an instance, at least one secret and the operator's
+ *  explicit word (`accept_risk: true` is sent only then). */
+export function ShareSecretDialog({ variables, collection, peers, returnFocusTo, onClose, onShared }: {
+  variables: readonly SharedVariable[];
+  /** The collection the choice comes from (a multi-select); absent for one secret. */
+  collection?: string;
   peers: readonly FederationPeer[];
   returnFocusTo?: HTMLElement | null;
   onClose: () => void;
-  onShared: (g: VariableGrant) => void;
+  onShared: (grants: VariableGrant[], failed: { name: string; error: string }[]) => void;
 }) {
   const trusted = peers.filter((p) => p.state === "trusted");
+  const single = collection === undefined && variables.length === 1;
   const [peer, setPeer] = useState(trusted.length === 1 ? trusted[0].peer_id : "");
   const [lease, setLease] = useState<string>(DEFAULT_LEASE);
   const [ends, setEnds] = useState<string>(DEFAULT_END);
   const [ack, setAck] = useState(false);
+  const [chosen, setChosen] = useState<string[]>(single && variables[0].id ? [variables[0].id] : []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const name = peer ? peerName(peers, peer) : "The other instance";
+  const selected = variables.filter((v) => v.id && chosen.includes(v.id));
+  const ready = canShare(peer, ack) && selected.length > 0;
   const share = async () => {
-    if (!canShare(peer, ack) || !variable.id) return;
+    if (!ready) return;
     setBusy(true);
     setError("");
-    try {
-      const r = await api.createVariableGrant({
-        variable_id: variable.id,
-        peer_id: peer,
-        expires_in: Number(ends),
-        lease_seconds: Number(lease),
-        accept_risk: true,
-      });
-      onShared(r.grant);
-    } catch (e) {
-      setError(message(e));
-      setBusy(false);
+    const made: VariableGrant[] = [];
+    const failed: { name: string; error: string }[] = [];
+    // One grant per secret, one after another: each is its own consent record and its own
+    // refusal; a refusal of one never undoes another.
+    for (const v of selected) {
+      try {
+        const r = await api.createVariableGrant({
+          variable_id: v.id!,
+          peer_id: peer,
+          expires_in: Number(ends),
+          lease_seconds: Number(lease),
+          accept_risk: true,
+        });
+        made.push(r.grant);
+      } catch (e) {
+        failed.push({ name: v.name, error: message(e) });
+      }
     }
+    if (made.length === 0 && failed.length > 0) {
+      setError(failed.map((f) => `${f.name}: ${f.error}`).join(" · "));
+      setBusy(false);
+      return;
+    }
+    onShared(made, failed);
   };
+  const title = single
+    ? `Share “${variables[0].name}” with a paired instance`
+    : `Share secrets from “${collection ?? "the library"}” with a paired instance`;
   return (
     <ConfirmDialog
-      tag={`SECRET // ${variable.name}`}
-      title={`Share “${variable.name}” with a paired instance`}
-      confirmLabel={busy ? "Sharing…" : "Share secret"}
-      confirmDisabled={!canShare(peer, ack) || busy}
+      tag={single ? `SECRET // ${variables[0].name}` : `COLLECTION // ${collection ?? ""}`}
+      title={title}
+      confirmLabel={busy ? "Sharing…" : single ? "Share secret" : `Share ${selected.length || ""} secret${selected.length === 1 ? "" : "s"}`.replace("  ", " ")}
+      confirmDisabled={!ready || busy}
       busy={busy}
       onCancel={onClose}
       onConfirm={() => void share()}
@@ -140,6 +163,28 @@ export function ShareSecretDialog({ variable, peers, returnFocusTo, onClose, onS
         </select>
       </label>
       {trusted.length === 0 && <p className={s.lead}>Pair an instance in Settings → Peers first.</p>}
+      {!single && (
+        <fieldset className={s.choose} data-testid="share-secret-choice">
+          <legend>Secrets to share</legend>
+          <p className={s.lead}>
+            Choose each one. Only the secrets you tick are shared, each as its own share; the collection
+            itself, its other variables and later additions are not.
+          </p>
+          {variables.map((v) => (
+            <label key={v.id} className={s.ack}>
+              <input
+                type="checkbox"
+                checked={!!v.id && chosen.includes(v.id)}
+                disabled={busy}
+                onChange={(e) =>
+                  setChosen(e.target.checked ? [...chosen, v.id!] : chosen.filter((id) => id !== v.id))
+                }
+              />
+              <span>{v.name}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <div className={s.field}>
         <span>They can</span>
         <p className={s.lead}><b>Use it.</b> {USE_LINE}</p>
@@ -150,8 +195,9 @@ export function ShareSecretDialog({ variable, peers, returnFocusTo, onClose, onS
       <p className={s.lead}>Ends {when(nowS() + Number(ends))}. You can revoke it sooner.</p>
       <div className={s.warnbox} data-testid="share-secret-warning">
         <p>
-          <b>{name} receives the value itself.</b> Revoking deletes their copy when they confirm. If they
-          are offline, it goes when the copy's lease ends, at the latest 2.5 minutes after.
+          <b>{name} receives {single ? "the value itself" : "the value of each secret you tick"}.</b> Revoking
+          deletes their copy when they confirm. If they are offline, it goes when the copy's lease ends, at
+          the latest 2.5 minutes after.
         </p>
         <p>{COOPERATIVE_LINE}</p>
       </div>
@@ -311,10 +357,13 @@ export function SecretSharing({ variable, grants, peers, disabled, onChanged, on
       )}
       {error && <p className={vstyles.error} role="alert">{error}</p>}
       <div className={s.actions}>
-        {live > 0 && (
+        {live > 0 && variable.kind === "secret" && (
           <button type="button" className={buttons.ghost} disabled={disabled} onClick={(e) => setDialog({ kind: "rotate", from: e.currentTarget })}>
             Rotate now…
           </button>
+        )}
+        {live > 0 && variable.kind === "secret_file" && (
+          <p className={s.hint}>To rotate it, replace the file above and save: every instance it is shared with gets the new file.</p>
         )}
         <button
           type="button"
@@ -327,7 +376,7 @@ export function SecretSharing({ variable, grants, peers, disabled, onChanged, on
       </div>
       {dialog?.kind === "share" && (
         <ShareSecretDialog
-          variable={variable}
+          variables={[variable]}
           peers={peers}
           returnFocusTo={dialog.from}
           onClose={() => setDialog(null)}
@@ -449,7 +498,7 @@ function CopyBindings({ copy, projects, peers, onChanged }: {
             >
               Unbind
             </button>
-            <p className={s.hint}>{bindingHint(pname, b.agent_access)}</p>
+            <p className={s.hint}>{bindingHint(pname, b.agent_access, copy.kind)}</p>
           </div>
         );
       })}
@@ -491,7 +540,7 @@ function CopyBindings({ copy, projects, peers, onChanged }: {
           <span id={`${ids}-access`}>Agents may ask for it</span>
         </span>
         <p className={`${s.hint} ${s.full}`}>
-          {access ? bindingHint("that project", true) : "Off: that project's MCP servers can use it as a credential, nothing else."} The name must be free in that project; a project's own variable of the same name always wins.
+          {access || copy.kind === "secret_file" ? bindingHint("that project", access, copy.kind) : "Off: that project's MCP servers can use it as a credential, nothing else."} The name must be free in that project; a project's own variable of the same name always wins.
         </p>
         <div className={`${s.actions} ${s.full}`}>
           <button type="submit" className={buttons.primary} disabled={busy || !project || !name}>
@@ -574,7 +623,10 @@ export function SharedWithYou({ copies, peers, projects, onChanged }: {
                 From {peerName(peers, c.peer_id)} <Chips chips={row.chips} />
               </span>
               <span className={s.actions}>
-                <span className={s.id}>secret {c.variable_uid.slice(0, 8)}</span>
+                <span className={s.id}>
+                  {c.kind === "secret_file" && c.file ? `file ${c.file.name} · ${formatSize(c.file.size)} · ` : "secret "}
+                  {c.variable_uid.slice(0, 8)}
+                </span>
                 <button
                   type="button"
                   className={buttons.ghost}

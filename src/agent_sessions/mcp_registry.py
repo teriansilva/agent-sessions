@@ -1135,6 +1135,8 @@ def resolve(
 
                 delivered = secret_delivery.bound_or_none(scope, need_access=False)
             holder = delivered.get(s["variable"])
+            if holder is not None and holder.get("kind") != "secret":
+                holder = None  # a delivered secret FILE is never a credential setting
             src = "delivered" if holder is not None else src
         sources[s["variable"]] = src
         if holder is None:

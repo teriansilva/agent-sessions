@@ -553,6 +553,40 @@ test("shared with you: bind into a project with agent access off, and turning it
   await waitFor(() => expect(mocked.bindSharedCopy).toHaveBeenCalledWith(copy.mirror_id, "atlas", { name: "deploy_token", agent_access: true }));
 });
 
+test("a collection's secrets are shared only as explicitly ticked, one grant each (P3)", async () => {
+  federated();
+  data.variables.push(variable({ id: "id-two", name: "stripe_key", kind: "secret", value: undefined, set: true }));
+  data.collections = [{ id: "c-deploy", name: "Deploy", variable_ids: ["id-tok", "id-two", "id-host"], created_at: 1, updated_at: 1 }];
+  mocked.createVariableGrant.mockImplementation(async (body) => ({ grant: grantOf({ variable_id: body.variable_id, status: "pending" }) }) as never);
+  show();
+  await userEvent.click(await screen.findByRole("button", { name: /^Deploy/ }));
+  await userEvent.click(await screen.findByRole("button", { name: "Share secrets…" }));
+  const dialog = await screen.findByTestId("share-secret-dialog");
+  const choice = within(dialog).getByTestId("share-secret-choice");
+  // Only the collection's secrets are offered, none ticked; the text variable is not there.
+  expect(within(choice).getAllByRole("checkbox").map(c => (c as HTMLInputElement).checked)).toEqual([false, false]);
+  expect(within(choice).queryByText("host")).toBeNull();
+  await userEvent.click(within(dialog).getByRole("checkbox", { name: /I understand/ }));
+  expect(within(dialog).getByRole("button", { name: /^Share/ })).toBeDisabled();
+  await userEvent.click(within(choice).getByRole("checkbox", { name: "stripe_key" }));
+  await userEvent.click(within(dialog).getByRole("button", { name: "Share 1 secret" }));
+  await waitFor(() => expect(mocked.createVariableGrant).toHaveBeenCalledTimes(1));
+  expect(mocked.createVariableGrant).toHaveBeenCalledWith(expect.objectContaining({ variable_id: "id-two", accept_risk: true }));
+  expect(await screen.findByText(/Shared “stripe_key”/)).toBeInTheDocument();
+});
+
+test("a secret file is shareable, and the receiver sees a file copy with its own hint (P3)", async () => {
+  const copy = { mirror_id: `peer-aaaaaaaa-${"1".repeat(32)}`, peer_id: PEER.peer_id, grant_id: "G".repeat(22), variable_uid: "77aa01be".padEnd(32, "0"), revision: 1, lease_until: 1_900_090_000, state: "live", kind: "secret_file", file: { name: "AuthKey.p8", size: 257 }, bindings: [{ project_id: "atlas", name: "deploy_key", agent_access: false }] };
+  federated([], [copy]);
+  data.variables.push(variable({ id: "id-file", name: "asc_key", kind: "secret_file", value: undefined, set: true, file: { name: "AuthKey.p8", size: 257 } }));
+  show();
+  expect(await screen.findByRole("button", { name: "Share asc_key" })).toBeInTheDocument();
+  await userEvent.click(screen.getByTestId("rail-shared-with-you"));
+  const row = await screen.findByTestId("copy-row");
+  expect(row).toHaveTextContent("file AuthKey.p8 · 257 B");
+  expect(within(row).getByTestId("copy-binding")).toHaveTextContent("Nothing in Atlas iOS uses the file until agents may ask for it.");
+});
+
 // Hermes 9476: a NEW binding with agent access asks first too, and Cancel sends nothing.
 test("a new binding with agent access on is sent only from the confirmation; Cancel sends nothing", async () => {
   const copy = { mirror_id: `peer-aaaaaaaa-${"0".repeat(32)}`, peer_id: PEER.peer_id, grant_id: "G".repeat(22), variable_uid: "0a1b2c3d".padEnd(32, "0"), revision: 3, lease_until: 1_900_090_000, state: "live", bindings: [] as unknown[] };

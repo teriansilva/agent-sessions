@@ -570,16 +570,16 @@ async def library_list(channel: ch.Channel, args: dict) -> dict:
 
 
 # ── library.fetch ─────────────────────────────────────────────────────
-def chunk(built: Built, offset: int, *, limit: int = CHUNK_BYTES) -> dict:
-    """The answer for ``offset``: at most ``limit`` raw bytes, halved until the whole answer,
-    as the channel encodes it, fits :data:`BUDGET`. Measured, not estimated."""
-    size = built.size
+def fit_chunk(data: bytes, offset: int, head: dict, *, limit: int = CHUNK_BYTES) -> dict:
+    """THE chunking rule of a transfer over the peer channel (#2128; reused for #2500's secret
+    files): ``head`` plus ``size``, ``offset`` and at most ``limit`` raw bytes of ``data`` from
+    ``offset`` as ``data`` (base64), halved until the whole answer, as the channel encodes it,
+    fits :data:`BUDGET`. Measured, not estimated."""
     while True:
-        part = built.data[offset : offset + limit]
+        part = data[offset : offset + limit]
         result = {
-            "content": built.content,
-            "digest": built.digest,
-            "size": size,
+            **head,
+            "size": len(data),
             "offset": offset,
             "data": base64.b64encode(part).decode("ascii"),
         }
@@ -588,6 +588,13 @@ def chunk(built: Built, offset: int, *, limit: int = CHUNK_BYTES) -> dict:
         limit //= 2
         if limit < 1024:  # pragma: no cover — base64 of 1 KiB always fits
             raise ch.VerbError(UNAVAILABLE)
+
+
+def chunk(built: Built, offset: int, *, limit: int = CHUNK_BYTES) -> dict:
+    """The answer for ``offset`` of one build (:func:`fit_chunk`)."""
+    return fit_chunk(
+        built.data, offset, {"content": built.content, "digest": built.digest}, limit=limit
+    )
 
 
 def _current(grant: store.LibraryGrant) -> Built:

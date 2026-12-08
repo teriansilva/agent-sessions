@@ -93,7 +93,7 @@ export default function Variables() {
   const [grants, setGrants] = useState<VariableGrant[]>([]);
   const [copies, setCopies] = useState<SharedCopies | null>(null);
   const [peers, setPeers] = useState<FederationPeer[]>([]);
-  const [sharing, setSharing] = useState<null | { variable: SharedVariable; from: HTMLElement }>(null);
+  const [sharing, setSharing] = useState<null | { variables: SharedVariable[]; collection?: string; from: HTMLElement }>(null);
   const loadShares = useCallback(async () => {
     const settle = <T,>(read: () => Promise<T>) => Promise.resolve().then(read);
     const [g, c, f] = await Promise.allSettled([settle(() => api.variableGrants()), settle(() => api.sharedCopies()), settle(() => api.federation())]);
@@ -196,6 +196,9 @@ export default function Variables() {
   const collected = new Set(collections.flatMap(c => c.variable_ids));
   const visible = variables.filter(v => (!collection || v.id !== null && collection.variable_ids.includes(v.id)) && (selected !== "uncollected" || !v.id || !collected.has(v.id)) && `${v.name} ${v.definition.label ?? ""} ${v.definition.help ?? ""}`.toLowerCase().includes(query.toLowerCase()));
   const locked = busy || editor !== null;
+  // A collection's secrets that may be shared (#2500 P3): stored, decryptable, global secrets.
+  const shareable = (v: SharedVariable) => (v.kind === "secret" || (v.kind === "secret_file" && !!v.file)) && !!v.id && v.set && !v.needs_reentry;
+  const shareableIn = (c: VariableCollection) => variables.filter(v => shareable(v) && c.variable_ids.includes(v.id!));
   const needsMigration = library?.migration_required ?? false;
   const conflict = error instanceof ApiError && error.status === 409 && !!(error.record as { current?: unknown } | undefined)?.current;
   const dependencies = error instanceof ApiError ? error.record as { dependants?: { id: string; name: string }[]; projects?: string[] } | undefined : undefined;
@@ -259,20 +262,23 @@ export default function Variables() {
             <button type="button" className={buttons.ghost} disabled={busy} onClick={() => dirty ? setDiscard(true) : closeEditor()}>Cancel</button>
             {editor.original && <button type="button" className={buttons.ghost} disabled={busy || needsMigration} onClick={e => setDeleting(editor.kind === "variable" ? { kind: "variable", row: editor.original!, returnTo: e.currentTarget } : { kind: "collection", row: editor.original!, returnTo: e.currentTarget })}>Delete {editor.kind}</button>}
           </div>
-          {editor.kind === "variable" && editor.original?.kind === "secret" && editor.original.id && <SecretSharing variable={editor.original} grants={grants} peers={peers} disabled={busy || dirty}
+          {editor.kind === "variable" && (editor.original?.kind === "secret" || editor.original?.kind === "secret_file") && editor.original.id && <SecretSharing variable={editor.original} grants={grants} peers={peers} disabled={busy || dirty}
             onChanged={() => void loadShares()}
             onRotated={() => { void loadShares(); closeEditor(); setNote(`Rotated “${editor.original?.name}”. The new value is on its way to every instance it is shared with.`); void load(); }} />}
         </form> : selected === "shared" ? <>
           <div className={styles.toolbar}><h2>Shared with you</h2></div>
           <SharedWithYou copies={copies} peers={peers} projects={projects} onChanged={() => void loadShares()} />
         </> : <>
-          <div className={styles.toolbar}><h2>{collection?.name ?? (selected === "uncollected" ? "Uncollected" : "All variables")}</h2>{collection && <button className={buttons.ghost} disabled={busy} onClick={() => editCollection(collection)}>Edit collection</button>}</div>
+          <div className={styles.toolbar}><h2>{collection?.name ?? (selected === "uncollected" ? "Uncollected" : "All variables")}</h2>{collection && <div className={styles.rowActions}>
+            {shareableIn(collection).length > 0 && peers.some(p => p.state === "trusted") && <button className={buttons.ghost} disabled={locked || needsMigration} onClick={e => setSharing({ variables: shareableIn(collection), collection: collection.name, from: e.currentTarget })}>Share secrets…</button>}
+            <button className={buttons.ghost} disabled={busy} onClick={() => editCollection(collection)}>Edit collection</button>
+          </div>}</div>
           <label className={styles.search}><Search size={16} aria-hidden="true" /><input aria-label="Search variables" placeholder="Search names and descriptions" value={query} onChange={e => setQuery(e.target.value)} /></label>
           {visible.map(v => <article className={styles.row} key={v.id ?? v.name} aria-label={v.name}>
             <div><div className={styles.name}>{v.kind === "secret" && <LockKeyhole size={14} aria-hidden="true" />}{v.kind === "secret_file" && <FileKey size={14} aria-hidden="true" />}<span>{v.name}</span>{v.agent_access && <span className={styles.chip} title="Agents in the projects that bind it can request it">Agents</span>}{(() => { const n = grants.filter(g => g.variable_id === v.id && g.state === "live").length; return n > 0 ? <span className={styles.chip} data-testid="shared-chip" title="Shared with paired instances">Shared · {n}</span> : null; })()}{imported.has(`variable:${v.name}`) && <ImportedMark />}</div><div className={styles.kind}>{v.kind === "secret" ? "Secret" : v.kind === "secret_file" ? <>Secret file{v.file ? <> · <span className={styles.fileCase}>{v.file.name}</span></> : null}</> : v.definition.value_type}{v.definition.label && v.definition.label !== v.name ? ` · ${v.definition.label}` : ""}</div></div>
             <div className={styles.value}>{v.needs_reentry ? "Needs re-entry" : !v.set ? "No global value" : v.kind === "secret_file" && v.file ? `Stored · hidden · ${formatSize(v.file.size)}` : v.kind !== "text" ? "Stored · hidden" : String(v.value)}</div>
             <div className={styles.rowActions}>
-              {v.kind === "secret" && v.id && v.set && !v.needs_reentry && peers.some(p => p.state === "trusted") && <button className={buttons.ghost} disabled={locked || needsMigration} aria-label={`Share ${v.name}`} onClick={e => setSharing({ variable: v, from: e.currentTarget })}>Share…</button>}
+              {shareable(v) && peers.some(p => p.state === "trusted") && <button className={buttons.ghost} disabled={locked || needsMigration} aria-label={`Share ${v.name}`} onClick={e => setSharing({ variables: [v], from: e.currentTarget })}>Share…</button>}
               <button className={buttons.ghost} disabled={busy || !v.id || needsMigration} aria-label={`Edit ${v.name}`} onClick={() => editVariable(v)}>Edit</button>
             </div>
           </article>)}
@@ -280,8 +286,13 @@ export default function Variables() {
         </>}
       </section>
     </div>}
-    {sharing && <ShareSecretDialog variable={sharing.variable} peers={peers} returnFocusTo={sharing.from} onClose={() => setSharing(null)}
-      onShared={() => { const name = sharing.variable.name; setSharing(null); setNote(`Shared “${name}”. Its state is in the secret's editor.`); void loadShares(); }} />}
+    {sharing && <ShareSecretDialog variables={sharing.variables} collection={sharing.collection} peers={peers} returnFocusTo={sharing.from} onClose={() => setSharing(null)}
+      onShared={(made, failed) => {
+        const names = made.map(g => sharing.variables.find(v => v.id === g.variable_id)?.name ?? g.variable_id);
+        setSharing(null);
+        setNote(`Shared ${names.map(n => `“${n}”`).join(", ")}. Each one's state is in its editor.${failed.length ? ` Not shared: ${failed.map(f => `${f.name} (${f.error})`).join(", ")}.` : ""}`);
+        void loadShares();
+      }} />}
     {(discard || blocker.state === "blocked") && <ConfirmDialog tag="UNSAVED CHANGES" title="Discard your changes?" confirmLabel="Discard changes" busy={busy} returnFocusTo={document.activeElement as HTMLElement} onCancel={() => { setDiscard(false); if (blocker.state === "blocked") blocker.reset(); }} onConfirm={() => { closeEditor(); if (blocker.state === "blocked") blocker.proceed(); }}><p>Your unsaved draft will be lost.</p></ConfirmDialog>}
     {deleting && <ConfirmDialog tag={`DELETE ${deleting.kind.toUpperCase()}`} title={`Delete “${deleting.row.name}”?`} confirmLabel={`Delete ${deleting.kind}`} danger busy={busy} returnFocusTo={deleting.returnTo} onCancel={() => { setDeleting(null); setError(null); }} onConfirm={remove}><p>{deleting.kind === "collection" ? "Its variables and stored values stay in the library." : "This removes the definition and stored value. Existing uses must be unbound first."}</p>{errorView}</ConfirmDialog>}
   </div>;

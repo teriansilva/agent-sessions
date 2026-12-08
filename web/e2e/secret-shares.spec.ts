@@ -41,7 +41,9 @@ async function boot(page: Page, theme: "light" | "dark") {
   const rows: Row[] = [
     { id: "id-tok", name: "deploy_token", kind: "secret", definition: { value_type: "text", label: "deploy_token" }, set: true, needs_reentry: false, agent_access: false, projects: [], created_at: 1, updated_at: 10 },
     { id: "id-host", name: "default_branch", kind: "text", definition: { value_type: "text", label: "default_branch" }, set: true, value: "main", created_at: 1, updated_at: 10 },
+    { id: "id-file", name: "asc_key", kind: "secret_file", definition: { value_type: "text", label: "asc_key" }, set: true, needs_reentry: false, agent_access: false, projects: [], file: { name: "AuthKey.p8", size: 257 }, created_at: 1, updated_at: 10 },
   ];
+  const collections = [{ id: "c-deploy", name: "Deploy", variable_ids: ["id-tok", "id-host", "id-file"], created_at: 1, updated_at: 1 }];
   await page.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
   await page.route("**/api/config", (r) => r.fulfill({ json: { csrf: "x", new_session_engines: [], terminal_backend: "ws", auth_mode: "none" } }));
   await page.route("**/api/version", (r) => r.fulfill({ json: { version: "test" } }));
@@ -61,7 +63,7 @@ async function boot(page: Page, theme: "light" | "dark") {
     const req = r.request();
     const path = new URL(req.url()).pathname;
     if (req.method() === "GET" && path === "/api/variables") {
-      return r.fulfill({ json: { variables: rows, collections: [], migration_required: false, limits: LIMITS } });
+      return r.fulfill({ json: { variables: rows, collections, migration_required: false, limits: LIMITS } });
     }
     if (req.method() === "GET" && path.endsWith("/access-log")) return r.fulfill({ json: { entries: [] } });
     if (req.method() === "PATCH") {
@@ -83,7 +85,8 @@ async function boot(page: Page, theme: "light" | "dark") {
       return r.fulfill({ json: { grants, risk: "", level: "use", value_max_bytes: 8192, default_expires_in: 604800, max_expires_in: 2592000, default_lease_seconds: 86400, max_lease_seconds: 604800, deletion_slack_s: 150 } });
     }
     if (method === "POST" && path === "/api/federation/variable-grants") {
-      const g = grant({ grant_id: "L".repeat(22), peer_id: QA, status: "pending", acked_revision: 0 });
+      const body = req.postDataJSON() as { variable_id: string };
+      const g = grant({ grant_id: `L${grants.length}`.padEnd(22, "L"), variable_id: body.variable_id, peer_id: QA, status: "pending", acked_revision: 0 });
       grants.unshift(g);
       return r.fulfill({ status: 201, json: { grant: g } });
     }
@@ -221,3 +224,26 @@ for (const theme of ["dark", "light"] as const) {
     await noHorizontalOverflow(page);
   });
 }
+
+test("collection: an explicit selection of its secrets, one grant each, files included (P3)", async ({ page }) => {
+  const { writes } = await boot(page, "dark");
+  await page.goto("/library/variables");
+  await page.getByRole("button", { name: /^Deploy/ }).click();
+  await page.getByRole("button", { name: "Share secrets…" }).click();
+  const dialog = page.getByTestId("share-secret-dialog");
+  const choice = dialog.getByTestId("share-secret-choice");
+  await expect(choice.getByRole("checkbox")).toHaveCount(2); // the secret and the file; never the text variable
+  for (const box of await choice.getByRole("checkbox").all()) await expect(box).not.toBeChecked();
+  await dialog.getByLabel("Instance").selectOption(QA);
+  await dialog.getByRole("checkbox", { name: /I understand/ }).check();
+  await expect(dialog.getByRole("button", { name: /^Share/ })).toBeDisabled();
+  await choice.getByRole("checkbox", { name: "deploy_token" }).check();
+  await choice.getByRole("checkbox", { name: "asc_key" }).check();
+  await targets(dialog.locator("label:has(input[type=checkbox])"));
+  await noHorizontalOverflow(page);
+  await dialog.getByRole("button", { name: "Share 2 secrets" }).click();
+  await expect(dialog).toHaveCount(0);
+  const made = writes.filter((w) => w.method === "POST" && w.path === "/api/federation/variable-grants");
+  expect(made.map((w) => (w.body as { variable_id: string }).variable_id)).toEqual(["id-tok", "id-file"]);
+  await expect(page.getByText(/Shared “deploy_token”, “asc_key”/)).toBeVisible();
+});

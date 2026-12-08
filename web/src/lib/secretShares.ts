@@ -63,6 +63,9 @@ export interface SharedCopy {
   revision: number;
   lease_until: number;
   state: "live" | "lapsed" | "needs_repair";
+  /** #2500 P3: a scalar secret or a secret FILE (its display name and size; never content). */
+  kind?: "secret" | "secret_file";
+  file?: { name: string; size: number } | null;
   bindings: SharedBinding[];
 }
 
@@ -185,6 +188,7 @@ function endedWords(g: VariableGrant): string {
   const at = g.ended_at ? ` ${when(g.ended_at)}` : "";
   if (g.end_reason === "expired") return `The share ended${at}.`;
   if (g.end_reason === "variable_gone") return `Ended${at}: the secret was deleted or is no longer a set secret.`;
+  if (g.end_reason === "sign_in") return `Ended${at}: the file became an MCP server's sign-in, and a sign-in is never shared.`;
   return `Revoked${at}.`;
 }
 
@@ -208,6 +212,8 @@ export function eventWords(e: VariableGrantEvent): string {
       return "the share ended";
     case "variable_gone":
       return "ended: the secret is gone";
+    case "sign_in":
+      return "ended: the file became a sign-in";
     case "revoke_acked":
       return "deletion confirmed";
     default:
@@ -284,7 +290,13 @@ export function refusalRow(
 }
 
 /** The hint under one binding: what the switch allows. */
-export function bindingHint(project: string, agentAccess: boolean): string {
+export function bindingHint(project: string, agentAccess: boolean, kind: SharedCopy["kind"] = "secret"): string {
+  if (kind === "secret_file") {
+    // A file is never a template value or an MCP credential setting (#2500 P3).
+    return agentAccess
+      ? `Agents in ${project} can ask for the file through the secrets tool (every use is logged).`
+      : `Nothing in ${project} uses the file until agents may ask for it.`;
+  }
   return agentAccess
     ? `Agents in ${project} can ask for it through the secrets tool (every use is logged), and template sends there can type it.`
     : `${project}'s MCP servers can use it as a credential. Agents and template sends cannot.`;

@@ -604,8 +604,9 @@ def _marker(rec: dict) -> str:
     file's revision and blob identity, or a digest of the sealed envelope (a fresh nonce on every
     seal). Never `updated_at`: a label, project or access edit bumps it without changing the
     bytes, and must not destroy a copy an agent is using (independent review of #1803)."""
-    if rec["kind"] == "secret_file":
+    if rec["kind"] == "secret_file" and not rec.get("federated"):
         # The revision restarts at 1 after a clear, so the blob's own identity is part of it.
+        # (A delivered file's marker is its copy, grant and committed revision, as a scalar's.)
         rev = f"{rec['file']['rev']}.{vault_files.identity(rec['id'], rec['file']['rev'])}"
     else:
         sealed = json.dumps(rec.get("secret"), sort_keys=True, separators=(",", ":"))

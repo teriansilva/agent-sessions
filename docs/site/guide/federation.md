@@ -308,7 +308,8 @@ offered for a terminal.
 
 ## Sharing a secret
 
-You can share one secret variable at a time with one paired instance. This is different from
+You can share a secret variable or a secret file with one paired instance, one secret at a
+time. This is different from
 sharing a session: the other instance receives the secret's **value**, sealed, and its agents use
 it there. Nothing else goes with it. A collection the secret belongs to and a template that uses
 it are not shared.
@@ -327,7 +328,14 @@ have a paired instance.
   - **Revoking:** deleted when they confirm, or at the latest at the time shown.
   - **Deleted** or **Lapsed:** the copy is gone.
 - **Revoke** ends a share. **Activity** lists what was sent and confirmed. **Rotate now…**
-  saves a new value, which reaches every instance the secret is shared with.
+  saves a new value, which reaches every instance the secret is shared with. For a secret file,
+  replace the file in its editor: the new file reaches them the same way.
+- **From a collection**, **Share secrets…** lists the collection's secrets with nothing ticked.
+  Each one you tick is shared on its own; the collection itself, its other variables and
+  anything added to it later are not.
+- **Limits:** a secret is at most 8 KiB and a secret file at most 256 KiB. An MCP server's
+  sign-in is never shared: a shared file that later becomes one stops being shared, and the
+  peer's copy is deleted.
 
 **On the receiving side (Library → Variables → Shared with you).** You never see the value, and
 the owner's name for the secret does not travel. Each row says which instance shared it, and
@@ -336,7 +344,8 @@ whether the copy is live, lapsed, waiting to be sent again, or refused because o
   **Use in project**. Nothing uses the secret until you do.
 - **Agents may ask for it** is off by default. Off, only that project's MCP servers can use it as
   a credential. On, which you confirm first, agents in that project can also ask for it through
-  the secrets tool (every use is logged), and template sends there can type it.
+  the secrets tool (every use is logged), and template sends there can type it. A shared **file**
+  is used only through the secrets tool, so nothing uses it while this is off.
 - **A revoked secret disappears** from the list, with its bindings.
 
 ## Ending a share
@@ -416,9 +425,9 @@ happened.
 - **Changing a skill or playbook a peer shares with you** (an Edit share), and keeping
   templates, variables or specialists in sync. Skills and playbooks are shared at Use from the
   Library (*Share with a peer…* on the item, *Shared with me* beside *Yours*, and Settings →
-  Peers); to change a shared copy, make a local copy. A single secret variable can be shared
-  with a peer under an explicit grant ([Sharing a secret](#sharing-a-secret)). Templates, other
-  variables and specialists move between installs as a file. See
+  Peers); to change a shared copy, make a local copy. A secret variable or secret file can be
+  shared with a peer under an explicit grant ([Sharing a secret](#sharing-a-secret)).
+  Templates, other variables and specialists move between installs as a file. See
   [Sharing specialists, skills & playbooks](/guide/sharing).
 - **Typing into a peer's terminal**, resizing it or reading its scrollback. A terminal is a
   screen to watch.

@@ -66,6 +66,7 @@ import base64
 import binascii
 import contextlib
 import fcntl
+import hashlib
 import json
 import logging
 import math
@@ -74,7 +75,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import template_secrets, variable_names
@@ -89,6 +90,15 @@ LEVEL = "use"
 #: leaves the rest of the 16 KiB OPEN for the envelope (:func:`admit` proves it per request).
 VALUE_MAX_BYTES = 8 * 1024
 VALUE_B64_MAX = 4 * math.ceil(VALUE_MAX_BYTES / 3)
+#: #2500 P3: the largest secret FILE delivered (the library's own cap, ``vault_files.MAX_BYTES``).
+#: A file never rides in an OPEN: ``variable.deliver`` names its size and SHA-256, and the
+#: receiver fetches the bytes with ``variable.fetch``, chunked like #2128's transfers.
+FILE_MAX_BYTES = 256 * 1024
+#: The raw bytes of one ``variable.fetch`` chunk before it is measured: #2128's transfer rule
+#: (``library.fit_chunk``: an answer that would not fit ``library.BUDGET`` with the channel's own
+#: serializer is halved).
+FETCH_CHUNK_BYTES = 144 * 1024
+SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 #: The receiver's latest-apply deadline: seconds on its monotonic clock between the frame's
 #: receipt and the durable commit. A handler held past it (gated, slow, or outliving the caller's
 #: timeout and RESET) refuses to commit.
@@ -262,19 +272,66 @@ def _value(args: dict) -> str:
         raise ch.BadArgs("value") from None
 
 
+def _file(args: dict) -> dict:
+    """A secret file's description in ``variable.deliver`` (#2500 P3): its size, its SHA-256
+    and its display name (validated as a library file name: printable, no path separator).
+    Never its bytes: those come by ``variable.fetch``."""
+    from .. import template_vars
+
+    raw = args.get("file")
+    if not isinstance(raw, dict) or set(raw) != {"size", "sha256", "name"}:
+        raise ch.BadArgs("file")
+    size, digest, name = raw["size"], raw["sha256"], raw["name"]
+    if type(size) is not int or not 1 <= size <= FILE_MAX_BYTES:
+        raise ch.BadArgs("file")
+    if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+        raise ch.BadArgs("file")
+    try:
+        clean = template_vars.file_name(name)
+    except template_vars.VariableError:
+        raise ch.BadArgs("file") from None
+    if clean != name:
+        raise ch.BadArgs("file")
+    return {"size": size, "sha256": digest, "name": name}
+
+
 def deliver_args(args: dict) -> dict:
-    """``variable.deliver``'s validator. The value leaves as ``value`` (text); nothing else."""
-    _only(args, *DELIVER_FIELDS)
+    """``variable.deliver``'s validator. A scalar's value leaves as ``value`` (text); a secret
+    file's description as ``file`` (its bytes are fetched, #2500 P3). Exactly one of the two."""
+    base = set(DELIVER_FIELDS) - {"value_b64"}
+    if set(args) not in (base | {"value_b64"}, base | {"file"}):
+        raise ch.BadArgs("arguments")
     from . import grants
 
-    return {
+    out = {
         "grant_id": _grant_id(args),
         "variable_uid": _uid(args),
         "revision": _count(args, "revision", 1, grants.REVISION_MAX),
         "renewal_seq": _count(args, "renewal_seq", 1, grants.REVISION_MAX),
         "lease_seconds": _count(args, "lease_seconds", 1, LEASE_MAX_S),
         "sent_at": _sent_at(args),
-        "value": _value(args),
+    }
+    if "file" in args:
+        out["file"] = _file(args)
+    else:
+        out["value"] = _value(args)
+    return out
+
+
+def fetch_args(args: dict) -> dict:
+    """``variable.fetch``'s validator (receiver → owner, #2500 P3): one chunk of the file of
+    ``(grant, revision, sha256)`` from ``offset``."""
+    _only(args, "grant_id", "revision", "sha256", "offset")
+    from . import grants
+
+    digest = args.get("sha256")
+    if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+        raise ch.BadArgs("sha256")
+    return {
+        "grant_id": _grant_id(args),
+        "revision": _count(args, "revision", 1, grants.REVISION_MAX),
+        "sha256": digest,
+        "offset": _count(args, "offset", 0, FILE_MAX_BYTES - 1),
     }
 
 
@@ -361,10 +418,14 @@ def _fsync_dir(d: Path) -> None:
         os.close(fd)
 
 
-def _write_pending(st: store.Store, mirror_id: str, grant_id: str, rev: int, value: str) -> None:
-    """Step 1: the sealed value under ``(mirror, grant, revision)``, invisible to launches."""
+def _write_pending(
+    st: store.Store, mirror_id: str, grant_id: str, rev: int, value: str | bytes
+) -> None:
+    """Step 1: the sealed value (a scalar's UTF-8, a file's bytes) under ``(mirror, grant,
+    revision)``, invisible to launches."""
     d = _ensure_dir(st)
-    blob = template_secrets.seal_bytes(_aad(mirror_id, grant_id, rev), value.encode("utf-8"))
+    data = value.encode("utf-8") if isinstance(value, str) else value
+    blob = template_secrets.seal_bytes(_aad(mirror_id, grant_id, rev), data)
     final = d / _file_name(mirror_id, grant_id, rev, visible=False)
     tmp = d / f".tmp-{os.urandom(6).hex()}"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
@@ -388,6 +449,17 @@ def _flip(st: store.Store, mirror_id: str, grant_id: str, rev: int) -> None:
 
 
 def _open_file(path: Path, *, checked: bool = False) -> str | None:
+    """A value file as text, or ``None`` (does not open, or a binary file)."""
+    data = _open_bytes(path, checked=checked)
+    if data is None:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _open_bytes(path: Path, *, checked: bool = False) -> bytes | None:
     m = _FILE_RE.fullmatch(path.name)
     if m is None:
         return None
@@ -399,19 +471,13 @@ def _open_file(path: Path, *, checked: bool = False) -> str | None:
         blob = b""
         while chunk := os.read(fd, 65536):
             blob += chunk
-            if len(blob) > VALUE_MAX_BYTES * 2 + 4096:
+            if len(blob) > FILE_MAX_BYTES + 4096:
                 return None
     finally:
         os.close(fd)
-    data = template_secrets.open_bytes(
+    return template_secrets.open_bytes(
         _aad(m.group(1), m.group(2), int(m.group(3))), blob, checked=checked
     )
-    if data is None:
-        return None
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
 
 
 def _destroy(path: Path) -> None:
@@ -596,7 +662,9 @@ def apply_deliver(st: store.Store, peer_id: str, a: dict, received: float) -> in
                     )
             return rev
         # A new value, a repair of the committed one, or a first delivery.
-        _write_pending(st, mirror_id, grant_id, rev, a["value"])
+        if "file" in a and not isinstance(a.get("data"), bytes):
+            raise Refusal("busy", "the file was not fetched")
+        _write_pending(st, mirror_id, grant_id, rev, a["data"] if "file" in a else a["value"])
         _step("after_pending")
         _step("before_commit")
         with st._write() as con:
@@ -624,15 +692,27 @@ def apply_deliver(st: store.Store, peer_id: str, a: dict, received: float) -> in
                     "DELETE FROM variable_bindings WHERE mirror_id = ? AND grant_id != ?",
                     (mirror_id, grant_id),
                 )
+            kind, fname, fsize = (
+                ("secret_file", a["file"]["name"], a["file"]["size"])
+                if "file" in a
+                else ("secret", None, None)
+            )
+            if now_row is not None and now_row["kind"] != kind:
+                # A variable's kind never changes under one id: a frame that says otherwise is
+                # not applied.
+                raise Refusal("conflict", "the copy is of another kind")
             con.execute(
                 "INSERT INTO variable_mirrors (mirror_id, peer_id, grant_id, variable_uid,"
-                " revision, renewal_seq, lease_until, needs_repair, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)"
+                " revision, renewal_seq, lease_until, needs_repair, created_at, updated_at,"
+                " kind, file_name, file_size)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)"
                 " ON CONFLICT (mirror_id) DO UPDATE SET grant_id = excluded.grant_id,"
                 " revision = excluded.revision, renewal_seq = excluded.renewal_seq,"
                 " lease_until = excluded.lease_until, needs_repair = 0,"
-                " updated_at = excluded.updated_at",
-                (mirror_id, peer_id, grant_id, uid, rev, seq, lease_until, now, now),
+                " updated_at = excluded.updated_at, file_name = excluded.file_name,"
+                " file_size = excluded.file_size",
+                (mirror_id, peer_id, grant_id, uid, rev, seq, lease_until, now, now)
+                + (kind, fname, fsize),
             )
         _step("after_row")
         _flip(st, mirror_id, grant_id, rev)
@@ -731,7 +811,7 @@ def _verified(path: Path) -> bool:
     sig = (s.st_ino, s.st_size, s.st_mtime_ns)
     if _VERIFIED.get(str(path)) == sig:
         return True
-    if _open_file(path) is None:
+    if _open_bytes(path) is None:  # bytes: a secret FILE need not be text
         _VERIFIED.pop(str(path), None)
         return False
     _VERIFIED[str(path)] = sig
@@ -861,11 +941,22 @@ def _why_not(row, now: float) -> str | None:
     return None
 
 
-def _committed_value(st: store.Store, row) -> str | None:
+def _committed_bytes(st: store.Store, row) -> bytes | None:
     path = _values_dir(st) / _file_name(
         row["mirror_id"], row["grant_id"], row["revision"], visible=True
     )
-    return _open_file(path)
+    return _open_bytes(path)
+
+
+def _committed_value(st: store.Store, row) -> str | None:
+    """A committed SCALAR value as text; ``None`` for a file or a value that does not open."""
+    if row["kind"] != "secret":
+        return None
+    data = _committed_bytes(st, row)
+    try:
+        return None if data is None else data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
 
 
 def resolve(st: store.Store, project_id: str, name: str, *, now: float | None = None) -> str:
@@ -882,6 +973,8 @@ def resolve(st: store.Store, project_id: str, name: str, *, now: float | None = 
     why = _why_not(rows[0], now)
     if why is not None:
         raise Unusable(why)
+    if rows[0]["kind"] != "secret":
+        raise Unusable("not_text")  # a delivered FILE reaches agents through the broker only
     value = _committed_value(st, rows[0])
     if value is None:
         raise Unusable("needs_repair")
@@ -895,7 +988,7 @@ def _holder(row, project_id: str) -> dict:
     return {
         "id": row["mirror_id"],
         "name": row["name"],
-        "kind": "secret",
+        "kind": row["kind"],
         "scope": "project",
         "project_id": project_id,
         "agent_access": bool(row["agent_access"]),
@@ -906,6 +999,12 @@ def _holder(row, project_id: str) -> dict:
             "grant": row["grant_id"],
             "revision": row["revision"],
         },
+        # A file keeps its own name for the copy a tool may need (validated on receipt).
+        **(
+            {"file": {"name": row["file_name"], "size": row["file_size"]}}
+            if row["kind"] == "secret_file"
+            else {}
+        ),
     }
 
 
@@ -984,14 +1083,19 @@ def value_for(st: store.Store, holder: dict, *, need_access: bool = True) -> byt
         marker.get("revision"),
     ):
         return None
-    value = _committed_value(st, row)
-    return None if value is None else value.encode("utf-8")
+    return _committed_bytes(st, row)
 
 
 def text_for(st: store.Store, holder: dict, *, need_access: bool) -> str | None:
-    """:func:`value_for` as text (a delivered value is always UTF-8). SERVER-ONLY."""
+    """:func:`value_for` of a SCALAR as text; ``None`` for a file (a template send or an MCP
+    credential never takes one). SERVER-ONLY."""
+    if holder.get("kind") != "secret":
+        return None
     raw = value_for(st, holder, need_access=need_access)
-    return None if raw is None else raw.decode("utf-8")
+    try:
+        return None if raw is None else raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
 
 
 def binding_names() -> set[str]:
@@ -1003,7 +1107,13 @@ def binding_names() -> set[str]:
         if not st.db_path.exists():
             return set()
         with st._read() as con:
-            return {r["name"] for r in con.execute("SELECT name FROM variable_bindings")}
+            return {
+                r["name"]
+                for r in con.execute(
+                    "SELECT b.name FROM variable_bindings b JOIN variable_mirrors m"
+                    " ON m.mirror_id = b.mirror_id WHERE m.kind = 'secret'"
+                )
+            }
     except Exception:  # noqa: BLE001 — unreadable: no delivered name is offered
         return set()
 
@@ -1061,6 +1171,12 @@ def _mirror_view(row, bindings: list, now: float) -> dict:
         "revision": row["revision"],
         "lease_until": row["lease_until"],
         "state": state,
+        "kind": row["kind"],
+        "file": (
+            {"name": row["file_name"], "size": row["file_size"]}
+            if row["kind"] == "secret_file"
+            else None
+        ),
         "bindings": [
             {
                 "project_id": b["project_id"],
@@ -1208,12 +1324,15 @@ def secret_values_checked(*, lenient: bool = False) -> list[str]:
         path = d / n
         if not path.exists():
             continue  # destroyed between the listing and the read
-        value = _open_file(path, checked=not lenient)
-        if value is None:
+        data = _open_bytes(path, checked=not lenient)
+        if data is None:
             if lenient or not path.exists():
                 continue
             raise RuntimeError("a delivered secret's file could not be read")
-        out.append(value)
+        try:
+            out.append(data.decode("utf-8"))
+        except UnicodeDecodeError:
+            continue  # a binary secret file contributes nothing (the documented residual)
     return out
 
 
@@ -1330,11 +1449,29 @@ def _library() -> list[dict] | None:
     return records
 
 
-def variable_state(uid: str, records: list[dict] | None = None) -> tuple[str, str | None]:
-    """``("ok", value)`` while ``uid`` is still a set, decryptable GLOBAL secret of the library;
-    ``("gone", None)`` when it no longer exists or is no longer a secret (or is unset);
-    ``("unreadable", None)`` when the store cannot be read in full or the value does not open
-    (decides nothing: the caller neither sends nor ends the grant). SERVER-ONLY."""
+@dataclass(frozen=True)
+class FileValue:
+    """A secret FILE's value as the owner delivers it (#2500 P3): its display name and bytes."""
+
+    name: str
+    data: bytes = field(repr=False)
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.data).hexdigest()
+
+
+def variable_state(
+    uid: str, records: list[dict] | None = None
+) -> tuple[str, str | FileValue | None]:
+    """``("ok", value)`` while ``uid`` is still a set, decryptable GLOBAL secret (text) or
+    secret FILE (a :class:`FileValue`, #2500 P3) of the library; ``("gone", None)`` when it no
+    longer exists or is no longer one of those (or is unset); ``("sign_in", None)`` when the file
+    holds an MCP server's sign-in NOW (a login is never shared, whenever it became one: the grant
+    ends); ``("unreadable", None)`` when the store or the MCP registry cannot be read in full or
+    the value does not open (decides nothing: the caller neither sends nor ends the grant).
+    Every owner-side use reads this: grant creation, ``grants.authorize``, ``prepare`` and each
+    ``variable.fetch`` chunk. SERVER-ONLY."""
     from .. import template_vars
 
     if records is None:
@@ -1342,12 +1479,42 @@ def variable_state(uid: str, records: list[dict] | None = None) -> tuple[str, st
     if records is None:
         return "unreadable", None
     rec = _library_record(records, uid)
-    if rec is None or rec.get("kind") != "secret" or rec.get("unset") or "secret" not in rec:
+    if rec is None or rec.get("unset"):
+        return "gone", None
+    if rec.get("kind") == "secret_file":
+        if "file" not in rec:
+            return "gone", None
+        login = _sign_in_state(rec.get("name", ""))
+        if login != "no":
+            return ("sign_in" if login == "yes" else "unreadable"), None
+        data = template_vars.file_bytes(rec)
+        if data is None:
+            return "unreadable", None
+        return "ok", FileValue(rec["file"]["name"], data)
+    if rec.get("kind") != "secret" or "secret" not in rec:
         return "gone", None
     value = template_vars._decrypt(rec)
     if value is None:
         return "unreadable", None
     return "ok", value
+
+
+def _sign_in_state(name: str) -> str:
+    """``"yes"`` when a library secret file of ``name`` holds an MCP server's sign-in (a refresh
+    token BattleLab renews for that server), ``"no"``, or ``"unknown"`` when the registry cannot
+    be read. Such a file is never shared: it is a login, not a value an operator typed."""
+    from .. import mcp_registry
+
+    try:
+        servers = mcp_registry.read()["servers"]
+        held = any(
+            (setting := mcp_registry.sign_in_setting(srv)) is not None
+            and setting.get("variable") == name
+            for srv in servers
+        )
+    except Exception:  # noqa: BLE001 — unknown, and the callers fail closed
+        return "unknown"
+    return "yes" if held else "no"
 
 
 def _event(con, grant_id: str, event: str, now: float, revision=None, seq=None) -> None:
@@ -1358,7 +1525,12 @@ def _event(con, grant_id: str, event: str, now: float, revision=None, seq=None) 
     )
 
 
-def _digest(grant_id: str, value: str) -> str:
+def _digest(grant_id: str, value: str | FileValue) -> str:
+    if isinstance(value, FileValue):
+        # A file: its name and its bytes' SHA-256 (a rename re-delivers too), keyed as a scalar.
+        return template_secrets.keyed_digest(
+            f"fed-variable-file:{grant_id}", f"{value.name}\0{value.sha256}"
+        )
     return template_secrets.keyed_digest(f"fed-variable:{grant_id}", value)
 
 
@@ -1407,11 +1579,20 @@ def create_variable_grant(
     state, value = variable_state(variable_id)
     if state == "unreadable":
         raise DeliveryError("unavailable", "the variables store can't be read right now", 503)
+    if state == "sign_in":
+        raise DeliveryError(
+            "not_shareable", "an MCP server's sign-in is a login and is never shared", 422
+        )
     if state != "ok" or value is None:
         raise DeliveryError(
-            "not_shareable", "only a saved secret variable of the library can be shared", 422
+            "not_shareable", "only a saved secret or secret file of the library can be shared", 422
         )
-    if len(value.encode("utf-8")) > VALUE_MAX_BYTES:
+    if isinstance(value, FileValue):
+        if len(value.data) > FILE_MAX_BYTES:
+            raise DeliveryError(
+                "too_large", f"a shared secret file is at most {FILE_MAX_BYTES} bytes", 413
+            )
+    elif len(value.encode("utf-8")) > VALUE_MAX_BYTES:
         raise DeliveryError("too_large", f"a shared secret is at most {VALUE_MAX_BYTES} bytes", 413)
     principal = store.principal_of(peer_id)
     now = _wall()
@@ -1678,7 +1859,7 @@ def _value_changed(g: VariableGrant, digest: str, records: list[dict] | None) ->
     if key not in _DIGESTS:
         state, value = variable_state(g.variable_id, records)
         if state != "ok" or value is None:
-            return state == "gone"  # a send attempt ends the grant (`prepare`)
+            return state in ("gone", "sign_in")  # a send attempt ends the grant (`prepare`)
         if any(k[1] != sig for k in _DIGESTS):
             _DIGESTS.clear()
         _DIGESTS[key] = _digest(g.grant_id, value)
@@ -1699,9 +1880,10 @@ def prepare(
     g = grants.authorize(st, grant_id, peer_id, None, kind=KIND, need=LEVEL)
     if g is None:
         state, _ = variable_state(_variable_of(st, grant_id) or "")
-        if state == "gone":
+        if state in ("gone", "sign_in"):
+            reason = "variable_gone" if state == "gone" else "sign_in"
             with st._write() as con:
-                _end(con, grant_id, "revoked", "variable_gone", _wall())
+                _end(con, grant_id, "revoked", reason, _wall())
         return None
     state, value = variable_state(g.variable_id)
     if state != "ok" or value is None:
@@ -1743,11 +1925,23 @@ def prepare(
         verb = "variable.renew"
         if action == "deliver":
             verb = "variable.deliver"
-            try:
-                args["value_b64"] = encode_value(value)
-            except TooLarge:
-                _event(con, grant_id, "refused:too_large", now, revision=revision)
-                return None
+            if isinstance(value, FileValue):
+                # #2500 P3: the description only; the receiver fetches the bytes
+                # (`variable.fetch`, chunked), bound to this revision and digest.
+                if len(value.data) > FILE_MAX_BYTES:
+                    _event(con, grant_id, "refused:too_large", now, revision=revision)
+                    return None
+                args["file"] = {
+                    "size": len(value.data),
+                    "sha256": value.sha256,
+                    "name": value.name,
+                }
+            else:
+                try:
+                    args["value_b64"] = encode_value(value)
+                except TooLarge:
+                    _event(con, grant_id, "refused:too_large", now, revision=revision)
+                    return None
         try:
             size = admit(verb, args)
         except TooLarge:
@@ -1946,11 +2140,96 @@ def refusals(st: store.Store) -> dict[str, dict]:
 # ── the verb handlers ─────────────────────────────────────────────────
 
 
+async def _fetch_file(channel: ch.Channel, args: dict) -> bytes:
+    """RECEIVER (#2500 P3). The bytes of the file ``args["file"]`` describes, fetched from the
+    owner chunk by chunk (``variable.fetch``), every chunk bound to ``(grant, revision,
+    sha256)``. Bounded by the announced size (itself at most :data:`FILE_MAX_BYTES`), and the
+    assembled bytes must be exactly that size with that SHA-256, or nothing is applied. Any
+    refusal or mismatch is a :class:`Refusal`; the owner tries again later."""
+    want = args["file"]
+    buf = bytearray()
+    while len(buf) < want["size"]:
+        try:
+            r = await channel.call(
+                "variable.fetch",
+                {
+                    "grant_id": args["grant_id"],
+                    "revision": args["revision"],
+                    "sha256": want["sha256"],
+                    "offset": len(buf),
+                },
+                timeout=CALL_TIMEOUT_S,
+            )
+        except ch.CallError:
+            raise Refusal("busy", "the file could not be fetched") from None
+        if not isinstance(r, dict) or r.get("offset") != len(buf) or r.get("size") != want["size"]:
+            raise Refusal("stale", "the file changed while it was fetched")
+        raw = r.get("data")
+        if not isinstance(raw, str) or not raw.isascii():
+            raise Refusal("stale", "a chunk did not decode")
+        try:
+            part = base64.b64decode(raw, validate=True)
+        except binascii.Error:
+            raise Refusal("stale", "a chunk did not decode") from None
+        if not part or len(buf) + len(part) > want["size"]:
+            raise Refusal("stale", "a chunk did not fit the announced size")
+        buf += part
+    data = bytes(buf)
+    if hashlib.sha256(data).hexdigest() != want["sha256"]:
+        raise Refusal("stale", "the file's digest does not match")
+    return data
+
+
+def fetch_chunk(data: bytes, offset: int, *, limit: int | None = None) -> dict:
+    """The answer for ``offset``: #2128's chunked transfer (``library.fit_chunk``), unchanged."""
+    from . import library
+
+    return library.fit_chunk(data, offset, {}, limit=FETCH_CHUNK_BYTES if limit is None else limit)
+
+
+async def variable_fetch(channel: ch.Channel, args: dict) -> dict:
+    """OWNER (#2500 P3). One chunk of a shared secret FILE, for the peer the grant names, at the
+    grant's CURRENT revision and the file's current SHA-256 only: anything else is ``stale`` and
+    the receiver gets the next delivery instead, so bytes of two revisions are never assembled.
+    The variable branch of ``grants.authorize`` on arrival and as the last await; every refusal
+    of the grant is the one code ``no_grant``."""
+    from . import grants
+
+    fed, peer_id = channel.context
+    st = fed.store
+    g = await asyncio.to_thread(
+        grants.authorize, st, args["grant_id"], peer_id, args["revision"], kind=KIND, need=LEVEL
+    )
+    if g is None:
+        raise ch.VerbError(NO_GRANT)
+    state, value = await asyncio.to_thread(variable_state, g.variable_id)
+    if state != "ok" or not isinstance(value, FileValue):
+        raise ch.VerbError("stale")
+    if g.revision != args["revision"] or value.sha256 != args["sha256"]:
+        raise ch.VerbError("stale")
+    if args["offset"] >= len(value.data):
+        raise ch.VerbError("stale")
+    result = fetch_chunk(value.data, args["offset"])
+    again = await asyncio.to_thread(
+        grants.authorize, st, args["grant_id"], peer_id, args["revision"], kind=KIND, need=LEVEL
+    )
+    if again is None:
+        raise ch.VerbError(NO_GRANT)
+    return result
+
+
 async def variable_deliver(channel: ch.Channel, args: dict) -> dict:
     """RECEIVER. Apply, then acknowledge (``variable.ack``) the revision that is now committed
-    and visible here, then answer. The handler's receipt time starts the apply window."""
+    and visible here, then answer. The handler's receipt time starts the apply window, which a
+    secret file's fetch (#2500 P3) counts against too."""
     received_at = _monotonic()
     fed, peer_id = channel.context
+    if "file" in args:
+        try:
+            args = {**args, "data": await _fetch_file(channel, args)}
+        except Refusal as exc:
+            log.info("federation: a shared secret file was not fetched (%s)", exc.reason)
+            raise ch.VerbError(exc.code) from None
     try:
         revision = await asyncio.to_thread(apply_deliver, fed.store, peer_id, args, received_at)
     except Refusal as exc:

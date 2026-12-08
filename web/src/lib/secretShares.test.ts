@@ -24,6 +24,7 @@ test("an offline pending copy names when it is deleted at the latest", () => {
 test("an ended grant is never revocable and says why it ended", () => {
   expect(grantRow(g({ state: "ended", status: "deleted", end_reason: "variable_gone", ended_at: 1.9e9 }), peer(true))).toMatchObject({ revocable: false, tone: "done" });
   expect(grantRow(g({ state: "ended", status: "deleted", end_reason: "variable_gone", ended_at: 1.9e9 }), peer(true)).line).toMatch(/secret was deleted/);
+  expect(grantRow(g({ state: "ended", status: "deleted", end_reason: "sign_in", ended_at: 1.9e9 }), peer(true)).line).toMatch(/sign-in is never shared/);
   expect(grantRow(g({ state: "ended", status: "lapsed" }), null).chips[0].text).toBe("LAPSED");
 });
 
