@@ -30,16 +30,16 @@
       "id": "opencode2",
       "label": "OpenCode 2",
       "publisher": "battlelab",
-      "version": "2.2.7"
+      "version": "2.4.5"
     },
     "install": {
       "authority": "github.com",
-      "digest": "sha256:89a6cee227b54bc011179c528a5e63176032462b1a5e21723b616801cddc2ca7",
+      "digest": "sha256:51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff",
       "entrypoint": "opencode",
       "kind": "tarball",
       "package": "@anomalyco/opencode",
       "platform": "linux-x64",
-      "version": "v2.2.7"
+      "version": "v2.4.5"
     },
     "instructions": {
       "files": [
@@ -111,8 +111,8 @@
     "artifacts": [
       {
         "destination": ".",
-        "sha256": "89a6cee227b54bc011179c528a5e63176032462b1a5e21723b616801cddc2ca7",
-        "url": "https://github.com/anomalyco/opencode/releases/download/v2.2.7/opencode-linux-x64-baseline.tar.gz"
+        "sha256": "51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff",
+        "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-x64-baseline.tar.gz"
       }
     ]
   }
