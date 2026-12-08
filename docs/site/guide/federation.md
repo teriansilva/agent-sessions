@@ -430,6 +430,9 @@ happened.
   under an explicit grant ([Sharing a secret](#sharing-a-secret)). Templates, other variables and
   specialists move between installs as a file. See
   [Sharing specialists, skills & playbooks](/guide/sharing).
+- **Adding to a peer's artifact repository** (Contribute) and repository tools for agents. A
+  paired instance can give you access to **read** a repository and copy its items
+  ([Artifact repositories](/guide/artifact-repositories)).
 - **Typing into a peer's terminal**, resizing it or reading its scrollback. A terminal is a
   screen to watch.
 - **A public link for a terminal session.** *Share → Public…* is listed but off for a terminal.

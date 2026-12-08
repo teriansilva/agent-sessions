@@ -959,8 +959,9 @@ async def test_over_the_real_channel_a_revoke_between_prepare_and_create_yields_
         with pytest.raises(continue_here.ContinueError):
             await continue_here.create(p.b, bound["handle"], p.a.peer_id, other.grant_id, cwd="/w")
         assert len(handoff._HANDLES) == 1
-        # all along, the owner was asked for reads only (its list again, after each refusal)
-        assert set(asked) == {"session.snapshot", "session.events", "share.list"}
+        # all along, the owner was asked for reads only (its list again, after each refusal);
+        # the dialer round's repository refresh (#2347, a read too) may land in between
+        assert set(asked) - {"repo.list"} == {"session.snapshot", "session.events", "share.list"}
 
 
 def test_the_routes_prepare_preview_and_create_and_take_nothing_else(auth_cfg, monkeypatch):

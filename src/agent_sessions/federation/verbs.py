@@ -40,6 +40,11 @@ chunk of ONE content revision's share-bundle bytes) are answered by the OWNER;
 grant (#2128 P3, handlers in :mod:`library_edit`) ``library.propose`` carries one chunk of a
 proposed change and ``library.proposal_status`` reads its receipt, both answered by the OWNER.
 No library verb takes a path or an item id: a shared item is addressed by its grant.
+
+Shared artifact repositories (#2347 P2, handlers in :mod:`repos`): ``repo.list``,
+``repo.items``, ``repo.manifest`` and ``repo.blob`` are answered by the repository's HOST, each
+behind its own repository grant (never a session grant), and only read. ``repo.changed`` is the
+host's hint to the receiver: no arguments, no data.
 """
 
 from __future__ import annotations
@@ -61,6 +66,7 @@ from . import (
     library_edit,
     notes,
     offers,
+    repos,
     secret_delivery,
     sharing,
     store,
@@ -622,4 +628,12 @@ PEER = _table(
         _library_proposal_status_args,
         library_edit.library_proposal_status,
     ),
+    # Shared artifact repositories, read access (#2347 P2). Answered by the repository's HOST,
+    # each behind a repository grant; `repo.blob` serves only a blob the granted item revision
+    # names, inside the bulk sub-budget. `repo.changed` is the host's data-free hint.
+    ("repo.list", repos.list_args, repos.repo_list),
+    ("repo.items", repos.items_args, repos.repo_items),
+    ("repo.manifest", repos.manifest_args, repos.repo_manifest),
+    ("repo.blob", repos.blob_args, repos.repo_blob),
+    ("repo.changed", _no_args, repos.repo_changed),
 )

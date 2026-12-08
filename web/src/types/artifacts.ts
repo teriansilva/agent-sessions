@@ -14,6 +14,19 @@ export interface ArtifactOrigin {
   mission_id: string | null;
 }
 
+/** A copy of a paired instance's repository item (#2347 P2): where it came from. Opening an item
+ *  of a peer's repository stores it here as a normal private artifact with this record (its
+ *  `origin` then reads engine `peer`, session key `peer:<peer_id>`, no folder). BattleLab never
+ *  shares such a copy publicly. An unreadable record is `{kind: "peer"}` alone. */
+export interface ArtifactProvenance {
+  kind: "peer";
+  peer_id?: string;
+  repo_id?: string;
+  repo_name?: string;
+  item_id?: string;
+  rev?: number;
+}
+
 /** One artifact as `GET /api/artifacts` lists it. `files` and `bytes` are its latest revision's. */
 export interface Artifact {
   id: string;
@@ -46,6 +59,8 @@ export interface Artifact {
   /** The file the stable link opens (null for a site without an index.html). Absent on a server
    *  from before #1932 P2. */
   entry?: string | null;
+  /** Set only on a copy from a paired instance's repository (#2347 P2); null or absent else. */
+  provenance?: ArtifactProvenance | null;
 }
 
 /** A public link's options (#2217), set when the link is made. Omitted = today's link. */

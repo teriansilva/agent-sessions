@@ -1,10 +1,12 @@
-/** One shared artifact repository, host side (#2347 P1, mockup frame 3 without its access parts,
- *  which come with peers): its storage against its quota, its items (kind, who added it, size,
- *  revision), Open (the item's latest revision, sandboxed like an artifact), "Add an artifact…",
- *  Remove item behind a confirm, and Delete repository. */
+/** One shared artifact repository, host side (#2347 P1 + P2, mockup frame 3): its storage against
+ *  its quota, its items (kind, who added it, size, revision), Open (the item's latest revision,
+ *  sandboxed like an artifact), "Add an artifact…", Remove item behind a confirm, Delete
+ *  repository, and "Who has access": the paired instances that may read it (level, until when),
+ *  End access behind a confirm, and "Give access…". The access half fails soft: with federation
+ *  off or unreadable it is not drawn and the rest of the page still is. */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, ExternalLink, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, ExternalLink, Plus, Trash2, UserPlus } from "lucide-react";
 
 import { ApiError, api } from "../lib/api";
 import { ARTIFACT_REPOS_PATH, hostedRepoItemPath } from "../lib/routes";
@@ -14,12 +16,15 @@ import type {
   ArtifactRepoItem,
   ArtifactRepoItemPage,
 } from "../types/artifacts";
+import type { RepoAccessList, RepoGrant } from "../types/remoteRepos";
 import { Callsign, Panel } from "../components/hud/Panel";
 import { Loader } from "../components/hud/Loader";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { KindTag } from "../components/artifacts/ArtifactBits";
 import { StoreGauge } from "../components/artifacts/StoreGauge";
 import { AddArtifactDialog } from "../components/artifacts/RepoDialogs";
+import { GiveAccessDialog } from "../components/artifacts/GiveAccessDialog";
+import { dayLabel, levelLabel } from "../components/artifacts/remoteRepoModel";
 import { useArtifactNames } from "../components/artifacts/useArtifactNames";
 import { ago, formatSize, revLabel } from "../components/artifacts/artifactModel";
 import { addedByLabel, itemsLabel, storageLabel } from "../components/artifacts/repoModel";
@@ -32,7 +37,8 @@ const message = (e: unknown) =>
 
 type Confirm =
   | { kind: "remove"; item: ArtifactRepoItem; returnTo: HTMLElement | null }
-  | { kind: "delete"; returnTo: HTMLElement | null };
+  | { kind: "delete"; returnTo: HTMLElement | null }
+  | { kind: "end"; grant: RepoGrant; returnTo: HTMLElement | null };
 
 export default function ArtifactRepo() {
   const { repoId = "" } = useParams();
@@ -46,6 +52,20 @@ export default function ArtifactRepo() {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  // Who may read it (#2347 P2); null = not read, or unreadable (federation off): not drawn.
+  const [access, setAccess] = useState<RepoAccessList | null>(null);
+  const [giving, setGiving] = useState<{ returnTo: HTMLElement | null } | null>(null);
+
+  const loadAccess = useCallback(
+    () =>
+      Promise.resolve()
+        .then(() => api.artifactRepoAccess(repoId))
+        .then(setAccess, () => setAccess(null)),
+    [repoId],
+  );
+  useEffect(() => {
+    void loadAccess();
+  }, [loadAccess]);
 
   const load = useCallback(
     () =>
@@ -97,6 +117,11 @@ export default function ArtifactRepo() {
         setStatus(`“${confirm.item.title}” is removed from ${repo.name}.`);
         setConfirm(null);
         await load();
+      } else if (confirm.kind === "end") {
+        await api.endRepoAccess(confirm.grant.grant_id);
+        setStatus(`${confirm.grant.peer_name || "That instance"} can no longer read ${repo.name}.`);
+        setConfirm(null);
+        await loadAccess();
       } else {
         await api.deleteArtifactRepo(repo.id);
         navigate(ARTIFACT_REPOS_PATH);
@@ -291,6 +316,53 @@ export default function ArtifactRepo() {
                 </button>
               </div>
             )}
+            {access && (
+              <section
+                className={styles.accessSection}
+                aria-labelledby="repo-access-head"
+                data-testid="repo-access"
+              >
+                <h2 className={styles.sh2} id="repo-access-head">
+                  Who has access
+                </h2>
+                {access.grants.length === 0 ? (
+                  <p className={styles.note} data-testid="repo-access-none">
+                    Only you. <b>Give access…</b> lets a paired instance read it.
+                  </p>
+                ) : (
+                  <ul className={styles.repoList} aria-label={`Who has access to ${repo.name}`}>
+                    {access.grants.map((g) => (
+                      <li key={g.grant_id} className={styles.accessRow} data-grant={g.grant_id}>
+                        <span className={styles.accessWho}>{g.peer_name || "A paired instance"}</span>
+                        <span className={styles.vis}>{levelLabel(g.level)}</span>
+                        <button
+                          type="button"
+                          className={styles.rowBtn}
+                          aria-label={`End access for ${g.peer_name || "this instance"}`}
+                          onClick={(e) =>
+                            setConfirm({ kind: "end", grant: g, returnTo: e.currentTarget })
+                          }
+                        >
+                          End access
+                        </button>
+                        <span className={styles.accessFacts}>until {dayLabel(g.expires_at)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className={styles.btnRow}>
+                  <button
+                    type="button"
+                    className={styles.primary}
+                    data-testid="repo-give-access"
+                    onClick={(e) => setGiving({ returnTo: e.currentTarget })}
+                  >
+                    <UserPlus size={14} aria-hidden="true" />
+                    Give access…
+                  </button>
+                </div>
+              </section>
+            )}
           </>
         )}
         <p className={styles.status} role="status">
@@ -310,15 +382,40 @@ export default function ArtifactRepo() {
           }}
         />
       )}
+      {giving && repo && access && (
+        <GiveAccessDialog
+          repo={repo}
+          access={access}
+          returnFocusTo={giving.returnTo}
+          onClose={() => setGiving(null)}
+          onGiven={(grant) => {
+            setGiving(null);
+            setStatus(
+              `${grant.peer_name || "That instance"} may read ${repo.name} until ${dayLabel(grant.expires_at)}.`,
+            );
+            void loadAccess();
+          }}
+        />
+      )}
       {confirm && repo && (
         <ConfirmDialog
-          tag={confirm.kind === "remove" ? "Remove item" : "Delete repository"}
+          tag={
+            confirm.kind === "remove"
+              ? "Remove item"
+              : confirm.kind === "end"
+                ? "End access"
+                : "Delete repository"
+          }
           title={
             confirm.kind === "remove"
               ? `Remove “${confirm.item.title}” from ${repo.name}?`
-              : `Delete the repository “${repo.name}”?`
+              : confirm.kind === "end"
+                ? `End ${confirm.grant.peer_name || "this instance"}’s access to ${repo.name}?`
+                : `Delete the repository “${repo.name}”?`
           }
-          confirmLabel={confirm.kind === "remove" ? "Remove" : "Delete"}
+          confirmLabel={
+            confirm.kind === "remove" ? "Remove" : confirm.kind === "end" ? "End access" : "Delete"
+          }
           danger
           busy={busy}
           onCancel={() => setConfirm(null)}
@@ -330,7 +427,9 @@ export default function ArtifactRepo() {
           <p className={styles.note}>
             {confirm.kind === "remove"
               ? "Every revision of this item leaves the repository. Your own artifact, if it still exists, is not touched."
-              : `Every item in it is removed (${itemsLabel(repo.items)}). Your own artifacts are not touched.`}
+              : confirm.kind === "end"
+                ? "It can no longer list or copy anything in this repository, from its next request. Copies it already made stay on its machine."
+                : `Every item in it is removed (${itemsLabel(repo.items)}). Your own artifacts are not touched.`}
           </p>
         </ConfirmDialog>
       )}

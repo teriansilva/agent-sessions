@@ -69,6 +69,8 @@ from . import (
     notices,
     presence,
     remote,
+    repo_remote,
+    repos,
     secret_delivery,
     store,
     terminal,
@@ -529,6 +531,19 @@ class Federation:
         #: round manages it: the door stays shut and no catch-up or apply runs meanwhile.
         self._library_recovered = True
         self._library_blocked = False
+        # Shared artifact repositories (#2347 P2). Host side: the bulk sub-budget of
+        # `repo.blob`, the newest repository grant event seen per principal and each granted
+        # repository's last change (what `repo.changed` hints are sent for). Receiving side: the
+        # mirror's refresh bookkeeping, and the copies in flight or failed, per item revision.
+        self.bulk = repos.Bulk()
+        self._repo_generation: int | None = None
+        self._repo_marks: dict[str, int] = {}
+        self._repo_content: dict[str, float] | None = None
+        self._repos_refreshing: set[str] = set()
+        self._repos_again: set[str] = set()
+        self._repos_refreshed_at: dict[str, float] = {}
+        self.repo_copies: dict[str, repo_remote.Copy] = {}
+        self.repo_copy_slots: dict[str, asyncio.Semaphore] = {}
 
     # ── addresses and dialing ─────────────────────────────────────────
     def reachable(self) -> list[dict]:
@@ -1324,6 +1339,7 @@ class Federation:
         # …and deliver what this instance owes it (#2500), backoff forgotten on a reconnect.
         self.secrets.connected(peer_id)
         self.library_hint(peer_id)  # and its shared Library items (#2128: catch-up)
+        self.refresh_remote_repos(peer_id)
         self._retracted.discard(peer_id)
         # Hints it may have missed while it was away (#2059): its `send` grants are compared
         # again on the next round, and threads holding a note it has not read are named now.
@@ -1593,6 +1609,98 @@ class Federation:
             if now - last >= library_sync.CATCH_UP_EVERY_S:
                 self.library_hint(peer_id)
 
+    # ── shared artifact repositories (#2347 P2) ───────────────────────
+    def notify_repo_changed(self, peer_id: str) -> None:
+        """Tell ``peer_id`` that what this instance gives it of its repositories changed. A
+        hint with no data, best effort: the peer reads ``repo.list`` again, and its own periodic
+        refresh covers a hint that was lost."""
+        channel = self.channel_for(peer_id)
+        if channel is None or self._stopped:
+            return
+
+        async def hint() -> None:
+            with contextlib.suppress(ch.CallError):
+                await channel.call("repo.changed", timeout=5)
+
+        self._spawn(hint())
+
+    def refresh_remote_repos(self, peer_id: str) -> None:
+        """Refresh the mirror of the repositories ``peer_id`` gives this instance, in the
+        background. One refresh per peer at a time; a request during one runs another."""
+        if self._stopped:
+            return
+        if peer_id in self._repos_refreshing:
+            self._repos_again.add(peer_id)
+            return
+        self._repos_refreshing.add(peer_id)
+        self._spawn(self._refresh_remote_repos(peer_id))
+
+    def refresh_remote_repos_if_older(self, peer_id: str, age: float) -> None:
+        """`refresh_remote_repos`, only when the last refresh of ``peer_id`` began at least
+        ``age`` seconds ago (an operator's page view, which polls)."""
+        last = self._repos_refreshed_at.get(peer_id)
+        if last is None or time.monotonic() - last >= age:
+            self.refresh_remote_repos(peer_id)
+
+    async def _refresh_remote_repos(self, peer_id: str) -> None:
+        try:
+            while True:
+                self._repos_again.discard(peer_id)
+                self._repos_refreshed_at[peer_id] = time.monotonic()
+                await repo_remote.refresh(self, peer_id)
+                if peer_id not in self._repos_again:
+                    return
+                await asyncio.sleep(repo_remote.REFRESH_MIN_GAP_S)
+        except Exception:
+            log.exception("federation: refreshing a peer's repositories failed")
+        finally:
+            self._repos_refreshing.discard(peer_id)
+            self._repos_again.discard(peer_id)
+
+    def _repo_content_now(self) -> dict[str, float]:
+        """``{repo id: its last change}`` of every repository a live grant names. Blocking."""
+        from .. import repo_store
+
+        ids = {g.repo_id for g in self.store.list_repo_grants()}
+        return repo_store.changed_at(ids) if ids else {}
+
+    async def _repos_round(self) -> None:
+        """The dialer round's share of the repository work: expire what ran out, hint the peers
+        whose repository grants changed (written by any process) or whose granted repositories
+        changed, and refresh each connected peer's repository mirror once a minute. Never
+        raises."""
+        try:
+            await asyncio.to_thread(self.store.expire_repo_grants)
+            generation = await asyncio.to_thread(self.store.repo_generation)
+            if generation != self._repo_generation:
+                marks = await asyncio.to_thread(self.store.repo_marks)
+                first = self._repo_generation is None
+                changed = [p for p, mark in marks.items() if self._repo_marks.get(p) != mark]
+                self._repo_generation, self._repo_marks = generation, marks
+                for principal in () if first else changed:
+                    if principal.startswith(store.PRINCIPAL_PEER):
+                        self.notify_repo_changed(principal[len(store.PRINCIPAL_PEER) :])
+            content = await asyncio.to_thread(self._repo_content_now)
+            if self._repo_content is not None:
+                moved = {r for r, at in content.items() if self._repo_content.get(r, at) != at}
+                if moved:
+                    told: set[str] = set()
+                    for grant in await asyncio.to_thread(self.store.list_repo_grants):
+                        if grant.repo_id in moved and grant.peer_id not in told:
+                            told.add(grant.peer_id)
+                            self.notify_repo_changed(grant.peer_id)
+            self._repo_content = content
+            now = time.monotonic()
+            for peer_id in list(self._channels):
+                if self.channel_for(peer_id) is None:
+                    continue
+                if now - self._repos_refreshed_at.get(peer_id, -repo_remote.REFRESH_EVERY_S) >= (
+                    repo_remote.REFRESH_EVERY_S
+                ):
+                    self.refresh_remote_repos(peer_id)
+        except Exception:
+            log.exception("federation: the shared-repositories round failed")
+
     async def _shares_round(self) -> None:
         """The dialer round's share of the work. Never raises: sharing must not stop dialing."""
         await self._library_round()
@@ -1710,6 +1818,7 @@ class Federation:
                 await asyncio.to_thread(notices.retract_peer, peer.peer_id)
                 self._retracted.add(peer.peer_id)
         await self._shares_round()
+        await self._repos_round()
         for peer in peers:
             pid = peer.peer_id
             if not peer.trusted or not peer.endpoints or pid in self._dialing:

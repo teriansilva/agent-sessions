@@ -435,9 +435,16 @@ def _add_relay_columns(con: sqlite3.Connection) -> None:
         ("public_password_hash", "TEXT"),
         ("public_expires_at", "REAL"),
         ("public_header", "INTEGER NOT NULL DEFAULT 1"),
+        # A copy opened from a paired instance's repository (#2347 P2): where it came from
+        # (JSON) and the one key per item revision it is the copy of.
+        ("provenance", "TEXT"),
+        ("provenance_key", "TEXT"),
     ):
         if col not in have:
             con.execute(f"ALTER TABLE artifacts ADD COLUMN {col} {kind}")
+    con.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS artifacts_provenance ON artifacts(provenance_key)"
+    )
 
 
 def _absent() -> bool:
@@ -1214,8 +1221,21 @@ def view(row: dict) -> dict:
         "public_expires_at": row.get("public_expires_at") if row.get("public_id") else None,
         "public_expired": bool(row.get("public_id")) and not live,
         "public_header": bool(row.get("public_header", 1)) if live else True,
+        # A copy of a paired instance's repository item (#2347 P2), else None.
+        "provenance": _provenance(row),
     }
     return out
+
+
+def _provenance(row: dict) -> dict | None:
+    raw = row.get("provenance")
+    if not raw:
+        return None
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return {"kind": "peer"}  # unreadable, still a copy: still refused on sharing paths
+    return doc if isinstance(doc, dict) else {"kind": "peer"}
 
 
 def get(aid: str) -> dict | None:
@@ -1495,6 +1515,10 @@ def share(
         row = con.execute("SELECT * FROM artifacts WHERE id=?", (aid,)).fetchone()
         if row is None:
             raise ArtifactRefused("unknown_artifact", status=404)
+        if row["provenance"]:
+            # A copy of another operator's repository item (#2347 P2): never re-shared by
+            # BattleLab itself. A built-in restriction, not DRM.
+            raise ArtifactRefused("imported", status=409)
         if not _live(dict(row)):
             con.execute(
                 "UPDATE artifacts SET public_id=?, public_since=?, public_password_hash=?,"
@@ -1547,6 +1571,8 @@ def relay_parts(aid: str) -> dict:
         "relay_rev": row["relay_rev"],
         "relay_pending": bool(row["relay_pending"]),
         "latest": row["latest"],
+        # A copy of a paired instance's repository item (#2347 P2): never published on the relay.
+        "imported": bool(row["provenance"]),
     }
 
 
@@ -1681,3 +1707,158 @@ def usage() -> dict:
             "total_bytes": TOTAL_BYTES_MAX,
         },
     }
+
+
+# ---------------------------------------------------------------- copies from a peer (#2347 P2)
+
+
+def provenance_key(peer_id: str, repo_id: str, item_id: str, rev: int) -> str:
+    return f"{peer_id}/{repo_id}/{item_id}@{rev}"
+
+
+def find_import(key: str) -> dict | None:
+    """The local copy of one peer repository item revision, or None. A read creates nothing."""
+    if _absent():
+        return None
+    with _con() as con:
+        row = con.execute("SELECT * FROM artifacts WHERE provenance_key=?", (key,)).fetchone()
+    return None if row is None else view(dict(row))
+
+
+def find_imports(keys: set[str]) -> dict[str, dict]:
+    """``{key: its local copy}`` for those of ``keys`` that have one: one read for a whole page
+    of a peer's items. A read creates nothing."""
+    if _absent() or not keys:
+        return {}
+    ordered = sorted(keys)
+    out: dict[str, dict] = {}
+    with _con() as con:
+        for start in range(0, len(ordered), 500):
+            part = ordered[start : start + 500]
+            marks = ",".join("?" * len(part))
+            for row in con.execute(
+                f"SELECT * FROM artifacts WHERE provenance_key IN ({marks})",  # noqa: S608
+                part,
+            ):
+                out[row["provenance_key"]] = view(dict(row))
+    return out
+
+
+def import_manifest(kind: object, paths: list[dict]) -> tuple[dict[str, dict], str | None]:
+    """Re-validate a manifest a PEER sent before anything is fetched: the kind, every path by
+    the rules a publish applies (`_rel_ok`, `_judge_name`: no traversal, no hidden, key or
+    archive file), sha256 and size shapes, and the revision caps. The served type is recomputed
+    from the extension (never taken from the peer) and so is the entry. Returns ``(manifest,
+    entry)``; raises `ArtifactRefused`."""
+    if kind not in KINDS:
+        raise ArtifactRefused("bad_request")
+    if not paths or len(paths) > REVISION_FILES_MAX:
+        raise ArtifactRefused("too_many_files" if paths else "empty_site")
+    if kind == "file" and len(paths) != 1:
+        raise ArtifactRefused("kind_mismatch")
+    manifest: dict[str, dict] = {}
+    total = 0
+    for p in paths:
+        rel, sha, size = p.get("path"), p.get("sha256"), p.get("size")
+        if not isinstance(rel, str) or not _rel_ok(rel) or rel in manifest:
+            raise ArtifactRefused("bad_name", rel if isinstance(rel, str) else None)
+        _judge_name(rel)
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+            raise ArtifactRefused("bad_request", rel)
+        if type(size) is not int or size < 0:
+            raise ArtifactRefused("bad_request", rel)
+        total += size
+        if total > REVISION_BYTES_MAX:
+            raise ArtifactRefused("too_large", rel)
+        ext = os.path.splitext(rel)[1].lower()
+        manifest[rel] = {"sha256": sha, "size": size, "type": TYPES.get(ext)}
+    if kind == "site":
+        entry = "index.html" if "index.html" in manifest else None
+    else:
+        entry = next(iter(manifest))
+    return manifest, entry
+
+
+def fits(manifest: dict[str, dict]) -> bool:
+    """Whether the blobs this manifest adds still fit under `TOTAL_BYTES_MAX` (a hint before a
+    copy downloads anything; the commit decides)."""
+    if _absent():
+        return sum({m["sha256"]: m["size"] for m in manifest.values()}.values()) <= TOTAL_BYTES_MAX
+    with _con() as con:
+        held = _held(con)
+    fresh = {m["sha256"]: m["size"] for m in manifest.values() if m["sha256"] not in held}
+    return sum(held.values()) + sum(fresh.values()) <= TOTAL_BYTES_MAX
+
+
+def stage_file() -> tuple[int, Path]:
+    """A new PRIVATE staging file for downloaded bytes: ``(fd, path)``. It becomes a blob only
+    inside `import_copy`'s commit; garbage collection removes one left behind after its grace."""
+    tmp = _private_dir(content_dir() / "tmp") / f"{secrets.token_hex(8)}.part"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    return fd, tmp
+
+
+def import_copy(
+    *,
+    title: str,
+    why: str,
+    kind: str,
+    manifest: dict[str, dict],
+    entry: str | None,
+    staged: dict[str, Path],
+    provenance: dict,
+    key: str,
+) -> dict:
+    """Store a VERIFIED copy of a peer's repository item revision as a normal private artifact
+    (#2347 P2). The caller downloaded every blob and checked its sha256 and size; ``staged``
+    holds exactly the manifest's distinct blobs. One transaction: the host-wide cap, the row
+    with its provenance, the revision, and the blobs placed. A copy of the same item revision
+    that already exists is returned instead (the staged files are then dropped by the caller's
+    cleanup). Raises `ArtifactRefused` (``store_full``)."""
+    needed = {m["sha256"] for m in manifest.values()}
+    if set(staged) != needed:
+        raise ArtifactRefused("bad_request")
+    title = mission_shelf.clean_line(title, TITLE_MAX) or "Untitled"
+    why = mission_shelf.clean_line(why, WHY_MAX)
+    total = sum(m["size"] for m in manifest.values())
+    now = time.time()
+    with _tx() as con:
+        existing = con.execute("SELECT * FROM artifacts WHERE provenance_key=?", (key,)).fetchone()
+        if existing is not None:
+            return view(dict(existing))
+        held = _held(con)
+        fresh = {m["sha256"]: m["size"] for m in manifest.values() if m["sha256"] not in held}
+        if sum(held.values()) + sum(fresh.values()) > TOTAL_BYTES_MAX:
+            raise ArtifactRefused("store_full")
+        aid = new_id()
+        who = f"peer:{provenance['peer_id']}"
+        con.execute(
+            "INSERT INTO artifacts (id, title, why, kind, engine, session_key, phys_key, cwd,"
+            " project_id, mission_id, created_at, updated_at, latest, provenance, provenance_key)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                aid,
+                title,
+                why,
+                kind,
+                "peer",
+                who,
+                who,
+                "",
+                None,
+                None,
+                now,
+                now,
+                1,
+                json.dumps(provenance, sort_keys=True),
+                key,
+            ),
+        )
+        con.execute(
+            "INSERT INTO artifact_revisions (artifact_id, n, created_at, files, bytes, entry,"
+            " manifest) VALUES (?,?,?,?,?,?,?)",
+            (aid, 1, now, len(manifest), total, entry, json.dumps(manifest, sort_keys=True)),
+        )
+        row = con.execute("SELECT * FROM artifacts WHERE id=?", (aid,)).fetchone()
+        _place(staged)
+    return view(dict(row))

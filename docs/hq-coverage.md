@@ -186,6 +186,9 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Artifacts: share publicly / revoke (the operator's act in the artifact's page) | POST, DELETE /api/artifacts/{id}/share | **never** (public exposure) |
 | Artifacts: the global switch; activation per session, project, mission; delete | GET/PUT /api/artifacts/settings, GET/PUT /api/artifacts/activation, DELETE /api/artifacts/{id} | **never** (activation widens what agents may publish; delete is the operator's own act) |
 | Artifact repositories (#2347 P1): list, read one, its items; create, rename / describe | GET /api/repos, GET/PATCH /api/repos/{id}, GET /api/repos/{id}/items, POST /api/repos | P4 R/W |
+| Artifact repositories shared with peers (#2347 P2): who has access to a repository hosted here, and to all of them; end one peer's access | GET /api/federation/repos/{repo_id}/access, GET /api/federation/repo-access, POST /api/federation/repo-access/{grant_id}/revoke | P6 R/W (ending access narrows) |
+| Artifact repositories shared with peers (#2347 P2): give a paired instance read access to a repository; change how long it lasts | POST /api/federation/repos/{repo_id}/access, PATCH /api/federation/repo-access/{grant_id} | **never** (decides which files another instance may copy, and for how long; a copy outlives the access) |
+| Artifact repositories peers give this instance (#2347 P2): the list; one repository and its items; open an item (a verified copy into this instance's artifacts) | GET /api/federation/remote-repos, GET …/remote-repos/{peer_id}/{repo_id}, POST …/remote-repos/{peer_id}/{repo_id}/items/{item_id}/open | P6 R for the reads; **never** for open (it downloads another operator's files into this instance's store) |
 | Artifact repositories: add an artifact as an item or a revision; remove an item; delete a repository | POST /api/repos/{id}/items, DELETE /api/repos/{id}/items/{item}, DELETE /api/repos/{id} | **never** (adding chooses what a repository holds, which paired instances read once it is shared (P2); removing and deleting are the operator's own destructive acts) |
 | Public shares: list; revoke one; revoke all | GET /api/shares, DELETE /api/shares/{id}, POST …/revoke-all | P6 R/W |
 | Public shares: create (view only) | POST /api/shares mode=view | P6 W (external: public exposure; password and expiry typed on the card) |
@@ -941,6 +944,14 @@ POST   /api/federation/library/proposals/{peer_id}/{operation_id}/accept        
 POST   /api/federation/library/proposals/{peer_id}/{operation_id}/reject          P6  # narrows: turns one proposed change down
 GET    /api/federation/library/shared/{peer_id}/{grant_id}/files                  P6  # the files of a copy a peer shares at edit (already in the Library)
 POST   /api/federation/library/shared/{peer_id}/{grant_id}/propose                never  # sends this instance's text to another instance
+GET    /api/federation/repo-access                                                P6  # read: every peer's access to repositories hosted here (#2347 P2)
+GET    /api/federation/repos/{repo_id}/access                                     P6  # read: who has access to one repository
+POST   /api/federation/repos/{repo_id}/access                                     never  # decides which files another instance may copy
+PATCH  /api/federation/repo-access/{grant_id}                                     never  # decides for how long another instance may copy
+POST   /api/federation/repo-access/{grant_id}/revoke                              P6  # narrows: ends one peer's access to a repository
+GET    /api/federation/remote-repos                                               P6  # read: repositories peers give this instance
+GET    /api/federation/remote-repos/{peer_id}/{repo_id}                           P6  # read: one of them and its items
+POST   /api/federation/remote-repos/{peer_id}/{repo_id}/items/{item_id}/open      never  # downloads another operator's files here
 WS     /ws/fed                                                                    n/a  # another instance's channel; Noise-authenticated, never a browser's
 WS     /ws/agent-accounts/{engine}/{account}/signin                                never  # interactive vendor login (#1820)
 GET    /api/voice/settings                                                        never  # speech endpoints + tokens decide where call audio goes (voice-calls.md)

@@ -124,6 +124,26 @@ def _pick_a_codex_account() -> None:
     agent_account_store.set_new_sessions(codex, account)
 
 
+def _host_repository(name: str) -> None:
+    """A repository with one item, put in the way an operator would: an artifact published
+    through the one publish judge, then added to the repository (#2347)."""
+    from agent_sessions import artifact_store, prefs, repo_store
+
+    prefs.set_artifacts_enabled(True)
+    work = Path(os.environ["HOME"]) / "work" / "seed"
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "tokens.md").write_text("# Design tokens\n\nAccent: amber. Grid: 8 px.\n")
+    session = "claude:7c1e1a00-5b2d-4c8e-9f31-0a6d2e8b4002"
+    origin = artifact_store.Origin(
+        engine="claude", session_key=session, phys_key=session, cwd=str(work)
+    )
+    art = artifact_store.publish(
+        origin, {"path": "tokens.md", "title": "Design tokens", "why": "the shared palette"}
+    )
+    repo = repo_store.create(name, "Shared design files")
+    repo_store.add_artifact(repo["id"], art["id"])
+
+
 #: What ``--library`` seeds (#2128 P2): two playbooks whose roles use the SAME two skills, so a
 #: share of each carries a closure the other also needs.
 LIBRARY_PLAYBOOKS = {"brief-kit": "Brief kit", "field-kit": "Field kit"}
@@ -164,9 +184,16 @@ def main() -> None:
         help="run real API sessions on a scripted agent; the workers' sockets go in this directory",
     )
     parser.add_argument(
+        "--repo",
+        metavar="NAME",
+        help="host a shared artifact repository NAME with one published item (#2347)",
+    )
+    parser.add_argument(
         "--library", action="store_true", help="seed two playbooks and their role skills (#2128)"
     )
     args = parser.parse_args()
+    if args.repo:
+        _host_repository(args.repo)
 
     if args.library:
         _seed_library()

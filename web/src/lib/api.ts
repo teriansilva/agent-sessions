@@ -85,6 +85,13 @@ import type {
   ArtifactRepoItemPage,
   ArtifactRepoList,
 } from "../types/artifacts";
+import type {
+  RemoteOpen,
+  RemoteRepoDetail,
+  RemoteRepoList,
+  RepoAccessList,
+  RepoGrant,
+} from "../types/remoteRepos";
 import type { PlaybookDetail, PlaybookFleet, PlaybookFleetResult, PlaybookFleetReview, PlaybookList, PlaybookVerify, PlaybookWriteResult } from "../types/playbooks";
 import {
   ACTION_SCRIPTS_API,
@@ -2294,6 +2301,29 @@ export const api = {
     }),
   removeFromArtifactRepo: (id: string, itemId: string) =>
     mutateJson<{ removed: string }>("DELETE", `/api/repos/${enc(id)}/items/${enc(itemId)}`),
+  /** Shared repositories between paired instances (#2347 P2). Host side: who may read a
+   *  repository hosted here (live grants of trusted peers), across all or for one. */
+  repoAccess: () => getJsonWithDetail<RepoAccessList>("/api/federation/repo-access"),
+  artifactRepoAccess: (repoId: string) =>
+    getJsonWithDetail<RepoAccessList>(`/api/federation/repos/${enc(repoId)}/access`),
+  giveRepoAccess: (repoId: string, body: { peer_id: string; level: string; expires_in: number }) =>
+    mutateJson<{ grant: RepoGrant }>("POST", `/api/federation/repos/${enc(repoId)}/access`, body),
+  changeRepoAccess: (grantId: string, body: { expires_in: number; revision: number }) =>
+    mutateJson<{ grant: RepoGrant }>("PATCH", `/api/federation/repo-access/${enc(grantId)}`, body),
+  endRepoAccess: (grantId: string) =>
+    mutateJson<{ grant: RepoGrant }>("POST", `/api/federation/repo-access/${enc(grantId)}/revoke`),
+  /** Receiving side: the repositories paired instances give this BattleLab, from its mirror. */
+  remoteRepos: () => getJsonWithDetail<RemoteRepoList>("/api/federation/remote-repos"),
+  remoteRepo: (peerId: string, repoId: string) =>
+    getJsonWithDetail<RemoteRepoDetail>(
+      `/api/federation/remote-repos/${enc(peerId)}/${enc(repoId)}`,
+    ),
+  /** Open an item's latest revision: its copy here, or a copy started (poll `remoteRepo`). */
+  openRemoteRepoItem: (peerId: string, repoId: string, itemId: string) =>
+    mutateJson<RemoteOpen>(
+      "POST",
+      `/api/federation/remote-repos/${enc(peerId)}/${enc(repoId)}/items/${enc(itemId)}/open`,
+    ),
   /** Shared project memory (#1441): one notebook per project, read and added to by its agents. */
   memoryProjects: () => getJsonWithDetail<{ projects: MemoryProject[] }>("/api/memory"),
   memory: (pid: string) => getJsonWithDetail<MemoryView>(`/api/memory/${enc(pid)}`),

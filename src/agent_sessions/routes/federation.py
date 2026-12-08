@@ -154,7 +154,7 @@ from fastapi import Depends, FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
-from .. import chat_store
+from .. import artifact_store, chat_store, repo_store
 from ..federation import channel as ch
 from ..federation import (
     continue_here,
@@ -167,6 +167,8 @@ from ..federation import (
     notices,
     offers,
     remote,
+    repo_remote,
+    repos,
     sharing,
     store,
     together,
@@ -1330,6 +1332,166 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             )
 
         return await guarded(run, 201)()
+
+    # ── shared artifact repositories (#2347 P2) ───────────────────────
+    # Host side: the operator gives a paired instance access to one repository hosted here.
+    def _repo_grant_view(grant: store.RepoGrant, peers: dict, names: dict) -> dict:
+        peer = peers.get(grant.peer_id)
+        return {
+            **repos.public(grant),
+            "peer_name": peer.name if peer else "",
+            "repo_name": names.get(grant.repo_id, ""),
+        }
+
+    def _repo_names() -> dict:
+        return {r["id"]: r["name"] for r in repo_store.list_repos()}
+
+    def _repo_access(repo_id: str | None) -> dict:
+        with store.request_deadline(GRANTS_READ_DEADLINE_S):
+            if repo_id is not None and repo_store.peer_repo(repo_id) is None:
+                raise FederationError("not_found", "unknown repository", status=404)
+            peers = {p.peer_id: p for p in federation.store.list_peers()}
+            names = _repo_names()
+            rows = [
+                g
+                for g in federation.store.list_repo_grants(repo_id=repo_id)
+                if g.repo_id in names and g.peer_id in peers and peers[g.peer_id].trusted
+            ]
+            return {
+                "grants": [_repo_grant_view(g, peers, names) for g in rows],
+                "levels": list(repos.LEVELS),
+                "default_level": repos.DEFAULT_LEVEL,
+                "default_expires_in": {k: repos.DEFAULT_EXPIRY_S[k] for k in repos.LEVELS},
+                "max_expires_in_by_level": {k: repos.MAX_EXPIRY_BY_LEVEL[k] for k in repos.LEVELS},
+            }
+
+    def _repo_id_or_404(repo_id: str) -> str:
+        if not artifact_store.ID_RE.fullmatch(repo_id):
+            raise FederationError("not_found", "unknown repository", status=404)
+        return repo_id
+
+    async def _repo_changed(grant: store.RepoGrant) -> dict:
+        # The peer is told at once; the round would tell it too, a little later.
+        federation.notify_repo_changed(grant.peer_id)
+
+        def answer() -> dict:
+            peers = {p.peer_id: p for p in federation.store.list_peers()}
+            return {"grant": _repo_grant_view(grant, peers, _repo_names())}
+
+        return await asyncio.to_thread(answer)
+
+    @app.get(f"{PREFIX}/repo-access", dependencies=[Depends(logged_in)])
+    async def federation_repo_access_all() -> JSONResponse:
+        async def run() -> dict:
+            return await asyncio.to_thread(_repo_access, None)
+
+        return await guarded(run)()
+
+    @app.get(f"{PREFIX}/repos/{{repo_id}}/access", dependencies=[Depends(logged_in)])
+    async def federation_repo_access(repo_id: str) -> JSONResponse:
+        async def run() -> dict:
+            return await asyncio.to_thread(_repo_access, _repo_id_or_404(repo_id))
+
+        return await guarded(run)()
+
+    @app.post(
+        f"{PREFIX}/repos/{{repo_id}}/access",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def federation_repo_access_give(repo_id: str, request: Request) -> JSONResponse:
+        async def run() -> dict:
+            body = await _body(request)
+            _only(body, "peer_id", "level", "expires_in")
+            grant = await asyncio.to_thread(
+                lambda: repos.create(
+                    federation.store,
+                    repo_id=_repo_id_or_404(repo_id),
+                    peer_id=body.get("peer_id"),
+                    level=body.get("level"),
+                    expires_in=body.get("expires_in"),
+                )
+            )
+            return await _repo_changed(grant)
+
+        return await guarded(run, 201)()
+
+    @app.patch(
+        f"{PREFIX}/repo-access/{{grant_id}}",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def federation_repo_access_change(grant_id: str, request: Request) -> JSONResponse:
+        async def run() -> dict:
+            body = await _body(request)
+            _only(body, "expires_in", "revision")
+            grant = await asyncio.to_thread(
+                lambda: repos.change(
+                    federation.store,
+                    grant_id,
+                    expires_in=body.get("expires_in"),
+                    revision=body.get("revision"),
+                )
+            )
+            return await _repo_changed(grant)
+
+        return await guarded(run)()
+
+    @app.post(
+        f"{PREFIX}/repo-access/{{grant_id}}/revoke",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def federation_repo_access_end(grant_id: str) -> JSONResponse:
+        async def run() -> dict:
+            grant = await asyncio.to_thread(repos.revoke, federation.store, grant_id)
+            return await _repo_changed(grant)
+
+        return await guarded(run)()
+
+    # Receiving side: what paired instances give this instance, from the mirror.
+    def _remote_repo_ids(peer_id: str, repo_id: str) -> None:
+        if not identity.PEER_ID_RE.fullmatch(peer_id) or not artifact_store.ID_RE.fullmatch(
+            repo_id
+        ):
+            raise FederationError("not_found", "no such repository", status=404)
+
+    @app.get(f"{PREFIX}/remote-repos", dependencies=[Depends(logged_in)])
+    async def federation_remote_repos() -> JSONResponse:
+        async def run() -> dict:
+            return {"repositories": await asyncio.to_thread(repo_remote.listing, federation)}
+
+        return await guarded(run)()
+
+    @app.get(f"{PREFIX}/remote-repos/{{peer_id}}/{{repo_id}}", dependencies=[Depends(logged_in)])
+    async def federation_remote_repo(peer_id: str, repo_id: str) -> JSONResponse:
+        async def run() -> dict:
+            _remote_repo_ids(peer_id, repo_id)
+            detail = await asyncio.to_thread(repo_remote.repo_detail, federation, peer_id, repo_id)
+            if detail is None:
+                raise FederationError(
+                    "not_found", "this repository is not shared with this instance", status=404
+                )
+            # The operator opened it: read the host again, in the background (its items may be
+            # older than the last change); the page polls and sees the new rows.
+            if detail["connected"]:
+                federation.refresh_remote_repos_if_older(peer_id, repo_remote.REFRESH_ON_VIEW_S)
+            return detail
+
+        return await guarded(run)()
+
+    @app.post(
+        f"{PREFIX}/remote-repos/{{peer_id}}/{{repo_id}}/items/{{item_id}}/open",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def federation_remote_repo_open(peer_id: str, repo_id: str, item_id: str) -> JSONResponse:
+        async def run() -> dict:
+            _remote_repo_ids(peer_id, repo_id)
+            try:
+                return await repo_remote.open_item(federation, peer_id, repo_id, item_id)
+            except repo_remote.CopyFailed as exc:
+                raise FederationError(
+                    "not_found", repo_remote.COPY_WORDS.get(exc.code, exc.code), status=404
+                ) from None
+
+        return await guarded(run)()
 
     @app.websocket(WS_PATH)
     async def ws_fed(ws: WebSocket) -> None:

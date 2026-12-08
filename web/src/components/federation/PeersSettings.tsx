@@ -40,6 +40,8 @@ import { PeerShares } from "./PeerShares";
 import { PeerLibraryShares } from "../librarySharing/lazySheets";
 import { useLibraryShared } from "../librarySharing/useLibraryShared";
 import { useRemoteShares } from "../../app/remoteShares";
+import { peerReposLine } from "../artifacts/remoteRepoModel";
+import type { RemoteRepo, RepoGrant } from "../../types/remoteRepos";
 
 const NO_ADDRESS =
   "This instance has no address another instance can reach. Set a public address for it to create invites. You can still accept an invite from an instance that has one.";
@@ -189,6 +191,29 @@ export function PeersSettings() {
   const remote = useRemoteShares();
   // Library items peers share with this instance (#2128): one read for every peer's card.
   const library = useLibraryShared();
+  // Shared artifact repositories (#2347 P2), both ways: one read each, for every peer's line. A
+  // failed read or an answer of another shape (federation off, an older server) just leaves the
+  // line out: it never takes the page down.
+  const [repoGrants, setRepoGrants] = useState<RepoGrant[]>([]);
+  const [peerRepos, setPeerRepos] = useState<RemoteRepo[]>([]);
+  useEffect(() => {
+    let live = true;
+    Promise.resolve()
+      .then(() => api.repoAccess())
+      .then(
+        (r) => live && setRepoGrants(Array.isArray(r?.grants) ? r.grants : []),
+        () => {},
+      );
+    Promise.resolve()
+      .then(() => api.remoteRepos())
+      .then(
+        (r) => live && setPeerRepos(Array.isArray(r?.repositories) ? r.repositories : []),
+        () => {},
+      );
+    return () => {
+      live = false;
+    };
+  }, []);
 
   // The same values as refs, for the read path: it must fold a read into the LATEST followed
   // pairings and invite without being re-created (and so restarting the poll) on every change.
@@ -643,6 +668,15 @@ export function PeersSettings() {
                           Reachable by: {peer.reachable_by.join(", ")}
                         </span>
                       )}
+                    {peer.state === "trusted" &&
+                      (() => {
+                        const line = peerReposLine(peer.peer_id, repoGrants, peerRepos);
+                        return line ? (
+                          <span className={styles.rowMeta} data-testid="peer-repos">
+                            {line}
+                          </span>
+                        ) : null;
+                      })()}
                   </div>
                   {row.revokeLabel && (
                     <div className={styles.rowActions} data-testid="peer-actions">

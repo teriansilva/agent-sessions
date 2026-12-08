@@ -121,6 +121,7 @@ import {
   ARTIFACT_ROUTE,
   ARTIFACT_REPOS_PATH,
   ARTIFACT_REPO_ROUTE,
+  PEER_REPO_ROUTE,
   ROOMS_PATH,
   ROOM_ROUTE,
   NIGHTJAR_GALLERY_PATH,
@@ -201,6 +202,10 @@ const Rooms = lazyWithReload(() => import("../routes/Rooms"), "rooms");
 const RoomView = lazyWithReload(() => import("../routes/Room"), "room");
 const ArtifactRepos = lazyWithReload(() => import("../routes/ArtifactRepos"), "artifact-repos");
 const ArtifactRepo = lazyWithReload(() => import("../routes/ArtifactRepo"), "artifact-repo");
+const PeerArtifactRepo = lazyWithReload(
+  () => import("../routes/PeerArtifactRepo"),
+  "peer-artifact-repo",
+);
 const Playbooks = lazyWithReload(() => import("../routes/Playbooks"), "playbooks");
 // LIBRARY → SPECIALISTS (#1693): the pool HQ staffs missions from.
 const Specialists = lazyWithReload(() => import("../routes/Specialists"), "specialists");
@@ -997,6 +1002,7 @@ function Layout() {
                   <Route path={ROOM_ROUTE} element={<RoomView />} />
                   <Route path={ARTIFACT_REPOS_PATH} element={<ArtifactRepos />} />
                   <Route path={ARTIFACT_REPO_ROUTE} element={<ArtifactRepo />} />
+                  <Route path={PEER_REPO_ROUTE} element={<PeerArtifactRepo />} />
                   <Route path="/templates" element={<Templates />} />
                   <Route path="/templates/new" element={<TemplateEditor />} />
                   <Route path="/templates/:id" element={<TemplateEditor />} />

@@ -48,7 +48,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-from .. import artifact_relay, artifact_store, auth, repo_store, shares
+from .. import artifact_relay, artifact_store, artifacts_mcp, auth, repo_store, shares
 from ..auth import AuthConfig, enforce_origin, session_uid
 
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -371,7 +371,11 @@ async def _serve(
 
 def _fail(e: Exception) -> JSONResponse:
     if isinstance(e, artifact_store.ArtifactRefused):
-        return JSONResponse({"detail": e.code}, status_code=e.status, headers=_NO_STORE)
+        body = {"detail": e.code}
+        if e.code == "imported":
+            # A copy from a paired instance's repository (#2347 P2): say why, in words.
+            body["reason"] = artifacts_mcp.MEANING["imported"]
+        return JSONResponse(body, status_code=e.status, headers=_NO_STORE)
     if isinstance(e, artifact_store.ArtifactsUnavailable):
         return JSONResponse(
             {"detail": "the artifact store is unavailable"}, status_code=503, headers=_NO_STORE

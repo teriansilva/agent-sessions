@@ -21,7 +21,9 @@ exactly like an artifact revision's. The rules (pinned in ``docs/invariants/shar
 * **Removing an item or deleting a repository releases its references**; garbage collection then
   removes every blob nothing names any more, at once, as an artifact delete does.
 
-Peers (read, contribute) are later phases; nothing here talks to another instance.
+Peers read a repository through `federation/repos.py` (#2347 P2), which calls the ``peer_*``
+readers below: they answer only what a peer may learn (never a session key, an artifact id, a
+cwd or another peer's identity) and nothing here talks to another instance itself.
 """
 
 from __future__ import annotations
@@ -60,6 +62,10 @@ WORDS: dict[str, str] = {
     "kind_mismatch": "A new revision keeps its item's kind: a site stays a site, a file a file.",
     "quota": "That would put the repository over its quota. Nothing was added.",
     "store_full": "BattleLab's artifact store is full.",
+    "imported": (
+        "That artifact is a copy of another instance's repository item. BattleLab doesn't share"
+        " copies again, so it can't go into a repository here."
+    ),
 }
 
 
@@ -140,6 +146,19 @@ def list_repos() -> list[dict]:
     with artifact_store._con() as con:
         rows = con.execute("SELECT * FROM repositories ORDER BY name").fetchall()
         return [_view(con, r) for r in rows]
+
+
+def exists(repo_id: str) -> bool:
+    """Whether the repository exists: one indexed read, no manifest walked (the per-call check
+    of every peer verb asks it, twice per answer)."""
+    if not isinstance(repo_id, str) or not artifact_store.ID_RE.fullmatch(repo_id):
+        return False
+    if artifact_store._absent():
+        return False
+    with artifact_store._con() as con:
+        return (
+            con.execute("SELECT 1 FROM repositories WHERE id=?", (repo_id,)).fetchone() is not None
+        )
 
 
 def get(repo_id: str) -> dict | None:
@@ -285,6 +304,9 @@ def remove_item(repo_id: str, item_id: str) -> bool:
         gone = (
             con.execute("DELETE FROM repo_items WHERE id=? AND repo_id=?", (iid, rid)).rowcount > 0
         )
+        if gone:
+            # The repository changed: a peer reading it (#2347 P2) is told and reads it again.
+            con.execute("UPDATE repositories SET updated_at=? WHERE id=?", (time.time(), rid))
     if gone:
         artifact_store._collect_garbage()
     return gone
@@ -412,6 +434,10 @@ def add_artifact(
         ).fetchone()
         if rev is None:
             raise _refuse("unknown_artifact", 404)
+        if art["provenance"]:
+            # A copy of a paired instance's repository item (#2347): a repository is one of
+            # BattleLab's own sharing paths, so a copy never enters one.
+            raise _refuse("imported", 409)
         # The operator's add is always a NEW item unless an item is named: adding the same
         # artifact twice is two items, as the operator asked.
         placed = add_in_tx(
@@ -479,3 +505,129 @@ def item_meta(iid: str, revision: int | None = None) -> dict | None:
         "updated_at": rev["created_at"],
         "repo_id": item["repo_id"],
     }
+
+
+# ---------------------------------------------------------------- what a peer reads (#2347 P2)
+
+#: How an item's ``added_by`` is shown to a PEER: the host, the asking peer itself, or another
+#: instance. Never a session key and never another peer's id or label.
+PEER_HOST, PEER_YOU, PEER_OTHER = "host", "you", "another instance"
+
+
+def peer_added_by(value: str, peer_id: str) -> str:
+    if value.startswith("peer:"):
+        return PEER_YOU if value == f"peer:{peer_id}" else PEER_OTHER
+    return PEER_HOST
+
+
+def peer_repo(repo_id: str) -> dict | None:
+    """One repository as a peer may see it: id, name, description, usage, quota and the time it
+    last changed. ``None`` when there is no such repository (or no store)."""
+    try:
+        repo = get(repo_id)
+    except ArtifactRefused:
+        return None
+    if repo is None:
+        return None
+    return {
+        "repo_id": repo["id"],
+        "name": repo["name"],
+        "description": repo["description"],
+        "items": repo["items"],
+        "bytes": repo["bytes"],
+        "quota_bytes": repo["quota_bytes"],
+        "updated_at": repo["updated_at"],
+    }
+
+
+def peer_items(repo_id: str, peer_id: str, *, cursor: str | None, limit: int) -> dict:
+    """One page of a repository's items as a peer may see them: no operator link, no source
+    artifact, no session; ``added_by`` worded by `peer_added_by`. Raises ``unknown_repository``."""
+    page = items(repo_id, cursor=cursor, limit=limit)
+    raw = {}
+    if page["items"]:
+        with artifact_store._con() as con:
+            ids = [i["id"] for i in page["items"]]
+            marks = ",".join("?" * len(ids))
+            raw = {
+                r["id"]: r["added_by"]
+                for r in con.execute(
+                    f"SELECT id, added_by FROM repo_items WHERE id IN ({marks})",  # noqa: S608
+                    ids,
+                )
+            }
+    return {
+        "items": [
+            {
+                "item_id": i["id"],
+                "title": i["title"],
+                "why": i["why"],
+                "kind": i["kind"],
+                "revision": i["revision"],
+                "files": i["files"] or 0,
+                "bytes": i["bytes"] or 0,
+                "added_by": peer_added_by(raw.get(i["id"], OPERATOR), peer_id),
+                "updated_at": i["updated_at"],
+            }
+            for i in page["items"]
+        ],
+        "total": page["total"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def revision_in_repo(repo_id: str, item_id: str, rev: int) -> dict | None:
+    """One item revision of ONE repository: ``{title, why, kind, entry, manifest, files, bytes}``,
+    or ``None`` when the item is not in that repository or the revision was pruned."""
+    if artifact_store._absent():
+        return None
+    with artifact_store._con() as con:
+        item = con.execute(
+            "SELECT * FROM repo_items WHERE id=? AND repo_id=?", (item_id, repo_id)
+        ).fetchone()
+        if item is None:
+            return None
+        row = con.execute(
+            "SELECT * FROM repo_item_revisions WHERE item_id=? AND n=?", (item_id, rev)
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "title": item["title"],
+        "why": item["why"],
+        "kind": item["kind"],
+        "entry": row["entry"],
+        "manifest": json.loads(row["manifest"]),
+        "files": row["files"],
+        "bytes": row["bytes"],
+    }
+
+
+def blob_in_repo(repo_id: str, item_id: str, rev: int, sha256: str) -> int | None:
+    """The size of blob ``sha256`` when THIS item revision of THIS repository names it, else
+    ``None``. The one test `repo.blob` serves on: a blob only a private artifact (or another
+    repository) names is never served through a repository grant."""
+    found = revision_in_repo(repo_id, item_id, rev)
+    if found is None:
+        return None
+    for meta in found["manifest"].values():
+        if meta["sha256"] == sha256:
+            return int(meta["size"])
+    return None
+
+
+def changed_at(repo_ids: set[str]) -> dict[str, float]:
+    """``{repo id: when it last changed}`` for these repositories; a deleted one is ``-1``. One
+    cheap read (no manifest is walked): the host's round asks it to know when to hint peers."""
+    out = {rid: -1.0 for rid in repo_ids}
+    if artifact_store._absent() or not repo_ids:
+        return out
+    ids = sorted(repo_ids)
+    with artifact_store._con() as con:
+        marks = ",".join("?" * len(ids))
+        for r in con.execute(
+            f"SELECT id, updated_at FROM repositories WHERE id IN ({marks})",  # noqa: S608
+            ids,
+        ):
+            out[r["id"]] = r["updated_at"]
+    return out

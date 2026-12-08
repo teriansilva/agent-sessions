@@ -207,6 +207,9 @@ async def share(aid: str) -> dict:
     upload is settled (the relay's creation is idempotent per ref)."""
     async with _lock(aid):
         parts = await asyncio.to_thread(artifact_store.relay_parts, aid)
+        if parts["imported"]:
+            # A copy of a paired instance's repository item (#2347 P2): never on the relay.
+            raise artifact_store.ArtifactRefused("imported", status=409)
         if parts["relay_public_id"] and parts["relay_rev"] == parts["latest"]:
             return await asyncio.to_thread(artifact_store.get, aid) or {}
         return await _upload(aid, parts, parts["relay_public_id"])

@@ -1,0 +1,99 @@
+/** Shared artifact repositories between paired instances (#2347 P2), as the operator API
+ *  (`src/agent_sessions/routes/federation.py`, `federation/repos.py`, `federation/repo_remote.py`)
+ *  returns them. Host side: the access this BattleLab gives a peer to a repository it hosts.
+ *  Receiving side: the repositories peers give this BattleLab, read from its mirror. */
+import type { ArtifactKind } from "./artifacts";
+
+/** `read` in P2; `contribute` arrives with P3. The server's `levels` says which can be given. */
+export type RepoAccessLevel = "read" | "contribute" | (string & {});
+
+/** One live grant: `peer_id` may read `repo_id` until `expires_at` (epoch seconds). */
+export interface RepoGrant {
+  grant_id: string;
+  repo_id: string;
+  peer_id: string;
+  /** The label this operator gave the peer; empty when the peer is unknown. */
+  peer_name: string;
+  repo_name: string;
+  level: RepoAccessLevel;
+  expires_at: number;
+  revision: number;
+  state: string;
+  created_at: number;
+  ended_at: number | null;
+  end_reason: string | null;
+}
+
+/** `GET /api/federation/repos/{id}/access` and `GET /api/federation/repo-access`: the live grants
+ *  of trusted peers, plus the levels this build gives and their expiry bounds (seconds). */
+export interface RepoAccessList {
+  grants: RepoGrant[];
+  levels: RepoAccessLevel[];
+  default_level: RepoAccessLevel;
+  default_expires_in: Record<string, number>;
+  max_expires_in_by_level: Record<string, number>;
+}
+
+/** One repository a paired instance gives this BattleLab, as last read from its host. */
+export interface RemoteRepo {
+  peer_id: string;
+  peer_name: string;
+  /** Whether the host is connected now; false = the list is the one read at `seen_at`. */
+  connected: boolean;
+  repo_id: string;
+  name: string;
+  description: string;
+  level: RepoAccessLevel;
+  expires_at: number;
+  revision: number;
+  items: number;
+  bytes: number;
+  quota_bytes: number;
+  updated_at: number;
+  seen_at: number;
+  items_seen_at: number | null;
+}
+
+export interface RemoteRepoList {
+  repositories: RemoteRepo[];
+}
+
+/** Who added an item, in the host's words: the host, THIS instance, or some other instance. */
+export type RemoteAddedBy = "host" | "you" | "another instance" | (string & {});
+
+/** A copy of an item's latest revision being made here, or one that failed. */
+export interface RemoteCopy {
+  state: "copying" | "done" | "failed";
+  done_bytes: number;
+  total_bytes: number;
+  error: string | null;
+  /** The server's words for a failed copy. */
+  message: string | null;
+  artifact_id: string | null;
+}
+
+export interface RemoteRepoItem {
+  item_id: string;
+  title: string;
+  why: string;
+  kind: ArtifactKind;
+  revision: number;
+  files: number;
+  bytes: number;
+  added_by: RemoteAddedBy;
+  updated_at: number;
+  /** The local copy of the item's LATEST revision, when one exists. */
+  here: { artifact_id: string; url: string } | null;
+  copy: RemoteCopy | null;
+}
+
+/** `GET /api/federation/remote-repos/{peer}/{repo}`: the listing's fields, with `items` the items
+ *  themselves (the server's detail replaces the count with the list). */
+export interface RemoteRepoDetail extends Omit<RemoteRepo, "items"> {
+  items: RemoteRepoItem[];
+}
+
+/** `POST …/items/{item}/open`: the copy here (open it), or the copy just started. */
+export type RemoteOpen =
+  | { state: "done"; artifact_id: string; url: string }
+  | (RemoteCopy & { state: "copying" | "failed" });

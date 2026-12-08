@@ -49,6 +49,8 @@ import {
 import { StoreGauge } from "../components/artifacts/StoreGauge";
 import { ArtifactsViewTabs } from "../components/artifacts/ArtifactsViewTabs";
 import { useArtifactNames } from "../components/artifacts/useArtifactNames";
+import { usePeerNames } from "../components/artifacts/usePeerNames";
+import { copyProvenance, isPeerCopyKey } from "../components/artifacts/remoteRepoModel";
 import {
   absoluteLink,
   ago,
@@ -167,9 +169,17 @@ export default function Artifacts() {
   };
 
   const items = useMemo(() => page?.items ?? [], [page]);
+  // A copy from a peer's repository (#2347 P2) carries `peer:<id>`, no session: never asked for.
   const names = useArtifactNames(
-    useMemo(() => items.map((a) => a.origin.session_key), [items]),
+    useMemo(
+      () =>
+        items
+          .filter((a) => !a.provenance && !isPeerCopyKey(a.origin.session_key))
+          .map((a) => a.origin.session_key),
+      [items],
+    ),
   );
+  const peerName = usePeerNames(items.some((a) => !!a.provenance));
 
   const copy = async (a: Artifact) => {
     try {
@@ -254,7 +264,11 @@ export default function Artifacts() {
     chips.push({ key: "q", label: `“${qParam}”`, clear: () => setQ("") });
 
   const sessionOptions = useMemo(() => {
-    const keys = [...new Set(items.map((a) => a.origin.session_key))];
+    const keys = [
+      ...new Set(
+        items.map((a) => a.origin.session_key).filter((k) => !isPeerCopyKey(k)),
+      ),
+    ];
     if (session && !keys.includes(session)) keys.unshift(session);
     return keys;
   }, [items, session]);
@@ -638,6 +652,33 @@ export default function Artifacts() {
                           {a.why}
                         </p>
                       </div>
+                      {a.provenance ? (
+                        <div className={styles.prov} data-testid="artifact-copy-provenance">
+                          {(() => {
+                            const lines = copyProvenance(
+                              a.provenance,
+                              peerName(a.provenance.peer_id),
+                            );
+                            return (
+                              <>
+                                <div className={styles.provTop}>
+                                  <span
+                                    className={`${styles.ell} ${styles.copyFrom}`}
+                                    title={lines.title}
+                                  >
+                                    {lines.title}
+                                  </span>
+                                </div>
+                                <div className={styles.provSub}>
+                                  <span className={styles.ell} title={lines.sub}>
+                                    {lines.sub}
+                                  </span>
+                                </div>
+                              </>
+                            );
+                          })()}
+                        </div>
+                      ) : (
                       <div className={styles.prov}>
                         <div className={styles.provTop}>
                           <span className={styles.eng}>{a.origin.engine}</span>
@@ -667,6 +708,7 @@ export default function Artifacts() {
                           )}
                         </div>
                       </div>
+                      )}
                       <div className={styles.num}>
                         {revLabel(a.revision)}
                         <small>{ago(a.updated_at)}</small>

@@ -92,6 +92,10 @@ MEANING: dict[str, str] = {
         "there is no repository with that name or id on this BattleLab; nothing was published. "
         "Ask the operator for the repository's name (Library → Artifacts → Repositories)"
     ),
+    "imported": (
+        "that artifact is a copy of a paired instance's repository item; BattleLab does not "
+        "share copies publicly (the files belong to the other instance's operator)"
+    ),
     "quota": (
         "that repository is full (over its quota), so nothing was published; ask the operator "
         "to remove old items from it"

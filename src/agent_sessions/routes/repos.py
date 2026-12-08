@@ -9,11 +9,14 @@ the artifact hosting routes (``/artifacts/i/<item>/``), never here.
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import artifact_store, repo_store
+
+log = logging.getLogger(__name__)
 
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
@@ -106,7 +109,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
 
     @app.delete("/api/repos/{rid}")
     async def repos_delete(
-        rid: str, _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
+        rid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
         try:
             gone = await asyncio.to_thread(repo_store.delete, rid)
@@ -114,6 +120,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             return _fail(e)
         if not gone:
             return _fail(artifact_store.ArtifactRefused("unknown_repository", status=404))
+        # Every peer's access to it ends too (#2347 P2). The per-call check already refuses a
+        # repository that is gone; this keeps the grants' own record true. Best effort.
+        fed = getattr(request.app.state, "federation", None)
+        if fed is not None:
+            try:
+                await asyncio.to_thread(fed.store.end_repo_grants_for_repo, rid)
+            except Exception:  # noqa: BLE001 — the delete stands; the check refuses the rest
+                log.warning("repos: the deleted repository's peer access could not be ended")
         return JSONResponse({"deleted": rid}, headers=_NO_STORE)
 
     @app.get("/api/repos/{rid}/items")

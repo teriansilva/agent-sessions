@@ -399,7 +399,7 @@ def test_a_store_at_5_to_8_takes_schema_9_after_a_backup_and_its_copies_stay_sca
         cols = {r[1] for r in c.execute("PRAGMA table_info(grants)")}
     assert row is None if start < 6 else tuple(row) == ("secret", None, None)
     assert "guardrails" in cols  # #2525's step 8 ran too when it was missing
-    assert store.SCHEMA_VERSION == 10  # #2128 P3's proposal tables took 10
+    assert store.SCHEMA_VERSION == 11  # #2128 P3 took 10, #2347 P2 11
     assert list(d.glob(f"federation.db.bak-v{start}-*"))
     # A build that knows 8 at most refuses the newer file and changes nothing.
     before = db.read_bytes()

@@ -99,6 +99,12 @@ export const ARTIFACT_REPOS_PATH = `${ARTIFACTS_PATH}/repositories`;
 export const ARTIFACT_REPO_ROUTE = `${ARTIFACT_REPOS_PATH}/:repoId`;
 export const artifactRepoPath = (id: string) =>
   `${ARTIFACT_REPOS_PATH}/${encodeURIComponent(id)}`;
+/** A repository a paired instance gives this BattleLab (#2347 P2, receiver side): its host's peer id
+ *  and the repository's id on that host. The static `from` segment keeps it apart from
+ *  `artifactRepoPath(id)`, which is one segment deeper than the list. */
+export const PEER_REPO_ROUTE = `${ARTIFACT_REPOS_PATH}/from/:peerId/:repoId`;
+export const peerRepoPath = (peerId: string, repoId: string) =>
+  `${ARTIFACT_REPOS_PATH}/from/${encodeURIComponent(peerId)}/${encodeURIComponent(repoId)}`;
 /** One repository item's hosted bytes (served sandboxed by the server, like an artifact's): the
  *  latest revision, or one pinned with `@<n>`. */
 export const hostedRepoItemPath = (id: string, revision?: number) =>

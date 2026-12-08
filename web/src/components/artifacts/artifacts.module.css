@@ -1586,3 +1586,78 @@ a.title:focus-visible {
     display: none;
   }
 }
+
+/* ------------------------------------------------------------------ repositories with peers (#2347 P2) */
+/* Mockup frames 1–4 and 6. READ and the peer's name are tags (`.vis`); HOST OFFLINE and COPY FAILED
+ * are warning facts (`.factWarn`), the state being a degraded one; a row whose host is offline
+ * carries the same warning on its left edge. Never a LED, never the accent as a status. */
+.repoOff {
+  border-left: 3px solid var(--status-degraded);
+}
+.accessSection {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+  margin-top: var(--sp-3);
+}
+.accessRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+.accessWho {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-row);
+  font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.accessFacts {
+  flex-basis: 100%;
+  font: 400 var(--fs-meta) / 1.4 var(--font-mono);
+  color: var(--text-2);
+}
+/* A peer's repository: the items list with a HERE column in place of Rev. */
+.lhead.peerItemGrid,
+.row.peerItemGrid {
+  grid-template-columns: 76px minmax(0, 1.6fr) minmax(0, 1fr) 92px 120px 140px;
+}
+.hereCol {
+  min-width: 0;
+}
+.hereText {
+  font: 500 var(--fs-meta) / 1.2 var(--font-mono);
+  color: var(--text-1);
+  white-space: nowrap;
+}
+.copyFailed {
+  margin: var(--sp-1) 0 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 3px solid var(--status-degraded);
+  background: var(--bg-2);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-1);
+}
+/* A copy from a peer's repository, where the list shows an engine and session. */
+.copyFrom {
+  font-weight: 600;
+  color: var(--text-1);
+}
+@media (max-width: 800px) {
+  .row.peerItemGrid {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "main main"
+      "prov prov"
+      "vis acts";
+  }
+  .accessRow {
+    padding: var(--sp-2) 0;
+  }
+}

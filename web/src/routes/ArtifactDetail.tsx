@@ -47,6 +47,12 @@ import {
   SharePubliclyDialog,
 } from "../components/artifacts/ShareDialogs";
 import { useArtifactNames } from "../components/artifacts/useArtifactNames";
+import { usePeerNames } from "../components/artifacts/usePeerNames";
+import {
+  NO_PUBLIC_COPY,
+  copyProvenance,
+  isPeerCopyKey,
+} from "../components/artifacts/remoteRepoModel";
 import {
   absoluteLink,
   ago,
@@ -93,7 +99,11 @@ export default function ArtifactDetail() {
   const [allFiles, setAllFiles] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState(false);
-  const names = useArtifactNames(a ? [a.origin.session_key] : []);
+  // A copy from a peer's repository (#2347 P2) has no session to name: its key is `peer:<id>`.
+  const names = useArtifactNames(
+    a && !a.provenance && !isPeerCopyKey(a.origin.session_key) ? [a.origin.session_key] : [],
+  );
+  const peerName = usePeerNames(!!a?.provenance);
 
   const load = useCallback(() => {
     if (!valid) return Promise.resolve();
@@ -254,7 +264,9 @@ export default function ArtifactDetail() {
             <h1 className={styles.h2}>{a.title}</h1>
             <p className={styles.whyLine}>
               {a.why}{" "}
-              <span className={styles.agentFlag}>Written by the agent</span>
+              <span className={styles.agentFlag}>
+                {a.provenance ? "Written on the host" : "Written by the agent"}
+              </span>
             </p>
           </div>
           <div className={styles.dacts}>
@@ -267,7 +279,7 @@ export default function ArtifactDetail() {
               <ExternalLink size={14} aria-hidden="true" />
               Open
             </a>
-            {a.visibility === "public" && a.public_url ? (
+            {a.provenance ? null : a.visibility === "public" && a.public_url ? (
               <button
                 type="button"
                 className={styles.ghost}
@@ -476,7 +488,12 @@ export default function ArtifactDetail() {
                       </p>
                     </div>
                   )}
-                  {offHere ? (
+                  {a.provenance ? (
+                    <div className={styles.offBox} data-testid="artifact-copy-no-share">
+                      <Ban size={14} aria-hidden="true" />
+                      <p>{NO_PUBLIC_COPY}</p>
+                    </div>
+                  ) : offHere ? (
                     <div className={styles.offBox}>
                       <Ban size={14} aria-hidden="true" />
                       <p>
@@ -546,6 +563,24 @@ export default function ArtifactDetail() {
 
             <section className={styles.section} aria-label="Where it came from">
               <h2 className={styles.secHead}>Where it came from</h2>
+              {a.provenance ? (
+                <dl className={styles.kv} data-testid="artifact-copy-provenance">
+                  {(() => {
+                    const p = a.provenance;
+                    const lines = copyProvenance(p, peerName(p.peer_id));
+                    return (
+                      <>
+                        <dt>Copy</dt>
+                        <dd className={styles.copyFrom}>{lines.title}</dd>
+                        <dt>Host</dt>
+                        <dd className={styles.mono}>{lines.sub}</dd>
+                        <dt>Copied</dt>
+                        <dd className={styles.mono}>{when(a.created_at)}</dd>
+                      </>
+                    );
+                  })()}
+                </dl>
+              ) : (
               <dl className={styles.kv}>
                 <dt>Session</dt>
                 <dd className={styles.provTop}>
@@ -593,6 +628,7 @@ export default function ArtifactDetail() {
                     : ""}
                 </dd>
               </dl>
+              )}
             </section>
 
             {fileRows.length > 0 && (

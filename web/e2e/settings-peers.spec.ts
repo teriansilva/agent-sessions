@@ -103,6 +103,10 @@ class FakeFederation {
     // What is shared with and by each peer (#2055) has its own reads; share-peer.spec.ts covers
     // them. Here nothing is shared, and these reads are not the page's own poll (`reads`).
     if (method === "GET" && path.startsWith("/grants")) return json({ grants: [], generation: 0 });
+    // Shared artifact repositories (#2347), both ways: their own reads, covered by
+    // artifact-repos-peers.spec.ts; nothing is shared here.
+    if (method === "GET" && path.startsWith("/repo-access")) return json({ grants: [] });
+    if (method === "GET" && path.startsWith("/remote-repos")) return json({ repositories: [] });
     if (method === "GET" && path.startsWith("/remote")) return json({ remote: [] });
     // Library items shared with and by each peer (#2128): their own reads, covered by
     // library-sharing.spec.ts; nothing is shared here.

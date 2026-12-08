@@ -1,0 +1,322 @@
+/** A repository a paired instance gives this BattleLab, receiver side (#2347 P2, mockup frames 4
+ *  and 6): who hosts it and until when this BattleLab may read it, its items (kind, who added it,
+ *  size) and, per item, HERE: its latest revision copied here (`copied r12`), a copy in flight
+ *  (`copying 62%`, polled), or COPY FAILED with the server's words and Try again. Opening an item
+ *  copies it here first; once copied, Open shows that copy sandboxed like any artifact of yours.
+ *  With the host offline the page shows the list last read from it, and says from when. */
+import { useCallback, useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { ArrowLeft, Download, ExternalLink, RotateCw, TriangleAlert, WifiOff } from "lucide-react";
+
+import { ApiError, api } from "../lib/api";
+import { ARTIFACT_REPOS_PATH, hostedArtifactPath } from "../lib/routes";
+import { appUrl } from "../lib/appBase";
+import type { RemoteRepoDetail, RemoteRepoItem } from "../types/remoteRepos";
+import { Callsign, Panel } from "../components/hud/Panel";
+import { Loader } from "../components/hud/Loader";
+import { KindTag } from "../components/artifacts/ArtifactBits";
+import { ago, formatSize, revLabel } from "../components/artifacts/artifactModel";
+import { itemsLabel } from "../components/artifacts/repoModel";
+import {
+  anyCopying,
+  dayLabel,
+  hereState,
+  levelLabel,
+  remoteAddedBy,
+  seenLabel,
+  type HereState,
+} from "../components/artifacts/remoteRepoModel";
+import styles from "../components/artifacts/artifacts.module.css";
+
+/** How often the page reads again while an item is copying. */
+const COPY_POLL_MS = 1500;
+/** The first read after the page opens: a view older than the server's 10 s refreshes from the
+ *  host in the background and answers with the list it had, so read once more shortly after. */
+const FIRST_FOLLOW_UP_MS = 2000;
+/** At rest, while the page is visible: the server reads the host at most every 10 s anyway. */
+const IDLE_POLL_MS = 10_000;
+
+const message = (e: unknown) =>
+  e instanceof ApiError || e instanceof Error
+    ? e.message
+    : "The request failed. Try again.";
+
+function HereCell({ here }: { here: HereState }) {
+  if (here.kind === "failed")
+    return <span className={`${styles.fact} ${styles.factWarn}`}>{here.label}</span>;
+  return <span className={styles.hereText}>{here.label}</span>;
+}
+
+/** One page per repository: keyed by peer and repository, so moving from one repository to
+ *  another (the route is reused) starts from nothing, and a late answer for the previous one
+ *  lands on a page that is gone. */
+export default function PeerArtifactRepo() {
+  const { peerId = "", repoId = "" } = useParams();
+  return <PeerRepoPage key={`${peerId}/${repoId}`} peerId={peerId} repoId={repoId} />;
+}
+
+function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
+  const [repo, setRepo] = useState<RemoteRepoDetail | null>(null);
+  const [error, setError] = useState("");
+  const [missing, setMissing] = useState(false);
+  const [status, setStatus] = useState("");
+  const [opening, setOpening] = useState<string | null>(null);
+  // Bumped by every read, failed or not: the copy poll re-arms on it, so one failed read
+  // never leaves the page showing "copying" until a manual reload.
+  const [reads, setReads] = useState(0);
+  // Items whose Open answered "copying", until a successful read shows them copying or settled:
+  // a read that fails right after Open must not leave the page believing nothing is running.
+  const [started, setStarted] = useState<ReadonlySet<string>>(() => new Set());
+
+  const load = useCallback(
+    () =>
+      api
+        .remoteRepo(peerId, repoId)
+        .then(
+          (next) => {
+            setRepo(next);
+            setError("");
+            setMissing(false);
+            setStarted((prev) => (prev.size ? new Set<string>() : prev));
+          },
+          (e: unknown) => {
+            if (e instanceof ApiError && e.status === 404) setMissing(true);
+            else setError(message(e));
+          },
+        )
+        .finally(() => setReads((n) => n + 1)),
+    [peerId, repoId],
+  );
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // While any item is copying, read again: the copy's progress, then its `here`.
+  const copying = started.size > 0 || (repo ? anyCopying(repo.items) : false);
+  // At rest, read again too (bounded): the server's background refresh from the host lands in a
+  // LATER read, so an empty or stale list fills in without a reload. Never while hidden.
+  const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");
+  useEffect(() => {
+    const seen = () => setVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, []);
+  useEffect(() => {
+    if (missing || reads === 0 || (!copying && !visible)) return;
+    const wait = copying ? COPY_POLL_MS : reads === 1 ? FIRST_FOLLOW_UP_MS : IDLE_POLL_MS;
+    const t = window.setTimeout(() => void load(), wait);
+    return () => window.clearTimeout(t);
+  }, [copying, reads, load, visible, missing]);
+
+  const open = async (item: RemoteRepoItem) => {
+    if (opening) return;
+    setOpening(item.item_id);
+    setStatus("");
+    try {
+      const answer = await api.openRemoteRepoItem(peerId, repoId, item.item_id);
+      if (answer.state === "done") setStatus(`“${item.title}” is copied here. Open it.`);
+      else if (answer.state === "copying") {
+        setStatus(`Copying “${item.title}” here…`);
+        setStarted((prev) => new Set(prev).add(item.item_id));
+      }
+      await load();
+    } catch (e) {
+      setStatus(message(e));
+    } finally {
+      setOpening(null);
+    }
+  };
+
+  const back = (
+    <Link className={styles.back} to={ARTIFACT_REPOS_PATH}>
+      <ArrowLeft size={14} aria-hidden="true" />
+      Repositories
+    </Link>
+  );
+
+  if (missing)
+    return (
+      <div className={styles.page} data-testid="peer-repo-page">
+        <div className={styles.wrap}>
+          {back}
+          <p className={styles.note} data-testid="peer-repo-missing">
+            This repository is not shared with this BattleLab. Its host may have ended your access,
+            or deleted it. Copies already made here stay in My artifacts.
+          </p>
+        </div>
+      </div>
+    );
+
+  const host = repo?.peer_name || "a paired instance";
+  return (
+    <div className={styles.page} data-testid="peer-repo-page">
+      <div className={styles.wrap}>
+        {back}
+        {error && (
+          <p className={styles.error} role="alert">
+            {error}
+          </p>
+        )}
+        {!repo ? (
+          !error && <Loader kind="acquire" label="Acquiring the repository" testId="peer-repo-loading" />
+        ) : (
+          <>
+            <div className={styles.dtop}>
+              <div className={styles.dtitle}>
+                <div className={styles.tagRow}>
+                  <span className={styles.vis}>{host}</span>
+                  <span className={styles.vis}>{levelLabel(repo.level)}</span>
+                  {!repo.connected && (
+                    <span className={`${styles.fact} ${styles.factWarn}`}>Host offline</span>
+                  )}
+                  <span className={styles.meta}>{itemsLabel(repo.items.length)}</span>
+                </div>
+                <h1 className={styles.h2}>{repo.name}</h1>
+                {repo.description && <p className={styles.whyLine}>{repo.description}</p>}
+              </div>
+            </div>
+            <p className={styles.note} data-testid="peer-repo-terms">
+              Hosted by {host}. You may read it until {dayLabel(repo.expires_at)}. Opening an item
+              copies it here first, then shows it sandboxed like your own artifacts.
+            </p>
+            {!repo.connected && (
+              <div className={styles.info} data-testid="peer-repo-offline">
+                <WifiOff size={16} aria-hidden="true" />
+                <p>
+                  <b>{host} is not connected</b> (last seen {ago(repo.seen_at)}). This is the list
+                  from {seenLabel(repo.seen_at)}. Items already copied here open as usual; copying
+                  another waits until the host is back.
+                </p>
+              </div>
+            )}
+            {repo.items.length === 0 ? (
+              <Panel
+                faceClassName={styles.face}
+                tone="quiet"
+                rail="none"
+                className={styles.empty}
+                data-testid="peer-repo-empty"
+              >
+                <Callsign title={repo.name} value="no items" />
+                <p className={styles.note}>Nothing in this repository yet.</p>
+              </Panel>
+            ) : (
+              <div className={styles.list} role="list" aria-label={`Items in ${repo.name}`}>
+                <div className={`${styles.lhead} ${styles.peerItemGrid}`} aria-hidden="true">
+                  <span>Kind</span>
+                  <span>Item</span>
+                  <span>Added by</span>
+                  <span>Size</span>
+                  <span>Here</span>
+                  <span />
+                </div>
+                {repo.items.map((i) => {
+                  const here = hereState(i);
+                  const by = remoteAddedBy(i.added_by, repo.peer_name);
+                  const busy = opening === i.item_id;
+                  return (
+                    <div
+                      key={i.item_id}
+                      className={`${styles.row} ${styles.peerItemGrid}`}
+                      role="listitem"
+                      data-item={i.item_id}
+                      data-here={here.kind}
+                    >
+                      <div className={styles.kindCol}>
+                        <KindTag kind={i.kind} />
+                      </div>
+                      <div className={styles.main}>
+                        <div className={styles.mtop}>
+                          <KindTag kind={i.kind} />
+                          <span className={styles.meta}>
+                            <b>{revLabel(i.revision)}</b>
+                            <span className={styles.dot}>{formatSize(i.bytes)}</span>
+                            <span className={styles.dot}>{ago(i.updated_at)}</span>
+                          </span>
+                        </div>
+                        <span className={styles.title} title={i.title}>
+                          {i.title}
+                        </span>
+                        {i.why && (
+                          <p className={styles.why} title={i.why}>
+                            {i.why}
+                          </p>
+                        )}
+                        {here.kind === "failed" && (
+                          <p className={styles.copyFailed} data-testid="copy-failed-message">
+                            {here.message}
+                          </p>
+                        )}
+                      </div>
+                      <div className={styles.prov}>
+                        <span className={styles.provTop}>
+                          <b className={styles.byWho}>{by}</b>
+                        </span>
+                      </div>
+                      <div className={styles.num}>
+                        {formatSize(i.bytes)}
+                        <small>{revLabel(i.revision)}</small>
+                      </div>
+                      <div className={`${styles.visCol} ${styles.hereCol}`} data-testid="here">
+                        <HereCell here={here} />
+                      </div>
+                      <div className={styles.visM}>
+                        <HereCell here={here} />
+                      </div>
+                      <div className={styles.acts}>
+                        {here.kind === "copied" ? (
+                          <a
+                            className={styles.rowBtn}
+                            href={appUrl(hostedArtifactPath(here.artifactId))}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Open ${i.title} in a new tab`}
+                          >
+                            <ExternalLink size={14} aria-hidden="true" />
+                            Open
+                          </a>
+                        ) : here.kind === "failed" ? (
+                          <button
+                            type="button"
+                            className={styles.rowBtn}
+                            disabled={busy}
+                            aria-label={`Try copying ${i.title} again`}
+                            onClick={() => void open(i)}
+                          >
+                            <RotateCw size={14} aria-hidden="true" />
+                            Try again
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className={styles.rowBtn}
+                            disabled={busy || here.kind === "copying"}
+                            aria-label={`Copy ${i.title} here to open it`}
+                            onClick={() => void open(i)}
+                          >
+                            <Download size={14} aria-hidden="true" />
+                            {here.kind === "copying" ? "Copying…" : busy ? "Opening…" : "Open"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <div className={styles.warn} data-testid="peer-repo-untrusted">
+              <TriangleAlert size={16} aria-hidden="true" />
+              <p>
+                Files from another instance are untrusted. A copy opens sandboxed like your own
+                artifacts, no agent is given it, and nothing runs a copied file by itself.
+              </p>
+            </div>
+          </>
+        )}
+        <p className={styles.status} role="status">
+          {status}
+        </p>
+      </div>
+    </div>
+  );
+}

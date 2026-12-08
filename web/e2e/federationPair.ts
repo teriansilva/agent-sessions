@@ -40,9 +40,11 @@ export interface FederationPair {
  *
  *  `api`: BOTH instances can run real API sessions (#2055, #2061, #2062): the in-tree `codex-api`
  *  client on a scripted Codex (`tests/fake_native.py`), each generation the real worker process.
- *  A spec creates one through the app's own route and drives it by typing in the page. */
+ *  A spec creates one through the app's own route and drives it by typing in the page.
+ *
+ *  `repo`: alpha hosts a shared artifact repository of that name with one published item (#2347). */
 export async function startFederationPair(
-  opts: { terminal?: string; api?: boolean; library?: boolean; secondB?: boolean } = {},
+  opts: { terminal?: string; api?: boolean; repo?: string; library?: boolean; secondB?: boolean } = {},
 ): Promise<FederationPair> {
   const procs: ChildProcess[] = [];
   const runtimeDirs: string[] = [];
@@ -147,6 +149,7 @@ export async function startFederationPair(
 
       const a = await start("alpha", [
         ...(opts.terminal ? ["--terminal", opts.terminal] : []),
+        ...(opts.repo ? ["--repo", opts.repo] : []),
         ...(opts.library ? ["--library"] : []),
       ]);
       const b = await start("beta");

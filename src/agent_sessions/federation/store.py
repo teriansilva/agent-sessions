@@ -55,6 +55,12 @@
   transaction, taken before ``BEGIN``; one that cannot get it commits nothing and raises
   :class:`Busy`. The methods here take the fences themselves, so no caller can commit around a
   delivery in flight.
+* **Repository grants** (schema 11, #2347 P2): ``repo_grants`` and its append-only
+  ``repo_grant_events`` (what this instance gives a peer of one of its shared artifact
+  repositories: ``read`` now, ``contribute`` with P3), and the receiving side's mirror of what a
+  peer gives this instance (``remote_repos``, ``remote_repo_items``). A peer revoke ends its
+  repository grants and drops its mirrored repositories in the SAME transaction as its session
+  grants. ``meta.repo_generation`` moves with every repository grant change.
 * **Versioned by ``PRAGMA user_version``**; a file from a NEWER build is refused, never written.
   An existing file is copied (``federation.db.bak-v<n>-…``) BEFORE it is migrated.
 """
@@ -79,7 +85,7 @@ from . import fence, identity
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 BUSY_TIMEOUT_MS = 5000
 #: How long the pre-migration backup (`_backup`) keeps retrying a source it cannot lock (#2240).
 #: Without it SQLite's backup retries a busy source with no end of its own, so with no request
@@ -182,6 +188,14 @@ NOTES_GRACE_S = 7 * 86400
 #: How many ended threads of one session the operator's grants list names (#2062).
 ENDED_THREADS_MAX = 16
 DECISION_OUTCOMES = ("accepted", "settled", "not_pending")
+#: Repository grants (#2347 P2). The levels the store can hold; which ones this build GRANTS is
+#: ``repo_grants.LEVELS`` (``read`` in P2, ``contribute`` with P3).
+REPO_LEVELS = ("read", "contribute")
+REPO_LEVEL_RANK = {"read": 0, "contribute": 1}
+REPO_GRANTS_PER_PEER_MAX = 100
+REPO_GRANT_EVENTS = ("granted", "changed", "revoked", "expired", "peer_revoked", "repo_deleted")
+#: The receiver keeps at most this many items of one peer's repository in its mirror.
+REMOTE_REPO_ITEMS_MAX = 5000
 
 _SCHEMA_V1 = (
     """
@@ -731,6 +745,86 @@ _SCHEMA_V10 = (
 )
 
 
+# Schema 11 (#2347 P2; #2500 P3 took 9, #2128 P3 10): repository grants on the host, and the
+# receiver's mirror of the repositories peers give it. A level the store cannot name is never
+# stored (the CHECK).
+_SCHEMA_V11 = (
+    """
+    CREATE TABLE repo_grants (
+        grant_id TEXT PRIMARY KEY,
+        repo_id TEXT NOT NULL,
+        principal TEXT NOT NULL,
+        level TEXT NOT NULL CHECK (level IN ('read', 'contribute')),
+        expires_at REAL NOT NULL,
+        revision INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('live', 'revoked', 'expired')),
+        created_at REAL NOT NULL,
+        ended_at REAL,
+        end_reason TEXT
+    )
+    """,
+    # At most one live grant per (repository, principal): the database is the arbiter.
+    "CREATE UNIQUE INDEX repo_grants_one_live ON repo_grants (repo_id, principal)"
+    " WHERE state = 'live'",
+    "CREATE INDEX repo_grants_by_principal ON repo_grants (principal, state, repo_id)",
+    """
+    CREATE TABLE repo_grant_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        grant_id TEXT NOT NULL,
+        at REAL NOT NULL,
+        event TEXT NOT NULL CHECK (event IN
+            ('granted', 'changed', 'revoked', 'expired', 'peer_revoked', 'repo_deleted')),
+        actor TEXT NOT NULL CHECK (actor IN ('operator', 'system'))
+    )
+    """,
+    "CREATE INDEX repo_grant_events_by_grant ON repo_grant_events (grant_id, id)",
+    """
+    CREATE TRIGGER repo_grant_events_no_update BEFORE UPDATE ON repo_grant_events
+    BEGIN SELECT RAISE(ABORT, 'repo_grant_events is append-only'); END
+    """,
+    """
+    CREATE TRIGGER repo_grant_events_no_delete BEFORE DELETE ON repo_grant_events
+    BEGIN SELECT RAISE(ABORT, 'repo_grant_events is append-only'); END
+    """,
+    """
+    CREATE TABLE remote_repos (
+        peer_id TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        level TEXT NOT NULL,
+        expires_at REAL NOT NULL,
+        revision INTEGER NOT NULL,
+        items INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        quota_bytes INTEGER NOT NULL,
+        updated_at REAL NOT NULL,
+        seen_at REAL NOT NULL,
+        items_seen_at REAL,
+        PRIMARY KEY (peer_id, repo_id)
+    )
+    """,
+    """
+    CREATE TABLE remote_repo_items (
+        peer_id TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        why TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        files INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        added_by TEXT NOT NULL,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (peer_id, repo_id, item_id)
+    )
+    """,
+    "INSERT INTO meta (key, value) VALUES ('repo_generation', 0)",
+)
+
+
 class StoreError(RuntimeError):
     def __init__(self, message: str, status: int = 500) -> None:
         super().__init__(message)
@@ -1147,6 +1241,48 @@ class LibraryOutbox:
     detail: str | None
     created_at: float
     updated_at: float
+
+
+@dataclass(frozen=True)
+class RepoGrant:
+    """One host-side repository grant (#2347 P2). ``principal`` is ``peer:<peer_id>``."""
+
+    grant_id: str
+    repo_id: str
+    principal: str
+    level: str
+    expires_at: float
+    revision: int
+    state: str
+    created_at: float
+    ended_at: float | None
+    end_reason: str | None
+
+    @property
+    def peer_id(self) -> str:
+        return self.principal[len(PRINCIPAL_PEER) :]
+
+    def live(self, now: float) -> bool:
+        return self.state == "live" and self.expires_at > now
+
+
+@dataclass(frozen=True)
+class RemoteRepo:
+    """One row of the receiver's repository mirror: a repository a peer gives this instance."""
+
+    peer_id: str
+    repo_id: str
+    name: str
+    description: str
+    level: str
+    expires_at: float
+    revision: int
+    items: int
+    bytes: int
+    quota_bytes: int
+    updated_at: float
+    seen_at: float
+    items_seen_at: float | None
 
 
 def principal_of(peer_id: str) -> str:
@@ -1588,6 +1724,48 @@ def _library_staged(row: sqlite3.Row) -> LibraryStaged:
     )
 
 
+def _repo_grant(row: sqlite3.Row) -> RepoGrant:
+    return RepoGrant(
+        grant_id=row["grant_id"],
+        repo_id=row["repo_id"],
+        principal=row["principal"],
+        level=row["level"],
+        expires_at=row["expires_at"],
+        revision=row["revision"],
+        state=row["state"],
+        created_at=row["created_at"],
+        ended_at=row["ended_at"],
+        end_reason=row["end_reason"],
+    )
+
+
+def _items_seen(before: tuple | None, row: dict) -> float | None:
+    """The items' read time a re-listed repository keeps: the old one while the repository is
+    unchanged, else ``None`` (read the items again)."""
+    if before is None:
+        return None
+    seen_at, mark = before
+    return seen_at if mark == (row["updated_at"], row["items"], row["revision"]) else None
+
+
+def _remote_repo(row: sqlite3.Row) -> RemoteRepo:
+    return RemoteRepo(
+        peer_id=row["peer_id"],
+        repo_id=row["repo_id"],
+        name=row["name"],
+        description=row["description"],
+        level=row["level"],
+        expires_at=row["expires_at"],
+        revision=row["revision"],
+        items=row["items"],
+        bytes=row["bytes"],
+        quota_bytes=row["quota_bytes"],
+        updated_at=row["updated_at"],
+        seen_at=row["seen_at"],
+        items_seen_at=row["items_seen_at"],
+    )
+
+
 def _peer(row: sqlite3.Row) -> Peer:
     try:
         endpoints = tuple(e for e in json.loads(row["endpoints"]) if isinstance(e, dict))
@@ -1677,6 +1855,7 @@ class Store:
                     (8, _SCHEMA_V8),
                     (9, _SCHEMA_V9),
                     (10, _SCHEMA_V10),
+                    (11, _SCHEMA_V11),
                 ):
                     if v < step:
                         for stmt in statements:
@@ -1974,6 +2153,13 @@ class Store:
                 (peer_id,),
             ).fetchall():
                 self._detach_mirror(con, peer_id, row["grant_id"], "peer_revoked", now)
+            # The same transaction (#2347 P2): its repository grants end, and the repositories
+            # it gave this instance leave the mirror.
+            self._end_repo_grants(
+                con, "principal = ?", (principal,), reason="peer_revoked", actor="system", now=now
+            )
+            con.execute("DELETE FROM remote_repos WHERE peer_id = ?", (peer_id,))
+            con.execute("DELETE FROM remote_repo_items WHERE peer_id = ?", (peer_id,))
             return con.execute("SELECT * FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
 
         return _peer(
@@ -4821,3 +5007,404 @@ class Store:
                 (state, detail, now, operation_id),
             )
         return cur.rowcount == 1
+
+    # ── repository grants (host side, #2347 P2) ───────────────────────
+    @staticmethod
+    def _repo_event(
+        con: sqlite3.Connection, grant_id: str, event: str, actor: str, now: float
+    ) -> None:
+        con.execute(
+            "INSERT INTO repo_grant_events (grant_id, at, event, actor) VALUES (?, ?, ?, ?)",
+            (grant_id, now, event, actor),
+        )
+
+    @staticmethod
+    def _repo_bump(con: sqlite3.Connection) -> None:
+        con.execute("UPDATE meta SET value = value + 1 WHERE key = 'repo_generation'")
+
+    def _end_repo_grants(
+        self,
+        con: sqlite3.Connection,
+        where: str,
+        params: tuple,
+        *,
+        reason: str,
+        actor: str,
+        now: float,
+    ) -> list[RepoGrant]:
+        """End every LIVE repository grant matching ``where`` inside the caller's transaction:
+        the row, its event and the repository generation move together. ``where`` is a fixed
+        fragment written in this module, never input."""
+        rows = con.execute(
+            f"SELECT * FROM repo_grants WHERE state = 'live' AND {where}",  # noqa: S608
+            params,
+        ).fetchall()
+        state = "expired" if reason == "expired" else "revoked"
+        for row in rows:
+            con.execute(
+                "UPDATE repo_grants SET state = ?, ended_at = ?, end_reason = ?"
+                " WHERE grant_id = ? AND state = 'live'",
+                (state, now, reason, row["grant_id"]),
+            )
+            self._repo_event(con, row["grant_id"], reason, actor, now)
+        if rows:
+            self._repo_bump(con)
+        return [_repo_grant(r) for r in rows]
+
+    def repo_generation(self) -> int:
+        if not self.db_path.exists():
+            return 0  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute("SELECT value FROM meta WHERE key = 'repo_generation'").fetchone()
+        return int(row[0]) if row else 0
+
+    def create_repo_grant(
+        self,
+        *,
+        repo_id: str,
+        peer_id: str,
+        level: str,
+        expires_at: float,
+        now: float | None = None,
+    ) -> RepoGrant:
+        """Insert a live repository grant. ONE transaction that re-reads the peer's state: a
+        grant is never created for a peer whose revoke already committed, and a revoke that
+        commits later ends it. Whether the repository exists is the caller's
+        (``repo_grants.create``); the per-call check asks again at every use."""
+        if level not in REPO_LEVELS:
+            raise Invalid("unknown repository level")
+        now = time.time() if now is None else now
+        principal = principal_of(peer_id)
+        with self._write() as con:
+            peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
+            if peer is None:
+                raise NotFound()
+            if peer["state"] != "trusted":
+                raise Conflict("this peer is no longer trusted")
+            self._end_repo_grants(
+                con,
+                "principal = ? AND expires_at <= ?",
+                (principal, now),
+                reason="expired",
+                actor="system",
+                now=now,
+            )
+            if con.execute(
+                "SELECT 1 FROM repo_grants WHERE repo_id = ? AND principal = ? AND state = 'live'",
+                (repo_id, principal),
+            ).fetchone():
+                raise Conflict("this instance already has access to this repository")
+            count = con.execute(
+                "SELECT COUNT(*) FROM repo_grants WHERE principal = ? AND state = 'live'",
+                (principal,),
+            ).fetchone()[0]
+            if count >= REPO_GRANTS_PER_PEER_MAX:
+                raise Conflict(
+                    f"at most {REPO_GRANTS_PER_PEER_MAX} repositories can be shared with one peer"
+                )
+            grant_id = new_grant_id()
+            con.execute(
+                "INSERT INTO repo_grants (grant_id, repo_id, principal, level, expires_at,"
+                " revision, state, created_at) VALUES (?, ?, ?, ?, ?, 1, 'live', ?)",
+                (grant_id, repo_id, principal, level, expires_at, now),
+            )
+            self._repo_event(con, grant_id, "granted", "operator", now)
+            self._repo_bump(con)
+            row = con.execute("SELECT * FROM repo_grants WHERE grant_id = ?", (grant_id,))
+            return _repo_grant(row.fetchone())
+
+    def change_repo_grant(
+        self,
+        grant_id: str,
+        *,
+        expires_at: float,
+        revision: int,
+        level: str | None = None,
+        now: float | None = None,
+    ) -> RepoGrant:
+        """A new expiry, and optionally a new level, for a live repository grant. ``revision``
+        is the one the operator saw; EVERY change bumps it, so a peer holding the old one is
+        refused until it lists again."""
+        if level is not None and level not in REPO_LEVELS:
+            raise Invalid("unknown repository level")
+        now = time.time() if now is None else now
+        with self._write() as con:
+            row = con.execute(
+                "SELECT * FROM repo_grants WHERE grant_id = ?", (grant_id,)
+            ).fetchone()
+            if row is None:
+                raise NotFound("unknown grant")
+            if row["state"] != "live" or row["expires_at"] <= now:
+                raise Conflict("this access has ended")
+            if row["revision"] != revision:
+                raise Conflict("this access changed since it was read")
+            con.execute(
+                "UPDATE repo_grants SET expires_at = ?, level = ?, revision = revision + 1"
+                " WHERE grant_id = ?",
+                (expires_at, row["level"] if level is None else level, grant_id),
+            )
+            self._repo_event(con, grant_id, "changed", "operator", now)
+            self._repo_bump(con)
+            row = con.execute("SELECT * FROM repo_grants WHERE grant_id = ?", (grant_id,))
+            return _repo_grant(row.fetchone())
+
+    def revoke_repo_grant(self, grant_id: str, *, now: float | None = None) -> RepoGrant:
+        """End one repository grant. Idempotent."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            if con.execute("SELECT 1 FROM repo_grants WHERE grant_id = ?", (grant_id,)).fetchone():
+                self._end_repo_grants(
+                    con, "grant_id = ?", (grant_id,), reason="revoked", actor="operator", now=now
+                )
+                row = con.execute("SELECT * FROM repo_grants WHERE grant_id = ?", (grant_id,))
+                return _repo_grant(row.fetchone())
+        raise NotFound("unknown grant")
+
+    def end_repo_grants_for_repo(
+        self, repo_id: str, *, now: float | None = None
+    ) -> list[RepoGrant]:
+        """End every live grant of a repository the host operator deleted."""
+        if not self.db_path.exists():
+            return []  # never used: a delete creates nothing here
+        now = time.time() if now is None else now
+        with self._write() as con:
+            return self._end_repo_grants(
+                con, "repo_id = ?", (repo_id,), reason="repo_deleted", actor="system", now=now
+            )
+
+    def expire_repo_grants(self, *, now: float | None = None) -> list[RepoGrant]:
+        """The sweep: end live repository grants whose expiry passed. The per-call check never
+        depends on it having run."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        now = time.time() if now is None else now
+        with self._connect() as con:
+            due = con.execute(
+                "SELECT 1 FROM repo_grants WHERE state = 'live' AND expires_at <= ? LIMIT 1",
+                (now,),
+            ).fetchone()
+        if due is None:
+            return []  # the common round: no write lock taken
+        with self._write() as con:
+            return self._end_repo_grants(
+                con, "expires_at <= ?", (now,), reason="expired", actor="system", now=now
+            )
+
+    def get_repo_grant(self, grant_id: str) -> RepoGrant | None:
+        if not self.db_path.exists():
+            return None  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT * FROM repo_grants WHERE grant_id = ?", (grant_id,)
+            ).fetchone()
+        return _repo_grant(row) if row else None
+
+    def repo_grant_and_peer_state(
+        self, repo_id: str, peer_id: str
+    ) -> tuple[RepoGrant | None, str | None]:
+        """What the repository per-call check reads, in ONE statement: the LIVE grant of
+        ``repo_id`` to ``peer_id`` (``None`` when there is none) and the peer's state."""
+        if not self.db_path.exists():
+            return None, None  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT g.*, (SELECT state FROM peers WHERE peer_id = ?) AS peer_state"
+                " FROM (SELECT 1) LEFT JOIN repo_grants g"
+                " ON g.repo_id = ? AND g.principal = ? AND g.state = 'live'",
+                (peer_id, repo_id, principal_of(peer_id)),
+            ).fetchone()
+        if row is None:
+            return None, None
+        return (_repo_grant(row) if row["grant_id"] is not None else None), row["peer_state"]
+
+    def list_repo_grants(
+        self, *, repo_id: str | None = None, now: float | None = None
+    ) -> list[RepoGrant]:
+        """The live repository grants (of one repository, or all), oldest first."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        now = time.time() if now is None else now
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT * FROM repo_grants WHERE state = 'live' AND expires_at > ?"
+                " AND (? IS NULL OR repo_id = ?) ORDER BY created_at, grant_id",
+                (now, repo_id, repo_id),
+            ).fetchall()
+        return [_repo_grant(r) for r in rows]
+
+    def live_repo_grants_of(
+        self, peer_id: str, *, now: float | None = None
+    ) -> tuple[str | None, list[RepoGrant]]:
+        """``(the peer's state, its live unexpired repository grants)``, one read."""
+        if not self.db_path.exists():
+            return None, []  # never used: reading creates nothing
+        now = time.time() if now is None else now
+        with self._read() as con:
+            peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
+            rows = con.execute(
+                "SELECT * FROM repo_grants WHERE principal = ? AND state = 'live'"
+                " AND expires_at > ? ORDER BY repo_id",
+                (principal_of(peer_id), now),
+            ).fetchall()
+        return (peer["state"] if peer else None), [_repo_grant(r) for r in rows]
+
+    def repo_grant_events(self, grant_id: str) -> list[dict]:
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT at, event, actor FROM repo_grant_events WHERE grant_id = ? ORDER BY id",
+                (grant_id,),
+            ).fetchall()
+        return [{"at": r["at"], "event": r["event"], "actor": r["actor"]} for r in rows]
+
+    def repo_marks(self) -> dict[str, int]:
+        """``{principal: id of its newest repository grant event}``: how the owner process
+        notices a repository grant change another process wrote, per peer."""
+        if not self.db_path.exists():
+            return {}  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT g.principal AS principal, MAX(e.id) AS mark FROM repo_grant_events e"
+                " JOIN repo_grants g ON g.grant_id = e.grant_id GROUP BY g.principal"
+            ).fetchall()
+        return {r["principal"]: int(r["mark"]) for r in rows}
+
+    # ── the repository mirror (receiving side, #2347 P2) ──────────────
+    def swap_remote_repos(
+        self, peer_id: str, rows: list[dict], *, now: float | None = None
+    ) -> list[RemoteRepo] | None:
+        """Replace the repositories ``peer_id`` gives this instance, in ONE transaction, from a
+        complete ``repo.list``. The items of a repository the list no longer names leave with
+        it; a repository still listed keeps its mirrored items (and the time they were read).
+        ``None`` (nothing changed) for a peer that is not trusted any more. Returns the rows as
+        they were."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
+            if peer is None or peer["state"] != "trusted":
+                return None
+            before = con.execute(
+                "SELECT * FROM remote_repos WHERE peer_id = ? ORDER BY repo_id", (peer_id,)
+            ).fetchall()
+            # Items read before stay true only while the repository did not move: a row whose
+            # change time, item count or grant revision moved loses its items' read time, so the
+            # next refresh reads them again even when this refresh's items read fails (#2347).
+            seen = {
+                r["repo_id"]: (r["items_seen_at"], (r["updated_at"], r["items"], r["revision"]))
+                for r in before
+            }
+            listed = {r["repo_id"] for r in rows}
+            for gone in set(seen) - listed:
+                con.execute(
+                    "DELETE FROM remote_repo_items WHERE peer_id = ? AND repo_id = ?",
+                    (peer_id, gone),
+                )
+            con.execute("DELETE FROM remote_repos WHERE peer_id = ?", (peer_id,))
+            con.executemany(
+                "INSERT INTO remote_repos (peer_id, repo_id, name, description, level,"
+                " expires_at, revision, items, bytes, quota_bytes, updated_at, seen_at,"
+                " items_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        peer_id,
+                        r["repo_id"],
+                        r["name"],
+                        r["description"],
+                        r["level"],
+                        r["expires_at"],
+                        r["revision"],
+                        r["items"],
+                        r["bytes"],
+                        r["quota_bytes"],
+                        r["updated_at"],
+                        now,
+                        _items_seen(seen.get(r["repo_id"]), r),
+                    )
+                    for r in rows
+                ],
+            )
+        return [_remote_repo(r) for r in before]
+
+    def replace_remote_repo_items(
+        self, peer_id: str, repo_id: str, items: list[dict], *, now: float | None = None
+    ) -> bool:
+        """Replace the mirrored items of one repository, in ONE transaction, from a complete
+        ``repo.items`` walk. Refused (``False``, nothing changed) when the peer is not trusted
+        any more or the repository is no longer in its mirror (a refresh dropped it)."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
+            if peer is None or peer["state"] != "trusted":
+                return False
+            if (
+                con.execute(
+                    "SELECT 1 FROM remote_repos WHERE peer_id = ? AND repo_id = ?",
+                    (peer_id, repo_id),
+                ).fetchone()
+                is None
+            ):
+                return False
+            con.execute(
+                "DELETE FROM remote_repo_items WHERE peer_id = ? AND repo_id = ?",
+                (peer_id, repo_id),
+            )
+            con.executemany(
+                "INSERT INTO remote_repo_items (peer_id, repo_id, item_id, position, title, why,"
+                " kind, revision, files, bytes, added_by, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        peer_id,
+                        repo_id,
+                        i["item_id"],
+                        n,
+                        i["title"],
+                        i["why"],
+                        i["kind"],
+                        i["revision"],
+                        i["files"],
+                        i["bytes"],
+                        i["added_by"],
+                        i["updated_at"],
+                    )
+                    for n, i in enumerate(items[:REMOTE_REPO_ITEMS_MAX])
+                ],
+            )
+            con.execute(
+                "UPDATE remote_repos SET items_seen_at = ? WHERE peer_id = ? AND repo_id = ?",
+                (now, peer_id, repo_id),
+            )
+        return True
+
+    def list_remote_repos(self, peer_id: str | None = None) -> list[RemoteRepo]:
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT * FROM remote_repos WHERE (? IS NULL OR peer_id = ?)"
+                " ORDER BY peer_id, name",
+                (peer_id, peer_id),
+            ).fetchall()
+        return [_remote_repo(r) for r in rows]
+
+    def get_remote_repo(self, peer_id: str, repo_id: str) -> RemoteRepo | None:
+        if not self.db_path.exists():
+            return None  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT * FROM remote_repos WHERE peer_id = ? AND repo_id = ?",
+                (peer_id, repo_id),
+            ).fetchone()
+        return _remote_repo(row) if row else None
+
+    def list_remote_repo_items(self, peer_id: str, repo_id: str) -> list[dict]:
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT item_id, title, why, kind, revision, files, bytes, added_by, updated_at"
+                " FROM remote_repo_items WHERE peer_id = ? AND repo_id = ? ORDER BY position",
+                (peer_id, repo_id),
+            ).fetchall()
+        return [dict(r) for r in rows]
