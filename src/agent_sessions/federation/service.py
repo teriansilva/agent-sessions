@@ -521,6 +521,8 @@ class Federation:
         self._library_syncing: set[str] = set()
         self._library_again: set[str] = set()
         self._library_synced_at: dict[str, float] = {}
+        #: Per peer, the wall time the last catch-up with it finished (the screens' "checked").
+        self.library_checked_at: dict[str, float] = {}
         self._library_locks: dict[str, asyncio.Lock] = {}
         #: False from a `start` that found an interrupted apply it could not roll back, until a
         #: round manages it: the door stays shut and no catch-up or apply runs meanwhile.
@@ -1554,7 +1556,8 @@ class Federation:
             while True:
                 self._library_again.discard(peer_id)
                 self._library_synced_at[peer_id] = time.monotonic()
-                await library_sync.catch_up(self, peer_id)
+                if await library_sync.catch_up(self, peer_id):
+                    self.library_checked_at[peer_id] = time.time()
                 if peer_id not in self._library_again:
                     return
                 await asyncio.sleep(library_sync.CATCH_UP_MIN_GAP_S)

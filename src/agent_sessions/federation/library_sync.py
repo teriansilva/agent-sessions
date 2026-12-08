@@ -379,8 +379,13 @@ class PlanItem:
 _ORDER = {"skill": 0, "playbook": 1}
 
 
-def _occupied(kind: str) -> set[str]:
-    return set(bundle_kinds.ids(kind))
+def _free(kind: str, local_id: str) -> bool:
+    """Whether no item of ``kind`` holds ``local_id`` here, in any source. One id is read, not
+    the whole store (a first sync of 200 shares would otherwise list it 200 times)."""
+    try:
+        return bundle_kinds.at(kind, local_id) is None
+    except Exception:  # noqa: BLE001 — an id that can't be read is taken, never planned into
+        return False
 
 
 def plan(st: store.Store, peer_id: str, mirror: store.LibraryMirror, bundle: fmt.Bundle) -> list:
@@ -413,10 +418,9 @@ def plan(st: store.Store, peer_id: str, mirror: store.LibraryMirror, bundle: fmt
     for item in sorted(bundle.items, key=lambda i: (_ORDER[i.kind], i.index)):
         local = mapped.get((item.kind, item.id))
         if local is None:
-            occupied = _occupied(item.kind)
             for attempt in range(64):
                 cand = library_ids.mirror_id(item.kind, peer_id, item.id, attempt)
-                if cand not in occupied and (item.kind, cand) not in taken_by_map:
+                if (item.kind, cand) not in taken_by_map and _free(item.kind, cand):
                     local = cand
                     break
             if local is None:  # pragma: no cover — 64 occupied digests
@@ -828,19 +832,22 @@ async def _auto(fed, peer_id: str, grant_id: str, digest: str) -> None:
         log.info("federation library: an automatic update did not apply (%s)", exc.code)
 
 
-async def catch_up(fed, peer_id: str) -> None:
+async def catch_up(fed, peer_id: str) -> bool:
     """Read the owner's list, record what it says, and fetch and stage every new content
-    revision. Never raises for a peer's answer: a failed step changes nothing."""
+    revision. Never raises for a peer's answer: a failed step changes nothing. True when the
+    owner's whole list was read and recorded (the screens' "checked")."""
     channel = fed.channel_for(peer_id)
     if channel is None or not fed.library_ready():
-        return
+        return False
+    listed = False
     for _restart in range(RESTARTS_MAX + 1):
         entries = await _list_all(channel)
         if entries is None:
-            return
+            return listed
         detached = await asyncio.to_thread(fed.store.swap_library_mirrors, peer_id, entries)
         if detached is None:
-            return
+            return listed
+        listed = True
         sizes = {e["grant_id"]: e.get("size") for e in entries}
         stale = False
         for mirror in await asyncio.to_thread(fed.store.library_mirrors, peer_id):
@@ -876,6 +883,7 @@ async def catch_up(fed, peer_id: str) -> None:
         await asyncio.sleep(CATCH_UP_MIN_GAP_S)
     with contextlib.suppress(OSError, store.StoreError):
         await asyncio.to_thread(sweep_staged, fed.store)
+    return listed
 
 
 # ── the review (operator reads) ───────────────────────────────────────

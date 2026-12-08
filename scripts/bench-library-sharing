@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""Measure Library sharing between two paired instances at its documented limit (#2128 P2).
+
+Two real app processes (``tests/appmode/federation_instance.py``, the production ``create_app``
+under uvicorn, each with its own HOME, stores and federation directory) are paired over loopback
+through their operator routes. The owner shares **200 items with the one peer**: ``--playbooks``
+playbooks that all use the SAME two role skills (shared closures) and ``--skills`` standalone
+skills. The receiver opts every share into automatic updates, so nothing waits on a click.
+
+Then it measures what the budget in #2128 (comment 152688) names:
+
+* idle CPU of each process over ``--idle`` seconds with nothing changing;
+* reconnect catch-up with nothing changed (the receiver restarted → every row in sync, owner
+  online);
+* catch-up after the owner changes ONE role skill every shared playbook uses;
+* the duration of one reviewed accept of the largest closure (what a mirror-dependent launch
+  waits for at the gate, against the 20 s ceiling);
+* peak RSS (VmHWM) of each process.
+
+Nothing outside the temp sandbox is touched: every HOME, store and runtime directory is under one
+``mkdtemp`` that is removed afterwards. Usage, from the repo root:
+
+  PYTHONPATH=src .venv/bin/python scripts/bench-library-sharing [--idle 300] [--json]
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+INSTANCE = REPO / "tests" / "appmode" / "federation_instance.py"
+CLK_TCK = os.sysconf("SC_CLK_TCK")
+ROLE_SKILLS = ("research-with-citations", "research-review")
+
+
+# ── the seed, run INSIDE the owner's environment (`--seed`) ───────────────────────────────────
+def seed(playbooks: int, skills: int) -> None:
+    from agent_sessions.gallery import library as gallery_library
+    from agent_sessions.playbooks import loader
+    from agent_sessions.playbooks import store as playbook_store
+
+    for sid in ROLE_SKILLS:
+        gallery_library.create_skill(sid, {"SKILL.md": f"# {sid}\n\nKeep {sid} short.\n"})
+    for n in range(skills):
+        sid = f"sk-{n:03d}"
+        text = f"# {sid}\n\n" + "".join(f"Step {i}: keep the summary plain.\n" for i in range(40))
+        gallery_library.create_skill(sid, {"SKILL.md": text})
+    bundled = Path(loader.__file__).resolve().parent / "bundled" / "research-brief"
+    base = {str(p.relative_to(bundled)): p.read_text() for p in bundled.rglob("*") if p.is_file()}
+    for n in range(playbooks):
+        pid = f"pb-{n:03d}"
+        files = dict(base)
+        files["playbook.toml"] = base["playbook.toml"].replace(
+            'id = "research-brief"', f'id = "{pid}"', 1
+        )
+        playbook_store.create_playbook(files)
+
+
+def edit_role_skill(marker: str) -> None:
+    """The owner's change: one role skill every shared playbook uses, edited on disk (the skill's
+    revision is its tree digest, so this moves it)."""
+    from agent_sessions.gallery import storage
+
+    path = storage.skills_root() / ROLE_SKILLS[1] / "SKILL.md"
+    path.write_text(path.read_text() + f"\n{marker}\n")
+
+
+# ── the harness ───────────────────────────────────────────────────────────────────────────────
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class App:
+    def __init__(self, root: Path, name: str, extra_env: dict[str, str] | None = None) -> None:
+        self.name = name
+        self.home = root / name
+        self.home.mkdir(parents=True, exist_ok=True)
+        prefs = self.home / ".config" / "agent-sessions"
+        prefs.mkdir(parents=True, exist_ok=True)
+        (prefs / "prefs.json").write_text(json.dumps({"onboarded": True}))
+        self.runtime = Path(tempfile.mkdtemp(prefix="bl-bench-rt-", dir=Path.home() / ".cache"))
+        self.port = free_port()
+        self.origin = f"http://127.0.0.1:{self.port}"
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_SESSIONS_")}
+        self.env = {
+            **clean,
+            "HOME": str(self.home),
+            "AGENT_SESSIONS_HOME": str(self.home),
+            "AGENT_SESSIONS_FS_ROOT": str(self.home),
+            "AGENT_SESSIONS_RUNTIME_DIR": str(self.runtime),
+            "AGENT_SESSIONS_FEDERATION_DIR": str(self.home / "federation"),
+            "AGENT_SESSIONS_AUTH_MODE": "none",
+            "AGENT_SESSIONS_ORIGIN": self.origin,
+            "AGENT_SESSIONS_USERNAME": "bench",
+            "AGENT_SESSIONS_PASSWORD_HASH": "x",
+            "AGENT_SESSIONS_SECRET_KEY": f"bench-secret-key-{name}-".ljust(64, "0"),
+            "AGENT_SESSIONS_2FA_FILE": str(self.home / "2fa.json"),
+            "AGENT_SESSIONS_METADATA": str(self.home / "metadata.json"),
+            "AGENT_SESSIONS_PROJECTS": str(self.home / "projects.json"),
+            "PYTHONPATH": str(REPO / "src"),
+            "PYTHONUNBUFFERED": "1",
+            **(extra_env or {}),
+        }
+        self.proc: subprocess.Popen | None = None
+        self.hwm_kib = 0
+        self.log = open(self.home / "app.log", "ab")  # noqa: SIM115 — closed in stop()
+        self.csrf = ""
+
+    def run_python(self, *args: str) -> None:
+        subprocess.run([sys.executable, __file__, *args], env=self.env, check=True)  # noqa: S603
+
+    def start(self) -> None:
+        self.proc = subprocess.Popen(  # noqa: S603 — this script and the repo's own harness
+            [sys.executable, str(INSTANCE), "--port", str(self.port), "--name", self.name],
+            env=self.env,
+            cwd=REPO,
+            stdout=self.log,
+            stderr=self.log,
+        )
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                raise SystemExit(f"{self.name} exited; see {self.home / 'app.log'}")
+            with contextlib.suppress(OSError):
+                urllib.request.urlopen(f"{self.origin}/healthz", timeout=2)  # noqa: S310 — loopback
+                self.csrf = self.get("/api/config")["csrf"]
+                return
+            time.sleep(0.3)
+        raise SystemExit(f"{self.name} did not come up")
+
+    def stop(self) -> None:
+        if self.proc is None:
+            return
+        self.hwm_kib = max(self.hwm_kib, self.vm_hwm())
+        self.proc.send_signal(signal.SIGTERM)
+        try:
+            self.proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait(timeout=10)
+        self.proc = None
+
+    def cpu_s(self) -> float:
+        assert self.proc is not None
+        fields = Path(f"/proc/{self.proc.pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / CLK_TCK
+
+    def vm_hwm(self) -> int:
+        if self.proc is None:
+            return 0
+        for line in Path(f"/proc/{self.proc.pid}/status").read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1])
+        return 0
+
+    def request(
+        self, method: str, path: str, body: object | None = None, ok409: bool = False
+    ) -> dict:
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(  # noqa: S310 — the loopback origin this script made
+            self.origin + path,
+            data=data,
+            method=method,
+            headers={
+                "Content-Type": "application/json",
+                "X-CSRF-Token": self.csrf,
+                "Origin": self.origin,
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
+                return json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            if ok409 and e.code == 409:
+                return {"conflict": json.loads(e.read() or b"{}")}
+            raise SystemExit(f"{self.name} {method} {path}: {e.code} {e.read()[:300]!r}") from None
+
+    def get(self, path: str) -> dict:
+        return self.request("GET", path)
+
+    def post(self, path: str, body: object | None = None) -> dict:
+        return self.request("POST", path, body if body is not None else {})
+
+
+def wait(what: str, check, timeout: float, every: float = 0.5) -> float:
+    start = time.monotonic()
+    while True:
+        if check():
+            return time.monotonic() - start
+        if time.monotonic() - start > timeout:
+            raise SystemExit(f"timed out waiting for: {what}")
+        time.sleep(every)
+
+
+def pair(a: App, b: App) -> tuple[str, str]:
+    invite = a.post("/api/federation/invites")
+    theirs = b.post("/api/federation/pairings", {"invite": invite["invite"]})["id"]
+
+    def confirming(app: App, pid: str) -> bool:
+        return any(
+            p["id"] == pid and p["state"] == "confirm"
+            for p in app.get("/api/federation")["pairings"]
+        )
+
+    wait("pairing codes", lambda: confirming(b, theirs) and confirming(a, invite["id"]), 60)
+    a.post(f"/api/federation/pairings/{invite['id']}/confirm")
+    b.post(f"/api/federation/pairings/{theirs}/confirm")
+
+    def connected(app: App) -> bool:
+        peers = app.get("/api/federation")["peers"]
+        return bool(peers) and all(p["connected"] for p in peers)
+
+    wait("connected", lambda: connected(a) and connected(b), 90)
+    return a.get("/api/federation")["self"]["peer_id"], b.get("/api/federation")["self"]["peer_id"]
+
+
+def shared(b: App) -> list[dict]:
+    return b.get("/api/federation/library/shared")["shared"]
+
+
+def all_in_sync(b: App, n: int) -> bool:
+    rows = shared(b)
+    return len(rows) == n and all(r["in_sync"] and r.get("owner_online") for r in rows)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--playbooks", type=int, default=100)
+    ap.add_argument("--skills", type=int, default=100)
+    ap.add_argument("--idle", type=float, default=300.0)
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument(
+        "--seed", nargs=2, type=int, metavar=("PLAYBOOKS", "SKILLS"), help=argparse.SUPPRESS
+    )
+    ap.add_argument("--edit", metavar="MARKER", help=argparse.SUPPRESS)
+    args = ap.parse_args()
+    if args.seed:
+        return seed(*args.seed)
+    if args.edit:
+        return edit_role_skill(args.edit)
+
+    total = args.playbooks + args.skills
+    (Path.home() / ".cache").mkdir(exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="bl-bench-library-", dir=Path.home() / ".cache"))
+    a, b = App(root, "alpha"), App(root, "beta")
+    out: dict[str, object] = {"grants": total, "playbooks": args.playbooks, "skills": args.skills}
+    try:
+        a.run_python("--seed", str(args.playbooks), str(args.skills))
+        a.start()
+        b.start()
+        _alpha, beta = pair(a, b)
+        # The same idle window with nothing shared: what the two apps cost on their own.
+        time.sleep(20)
+        ca, cb, t = a.cpu_s(), b.cpu_s(), time.monotonic()
+        time.sleep(args.idle)
+        span = time.monotonic() - t
+        out["idle_cpu_owner_no_grants_pct"] = round(100 * (a.cpu_s() - ca) / span, 2)
+        out["idle_cpu_receiver_no_grants_pct"] = round(100 * (b.cpu_s() - cb) / span, 2)
+        t0 = time.monotonic()
+        for n in range(args.playbooks):
+            a.post(
+                "/api/federation/library/grants",
+                {"kind": "playbook", "id": f"pb-{n:03d}", "peer_id": beta},
+            )
+        for n in range(args.skills):
+            a.post(
+                "/api/federation/library/grants",
+                {"kind": "skill", "id": f"sk-{n:03d}", "peer_id": beta},
+            )
+        out["grant_s"] = round(time.monotonic() - t0, 1)
+        wait("every share listed on the receiver", lambda: len(shared(b)) == total, 600, 2)
+        for row in shared(b):
+            b.post(
+                f"/api/federation/library/shared/{row['peer_id']}/{row['grant_id']}/apply-mode",
+                {"mode": "auto"},
+            )
+        out["first_sync_s"] = round(time.monotonic() - t0, 1)
+        wait("every share applied", lambda: all_in_sync(b, total), 900, 3)
+        out["first_sync_s"] = round(time.monotonic() - t0, 1)
+
+        # Idle: nothing changes for `--idle` seconds.
+        time.sleep(20)
+        ca, cb, t = a.cpu_s(), b.cpu_s(), time.monotonic()
+        time.sleep(args.idle)
+        span = time.monotonic() - t
+        out["idle_s"] = round(span)
+        out["idle_cpu_owner_pct"] = round(100 * (a.cpu_s() - ca) / span, 2)
+        out["idle_cpu_receiver_pct"] = round(100 * (b.cpu_s() - cb) / span, 2)
+
+        # Reconnect with nothing changed: the receiver restarts.
+        b.stop()
+        b.start()
+        t = time.monotonic()
+        ca = a.cpu_s()
+        wait(
+            "caught up after a restart",
+            lambda: all_in_sync(b, total) and all(r.get("checked_at") for r in shared(b)),
+            600,
+            0.5,
+        )
+        out["reconnect_catch_up_s"] = round(time.monotonic() - t, 1)
+        out["reconnect_owner_cpu_s"] = round(a.cpu_s() - ca, 2)
+
+        # One reviewed accept of the largest closure, after the owner's change below.
+        probe = next(r for r in shared(b) if r["kind"] == "playbook")
+        b.post(
+            f"/api/federation/library/shared/{probe['peer_id']}/{probe['grant_id']}/apply-mode",
+            {"mode": "review"},
+        )
+
+        # The owner changes ONE role skill every shared playbook uses.
+        marker = f"bench-{int(time.time())}"
+        a.run_python("--edit", marker)
+        t = time.monotonic()
+        playbook_rows = lambda: [r for r in shared(b) if r["kind"] == "playbook"]  # noqa: E731
+
+        def changed() -> bool:
+            rows = playbook_rows()
+            others = [r for r in rows if r["grant_id"] != probe["grant_id"]]
+            mine = next(r for r in rows if r["grant_id"] == probe["grant_id"])
+            return (
+                mine["update"] is not None
+                and all(r["in_sync"] for r in others)
+                and any(r["in_sync"] for r in others)
+            )
+
+        wait(
+            "the receiver staged the change",
+            lambda: next(r for r in playbook_rows() if r["grant_id"] == probe["grant_id"])["update"]
+            is not None,
+            600,
+            0.5,
+        )
+        wait("every other playbook applied the change", changed, 600, 0.5)
+        out["change_catch_up_s"] = round(time.monotonic() - t, 1)
+        mirror_skill = next(
+            m["local_id"]
+            for m in b.get("/api/federation/library/shared")["mirrored"]
+            if m["kind"] == "skill" and m["owner_item_id"] == ROLE_SKILLS[1]
+        )
+        # The other playbooks' applies moved the shared skill under the probe's staged update, so
+        # its first accept re-stages it ("changed", nothing written) and the second applies.
+        accepted = None
+        for _try in range(3):
+            row = next(r for r in playbook_rows() if r["grant_id"] == probe["grant_id"])
+            t = time.monotonic()
+            got = b.request(
+                "POST",
+                f"/api/federation/library/shared/{row['peer_id']}/{row['grant_id']}/update/accept",
+                {"digest": row["update"]["digest"]},
+                ok409=True,
+            )
+            if "conflict" not in got:
+                accepted = round(time.monotonic() - t, 2)
+                break
+        if accepted is None:
+            raise SystemExit("the probe's accept never applied: three conflicts in a row")
+        # The latency counts only if the PROBE share applied what it reviewed: nothing staged and
+        # in sync with the owner's (single, unchanged since) edit. The shared skill alone proves
+        # nothing; the other playbooks' applies had already moved it.
+        done = next(r for r in playbook_rows() if r["grant_id"] == probe["grant_id"])
+        if not (done["in_sync"] and done["update"] is None):
+            raise SystemExit(f"the probe's accept did not apply the reviewed update: {done}")
+        out["largest_closure_accept_s"] = accepted
+        text = b.get(f"/api/library/skills/{mirror_skill}")["files"]["SKILL.md"]
+        out["change_reached_mirror"] = marker in text
+        out["peak_rss_owner_mib"] = round(max(a.hwm_kib, a.vm_hwm()) / 1024, 1)
+        out["peak_rss_receiver_mib"] = round(max(b.hwm_kib, b.vm_hwm()) / 1024, 1)
+    finally:
+        a.stop()
+        b.stop()
+        out["peak_rss_owner_mib"] = out.get("peak_rss_owner_mib") or round(a.hwm_kib / 1024, 1)
+        for app in (a, b):
+            app.log.close()
+            shutil.rmtree(app.runtime, ignore_errors=True)
+        if os.environ.get("BENCH_KEEP"):
+            print(f"kept {root}", file=sys.stderr)
+        else:
+            shutil.rmtree(root, ignore_errors=True)
+    if args.json:
+        print(json.dumps(out, indent=2))
+    else:
+        for k, v in out.items():
+            print(f"{k:28} {v}")
+
+
+if __name__ == "__main__":
+    main()

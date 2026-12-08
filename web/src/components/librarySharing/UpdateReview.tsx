@@ -126,6 +126,9 @@ export function UpdateReview({
       if (now()) {
         setError(acceptRefusal(e));
         onSettled();
+        // Re-staged against the copy as it is now: show what Accept would apply this time.
+        if (e instanceof ApiError && (e.record as { code?: unknown } | undefined)?.code === "changed")
+          void load();
       }
     } finally {
       if (now()) setBusy(null);

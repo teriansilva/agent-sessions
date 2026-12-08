@@ -46,6 +46,8 @@ export function parseDiff(diff: string): DiffLine[] {
 export function acceptRefusal(e: unknown): string {
   if (e instanceof ApiError) {
     const code = (e.record as { code?: unknown } | undefined)?.code;
+    if (code === "changed")
+      return "Nothing was written: a shared copy changed since this update arrived (another share’s update landed). It has been checked again: review it once more.";
     if (code === "gone")
       return "Nothing was written: this update is no longer waiting (a newer one replaced it, or the share ended).";
     if (code === "not_owner")

@@ -979,6 +979,45 @@ def _all_entries(root_fd: int | None, *, strict: bool = False) -> list[Entry]:
     return entries
 
 
+def _entry_in_path(path: Path | None, pid: str, source: str) -> Entry | None:
+    """``pid`` in one higher source (bundled, catalog), read alone; None when it isn't there."""
+    if path is None:
+        return None
+    try:
+        fd = os.open(path, _DIR_FLAGS)
+    except OSError:
+        return None
+    try:
+        try:
+            os.stat(pid, dir_fd=fd, follow_symlinks=False)
+        except OSError:
+            return None
+        return _entry_at(fd, pid, source)
+    finally:
+        os.close(fd)
+
+
+def entry_for(root_fd: int | None, pid: str) -> Entry | None:
+    """The entry that owns ``pid`` (the first source holding it, as :func:`_all_entries`
+    decides), reading only that one playbook instead of every playbook in every source. For the
+    reads that ask about ONE id (the share bundles' `at` / export, #2128's mirrors at 200 grants
+    per peer). None when no source holds it. Lenient like the gallery: a source that can't be
+    read holds nothing here, so a write path keeps using :func:`_all_entries` with ``strict``."""
+    if not schema.PLAYBOOK_ID_RE.fullmatch(pid):
+        return None
+    for path, source in ((bundled_root(), SOURCE_BUNDLED), (catalog_root(), SOURCE_CATALOG)):
+        got = _entry_in_path(path, pid, source)
+        if got is not None:
+            return got
+    if root_fd is None:
+        return None
+    try:
+        os.stat(pid, dir_fd=root_fd, follow_symlinks=False)
+    except OSError:
+        return None
+    return _entry_at(root_fd, pid, SOURCE_LOCAL)
+
+
 def _find(entries: list[Entry], pid: str) -> Entry:
     for e in entries:
         if e.addressable and e.id == pid:

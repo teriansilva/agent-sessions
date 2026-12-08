@@ -60,6 +60,8 @@ export interface SharedItem {
   update: { content: string; digest: string; size: number; staged_at: number } | null;
   /** `null` in a process that does not serve federation: it can't know. */
   owner_online?: boolean | null;
+  /** When this process last read the owner's whole list (epoch seconds), if it has. */
+  checked_at?: number | null;
 }
 
 /** A local item a peer keeps in sync right now (a shared item or a skill that came with one). */

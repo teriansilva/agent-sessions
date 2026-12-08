@@ -241,6 +241,9 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                     if not federation.owner
                     else federation.channel_for(row["peer_id"]) is not None
                 )
+                # When this process last read the owner's whole list (None: not since it
+                # started, or another process serves federation).
+                row["checked_at"] = federation.library_checked_at.get(row["peer_id"])
             return out
 
         return await guarded(run)()

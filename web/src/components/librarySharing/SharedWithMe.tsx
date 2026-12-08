@@ -11,6 +11,7 @@ import {
   type LibraryKind,
   type SharedItem,
 } from "../../lib/librarySharing";
+import { shortTime } from "../../lib/federation";
 import { settingsPath } from "../../routes/settingsTabs";
 import { Led } from "../hud/Meters";
 import { PeerBadge } from "../federation/PeerBadge";
@@ -232,6 +233,7 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
                     ) : st.kind === "in_sync" ? (
                       <>
                         <b>In sync</b> with {item.peer_name} · {applyModeWord(item.apply_mode)}
+                        {item.checked_at ? ` · checked ${shortTime(item.checked_at)}` : ""}
                       </>
                     ) : st.kind === "turned_down" ? (
                       <>

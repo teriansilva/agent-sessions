@@ -34,10 +34,11 @@ function message(e: unknown, fallback: string): string {
  *    along, the expiry (Never by default), the level and **Revoke** (confirmed: their copy stays).
  *  - **Library items <peer> shares** (this instance keeps mirrors): the state words of the
  *    Library's *Shared with me*, whether updates are reviewed or automatic, **Review update** when
- *    one waits, and **Stop syncing** (confirmed: the copy stays as an ordinary item). A detached
+ *    one waits, the share's update mode (**Apply automatically…**, confirmed, or **Review each
+ *    update**), and **Stop syncing** (confirmed: the copy stays as an ordinary item). A detached
  *    copy has no action: it is an ordinary local item.
- *  - A process that does not serve federation (`owner` false) lists both and offers Revoke and
- *    Stop syncing only: the server answers an accept there with `not_owner`. */
+ *  - A process that does not serve federation (`owner` false) lists both and offers everything
+ *    but **Review update**: the server answers an accept there with `not_owner`. */
 export function PeerLibraryShares({
   peerId,
   peerName,
@@ -277,8 +278,8 @@ export function PeerLibraryShares({
           )}
           {!owner && (
             <p className={styles.rowMeta} data-testid="peer-library-not-owner">
-              Another BattleLab process serves federation: the lists show, and only Revoke and Stop
-              syncing are offered.
+              Another BattleLab process serves federation: the lists show, and a waiting update is
+              reviewed in that process.
             </p>
           )}
         </section>

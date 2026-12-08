@@ -129,11 +129,11 @@ test("Stop syncing is confirmed and keeps the copy", async () => {
   expect(api.stopLibrarySync).toHaveBeenCalledWith(LAB, "g7Jx9aBcDeFgHiJkLmNoPq");
 });
 
-test("a process that does not serve federation offers Revoke and Stop syncing only", async () => {
+test("a process that does not serve federation offers no Review update", async () => {
   render(shown({ owner: false }));
   await screen.findByTestId("peer-library-grant");
   expect(screen.queryByTestId("peer-library-review")).toBeNull();
-  expect(screen.getByTestId("peer-library-not-owner")).toHaveTextContent("only Revoke and Stop syncing are offered");
+  expect(screen.getByTestId("peer-library-not-owner")).toHaveTextContent("a waiting update is reviewed in that process");
 });
 
 test("the empty lists say what to do", async () => {

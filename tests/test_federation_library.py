@@ -1583,6 +1583,13 @@ def test_two_running_apps_share_a_playbook_and_keep_it_in_sync(
         assert r.status_code == 200, r.text
         pb = library_ids.mirror_id("playbook", alpha, "brief-kit")
         assert playbook_store.get_playbook(pb)["revision"]
+        # The receiver records when it last read the owner's whole list.
+        _wait(
+            lambda: b.http.get("/api/federation/library/shared", headers=b.read).json()["shared"][
+                0
+            ]["checked_at"],
+            timeout=30,
+        )
         shared = b.http.get("/api/federation/library/shared", headers=b.read).json()
         name = next(x["name"] for x in b.state()["peers"] if x["peer_id"] == alpha)
         assert {(m["kind"], m["local_id"], m["peer_name"]) for m in shared["mirrored"]} == {

@@ -124,6 +124,35 @@ def _pick_a_codex_account() -> None:
     agent_account_store.set_new_sessions(codex, account)
 
 
+#: What ``--library`` seeds (#2128 P2): two playbooks whose roles use the SAME two skills, so a
+#: share of each carries a closure the other also needs.
+LIBRARY_PLAYBOOKS = {"brief-kit": "Brief kit", "field-kit": "Field kit"}
+
+
+def _seed_library() -> None:
+    """A small Library on this instance for ``web/e2e/appmode-federation-library.spec.ts``: the
+    bundled research-brief playbook copied under two local ids, and the two skills its roles use.
+    Written through the stores' own create paths, as an operator's import would."""
+    from agent_sessions.gallery import library as gallery_library
+    from agent_sessions.playbooks import loader
+    from agent_sessions.playbooks import store as playbook_store
+
+    for sid in ("research-with-citations", "research-review"):
+        text = f"# {sid}\n\nKeep {sid} short and sourced.\n"
+        gallery_library.create_skill(sid, {"SKILL.md": text})
+    bundled = Path(loader.__file__).resolve().parent / "bundled" / "research-brief"
+    for pid, name in LIBRARY_PLAYBOOKS.items():
+        files = {
+            str(p.relative_to(bundled)): p.read_text() for p in bundled.rglob("*") if p.is_file()
+        }
+        toml = files["playbook.toml"].replace('id = "research-brief"', f'id = "{pid}"', 1)
+        lines = toml.split("\n")
+        first = next(i for i, line in enumerate(lines) if line.startswith("name = "))
+        lines[first] = f'name = "{name}"'
+        files["playbook.toml"] = "\n".join(lines)
+        playbook_store.create_playbook(files)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
@@ -134,8 +163,13 @@ def main() -> None:
         metavar="RUNTIME_DIR",
         help="run real API sessions on a scripted agent; the workers' sockets go in this directory",
     )
+    parser.add_argument(
+        "--library", action="store_true", help="seed two playbooks and their role skills (#2128)"
+    )
     args = parser.parse_args()
 
+    if args.library:
+        _seed_library()
     host = _host_api_sessions(args.api) if args.api else None
     app = create_app()
     federation = app.state.federation

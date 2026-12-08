@@ -27,6 +27,10 @@ export interface FederationInstance {
 export interface FederationPair {
   a: FederationInstance;
   b: FederationInstance;
+  /** `secondB` only: another app process on beta's own install (its HOME, stores and federation
+   *  directory). beta's first process holds the federation owner lock, so this one does not
+   *  serve federation (#2128 P2: the non-owner process). */
+  b2?: FederationInstance;
   logs: Record<string, string>;
   stop: () => Promise<void>;
 }
@@ -38,7 +42,7 @@ export interface FederationPair {
  *  client on a scripted Codex (`tests/fake_native.py`), each generation the real worker process.
  *  A spec creates one through the app's own route and drives it by typing in the page. */
 export async function startFederationPair(
-  opts: { terminal?: string; api?: boolean } = {},
+  opts: { terminal?: string; api?: boolean; library?: boolean; secondB?: boolean } = {},
 ): Promise<FederationPair> {
   const procs: ChildProcess[] = [];
   const runtimeDirs: string[] = [];
@@ -55,8 +59,14 @@ export async function startFederationPair(
       ) as Record<string, string>;
       mkdirSync(join(homedir(), ".cache"), { recursive: true });
 
-      const start = async (name: string, extra: string[] = []): Promise<FederationInstance> => {
-        const home = join(root, name);
+      const runtimeOf: Record<string, string> = {};
+      const start = async (
+        name: string,
+        extra: string[] = [],
+        /** Run on another instance's install (its HOME and stores) instead of a new one. */
+        installOf: string = name,
+      ): Promise<FederationInstance> => {
+        const home = join(root, installOf);
         const prefs = join(home, ".config", "agent-sessions");
         mkdirSync(prefs, { recursive: true });
         // A returning operator: no onboarding, no What's new dialog over the page under test.
@@ -65,8 +75,13 @@ export async function startFederationPair(
           JSON.stringify({ onboarded: true, whats_new_seen: "999.0.0" }),
         );
         // Not under /tmp: the app verifies its runtime dir's whole ancestry is private (#1006).
-        const runtimeDir = mkdtempSync(join(homedir(), ".cache", "bl-e2e-rt-"));
-        runtimeDirs.push(runtimeDir);
+        // A second process on one install shares its runtime directory, as it would on a host.
+        let runtimeDir = runtimeOf[installOf];
+        if (!runtimeDir) {
+          runtimeDir = mkdtempSync(join(homedir(), ".cache", "bl-e2e-rt-"));
+          runtimeDirs.push(runtimeDir);
+          runtimeOf[installOf] = runtimeDir;
+        }
         const workdir = join(home, "work");
         mkdirSync(workdir, { recursive: true });
         const args = [...extra];
@@ -130,11 +145,16 @@ export async function startFederationPair(
         return { name, origin, workdir };
       };
 
-      const a = await start("alpha", opts.terminal ? ["--terminal", opts.terminal] : []);
+      const a = await start("alpha", [
+        ...(opts.terminal ? ["--terminal", opts.terminal] : []),
+        ...(opts.library ? ["--library"] : []),
+      ]);
       const b = await start("beta");
+      const b2 = opts.secondB ? await start("beta-2", [], "beta") : undefined;
       return {
         a,
         b,
+        b2,
         logs,
         stop: async () => {
           await killAll();

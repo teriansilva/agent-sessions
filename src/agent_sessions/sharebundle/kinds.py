@@ -160,7 +160,9 @@ def _role_skills(pb: dict) -> list[str]:
 def _playbook_entry(item_id: str) -> store.Entry:
     store.playbook_id(item_id)
     with store.root_lock(exclusive=False) as root_fd:
-        entry = store._find(store._all_entries(root_fd), item_id)
+        entry = store.entry_for(root_fd, item_id)  # this one playbook, not every playbook
+    if entry is None or not entry.addressable:
+        raise store.NotFound("unknown playbook")
     if entry.pb is None or entry.tree is None:
         raise ItemRefused(f"the playbook {item_id} is not valid here; fix it before exporting")
     return entry
@@ -233,14 +235,13 @@ def _playbook_publish(dest: str, files: dict[str, bytes]) -> str:
 
 def _playbook_at(dest: str) -> str | None:
     with store.root_lock(exclusive=False) as root_fd:
-        entries = store._all_entries(root_fd)
-    for entry in entries:
-        if entry.id == dest:
-            # A bundled/catalog id, or an unreadable copy, is "other content" — never ours.
-            if entry.source != store.SOURCE_LOCAL or entry.revision is None:
-                return "unavailable"
-            return entry.revision
-    return None
+        entry = store.entry_for(root_fd, dest)  # this one playbook, not every playbook
+    if entry is None:
+        return None
+    # A bundled/catalog id, or an unreadable copy, is "other content" — never ours.
+    if entry.source != store.SOURCE_LOCAL or entry.revision is None:
+        return "unavailable"
+    return entry.revision
 
 
 def _playbook_ids() -> dict[str, str | None]:

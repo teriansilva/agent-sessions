@@ -37,6 +37,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -279,9 +280,13 @@ def build(kind: str, item_id: str, secrets: template_kinds.Inventory | None = No
 
 
 def forget_builds() -> None:
-    """Drop every kept build (tests; a restart does the same)."""
+    """Drop every kept build and listed entry (tests; a restart does the same)."""
     with _BUILDS_LOCK:
         _BUILDS.clear()
+        _ENTRIES.clear()
+        _DEPS.clear()
+    global _REVISIONS
+    _REVISIONS = None
 
 
 # ── the operator's side ───────────────────────────────────────────────
@@ -464,7 +469,23 @@ def authorize(
 
 
 # ── library.list ──────────────────────────────────────────────────────
-def _entry(grant: store.LibraryGrant, secrets: template_kinds.Inventory) -> dict:
+#: ``(kind, item id, closure mark, inventory key)`` → what ``_entry`` listed for it: an unchanged
+#: closure scanned against an unchanged inventory is listed again without exporting or scanning
+#: it (the mark names every revision the content revision digests, :func:`closure_mark`).
+_ENTRIES: OrderedDict[tuple[str, str, str, str], dict] = OrderedDict()
+_ENTRIES_MAX = 4096
+
+
+def forget_entries() -> None:
+    with _BUILDS_LOCK:
+        _ENTRIES.clear()
+
+
+def _entry(
+    grant: store.LibraryGrant,
+    secrets: template_kinds.Inventory,
+    revisions: dict[str, dict[str, str | None]] | None = None,
+) -> dict:
     """One grant as the peer is told it. A grant whose item can't be sent right now (its scan
     refused it, or it can't be read) is listed with nothing content-derived: no id, no title."""
     base = {
@@ -474,18 +495,33 @@ def _entry(grant: store.LibraryGrant, secrets: template_kinds.Inventory) -> dict
         "level": grant.level,
         "expires_at": grant.expires_at,
     }
+    memo = None
+    if revisions:
+        mark = closure_mark(grant.item_kind, grant.item_id, revisions)
+        if mark != "absent":
+            memo = (grant.item_kind, grant.item_id, mark, inventory_key(secrets))
+            with _BUILDS_LOCK:
+                kept = _ENTRIES.get(memo)
+                if kept is not None:
+                    _ENTRIES.move_to_end(memo)
+                    return {**base, **kept}
     try:
         built = build(grant.item_kind, grant.item_id, secrets)
     except LibraryError as exc:
         log.info("federation library: grant %s not sent (%s)", grant.grant_id, exc.code)
         return {**base, "unavailable": True}
-    return {
-        **base,
+    listed = {
         "id": grant.item_id,
         "title": built.title,
         "content": built.content,
         "size": built.size,
     }
+    if memo is not None:
+        with _BUILDS_LOCK:
+            _ENTRIES[memo] = listed
+            while len(_ENTRIES) > _ENTRIES_MAX:
+                _ENTRIES.popitem(last=False)
+    return {**base, **listed}
 
 
 def _list_page(st: store.Store, peer_id: str, after: str | None, limit: int) -> dict:
@@ -493,7 +529,11 @@ def _list_page(st: store.Store, peer_id: str, after: str | None, limit: int) -> 
     generation, peer_state, live = st.live_library_grants_of(peer_id, after=after, now=_clock())
     if peer_state != "trusted":
         raise LibraryError(NO_GRANT, "peer not trusted", status=404)
-    page = [_entry(g, secrets) for g in live[:limit]]
+    try:
+        revisions = _revisions()
+    except Exception:  # noqa: BLE001 — no memo: every entry is built and scanned
+        revisions = None
+    page = [_entry(g, secrets, revisions) for g in live[:limit]]
     return {
         "generation": generation,
         "grants": page,
@@ -595,28 +635,124 @@ async def library_changed(channel: ch.Channel, args: dict) -> dict:
     return {}
 
 
-def _marks(st: store.Store) -> dict[str, str]:
-    """Per peer, a digest of what its live library grants would send now (grant ids, revisions
-    and content revisions). Blocking; a grant that can't be built counts as its refusal."""
-    secrets: template_kinds.Inventory | None
+#: ``(playbook id, its revision)`` → the skills its roles name, as ``sharebundle.export`` reads
+#: them. A playbook's role skills are part of its own files, so its revision names them.
+_DEPS: OrderedDict[tuple[str, str], tuple[str, ...]] = OrderedDict()
+_DEPS_MAX = 4096
+
+
+def _deps(kind: str, item_id: str, revision: str) -> tuple[str, ...]:
+    if kind != "playbook":
+        return ()
+    key = (item_id, revision)
+    with _BUILDS_LOCK:
+        got = _DEPS.get(key)
+    if got is not None:
+        return got
     try:
-        secrets = inventory()
-    except LibraryError:
-        secrets = None
-    per: dict[str, list[str]] = {}
-    for grant in st.list_library_grants():
-        if grant.item_kind not in KINDS:
+        deps = tuple(
+            d.split(":", 1)[1]
+            for d in bundle_kinds.export(kind, item_id).get("depends_on") or ()
+            if isinstance(d, str) and d.startswith("skill:")
+        )
+    except Exception:  # noqa: BLE001 — an unreadable item marks as unreadable, never raises
+        return ("(unreadable)",)
+    with _BUILDS_LOCK:
+        _DEPS[key] = deps
+        while len(_DEPS) > _DEPS_MAX:
+            _DEPS.popitem(last=False)
+    return deps
+
+
+def closure_mark(kind: str, item_id: str, revisions: dict[str, dict[str, str | None]]) -> str:
+    """A digest naming what a grant of ``(kind, item_id)`` would send now WITHOUT exporting or
+    scanning it: the item's store revision and the revision of every skill its closure names.
+    Equal marks mean equal content revisions (``content_of`` digests exactly those revisions).
+    ``revisions`` is ``{kind: bundle_kinds.ids(kind)}``, read once per round. Blocking."""
+    rev = revisions.get(kind, {}).get(item_id)
+    if rev is None:
+        return "absent"
+    skills = revisions.get("skill", {})
+    parts = [f"{kind}:{item_id}={rev}"]
+    parts += [f"skill:{d}={skills.get(d)}" for d in _deps(kind, item_id, rev)]
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
+_REVISIONS: tuple[str, dict[str, dict[str, str | None]]] | None = None
+
+
+def _fingerprint() -> str:
+    """A digest of every file's name, type and mode, size, modification AND change time, and
+    inode under the skills library and the playbook roots: equal while nothing in them changed. A
+    walk of ``stat`` calls, no reads, so the 15-second change detection doesn't read and validate
+    every item each time. ``st_ctime_ns`` is what makes it complete: an in-place, equal-size
+    write that restores the old ``mtime`` (``os.utime``, a timestamp-preserving sync) still moves
+    the change time, which no caller can set back."""
+    from ..gallery import storage as skill_storage
+    from ..playbooks import store as playbook_store
+
+    h = hashlib.sha256()
+    roots = [
+        skill_storage.skills_root(),
+        playbook_store.local_root(),
+        playbook_store.bundled_root(),
+        playbook_store.catalog_root(),
+    ]
+    for root in roots:
+        h.update(f"\0root\0{root}\n".encode())
+        if root is None:
             continue
-        if secrets is None:
-            content = "unavailable"
-        else:
-            try:
-                content = build(grant.item_kind, grant.item_id, secrets).content
-            except LibraryError as exc:
-                content = exc.code
-        per.setdefault(grant.peer_id, []).append(f"{grant.grant_id}:{grant.revision}:{content}")
+        for path, dirs, files in os.walk(root):
+            dirs.sort()
+            for name in sorted(files) + dirs:
+                try:
+                    st = os.lstat(os.path.join(path, name))
+                except OSError:
+                    continue
+                h.update(
+                    f"{path}/{name}\0{st.st_mode}\0{st.st_size}\0{st.st_mtime_ns}"
+                    f"\0{st.st_ctime_ns}\0{st.st_ino}\n".encode()
+                )
+    return h.hexdigest()
+
+
+def _revisions() -> dict[str, dict[str, str | None]]:
+    """``{kind: bundle_kinds.ids(kind)}``, listed again only when :func:`_fingerprint` moved."""
+    global _REVISIONS
+    mark = _fingerprint()
+    with _BUILDS_LOCK:
+        kept = _REVISIONS
+    if kept is not None and kept[0] == mark:
+        return kept[1]
+    revisions = {k: bundle_kinds.ids(k) for k in KINDS}
+    with _BUILDS_LOCK:
+        _REVISIONS = (mark, revisions)
+    return revisions
+
+
+def _marks(st: store.Store) -> dict[str, str]:
+    """Per peer, a digest of what its live library grants would send now: grant ids and
+    revisions, each closure's mark (:func:`closure_mark`, store revisions only: nothing is
+    exported or scanned) and the secret inventory (a secret added or removed may change what
+    the scan lets through). Blocking. It only decides when to HINT a peer; ``library.list`` and
+    ``library.fetch`` still build and scan before anything leaves."""
+    try:
+        key = inventory_key(inventory())
+    except LibraryError:
+        key = "unavailable"
+    grants_now = [g for g in st.list_library_grants() if g.item_kind in KINDS]
+    if not grants_now:
+        return {}
+    try:
+        revisions = _revisions()
+    except Exception:  # noqa: BLE001 — a store that can't be listed marks every grant so
+        revisions = {}
+    per: dict[str, list[str]] = {}
+    for grant in grants_now:
+        mark = closure_mark(grant.item_kind, grant.item_id, revisions) if revisions else "?"
+        per.setdefault(grant.peer_id, []).append(f"{grant.grant_id}:{grant.revision}:{mark}")
     return {
-        peer: hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest()
+        peer: hashlib.sha256(json.dumps([key, *sorted(rows)]).encode()).hexdigest()
         for peer, rows in per.items()
     }
 
