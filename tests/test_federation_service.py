@@ -1243,7 +1243,9 @@ def test_a_lost_confirmation_answer_still_pairs_both_sides(tmp_path, proof):
         await until(lambda: pairing_of(a, mine)["state"] == "done")
         assert peers_of(a)[b.peer_id]["state"] == "trusted"
         assert peers_of(a)[b.peer_id]["name"] == "beta"
-        assert a._pairings[mine].probe.done()
+        # The trust write is its own task: it flips the pairing to done, and the probe (which
+        # awaits it through a shield, or was cancelled by the dial-in) ends a loop turn later.
+        await until(lambda: a._pairings[mine].probe.done())
         await _stop(a, b)
 
     run(go())

@@ -14,13 +14,14 @@ import {
   Crosshair,
 } from "lucide-react";
 import {
-  type Ref,
-  type RefObject,
+  Suspense,
   useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
   useState,
+  type Ref,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
@@ -72,7 +73,7 @@ import { useTheme } from "../../theme/themeStore";
 import { Compose, type ComposeHandle, type TemplateDraft } from "./Compose";
 import { draftSessionKey } from "../../lib/draftSessionKey";
 import { shareHeadAction } from "../sessions/shareAction";
-import { SharePeerModal } from "../federation/SharePeerModal";
+import { SharePeerModal } from "../federation/lazyFederation";
 import { HandoffModal } from "./HandoffModal";
 import { HeadActions, type HeadAction } from "./HeadActions";
 import { PaneHeadActions } from "../sessions/PaneHeadActions";
@@ -2278,16 +2279,18 @@ export function Terminal({
           returnFocusTo={recapTrigger}
         />
       )}
-      {sharePeer.open && (
-        <SharePeerModal
-          kind="terminal"
-          sessionKey={actionKey}
-          title={title}
-          agent={engine}
-          onClose={() => setSharePeer({ open: false, trigger: null })}
-          returnFocusTo={sharePeer.trigger}
-        />
-      )}
+      <Suspense fallback={null}>
+        {sharePeer.open && (
+          <SharePeerModal
+            kind="terminal"
+            sessionKey={actionKey}
+            title={title}
+            agent={engine}
+            onClose={() => setSharePeer({ open: false, trigger: null })}
+            returnFocusTo={sharePeer.trigger}
+          />
+        )}
+      </Suspense>
       {handoffOpen && (
         <HandoffModal
           sessionId={actionKey}

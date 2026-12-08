@@ -485,7 +485,9 @@ test.each([
 ])("section %s renders its cards: %s", async (section, headings) => {
   renderSettings("dark", "#ffb000", `/settings/${section}`);
   for (const h of headings) {
-    expect(await screen.findByRole("heading", { name: h })).toBeInTheDocument();
+    // Sharing, Peers and HQ load their module on first open: a loaded runner needs more than
+    // findBy's default second for the first import.
+    expect(await screen.findByRole("heading", { name: h }, { timeout: 10_000 })).toBeInTheDocument();
   }
   await flushFetches();
 });

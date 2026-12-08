@@ -191,29 +191,29 @@ test("Peer and Public open their dialogs from the hook, keyed to the session", a
   mount(s);
   expect(screen.getByTestId("dialog-open")).toHaveTextContent("false");
   await userEvent.click(screen.getByRole("button", { name: "share-peer" }));
-  const peer = screen.getByRole("dialog", { name: "Share with a peer" });
+  const peer = await screen.findByRole("dialog", { name: "Share with a peer" }, { timeout: 10_000 });
   expect(peer).toHaveAttribute("data-key", s.id);
   expect(peer).toHaveAttribute("data-kind", "api");
   expect(screen.getByTestId("dialog-open")).toHaveTextContent("true");
   await userEvent.click(screen.getByRole("button", { name: "share-public" }));
-  expect(screen.getByRole("dialog", { name: "Share publicly" })).toHaveAttribute("data-key", s.id);
+  expect(await screen.findByRole("dialog", { name: "Share publicly" }, { timeout: 10_000 })).toHaveAttribute("data-key", s.id);
   expect(screen.queryByRole("dialog", { name: "Share with a peer" })).toBeNull();
 });
 
 test("the Peer dialog is told when a mission holds the session, as the pane's is (#2061)", async () => {
   const { unmount } = mount(sess("claude-api"));
   await userEvent.click(screen.getByRole("button", { name: "share-peer" }));
-  expect(screen.getByRole("dialog", { name: "Share with a peer" })).toHaveAttribute("data-held", "false");
+  expect(await screen.findByRole("dialog", { name: "Share with a peer" }, { timeout: 10_000 })).toHaveAttribute("data-held", "false");
   unmount();
   mount(sess("claude-api", { mission: { id: "msn_1", title: "Ship it", state: "running" } }));
   await userEvent.click(screen.getByRole("button", { name: "share-peer" }));
-  expect(screen.getByRole("dialog", { name: "Share with a peer" })).toHaveAttribute("data-held", "true");
+  expect(await screen.findByRole("dialog", { name: "Share with a peer" }, { timeout: 10_000 })).toHaveAttribute("data-held", "true");
 });
 
 test("a terminal session's Peer dialog is the terminal kind", async () => {
   mount(sess("claude"));
   await userEvent.click(screen.getByRole("button", { name: "share-peer" }));
-  expect(within(document.body).getByRole("dialog")).toHaveAttribute("data-kind", "terminal");
+  expect(await within(document.body).findByRole("dialog", {}, { timeout: 10_000 })).toHaveAttribute("data-kind", "terminal");
 });
 
 test("the automation opt-out is named for what it does (#2173)", () => {

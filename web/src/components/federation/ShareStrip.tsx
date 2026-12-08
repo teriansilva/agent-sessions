@@ -1,5 +1,5 @@
 import { StickyNote } from "lucide-react";
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../../lib/api";
 import type { FederationGrant } from "../../lib/federation";
@@ -23,7 +23,7 @@ import { Led } from "../hud/Meters";
 import { AnchoredMenu } from "../ui/AnchoredMenu";
 import btn from "../ui/actionButton.module.css";
 import menu from "../ui/menu.module.css";
-import { NotesDrawer } from "./NotesDrawer";
+import { NotesDrawer } from "./lazyFederation";
 import { PeerBadge } from "./PeerBadge";
 import styles from "./Together.module.css";
 import { useAnswerFence } from "./useAnswerFence";
@@ -349,24 +349,26 @@ export function ShareStrip({
         </div>
       )}
       {endedStrip}
-      {thread && (
-        <NotesDrawer
-          // Keyed by the grant: another peer's thread is another drawer, with its own box.
-          key={thread.grantId}
-          side="owner"
-          grantId={thread.grantId}
-          other={thread.peer}
-          thread={threadOf(notes, thread.grantId)}
-          dispatch={dispatch}
-          epoch={epoch}
-          stillCurrent={(e) => ticket()() && epochNow.current === e}
-          anchor={anchor}
-          onClose={() => setThread(null)}
-          returnFocusTo={thread.trigger}
-          readOnly={thread.ended !== undefined}
-          readableUntil={thread.ended?.until || undefined}
-        />
-      )}
+      <Suspense fallback={null}>
+        {thread && (
+          <NotesDrawer
+            // Keyed by the grant: another peer's thread is another drawer, with its own box.
+            key={thread.grantId}
+            side="owner"
+            grantId={thread.grantId}
+            other={thread.peer}
+            thread={threadOf(notes, thread.grantId)}
+            dispatch={dispatch}
+            epoch={epoch}
+            stillCurrent={(e) => ticket()() && epochNow.current === e}
+            anchor={anchor}
+            onClose={() => setThread(null)}
+            returnFocusTo={thread.trigger}
+            readOnly={thread.ended !== undefined}
+            readableUntil={thread.ended?.until || undefined}
+          />
+        )}
+      </Suspense>
     </>
   );
 }

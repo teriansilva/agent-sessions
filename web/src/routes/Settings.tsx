@@ -1,4 +1,3 @@
-import { HqSettings } from "./HqSettings";
 import { ResourceLimits } from "../components/settings/ResourceLimits";
 import encodeQR from "@paulmillr/qr";
 import {
@@ -18,6 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -87,10 +87,23 @@ import { SESSIONS_PATH } from "../lib/routes";
 import { whatsNewLabel } from "../whatsnew/due";
 import { useOpenWhatsNew } from "../whatsnew/WhatsNewContext";
 import { engineLabel, useEngineRoster } from "../app/engineRoster";
-import { SharingSettings } from "../components/shares/SharingSettings";
-import { PeersSettings } from "../components/federation/PeersSettings";
 import { ArtifactsSettings } from "../components/artifacts/ArtifactsSettings";
 import { BrandLockup } from "../components/brand/Brand";
+import { lazyWithReload } from "../app/lazyWithReload";
+
+// Sharing, Peers and HQ load when their section opens (the main chunk's 2 MiB precache limit).
+const HqSettings = lazyWithReload(
+  () => import("./HqSettings").then((m) => ({ default: m.HqSettings })),
+  "settings-hq",
+);
+const SharingSettings = lazyWithReload(
+  () => import("../components/shares/SharingSettings").then((m) => ({ default: m.SharingSettings })),
+  "settings-sharing",
+);
+const PeersSettings = lazyWithReload(
+  () => import("../components/federation/PeersSettings").then((m) => ({ default: m.PeersSettings })),
+  "settings-peers",
+);
 
 const BUY_ME_A_COFFEE = "https://buymeacoffee.com/teriansilva";
 // AGPL-3.0 §13: a network-served build must offer its users the Corresponding Source. The
@@ -1795,7 +1808,7 @@ export function Settings() {
         {section === "ai-session-review" && <AiReviewSettings />}
         {section === "ai-auto-sort" && <AutoSortSettings />}
         {section === "ai-clusters" && <ClustersSettings />}
-        {section === "ai-hq" && <HqSettings />}
+        <Suspense fallback={null}>{section === "ai-hq" && <HqSettings />}</Suspense>
         {section === "ai-prompts" && <PromptsSettings />}
         {section === "ai-activity" && <AiActivityPanel />}
 
@@ -1803,8 +1816,10 @@ export function Settings() {
           (agentId ? <AgentDetail id={agentId} /> : <AgentsRoster />)}
         {section === "agents-defaults" && <AgentDefaultsPage />}
         {section === "security" && <SecurityPanel />}
-        {section === "sharing" && <SharingSettings />}
-        {section === "peers" && <PeersSettings />}
+        <Suspense fallback={null}>
+          {section === "sharing" && <SharingSettings />}
+          {section === "peers" && <PeersSettings />}
+        </Suspense>
         {section === "artifacts" && <ArtifactsSettings />}
         {section === "updates" && <UpdatesCard />}
         {section === "analytics" && <AnalyticsCard />}

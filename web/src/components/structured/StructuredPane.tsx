@@ -23,6 +23,7 @@ import {
 import {
   createContext,
   Fragment,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -74,11 +75,10 @@ import type { PaneHost } from "../terminal/paneHost";
 import { SessionRecapModal } from "../terminal/SessionRecapModal";
 import { OpeningPanel } from "../terminal/SessionOpening";
 import { resolveApiModel } from "../../lib/apiModel";
-import { SharePubliclyModal } from "../shares/SharePubliclyModal";
 import { shareHeadAction } from "../sessions/shareAction";
 import { AdoptToMissionModal } from "../sessions/AdoptToMissionModal";
 import { missionLink } from "../../lib/missionLink";
-import { SharePeerModal } from "../federation/SharePeerModal";
+import { SharePeerModal, SharePubliclyModal } from "../federation/lazyFederation";
 import { PeerSuggestions } from "../federation/PeerSuggestions";
 import { ShareStrip } from "../federation/ShareStrip";
 import { SettledDecisionCard } from "../federation/PeerDecisions";
@@ -3662,25 +3662,29 @@ export function StructuredPane({
           resolveReturnFocus={resolveAdoptReturn}
         />
       )}
-      {sharePublic.open && (
-        <SharePubliclyModal
-          sessionKey={actionKey}
-          title={row?.title || "BattleLab session"}
-          agent={engineLabel(engine)}
-          onClose={() => setSharePublic({ open: false, trigger: null })}
-          returnFocusTo={sharePublic.trigger}
-        />
-      )}
-      {sharePeer.open && (
-        <SharePeerModal
-          sessionKey={actionKey}
-          title={row?.title || "BattleLab session"}
-          agent={engineLabel(engine)}
-          missionHeld={!!row?.mission}
-          onClose={() => setSharePeer({ open: false, trigger: null })}
-          returnFocusTo={sharePeer.trigger}
-        />
-      )}
+      <Suspense fallback={null}>
+        {sharePublic.open && (
+          <SharePubliclyModal
+            sessionKey={actionKey}
+            title={row?.title || "BattleLab session"}
+            agent={engineLabel(engine)}
+            onClose={() => setSharePublic({ open: false, trigger: null })}
+            returnFocusTo={sharePublic.trigger}
+          />
+        )}
+      </Suspense>
+      <Suspense fallback={null}>
+        {sharePeer.open && (
+          <SharePeerModal
+            sessionKey={actionKey}
+            title={row?.title || "BattleLab session"}
+            agent={engineLabel(engine)}
+            missionHeld={!!row?.mission}
+            onClose={() => setSharePeer({ open: false, trigger: null })}
+            returnFocusTo={sharePeer.trigger}
+          />
+        )}
+      </Suspense>
       {handoff.open && (
         <HandoffModal
           sessionId={actionKey}

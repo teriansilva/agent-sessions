@@ -17,7 +17,7 @@ import {
   Star,
   Tag,
 } from "lucide-react";
-import { type ReactNode, useCallback, useState } from "react";
+import { Suspense, useCallback, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { isNewSessionPlaceholder } from "../../app/sessionsStore";
 import {
@@ -42,8 +42,7 @@ import { SessionRecapModal } from "../terminal/SessionRecapModal";
 import { AdoptToMissionModal } from "./AdoptToMissionModal";
 import { ArchiveSubagentsDialog } from "./ArchiveSubagentsDialog";
 import { engineLabel, isAgent, runtimeHint, useEngineRoster } from "../../app/engineRoster";
-import { SharePeerModal } from "../federation/SharePeerModal";
-import { SharePubliclyModal } from "../shares/SharePubliclyModal";
+import { SharePeerModal, SharePubliclyModal } from "../federation/lazyFederation";
 import { shareMenuEntries, type ShareSubject } from "./shareAction";
 import { SessionActivationDialog } from "../artifacts/ActivationDialog";
 
@@ -492,27 +491,31 @@ export function useSessionMenu(
           returnFocusTo={adoptReturnFocus}
         />
       )}
-      {sharing?.which === "public" && (
-        <SharePubliclyModal
-          sessionKey={s.id}
-          title={s.title || "BattleLab session"}
-          agent={engineLabel(s.engine)}
-          onClose={() => setSharing(null)}
-          returnFocusTo={sharing.returnFocus}
-        />
-      )}
-      {sharing?.which === "peer" && shareSubject && (
-        <SharePeerModal
-          kind={shareSubject}
-          sessionKey={s.id}
-          title={s.title || "BattleLab session"}
-          agent={engineLabel(s.engine)}
-          // As the pane's own mount (#2061): a mission-held session is never offered Send.
-          missionHeld={!!s.mission}
-          onClose={() => setSharing(null)}
-          returnFocusTo={sharing.returnFocus}
-        />
-      )}
+      <Suspense fallback={null}>
+        {sharing?.which === "public" && (
+          <SharePubliclyModal
+            sessionKey={s.id}
+            title={s.title || "BattleLab session"}
+            agent={engineLabel(s.engine)}
+            onClose={() => setSharing(null)}
+            returnFocusTo={sharing.returnFocus}
+          />
+        )}
+      </Suspense>
+      <Suspense fallback={null}>
+        {sharing?.which === "peer" && shareSubject && (
+          <SharePeerModal
+            kind={shareSubject}
+            sessionKey={s.id}
+            title={s.title || "BattleLab session"}
+            agent={engineLabel(s.engine)}
+            // As the pane's own mount (#2061): a mission-held session is never offered Send.
+            missionHeld={!!s.mission}
+            onClose={() => setSharing(null)}
+            returnFocusTo={sharing.returnFocus}
+          />
+        )}
+      </Suspense>
       {moving && (
         <MoveToProjectModal
           session={s}

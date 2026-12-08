@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { refreshRemoteShares, useRemoteShares, useRemoteSharesStatus } from "../../app/remoteShares";
 import {
@@ -10,7 +10,7 @@ import {
   type ShareKind,
 } from "../../lib/federation";
 import { RemoteFrame } from "./RemoteFrame";
-import { RemotePane } from "./RemotePane";
+import { RemotePane } from "./lazyFederation";
 import { RemoteScreenPane } from "./RemoteScreenPane";
 
 /** The route `/remote/:peerId/:grantId` (#2055): a session another instance shares, read only.
@@ -72,6 +72,10 @@ function RemoteChoice({ peerId, grantId }: { peerId: string; grantId: string }) 
   return kind === "terminal" ? (
     <RemoteScreenPane key={by} peerId={peerId} grantId={grantId} />
   ) : (
-    <RemotePane key={by} peerId={peerId} grantId={grantId} />
+    <Suspense
+      fallback={<RemoteFrame title="Shared session" peer={null} word="connecting" empty="Loading…" />}
+    >
+      <RemotePane key={by} peerId={peerId} grantId={grantId} />
+    </Suspense>
   );
 }
