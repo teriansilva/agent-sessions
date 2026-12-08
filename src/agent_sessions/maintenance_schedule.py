@@ -32,7 +32,19 @@ from collections.abc import Callable
 from . import maintenance, prefs
 
 BLOCK = "maintenance"
-FIELDS = frozenset({"enabled", "interval_hours", "categories", "compact", "mission_archive_days"})
+FIELDS = frozenset(
+    {
+        "enabled",
+        "interval_hours",
+        "categories",
+        "compact",
+        "mission_archive_days",
+        "session_archive_days",
+    }
+)
+#: Added after the first release of the schedule (#2415): absent reads as ``None`` (off), so a
+#: stored block, a receipt or a client from before it stays valid and authorizes no more.
+OPTIONAL = {"session_archive_days": None}
 INTERVAL_MAX = 168
 DAYS_MAX = 3650
 DEFAULT: dict = {
@@ -41,9 +53,12 @@ DEFAULT: dict = {
     "categories": ["stale_sockets"],
     "compact": False,
     "mission_archive_days": None,
+    "session_archive_days": None,
 }
-#: The steps of one run, in the order they execute.
-STEPS = ("caches", "missions", "compact")
+#: The steps of one run, in the order they execute. ``sessions`` is #2415's; a run recorded
+#: before it existed reads that step as ``not_selected``.
+STEPS = ("caches", "missions", "sessions", "compact")
+_BASE_STEPS = frozenset({"caches", "missions", "compact"})
 RUN_STATES = frozenset({"running", "done", "failed", "interrupted"})
 STEP_STATES = frozenset(
     {
@@ -73,8 +88,10 @@ class _Unchanged(Exception):
 
 def scope(value: object) -> dict:
     """The strict full scope — used for incoming settings, stored settings and receipts alike."""
+    if isinstance(value, dict):
+        value = {**OPTIONAL, **value}
     if not isinstance(value, dict) or set(value) != FIELDS:
-        raise InvalidSchedule("Provide exactly the five schedule settings.")
+        raise InvalidSchedule("Provide exactly the schedule settings.")
     if type(value["enabled"]) is not bool or type(value["compact"]) is not bool:
         raise InvalidSchedule("enabled and compact must be booleans.")
     interval = value["interval_hours"]
@@ -84,6 +101,11 @@ def scope(value: object) -> dict:
     if age is not None and (type(age) is not int or not 1 <= age <= DAYS_MAX):
         raise InvalidSchedule(
             f"mission_archive_days must be null or an integer from 1 to {DAYS_MAX}."
+        )
+    idle = value["session_archive_days"]
+    if idle is not None and (type(idle) is not int or not 1 <= idle <= DAYS_MAX):
+        raise InvalidSchedule(
+            f"session_archive_days must be null or an integer from 1 to {DAYS_MAX}."
         )
     cats = value["categories"]
     if (
@@ -100,17 +122,23 @@ def scope(value: object) -> dict:
         "categories": [c for c in maintenance.CATEGORIES if c in cats],
         "compact": value["compact"],
         "mission_archive_days": age,
+        "session_archive_days": idle,
     }
+
+
+def _lower(before: int | None, after: int | None) -> bool:
+    """Setting an age, or lowering it, reaches more — null is off."""
+    return after is not None and (before is None or after < before)
 
 
 def wider(before: dict, after: dict) -> bool:
     """Does ``after`` authorize anything ``before`` did not?"""
-    old_age, age = before["mission_archive_days"], after["mission_archive_days"]
     return bool(
         (after["enabled"] and not before["enabled"])
         or not set(after["categories"]).issubset(before["categories"])
         or (after["compact"] and not before["compact"])
-        or (age is not None and (old_age is None or age < old_age))
+        or _lower(before["mission_archive_days"], after["mission_archive_days"])
+        or _lower(before.get("session_archive_days"), after.get("session_archive_days"))
         or after["interval_hours"] < before["interval_hours"]
     )
 
@@ -138,7 +166,7 @@ def _valid_run(run: object) -> bool:
         and (run.get("finished_at") is None or _timestamp(run.get("finished_at")))
         and run.get("state") in RUN_STATES
         and isinstance(steps, dict)
-        and set(steps) == set(STEPS)
+        and _BASE_STEPS <= set(steps) <= set(STEPS)
         and all(isinstance(s, dict) and s.get("state") in STEP_STATES for s in steps.values())
     )
 
@@ -165,6 +193,11 @@ def view(raw: object) -> dict:
     if run is not None and not _valid_run(run):
         run = None
         error = "The stored run record is invalid; confirm the schedule again before it runs."
+    if run is not None:
+        run = copy.deepcopy(run)
+        steps = run["steps"]
+        run["steps"] = {name: steps.get(name, {"state": "not_selected"}) for name in STEPS}
+        run.setdefault("scope", {})
     return {
         **cfg,
         "consented_at": stamp,
@@ -248,6 +281,11 @@ def begin(now: float, not_before: float, stopping: Callable[[], bool]) -> dict |
                 "missions": {
                     "state": "pending"
                     if cfg["mission_archive_days"] is not None
+                    else "not_selected"
+                },
+                "sessions": {
+                    "state": "pending"
+                    if cfg["session_archive_days"] is not None
                     else "not_selected"
                 },
                 "compact": {"state": "pending" if cfg["compact"] else "not_selected"},

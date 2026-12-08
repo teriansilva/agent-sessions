@@ -187,7 +187,13 @@ export function freePort(): Promise<number> {
 }
 
 /** Boot app + relay + agent against a throwaway HOME holding one seeded session and one repo. */
-export async function startStack(): Promise<Stack> {
+export async function startStack(
+  opts: {
+    /** Start the app through `tests/appmode/serve_local_git.py`: the same app, where git may
+     *  also clone a repository that is a path on disk (#2519). Test-only; see that file. */
+    localGitRemotes?: boolean;
+  } = {},
+): Promise<Stack> {
   // Declared before the fence so `killAll` can reach them from the failure path.
   const procs: ChildProcess[] = [];
   /** Kill every group started so far and WAIT for them to be gone. Safe to call twice, and
@@ -314,7 +320,16 @@ export async function startStack(): Promise<Stack> {
   const appPort = await freePort();
   const app = spawn(
     "uv",
-    ["run", "agent-sessions", "serve", "--host", "127.0.0.1", "--port", String(appPort)],
+    [
+      "run",
+      ...(opts.localGitRemotes
+        ? ["python", "tests/appmode/serve_local_git.py"]
+        : ["agent-sessions", "serve"]),
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(appPort),
+    ],
     {
       cwd: REPO_ROOT,
       env: { ...env, AGENT_SESSIONS_ORIGIN: `http://127.0.0.1:${appPort}` },

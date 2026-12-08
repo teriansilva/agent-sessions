@@ -14,8 +14,8 @@
  *  - **Archived:** no deploy action (the server refuses one with 409); verify and remove still work.
  *  A refused write shows the server's words as they came. */
 import { ArrowRight, RefreshCw, ShieldCheck } from "lucide-react";
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Callsign, Panel } from "../../components/hud/Panel";
 import { Led, type LedTone } from "../../components/hud/Meters";
 import {
@@ -108,6 +108,20 @@ export function ProjectPlaybookTab({ entity }: { entity: ProjectEntity }) {
   const [bound, setBound] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const status = data.status;
+
+  // `?playbook=<id>` (#2519): the New project wizard found a playbook in the cloned repository and
+  // added it to the Library. Choose it here ONCE, when the project has none: that only opens the
+  // same review a tap on its card opens. Nothing is bound or written by arriving on this URL.
+  const [params] = useSearchParams();
+  const wanted = params.get("playbook") ?? "";
+  const preselected = useRef(false);
+  const selectWanted = book.select;
+  const free = !!status && !status.playbook_id && !status.operation && !entity.archived;
+  useEffect(() => {
+    if (preselected.current || !free || !/^[a-z][a-z0-9-]{1,47}$/.test(wanted)) return;
+    preselected.current = true;
+    selectWanted(wanted);
+  }, [free, wanted, selectWanted]);
 
   const finish = async (verified: Verification | null, what: string) => {
     await data.reload(verified);

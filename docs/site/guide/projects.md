@@ -125,8 +125,9 @@ hidden while it is open. It asks, one step at a time:
 
 1. **Name**: any name. If an active project already has it, the wizard warns you but lets you
    keep it.
-2. **Folder**: either a **new folder** (a parent, `~` by default, and a folder name, which is
-   suggested from the project name) or an **existing folder** you browse to. A new-folder name
+2. **Folder**: a **new folder** (a parent, `~` by default, and a folder name, which is
+   suggested from the project name), an **existing folder** you browse to, or
+   **Clone a repository** (see [Cloning a repository](#cloning-a-repository) below). A new-folder name
    that is already there is labelled *existing folder, reused*: the project uses it as it is. A
    folder that overlaps one another project owns is flagged here, because a folder belongs to one
    project.
@@ -185,6 +186,60 @@ file changes and restored bindings before confirmation; the project and its fold
 Playbooks that write secret-reference files need an existing project ID before review. The playbook
 step explains that limitation and keeps **No playbook** usable. Shared collection selectors and saved
 API-profile controls are separate integrations; their absence does not prevent project creation.
+
+### Cloning a repository
+
+**Clone a repository** on the Folder step copies a git repository into a new folder and makes the
+project on it. Enter the repository's address, pick how to sign in, and choose the parent folder
+and folder name (the name is suggested from the address).
+
+- **The parent must be inside a project root.** A clone writes a whole repository to disk, so it
+  only works under a folder you named as a project root in **HQ → Projects → Folders**. With no
+  root set, the card is off and says so.
+- **Sign-in.**
+  - *None* is for a public repository.
+  - *Access token* is for a private repository at an `https://` address. Type the token for this
+    one clone, or pick a **saved secret**: a global secret variable from **Library → Variables**,
+    chosen by name. A typed token is used once and then forgotten. Either way the token is handed
+    to git for that one clone only; it is never written into the folder, the address, the
+    repository's settings or a log. The username is optional: leave it empty for a host that takes
+    a token alone.
+  - *SSH key of this machine* is for an `ssh` address (`git@host:team/repo.git`). It uses the SSH
+    keys of the machine BattleLab runs on, as `git` in a terminal there would. If that machine has
+    never connected to the host, the clone stops and says so: connect once from a terminal session
+    and check the fingerprint, then create again.
+- Do not put a user name, password or token in the address. The wizard and the server both refuse
+  one.
+- **Nothing is written before Create.** The clone runs when you press **Clone and create
+  project**, and the page shows it running. A large repository can take a few minutes; keep the
+  page open. When the clone has finished, the project is created on the cloned folder.
+- **If the clone is refused** (the sign-in, an unknown SSH host, a folder that already has files,
+  two clones already running), nothing is created and the review names the step that fixes it.
+- **If BattleLab restarts while a clone runs**, its outcome is not known. The wizard creates
+  nothing more and offers two ways on: use the folder as an existing folder after you have looked
+  at it, or change the folder name and create again. It never clones into that folder a second
+  time and never deletes it.
+- **The Playbook and Inputs steps are skipped** in this mode, because the folder's contents are
+  only known after the clone.
+
+**A playbook in the repository.** After the project is created, BattleLab looks for playbooks
+committed in the repository: a folder that holds a `playbook.toml` and is named after the
+playbook's id. The recommended place is `.battlelab/playbooks/<id>/`. It reads the committed
+files only, never anything a checkout could change.
+
+- One playbook found: it is added to your Library and the result offers **Review this playbook**,
+  which opens the project's playbook screen with it chosen.
+- Several found: none is added until you pick one.
+- A playbook whose id your Library already has with different content is shown, and nothing is
+  imported or replaced. An invalid one is shown with the reason.
+- If the search fails or takes too long, the project is still complete; **Look again** repeats
+  only the search.
+
+Finding a playbook never applies it. It becomes the project's playbook only after you review what
+it would change in the folder and apply it, like any other playbook.
+
+Later `git pull` and `git push` in the cloned folder use the machine's own git setup. A token
+typed or picked in the wizard is not kept for them.
 
 When it is done you can start a session in the new project, plan a mission in it, see it on the
 map, or go back to where you started. From New session, you return with the new project and its

@@ -37,6 +37,7 @@ function sched(over: Partial<PruneSchedule> = {}): PruneSchedule {
     categories: ["stale_sockets"],
     compact: false,
     mission_archive_days: null,
+    session_archive_days: null,
     consented_at: null,
     consent_valid: false,
     last_run: null,
@@ -58,7 +59,17 @@ const ON = {
 };
 
 function mockInfo(schedule: PruneSchedule | undefined) {
-  vi.mocked(api.pruneInfo).mockResolvedValue({
+  vi.mocked(api.pruneInfo).mockImplementation(async (days?: number) => ({
+    sessions:
+      days ?? schedule?.session_archive_days
+        ? {
+            days: (days ?? schedule?.session_archive_days) as number,
+            eligible: 95,
+            running_skipped: 33,
+            unknown_skipped: 0,
+            mission_skipped: 4,
+          }
+        : null,
     categories: {
       stale_sockets: { items: 3, bytes: 0 },
       archived_scrollback: { items: 0, bytes: 0 },
@@ -66,7 +77,7 @@ function mockInfo(schedule: PruneSchedule | undefined) {
     },
     runner: null,
     schedule,
-  });
+  }));
 }
 
 const toggle = () => screen.getByRole("group", { name: "Run automatically" });
@@ -132,6 +143,7 @@ test("turning it on lists the full scope and saves only with consent", async () 
       categories: ["stale_sockets", "native_worker_state"],
       compact: false,
       mission_archive_days: 30,
+      session_archive_days: null,
     },
     true,
   );
@@ -538,4 +550,88 @@ test("a done compaction whose checkpoint outcome was not recorded says it is unk
   expect(
     screen.getByText("The WAL checkpoint’s outcome is unknown. Compaction remains complete."),
   ).toBeInTheDocument();
+});
+
+test("idle-session archival (#2415): its dry run follows the age, and the consent names it", async () => {
+  mockInfo(sched());
+  const user = userEvent.setup();
+  render(<PruneCard />);
+  await screen.findByRole("group", { name: "Run automatically" });
+  await user.click(screen.getByRole("checkbox", { name: "Also archive sessions idle for" }));
+  await waitFor(() => expect(api.pruneInfo).toHaveBeenCalledWith(30));
+  await screen.findByText("Dry run // 95 eligible · 33 running, skipped · 4 in missions, skipped");
+  expect(screen.getByText(/Only sessions with nothing running/)).toBeInTheDocument();
+  await user.click(within(toggle()).getByRole("button", { name: "On" }));
+  const panel = screen.getByRole("group", { name: /Turn on the schedule\?/ });
+  expect(panel).toHaveTextContent(
+    /archive sessions idle for 30 days that have nothing running .* skipped, never stopped/,
+  );
+  await user.click(within(panel).getByRole("button", { name: "Turn on schedule" }));
+  expect(api.savePruneSchedule).toHaveBeenCalledWith(
+    expect.objectContaining({ session_archive_days: 30 }),
+    true,
+  );
+});
+
+test("lowering the idle age while on asks for consent; raising it does not (#2415)", async () => {
+  mockInfo(sched({ ...ON, session_archive_days: 30 }));
+  const user = userEvent.setup();
+  render(<PruneCard />);
+  const input = await screen.findByRole("spinbutton", {
+    name: "Scheduled idle-session archival age in days",
+  });
+  await user.clear(input);
+  await user.type(input, "60");
+  await user.click(screen.getByRole("button", { name: "Save schedule" }));
+  expect(api.savePruneSchedule).toHaveBeenLastCalledWith(
+    expect.objectContaining({ session_archive_days: 60 }),
+    false,
+  );
+  await screen.findByText("Schedule saved.");
+  const again = screen.getByRole("spinbutton", {
+    name: "Scheduled idle-session archival age in days",
+  });
+  await user.clear(again);
+  await user.type(again, "7");
+  await user.click(screen.getByRole("button", { name: "Save schedule" }));
+  expect(screen.getByRole("group", { name: /Widen the schedule\?/ })).toBeInTheDocument();
+  expect(api.savePruneSchedule).toHaveBeenCalledTimes(1);
+});
+
+test("LAST RUN reports archived idle sessions and each skip reason (#2415)", async () => {
+  const run: PruneScheduleRun = {
+    id: "r4",
+    state: "done",
+    started_at: NOW - 3600,
+    finished_at: NOW - 3500,
+    scope: {
+      enabled: true,
+      interval_hours: 24,
+      categories: [],
+      compact: false,
+      mission_archive_days: null,
+      session_archive_days: 30,
+    },
+    steps: {
+      caches: { state: "not_selected" },
+      missions: { state: "not_selected" },
+      sessions: {
+        state: "done",
+        result: {
+          archived: 41,
+          skipped: [
+            { code: "running", reason: "something of it is still running", count: 3 },
+            { code: "mission", reason: "a mission holds it", count: 1 },
+          ],
+          failed: [],
+        },
+      },
+      compact: { state: "not_selected" },
+    },
+  };
+  mockInfo(sched({ ...ON, session_archive_days: 30, last_run: run }));
+  render(<PruneCard />);
+  await screen.findByText("Archived 41 idle sessions.");
+  expect(screen.getByText("Skipped 3 sessions: something of it is still running.")).toBeInTheDocument();
+  expect(screen.getByText("Skipped 1 session: a mission holds it.")).toBeInTheDocument();
 });

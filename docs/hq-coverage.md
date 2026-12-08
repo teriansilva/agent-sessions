@@ -254,7 +254,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Deploy a playbook to a project: review → confirm → (create target) → bind → apply → verify | POST …/review, …/review/confirm, …/review/create-target, /api/projects/{p}/playbook/bind, …/apply | P4 W (external: writes into the project folder; secrets on the card) |
 | Remove a deployment (plan, remove) | POST /api/projects/{p}/playbook/remove/plan, …/remove | P4 W (destructive) |
 | Update projects from a playbook (fleet review → update; resume) | POST …/fleet/review, …/fleet/update, GET …/fleet/{op} | P4 W (external; partly done per project) |
-| Playbook git: clone, seed, remote, publish (API-only today) | /api/playbooks/clone, /api/projects/{p}/playbook/git/* | P4 W (external: network clone, git push, forge PR) |
+| Playbook git: clone (New project → Clone a repository, #2519; sign-in by token or the machine's SSH keys), find and import a playbook committed in the clone; seed, remote, publish (API-only today) | /api/playbooks/clone, /api/playbooks/discover, /api/playbooks/import-folder, /api/projects/{p}/playbook/git/* | P4 W (external: network clone, git push, forge PR) |
 | Gallery: browse, look inside, refresh | GET /api/gallery*, POST /api/gallery/refresh | P4 R/W (external: relay fetch) |
 | Gallery: add to my playbooks / skills; compare and add an updated copy | POST /api/gallery/import, …/compare, …/update | P4 W |
 | Skills: list, read; save an edited copy; create a new one | GET /api/library/skills*, POST …/copies, POST /api/library/skills | have (`list_skills`, `skill_detail`, `propose_library`, #1611) |

@@ -1815,6 +1815,34 @@ class Deliverer:
         return True
 
 
+# ── the receiver's last refusal per peer (the "clock skew" state) ─────
+
+#: Refusals the receiving operator can act on: their clocks, or a frame held too long.
+SHOWN_REFUSALS = frozenset({"clock_skew", "too_late"})
+#: ``(store directory, peer id) → (code, at)``: this process's memory of the LAST deliver or
+#: renew from that peer that was refused for a reason in :data:`SHOWN_REFUSALS`, cleared by the
+#: next one applied. A fixed code and a time, never a value; lost on restart (a hint, not state).
+_REFUSALS: dict[tuple[str, str], tuple[str, float]] = {}
+_REFUSALS_LOCK = threading.Lock()
+
+
+def _note(st: store.Store, peer_id: str, code: str | None) -> None:
+    key = (str(st.db_path.parent), peer_id)
+    with _REFUSALS_LOCK:
+        if code is None:
+            _REFUSALS.pop(key, None)
+        elif code in SHOWN_REFUSALS:
+            _REFUSALS[key] = (code, _wall())
+
+
+def refusals(st: store.Store) -> dict[str, dict]:
+    """``{peer_id: {code, at}}``: the last shown refusal per peer on this store (see
+    :data:`_REFUSALS`), for the receiving operator's list."""
+    d = str(st.db_path.parent)
+    with _REFUSALS_LOCK:
+        return {p: {"code": c, "at": at} for (k, p), (c, at) in _REFUSALS.items() if k == d}
+
+
 # ── the verb handlers ─────────────────────────────────────────────────
 
 
@@ -1827,9 +1855,11 @@ async def variable_deliver(channel: ch.Channel, args: dict) -> dict:
         revision = await asyncio.to_thread(apply_deliver, fed.store, peer_id, args, received_at)
     except Refusal as exc:
         log.info("federation: a shared secret was not applied (%s)", exc.reason or exc.code)
+        _note(fed.store, peer_id, exc.code)
         raise ch.VerbError(exc.code) from None
     except template_secrets.SecretKeyUnavailable:
         raise ch.VerbError("unavailable") from None
+    _note(fed.store, peer_id, None)
     fed.secrets_changed()
     with contextlib.suppress(ch.CallError):
         await channel.call(
@@ -1847,7 +1877,9 @@ async def variable_renew(channel: ch.Channel, args: dict) -> dict:
         await asyncio.to_thread(apply_renew, fed.store, peer_id, args, received_at)
     except Refusal as exc:
         log.info("federation: a shared secret's renewal was refused (%s)", exc.reason or exc.code)
+        _note(fed.store, peer_id, exc.code)
         raise ch.VerbError(exc.code) from None
+    _note(fed.store, peer_id, None)
     return {}
 
 

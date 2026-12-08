@@ -41,6 +41,7 @@ from .. import (
     runtime_cleanup,
     runtime_freeze,
     scanner,
+    session_archive,
     session_capacity,
     session_clusters,
     shares,
@@ -2642,48 +2643,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         archived = 0
         skipped = 0
         for s in candidates:
+            # The per-session body — mission reservation, freeze, background-agent guard, share
+            # ending — is `session_archive.archive_one`, shared with the scheduled sweep (#2415).
             try:
                 key = engines.session_key(s)
-                prov, native = engines.parse_key(key)
-                # A bulk sweep must never reach past a mission's boundary (#846). Reserved, not
-                # checked — a sweep is exactly where a slow loop makes a stale check dangerous.
-                try:
-                    hold = missions.reserve_session(key, "archive-older")
-                except missions.MissionError:
-                    skipped += 1
-                    continue
-                # EVERY exit from here releases the reservation. The background-agent branch
-                # below `continue`d past the release, so a session this request explicitly
-                # declined to touch stayed locked for the whole reservation window — blocking
-                # ordinary archive, unarchive and adopt on a session nothing was doing anything to.
-                try:
-                    async with missions.holding(key, hold):
-                        # Frozen first (#2064): every process stopped and confirmed, or the
-                        # session is skipped — never archived past a runtime still running.
-                        try:
-                            async with runtime_freeze.frozen(prov, native):
-                                # Background-agent guard (#631): never move a Claude transcript a
-                                # live process still owns — skip it, as single/project archive do.
-                                if transcript_owner.owned_elsewhere(prov, native):
-                                    skipped += 1
-                                    continue
-                                # Its public links end with it, or it is not archived (#1404).
-                                async with shares.archiving(f"{prov.engine_id}:{native}"):
-                                    prov.archive(native)
-                        except runtime_freeze.FreezeFailed as e:
-                            log.warning("archive-older: %s not archived: %s", key, e.reason)
-                            skipped += 1
-                            continue
-                        archived += 1
-                finally:
-                    missions.release_session(key, hold)
-            except (
-                NotImplementedError,
-                archive.ArchiveError,
-                engines.EngineError,
-                shares.SharesUnavailable,  # its public links could not be ended (#1404)
-            ):
-                skipped += 1  # provider can't archive / lost the file → leave it, keep going
+            except engines.EngineError:
+                skipped += 1
+                continue
+            if await session_archive.archive_one(key) == session_archive.ARCHIVED:
+                archived += 1
+            else:
+                skipped += 1
         if archived:
             engines.invalidate_scan_cache()  # JSONLs moved → next list must re-walk (#561)
         return JSONResponse({"archived": archived, "skipped": skipped})

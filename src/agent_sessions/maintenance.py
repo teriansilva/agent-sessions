@@ -37,6 +37,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import stat
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -537,4 +538,119 @@ async def archive_old_missions(
         result["terminals_stopped"] += sum(1 for k in live_before if k not in still_live)
     with contextlib.suppress(Exception):
         engines.invalidate_scan_cache()
+    return result
+
+
+# ---- idle sessions (#2415 Phase 2, scheduled only) ----------------------------------------
+
+
+def _idle_candidates(days: int) -> tuple[float, list[str]]:
+    """``(cutoff, keys)``: the sessions archive-older would sweep for this age — the route's own
+    enumeration (#142), fresh. Blocking."""
+    from .routes.sessions import archive_older_candidates
+
+    cutoff = time.time() - days * 86400.0
+    return cutoff, [engines.session_key(s) for s in archive_older_candidates(cutoff)]
+
+
+def _preview_one(key: str, census) -> str:
+    """What the fence would most likely say about ``key`` now — a PREVIEW, never authority, and
+    with no side effect: no freeze fence, no single-writer lock taken. ``census`` is the
+    preview's one `runtime_freeze.WorkerCensus`. Blocking."""
+    from . import runtime_freeze, session_archive
+
+    if missions.holder_of(key) is not None:
+        return session_archive.MISSION
+    try:
+        prov, native = engines.parse_key(key)
+    except Exception:  # noqa: BLE001
+        return session_archive.UNKNOWN
+    kind = runtime_freeze.runtime_kind(prov)
+    if kind == "native":
+        # The same identity `frozen(only_if_idle=True)` proves at run time.
+        verdict = runtime_freeze.native_idleness(f"{prov.engine_id}:{native}", census)
+        return {"running": session_archive.RUNNING, "unknown": session_archive.UNKNOWN}.get(
+            verdict, session_archive.ARCHIVED
+        )
+    if kind == "terminal" and _session_live(key):
+        return session_archive.RUNNING
+    return session_archive.ARCHIVED  # a chat turn is checked only under the fence
+
+
+#: One idle-session preview walks the inventory at a time; a request that queued behind a walk
+#: for the same age which STARTED after it arrived takes that walk's answer (Hermes on #2463:
+#: editing the age must not pile up overlapping inventory walks).
+_PREVIEW_LOCK = threading.Lock()
+_preview_last: tuple[int, float, dict] | None = None  # (days, started, counts)
+
+
+def _sessions_preview(days: int) -> dict:
+    """The counts `sessions_dry_run` returns, single-flight. Blocking."""
+    global _preview_last
+    from . import runtime_freeze, session_archive
+
+    asked = time.monotonic()
+    with _PREVIEW_LOCK:
+        last = _preview_last
+        if last is not None and last[0] == days and last[1] >= asked:
+            return dict(last[2])
+        started = time.monotonic()
+        _cutoff, keys = _idle_candidates(days)
+        census = runtime_freeze.WorkerCensus()
+        seen = [_preview_one(k, census) for k in keys]
+        counts = {
+            "eligible": seen.count(session_archive.ARCHIVED),
+            "running_skipped": seen.count(session_archive.RUNNING),
+            "unknown_skipped": seen.count(session_archive.UNKNOWN),
+            "mission_skipped": seen.count(session_archive.MISSION),
+        }
+        _preview_last = (days, started, counts)
+        return dict(counts)
+
+
+async def sessions_dry_run(days: int) -> dict:
+    """``{eligible, running_skipped, unknown_skipped, mission_skipped}`` for the scheduled idle
+    archive. A preview: the fence decides at run time."""
+    return await asyncio.to_thread(_sessions_preview, days)
+
+
+async def archive_idle_sessions(
+    days: int, *, should_stop: Callable[[], bool] | None = None
+) -> dict:
+    """Archive the sessions idle for ``days`` that are PROVED idle, one at a time.
+
+    Each goes through :func:`session_archive.archive_one` — archive-older's own per-session body —
+    with ``only_if_idle`` (nothing is cancelled or stopped unless every runtime of the session is
+    already over) and the cutoff re-checked under the fence (activity since enumeration skips it).
+    Skips are grouped by reason; a session a provider could not archive is a failure.
+    """
+    from . import runtime_freeze, session_archive
+
+    cutoff, keys = await asyncio.to_thread(_idle_candidates, days)
+    census = runtime_freeze.WorkerCensus()  # each unrelated worker dir is read once per pass
+    result: dict[str, Any] = {"archived": 0, "skipped": [], "failed": []}
+    skipped: dict[str, int] = {}
+    for i, key in enumerate(keys):
+        if should_stop is not None and should_stop():
+            result["interrupted"] = True
+            result["not_started"] = len(keys) - i
+            break
+        outcome = await session_archive.archive_one(
+            key, purpose="scheduled-archive", only_if_idle=True, cutoff=cutoff, census=census
+        )
+        if outcome == session_archive.ARCHIVED:
+            result["archived"] += 1
+        elif outcome == session_archive.FAILED:
+            result["failed"].append(
+                {"session_key": key, "reason": session_archive.SKIP_REASONS[outcome]}
+            )
+        else:
+            skipped[outcome] = skipped.get(outcome, 0) + 1
+    result["skipped"] = [
+        {"code": code, "reason": session_archive.SKIP_REASONS[code], "count": n}
+        for code, n in skipped.items()
+    ]
+    if result["archived"]:
+        with contextlib.suppress(Exception):
+            engines.invalidate_scan_cache()
     return result

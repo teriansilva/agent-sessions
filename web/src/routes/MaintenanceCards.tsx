@@ -8,6 +8,7 @@ import {
   type PruneSchedule,
   type PruneScheduleRun,
   type PruneScheduleSettings,
+  type PruneSessionsPreview,
 } from "../lib/api";
 import styles from "./Settings.module.css";
 import { engineLabel, useEngineRoster } from "../app/engineRoster";
@@ -369,11 +370,16 @@ function settingsOf(s: PruneScheduleSettings): PruneScheduleSettings {
     categories: CATEGORIES.map((c) => c.id).filter((id) => s.categories.includes(id)),
     compact: s.compact,
     mission_archive_days: s.mission_archive_days,
+    session_archive_days: s.session_archive_days ?? null,
   };
 }
 
 const sameSettings = (a: PruneScheduleSettings, b: PruneScheduleSettings) =>
   JSON.stringify(settingsOf(a)) === JSON.stringify(settingsOf(b));
+
+/** Setting an age, or lowering it, reaches more; null is off. */
+const lowers = (before: number | null, after: number | null) =>
+  after !== null && (before === null || after < before);
 
 /** Mirrors `maintenance_schedule.wider` — the server decides; this only opens the consent first. */
 function widens(before: PruneScheduleSettings, after: PruneScheduleSettings): boolean {
@@ -384,6 +390,7 @@ function widens(before: PruneScheduleSettings, after: PruneScheduleSettings): bo
     after.categories.some((c) => !before.categories.includes(c)) ||
     (after.compact && !before.compact) ||
     (age !== null && (oldAge === null || age < oldAge)) ||
+    lowers(before.session_archive_days, after.session_archive_days) ||
     after.interval_hours < before.interval_hours
   );
 }
@@ -404,6 +411,17 @@ function usableSchedule(s: PruneSchedule | null | undefined): s is PruneSchedule
 const validInterval = (n: number) => Number.isInteger(n) && n >= 1 && n <= INTERVAL_MAX;
 const validDays = (n: number | null) =>
   n === null || (Number.isInteger(n) && n >= 1 && n <= DAYS_MAX);
+
+/** DRY RUN for #2415's idle-session archive, or what is known about it. */
+function sessionsPreviewText(p: PruneSessionsPreview | null | undefined, days: number): string {
+  if (!p || p.days !== days) return "Dry run // counting…";
+  if (p.error) return "Dry run // couldn’t count the sessions";
+  const parts = [`${(p.eligible ?? 0).toLocaleString()} eligible`];
+  if (p.running_skipped) parts.push(`${p.running_skipped.toLocaleString()} running, skipped`);
+  if (p.unknown_skipped) parts.push(`${p.unknown_skipped.toLocaleString()} unknown, skipped`);
+  if (p.mission_skipped) parts.push(`${p.mission_skipped.toLocaleString()} in missions, skipped`);
+  return `Dry run // ${parts.join(" · ")}`;
+}
 
 function at(ts: number): string {
   return new Date(ts * 1000).toLocaleString(undefined, {
@@ -478,6 +496,30 @@ function runLines(run: PruneScheduleRun): ResultLine[] {
       });
     }
   }
+  const sessions = run.steps.sessions;
+  if (sessions?.result) {
+    const r = sessions.result;
+    lines.push({
+      tone: "up",
+      text: `Archived ${plural(num(r.archived), "idle session")}.`,
+    });
+    for (const s of list(r.skipped)) {
+      lines.push({
+        tone: "idle",
+        text: `Skipped ${plural(num(s.count), "session")}: ${String(s.reason)}.`,
+      });
+    }
+    const failed = list(r.failed).length;
+    if (failed) {
+      lines.push({ tone: "down", text: `${plural(failed, "session")} could not be archived.` });
+    }
+    if (num(r.not_started)) {
+      lines.push({
+        tone: "attention",
+        text: `${plural(num(r.not_started), "session")} not reached — the run was stopping.`,
+      });
+    }
+  }
   if (compact.state === "skipped") {
     const b = list(compact.result?.blockers)[0];
     lines.push({
@@ -501,6 +543,7 @@ function runLines(run: PruneScheduleRun): ResultLine[] {
     });
   }
   for (const [name, step] of Object.entries(run.steps)) {
+    if (!step) continue;
     if (step.state === "failed" && !step.result) {
       lines.push({ tone: "down", text: `${STEP_LABEL[name]} failed: ${step.detail ?? "unknown"}` });
     } else if (step.state === "interrupted" && !step.result) {
@@ -549,6 +592,7 @@ function vacuumDoneLines(result: { checkpoint?: unknown; bytes_freed?: unknown }
 const STEP_LABEL: Record<string, string> = {
   caches: "Cache pruning",
   missions: "Mission archival",
+  sessions: "Session archival",
   compact: "Compaction",
 };
 
@@ -557,8 +601,13 @@ const STEP_LABEL: Record<string, string> = {
  *  it. Narrowing and turning off save at once. */
 function ScheduleSection({
   schedule,
+  sessionsPreview,
+  onPreview,
   onSaved,
 }: {
+  sessionsPreview: PruneSessionsPreview | null | undefined;
+  /** Ask the dry run to count idle sessions for an unsaved age (#2415). */
+  onPreview: (days: number) => void;
   /** `undefined` while the first read is in flight; `null` when it failed or carried none. */
   schedule: PruneSchedule | null | undefined;
   onSaved: (
@@ -578,6 +627,15 @@ function ScheduleSection({
     const t = setInterval(() => setNow(Date.now() / 1000), 30_000);
     return () => clearInterval(t);
   }, []);
+
+  // The idle-session dry run follows the age being edited, debounced; never for an invalid age.
+  const wantedDays = (draft ?? schedule ?? null)?.session_archive_days ?? null;
+  const previewedDays = sessionsPreview?.days ?? null;
+  useEffect(() => {
+    if (wantedDays === null || !validDays(wantedDays) || wantedDays === previewedDays) return;
+    const t = setTimeout(() => onPreview(wantedDays), 400);
+    return () => clearTimeout(t);
+  }, [wantedDays, previewedDays, onPreview]);
 
   if (!usable || !saved) {
     return (
@@ -599,10 +657,16 @@ function ScheduleSection({
 
   const current = draft ?? saved;
   const dirty = draft !== null && !sameSettings(draft, saved);
-  const valid = validInterval(current.interval_hours) && validDays(current.mission_archive_days);
+  const valid =
+    validInterval(current.interval_hours) &&
+    validDays(current.mission_archive_days) &&
+    validDays(current.session_archive_days);
   const proposed: PruneScheduleSettings = { ...current, enabled: true };
   const nothing =
-    proposed.categories.length === 0 && !proposed.compact && proposed.mission_archive_days === null;
+    proposed.categories.length === 0 &&
+    !proposed.compact &&
+    proposed.mission_archive_days === null &&
+    proposed.session_archive_days === null;
   const consentOpen = consenting && valid;
   const edit = (patch: Partial<PruneScheduleSettings>) => {
     setMessage(null);
@@ -741,21 +805,64 @@ function ScheduleSection({
             />
             Also archive finished missions older than
           </label>
-          <input
-            className={`${styles.hoursInput} ${styles.scheduleNum}`}
-            type="number"
-            min={1}
-            max={DAYS_MAX}
-            value={
-              current.mission_archive_days === null || Number.isNaN(current.mission_archive_days)
-                ? ""
-                : current.mission_archive_days
-            }
-            disabled={saving || consentOpen || current.mission_archive_days === null}
-            onChange={(e) => edit({ mission_archive_days: e.target.valueAsNumber })}
-            aria-label="Scheduled mission archival age in days"
-          />
-          <span className={styles.inlineHint}>days</span>
+          <span className={styles.scheduleNumGroup}>
+            <input
+              className={`${styles.hoursInput} ${styles.scheduleNum}`}
+              type="number"
+              min={1}
+              max={DAYS_MAX}
+              value={
+                current.mission_archive_days === null || Number.isNaN(current.mission_archive_days)
+                  ? ""
+                  : current.mission_archive_days
+              }
+              disabled={saving || consentOpen || current.mission_archive_days === null}
+              onChange={(e) => edit({ mission_archive_days: e.target.valueAsNumber })}
+              aria-label="Scheduled mission archival age in days"
+            />
+            <span className={styles.inlineHint}>days</span>
+          </span>
+        </li>
+        <li className={styles.scheduleWide}>
+          <label className={styles.scheduleOption}>
+            <input
+              type="checkbox"
+              checked={current.session_archive_days !== null}
+              disabled={saving || consentOpen}
+              onChange={() =>
+                edit({ session_archive_days: current.session_archive_days === null ? 30 : null })
+              }
+            />
+            Also archive sessions idle for
+          </label>
+          <span className={styles.scheduleNumGroup}>
+            <input
+              className={`${styles.hoursInput} ${styles.scheduleNum}`}
+              type="number"
+              min={1}
+              max={DAYS_MAX}
+              value={
+                current.session_archive_days === null || Number.isNaN(current.session_archive_days)
+                  ? ""
+                  : current.session_archive_days
+              }
+              disabled={saving || consentOpen || current.session_archive_days === null}
+              onChange={(e) => edit({ session_archive_days: e.target.valueAsNumber })}
+              aria-label="Scheduled idle-session archival age in days"
+            />
+            <span className={styles.inlineHint}>days</span>
+          </span>
+          {current.session_archive_days !== null && (
+            <span className={styles.scheduleOptionHint}>
+              Only sessions with nothing running. Mission sessions are left to mission archival.
+              Archived sessions can be unarchived — transcripts are kept.
+              {validDays(current.session_archive_days) && (
+                <span className={styles.scheduleDryRun} data-testid="schedule-sessions-dry-run">
+                  {sessionsPreviewText(sessionsPreview, current.session_archive_days)}
+                </span>
+              )}
+            </span>
+          )}
         </li>
       </ul>
       {!valid && (
@@ -788,6 +895,13 @@ function ScheduleSection({
               <li>
                 archive finished missions older than {plural(proposed.mission_archive_days, "day")}{" "}
                 — their sessions are archived and live terminals stopped; transcripts are kept.
+              </li>
+            )}
+            {proposed.session_archive_days !== null && (
+              <li>
+                archive sessions idle for {plural(proposed.session_archive_days, "day")} that have
+                nothing running — they leave the list and can be unarchived; transcripts are kept.
+                A session with anything running is skipped, never stopped.
               </li>
             )}
           </ul>
@@ -906,6 +1020,8 @@ export function PruneCard() {
   // measurements rather than inside them: `undefined` until first read, `null` when unreadable.
   const [schedule, setSchedule] = useState<PruneSchedule | null | undefined>(undefined);
   const [reload, setReload] = useState(0);
+  // #2415: an unsaved idle-session age the dry run should count; undefined = the saved one.
+  const [previewDays, setPreviewDays] = useState<number | undefined>(undefined);
   const [selected, setSelected] = useState<Set<PruneCategory>>(
     () => new Set<PruneCategory>(["stale_sockets"]),
   );
@@ -916,7 +1032,7 @@ export function PruneCard() {
   useEffect(() => {
     let cancelled = false;
     api
-      .pruneInfo()
+      .pruneInfo(previewDays)
       .then((r) => {
         if (cancelled) return;
         if (!usablePruneInfo(r)) {
@@ -938,7 +1054,7 @@ export function PruneCard() {
     return () => {
       cancelled = true;
     };
-  }, [reload]);
+  }, [reload, previewDays]);
 
   const chosen = CATEGORIES.filter((c) => selected.has(c.id));
   const items = chosen.reduce((n, c) => n + (info?.categories[c.id]?.items ?? 0), 0);
@@ -1201,6 +1317,8 @@ export function PruneCard() {
       <CompactDatabases />
       <ScheduleSection
         schedule={schedule}
+        sessionsPreview={info?.sessions}
+        onPreview={setPreviewDays}
         onSaved={(saved, savedRunner) => {
           setSchedule(saved);
           setInfo((prev) => (prev ? { ...prev, runner: savedRunner } : prev));

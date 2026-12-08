@@ -188,10 +188,185 @@ class PreconditionFailed(FreezeFailed):
     """The caller's ``precondition`` no longer held under the fence: nothing was stopped."""
 
 
+class NotIdle(FreezeFailed):
+    """``frozen(only_if_idle=True)``: something of the session may run (``running``) or that could
+    not be established (``unknown``). Raised under the fence BEFORE any cancel or stop."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+
+
+#: Lifecycle phases of a worker generation whose agent may still be running or starting.
+_LIVE_PHASES = frozenset({"intent", "starting", "ready"})
+
+
+def _worker_over(worker_id: str) -> str:
+    """``over`` · ``running`` · ``unknown`` for one native worker generation. Read-only."""
+    from . import native_runtime, native_state
+
+    try:
+        phase = native_state.read_lifecycle(worker_id).get("phase")
+    except (OSError, ValueError, native_state.StateError):
+        return "unknown"
+    if phase == "gone":
+        return "over"
+    try:
+        # Pinned unit + cgroup evidence (an `exited` agent whose unit still holds background
+        # work is NOT over: `_proved_gone` needs the unit inactive and the cgroup empty).
+        if native_runtime._proved_gone(worker_id):
+            return "over"
+    except Exception:  # noqa: BLE001 — a probe that raised proved nothing
+        return "unknown"
+    return "running" if phase in _LIVE_PHASES or phase == "exited" else "unknown"
+
+
+class WorkerCensus:
+    """Which session each native worker dir belongs to, learned once per pass (Hermes on #2463).
+
+    A preview or a sweep asks `native_idleness` about many sessions, and each answer needs every
+    worker dir attributed. Reading all of them per session costs candidates × worker dirs reads (a
+    reported 95 × 757 install is ~72k reads, over a minute). The census keeps only facts that
+    cannot change once read, so a pass reads each dir at most once:
+
+    * a worker's ``session_key`` — its ``config.json`` is written once, before the generation's
+      ``intent`` (`native_runtime`), and a worker id is never reused;
+    * that a generation is ``gone`` — set only once its unit and cgroup were proved empty, so
+      nothing of it runs again.
+
+    Everything else is read fresh on every ask: the directory listing itself (a worker started
+    since is read then), a dir that could not be attributed, and the lifecycle of every
+    generation of the session being asked about. One census serves one pass, asked in sequence.
+    """
+
+    def __init__(self) -> None:
+        self._settled: dict[str, str | None] = {}  # worker id → session_key; None = gone
+
+    def __len__(self) -> int:
+        return len(self._settled)
+
+
+def _attribute(worker_id: str) -> tuple[bool, str | None]:
+    """``(True, None)`` for a gone generation, ``(True, key)`` for an attributed one, ``(False,
+    None)`` when nobody can tell whose it is. Read-only."""
+    from . import native_state
+
+    try:
+        if native_state.read_lifecycle(worker_id).get("phase") == "gone":
+            return True, None
+        config = native_state.read_config(worker_id)
+    except (OSError, ValueError, native_state.StateError):
+        return False, None
+    if not isinstance(config, dict) or not isinstance(config.get("session_key"), str):
+        return False, None  # a worker nobody can attribute may be this session's
+    return True, config["session_key"]
+
+
+def native_idleness(session_key: str, census: WorkerCensus | None = None) -> str:
+    """``idle`` · ``running`` · ``unknown``: is EVERY generation of this API session over?
+
+    Every generation the record names (``current_worker`` and each of ``workers``), plus any
+    worker dir whose config names this session (a record can be lost while its worker runs, as
+    `native_runtime.session_may_have_worker` also reads). Under the session's lifecycle lock, so
+    it never reads the gap between a launch's record and its worker dir. ``census`` lets a pass
+    attribute each worker dir once (see `WorkerCensus`); the verdict is the same without it.
+    Blocking, read-only.
+    """
+    import uuid
+
+    from . import native_state
+
+    _engine, _, native = session_key.partition(":")
+    verdicts: list[str] = []
+    try:
+        with native_state.session_lock(native):
+            record = native_state.read_session(native)
+            if record is not None and not isinstance(record, dict):
+                return "unknown"
+            workers: set[str] = set()
+            if record:
+                workers |= {w for w in record.get("workers") or [] if isinstance(w, str)}
+                if isinstance(record.get("current_worker"), str):
+                    workers.add(record["current_worker"])
+            try:
+                dirs = [d for d in (native_state.root() / "workers").iterdir() if d.is_dir()]
+            except FileNotFoundError:
+                dirs = []
+            for d in dirs:
+                try:
+                    if str(uuid.UUID(d.name)) != d.name or d.name in workers:
+                        continue
+                except ValueError:
+                    continue
+                if census is not None and d.name in census._settled:
+                    owner = census._settled[d.name]
+                else:
+                    known, owner = _attribute(d.name)
+                    if not known:
+                        return "unknown"
+                    if census is not None:
+                        census._settled[d.name] = owner
+                if owner == session_key:
+                    workers.add(d.name)
+            verdicts = [_worker_over(w) for w in sorted(workers)]
+    except (OSError, ValueError, native_state.StateError):
+        return "unknown"
+    if "running" in verdicts:
+        return "running"
+    if "unknown" in verdicts:
+        return "unknown"
+    return "idle"
+
+
+async def _prove_idle(
+    prov, native: str, runtime_key: str, census: WorkerCensus | None = None
+) -> None:
+    """Raise `NotIdle` unless nothing of the session runs. Takes no lasting hold and has no side
+    effect: a proof lock it obtains is released at once (the exclusive fence keeps launches out)."""
+    kind = runtime_kind(prov)
+    if kind == "native":
+        verdict = await asyncio.to_thread(native_idleness, f"{prov.engine_id}:{native}", census)
+        if verdict != "idle":
+            raise NotIdle(verdict)
+        return
+    if kind == "chat":
+        from . import chat_runtime
+
+        try:
+            fence = await chat_runtime._fence(chat_runtime._root(prov), native)
+        except Exception:  # noqa: BLE001 — a fence that cannot be read proves nothing
+            raise NotIdle("unknown") from None
+        if fence is None:
+            raise NotIdle("running")
+        fence.release()
+        return
+    try:
+        lock = await _acquire_writer(runtime_key)
+    except Exception:  # noqa: BLE001
+        raise NotIdle("unknown") from None
+    if lock is None:
+        raise NotIdle("running")  # a live master holds its single-writer lock
+    lock.release()
+
+
 @contextlib.asynccontextmanager
-async def frozen(prov, native: str, *, require_archived: bool = False, precondition=None):
+async def frozen(
+    prov,
+    native: str,
+    *,
+    require_archived: bool = False,
+    precondition=None,
+    only_if_idle: bool = False,
+    census: WorkerCensus | None = None,
+):
     """Hold the session frozen for the block (see the module docstring). Raises `FreezeFailed`
     (or `NotArchived` with ``require_archived``) before yielding; nothing is held after it.
+
+    ``only_if_idle`` (#2415, the scheduled archive): under the exclusive fence and before any
+    cancel or stop, require proof that nothing of the session runs, else raise `NotIdle`
+    (``running`` / ``unknown``). A native session needs EVERY generation over (lifecycle ``gone``
+    or pinned unit + cgroup evidence); a terminal one a free single-writer lock; a chat one a free
+    turn fence. The stop that follows then only confirms what is already over. A sweep passes its
+    ``census`` so the proof reads each unrelated worker dir once per pass, not once per session.
 
     ``precondition`` (#2405, a conditional archive): an async callable run once the fence is held
     EXCLUSIVELY and before anything is stopped. False raises `PreconditionFailed` and stops
@@ -217,6 +392,8 @@ async def frozen(prov, native: str, *, require_archived: bool = False, precondit
             state = await asyncio.to_thread(archive_gate.effective_state, prov, native)
             if state != archive_gate.ARCHIVED:
                 raise NotArchived(f"{engine}:{native}")
+        if only_if_idle:
+            await _prove_idle(prov, native, runtime_key, census)
         if precondition is not None and not await precondition():
             raise PreconditionFailed("the session changed; nothing was stopped")
         token = await asyncio.to_thread(freeze_lock.write_marker, runtime_key)

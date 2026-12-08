@@ -243,6 +243,14 @@ class Service:
                 )
             )
             return await self._drain(task)
+        if name == "sessions":
+            # #2415: only sessions proved idle, through archive-older's own per-session body.
+            task = asyncio.ensure_future(
+                maintenance.archive_idle_sessions(
+                    scope["session_archive_days"], should_stop=self._stop.is_set
+                )
+            )
+            return await self._drain(task)
         return await self.compact.run_owned()
 
     async def _run_job(self) -> None:

@@ -215,6 +215,7 @@ def test_the_run_records_its_authorized_scope_and_steps():
     assert run["steps"] == {
         "caches": {"state": "pending"},
         "missions": {"state": "pending"},
+        "sessions": {"state": "not_selected"},
         "compact": {"state": "not_selected"},
     }
 
@@ -365,6 +366,7 @@ def test_a_due_run_executes_the_authorized_steps_once_and_anchors_the_next(calls
     assert {k: s["state"] for k, s in last["steps"].items()} == {
         "caches": "done",
         "missions": "done",
+        "sessions": "not_selected",
         "compact": "done",
     }
     assert last["steps"]["caches"]["result"]["removed"] == 2

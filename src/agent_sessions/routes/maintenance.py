@@ -79,17 +79,36 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         return JSONResponse({"detail": maintenance.BUSY_DETAIL, "busy": e.info}, status_code=409)
 
     @app.get("/api/maintenance/prune")
-    async def prune_dry_run(_user: str = Depends(logged_in)) -> JSONResponse:
+    async def prune_dry_run(request: Request, _user: str = Depends(logged_in)) -> JSONResponse:
+        # `session_archive_days` previews an unsaved value of #2415's option; without it, the
+        # saved value is previewed when set. Strict, like every other maintenance input.
+        raw = request.query_params.get("session_archive_days")
+        preview_days = None
+        if raw is not None:
+            preview_days = int(raw) if _DIGITS.match(raw) else None
+            if preview_days is None or not 1 <= preview_days <= DAYS_MAX:
+                return _unprocessable(
+                    f"session_archive_days must be an integer from 1 to {DAYS_MAX}"
+                )
         categories = await asyncio.to_thread(maintenance.dry_run_caches)
         database = await asyncio.to_thread(opencode_compact.measure)
         every = await asyncio.to_thread(_measure_all)
+        sched = await asyncio.to_thread(_schedule_view)
+        days = preview_days or sched.get("session_archive_days")
+        sessions = None
+        if isinstance(days, int) and not isinstance(days, bool):
+            try:
+                sessions = {"days": days, **await maintenance.sessions_dry_run(days)}
+            except Exception as e:  # noqa: BLE001 — unknown, never a zero count
+                sessions = {"days": days, "error": type(e).__name__}
         return JSONResponse(
             {
                 "categories": categories,
                 "compact": database,
                 "compact_targets": every,
                 "runner": runner.busy_info(),
-                "schedule": await asyncio.to_thread(_schedule_view),
+                "schedule": sched,
+                "sessions": sessions,
             }
         )
 

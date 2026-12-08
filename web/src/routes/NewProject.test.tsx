@@ -2,6 +2,7 @@
  *  leave guard. Layout, touch targets and the full browser journeys are Playwright's
  *  (`e2e/new-project-wizard.spec.ts`); this pins the logic a DOM emulator can see. */
 import { render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import userEvent from "@testing-library/user-event";
 import {
   createMemoryRouter,
@@ -9,7 +10,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import { beforeEach, expect, test, vi } from "vitest";
-import { ConfigRefreshCtx } from "../app/config";
+import { ConfigCtx, ConfigRefreshCtx } from "../app/config";
 import { api, ApiError } from "../lib/api";
 import type { NewSessionDraft, WizardEntryState } from "../lib/newProject";
 import { COLOR_PRESETS, PROJECT_COLORS } from "../lib/projectColors";
@@ -21,7 +22,7 @@ import {
   PROJECTS_PATH,
   SESSIONS_PATH,
 } from "../lib/routes";
-import type { ProjectEntity } from "../types/api";
+import type { AppConfig, ProjectEntity } from "../types/api";
 import NewProject from "./NewProject";
 
 vi.mock("../lib/api", async (orig) => {
@@ -35,6 +36,11 @@ vi.mock("../lib/api", async (orig) => {
       fsMkdir: vi.fn(),
       createProject: vi.fn(),
       setPrefs: vi.fn(),
+      variables: vi.fn(),
+      cloneStart: vi.fn(),
+      cloneStatus: vi.fn(),
+      discoverPlaybooks: vi.fn(),
+      importPlaybookFolder: vi.fn(),
     },
   };
 });
@@ -461,3 +467,83 @@ test("a name clash with an active project warns but does not block", async () =>
   expect(await screen.findByText(/already exists/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
 });
+
+// The app's entry point wraps everything in StrictMode, whose development mount runs each
+// effect's setup, cleanup, setup. A liveness ref that is only cleared in the cleanup then reads
+// "unmounted" forever: the clone would finish on the server and the wizard would stop (#2519).
+test("under StrictMode a running clone still becomes a project and shows what it found", async () => {
+  const user = userEvent.setup();
+  const dir = ".battlelab/playbooks/delivery";
+  vi.mocked(api.variables).mockResolvedValue({
+    variables: [],
+    collections: [],
+  } as unknown as Awaited<ReturnType<typeof api.variables>>);
+  vi.mocked(api.cloneStart).mockImplementation(async (body) => ({
+    operation_id: (body as { operation_id: string }).operation_id,
+    state: "running",
+  }));
+  vi.mocked(api.cloneStatus).mockImplementation(async (id) => ({
+    operation_id: id,
+    state: "done",
+    result: { path: "/home/u/storefront", branch: "main", head: "a".repeat(40) },
+  }));
+  vi.mocked(api.discoverPlaybooks).mockResolvedValue({
+    commit: "a".repeat(40),
+    partial: false,
+    more: 0,
+    skipped: 0,
+    candidates: [
+      {
+        dir,
+        tree: "b".repeat(40),
+        examined: true,
+        valid: true,
+        id: "delivery",
+        name: "Delivery",
+        version: "1.0.0",
+        revision: "r1",
+        library: "absent",
+      },
+    ],
+  } as unknown as Awaited<ReturnType<typeof api.discoverPlaybooks>>);
+  vi.mocked(api.importPlaybookFolder).mockResolvedValue({
+    id: "delivery",
+    revision: "r1",
+    imported: true,
+  });
+  vi.mocked(api.createProject).mockResolvedValue(
+    created({ folders: ["/home/u/storefront"], default_folder: "/home/u/storefront" }),
+  );
+  const router = createMemoryRouter([{ path: NEW_PROJECT_PATH, element: <NewProject /> }], {
+    initialEntries: [NEW_PROJECT_PATH],
+  });
+  render(
+    <StrictMode>
+      <ConfigCtx.Provider value={{ project_roots: ["/home/u"] } as unknown as AppConfig}>
+        <RouterProvider router={router} />
+      </ConfigCtx.Provider>
+    </StrictMode>,
+  );
+  await user.type(screen.getByLabelText("Project name"), "Storefront");
+  await next(user);
+  await user.click(await screen.findByRole("radio", { name: /Clone a repository/ }));
+  await user.type(
+    screen.getByTestId("np-clone-url"),
+    "https://example.com/acme/storefront.git",
+  );
+  await next(user);
+  await next(user);
+  await next(user);
+  await screen.findByRole("heading", { name: "Review and create" });
+  await user.click(screen.getByRole("button", { name: "Clone and create project" }));
+  // The first status read comes a poll interval after a "running" answer.
+  expect(
+    await screen.findByRole("heading", { name: "Project created" }, { timeout: 8000 }),
+  ).toBeInTheDocument();
+  expect(api.cloneStart).toHaveBeenCalledTimes(1);
+  expect(api.createProject).toHaveBeenCalledTimes(1);
+  expect(await screen.findByTestId("np-repo-review")).toBeInTheDocument();
+  expect(api.importPlaybookFolder).toHaveBeenCalledWith(
+    expect.objectContaining({ path: "/home/u/storefront", dir }),
+  );
+}, 15000);

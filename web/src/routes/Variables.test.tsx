@@ -8,7 +8,7 @@ import Variables from "./Variables";
 
 vi.mock("../lib/api", async () => ({
   ...await vi.importActual<typeof import("../lib/api")>("../lib/api"),
-  api: Object.fromEntries(["variables", "enableSharedVariables", "createVariable", "updateVariable", "deleteVariable", "createVariableCollection", "updateVariableCollection", "deleteVariableCollection", "projectPickerEntities", "putVariableFile", "setVariableProjects", "variableAccessLog", "shareImports"].map(k => [k, vi.fn()])),
+  api: Object.fromEntries(["variables", "enableSharedVariables", "createVariable", "updateVariable", "deleteVariable", "createVariableCollection", "updateVariableCollection", "deleteVariableCollection", "projectPickerEntities", "putVariableFile", "setVariableProjects", "variableAccessLog", "shareImports", "variableGrants", "sharedCopies", "federation", "createVariableGrant", "revokeVariableGrant", "variableGrantEvents", "bindSharedCopy", "unbindSharedCopy"].map(k => [k, vi.fn()])),
 }));
 const mocked = vi.mocked(api);
 const variable = (patch: Partial<SharedVariable> = {}): SharedVariable => ({ id: "id-host", name: "host", kind: "text", definition: { value_type: "text" }, set: true, value: "a.test", created_at: 1, updated_at: 10, ...patch });
@@ -444,4 +444,147 @@ test("Set value lands on its variable even when a collection was selected, and a
   expect(screen.queryByRole("article", { name: "deploy_token" })).toBeNull();
   await act(() => router.navigate("/library/variables?q=deploy_token"));
   expect(await screen.findByRole("article", { name: "deploy_token" })).toBeInTheDocument();
+});
+
+// ── secrets shared with a paired instance (#2500 P2) ─────────────────
+const PEER = { peer_id: "a".repeat(32), name: "Stephan's lab", state: "trusted", connected: true, refused: false, reachable_by: [], created_at: 1, last_seen_at: 1, revision: 1 };
+const grantOf = (patch: Record<string, unknown> = {}) => ({
+  grant_id: "G".repeat(22), variable_id: "id-tok", peer_id: PEER.peer_id, kind: "variable", level: "use", expires_at: 2_000_000_000, lease_seconds: 86400,
+  revision: 3, acked_revision: 3, acked_at: 1_900_000_000, latest_deletion_at: 1_900_090_000, refusal: null, state: "live", status: "delivered",
+  created_at: 1, ended_at: null, end_reason: null, ...patch,
+});
+const shareList = (grants: unknown[]) => ({ grants, risk: "", level: "use", value_max_bytes: 8192, default_expires_in: 604800, max_expires_in: 2592000, default_lease_seconds: 86400, max_lease_seconds: 604800, deletion_slack_s: 150 });
+function federated(grants: unknown[] = [], copies: unknown[] = [], refusals = {}) {
+  data.variables.push(variable({ id: "id-tok", name: "deploy_token", kind: "secret", value: undefined, set: true }));
+  mocked.variableGrants.mockResolvedValue(shareList(grants) as never);
+  mocked.sharedCopies.mockResolvedValue({ variables: copies, refusals } as never);
+  mocked.federation.mockResolvedValue({ peers: [PEER] } as never);
+}
+
+test("a secret is shared only with an instance chosen and the operator's explicit word", async () => {
+  federated();
+  mocked.createVariableGrant.mockResolvedValue({ grant: grantOf({ status: "pending", acked_revision: 0 }) } as never);
+  show();
+  await userEvent.click(await screen.findByRole("button", { name: "Share deploy_token" }));
+  const dialog = await screen.findByTestId("share-secret-dialog");
+  const confirm = within(dialog).getByRole("button", { name: "Share secret" });
+  expect(within(dialog).getByTestId("share-secret-warning")).toHaveTextContent("Stephan's lab receives the value itself.");
+  expect(within(dialog).getByTestId("share-secret-warning")).toHaveTextContent("That host's administrator can copy a value");
+  expect(confirm).toBeDisabled();
+  await userEvent.click(within(within(dialog).getByRole("group", { name: "Copy lasts" })).getByRole("button", { name: "7 days" }));
+  await userEvent.click(within(dialog).getByRole("checkbox"));
+  expect(confirm).toBeEnabled();
+  await userEvent.click(confirm);
+  await waitFor(() => expect(mocked.createVariableGrant).toHaveBeenCalledWith({ variable_id: "id-tok", peer_id: PEER.peer_id, expires_in: 604800, lease_seconds: 604800, accept_risk: true }));
+  expect(await screen.findByText(/Shared “deploy_token”/)).toBeInTheDocument();
+});
+
+test("no Share action without a paired instance, and text variables are never shareable", async () => {
+  federated();
+  mocked.federation.mockResolvedValue({ peers: [] } as never);
+  show();
+  await screen.findByRole("button", { name: "Edit deploy_token" });
+  expect(screen.queryByRole("button", { name: "Share deploy_token" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Share host" })).toBeNull();
+});
+
+test("the sharing panel shows every state and revokes with a confirmation", async () => {
+  federated([
+    grantOf(),
+    grantOf({ grant_id: "H".repeat(22), status: "pending", acked_revision: 2, refusal: "clock_skew" }),
+    grantOf({ grant_id: "I".repeat(22), state: "ended", status: "revoking", ended_at: 1_900_000_100, end_reason: "revoked" }),
+    grantOf({ grant_id: "J".repeat(22), state: "ended", status: "deleted", ended_at: 1_900_000_100, end_reason: "revoked" }),
+  ]);
+  mocked.revokeVariableGrant.mockResolvedValue({ grant: grantOf({ state: "ended", status: "revoking" }) } as never);
+  show();
+  expect(await screen.findByTestId("shared-chip")).toHaveTextContent("Shared · 2");
+  await edit("deploy_token");
+  const panel = await screen.findByTestId("secret-sharing");
+  const rows = within(panel).getAllByTestId("grant-row");
+  expect(rows.map(r => r.dataset.status)).toEqual(["delivered", "pending", "revoking", "deleted"]);
+  expect(rows[0]).toHaveTextContent("DELIVERED");
+  expect(rows[1]).toHaveTextContent("CLOCK SKEW");
+  expect(rows[1]).toHaveTextContent("differ by more than 2 minutes");
+  expect(rows[2]).toHaveTextContent(/at the latest .*: the lease end plus 2.5 minutes/);
+  expect(within(rows[2]).queryByRole("button", { name: "Revoke" })).toBeNull();
+  await userEvent.click(within(rows[0]).getByRole("button", { name: "Revoke" }));
+  await userEvent.click(within(await screen.findByRole("dialog", { name: /Revoke/ })).getByRole("button", { name: "Revoke" }));
+  await waitFor(() => expect(mocked.revokeVariableGrant).toHaveBeenCalledWith("G".repeat(22)));
+});
+
+test("rotate now saves a new value from a dialog and never shows the old one", async () => {
+  federated([grantOf()]);
+  mocked.updateVariable.mockImplementation(async (id, input) => variable({ id, name: "deploy_token", kind: "secret", set: true, value: undefined, updated_at: 11, ...(input as object), } as never));
+  show();
+  await edit("deploy_token");
+  await userEvent.click(within(await screen.findByTestId("secret-sharing")).getByRole("button", { name: "Rotate now…" }));
+  const dialog = await screen.findByTestId("rotate-secret-dialog");
+  await userEvent.type(within(dialog).getByLabelText("New value"), "synthetic-rotated-9999");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save and deliver" }));
+  await waitFor(() => expect(mocked.updateVariable).toHaveBeenCalledWith("id-tok", { value: "synthetic-rotated-9999" }, 10));
+  expect(await screen.findByText(/Rotated “deploy_token”/)).toBeInTheDocument();
+});
+
+test("shared with you: bind into a project with agent access off, and turning it on asks first", async () => {
+  const copy = { mirror_id: `peer-aaaaaaaa-${"0".repeat(32)}`, peer_id: PEER.peer_id, grant_id: "G".repeat(22), variable_uid: "0a1b2c3d".padEnd(32, "0"), revision: 3, lease_until: 1_900_090_000, state: "live", bindings: [] as unknown[] };
+  federated([], [copy]);
+  mocked.bindSharedCopy.mockResolvedValue({ variable: copy } as never);
+  show();
+  await userEvent.click(await screen.findByTestId("rail-shared-with-you"));
+  const list = await screen.findByTestId("shared-with-you");
+  const row = within(list).getByTestId("copy-row");
+  expect(row).toHaveTextContent("From Stephan's lab");
+  expect(row).toHaveTextContent("LIVE");
+  expect(row).toHaveTextContent("secret 0a1b2c3d");
+  await userEvent.selectOptions(within(row).getByLabelText("Project"), "atlas");
+  await userEvent.type(within(row).getByLabelText("Name in that project"), "deploy_token");
+  expect(within(row).getByRole("switch", { name: "Agents may ask for it" })).toHaveAttribute("aria-checked", "false");
+  const bound = { ...copy, bindings: [{ project_id: "atlas", name: "deploy_token", agent_access: false }] };
+  mocked.sharedCopies.mockResolvedValue({ variables: [bound], refusals: { [PEER.peer_id]: { code: "clock_skew", at: 1 } } } as never);
+  await userEvent.click(within(row).getByRole("button", { name: "Use in project" }));
+  await waitFor(() => expect(mocked.bindSharedCopy).toHaveBeenCalledWith(copy.mirror_id, "atlas", { name: "deploy_token", agent_access: false }));
+  mocked.bindSharedCopy.mockClear();
+  expect(await screen.findByTestId("copy-binding")).toBeInTheDocument();
+  expect(screen.getByTestId("copy-row")).toHaveTextContent("CLOCK SKEW");
+  await userEvent.click(within(screen.getByTestId("copy-binding")).getByRole("switch"));
+  const ask = await screen.findByRole("dialog", { name: /Let agents in Atlas iOS ask/ });
+  expect(mocked.bindSharedCopy).not.toHaveBeenCalled();
+  await userEvent.click(within(ask).getByRole("button", { name: "Allow agents" }));
+  await waitFor(() => expect(mocked.bindSharedCopy).toHaveBeenCalledWith(copy.mirror_id, "atlas", { name: "deploy_token", agent_access: true }));
+});
+
+// Hermes 9476: a NEW binding with agent access asks first too, and Cancel sends nothing.
+test("a new binding with agent access on is sent only from the confirmation; Cancel sends nothing", async () => {
+  const copy = { mirror_id: `peer-aaaaaaaa-${"0".repeat(32)}`, peer_id: PEER.peer_id, grant_id: "G".repeat(22), variable_uid: "0a1b2c3d".padEnd(32, "0"), revision: 3, lease_until: 1_900_090_000, state: "live", bindings: [] as unknown[] };
+  federated([], [copy]);
+  mocked.bindSharedCopy.mockResolvedValue({ variable: copy } as never);
+  show();
+  await userEvent.click(await screen.findByTestId("rail-shared-with-you"));
+  const row = await screen.findByTestId("copy-row");
+  await userEvent.selectOptions(within(row).getByLabelText("Project"), "atlas");
+  await userEvent.type(within(row).getByLabelText("Name in that project"), "deploy_token");
+  await userEvent.click(within(row).getByRole("switch", { name: "Agents may ask for it" }));
+  await userEvent.click(within(row).getByRole("button", { name: "Use in project" }));
+  let ask = await screen.findByRole("dialog", { name: /Let agents in Atlas iOS ask for “deploy_token”/ });
+  expect(mocked.bindSharedCopy).not.toHaveBeenCalled();
+  await userEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+  expect(mocked.bindSharedCopy).not.toHaveBeenCalled();
+  await userEvent.click(within(row).getByRole("button", { name: "Use in project" }));
+  ask = await screen.findByRole("dialog", { name: /Let agents in Atlas iOS ask/ });
+  await userEvent.click(within(ask).getByRole("button", { name: "Allow agents" }));
+  await waitFor(() => expect(mocked.bindSharedCopy).toHaveBeenCalledTimes(1));
+  expect(mocked.bindSharedCopy).toHaveBeenCalledWith(copy.mirror_id, "atlas", { name: "deploy_token", agent_access: true });
+});
+
+// Hermes 9476: a refused FIRST delivery leaves no copy, and is still shown, per instance.
+test("a refused first delivery with no copy at all keeps Shared with you reachable, with the remedy", async () => {
+  federated([], [], { [PEER.peer_id]: { code: "clock_skew", at: 1 } });
+  show();
+  // No copy at all: the section is still reachable, with the refusal and its remedy.
+  await userEvent.click(await screen.findByTestId("rail-shared-with-you"));
+  const refused = await screen.findByTestId("refusal-row");
+  expect(refused).toHaveTextContent("From Stephan's lab");
+  expect(refused).toHaveTextContent("CLOCK SKEW");
+  expect(refused).toHaveTextContent("Set both clocks from NTP");
+  expect(screen.queryByTestId("copy-row")).toBeNull();
 });

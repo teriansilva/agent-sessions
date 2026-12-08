@@ -1297,6 +1297,17 @@ async def test_skewed_clocks_fail_closed_and_the_owner_shows_it(tmp_path, monkey
         await until(lambda: SD.get_grant(p.a.store, g.grant_id).refusal == "clock_skew")
         assert p.row(rec["id"]) is None
         assert SD.public(SD.get_grant(p.a.store, g.grant_id), real())["status"] == "pending"
+        # The receiving operator sees it too (P2): a fixed code and a time, never a value.
+        seen = SD.refusals(p.b.store)
+        assert seen[p.a.peer_id]["code"] == "clock_skew"
+        assert set(seen[p.a.peer_id]) == {"code", "at"}
+        assert SD.refusals(p.a.store) == {}
+        # Clocks back within the contract: the next frame applies and clears it.
+        monkeypatch.setattr(SD, "_fresh", real_fresh)
+        p.a.secrets._backoff.pop(p.b.peer_id, None)
+        p.a.secrets.kick(p.b.peer_id)
+        await until(lambda: p.a.peer_id not in SD.refusals(p.b.store), timeout=20)
+        assert p.row(rec["id"]) is not None
     finally:
         await _stop(p.a, p.b)
 

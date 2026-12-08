@@ -18,7 +18,8 @@ wire: the peer reaches these features only through the verbs in ``federation/ver
 **Receiver** (a peer shared a secret with this instance):
 
 * ``GET    /api/federation/shared-variables`` — the delivered copies, their state, lease and
-  bindings. Never a value.
+  bindings, and per peer the last refusal the operator can act on (``clock_skew``,
+  ``too_late``; in memory, cleared by the next frame applied). Never a value.
 * ``PUT    /api/federation/shared-variables/{mirror_id}/bindings/{project_id}`` — ``{name,
   agent_access?}``: bind into one project; ``agent_access`` is off unless ``true``.
 * ``DELETE /api/federation/shared-variables/{mirror_id}/bindings/{project_id}`` — unbind
@@ -143,7 +144,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
     async def shared_variables() -> JSONResponse:
         async def run() -> dict:
             rows = await asyncio.to_thread(secret_delivery.received, federation.store)
-            return {"variables": rows}
+            return {"variables": rows, "refusals": secret_delivery.refusals(federation.store)}
 
         return await guarded(run)()
 

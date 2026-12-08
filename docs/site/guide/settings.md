@@ -369,7 +369,11 @@ not restarted. **Restore recommended** fills in defaults; save to apply them.
   database open) and finished-mission archival on an interval, unattended. It is off by default.
   Turning it on, or widening it later (another cache, compaction, a shorter interval, archiving
   missions sooner), shows everything it will then do and saves only once you confirm; narrowing or
-  turning it off saves at once. **Last run** lists what was removed, archived, skipped (with the
+  turning it off saves at once. **Also archive sessions idle for N days** archives sessions untouched
+  that long, but only those with nothing running at that moment — a session with a live worker,
+  terminal or turn (or one BattleLab can't check) is skipped and listed, never stopped. Sessions a
+  mission holds are left to mission archival; archived sessions can be unarchived and their
+  transcripts are kept. Ticking it shows a dry-run count first. **Last run** lists what was removed, archived, skipped (with the
   reason) and failed. A run that stopped early reads *interrupted*: nothing is rolled back, and it
   is never resumed — the next run starts on its own schedule. The server can switch the schedule off
   regardless of this setting (`AGENT_SESSIONS_PRUNE_LOOP=0`); the card says so when it does.

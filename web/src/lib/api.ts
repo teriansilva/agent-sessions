@@ -25,6 +25,7 @@ import type {
 import type { ShareCatalog, ShareChoice, ShareImports, SharePreview, ShareResult } from "../types/share";
 import type { GalleryIndex, GalleryInspection, GalleryOperation, GalleryKind, GalleryComparison, GalleryFiles, LocalSkill } from "../types/gallery";
 import type { McpCheckRow, McpOperation, McpResolution, McpReviewFacts, McpServerDetail, McpServerInput, McpServerSummary, McpServerUpdate, McpUpdateCheck, McpUpdateResolution } from "../types/mcp";
+import type { SharedCopies, SharedCopy, VariableGrant, VariableGrantEvent, VariableGrantList } from "./secretShares";
 import type { CollectionInput, SecretAccessEntry, SharedVariable, SharedVariableInput, SharedVariableUpdate, SharedVariablesResponse, VariableCollection } from "../types/variables";
 import type { SessionCapacity, Resources, ResourceSettings, ResourceValues } from "../types/resources";
 import type {
@@ -221,6 +222,7 @@ import type {
   UploadResult,
   AiProvider,
 } from "../types/api";
+import type { CloneOperation, PlaybookDiscovery } from "../types/clone";
 import { clearSent } from "./sentHistory";
 import type {
   ConformanceReport,
@@ -336,6 +338,18 @@ export interface PruneScheduleSettings {
   categories: PruneCategory[];
   compact: boolean;
   mission_archive_days: number | null;
+  /** #2415: archive sessions idle this many days that are PROVED idle; null = off. */
+  session_archive_days: number | null;
+}
+
+/** The dry run of #2415's idle-session archive — a preview; the fence decides at run time. */
+export interface PruneSessionsPreview {
+  days: number;
+  eligible?: number;
+  running_skipped?: number;
+  unknown_skipped?: number;
+  mission_skipped?: number;
+  error?: string;
 }
 
 export type PruneRunStep = {
@@ -360,7 +374,12 @@ export interface PruneScheduleRun {
   started_at: number;
   finished_at: number | null;
   scope: PruneScheduleSettings;
-  steps: { caches: PruneRunStep; missions: PruneRunStep; compact: PruneRunStep };
+  steps: {
+    caches: PruneRunStep;
+    missions: PruneRunStep;
+    sessions?: PruneRunStep;
+    compact: PruneRunStep;
+  };
 }
 
 /** `GET /api/maintenance/prune` → `schedule`. `unreadable` when the server could not read it. */
@@ -1214,6 +1233,38 @@ export const api = {
     mutateJson<FederationState>(
       "POST",
       `/api/federation/peers/${encodeURIComponent(peerId)}/revoke`,
+    ),
+  // Secrets shared with a paired instance (#2500). The owner's grants (never a value) and the
+  // copies peers delivered here (never a value); creating a grant needs `accept_risk: true`.
+  variableGrants: () => getJsonWithDetail<VariableGrantList>("/api/federation/variable-grants"),
+  createVariableGrant: (body: {
+    variable_id: string;
+    peer_id: string;
+    expires_in: number;
+    lease_seconds: number;
+    accept_risk: true;
+  }) => mutateJson<{ grant: VariableGrant }>("POST", "/api/federation/variable-grants", body),
+  revokeVariableGrant: (grantId: string) =>
+    mutateJson<{ grant: VariableGrant }>(
+      "POST",
+      `/api/federation/variable-grants/${enc(grantId)}/revoke`,
+      {},
+    ),
+  variableGrantEvents: (grantId: string) =>
+    getJsonWithDetail<{ events: VariableGrantEvent[] }>(
+      `/api/federation/variable-grants/${enc(grantId)}/events`,
+    ),
+  sharedCopies: () => getJsonWithDetail<SharedCopies>("/api/federation/shared-variables"),
+  bindSharedCopy: (mirrorId: string, projectId: string, body: { name: string; agent_access: boolean }) =>
+    mutateJson<{ variable: SharedCopy }>(
+      "PUT",
+      `/api/federation/shared-variables/${enc(mirrorId)}/bindings/${enc(projectId)}`,
+      body,
+    ),
+  unbindSharedCopy: (mirrorId: string, projectId: string) =>
+    mutateJson<Record<string, never>>(
+      "DELETE",
+      `/api/federation/shared-variables/${enc(mirrorId)}/bindings/${enc(projectId)}`,
     ),
   // Sharing a session with a peer (#2054, #2055). The owner's side: grants. A refused write
   // carries the server's `detail` as the error's message.
@@ -2240,6 +2291,8 @@ export const api = {
     folders?: string[];
     default_folder?: string;
     launch_defaults?: LaunchDefaults;
+    /** A precondition (#1692): this folder is adopted by the create and is a real directory now. */
+    if_dir?: string;
   }) =>
     announceProjects(
       mutateJson<Omit<ProjectEntity, "session_count">>(
@@ -2250,6 +2303,36 @@ export const api = {
         projectPickerStore.add(created);
         return created;
       }),
+    ),
+  /** Start a clone as an operation (#2519): answered at once (202); ask `cloneStatus` for the
+   *  outcome. The same id with the same request returns the same operation and never clones
+   *  twice. A typed token rides in this one body and nowhere else. */
+  cloneStart: (body: {
+    operation_id: string;
+    url: string;
+    parent: string;
+    name: string;
+    auth?: { kind: "token"; username?: string; token?: string; variable?: string };
+  }) => mutateJson<CloneOperation>("POST", "/api/playbooks/clone", body),
+  /** That operation: running, done or failed. 404 = unknown to this server (it restarted). */
+  cloneStatus: (operation: string) =>
+    getJsonWithDetail<CloneOperation>(`/api/playbooks/clone/${enc(operation)}`),
+  /** The playbook bundles committed at HEAD of the repository at `path` (#2519). */
+  discoverPlaybooks: (path: string) =>
+    mutateJson<PlaybookDiscovery>("POST", "/api/playbooks/discover", { path }),
+  /** Add exactly the examined bundle to the Library; an identical one is returned as it is. */
+  importPlaybookFolder: (body: { path: string; commit: string; dir: string; tree: string }) =>
+    mutateJson<{
+      id: string;
+      revision: string;
+      imported: boolean;
+      /** `false` when the Library entry was saved but could not be flushed to disk. */
+      durable?: boolean;
+      durable_reason?: string;
+    }>(
+      "POST",
+      "/api/playbooks/import-folder",
+      body,
     ),
   /** On-demand AI auto-sort (#424 Phase 6): one bounded pass assigning unassigned sessions to
    *  existing projects. 409 unless auto_sort is enabled AND the reused ai_review endpoint is
@@ -3095,8 +3178,9 @@ export const api = {
       "/api/maintenance/compact",
       engine ? { confirm: true, engine } : { confirm: true },
     ),
-  /** What a cache prune would remove now, per category, plus the runner's busy state. */
-  pruneInfo: () =>
+  /** What a cache prune would remove now, per category, plus the runner's busy state.
+   *  `sessionArchiveDays` previews #2415's idle-session archive for an unsaved value. */
+  pruneInfo: (sessionArchiveDays?: number) =>
     getJson<{
       categories: Record<
         PruneCategory,
@@ -3104,7 +3188,12 @@ export const api = {
       >;
       runner: { job: string; started_at: number | null } | null;
       schedule?: PruneSchedule;
-    }>("/api/maintenance/prune"),
+      sessions?: PruneSessionsPreview | null;
+    }>(
+      sessionArchiveDays === undefined
+        ? "/api/maintenance/prune"
+        : `/api/maintenance/prune?session_archive_days=${encodeURIComponent(String(sessionArchiveDays))}`,
+    ),
   /** The schedule and the runner only — no cache or database measurement — for the card's
    *  refresh while it is open (#1042). */
   pruneSchedule: () =>

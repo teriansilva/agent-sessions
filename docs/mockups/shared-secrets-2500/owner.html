@@ -1,0 +1,87 @@
+<!doctype html>
+<html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Share a secret with a paired instance (owner)</title>
+<link rel="stylesheet" href="base.css">
+<body>
+<h1>Share a secret with a paired instance (owner side)</h1>
+<p class="sub">Library → Variables. You share ONE secret at a time, by name, with ONE instance you paired in Settings → Peers. Nothing else goes with it: not a collection it is in, not a template that uses it. Instance names are the labels you gave your peers. A value is never shown here, before or after sharing.</p>
+<div class="board">
+
+<div><div class="label">1 · LIBRARY → VARIABLES: A SHARED SECRET</div>
+<section class="frame">
+ <div class="page">
+  <nav class="rail"><p class="sh2">Collections</p>
+   <span class="ritem sel">All variables <span class="n">12</span></span>
+   <span class="ritem">Deploy <span class="n">4</span></span>
+   <span class="ritem">Uncollected <span class="n">3</span></span>
+   <span class="ritem">Shared with you <span class="n">2</span></span>
+  </nav>
+  <div>
+   <div class="vrow"><span class="nm"><span class="lock">🔒</span>deploy_token <span class="chip">AGENTS</span><span class="chip live">SHARED · 3</span></span><span class="val">Stored · hidden</span><span class="acts"><button class="nj-plate btn ghost">Share…</button><button class="nj-plate btn ghost">Edit</button></span><span class="kd">Secret · Production deploy key</span></div>
+   <div class="vrow"><span class="nm"><span class="lock">🔒</span>stripe_key</span><span class="val">Stored · hidden</span><span class="acts"><button class="nj-plate btn ghost">Share…</button><button class="nj-plate btn ghost">Edit</button></span><span class="kd">Secret</span></div>
+   <div class="vrow"><span class="nm">region</span><span class="val">eu-central-1</span><span class="acts"><button class="nj-plate btn ghost">Edit</button></span><span class="kd">text</span></div>
+  </div>
+ </div>
+</section>
+
+<div class="label" style="margin-top:20px">2 · SHARE DIALOG</div>
+<section class="dialog">
+ <span class="dtag">Secret // deploy_token</span>
+ <h3>Share “deploy_token” with a paired instance</h3>
+ <div class="opts2">
+  <div class="orow"><span class="k">Instance</span><span class="select">Stephan's lab ▾</span>
+   <p class="d">Only instances you paired in Settings → Peers. One instance per share.</p></div>
+  <div class="orow"><span class="k">They can</span><span class="mono">Use it</span>
+   <p class="d">Their operator binds it to their projects. Their agents and MCP servers use it there. Nobody sees it in BattleLab, and it cannot be shared onward.</p></div>
+  <div class="orow"><span class="k">Copy lasts</span><div class="segs"><span class="seg">1 hour</span><span class="seg sel">24 hours</span><span class="seg">7 days</span></div>
+   <p class="d">The lease. While both are connected it renews by itself. If they go offline or you unpair, their copy is deleted when the lease ends.</p></div>
+  <div class="orow"><span class="k">Share ends</span><div class="segs"><span class="seg">1 day</span><span class="seg sel">7 days</span><span class="seg">30 days</span></div>
+   <p class="d">Ends 14 Dec, 14:02. You can revoke it sooner.</p></div>
+ </div>
+ <div class="warnbox"><p><b>Stephan's lab receives the value itself.</b> Revoking deletes their copy when they confirm. If they are offline, it goes when the copy's lease ends, at the latest 2.5 minutes after.</p>
+  <p>These are BattleLab's promises, not a lock. That host's administrator can copy a value BattleLab delivered. If that matters, rotate the secret after revoking.</p></div>
+ <label class="check"><span class="box"></span><span>I understand that the value leaves this BattleLab and cannot be taken back.</span></label>
+ <div class="dfoot"><button class="nj-plate btn ghost">Cancel</button><button class="nj-plate btn primary off" disabled>Share secret</button></div>
+</section>
+</div>
+
+<div><div class="label">3 · THE SECRET'S SHARING PANEL: EVERY STATE</div>
+<section class="frame">
+ <div class="mhead"><b>deploy_token</b><span class="mstate">SHARED WITH 3 · REVISION 3</span></div>
+ <div class="sect2">
+  <div class="grow ok"><span class="who">Stephan's lab <span class="chip live">DELIVERED</span></span><button class="nj-plate btn ghost">Revoke</button>
+   <p class="line">Revision 3 confirmed today at 14:02. Renews while connected; the lease is 24 hours. The share ends 14 Dec.</p></div>
+  <div class="grow att"><span class="who">Office box <span class="chip warn">PENDING</span><span class="chip off">OFFLINE</span></span><button class="nj-plate btn ghost">Revoke</button>
+   <p class="line">Revision 3 is not confirmed: Office box has been offline since 11:40. It is sent when Office box reconnects. Without that, their copy is deleted <b>by 8 Dec, 12:12</b> at the latest.</p></div>
+  <div class="grow att"><span class="who">Lab two <span class="chip warn">CLOCK SKEW</span></span><button class="nj-plate btn ghost">Revoke</button>
+   <p class="line">Lab two refused the last delivery: its clock and this one differ by more than 2 minutes. Set both clocks from NTP. Until then nothing is delivered, and their copy is deleted <b>by 8 Dec, 09:32</b> at the latest.</p></div>
+  <div class="grow att"><span class="who">QA box <span class="chip warn">REVOKING</span></span>
+   <p class="line">Revoked at 15:10. Deleted when QA box confirms, or <b>at the latest 7 Dec, 16:32</b>: the lease end plus 2.5 minutes.</p></div>
+  <div class="grow done"><span class="who">Old laptop <span class="chip draft">DELETED</span></span>
+   <p class="line">Revoked 6 Dec. The deletion was confirmed 6 Dec, 11:20.</p></div>
+  <div class="grow done"><span class="who">Demo box <span class="chip draft">LAPSED</span></span>
+   <p class="line">Ended 3 Dec without a confirmation. The copy's lease ended 5 Dec, 09:02, so it is gone.</p></div>
+  <div class="ctl"><button class="nj-plate btn ghost">Activity</button><button class="nj-plate btn ghost">Rotate now…</button><button class="nj-plate btn primary">Share with another…</button></div>
+  <p class="sh2">Activity · Stephan's lab</p>
+  <ul class="audit">
+   <li><span>today 14:02</span><span>revision 3 confirmed</span></li>
+   <li><span>today 14:01</span><span>revision 3 delivered (rotation)</span></li>
+   <li><span>today 02:01</span><span>lease renewed</span></li>
+   <li><span>6 Dec 14:02</span><span>revision 2 confirmed</span></li>
+   <li><span>6 Dec 14:01</span><span>shared · use · lease 24 h · ends 14 Dec</span></li>
+  </ul>
+ </div>
+</section>
+
+<div class="label" style="margin-top:20px">4 · ROTATE NOW</div>
+<section class="dialog">
+ <span class="dtag">Secret // deploy_token</span>
+ <h3>Rotate “deploy_token” now</h3>
+ <p>Enter the new value. Every instance it is shared with receives revision 4, and their old value is deleted as soon as each one confirms. Change it at the service that issued it too, or the old value keeps working there.</p>
+ <div class="input"><span class="ph">New value</span><span class="eye">SHOW</span></div>
+ <div class="dfoot"><button class="nj-plate btn ghost">Cancel</button><button class="nj-plate btn primary">Save and deliver</button></div>
+</section>
+</div>
+
+</div>
+<script src="head.js"></script>
+</body></html>

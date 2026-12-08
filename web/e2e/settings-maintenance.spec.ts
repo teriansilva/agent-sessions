@@ -16,6 +16,7 @@ const SCHEDULE_OFF = {
   categories: ["stale_sockets"],
   compact: false,
   mission_archive_days: null,
+  session_archive_days: null,
   consented_at: null,
   consent_valid: false,
   last_run: null,
@@ -816,6 +817,7 @@ test("turning the schedule on: keyboard, ≥44 px, the full scope in the consent
     categories: ["stale_sockets", "native_worker_state"],
     compact: false,
     mission_archive_days: null,
+    session_archive_days: null,
     consent: true,
   });
 });
@@ -984,4 +986,136 @@ test("an open, idle card finds a scheduled run, follows it, and keeps VACUUM and
   await expect(prune.getByText(/a maintenance job is running/i)).toHaveCount(0);
   // The measurements are re-read once the job that changed them ended.
   await expect.poll(() => fullReads).toBeGreaterThan(before);
+});
+
+// ---- #2415 Phase 2: scheduled archival of idle sessions -------------------------------------
+
+test("archive idle sessions: labelled, keyboard, ≥44 px, dry run, consent line, reflow (#2415)", async ({
+  page,
+}) => {
+  let savedWith: Record<string, unknown> | null = null;
+  await maintenanceMocks(page);
+  await page.route(/\/api\/maintenance\/prune\?session_archive_days=\d+$/, (route) =>
+    route.fulfill({
+      json: {
+        ...PRUNE_INFO,
+        sessions: {
+          days: Number(new URL(route.request().url()).searchParams.get("session_archive_days")),
+          eligible: 95,
+          running_skipped: 33,
+          unknown_skipped: 2,
+          mission_skipped: 4,
+        },
+      },
+    }),
+  );
+  await page.route("**/api/maintenance/prune/schedule", async (route) => {
+    savedWith = route.request().postDataJSON();
+    await route.fulfill({
+      json: {
+        schedule: { ...SCHEDULE_OFF, ...(savedWith as object), consent_valid: true },
+        runner: null,
+      },
+    });
+  });
+  await mockRoster(page);
+  await page.goto(settingsPath("maintenance"));
+  const prune = card(page, "Prune");
+  const box = prune.getByRole("checkbox", { name: "Also archive sessions idle for" });
+  await expect(box).not.toBeChecked();
+  const lb = await box.locator("xpath=ancestor::label[1]").boundingBox();
+  expect(lb!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+
+  // Keyboard: Space ticks it; the dry run counts it, naming the running and unknown skips.
+  await box.focus();
+  await page.keyboard.press("Space");
+  await expect(box).toBeChecked();
+  await expect(prune.getByTestId("schedule-sessions-dry-run")).toHaveText(
+    "Dry run // 95 eligible · 33 running, skipped · 2 unknown, skipped · 4 in missions, skipped",
+  );
+  await expect(prune.getByText(/only sessions with nothing running/i)).toBeVisible();
+  const days = prune.getByRole("spinbutton", { name: "Scheduled idle-session archival age in days" });
+  await expect(days).toHaveValue("30");
+  const db = await days.boundingBox();
+  expect(db!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+
+  // Reflow on the phone: the option row and its dry run fit; nothing scrolls sideways.
+  const vw = page.viewportSize()!.width;
+  const rb = await box.locator("xpath=ancestor::li[1]").boundingBox();
+  expect(rb!.x + rb!.width).toBeLessThanOrEqual(vw + 0.5);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+
+  await prune.getByRole("group", { name: "Run automatically" }).getByRole("button", { name: "On" }).click();
+  const consent = prune.getByRole("group", { name: /turn on the schedule\?/i });
+  await expect(consent).toContainText(
+    /archive sessions idle for 30 days that have nothing running .* skipped, never stopped/i,
+  );
+  await consent.getByRole("button", { name: /turn on schedule/i }).click();
+  await expect(prune.getByText("Schedule saved.")).toBeVisible();
+  expect(savedWith).toMatchObject({ enabled: true, session_archive_days: 30, consent: true });
+});
+
+test("archive idle sessions: a dry run that failed and a run that could not archive say so (#2415)", async ({
+  page,
+}) => {
+  const started = Date.now() / 1000 - 3600;
+  await maintenanceMocks(page, {
+    pruneGet: (route) =>
+      route.fulfill({
+        json: {
+          ...PRUNE_INFO,
+          sessions: { days: 30, error: "OSError" },
+          schedule: {
+            ...SCHEDULE_OFF,
+            enabled: true,
+            categories: [],
+            session_archive_days: 30,
+            consent_valid: true,
+            effective_enabled: true,
+            next_due: started + 24 * 3600,
+            last_run: {
+              id: "r5",
+              state: "failed",
+              started_at: started,
+              finished_at: started + 40,
+              scope: { ...SCHEDULE_OFF, enabled: true, categories: [], session_archive_days: 30 },
+              steps: {
+                caches: { state: "not_selected" },
+                missions: { state: "not_selected" },
+                sessions: {
+                  state: "failed",
+                  result: {
+                    archived: 12,
+                    skipped: [
+                      {
+                        code: "unknown",
+                        reason: "whether anything of it runs could not be established",
+                        count: 2,
+                      },
+                    ],
+                    failed: [{ session_key: "claude:x", reason: "it could not be archived" }],
+                  },
+                },
+                compact: { state: "not_selected" },
+              },
+            },
+          },
+        },
+      }),
+  });
+  await mockRoster(page);
+  await page.goto(settingsPath("maintenance"));
+  const prune = card(page, "Prune");
+  await expect(prune.getByTestId("schedule-sessions-dry-run")).toHaveText(
+    "Dry run // couldn’t count the sessions",
+  );
+  await expect(prune.getByText("Archived 12 idle sessions.")).toBeVisible();
+  await expect(
+    prune.getByText("Skipped 2 sessions: whether anything of it runs could not be established."),
+  ).toBeVisible();
+  await expect(prune.getByText("1 session could not be archived.")).toBeVisible();
+  await expect(prune.getByTestId("schedule-meta")).toContainText(/failed/i);
 });

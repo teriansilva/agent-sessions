@@ -306,6 +306,39 @@ The new session has the normal permissions of any session you start, so read the
 A session you created keeps its copy of the record after the share ends. Continue here is not
 offered for a terminal.
 
+## Sharing a secret
+
+You can share one secret variable at a time with one paired instance. This is different from
+sharing a session: the other instance receives the secret's **value**, sealed, and its agents use
+it there. Nothing else goes with it. A collection the secret belongs to and a template that uses
+it are not shared.
+
+**On your side (Library → Variables).** A stored secret has **Share…** beside **Edit** once you
+have a paired instance.
+- **The dialog.** Choose the instance, how long their copy lasts (the lease: 1 hour, 24 hours or
+  7 days) and when the share ends (1 day, 7 days or 30 days). Read the warning, then tick *I
+  understand that the value leaves this BattleLab and cannot be taken back*. **Share secret**
+  stays off until you do.
+- **The secret's editor** lists every instance it is shared with, and the state of their copy:
+  - **Delivered:** they confirmed the current value.
+  - **Pending:** not confirmed yet, for example while they are offline. The row says by when
+    their copy is deleted at the latest.
+  - **Clock skew:** their clock and yours differ by more than 2 minutes. Set both from NTP.
+  - **Revoking:** deleted when they confirm, or at the latest at the time shown.
+  - **Deleted** or **Lapsed:** the copy is gone.
+- **Revoke** ends a share. **Activity** lists what was sent and confirmed. **Rotate now…**
+  saves a new value, which reaches every instance the secret is shared with.
+
+**On the receiving side (Library → Variables → Shared with you).** You never see the value, and
+the owner's name for the secret does not travel. Each row says which instance shared it, and
+whether the copy is live, lapsed, waiting to be sent again, or refused because of clock skew.
+- **Projects.** Under **Projects** you choose a project and the name the secret has there, then
+  **Use in project**. Nothing uses the secret until you do.
+- **Agents may ask for it** is off by default. Off, only that project's MCP servers can use it as
+  a credential. On, which you confirm first, agents in that project can also ask for it through
+  the secrets tool (every use is logged), and template sends there can type it.
+- **A revoked secret disappears** from the list, with its bindings.
+
 ## Ending a share
 
 - **The owner revokes.** In the session's **Share → Peer…** dialog, or under the peer in
@@ -381,10 +414,10 @@ happened.
   step cannot be given to an agent on a peer.
 - **Shared memory.** Project, specialist and HQ memory stay on their instance.
 - **Sharing Library content with a peer from the Library's screens.** Skills and playbooks
-  can already be kept in sync with a peer by the server (#2128), and a single secret variable
-  can be delivered to a peer under an explicit grant (below), but neither has screens yet, only
-  server routes. Templates, other variables and specialists move between installs as a file. See
-  [Sharing specialists, skills & playbooks](/guide/sharing).
+  can already be kept in sync with a peer by the server (#2128), but have no screens yet, only
+  server routes. A single secret variable can be shared with a peer under an explicit grant
+  ([Sharing a secret](#sharing-a-secret)). Templates, other variables and specialists move
+  between installs as a file. See [Sharing specialists, skills & playbooks](/guide/sharing).
 - **Typing into a peer's terminal**, resizing it or reading its scrollback. A terminal is a
   screen to watch.
 - **A public link for a terminal session.** *Share → Public…* is listed but off for a terminal.
@@ -415,8 +448,8 @@ happened.
 - **Only the owner's clock decides** when a share ends.
 - **Size limits.** A message is at most 20,000 characters, and a very long one can be refused
   as too large before it is sent. A note is at most 2,000 characters.
-- **A delivered secret cannot be taken back from the other host** (#2500, server routes only
-  so far). Sharing a secret variable sends its value to the peer, sealed there; its operator
+- **A delivered secret cannot be taken back from the other host**
+  ([Sharing a secret](#sharing-a-secret)). Sharing a secret variable sends its value to the peer, sealed there; its operator
   decides which project uses it and whether agents may request it (off by default). A revoke
   deletes the copy when the peer acknowledges it, or at the latest when its lease ends (24
   hours by default, never past the grant's expiry), plus up to 2.5 minutes. That bound assumes
