@@ -8,6 +8,7 @@ import { api } from "../../lib/api";
 import { specialistPath } from "../../lib/routes";
 import type { Specialist } from "../../types/specialists";
 import { ImportedMark } from "../share/ShareDialogs";
+import { SharedMark } from "../librarySharing/SharedMark";
 import { CardExport, Count, Dot, LibraryCard } from "../library/LibraryCard";
 import lib from "../library/library.module.css";
 import { GRADE_LABEL } from "./grades";
@@ -17,10 +18,13 @@ export function SpecialistCard({
   specialist,
   onChanged,
   imported = false,
+  sharedBy,
 }: {
   specialist: Specialist;
   /** Created by an import from a file (#1714 P2): the Library's provenance mark. */
   imported?: boolean;
+  /** A copy a paired instance keeps in sync here (#2128 P4): the peer's name. */
+  sharedBy?: string;
   /** After a held slot is released, so the pool reloads. */
   onChanged?: () => void;
 }) {
@@ -50,7 +54,7 @@ export function SpecialistCard({
       kind="Specialist"
       version={String(v.version)}
       badges={specialist.archived ? <span className={lib.grade}>Archived</span> : undefined}
-      source={imported ? "imported" : "local"}
+      source={sharedBy !== undefined ? "shared" : imported ? "imported" : "local"}
       summary={v.summary || "No summary."}
       meta={[
         <span
@@ -93,7 +97,15 @@ export function SpecialistCard({
           )}
         </>,
       ]}
-      provenance={imported ? <ImportedMark /> : "Unsigned · made on this host"}
+      provenance={
+        sharedBy !== undefined ? (
+          <SharedMark peer={sharedBy} />
+        ) : imported ? (
+          <ImportedMark />
+        ) : (
+          "Unsigned · made on this host"
+        )
+      }
       actions={<CardExport kind="specialist" id={specialist.id} title={v.title} />}
     >
       {(specialist.held ?? []).map((h) => (

@@ -12,7 +12,8 @@ The owner's side:
 * ``GET  /api/federation/library/preview?kind=&id=`` — what sharing that item would send (the item
   and its closure, by title), after the credential scan; shares nothing
 * ``POST /api/federation/library/grants`` — ``{kind, id, peer_id, level?, expires_in?}``: share a
-  skill or a playbook (with its closure) at ``use``; no expiry unless ``expires_in`` names one.
+  skill, a playbook or a specialist (with its closure) at ``use`` (``edit``: skills and playbooks
+  only); no expiry unless ``expires_in`` names one.
   The item passes the credential scan first (``422 refused`` names the place, never the value)
 * ``POST /api/federation/library/grants/{grant_id}/revoke``
 * ``POST /api/federation/library/grants/{grant_id}/apply-mode`` — ``{mode: review | auto}``: whether
@@ -33,7 +34,10 @@ The receiving side (what peers share with this instance; the mirrors are local i
 * ``GET  /api/federation/library/shared/{peer_id}/{grant_id}/update`` — the waiting update to
   review: per item a diff against the current mirror, and the local items pinning a revision it
   changes
-* ``POST …/update/accept`` — ``{digest}``: apply exactly that update
+* ``POST …/update/accept`` — ``{digest, settle?}``: apply exactly that update; ``settle``
+  ``{engine, model, effort}`` is what a specialist it carries runs on here (#2128 P4), checked the
+  way a save is (``422 settle`` otherwise). Without it a specialist keeps what it runs on here, or
+  takes the owner's suggestion on a first sync when that runs here; else ``409 settle``
 * ``POST …/update/reject`` — ``{digest}``: drop it (not fetched again; a newer one is)
 * ``POST …/apply-mode`` — ``{mode: review | auto}``: auto-apply is an explicit opt-in per share,
   and an update that changes a pinned revision still waits for review
@@ -71,15 +75,17 @@ def _held() -> set[str]:
 def _describe(kind: str, item_id: str, held: set[str] | None = None) -> tuple[str, list[str]]:
     """The item's title as THIS instance's operator sees it (never what a peer is sent), and the
     ``kind:id`` of each item that goes along with it (a playbook's role skills the library
-    holds: the closure ``sharebundle.export`` carries). Read from the store, never exported or
-    scanned, so a list of many grants stays cheap. Blocking."""
+    holds; every skill a specialist pins: the closure ``sharebundle.export`` carries). Read from
+    the store, never exported or scanned, so a list of many grants stays cheap. Blocking."""
     try:
         data = bundle_kinds.export(kind, item_id)
     except Exception:  # noqa: BLE001 — a title that can't be read is the id
         return item_id, []
     title = data.get("title")
     deps = [d for d in data.get("depends_on") or () if isinstance(d, str) and ":" in d]
-    if deps:
+    if deps and kind not in bundle_kinds.CARRIES_ALL:
+        # A playbook's role skill the library can't read travels as a reference; what a
+        # specialist pins always travels (an export refuses it otherwise).
         held = _held() if held is None else held
         deps = [d for d in deps if d.split(":", 1)[1] in held]
     return (title if isinstance(title, str) and title else item_id), deps
@@ -119,6 +125,28 @@ def _mirror_view(m: store.LibraryMirror, staged: store.LibraryStaged | None, nam
     }
 
 
+def _settle(raw: object) -> dict | None:
+    """An accept's ``settle``: ``{engine, model, effort}`` as a share-bundle confirm takes one per
+    specialist (#1714 P2). Its shape only; whether it runs here is checked at the apply."""
+    if raw is None:
+        return None
+    ok = (
+        isinstance(raw, dict)
+        and set(raw) == {"engine", "model", "effort"}
+        and all(
+            isinstance(raw[f], str) and 0 < len(raw[f]) <= bundle_kinds.SUGGEST_MAX
+            for f in ("engine", "model")
+        )
+        and (
+            raw["effort"] is None
+            or (isinstance(raw["effort"], str) and 0 < len(raw["effort"]) <= 64)
+        )
+    )
+    if not ok:
+        raise FederationError("invalid", "settle is {engine, model, effort}")
+    return dict(raw)
+
+
 def _proposal_ids(peer_id: str, operation_id: str) -> None:
     if not identity.PEER_ID_RE.fullmatch(peer_id) or not library_edit.valid_operation(operation_id):
         raise FederationError("not_found", "unknown proposed change", status=404)
@@ -135,7 +163,13 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 return _json({"detail": exc.detail, "code": exc.code}, exc.status)
             except library_sync.Held as exc:
                 return _json(
-                    {"detail": exc.detail, "code": exc.code, "pinned": exc.pinned}, exc.status
+                    {
+                        "detail": exc.detail,
+                        "code": exc.code,
+                        "pinned": exc.pinned,
+                        "settle": exc.settle,
+                    },
+                    exc.status,
                 )
             except library_sync.SyncError as exc:
                 return _json({"detail": exc.detail, "code": exc.code}, exc.status)
@@ -372,7 +406,10 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             digest = body.get("digest")
             if not library.valid_content(digest):
                 raise FederationError("invalid", "name the update by its digest")
-            return await library_sync.apply(federation, peer_id, grant_id, digest, reviewed=True)
+            settle = _settle(body.get("settle"))
+            return await library_sync.apply(
+                federation, peer_id, grant_id, digest, reviewed=True, settle=settle
+            )
 
         return await guarded(run)()
 

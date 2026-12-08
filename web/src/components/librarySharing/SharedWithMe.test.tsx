@@ -13,6 +13,8 @@ const api = vi.hoisted(() => ({
   localSkills: vi.fn(),
   saveLocalSkill: vi.fn(),
   libraryUpdate: vi.fn(),
+  specialist: vi.fn(),
+  createSpecialist: vi.fn(),
 }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
@@ -125,4 +127,50 @@ test("nothing shared: the empty state links to Settings → Peers", async () => 
   render(shown());
   expect(await screen.findByTestId("shared-empty")).toHaveTextContent("Nothing shared with you yet");
   expect(screen.getByRole("link", { name: "Open Settings → Peers" })).toBeInTheDocument();
+});
+
+test("Specialists › Shared with me (#2128 P4): its own cards, and a local copy is a new specialist", async () => {
+  const captain = row({
+    grant_id: "m7Jx9aBcDeFgHiJkLmNoPq",
+    kind: "specialist",
+    owner_item_id: "release-captain",
+    title: "Release captain",
+    local_id: "peer-m5tr2kxw-release-captain",
+  });
+  api.libraryShared.mockResolvedValue({ shared: [...SHARED, captain], mirrored: [], owner: true });
+  const current = {
+    version: 3,
+    created_at: 1,
+    title: "Release captain",
+    summary: "Ships it.",
+    skills: [{ id: "peer-m5tr2kxw-changelog-writer", revision: "r".repeat(64) }],
+    engine: "claude",
+    model: "default",
+    effort: null,
+    capacity: 2,
+  };
+  api.specialist.mockResolvedValue({ id: captain.local_id, current });
+  api.createSpecialist.mockResolvedValue({ id: "release-captain" });
+  render(
+    <MemoryRouter initialEntries={["/library/specialists?view=shared"]}>
+      <Routes>
+        <Route path="/library/specialists" element={<SharedWithMe kind="specialist" />} />
+        <Route path="/library/specialists/:id" element={<p data-testid="opened">opened</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  const cards = await screen.findAllByTestId("shared-card");
+  expect(cards).toHaveLength(1);
+  expect(cards[0]).toHaveTextContent("Specialist");
+  expect(within(cards[0]).getByRole("link", { name: /Open specialist/ })).toHaveAttribute(
+    "href",
+    "/library/specialists/peer-m5tr2kxw-release-captain",
+  );
+  await userEvent.click(within(cards[0]).getByTestId("shared-more"));
+  await userEvent.click(await screen.findByTestId("shared-copy"));
+  await screen.findByTestId("opened");
+  const { version: _v, created_at: _c, ...draft } = current;
+  void _v;
+  void _c;
+  expect(api.createSpecialist).toHaveBeenCalledWith(draft);
 });

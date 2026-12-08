@@ -1,15 +1,21 @@
 /** Library items shared with a paired instance (#2128): the types of
  *  `routes/federation_library.py` and the pure rules every sharing screen reads.
  *
- *  The owner shares a skill or a playbook (with the skills its roles use); the peer keeps a
- *  **mirror**, an ordinary local item under a reserved id that only the owner's updates change.
+ *  The owner shares a skill, a playbook (with the skills its roles use) or a specialist (with
+ *  every skill it pins, #2128 P4: shared to use only, and what it runs on is chosen on the
+ *  receiving side); the peer keeps a **mirror**, an ordinary local item under a reserved id that
+ *  only the owner's updates change.
  *  Each update waits for review by default; applying them automatically is an opt-in per share,
  *  and an update that moves something a specialist pins still waits. Ending a share never deletes
  *  anything: the copy stays, marked *no longer shared*. */
-import { PLAYBOOKS_PATH, SKILLS_PATH } from "./routes";
+import type { ShareChoice, SharePreviewSpecialist } from "../types/share";
+import { PLAYBOOKS_PATH, SKILLS_PATH, SPECIALISTS_PATH } from "./routes";
 
-export type LibraryKind = "skill" | "playbook";
-export const LIBRARY_KINDS: readonly LibraryKind[] = ["skill", "playbook"];
+export type LibraryKind = "skill" | "playbook" | "specialist";
+export const LIBRARY_KINDS: readonly LibraryKind[] = ["skill", "playbook", "specialist"];
+/** The kinds a peer may be given Edit of (`library.EDIT_KINDS`): a specialist is shared to use. */
+export const EDIT_KINDS: readonly string[] = ["skill", "playbook"];
+export const canEdit = (kind: string): boolean => EDIT_KINDS.includes(kind);
 
 /** One library grant this instance gave a peer (`GET /api/federation/library/grants`). */
 export interface LibraryGrant {
@@ -179,6 +185,13 @@ export interface ReviewFile {
   binary?: boolean;
 }
 
+/** What a shared specialist runs on HERE (#2128 P4), as a file import settles it (#1714 P2):
+ *  `kept` is the choice this instance already made (kept across updates), `settled` what the
+ *  update would run it on, `null` with `settle_reason` when the operator must choose. */
+export interface SharedSpecialistView extends SharePreviewSpecialist {
+  kept: ShareChoice | null;
+}
+
 export interface ReviewItem {
   kind: LibraryKind | (string & {});
   owner_id: string;
@@ -186,6 +199,13 @@ export interface ReviewItem {
   title: string;
   change: "new" | "changed" | "unchanged" | (string & {});
   files: ReviewFile[];
+  /** A specialist's (#2128 P4): what runs it here. */
+  specialist?: SharedSpecialistView | null;
+}
+
+/** The specialist of an update that waits for the operator's choice of what runs it, if any. */
+export function needsSettle(update: { items: ReviewItem[] } | null | undefined): ReviewItem | null {
+  return update?.items.find((i) => i.specialist && !i.specialist.settled) ?? null;
 }
 
 export interface PinnedDependent {
@@ -267,7 +287,13 @@ export const applyModeWord = (mode: string): string =>
   mode === "auto" ? "updates: Automatic" : "updates: Reviewed";
 
 export const kindLabel = (kind: string): string =>
-  kind === "playbook" ? "Playbook" : kind === "skill" ? "Skill" : kind;
+  kind === "playbook" ? "Playbook" : kind === "skill" ? "Skill" : kind === "specialist" ? "Specialist" : kind;
+
+/** The noun a sharing screen uses for one kind. */
+export const kindNoun = (kind: string): string => kindLabel(kind).toLowerCase();
+
+const sectionPath = (kind: string): string =>
+  kind === "playbook" ? PLAYBOOKS_PATH : kind === "specialist" ? SPECIALISTS_PATH : SKILLS_PATH;
 
 /** "+ 2 skills" for what goes along with a shared playbook; "" when nothing does. */
 export function alongText(n: number | undefined): string {
@@ -277,13 +303,13 @@ export function alongText(n: number | undefined): string {
 
 /** The local item's page: a mirror is an ordinary item in its section. */
 export function itemPath(kind: string, id: string): string {
-  return `${kind === "playbook" ? PLAYBOOKS_PATH : SKILLS_PATH}/${encodeURIComponent(id)}`;
+  return `${sectionPath(kind)}/${encodeURIComponent(id)}`;
 }
 
 /** The *Shared with me* view of one Library section (a view of the section, like the gallery). */
 export const SHARED_VIEW = "shared";
 export function sharedViewPath(kind: LibraryKind): string {
-  return `${kind === "playbook" ? PLAYBOOKS_PATH : SKILLS_PATH}?view=${SHARED_VIEW}`;
+  return `${sectionPath(kind)}?view=${SHARED_VIEW}`;
 }
 
 // ---- the owner's share dialog ------------------------------------------------------------------
@@ -306,6 +332,11 @@ export const ACCESS_TILES = {
     desc: "They can also send you changes. Each one waits for your review.",
   },
 } as const;
+
+/** Why a specialist offers Use only, and what the peer chooses (#2128 P4). */
+export const SPECIALIST_EDIT_OFF = "A specialist is shared to use only.";
+export const specialistNote = (peer: string): string =>
+  `${peer} chooses the agent and model it runs on there; yours goes along only as a suggestion.`;
 
 export const editNote = (peer: string): string =>
   `With Edit, ${peer} can propose changes. Nothing changes here until you accept one, unless you choose to apply their changes automatically in Settings → Peers.`;

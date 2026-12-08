@@ -1,9 +1,10 @@
 """Library items shared with a paired instance, the OWNER's side (#2128 P1).
 
-An operator shares one Library item (P1: a skill or a playbook) with a peer at ``use``: the peer
-keeps a live **mirror** of it, and of its dependency closure (a playbook travels with the role
-skills this library holds), and updates flow without any file. This module is everything the
-owner does:
+An operator shares one Library item (a skill, a playbook or, since P4, a specialist) with a peer
+at ``use``: the peer keeps a live **mirror** of it, and of its dependency closure (a playbook
+travels with the role skills this library holds, a specialist with every skill it pins), and
+updates flow without any file. ``edit`` (P3) is for skills and playbooks only. This module is
+everything the owner does:
 
 * **Grants** (``library_grants`` in ``federation.db``): ``(item kind, item id, peer, level,
   expiry?, revision)``. No expiry by default; a revoke of the grant, or of the peer (the same
@@ -54,8 +55,11 @@ from . import grants, identity, library_ids, store
 
 log = logging.getLogger(__name__)
 
-#: The kinds this build shares (P1). P4 adds specialists, templates and variables.
-KINDS = ("skill", "playbook")
+#: The kinds this build shares (P1: skills and playbooks; P4: specialists. Templates and
+#: variables come next, through the same per-kind dispatch).
+KINDS = ("skill", "playbook", "specialist")
+#: The kinds a peer may be granted ``edit`` of (#2128 P3). P4 does not extend it.
+EDIT_KINDS = ("skill", "playbook")
 #: The levels this build grants. ``edit`` (#2128 P3) lets the peer PROPOSE changes; the owner
 #: decides each one (:mod:`library_edit`).
 LEVELS = ("use", "edit")
@@ -293,7 +297,9 @@ def forget_builds() -> None:
 # ── the operator's side ───────────────────────────────────────────────
 def shareable(kind: object, item_id: object) -> tuple[str, str]:
     if kind not in KINDS:
-        raise LibraryError("invalid", "a skill or a playbook can be shared with a peer")
+        raise LibraryError(
+            "invalid", "a skill, a playbook or a specialist can be shared with a peer"
+        )
     if not isinstance(item_id, str) or not bundle_kinds.id_ok(kind, item_id):
         raise LibraryError("invalid", f"that is not a {kind} id")
     if library_ids.is_mirror_shape(item_id) and _synced(kind, item_id):
@@ -342,6 +348,10 @@ def grant_item(
     kind, item_id = shareable(kind, item_id)
     if level not in LEVELS:
         raise LibraryError("invalid", "the level is use or edit")
+    if level == "edit" and kind not in EDIT_KINDS:
+        raise LibraryError(
+            "invalid", f"a {kind} is shared to use; only skills and playbooks take edit"
+        )
     if not isinstance(peer_id, str) or not identity.PEER_ID_RE.fullmatch(peer_id):
         raise LibraryError("not_found", "unknown peer", status=404)
     expires_at = _expiry(expires_in)
@@ -453,6 +463,8 @@ def _granted(
         return _refused("stale revision", peer_id, grant_id)
     if grant.item_kind not in KINDS or grant.level not in LEVELS:
         return _refused("kind or level not served by this build", peer_id, grant_id)
+    if grant.level == "edit" and grant.item_kind not in EDIT_KINDS:
+        return _refused("edit is not served for this kind", peer_id, grant_id)
     return grant
 
 
@@ -642,25 +654,27 @@ async def library_changed(channel: ch.Channel, args: dict) -> dict:
     return {}
 
 
-#: ``(playbook id, its revision)`` → the skills its roles name, as ``sharebundle.export`` reads
-#: them. A playbook's role skills are part of its own files, so its revision names them.
-_DEPS: OrderedDict[tuple[str, str], tuple[str, ...]] = OrderedDict()
+#: ``(kind, item id, its revision)`` → the ``kind:id`` of every item its closure names, as
+#: ``sharebundle.export`` reads them (a playbook's role skills, a specialist's pinned skills).
+#: Both are part of the item's own content, so its revision names them.
+_DEPS: OrderedDict[tuple[str, str, str], tuple[str, ...]] = OrderedDict()
 _DEPS_MAX = 4096
 
 
 def _deps(kind: str, item_id: str, revision: str) -> tuple[str, ...]:
-    if kind != "playbook":
+    if kind not in bundle_kinds.DEP_KIND:
         return ()
-    key = (item_id, revision)
+    key = (kind, item_id, revision)
     with _BUILDS_LOCK:
         got = _DEPS.get(key)
     if got is not None:
         return got
+    dep_kind = bundle_kinds.DEP_KIND[kind]
     try:
         deps = tuple(
-            d.split(":", 1)[1]
+            d
             for d in bundle_kinds.export(kind, item_id).get("depends_on") or ()
-            if isinstance(d, str) and d.startswith("skill:")
+            if isinstance(d, str) and d.startswith(f"{dep_kind}:")
         )
     except Exception:  # noqa: BLE001 — an unreadable item marks as unreadable, never raises
         return ("(unreadable)",)
@@ -673,16 +687,33 @@ def _deps(kind: str, item_id: str, revision: str) -> tuple[str, ...]:
 
 def closure_mark(kind: str, item_id: str, revisions: dict[str, dict[str, str | None]]) -> str:
     """A digest naming what a grant of ``(kind, item_id)`` would send now WITHOUT exporting or
-    scanning it: the item's store revision and the revision of every skill its closure names.
+    scanning it: the item's store revision and the revision of every item its closure names.
     Equal marks mean equal content revisions (``content_of`` digests exactly those revisions).
-    ``revisions`` is ``{kind: bundle_kinds.ids(kind)}``, read once per round. Blocking."""
+    ``revisions`` is :func:`_revisions`, read once per round. Blocking."""
     rev = revisions.get(kind, {}).get(item_id)
     if rev is None:
         return "absent"
-    skills = revisions.get("skill", {})
     parts = [f"{kind}:{item_id}={rev}"]
-    parts += [f"skill:{d}={skills.get(d)}" for d in _deps(kind, item_id, rev)]
+    for dep in _deps(kind, item_id, rev):
+        dep_kind, _, dep_id = dep.partition(":")
+        parts.append(f"{dep}={revisions.get(dep_kind, {}).get(dep_id)}")
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
+def _specialist_revisions() -> dict[str, str | None]:
+    """A revision per specialist for change detection only: ``sharebundle.kinds.ids`` names no
+    specialist revision (only which ids are taken shapes an import's plan). Its store revision
+    moves on every new version and every archive or unarchive, and its current body's digest
+    names the content; an archived specialist is not sent (`build` refuses it)."""
+    from .. import specialists_store
+
+    return {
+        spec["id"]: (
+            f"r{spec['revision']}:"
+            f"{specialists_store.body_digest(specialists_store._body_of(spec['current']))}"
+        )
+        for spec in specialists_store.list_all()
+    }
 
 
 _REVISIONS: tuple[str, dict[str, dict[str, str | None]]] | None = None
@@ -690,11 +721,13 @@ _REVISIONS: tuple[str, dict[str, dict[str, str | None]]] | None = None
 
 def _fingerprint() -> str:
     """A digest of every file's name, type and mode, size, modification AND change time, and
-    inode under the skills library and the playbook roots: equal while nothing in them changed. A
-    walk of ``stat`` calls, no reads, so the 15-second change detection doesn't read and validate
-    every item each time. ``st_ctime_ns`` is what makes it complete: an in-place, equal-size
-    write that restores the old ``mtime`` (``os.utime``, a timestamp-preserving sync) still moves
-    the change time, which no caller can set back."""
+    inode under the skills library and the playbook roots, and of the specialist store's database
+    (and its write-ahead log): equal while nothing in them changed. A walk of ``stat`` calls, no
+    reads, so the 15-second change detection doesn't read and validate every item each time.
+    ``st_ctime_ns`` is what makes it complete: an in-place, equal-size write that restores the
+    old ``mtime`` (``os.utime``, a timestamp-preserving sync) still moves the change time, which
+    no caller can set back."""
+    from .. import specialists_store
     from ..gallery import storage as skill_storage
     from ..playbooks import store as playbook_store
 
@@ -720,18 +753,32 @@ def _fingerprint() -> str:
                     f"{path}/{name}\0{st.st_mode}\0{st.st_size}\0{st.st_mtime_ns}"
                     f"\0{st.st_ctime_ns}\0{st.st_ino}\n".encode()
                 )
+    db = specialists_store.db_path()
+    for path in (db, db.with_name(db.name + "-wal")):
+        try:
+            st = os.stat(path)
+        except OSError:
+            h.update(f"\0absent\0{path}\n".encode())
+            continue
+        h.update(
+            f"{path}\0{st.st_mode}\0{st.st_size}\0{st.st_mtime_ns}"
+            f"\0{st.st_ctime_ns}\0{st.st_ino}\n".encode()
+        )
     return h.hexdigest()
 
 
 def _revisions() -> dict[str, dict[str, str | None]]:
-    """``{kind: bundle_kinds.ids(kind)}``, listed again only when :func:`_fingerprint` moved."""
+    """``{kind: {id: revision}}`` (``bundle_kinds.ids``; a specialist's from
+    :func:`_specialist_revisions`), listed again only when :func:`_fingerprint` moved."""
     global _REVISIONS
     mark = _fingerprint()
     with _BUILDS_LOCK:
         kept = _REVISIONS
     if kept is not None and kept[0] == mark:
         return kept[1]
-    revisions = {k: bundle_kinds.ids(k) for k in KINDS}
+    revisions = {
+        k: _specialist_revisions() if k == "specialist" else bundle_kinds.ids(k) for k in KINDS
+    }
     with _BUILDS_LOCK:
         _REVISIONS = (mark, revisions)
     return revisions

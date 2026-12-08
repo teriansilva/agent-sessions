@@ -262,7 +262,7 @@ def _fresh_id(
     within the store's ID length. A renamed copy also stays clear of `avoid`."""
     if item_id not in taken and not kinds.reserved(kind, item_id):
         return item_id
-    if kinds.reserved(kind, item_id) and kind in ("skill", "playbook"):
+    if kinds.reserved(kind, item_id) and kind in ("skill", "playbook", "specialist"):
         # A copy exported from a mirror (#2128) is imported as an unlinked local copy under the
         # owner's own id, never in the reserved mirror shape.
         base = library_ids.local_base(item_id)

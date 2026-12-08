@@ -201,3 +201,36 @@ test("Edit sends edit and says the peer's changes wait for review (#2128 P3)", a
   expect(api.createLibraryGrant).toHaveBeenCalledWith(expect.objectContaining({ level: "edit" }));
   expect(await screen.findByTestId("library-share-done")).toHaveTextContent("Shared with lab-west (Edit)");
 });
+
+test("a specialist is shared to use only, and the peer chooses what runs it (#2128 P4)", async () => {
+  api.libraryPreview.mockResolvedValue({
+    kind: "specialist",
+    id: "release-captain",
+    title: "Release captain",
+    items: [
+      { kind: "skill", id: "changelog-writer", title: "Changelog writer" },
+      { kind: "specialist", id: "release-captain", title: "Release captain" },
+    ],
+  });
+  api.createLibraryGrant.mockResolvedValue(grant({ peer_id: LAB, kind: "specialist", id: "release-captain" }));
+  render(
+    <MemoryRouter>
+      <LibraryShareDialog kind="specialist" id="release-captain" title="Release captain" onClose={() => {}} />
+    </MemoryRouter>,
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Share with a peer" });
+  const edit = within(dialog).getByRole("radio", { name: /^Edit/ });
+  expect(edit).toBeDisabled();
+  expect(edit).toHaveTextContent("A specialist is shared to use only.");
+  expect(within(dialog).getByTestId("library-share-gets")).toHaveTextContent(
+    "lab-west chooses the agent and model it runs on there; yours goes along only as a suggestion.",
+  );
+  const items = await within(dialog).findByTestId("library-share-items");
+  expect(items).toHaveTextContent(/Changelog writer\s*Included — needed by Release captain/);
+  const go = screen.getByTestId("library-share-go");
+  await waitFor(() => expect(go).toBeEnabled());
+  await userEvent.click(go);
+  expect(api.createLibraryGrant).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "specialist", id: "release-captain", level: "use" }),
+  );
+});

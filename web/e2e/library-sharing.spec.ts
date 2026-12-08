@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { CSRF, GPU, LAPTOP, isMobile, noHorizontalOverflow, setup, type FakeShare } from "./shareFixture";
-import { SKILLS_PATH } from "../src/lib/routes";
+import { SKILLS_PATH, SPECIALISTS_PATH } from "../src/lib/routes";
 import { settingsPath } from "../src/routes/settingsTabs";
 
 // Library items shared with a paired instance (#2128 P2, P3), in a real browser on both projects,
@@ -198,6 +198,7 @@ class FakeLibrary {
   }
 
   review(row: Json) {
+    if (row.kind === "specialist") return this.specialistReview(row);
     return {
       peer_id: row.peer_id,
       grant_id: row.grant_id,
@@ -211,6 +212,42 @@ class FakeLibrary {
       pinned: [
         { kind: "specialist", id: "release-captain", title: "Release captain", version: 4, skills: [row.local_id], in_share: false },
       ],
+    };
+  }
+
+  /** A shared specialist's first update (#2128 P4): its pinned skill, and the job with no agent
+   *  settled yet, because the owner's suggestion cannot run here. */
+  specialistReview(row: Json) {
+    return {
+      peer_id: row.peer_id,
+      grant_id: row.grant_id,
+      content: "c".repeat(64),
+      digest: DIGEST,
+      size: 2000,
+      staged_at: NOW() - 600,
+      items: [
+        { kind: "skill", owner_id: "changelog-writer", local_id: MIRROR, title: "Changelog writer", change: "unchanged", files: [] },
+        {
+          kind: "specialist",
+          owner_id: row.owner_item_id,
+          local_id: row.local_id,
+          title: row.title,
+          change: "new",
+          files: [{ path: "specialist.json", change: "added", diff: '@@ -0,0 +1 @@\n+{"title": "Release captain"}\n', cut: false }],
+          specialist: {
+            title: row.title,
+            summary: "Ships the release.",
+            capacity: 2,
+            skills: [MIRROR],
+            suggests: { engine: "gemini", model: "gemini-pro", effort: null },
+            kept: null,
+            settled: null,
+            settle_reason: "The owner suggests gemini · gemini-pro, but gemini cannot load skills. Choose what it runs on here.",
+            grade: null,
+          },
+        },
+      ],
+      pinned: [{ kind: "specialist", id: row.local_id, title: row.title, version: 1, skills: [MIRROR], in_share: true }],
     };
   }
 }
@@ -484,4 +521,44 @@ test("the owner reviews a proposed change (board 4): base, current, the re-scan,
   await sheet.getByText("Close", { exact: true }).click();
   await expect(sheet).toHaveCount(0);
   await expect(shares.getByTestId("peer-library-proposal")).toHaveAttribute("data-state", "stale");
+});
+
+test("a shared specialist (#2128 P4): its own Shared with me, and the review asks what it runs on here", async ({ page }) => {
+  const { lib } = await prepare(page);
+  lib.shared.push({
+    ...lib.shared[1],
+    grant_id: "r5Qe6hIjKlMnOpQrStUvWx",
+    kind: "specialist",
+    owner_item_id: "release-captain",
+    title: "Release captain",
+    local_id: null,
+  });
+  await page.goto(`${SPECIALISTS_PATH}?view=shared`);
+  const tabs = page.getByRole("navigation", { name: "Specialist views" });
+  await expect(tabs.getByRole("link", { name: "Shared with me" })).toHaveAttribute("aria-current", "page");
+  const cards = page.getByTestId("shared-card");
+  await expect(cards).toHaveCount(1);
+  await cards.first().getByTestId("shared-review").click();
+  const sheet = page.getByRole("dialog", { name: "Review shared update" });
+  const runs = sheet.getByTestId("library-review-runs");
+  await expect(runs).toContainText("Choose what it runs on here.");
+  // Its own mirror is re-pinned by the same apply: never listed as an item to re-save.
+  await expect(sheet.getByTestId("library-review-pinned")).toHaveCount(0);
+  const accept = sheet.getByTestId("library-review-accept");
+  await expect(accept).toBeDisabled();
+  const agent = runs.getByLabel("Agent for Release captain");
+  if (isMobile(page)) expect((await agent.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  await agent.selectOption("claude");
+  await expect(accept).toBeEnabled();
+  await noHorizontalOverflow(page);
+  expect(lib.writes).toEqual([]);
+  await accept.click();
+  await expect(sheet.getByTestId("library-review-done")).toContainText("Accepted.");
+  expect(lib.writes).toEqual([
+    {
+      path: `/shared/${GPU}/r5Qe6hIjKlMnOpQrStUvWx/update/accept`,
+      body: { digest: DIGEST, settle: { engine: "claude", model: "default", effort: null } },
+      csrf: CSRF,
+    },
+  ]);
 });

@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { X } from "lucide-react";
-import { galleryPath, PLAYBOOKS_PATH, SKILLS_PATH } from "../../lib/routes";
+import { galleryPath, PLAYBOOKS_PATH, SKILLS_PATH, SPECIALISTS_PATH } from "../../lib/routes";
 import { sharedViewPath } from "../../lib/librarySharing";
 import type { GalleryKind } from "../../types/gallery";
 import styles from "./viewTabs.module.css";
@@ -14,10 +14,12 @@ export function ViewTabs({
   kind,
   view,
 }: {
-  kind: GalleryKind;
+  /** A specialist has no public gallery: its views are Yours and Shared with me (#2128 P4). */
+  kind: GalleryKind | "specialist";
   view: "local" | "shared" | "gallery";
 }) {
-  const local = kind === "playbook" ? PLAYBOOKS_PATH : SKILLS_PATH;
+  const local = kind === "playbook" ? PLAYBOOKS_PATH : kind === "specialist" ? SPECIALISTS_PATH : SKILLS_PATH;
+  const label = kind === "playbook" ? "Playbook views" : kind === "specialist" ? "Specialist views" : "Skill views";
   // A phone shortens the two long labels so three tabs fit one row; the link's name stays whole.
   const tab = (to: string, here: boolean, label: string, short?: string) => (
     <Link
@@ -37,11 +39,11 @@ export function ViewTabs({
     </Link>
   );
   return (
-    <nav className={styles.tabs} aria-label={kind === "playbook" ? "Playbook views" : "Skill views"}>
+    <nav className={styles.tabs} aria-label={label}>
       {tab(local, view === "local", "Yours")}
       {/* What paired instances share with this one (#2128): live copies kept in sync. */}
       {tab(sharedViewPath(kind), view === "shared", "Shared with me", "Shared")}
-      {tab(galleryPath(kind), view === "gallery", "Public gallery", "Gallery")}
+      {kind !== "specialist" && tab(galleryPath(kind), view === "gallery", "Public gallery", "Gallery")}
     </nav>
   );
 }

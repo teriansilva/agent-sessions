@@ -21,7 +21,8 @@ here: only this module writes them, and only from a verified update.
   the same peer's mirror ids) and recorded as ONE waiting update per grant, the bytes beside the
   store. A newer update replaces a waiting one. Nothing an agent reads changes until it is
   applied: in review mode (the default) when the operator accepts its digest, under the opt-in
-  auto-apply at once, unless it changes a revision something here pins.
+  auto-apply at once, unless it changes a revision something here pins, or carries a specialist
+  nothing settled runs here.
 * **Applying one closure** (:func:`apply`): under the mirror gate (``library_gate``, exclusive:
   a launch reading a mirror waits) and the per-peer closure lock. Before the FIRST write: every
   mirror still holds the revision the update was staged on (else it is staged again, never
@@ -33,6 +34,13 @@ here: only this module writes them, and only from a verified update.
   The commit record is one transaction (``Store.commit_library_apply``).
 * **Detach** (a revoke, an unpairing, *Stop syncing*): the store keeps every copy under its id
   as an ordinary local item marked *no longer shared*, and removes it from the mirror map.
+* **Per kind** (P4): what a mirror's revision is, how it is written, snapshotted for the journal
+  and restored is dispatched on its kind. A specialist (P4) mirrors as a version body: its
+  revision is the digest of its CURRENT version's body, a write is version N+1 compare-and-swapped
+  on that digest (``specialists_store.write_mirror``), a restore is a new version holding the
+  snapshot, and what it runs on is settled here (:func:`_settle`), never taken from the owner: the
+  receiver's own choice is kept across updates, and an update with nothing settled that runs here
+  waits for the operator (:class:`Held` ``settle``), under auto-apply too.
 """
 
 from __future__ import annotations
@@ -123,6 +131,8 @@ def _entry(raw: object) -> dict | None:
         raise Refused("a kind or level is malformed")
     if kind not in library.KINDS or level not in library.LEVELS:
         return None
+    if level == "edit" and kind not in library.EDIT_KINDS:
+        return None  # an owner never grants it (`library.grant_item`): not guessed at here
     expires = entry.get("expires_at")
     if expires is not None and (
         isinstance(expires, bool)
@@ -372,11 +382,14 @@ class PlanItem:
     owner_revision: str
     title: str
     local_id: str
+    #: The files the review diffs (a specialist's: its job, :func:`_job_file`).
     files: dict[str, bytes]
-    revision: str
-
-
-_ORDER = {"skill": 0, "playbook": 1}
+    #: The revision the write leaves; ``None`` for a specialist nothing settled to run here.
+    revision: str | None
+    #: What :func:`_write` writes: the files, or a specialist's version body.
+    payload: object = None
+    #: A specialist's settle view (what the review shows and the operator settles).
+    settle: dict | None = None
 
 
 def _free(kind: str, local_id: str) -> bool:
@@ -388,13 +401,23 @@ def _free(kind: str, local_id: str) -> bool:
         return False
 
 
-def plan(st: store.Store, peer_id: str, mirror: store.LibraryMirror, bundle: fmt.Bundle) -> list:
+def plan(
+    st: store.Store,
+    peer_id: str,
+    mirror: store.LibraryMirror,
+    bundle: fmt.Bundle,
+    *,
+    settle: dict | None = None,
+) -> list:
     """Every item of ``bundle`` as a write into its mirror, dependencies first. :class:`Refused`
-    for anything this build can't mirror. Blocking."""
+    for anything this build can't mirror. ``settle`` is the operator's choice of what a mirrored
+    specialist runs on (an accept). Blocking."""
     by_key = {i.key: i for i in bundle.items}
     if f"{mirror.item_kind}:{mirror.owner_item_id}" not in by_key:
         raise Refused("the file does not carry the shared item")
-    carried_skills = {i.id for i in bundle.items if i.kind == "skill"}
+    carried: dict[str, set[str]] = {}
+    for item in bundle.items:
+        carried.setdefault(item.kind, set()).add(item.id)
     for item in bundle.items:
         if item.kind not in library.KINDS:
             raise Refused(f"a {item.kind} can't be mirrored by this build")
@@ -402,20 +425,35 @@ def plan(st: store.Store, peer_id: str, mirror: store.LibraryMirror, bundle: fmt
             needs = bundle_kinds.validate(item.kind, item.id, item.files)
         except bundle_kinds.ItemRefused as exc:
             raise Refused(f"{item.kind} {item.id}: {exc}") from None
-        if item.kind == "playbook":
-            wanted = {f"skill:{s}" for s in needs if s in carried_skills}
-            if set(item.depends_on) != wanted:
-                raise Refused(f"playbook {item.id}: its dependencies don't match its role skills")
-        elif item.depends_on:
-            raise Refused(f"{item.kind} {item.id} carries dependencies it can't have")
+        dep_kind = bundle_kinds.DEP_KIND.get(item.kind)
+        if dep_kind is None:
+            if item.depends_on:
+                raise Refused(f"{item.kind} {item.id} carries dependencies it can't have")
+            continue
+        have = carried.get(dep_kind, set())
+        if item.kind in bundle_kinds.CARRIES_ALL:
+            gone = next((d for d in needs if d not in have), None)
+            if gone is not None:
+                raise Refused(f"{item.kind} {item.id}: {bundle_kinds.absent(item.kind, gone)}")
+        if set(item.depends_on) != {f"{dep_kind}:{d}" for d in needs if d in have}:
+            raise Refused(f"{item.kind} {item.id}: its dependencies don't match what it uses")
+        try:
+            bundle_kinds.check_uses(
+                item.kind,
+                item.id,
+                item.files,
+                {d: by_key[f"{dep_kind}:{d}"].files for d in needs if d in have},
+            )
+        except bundle_kinds.ItemRefused as exc:
+            raise Refused(f"{item.kind} {item.id}: {exc}") from None
     mapped = {
         (m["item_kind"], m["owner_item_id"]): m["local_id"]
         for m in st.library_mirror_items(peer_id)
     }
     taken_by_map = {(m["item_kind"], m["local_id"]) for m in st.library_mirror_items()}
     out: list[PlanItem] = []
-    skill_ids: dict[str, str] = {}
-    for item in sorted(bundle.items, key=lambda i: (_ORDER[i.kind], i.index)):
+    renamed: dict[str, dict[str, str]] = {}
+    for item in sorted(bundle.items, key=lambda i: (bundle_kinds.LEVEL[i.kind], i.index)):
         local = mapped.get((item.kind, item.id))
         if local is None:
             for attempt in range(64):
@@ -426,30 +464,152 @@ def plan(st: store.Store, peer_id: str, mirror: store.LibraryMirror, bundle: fmt
             if local is None:  # pragma: no cover — 64 occupied digests
                 raise Refused(f"no free id for the mirror of {item.kind} {item.id}")
             taken_by_map.add((item.kind, local))
-        if item.kind == "skill":
-            skill_ids[item.id] = local
+        renamed.setdefault(item.kind, {})[item.id] = local
+        dep_kind = bundle_kinds.DEP_KIND.get(item.kind)
+        if dep_kind is None:
             files = dict(item.files)
         else:
             try:
-                files = bundle_kinds.rewrite(item.kind, item.id, local, item.files, skill_ids)
+                files = bundle_kinds.rewrite(
+                    item.kind, item.id, local, item.files, renamed.get(dep_kind, {})
+                )
             except bundle_kinds.ItemRefused as exc:
                 raise Refused(f"{item.kind} {item.id}: {exc}") from None
-        out.append(
-            PlanItem(
-                kind=item.kind,
-                owner_id=item.id,
-                owner_revision=item.revision,
-                title=item.title,
-                local_id=local,
-                files=files,
-                revision=fmt.tree_digest(files),
-            )
+        planned = PlanItem(
+            kind=item.kind,
+            owner_id=item.id,
+            owner_revision=item.revision,
+            title=item.title,
+            local_id=local,
+            files=files,
+            revision=fmt.tree_digest(files),
+            payload=files,
         )
+        if item.kind == "specialist":
+            pins = {it.local_id: it.revision for it in out if it.kind == "skill"}
+            _plan_specialist(planned, pins, settle)
+        out.append(planned)
     return out
 
 
+# ── specialists: what runs them here (#2128 P4, as #1714 P2 settles a file's) ─
+def _job(doc: dict, skills: list[str]) -> dict[str, bytes]:
+    """A specialist's JOB as the review diffs it: what the owner changes. What runs it is
+    settled here and shown apart (:func:`_settle`)."""
+    job = {
+        "title": doc["title"],
+        "summary": doc["summary"],
+        "capacity": doc["capacity"],
+        "skills": skills,
+    }
+    text = json.dumps(job, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    return {bundle_kinds.SPECIALIST_FILE: text.encode("utf-8")}
+
+
+def _kept(local_id: str) -> dict | None:
+    """What the mirror at ``local_id`` runs on now (the receiver's own choice), or ``None`` when
+    there is no mirror there yet."""
+    try:
+        cur = specialists_store.get(local_id)["current"]
+    except specialists_store.NotFound:
+        return None
+    except specialists_store.StoreError:
+        raise SyncError("unavailable", "the specialists can't be read right now", 503) from None
+    return {"engine": cur["engine"], "model": cur["model"], "effort": cur["effort"]}
+
+
+def _settle(local_id: str, doc: dict, settle: dict | None) -> tuple[dict, dict | None]:
+    """The settle view of a mirrored specialist and the ``{engine, model, effort}`` it runs on
+    here, or ``None`` when nothing settled holds. In order: the operator's choice with this
+    accept (refused, 422 ``settle``, when it doesn't run here), the receiver's own choice the
+    mirror already holds (kept across updates: the owner's suggestion only shows), else on a
+    first sync the owner's suggestion. Each is checked the way a save is
+    (``specialists.runs_on``). Off the loop (it may ask an agent's CLI)."""
+    from .. import model_grades, specialists
+
+    has_skills = bool(doc["skills"])
+    hint = doc["suggests"]
+    kept = _kept(local_id)
+    view = {
+        "title": doc["title"],
+        "summary": doc["summary"],
+        "capacity": doc["capacity"],
+        "skills": doc["skills"],
+        "suggests": hint,
+        "kept": kept,
+        "settled": None,
+        "settle_reason": None,
+        "grade": None,
+    }
+    if settle is not None:
+        candidate, source = settle, "chosen"
+    elif kept is not None:
+        candidate, source = kept, "kept"
+    elif hint["engine"] is not None:
+        model = hint["model"] if hint["model"] is not None else specialists.DEFAULT_MODEL
+        candidate, source = {"engine": hint["engine"], "model": model, "effort": hint["effort"]}, ""
+    else:
+        view["settle_reason"] = "The owner suggests no agent. Choose the agent it runs on here."
+        return view, None
+    try:
+        choice = specialists.runs_on(
+            candidate["engine"], candidate["model"], candidate["effort"], has_skills=has_skills
+        )
+    except specialists.DraftRefused as exc:
+        if source == "chosen":
+            raise SyncError(
+                "settle", f"what it runs on doesn't work here: {exc.detail}", 422
+            ) from None
+        said = " · ".join(v for v in candidate.values() if v)
+        view["settle_reason"] = (
+            f"It runs on {said} here, but {exc.detail}. Choose what it runs on now."
+            if source == "kept"
+            else f"The owner suggests {said}, but {exc.detail}. Choose what it runs on here."
+        )
+        return view, None
+    view["settled"] = choice
+    view["grade"] = model_grades.grade_of(choice["engine"], choice["model"])
+    return view, choice
+
+
+def _plan_specialist(it: PlanItem, pins: dict[str, str | None], settle: dict | None) -> None:
+    """Fill in a mirrored specialist's plan: the version body it is written as (its skills
+    pinned at the mirrored skills' local revisions, its agent settled here) and that body's
+    digest as its revision; ``None`` when nothing settled runs it here. The body is checked by
+    the specialist's own validator at the write (``specialists.check_draft``), once the skills it
+    pins are there."""
+    try:
+        doc = bundle_kinds.specialist_doc(it.files)
+    except bundle_kinds.ItemRefused as exc:
+        raise Refused(f"specialist {it.owner_id}: {exc}") from None
+    it.files = _job(doc, doc["skills"])
+    it.settle, choice = _settle(it.local_id, doc, settle)
+    if choice is None:
+        it.revision, it.payload = None, None
+        return
+    body = {
+        "title": doc["title"],
+        "summary": doc["summary"],
+        "capacity": doc["capacity"],
+        "skills": [{"id": s, "revision": pins.get(s) or ""} for s in doc["skills"]],
+        "engine": choice["engine"],
+        "model": choice["model"],
+        "effort": choice["effort"],
+    }
+    it.payload, it.revision = body, specialists_store.body_digest(body)
+
+
 def _at(kind: str, local_id: str) -> str | None:
-    """The revision at ``local_id`` now, ``None`` when nothing is there."""
+    """The revision at ``local_id`` now, ``None`` when nothing is there. A specialist's is the
+    digest of its CURRENT version's body (``sharebundle.kinds.at`` reports its version 1, which
+    a share-bundle crash reconcile relies on)."""
+    if kind == "specialist":
+        try:
+            return specialists_store.current_digest(local_id)
+        except specialists_store.StoreError:
+            raise SyncError(
+                "unavailable", f"the {kind} {local_id} can't be read right now", 503
+            ) from None
     got = bundle_kinds.at(kind, local_id)
     if got == "unavailable":
         raise SyncError("unavailable", f"the {kind} {local_id} can't be read right now", 503)
@@ -457,6 +617,13 @@ def _at(kind: str, local_id: str) -> str | None:
 
 
 def _files_at(kind: str, local_id: str) -> dict[str, bytes] | None:
+    """The mirror's files now (a specialist's: its job, as the review diffs it)."""
+    if kind == "specialist":
+        try:
+            cur = specialists_store.get(local_id)["current"]
+        except specialists_store.NotFound:
+            return None
+        return _job(cur, [k["id"] for k in cur["skills"]])
     try:
         return bundle_kinds.export(kind, local_id)["files"]
     except (playbook_store.NotFound, bundle_kinds.ItemRefused):
@@ -467,10 +634,11 @@ def _files_at(kind: str, local_id: str) -> dict[str, bytes] | None:
 def pinned_dependents(items: list[PlanItem], current: dict[tuple[str, str], str | None]) -> list:
     """Every local consumer that pins a revision this update CHANGES, found before the first
     write: each live specialist whose current version pins one of the closure's skills at a
-    revision other than the one the update writes, whether or not it is in this share (a
-    specialist never is, in P1). The re-save / re-approval path then decides; nothing runs new
-    bytes under an old pin (``skill_bundles`` proves every pin at launch). A pool that can't be
-    read is reported as one dependent, so an auto-apply waits for review."""
+    revision other than the one the update writes, whether or not it is in this share. A
+    mirrored specialist IN this closure is listed ``in_share`` and holds nothing: the same apply
+    re-pins it. The re-save / re-approval path decides for the others; nothing runs new bytes
+    under an old pin (``skill_bundles`` proves every pin at launch). A pool that can't be read is
+    reported as one dependent, so an auto-apply waits for review."""
     changed = {
         it.local_id: it.revision
         for it in items
@@ -482,6 +650,7 @@ def pinned_dependents(items: list[PlanItem], current: dict[tuple[str, str], str 
         pool = specialists_store.list_all()
     except Exception:  # noqa: BLE001 — unknown pins hold the update for review
         return [{"kind": "specialist", "id": "", "title": "(the specialists can't be read)"}]
+    in_share = {it.local_id for it in items if it.kind == "specialist"}
     out = []
     for spec in pool:
         if spec.get("archived"):
@@ -502,7 +671,7 @@ def pinned_dependents(items: list[PlanItem], current: dict[tuple[str, str], str 
                     "title": str(current_version.get("title") or spec["id"])[:200],
                     "version": current_version.get("version"),
                     "skills": pins,
-                    "in_share": False,
+                    "in_share": spec["id"] in in_share,
                 }
             )
     return out
@@ -515,6 +684,11 @@ def _current(items: list[PlanItem]) -> dict[tuple[str, str], str | None]:
 
 def _base_doc(current: dict[tuple[str, str], str | None]) -> dict:
     return {f"{k}:{i}": rev for (k, i), rev in current.items()}
+
+
+def holds(pinned: list[dict]) -> bool:
+    """Whether a pinned dependent holds an automatic apply: one outside this share."""
+    return any(not d.get("in_share") for d in pinned)
 
 
 def stage_bytes(st: store.Store, peer_id: str, mirror: store.LibraryMirror, data: bytes) -> str:
@@ -545,11 +719,19 @@ def stage_bytes(st: store.Store, peer_id: str, mirror: store.LibraryMirror, data
 
 # ── applying ──────────────────────────────────────────────────────────
 class Held(SyncError):
-    """The update changes something pinned here: it waits for the operator's review."""
+    """The update waits for the operator: it changes something pinned here (``pinned``), or
+    nothing settled runs a specialist it carries here (``settle``: the review asks for a
+    choice, and an accept names one)."""
 
-    def __init__(self, pinned: list[dict]) -> None:
-        super().__init__("pinned", "this update changes a pinned revision; review it", 409)
+    def __init__(self, pinned: list[dict], *, settle: dict | None = None) -> None:
+        if settle is not None:
+            super().__init__(
+                "settle", "choose what the shared specialist runs on here, then accept", 409
+            )
+        else:
+            super().__init__("pinned", "this update changes a pinned revision; review it", 409)
         self.pinned = pinned
+        self.settle = settle
 
 
 def _payload(kind: str, files: dict[str, bytes]) -> dict:
@@ -567,25 +749,89 @@ def _payload(kind: str, files: dict[str, bytes]) -> dict:
     return out
 
 
-def _write(kind: str, local_id: str, previous: str | None, files: dict[str, bytes]) -> None:
+def _write(kind: str, local_id: str, previous: str | None, payload) -> None:
     """One mirror write through its store's own compare-and-swap path."""
-    payload = _payload(kind, files)
+    if kind == "specialist":
+        _write_specialist(local_id, previous, payload)
+        return
+    files = _payload(kind, payload)
     if kind == "skill":
         if previous is None:
-            skill_library.save(local_id, payload, mirror=True)
+            skill_library.save(local_id, files, mirror=True)
         else:
-            skill_library.replace_mirror(local_id, previous, payload)
+            skill_library.replace_mirror(local_id, previous, files)
     elif previous is None:
-        playbook_store.create_playbook(payload, _mirror=True)
+        playbook_store.create_playbook(files, _mirror=True)
     else:
-        playbook_store.update_playbook(local_id, previous, payload, _mirror=True)
+        playbook_store.update_playbook(local_id, previous, files, _mirror=True)
+
+
+def _write_specialist(local_id: str, previous: str | None, body: dict) -> None:
+    """A mirrored specialist's next version (its first: version 1). Its own validator checks the
+    body now that the skills it pins are written (no specialist is kept that it would refuse),
+    and every pin is proved, and the version written, under ONE shared lock of the skills
+    library, as a share-bundle import publishes one. A full pool, or a specialist at its version
+    cap, fails the apply with the store's reason (everything written is rolled back)."""
+    from .. import skill_bundles, specialists
+
+    try:
+        checked = specialists.check_draft(body)
+    except specialists.DraftRefused as exc:
+        raise SyncError(
+            "refused", f"the shared specialist can't be kept here: {exc.detail}"
+        ) from None
+    if checked != body:
+        raise SyncError("changed", "what the shared specialist runs on changed during the update")
+    try:
+        with skill_library.locked(exclusive=False) as lib_fd:
+            for ref in body["skills"]:
+                skill_bundles._snapshot(lib_fd, ref["id"], ref["revision"])
+            specialists_store.write_mirror(local_id, previous, body)
+    except skill_bundles.BundleRefused:
+        raise SyncError("changed", "a skill the shared specialist pins changed") from None
+    except specialists_store.StoreError as exc:
+        raise SyncError(
+            "refused", f"the shared specialist can't be written here: {exc}", 409
+        ) from None
 
 
 def _remove(kind: str, local_id: str, expect: str) -> None:
     if kind == "skill":
         skill_library.remove_mirror(local_id, expect)
+    elif kind == "specialist":
+        specialists_store.remove_mirror(local_id, expect)
     else:
         playbook_store.delete_playbook(local_id, expect, _mirror=True)
+
+
+def _snapshot(kind: str, local_id: str, revision: str) -> bytes:
+    """What a rollback restores the mirror to, journalled BEFORE the write: its files, or a
+    specialist's current version body (its pins at their revisions). :class:`SyncError`
+    ``changed`` when the mirror no longer holds ``revision``."""
+    if kind == "specialist":
+        try:
+            cur = specialists_store.get(local_id)["current"]
+        except specialists_store.StoreError:
+            cur = None
+        body = None if cur is None else specialists_store._body_of(cur)
+        if body is None or specialists_store.body_digest(body) != revision:
+            raise SyncError("changed", "a shared copy changed during the update")
+        return json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    files = _files_at(kind, local_id)
+    if files is None or fmt.tree_digest(files) != revision:
+        raise SyncError("changed", "a shared copy changed during the update")
+    return _encode_files(files)
+
+
+def _restore(kind: str, local_id: str, expect: str, previous: bytes) -> None:
+    """Put a journalled snapshot back over a write that landed (``expect``). A specialist's is a
+    NEW version holding the snapshot body: versions are immutable. It goes through
+    ``restore_mirror``, which may take one slot past the version cap, so an update that filled
+    the last slot is still undone (and the reader marker cleared)."""
+    if kind == "specialist":
+        specialists_store.restore_mirror(local_id, expect, json.loads(previous.decode("utf-8")))
+    else:
+        _write(kind, local_id, expect, _decode_files(previous))
 
 
 def _encode_files(files: dict[str, bytes]) -> bytes:
@@ -620,7 +866,7 @@ def rollback(st: store.Store, journal: list[dict]) -> None:
         if row["previous"] is None:
             _remove(kind, local_id, row["written_revision"])
         else:
-            _write(kind, local_id, row["written_revision"], _decode_files(row["previous"]))
+            _restore(kind, local_id, row["written_revision"], row["previous"])
 
 
 class Blocked(SyncError):
@@ -653,7 +899,13 @@ def _eligible(
 
 
 def _apply_blocking(
-    st: store.Store, peer_id: str, grant_id: str, digest: str, *, reviewed: bool
+    st: store.Store,
+    peer_id: str,
+    grant_id: str,
+    digest: str,
+    *,
+    reviewed: bool,
+    settle: dict | None = None,
 ) -> dict:
     if library_gate.marked():
         raise Blocked()
@@ -675,10 +927,14 @@ def _apply_blocking(
         data = _read_staged(st, staged)
         try:
             bundle = fmt.read(data)
-            items = plan(st, peer_id, mirror, bundle)
+            items = plan(st, peer_id, mirror, bundle, settle=settle if reviewed else None)
         except (fmt.Refused, Refused) as exc:
             st.drop_library_staged(peer_id, grant_id, digest)
             raise SyncError("refused", f"the waiting update can't be applied: {exc}") from None
+        if settle is not None and not any(it.kind == "specialist" for it in items):
+            raise SyncError(
+                "invalid", "settle is only for an update that carries a specialist", 422
+            )
         current = _current(items)
         # A mirror that moved since staging means re-stage, never overwrite.
         if _base_doc(current) != staged.base:
@@ -691,9 +947,13 @@ def _apply_blocking(
                 base=_base_doc(current),
             )
             raise SyncError("changed", "the shared copy changed since this update was staged")
+        # What runs a specialist here is settled before the first write, under auto-apply too.
+        unsettled = next((it for it in items if it.revision is None), None)
+        if unsettled is not None:
+            raise Held([], settle=unsettled.settle)
         # Pins over EVERY consumer, before the first write.
         pinned = pinned_dependents(items, current)
-        if pinned and not reviewed:
+        if holds(pinned) and not reviewed:
             raise Held(pinned)
         _apply_closure(st, peer_id, grant_id, staged, mirror, items, current, reviewed=reviewed)
     finally:
@@ -722,10 +982,7 @@ def _apply_closure(st, peer_id, grant_id, staged, mirror, items, current, *, rev
                 continue
             before = None
             if previous_revision is not None:
-                files = _files_at(it.kind, it.local_id)
-                if files is None or fmt.tree_digest(files) != previous_revision:
-                    raise SyncError("changed", "a shared copy changed during the update")
-                before = _encode_files(files)
+                before = _snapshot(it.kind, it.local_id, previous_revision)
             row = {
                 "item_kind": it.kind,
                 "local_id": it.local_id,
@@ -736,7 +993,7 @@ def _apply_closure(st, peer_id, grant_id, staged, mirror, items, current, *, rev
             # The journal row is durable BEFORE the write it covers.
             st.journal_library_write(apply_id, seq, **row)
             journal.append(row)
-            _write(it.kind, it.local_id, previous_revision, it.files)
+            _write(it.kind, it.local_id, previous_revision, it.payload)
             if _after_write is not None:
                 _after_write(it.kind, it.local_id)
         # The commit record re-checks, in its own transaction, that the update is still the
@@ -806,9 +1063,12 @@ def recover(st: store.Store) -> bool:
 
 
 # ── the service's calls ───────────────────────────────────────────────
-async def apply(fed, peer_id: str, grant_id: str, digest: str, *, reviewed: bool) -> dict:
-    """Apply the waiting update ``digest`` of one grant: the operator accepted it (``reviewed``)
-    or auto-apply allows it. One closure apply per peer at a time in this process (the closure
+async def apply(
+    fed, peer_id: str, grant_id: str, digest: str, *, reviewed: bool, settle: dict | None = None
+) -> dict:
+    """Apply the waiting update ``digest`` of one grant: the operator accepted it (``reviewed``,
+    with ``settle``, what a specialist it carries runs on here, when they chose one) or
+    auto-apply allows it. One closure apply per peer at a time in this process (the closure
     lock); the gate orders it against launches and other processes."""
     if not fed.library_ready():
         raise SyncError("busy", "shared items are being recovered; try again", 503)
@@ -816,7 +1076,13 @@ async def apply(fed, peer_id: str, grant_id: str, digest: str, *, reviewed: bool
     async with lock:
         try:
             return await asyncio.to_thread(
-                _apply_blocking, fed.store, peer_id, grant_id, digest, reviewed=reviewed
+                _apply_blocking,
+                fed.store,
+                peer_id,
+                grant_id,
+                digest,
+                reviewed=reviewed,
+                settle=settle,
             )
         except Blocked:
             fed.library_blocked()  # every round tries `recover` until it succeeds
@@ -826,8 +1092,8 @@ async def apply(fed, peer_id: str, grant_id: str, digest: str, *, reviewed: bool
 async def _auto(fed, peer_id: str, grant_id: str, digest: str) -> None:
     try:
         await apply(fed, peer_id, grant_id, digest, reviewed=False)
-    except Held:
-        log.info("federation library: an update changes a pinned revision; it waits for review")
+    except Held as exc:
+        log.info("federation library: an update waits for review (%s)", exc.code)
     except SyncError as exc:
         log.info("federation library: an automatic update did not apply (%s)", exc.code)
 
@@ -939,16 +1205,19 @@ def review(st: store.Store, peer_id: str, grant_id: str) -> dict:
                     continue
                 state = "added" if a is None else ("removed" if b is None else "changed")
                 files.append({"path": path, "change": state, **_diff(a, b)})
-        out.append(
-            {
-                "kind": it.kind,
-                "owner_id": it.owner_id,
-                "local_id": it.local_id,
-                "title": it.title,
-                "change": change,
-                "files": files,
-            }
-        )
+        row = {
+            "kind": it.kind,
+            "owner_id": it.owner_id,
+            "local_id": it.local_id,
+            "title": it.title,
+            "change": change,
+            "files": files,
+        }
+        if it.kind == "specialist":
+            # What it runs on here: the choice kept (or the owner's suggestion, settled on a
+            # first sync), or why the operator must choose before it applies.
+            row["specialist"] = it.settle
+        out.append(row)
     return {
         "peer_id": peer_id,
         "grant_id": grant_id,

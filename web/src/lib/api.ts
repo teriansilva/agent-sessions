@@ -1351,11 +1351,12 @@ export const api = {
     getJsonWithDetail<LibraryUpdate>(
       `/api/federation/library/shared/${enc(peerId)}/${enc(grantId)}/update`,
     ),
-  acceptLibraryUpdate: (peerId: string, grantId: string, digest: string) =>
+  /** `settle`: what a shared specialist runs on here (#2128 P4), when the operator chose it. */
+  acceptLibraryUpdate: (peerId: string, grantId: string, digest: string, settle?: ShareChoice) =>
     mutateJson<Record<string, unknown>>(
       "POST",
       `/api/federation/library/shared/${enc(peerId)}/${enc(grantId)}/update/accept`,
-      { digest },
+      settle ? { digest, settle } : { digest },
     ),
   rejectLibraryUpdate: (peerId: string, grantId: string, digest: string) =>
     mutateJson<{ rejected: boolean }>(

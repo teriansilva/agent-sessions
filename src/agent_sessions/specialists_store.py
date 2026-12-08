@@ -8,11 +8,16 @@
 * **Every write is one IMMEDIATE transaction fenced by ``expect_revision``** (409 on mismatch).
 * **The grade is never stored.** ``public`` derives it from ``model_grades`` at read.
 * **Versioned by ``PRAGMA user_version``**; a file from a NEWER build is refused, never written.
+* **Mirrors** (#2128 P4): a specialist another instance shares with this one lives here under a
+  reserved id (``federation.library_ids``). No local specialist is created in that shape, a
+  synced mirror is never edited or archived here, and only the federation's mirror-apply path
+  writes it (`write_mirror`, `remove_mirror`), compare-and-swapped on its current body's digest.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import math
@@ -25,6 +30,7 @@ import time
 from pathlib import Path
 
 from . import model_grades
+from .federation import library_ids
 from .transient import is_transient
 
 log = logging.getLogger(__name__)
@@ -457,6 +463,9 @@ def _new_id(con: sqlite3.Connection, title: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "specialist"
     if not base[0].isalnum():
         base = "specialist"
+    if base.startswith(library_ids.PREFIX):
+        # Never the reserved mirror shape (#2128), with or without the random suffix below.
+        base = f"specialist-{base}"[:40].rstrip("-")
     sid = base
     while con.execute("SELECT 1 FROM specialists WHERE id = ?", (sid,)).fetchone():
         sid = f"{base}-{secrets.token_hex(3)}"
@@ -471,35 +480,48 @@ def create(body: dict, *, now: float | None = None, sid: str | None = None) -> d
 
     ``sid`` asks for exactly that id (a share-bundle import's planned destination, #1714 P2): an
     id already taken is refused (409), never reused or renamed here."""
+    if sid is not None and library_ids.is_mirror_shape(sid):
+        raise StoreError(
+            "that specialist id is reserved for specialists another instance shares with this one",
+            status=409,
+        )
     ts = time.time() if now is None else now
     if sid is not None and not ID_RE.fullmatch(sid):
         raise StoreError("not a specialist id", status=422)
     with _tx() as con:
-        (count,) = con.execute("SELECT COUNT(*) FROM specialists").fetchone()
-        if count >= SPECIALISTS_MAX:
-            raise StoreError(
-                f"the pool holds at most {SPECIALISTS_MAX} specialists, archived ones included",
-                status=409,
-            )
-        if sid is not None:
-            if con.execute("SELECT 1 FROM specialists WHERE id = ?", (sid,)).fetchone():
-                raise StoreError(f"a specialist {sid} already exists", status=409)
-        else:
-            sid = _new_id(con, body["title"])
-        con.execute(
-            "INSERT INTO specialists (id, current_version, revision, archived, created_at, "
-            "updated_at) VALUES (?, 1, 1, 0, ?, ?)",
-            (sid, ts, ts),
+        return _create_tx(con, body, sid, ts)
+
+
+def _create_tx(con: sqlite3.Connection, body: dict, sid: str | None, ts: float) -> dict:
+    """Inside the caller's transaction: version 1 of a new specialist. Mirrors count against the
+    pool cap like every other specialist (#2128 P4)."""
+    (count,) = con.execute("SELECT COUNT(*) FROM specialists").fetchone()
+    if count >= SPECIALISTS_MAX:
+        raise StoreError(
+            f"the pool holds at most {SPECIALISTS_MAX} specialists, archived ones included",
+            status=409,
         )
-        con.execute(
-            "INSERT INTO specialist_versions (id, version, body, created_at) VALUES (?, 1, ?, ?)",
-            (sid, json.dumps(body, sort_keys=True), ts),
-        )
-        return _get(con, sid)
+    if sid is not None:
+        if con.execute("SELECT 1 FROM specialists WHERE id = ?", (sid,)).fetchone():
+            raise StoreError(f"a specialist {sid} already exists", status=409)
+    else:
+        sid = _new_id(con, body["title"])
+    con.execute(
+        "INSERT INTO specialists (id, current_version, revision, archived, created_at, "
+        "updated_at) VALUES (?, 1, 1, 0, ?, ?)",
+        (sid, ts, ts),
+    )
+    con.execute(
+        "INSERT INTO specialist_versions (id, version, body, created_at) VALUES (?, 1, ?, ?)",
+        (sid, json.dumps(body, sort_keys=True), ts),
+    )
+    return _get(con, sid)
 
 
 def update(sid: str, body: dict, *, expect_revision: int, now: float | None = None) -> dict:
-    """Version N+1 from a checked body; refused (409) unless ``expect_revision`` is current."""
+    """Version N+1 from a checked body; refused (409) unless ``expect_revision`` is current. A
+    mirror another instance keeps in sync is refused (#2128 P4): its owner changes it."""
+    _not_synced(sid)
     ts = time.time() if now is None else now
     with _tx() as con:
         cur = _get(con, sid)
@@ -507,24 +529,32 @@ def update(sid: str, body: dict, *, expect_revision: int, now: float | None = No
             raise Conflict()
         if cur["archived"]:
             raise StoreError("unarchive the specialist before editing it", status=409)
-        nxt = cur["current"]["version"] + 1
-        if nxt > VERSIONS_MAX:
-            raise StoreError(f"a specialist keeps at most {VERSIONS_MAX} versions", status=409)
-        con.execute(
-            "INSERT INTO specialist_versions (id, version, body, created_at) VALUES (?, ?, ?, ?)",
-            (sid, nxt, json.dumps(body, sort_keys=True), ts),
-        )
-        con.execute(
-            "UPDATE specialists SET current_version = ?, revision = revision + 1, updated_at = ? "
-            "WHERE id = ?",
-            (nxt, ts, sid),
-        )
-        return _get(con, sid)
+        return _next_version_tx(con, cur, body, ts)
+
+
+def _next_version_tx(
+    con: sqlite3.Connection, cur: dict, body: dict, ts: float, *, limit: int | None = None
+) -> dict:
+    sid = cur["id"]
+    nxt = cur["current"]["version"] + 1
+    if nxt > (VERSIONS_MAX if limit is None else limit):
+        raise StoreError(f"a specialist keeps at most {VERSIONS_MAX} versions", status=409)
+    con.execute(
+        "INSERT INTO specialist_versions (id, version, body, created_at) VALUES (?, ?, ?, ?)",
+        (sid, nxt, json.dumps(body, sort_keys=True), ts),
+    )
+    con.execute(
+        "UPDATE specialists SET current_version = ?, revision = revision + 1, updated_at = ? "
+        "WHERE id = ?",
+        (nxt, ts, sid),
+    )
+    return _get(con, sid)
 
 
 def set_archived(
     sid: str, archived: bool, *, expect_revision: int, now: float | None = None
 ) -> dict:
+    _not_synced(sid)
     ts = time.time() if now is None else now
     with _tx() as con:
         cur = _get(con, sid)
@@ -538,6 +568,113 @@ def set_archived(
             (int(archived), ts, sid),
         )
         return _get(con, sid)
+
+
+# ---- mirrors of a peer's specialists (#2128 P4) -------------------------------------------------
+
+
+def body_digest(body: dict) -> str:
+    """The digest of a version body (no ``version`` / ``created_at``): what a mirror write is
+    compare-and-swapped on, and what a share-bundle reconcile compares (`sharebundle.kinds`)."""
+    data = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _body_of(version_row: dict) -> dict:
+    return {k: v for k, v in version_row.items() if k not in ("version", "created_at")}
+
+
+def synced_mirror(sid: str) -> bool:
+    """Whether ``sid`` is a mirror another instance keeps in sync right now. Only an id in the
+    reserved shape is looked up; a federation store that can't be read counts as synced (a local
+    write is refused, never let through on a guess)."""
+    if not library_ids.is_mirror_shape(sid):
+        return False
+    from .federation import store as fed_store
+
+    try:
+        return fed_store.Store().is_synced_mirror("specialist", sid)
+    except Exception:  # noqa: BLE001 — unreadable: refuse the local write
+        return True
+
+
+def _not_synced(sid: str) -> None:
+    if synced_mirror(sid):
+        raise StoreError(
+            "another instance keeps this specialist in sync; it changes only when its owner"
+            " changes it",
+            status=409,
+        )
+
+
+def _mirror_id(sid: str) -> None:
+    if not ID_RE.fullmatch(sid or "") or not library_ids.is_mirror_shape(sid):
+        raise Conflict("only a mirrored specialist is written by the mirror-apply path")
+
+
+def write_mirror(sid: str, expect: str | None, body: dict, *, now: float | None = None) -> dict:
+    """The federation mirror-apply path's one write (#2128 P4). ``expect`` ``None``: create
+    version 1 at ``sid`` (refused when it exists). Otherwise version N+1, only while the CURRENT
+    version's body digest is ``expect`` (compare-and-swap inside the transaction). ``body`` is
+    already checked (`specialists.check_draft`, or a snapshot this path took). The pool and
+    version caps hold for mirrors too."""
+    _mirror_id(sid)
+    ts = time.time() if now is None else now
+    with _tx() as con:
+        if expect is None:
+            return _create_tx(con, body, sid, ts)
+        cur = _get(con, sid)
+        if body_digest(_body_of(cur["current"])) != expect:
+            raise Conflict("the mirrored specialist changed; it was left as it is")
+        if cur["archived"]:
+            raise StoreError("the mirrored specialist is archived", status=409)
+        return _next_version_tx(con, cur, body, ts)
+
+
+def restore_mirror(sid: str, expect: str, body: dict, *, now: float | None = None) -> dict:
+    """The apply journal's rollback of an UPDATE that landed (the current body's digest is
+    ``expect``): a new version holding ``body``, the snapshot taken before the write (versions
+    are immutable). It may take ONE slot past the version cap, so a write that filled the last
+    slot can always be undone; the cap still refuses every later write, so a mirror never holds
+    more than ``VERSIONS_MAX + 1``. Called only by `library_sync._restore`."""
+    _mirror_id(sid)
+    ts = time.time() if now is None else now
+    with _tx() as con:
+        cur = _get(con, sid)
+        if body_digest(_body_of(cur["current"])) != expect:
+            raise Conflict("the mirrored specialist changed; it was left as it is")
+        return _next_version_tx(con, cur, body, ts, limit=VERSIONS_MAX + 1)
+
+
+def remove_mirror(sid: str, expect: str) -> bool:
+    """Take out a mirror a failed apply had just CREATED (its one version holds ``expect``): the
+    apply journal's rollback. A mirror with a second version, or with any reservation, was used
+    since and is left in place (`Conflict`). False when it is already gone."""
+    _mirror_id(sid)
+    with _tx() as con:
+        try:
+            cur = _get(con, sid)
+        except NotFound:
+            return False
+        (n,) = con.execute(
+            "SELECT COUNT(*) FROM specialist_versions WHERE id = ?", (sid,)
+        ).fetchone()
+        used = con.execute(
+            "SELECT 1 FROM specialist_reservations WHERE specialist_id = ? LIMIT 1", (sid,)
+        ).fetchone()
+        if n != 1 or used is not None or body_digest(_body_of(cur["current"])) != expect:
+            raise Conflict("the mirrored specialist changed; it was left in place")
+        con.execute("DELETE FROM specialist_versions WHERE id = ?", (sid,))
+        con.execute("DELETE FROM specialists WHERE id = ?", (sid,))
+        return True
+
+
+def current_digest(sid: str) -> str | None:
+    """The digest of ``sid``'s CURRENT version body, ``None`` when there is no such specialist."""
+    try:
+        return body_digest(_body_of(get(sid)["current"]))
+    except NotFound:
+        return None
 
 
 def get(sid: str) -> dict:

@@ -12,7 +12,10 @@ import {
 import {
   ACCESS_TILES,
   LIBRARY_EXPIRIES,
+  SPECIALIST_EDIT_OFF,
+  canEdit,
   editNote,
+  specialistNote,
   SECRETS_HEADLINE,
   SECRETS_LIMIT,
   kindLabel,
@@ -53,11 +56,12 @@ function refusalOf(e: unknown): Refusal | null {
 }
 
 /** **Share with a peer…** for one Library item (#2128, board 1): give ONE paired instance a live,
- *  read-only copy of a skill or a playbook (with the skills its roles use) and see or end who
- *  already has it.
+ *  read-only copy of a skill, a playbook (with the skills its roles use) or a specialist (with the
+ *  skills it pins, #2128 P4) and see or end who already has it.
  *
  *  - Access is **Use** (the default) or **Edit** (#2128 P3): the peer can also propose changes,
- *    and each one waits for this operator's review unless they opt into applying them.
+ *    and each one waits for this operator's review unless they opt into applying them. A
+ *    specialist is shared to use only, and the peer chooses what it runs on.
  *  - **Expires** opens on **Never**: a sync that silently stops is what this replaces.
  *  - **Goes along** lists the item and its closure from the server's preview, which runs the same
  *    credential scan a share does. A scan hit names the place, never the value, and Share stays
@@ -307,12 +311,14 @@ export function LibraryShareDialog({
                     aria-checked={level === tile}
                     className={styles.tile}
                     data-level={tile}
-                    disabled={busy !== null}
+                    disabled={busy !== null || (tile === "edit" && !canEdit(kind))}
                     onClick={() => setLevel(tile)}
                   >
                     <span className={styles.tileBody}>
                       <span className={styles.tileName}>{ACCESS_TILES[tile].name}</span>
-                      <span className={styles.tileDesc}>{ACCESS_TILES[tile].desc}</span>
+                      <span className={styles.tileDesc}>
+                        {tile === "edit" && !canEdit(kind) ? SPECIALIST_EDIT_OFF : ACCESS_TILES[tile].desc}
+                      </span>
                     </span>
                   </button>
                 ))}
@@ -321,6 +327,7 @@ export function LibraryShareDialog({
                 <b>What {chosen?.name ?? "the peer"} gets:</b>{" "}
                 {whatTheyGet(chosen?.name ?? "The peer", fed?.self.name ?? "this instance")}
                 {level === "edit" && ` ${editNote(chosen?.name ?? "The peer")}`}
+                {kind === "specialist" && ` ${specialistNote(chosen?.name ?? "The peer")}`}
               </p>
 
               <span className={`${dlg.label} ${styles.label}`}>

@@ -1,8 +1,10 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { resetRoster, setRoster } from "../../app/engineRoster";
 import type { SharedItem } from "../../lib/librarySharing";
+import fixture from "../../test/roster.fixture.json";
 
 // Review shared update (#2128 P2, board 3): the receiving operator's decision on one waiting
 // update. Layout and the phone sheet are the browser spec's; this pins what is sent and said.
@@ -217,4 +219,87 @@ test("the refusal words for a busy or foreign process", () => {
   );
   expect(acceptRefusal(new ApiError(409, "x", { code: "not_owner" }))).toMatch(/Another BattleLab process/);
   expect(acceptRefusal(new Error("boom"))).toMatch(/^Nothing was written:/);
+});
+
+// ---- a shared specialist (#2128 P4): what it runs on is chosen here -----------------------------
+
+describe("a shared specialist", () => {
+  const SUGGESTS = { engine: "gemini", model: "gemini-pro", effort: null };
+  const spec = (over: object) => ({
+    ...UPDATE,
+    items: [
+      UPDATE.items[0],
+      {
+        kind: "specialist",
+        owner_id: "release-captain",
+        local_id: "peer-m5tr2kxw-release-captain",
+        title: "Release captain",
+        change: "new",
+        files: [{ path: "specialist.json", change: "added", diff: "@@ -0,0 +1 @@\n+{}\n", cut: false }],
+        specialist: {
+          title: "Release captain",
+          summary: "Ships it.",
+          capacity: 2,
+          skills: ["peer-m5tr2kxw-changelog-writer"],
+          suggests: SUGGESTS,
+          kept: null,
+          settled: null,
+          settle_reason: "The owner suggests gemini · gemini-pro, but gemini cannot load skills. Choose what it runs on here.",
+          grade: null,
+          ...over,
+        },
+      },
+    ],
+    pinned: [
+      // The mirrored specialist of this very share: re-pinned by the same apply, never a re-save.
+      { kind: "specialist", id: "peer-m5tr2kxw-release-captain", title: "Release captain", version: 1, skills: [], in_share: true },
+    ],
+  });
+  beforeEach(() => {
+    setRoster(fixture.engines as never);
+  });
+  afterEach(() => resetRoster());
+
+  test("nothing settled: the picker asks, Accept waits for a choice and then sends it", async () => {
+    api.libraryUpdate.mockResolvedValue(spec({}));
+    api.acceptLibraryUpdate.mockResolvedValue({ applied: true });
+    render(shown({ item: item({ kind: "specialist", local_id: null }) }));
+    const runs = await screen.findByTestId("library-review-runs");
+    expect(runs).toHaveTextContent("Choose what it runs on here.");
+    expect(screen.queryByTestId("library-review-pinned")).toBeNull();
+    expect(screen.getByTestId("library-review-accept")).toBeDisabled();
+    await userEvent.selectOptions(within(runs).getByLabelText("Agent for Release captain"), "claude");
+    await userEvent.click(screen.getByTestId("library-review-accept"));
+    expect(api.acceptLibraryUpdate).toHaveBeenCalledWith(PEER, GRANT, DIGEST, {
+      engine: "claude",
+      model: "default",
+      effort: null,
+    });
+    expect(await screen.findByTestId("library-review-done")).toHaveTextContent("Accepted.");
+  });
+
+  test("a choice the server refuses is said beside it, and nothing is accepted", async () => {
+    api.libraryUpdate.mockResolvedValue(spec({}));
+    api.acceptLibraryUpdate.mockRejectedValue(
+      new ApiError(422, "what it runs on doesn't work here: claude cannot start a session on this host", {
+        code: "settle",
+      }),
+    );
+    render(shown({ item: item({ kind: "specialist" }) }));
+    const runs = await screen.findByTestId("library-review-runs");
+    await userEvent.selectOptions(within(runs).getByLabelText("Agent for Release captain"), "claude");
+    await userEvent.click(screen.getByTestId("library-review-accept"));
+    expect(await within(runs).findByRole("alert")).toHaveTextContent("cannot start a session on this host");
+    expect(screen.queryByTestId("library-review-done")).toBeNull();
+  });
+
+  test("settled: the receiver's kept choice is named and Accept sends none", async () => {
+    const kept = { engine: "codex", model: "gpt-5", effort: null };
+    api.libraryUpdate.mockResolvedValue(spec({ kept, settled: kept, settle_reason: null }));
+    api.acceptLibraryUpdate.mockResolvedValue({ applied: true });
+    render(shown({ item: item({ kind: "specialist" }) }));
+    expect(await screen.findByTestId("library-review-runs-line")).toHaveTextContent("your choice, kept");
+    await userEvent.click(screen.getByTestId("library-review-accept"));
+    expect(api.acceptLibraryUpdate).toHaveBeenCalledWith(PEER, GRANT, DIGEST);
+  });
 });

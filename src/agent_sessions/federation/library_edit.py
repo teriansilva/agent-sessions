@@ -129,7 +129,7 @@ def _editable_grant(
     st: store.Store, grant_id: object, peer_id: str, revision: object
 ) -> store.LibraryGrant | None:
     grant = library.authorize(st, grant_id, peer_id, revision)
-    if grant is None or grant.level != "edit":
+    if grant is None or grant.level != "edit" or grant.item_kind not in library.EDIT_KINDS:
         return None
     return grant
 
@@ -505,7 +505,7 @@ def _mirror_parts(st: store.Store, peer_id: str, grant_id: str):
         raise library_sync.SyncError("not_found", "unknown shared item", 404)
     if m.state != "shared" or m.local_id is None:
         raise library_sync.SyncError("gone", "this item is not shared with you right now")
-    if m.level != "edit":
+    if m.level != "edit" or m.item_kind not in library.EDIT_KINDS:
         raise library_sync.SyncError("invalid", "this item is shared with you to use, not to edit")
     items = {(i["item_kind"], i["owner_item_id"]): i for i in st.library_mirror_items(peer_id)}
     root = items.get((m.item_kind, m.owner_item_id))

@@ -16,6 +16,15 @@ export function skillCopyId(id: string, taken: ReadonlySet<string>): string {
  *  existing duplicate paths, which plan around the reserved id. The mirror stays as it is and
  *  keeps following its owner. Resolves to the new item's id, or throws with the server's words. */
 export async function makeLocalCopy(kind: string, id: string): Promise<string> {
+  if (kind === "specialist") {
+    // A new specialist from the copy's current version: its own id (never the reserved shape),
+    // the same job, what it runs on here and the skills it pins.
+    const s = await api.specialist(id);
+    const { version: _v, created_at: _c, ...draft } = s.current;
+    void _v;
+    void _c;
+    return (await api.createSpecialist(draft)).id;
+  }
   if (kind === "playbook") {
     const pb = await api.playbook(id);
     if (!pb.revision) throw new Error("This playbook can't be read right now.");

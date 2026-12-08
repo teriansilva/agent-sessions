@@ -163,10 +163,12 @@ def test_the_store_revisions_are_listed_again_only_when_a_file_moved(lib, monkey
     calls = []
     real = bundle_kinds.ids
     monkeypatch.setattr(bundle_kinds, "ids", lambda kind: calls.append(kind) or real(kind))
+    # A specialist's revision is read from its own store (`_specialist_revisions`).
+    listed = len([k for k in library.KINDS if k != "specialist"])
     first = library._revisions()
-    assert library._revisions() == first and len(calls) == len(library.KINDS)
+    assert library._revisions() == first and len(calls) == listed
     hand_edit_skill(ROLE_SKILLS[0], "# moved\n")
-    assert library._revisions() != first and len(calls) == 2 * len(library.KINDS)
+    assert library._revisions() != first and len(calls) == 2 * listed
 
 
 @pytest.mark.anyio

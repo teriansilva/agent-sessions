@@ -10,7 +10,6 @@ launches or sets a default: an import only ever creates an inert new copy.
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import sqlite3
 import tomllib
@@ -390,9 +389,8 @@ def _rewrite_specialist(files: dict[str, bytes], skills: dict) -> dict:
 
 def body_digest(body: dict) -> str:
     """The digest of a specialist version body: what a crash reconcile compares at the planned
-    destination (`at`) against the intent it journaled."""
-    data = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+    destination (`at`) against the intent it journaled (the store's own digest, #2128 P4)."""
+    return specialist_store.body_digest(body)
 
 
 def _specialist_prepare(files: dict[str, bytes], choice: dict | None, pins: dict) -> dict:
@@ -565,9 +563,9 @@ def view(kind: str, item_id: str, files: dict[str, bytes]) -> dict | None:
 
 def reserved(kind: str, value: str) -> bool:
     """Whether the store refuses a new item `value` that no item holds yet (see
-    `template_kinds.variable_reserved`; a skill or playbook id in the reserved mirror shape,
-    #2128): never planned as a destination."""
-    if kind in ("skill", "playbook") and library_ids.is_mirror_shape(value):
+    `template_kinds.variable_reserved`; a skill, playbook or specialist id in the reserved
+    mirror shape, #2128): never planned as a destination."""
+    if kind in ("skill", "playbook", "specialist") and library_ids.is_mirror_shape(value):
         return True
     return kind == "variable" and template_kinds.variable_reserved(value)
 

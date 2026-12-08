@@ -1,10 +1,14 @@
 import { describe, expect, test } from "vitest";
 import {
   alongText,
+  canEdit,
   detachedLine,
   isMirrorShape,
+  itemPath,
+  kindLabel,
   localBase,
   mirrorIndex,
+  needsSettle,
   sharedState,
   sharedViewPath,
   type SharedItem,
@@ -83,5 +87,27 @@ describe("what a shared item says", () => {
     expect(alongText(2)).toBe("+ 2 skills");
     expect(sharedViewPath("skill")).toBe("/library/skills?view=shared");
     expect(sharedViewPath("playbook")).toBe("/library/playbooks?view=shared");
+    expect(sharedViewPath("specialist")).toBe("/library/specialists?view=shared");
+  });
+  test("a specialist (#2128 P4): its page, Use only, and the update that waits for a choice", () => {
+    expect(itemPath("specialist", "peer-m5tr2kxw-captain")).toBe("/library/specialists/peer-m5tr2kxw-captain");
+    expect(kindLabel("specialist")).toBe("Specialist");
+    expect([canEdit("skill"), canEdit("playbook"), canEdit("specialist")]).toEqual([true, true, false]);
+    const view = {
+      title: "Captain",
+      summary: "",
+      capacity: 1,
+      skills: [],
+      suggests: { engine: null, model: null, effort: null },
+      kept: null,
+      settled: null,
+      settle_reason: "Choose.",
+      grade: null,
+    };
+    const it = { kind: "specialist", owner_id: "c", local_id: "peer-m5tr2kxw-c", title: "C", change: "new", files: [] };
+    expect(needsSettle({ items: [{ ...it, specialist: view }] })?.owner_id).toBe("c");
+    const settled = { engine: "claude", model: "default", effort: null };
+    expect(needsSettle({ items: [{ ...it, specialist: { ...view, settled } }] })).toBeNull();
+    expect(needsSettle(null)).toBeNull();
   });
 });

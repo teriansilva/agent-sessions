@@ -5,8 +5,8 @@ A Library item another instance shares with this one is kept in the normal store
 item id>``, shortened with a digest suffix where the kind's id length requires it. So:
 
 * a mirror can never collide with a local item: a local item can never be CREATED in that shape
-  (the skill and playbook stores refuse it outside the mirror-apply path, and a share bundle's
-  importer plans around it, :func:`local_base`);
+  (the skill, playbook and specialist stores refuse it outside the mirror-apply path, and a share
+  bundle's importer plans around it, :func:`local_base`);
 * a mirror never takes a local item's id: when the shape is already occupied (an item made before
   this rule, or a detached copy of an earlier share), the next candidate is minted instead.
 
@@ -24,7 +24,7 @@ PREFIX = "peer-"
 PEER_PART = 8
 _SHAPE_RE = re.compile(r"\Apeer-[a-z2-7]{8}-")
 #: The longest id each mirrored kind's store accepts.
-MAX_LEN = {"skill": 64, "playbook": 48}
+MAX_LEN = {"skill": 64, "playbook": 48, "specialist": 48}
 _DIGEST = 8
 
 

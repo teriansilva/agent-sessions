@@ -1,4 +1,4 @@
-import { ArrowRight, Copy, Download, FileText, GitCompare, PencilLine, Unlink, WifiOff, Workflow } from "lucide-react";
+import { ArrowRight, Copy, Download, FileText, GitCompare, PencilLine, Unlink, UserRound, WifiOff, Workflow } from "lucide-react";
 import { Suspense, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, api } from "../../lib/api";
@@ -7,6 +7,7 @@ import {
   detachedLine,
   itemPath,
   kindLabel,
+  kindNoun,
   proposalWord,
   sharedState,
   type LibraryKind,
@@ -30,7 +31,7 @@ function message(e: unknown, fallback: string): string {
   return e instanceof Error && e.message ? e.message : fallback;
 }
 
-/** Library › Skills / Playbooks › **Shared with me** (#2128, board 2): the live copies paired
+/** Library › Skills / Playbooks / Specialists › **Shared with me** (#2128, board 2): the live copies paired
  *  instances share with this one, one card each.
  *
  *  A shared copy is a dashed card with the neutral *shared by <peer>* badge (an origin, never a
@@ -55,7 +56,7 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
 
   const rows = (shared.data?.shared ?? []).filter((s) => s.kind === kind);
   const waiting = rows.filter((s) => s.state === "shared" && s.update).length;
-  const noun = kind === "playbook" ? "playbook" : "skill";
+  const noun = kindNoun(kind);
 
   const copy = async (item: SharedItem) => {
     if (!item.local_id || busy) return;
@@ -206,7 +207,13 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
                 data-state={st.kind}
               >
                 <div className={own.cardTag}>
-                  {kind === "playbook" ? <Workflow size={14} aria-hidden /> : <FileText size={14} aria-hidden />}
+                  {kind === "playbook" ? (
+                    <Workflow size={14} aria-hidden />
+                  ) : kind === "specialist" ? (
+                    <UserRound size={14} aria-hidden />
+                  ) : (
+                    <FileText size={14} aria-hidden />
+                  )}
                   {kindLabel(kind)}
                 </div>
                 <h2 className={own.cardTitle}>{item.title || item.owner_item_id}</h2>

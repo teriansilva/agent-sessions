@@ -2,7 +2,7 @@
  *  that pinned the old one keep it. The grade is shown, derived from the model through the
  *  operator's map — never chosen here. An agent that cannot carry the skills tool (no MCP channel)
  *  cannot hold a specialist with skills, and says so before Save. */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   eligibleFor,
@@ -20,8 +20,12 @@ import type {
   SpecialistTemplate,
 } from "../../types/specialists";
 import { GRADE_HINT, GRADE_LABEL, gradeOf, useModelGrades } from "./grades";
-import { Archive, ArchiveRestore } from "lucide-react";
+import { Archive, ArchiveRestore, Share2 } from "lucide-react";
 import { ActionBar, LibraryDetail, MoreMenu } from "../library/LibraryDetail";
+import { LibraryShareDialog } from "../librarySharing/lazySheets";
+import { MirrorNote } from "../librarySharing/MirrorNote";
+import { mirrorOf, useLibraryShared } from "../librarySharing/useLibraryShared";
+import type { RowMenuEntry } from "../sidebar/RowMenu";
 import lib from "../library/library.module.css";
 import { useExportEntry, useImportEntry } from "../share/useLibraryShare";
 import { useShareImports } from "../share/useShareImports";
@@ -75,6 +79,10 @@ export function SpecialistEditor({ id }: { id?: string }) {
   // Import… makes NEW copies only; this specialist is unchanged.
   const importer = useImportEntry(() => setRound((n) => n + 1));
   const exporter = useExportEntry("specialist");
+  // A copy a paired instance keeps in sync here (#2128 P4): only its owner's updates change it.
+  const { mirrors } = useLibraryShared({ poll: false });
+  const mirror = id ? mirrorOf(mirrors, "specialist", id) : undefined;
+  const [sharing, setSharing] = useState<HTMLElement | null>(null);
   // The capacity field's own text: an empty field mid-edit is not "1".
   const [capacityText, setCapacityText] = useState(String(EMPTY.capacity));
   const [loadError, setLoadError] = useState("");
@@ -223,8 +231,8 @@ export function SpecialistEditor({ id }: { id?: string }) {
       setBusy(false);
     }
   }, [id, revision, archived]);
-  // Editing an id whose record never loaded (or is archived) can't save.
-  const blocked = !!id && (revision === null || archived);
+  // Editing an id whose record never loaded (or is archived, or a peer keeps in sync) can't save.
+  const blocked = !!id && (revision === null || archived || !!mirror);
 
   const head = (
     <>
@@ -245,19 +253,20 @@ export function SpecialistEditor({ id }: { id?: string }) {
           {loadError} Nothing can be saved until it loads.
         </p>
       )}
+      {mirror && <MirrorNote kind="specialist" mirror={mirror} />}
       {id && archived && (
         <p className={styles.refused} data-testid="specialist-archived">
           Archived: hidden from new use. Its versions stay readable. Unarchive it to edit.
         </p>
       )}
-      {id && version !== null && !archived && (
+      {id && version !== null && !archived && !mirror && (
         <p className={styles.hint}>
           Saving makes version {version + 1}. Missions approved with v{version} keep it.
         </p>
       )}
       {/* Locked while a write is in flight (its response replaces the draft) and until an edited
           specialist has loaded (the load would replace anything typed before it). */}
-      <fieldset className={styles.fieldset} disabled={busy || (!!id && revision === null)}>
+      <fieldset className={styles.fieldset} disabled={busy || (!!id && revision === null) || !!mirror}>
       {!id && templates.length > 0 && (
         <div
           className={styles.templates}
@@ -518,7 +527,7 @@ export function SpecialistEditor({ id }: { id?: string }) {
         kicker="specialists"
         kind="Specialist"
         version={version !== null ? String(version) : null}
-        source={imported.has(`specialist:${id}`) ? "imported" : "local"}
+        source={mirror ? "shared" : imported.has(`specialist:${id}`) ? "imported" : "local"}
         badges={archived ? <span className={lib.grade}>Archived</span> : undefined}
         title={draft.title || id}
         bar={
@@ -531,7 +540,9 @@ export function SpecialistEditor({ id }: { id?: string }) {
                 title={draft.title || id}
                 archived={archived}
                 busy={busy}
+                synced={!!mirror}
                 onToggle={() => void toggleArchived()}
+                onShare={(from) => setSharing(from)}
               />
             )}
           </ActionBar>
@@ -541,34 +552,57 @@ export function SpecialistEditor({ id }: { id?: string }) {
       </LibraryDetail>
       {importer.dialog}
       {exporter.dialog}
+      <Suspense fallback={null}>
+        {sharing && (
+          <LibraryShareDialog
+            kind="specialist"
+            id={id}
+            title={draft.title || id}
+            returnFocusTo={sharing}
+            onClose={() => setSharing(null)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }
 
-/** The specialist detail's ⋯ (#2144): Archive / Unarchive. */
+/** The specialist detail's ⋯ (#2144): Share with a peer… (#2128 P4) and Archive / Unarchive. A
+ *  copy a paired instance keeps in sync offers neither: only its owner changes or shares it. */
 function SpecialistMenu({
   title,
   archived,
   busy,
+  synced,
   onToggle,
+  onShare,
 }: {
   title: string;
   archived: boolean;
   busy: boolean;
+  synced: boolean;
   onToggle: () => void;
+  /** `from` is the ⋯ trigger, for the dialog to hand focus back to. */
+  onShare: (from: HTMLElement) => void;
 }) {
-  return (
-    <MoreMenu
-      title={title}
-      items={[
-        {
-          key: "archive",
-          label: archived ? "Unarchive" : "Archive",
-          icon: archived ? <ArchiveRestore size={16} aria-hidden /> : <Archive size={16} aria-hidden />,
-          disabled: busy,
-          onSelect: onToggle,
-        },
-      ]}
-    />
-  );
+  const trigger = () =>
+    document.querySelector<HTMLElement>("[data-testid='library-more']") ?? document.body;
+  const items: RowMenuEntry[] = [];
+  if (!synced && !archived)
+    items.push({
+      key: "share",
+      label: "Share with a peer…",
+      icon: <Share2 size={16} aria-hidden />,
+      onSelect: () => onShare(trigger()),
+      data: { "data-testid": "library-share-open" },
+    });
+  if (!synced)
+    items.push({
+      key: "archive",
+      label: archived ? "Unarchive" : "Archive",
+      icon: archived ? <ArchiveRestore size={16} aria-hidden /> : <Archive size={16} aria-hidden />,
+      disabled: busy,
+      onSelect: onToggle,
+    });
+  return <MoreMenu title={title} items={items} />;
 }

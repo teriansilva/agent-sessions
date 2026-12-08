@@ -3,7 +3,11 @@
  *  and that a session can be started from. Edits make a new version; the grade is derived. */
 import { Plus } from "lucide-react";
 import { useCallback, useState } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { ViewTabs } from "../components/gallery/ViewTabs";
+import { SharedWithMe } from "../components/librarySharing/SharedWithMe";
+import { mirrorOf, useLibraryShared } from "../components/librarySharing/useLibraryShared";
+import { SHARED_VIEW } from "../lib/librarySharing";
 import { usePlaybookRead } from "../components/playbooks/usePlaybooks";
 import { SpecialistCard } from "../components/specialists/SpecialistCard";
 import { SpecialistEditor } from "../components/specialists/SpecialistEditor";
@@ -23,16 +27,37 @@ import styles from "../components/specialists/specialists.module.css";
 export default function Specialists() {
   const { specialistId } = useParams();
   const isNew = useLocation().pathname === SPECIALIST_NEW_PATH;
+  const [params] = useSearchParams();
   return (
     <main className={`${pb.page} ${lib.page}`} data-testid="specialists-page">
       {isNew ? (
         <SpecialistEditor key="new" />
       ) : specialistId ? (
         <SpecialistEditor key={specialistId} id={specialistId} />
+      ) : params.get("view") === SHARED_VIEW ? (
+        <SharedView />
       ) : (
         <Pool />
       )}
     </main>
+  );
+}
+
+const newSpecialist = (
+  <Link className={buttons.primary} to={SPECIALIST_NEW_PATH}>
+    <Plus size={16} aria-hidden />
+    New specialist
+  </Link>
+);
+
+/** Library → Specialists → Shared with me (#2128 P4): what paired instances share with this one. */
+function SharedView() {
+  return (
+    <>
+      <LibraryHead section="specialists" title="Specialists" primary={newSpecialist} />
+      <ViewTabs kind="specialist" view="shared" />
+      <SharedWithMe kind="specialist" />
+    </>
   );
 }
 
@@ -153,6 +178,7 @@ function Pool() {
     setRound((n) => n + 1);
     void reload();
   });
+  const { mirrors } = useLibraryShared({ poll: false });
   const all = data?.specialists ?? [];
   const needle = search.trim().toLowerCase();
   const matching = all.filter((s) =>
@@ -195,13 +221,9 @@ function Pool() {
         section="specialists"
         title="Specialists"
         count={data ? active.length : undefined}
-        primary={
-          <Link className={buttons.primary} to={SPECIALIST_NEW_PATH}>
-            <Plus size={16} aria-hidden />
-            New specialist
-          </Link>
-        }
+        primary={newSpecialist}
       />
+      <ViewTabs kind="specialist" view="local" />
       <p className={lib.intro}>
         The jobs HQ staffs your missions from. Each one has the skills it brings, the
         agent and model it runs on, and how many can work at once. Its grade comes
@@ -264,6 +286,7 @@ function Pool() {
               key={s.id}
               specialist={s}
               imported={imported.has(`specialist:${s.id}`)}
+              sharedBy={mirrorOf(mirrors, "specialist", s.id)?.peer_name}
               onChanged={() => void reload()}
             />
           ))}

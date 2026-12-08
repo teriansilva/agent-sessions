@@ -386,7 +386,8 @@ async def test_granting_checks_the_item_the_level_and_the_peer(lib, tmp_path, mo
             await share(p, "skill", "brief")
         assert err.value.status == 409
         for kwargs, code in (
-            ({"kind": "specialist", "item_id": "x"}, "invalid"),
+            ({"kind": "template", "item_id": "x"}, "invalid"),
+            ({"kind": "specialist", "item_id": "missing"}, "unavailable"),
             ({"kind": "skill", "item_id": "../x"}, "invalid"),
             ({"kind": "skill", "item_id": "missing"}, "unavailable"),
         ):

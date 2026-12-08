@@ -1,15 +1,20 @@
 import { Check, ShieldCheck, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { engineName } from "../../app/engineRoster";
 import { ApiError, api } from "../../lib/api";
 import { shortDate, shortTime } from "../../lib/federation";
 import {
   kindLabel,
+  needsSettle,
   type LibraryUpdate,
   type ReviewFile,
   type ReviewItem,
   type SharedItem,
 } from "../../lib/librarySharing";
+import type { ShareChoice, SharePreviewItem } from "../../types/share";
+import { SettleFields } from "../share/SettleFields";
+import { NO_CHOICE } from "../share/shareRules";
 import dlg from "../HudDialog.module.css";
 import { PeerBadge } from "../federation/PeerBadge";
 import { useAnswerFence } from "../federation/useAnswerFence";
@@ -23,10 +28,41 @@ function message(e: unknown, fallback: string): string {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
+const codeOf = (e: unknown): unknown =>
+  e instanceof ApiError ? (e.record as { code?: unknown } | undefined)?.code : undefined;
+
+/** A shared specialist as the import's settle picker reads it (#1714 P2's `SettleFields`). */
+function settleItem(it: ReviewItem): SharePreviewItem {
+  return {
+    key: `specialist:${it.owner_id}`,
+    kind: "specialist",
+    id: it.owner_id,
+    title: it.title,
+    dest: it.local_id,
+    status: "new",
+    reason: null,
+    depends_on: [],
+    uses: [],
+    files: [],
+    specialist: it.specialist ?? undefined,
+  };
+}
+
+const sameChoice = (a: ShareChoice | null | undefined, b: ShareChoice | null | undefined) =>
+  !!a && !!b && a.engine === b.engine && a.model === b.model && (a.effort ?? null) === (b.effort ?? null);
+
+/** "Claude · claude-opus-5 · high": what a specialist runs on, in words. */
+const choiceWords = (c: ShareChoice) =>
+  [engineName(c.engine), c.model === "default" ? "agent default" : c.model, c.effort].filter(Boolean).join(" · ");
+
 /** **Review shared update** (#2128, board 3): the waiting update of ONE shared item, before
  *  anything an agent reads changes. Per item a diff against the current copy, the specialists
  *  pinning a revision it replaces (the receiver's own items, outside the share too), the
  *  per-share auto-apply opt-in, and Accept / Reject naming the update by its digest.
+ *
+ *  A shared specialist (#2128 P4) says what it runs on HERE: the choice this instance made, kept
+ *  across updates, or on a first copy the owner's suggestion when it works here. When neither
+ *  works, the settle picker the file import uses asks for one, and Accept sends it.
  *
  *  The server re-checks everything at accept (the update is still the one waiting, the share is
  *  live): a stale or revoked accept writes nothing and says so here. */
@@ -54,6 +90,9 @@ export function UpdateReview({
   const [busy, setBusy] = useState<"accept" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settled, setSettled] = useState<string | null>(null);
+  // What a shared specialist runs on here, when the server asks the operator to choose.
+  const [choice, setChoice] = useState<ShareChoice>(NO_CHOICE);
+  const [settleProblem, setSettleProblem] = useState<string | undefined>(undefined);
   const ticket = useAnswerFence(`${item.peer_id}/${item.grant_id}`);
 
   const load = useCallback(() => {
@@ -96,7 +135,8 @@ export function UpdateReview({
     setBusy("accept");
     setError(null);
     try {
-      await api.acceptLibraryUpdate(item.peer_id, item.grant_id, update.digest);
+      if (asking) await api.acceptLibraryUpdate(item.peer_id, item.grant_id, update.digest, choice);
+      else await api.acceptLibraryUpdate(item.peer_id, item.grant_id, update.digest);
       const want = auto ? "auto" : "review";
       if (want !== item.apply_mode) {
         try {
@@ -110,11 +150,16 @@ export function UpdateReview({
       onSettled();
     } catch (e) {
       if (now()) {
+        if (codeOf(e) === "settle" && e instanceof ApiError && e.status === 422) {
+          // The choice doesn't work here: said beside it, and nothing was written.
+          setSettleProblem(message(e, "That choice doesn’t work here."));
+          return;
+        }
         setError(acceptRefusal(e));
         onSettled();
-        // Re-staged against the copy as it is now: show what Accept would apply this time.
-        if (e instanceof ApiError && (e.record as { code?: unknown } | undefined)?.code === "changed")
-          void load();
+        // Re-staged against the copy as it is now, or what runs a specialist must be chosen
+        // now: show what Accept would apply this time.
+        if (codeOf(e) === "changed" || codeOf(e) === "settle") void load();
       }
     } finally {
       if (now()) setBusy(null);
@@ -148,7 +193,12 @@ export function UpdateReview({
   );
   const shown = files.find((x) => x.key === current) ?? files[0];
   const titleId = "library-review-title";
-  const offAccept = !owner || !update || busy !== null || settled !== null;
+  const asking = needsSettle(update);
+  const specialistsHere = items.filter((i) => i.specialist);
+  // A mirrored specialist of this very share is re-pinned by the same apply: not a re-save.
+  const pinned = (update?.pinned ?? []).filter((d) => d.in_share !== true);
+  const offAccept =
+    !owner || !update || busy !== null || settled !== null || (!!asking && !choice.engine);
 
   return createPortal(
     <div className={dlg.backdrop} onMouseDown={() => !busy && onClose()}>
@@ -277,10 +327,43 @@ export function UpdateReview({
                 )}
               </div>
 
-              {update.pinned.length > 0 && (
+              {specialistsHere.map((it) => {
+                const view = it.specialist!;
+                return (
+                  <section
+                    key={`runs:${it.local_id}`}
+                    aria-label={`What ${it.title} runs on here`}
+                    data-testid="library-review-runs"
+                  >
+                    <h3 className={`${dlg.label} ${styles.label}`}>Runs on here · {it.title}</h3>
+                    {view.settled ? (
+                      <p className={styles.help} data-testid="library-review-runs-line">
+                        <b>{choiceWords(view.settled)}</b>{" "}
+                        {sameChoice(view.kept, view.settled)
+                          ? "· your choice, kept. The owner only suggests what runs it."
+                          : "· the owner’s suggestion, which works here. Later updates keep it."}
+                      </p>
+                    ) : (
+                      <SettleFields
+                        item={settleItem(it)}
+                        choice={choice}
+                        disabled={busy !== null || settled !== null || !owner}
+                        problem={settleProblem}
+                        focusProblem
+                        onChange={(next) => {
+                          setChoice(next);
+                          setSettleProblem(undefined);
+                        }}
+                      />
+                    )}
+                  </section>
+                );
+              })}
+
+              {pinned.length > 0 && (
                 <section aria-labelledby="library-review-pinned" data-testid="library-review-pinned">
                   <h3 id="library-review-pinned" className={`${dlg.label} ${styles.label}`}>
-                    Needs a re-save · {update.pinned.length}
+                    Needs a re-save · {pinned.length}
                   </h3>
                   <p className={styles.help}>
                     These pin a revision this update replaces. After you accept, each one asks for
@@ -288,7 +371,7 @@ export function UpdateReview({
                     approval.
                   </p>
                   <ul className={own.deps}>
-                    {update.pinned.map((d) => (
+                    {pinned.map((d) => (
                       <li key={`${d.kind}:${d.id}`} className={own.dep}>
                         <span className={own.itemMain}>
                           <span className={own.itemTitle}>
