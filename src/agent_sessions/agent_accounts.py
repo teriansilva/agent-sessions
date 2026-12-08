@@ -16,7 +16,8 @@ What this module never does (docs/invariants/agent-accounts.md):
 
 * **It never opens, copies or moves a file inside a home.** It makes directories and symlinks and
   reads link targets and file types, nothing else. ``tests/test_agent_accounts.py`` pins this on
-  the module's syntax tree.
+  the module's syntax tree. (Adopting the default login, #2499, moves the recipe's
+  ``adopt_move`` entries by ``rename``; that is `agent_account_adopt`, pinned on its own.)
 * **It never repairs a home.** An entry that should be a shared link and is not means the CLI
   replaced it (an update, an atomic rewrite), and two copies now exist. Deleting either could
   lose a session, so :func:`problems` reports it and the caller refuses that account.
@@ -61,6 +62,9 @@ class Recipe:
     #: variable a launch hands it in (`agent_tokens`). Empty: the vendor login, as before.
     token_login: tuple[str, ...] = ()
     token_env: str = ""
+    #: #2499: the private entries that hold the default login and move, never copy, into the
+    #: account it is adopted into (`agent_account_adopt`). Empty: the login cannot be adopted.
+    adopt_move: tuple[str, ...] = ()
 
 
 def recipe(kind: str) -> Recipe | None:

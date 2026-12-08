@@ -20,6 +20,8 @@ from agent_sessions import agent_account_store as store
 from agent_sessions import agent_accounts
 from agent_sessions.plugins import kinds
 
+pytestmark = pytest.mark.real_accounts
+
 ENGINE = "agent"
 RECIPE = {
     "home_env": "AGENT_HOME",
@@ -65,30 +67,52 @@ def test_an_agent_without_accounts_reads_nothing_and_launches_as_before(pool, tm
     assert store.for_launch(plain, ["plain:x"], new=False) is None
 
 
+def _seed(key: str, account: str) -> None:
+    """A row as a build before #2499 wrote it (``default`` included)."""
+
+    def change(doc):
+        doc["assignments"][key] = {"account": account, "at": 1}
+
+    store._mutate(change)
+
+
+def test_a_new_session_with_no_pick_is_refused_and_records_nothing(pool):
+    """#2499: there is no default login to fall back to. No pool, or a pool with nothing picked,
+    refuses a new session with the remedy, and nothing is recorded under its key."""
+    with pytest.raises(store.AccountRefused) as refused:
+        store.for_launch(pool, [f"{ENGINE}:s1"], new=True)
+    assert refused.value.detail == store.NO_PICK
+    store.add(pool, "A")
+    with pytest.raises(store.AccountRefused, match="no account is picked"):
+        store.for_launch(pool, [f"{ENGINE}:s1"], new=True)
+    assert _state()["assignments"] == {}
+
+
 def test_a_session_started_before_any_account_keeps_the_default_login(pool):
-    """Hermes on #2122: no pool, then an account is added and picked, then the same key relaunches
-    before it wrote history. It stays on the default login; only a new session takes the pick."""
-    assert store.for_launch(pool, [f"{ENGINE}:s1"], new=True) is None
+    """A session recorded as ``default`` (or never recorded) before #2499 stays on the default
+    login while it is not adopted, on a resume and on a relaunch before history alike."""
+    _seed(f"{ENGINE}:s1", store.DEFAULT)
     b = store.add(pool, "B")["id"]
     store.set_new_sessions(pool, b)
     assert store.for_launch(pool, [f"{ENGINE}:s1"], new=True) is None
     assert store.for_launch(pool, [f"{ENGINE}:s1"], new=False) is None
+    assert store.for_launch(pool, [f"{ENGINE}:never"], new=False) is None
     assert store.for_launch(pool, [f"{ENGINE}:s2"], new=True).account_id == b
 
 
-def test_a_session_started_while_the_pool_was_emptied_keeps_the_default_login(pool):
+def test_removing_the_picked_account_refuses_new_sessions_never_the_default(pool):
     a = store.add(pool, "A")["id"]
-    store.remove(pool, a)  # the last account gone: the pool is empty again
-    store.for_launch(pool, [f"{ENGINE}:s1"], new=True)
-    b = store.add(pool, "B")["id"]
-    store.set_new_sessions(pool, b)
-    assert store.for_launch(pool, [f"{ENGINE}:s1"], new=True) is None
+    store.set_new_sessions(pool, a)
+    store.remove(pool, a)  # the last account gone: nothing is picked
+    assert store.listing(pool)["new_sessions"] is None
+    with pytest.raises(store.AccountRefused, match="no account is picked"):
+        store.for_launch(pool, [f"{ENGINE}:s1"], new=True)
 
 
 def test_default_rows_are_never_dropped_so_a_late_relaunch_keeps_its_login(pool, monkeypatch):
-    """Hermes on #2122: no row is dropped by age. A day later, after an unrelated launch, the
+    """Hermes on #2122: no row is dropped by age. A month later, after an unrelated launch, the
     first session's pre-history relaunch still finds its default choice."""
-    store.for_launch(pool, [f"{ENGINE}:s1"], new=True)
+    _seed(f"{ENGINE}:s1", store.DEFAULT)
     b = store.add(pool, "B")["id"]
     store.set_new_sessions(pool, b)
     later = store.time.time() + 30 * 24 * 3600
@@ -97,12 +121,10 @@ def test_default_rows_are_never_dropped_so_a_late_relaunch_keeps_its_login(pool,
     assert store.for_launch(pool, [f"{ENGINE}:s1"], new=True) is None
 
 
-@pytest.mark.parametrize("pooled", [False, True])
-def test_a_choice_that_cannot_be_recorded_refuses_the_launch(pool, monkeypatch, pooled):
-    """Never started unrecorded, pool or no pool: a launch nothing remembers could take a later
-    pick on its next relaunch (Hermes on #2122)."""
-    if pooled:
-        store.add(pool, "Max 2")
+def test_a_choice_that_cannot_be_recorded_refuses_the_launch(pool, monkeypatch):
+    """Never started unrecorded: a launch nothing remembers could take a later pick on its next
+    relaunch (Hermes on #2122)."""
+    store.set_new_sessions(pool, store.add(pool, "Max 2")["id"])
 
     def fail(doc):
         raise OSError(28, "No space left on device")
@@ -115,6 +137,8 @@ def test_a_choice_that_cannot_be_recorded_refuses_the_launch(pool, monkeypatch, 
 def test_after_a_refused_write_the_session_is_recorded_on_its_first_real_launch(pool, monkeypatch):
     """Failure, recovery, then add and pick: the refused launch never ran, so its key's first real
     launch records what it actually starts on, and that choice then sticks."""
+    a = store.add(pool, "A")["id"]
+    store.set_new_sessions(pool, a)
     real = store._write
 
     def fail(doc):
@@ -124,10 +148,10 @@ def test_after_a_refused_write_the_session_is_recorded_on_its_first_real_launch(
     with pytest.raises(store.AccountRefused):
         store.for_launch(pool, [f"{ENGINE}:s1"], new=True)
     monkeypatch.setattr(store, "_write", real)
-    assert store.for_launch(pool, [f"{ENGINE}:s1"], new=True) is None  # recorded: default
+    assert store.for_launch(pool, [f"{ENGINE}:s1"], new=True).account_id == a  # recorded: A
     b = store.add(pool, "B")["id"]
     store.set_new_sessions(pool, b)
-    assert store.for_launch(pool, [f"{ENGINE}:s1"], new=True) is None
+    assert store.for_launch(pool, [f"{ENGINE}:s1"], new=True).account_id == a
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root opens a read-only file anyway")
@@ -139,24 +163,44 @@ def test_an_unwritable_lock_sidecar_refuses_cleanly(pool):
     lock.write_text("")
     lock.chmod(0o400)
     try:
+        # (no pick either way: the lock is taken before the pick is read)
         with pytest.raises(store.AccountRefused, match="cannot be written"):
             store.for_launch(pool, [f"{ENGINE}:s1"], new=True)
     finally:
         lock.chmod(0o600)
 
 
-def test_the_default_pick_is_recorded_and_launches_on_the_default_login(pool):
-    store.add(pool, "Max 2")  # a pool exists, so the default choice is a choice and is recorded
-    assert store.for_launch(pool, [f"{ENGINE}:s1"], new=True) is None
-    assert _state()["assignments"][f"{ENGINE}:s1"]["account"] == store.DEFAULT
-    assert store.assignment([f"{ENGINE}:s1"]) is None
-    assert store.for_launch(pool, [f"{ENGINE}:s1"], new=False) is None
+def test_no_route_can_pick_default_and_a_stored_default_pick_reads_as_none(pool):
+    """#2499: `default` is no pick. A store written before says it; it reads as nothing picked,
+    and the first rewrite keeps a one-time metadata copy of the old document."""
+    a = store.add(pool, "A")["id"]
+    for bad in (store.DEFAULT, 7, None):
+        with pytest.raises(store.StoreError):
+            store.set_new_sessions(pool, bad)
+
+    raw = _state()
+    raw["engines"][ENGINE]["new_sessions"] = store.DEFAULT
+    (agent_accounts.root() / "state.json").write_text(json.dumps(raw))
+    assert store.listing(pool)["new_sessions"] is None
+    with pytest.raises(store.AccountRefused, match="no account is picked"):
+        store.for_new_session(pool)
+    assert _state()["engines"][ENGINE]["new_sessions"] == store.DEFAULT  # a read rewrites nothing
+    store.rename(pool, a, "A2")  # the first write migrates
+    assert "new_sessions" not in _state()["engines"][ENGINE]
+    backup = agent_accounts.root() / store.BACKUP
+    assert json.loads(backup.read_text())["engines"][ENGINE]["new_sessions"] == store.DEFAULT
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    first = backup.read_bytes()
+    raw = _state()
+    raw["engines"][ENGINE]["new_sessions"] = store.DEFAULT
+    (agent_accounts.root() / "state.json").write_text(json.dumps(raw))
+    store.rename(pool, a, "A3")
+    assert backup.read_bytes() == first  # one-time: never overwritten
 
 
 def test_a_session_created_on_the_default_login_keeps_it_when_the_pick_changes(pool):
-    """Hermes on #2048: default, then the pick moves to B, then the same key relaunches."""
-    store.add(pool, "A")  # a pool exists, so starting on the default login is a recorded choice
-    store.for_launch(pool, [f"{ENGINE}:s1"], new=True)
+    """Hermes on #2048: recorded default, then the pick moves to B, then the same key relaunches."""
+    _seed(f"{ENGINE}:s1", store.DEFAULT)
     b = store.add(pool, "B")["id"]
     store.set_new_sessions(pool, b)
     assert store.for_launch(pool, [f"{ENGINE}:s1"], new=True) is None  # relaunch before history
@@ -179,6 +223,7 @@ def test_adding_an_account_builds_its_home_and_lists_no_path(pool):
         "created_at": acc["created_at"],
         "problems": [],
         "token": False,
+        "adopted": False,
     }
     assert str(agent_accounts.root()) not in json.dumps(listing)
     mode = stat.S_IMODE(os.stat(agent_accounts.root() / "state.json").st_mode)
@@ -249,7 +294,7 @@ def test_a_removed_account_refuses_its_sessions_and_keeps_its_home(pool):
     store.for_launch(pool, [f"{ENGINE}:s"], new=True)
     store.remove(pool, acc)
     assert agent_accounts.home(ENGINE, acc).is_dir()
-    assert store.listing(pool)["new_sessions"] == store.DEFAULT
+    assert store.listing(pool)["new_sessions"] is None
     with pytest.raises(store.AccountRefused, match="removed"):
         store.for_launch(pool, [f"{ENGINE}:s"], new=False)
 
@@ -384,6 +429,20 @@ def test_every_launch_seam_resolves_and_applies_the_account():
     assert "agent_account_store.for_launch(binding.source" in native
     assert 'config["account"] = account_config' in native
     assert "account_environment(config, env)" in _source("native_worker.py")
+
+
+def test_a_no_pick_refusal_reaches_every_seams_own_refusal():
+    """#2499: the no-pick refusal is an `AccountRefused` like every other, so each seam turns it
+    into its own label-only refusal: terminal close 4422, dispatch refusal `account`, the API
+    seam's 409, the model list's unavailable reason."""
+    terminal = _source("routes/terminal.py")
+    assert "except agent_account_store.AccountRefused as e:\n" in terminal
+    assert "return await reject(4422, e.detail)" in terminal
+    headless = _source("headless_dispatch.py")
+    assert 'out.reason, out.refusal = e.detail, "account"' in headless
+    native = _source("native_runtime.py")
+    assert "except agent_account_store.AccountRefused as exc:" in native
+    assert "except agent_account_store.AccountRefused as exc:" in _source("native_models.py")
 
 
 def test_the_account_is_resolved_after_the_capacity_slot_in_both_seams():
@@ -526,7 +585,11 @@ def test_the_routes_manage_the_pool(client):
     r = c.patch(f"/api/agent-accounts/{ENGINE}/{acc['id']}", json={"label": "Max B"})
     assert r.json()["accounts"][0]["label"] == "Max B"
     r = c.delete(f"/api/agent-accounts/{ENGINE}/{acc['id']}")
-    assert r.json()["accounts"] == [] and r.json()["new_sessions"] == store.DEFAULT
+    assert r.json()["accounts"] == [] and r.json()["new_sessions"] is None
+    assert (
+        c.put(f"/api/agent-accounts/{ENGINE}/new-sessions", json={"account": "default"}).status_code
+        == 409
+    )
 
 
 def test_the_routes_refuse_bad_input_and_unknown_agents(client):
@@ -562,9 +625,11 @@ def test_for_new_session_follows_the_pick_and_records_nothing(pool):
     """The model list reads the login a NEW session will use (`native_models`): the pick, never
     recorded under any key, and refused in the same cases a create would be."""
     plain = SimpleNamespace(engine_id="plain", manifest=SimpleNamespace(accounts_kind="none"))
-    assert store.for_new_session(pool) is None  # no pool: the default login
+    with pytest.raises(store.AccountRefused, match="no account is picked"):
+        store.for_new_session(pool)  # no pool: nothing a new session could start on (#2499)
     acc = store.add(pool, "Max 2")["id"]
-    assert store.for_new_session(pool) is None  # a pool, but new sessions start on the default
+    with pytest.raises(store.AccountRefused, match="no account is picked"):
+        store.for_new_session(pool)  # a pool, but nothing picked
     store.set_new_sessions(pool, acc)
     launch = store.for_new_session(pool)
     assert (launch.account_id, launch.home) == (acc, agent_accounts.home(ENGINE, acc))

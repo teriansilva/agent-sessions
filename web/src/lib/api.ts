@@ -306,18 +306,26 @@ export interface AgentAccount {
   problems?: string[];
   /** #2515: BattleLab keeps a long-lived token for this login (signed in through BattleLab). */
   token?: boolean;
+  /** #2499: this account is the agent's former default login, adopted (its login file moved). */
+  adopted?: boolean;
 }
 export interface AgentAccountPool {
   engine: string;
-  /** "default" (the login the CLI already has) or an account id. */
-  new_sessions?: string;
+  /** The account NEW sessions start on; null when nothing is picked (#2499: new sessions are
+   *  then refused). There is no "default" pick any more. */
+  new_sessions?: string | null;
   max_accounts?: number;
   accounts: AgentAccount[];
   /** Set when the account store could not be read; nothing else is then known. */
   error?: string;
-  /** #2515: this agent's sign-in keeps a long-lived token, and whether the default login has one. */
+  /** #2515: this agent's sign-in keeps a long-lived token. */
   token_signin?: boolean;
-  default_token?: boolean;
+  /** #2499: the account the default login was adopted into (null: not adopted yet). */
+  legacy?: string | null;
+  /** #2499: an adoption that did not finish; Settings offers Finish. */
+  adopting?: { label: string } | null;
+  /** #2499: whether the login the CLI already has can be adopted now, and why not. */
+  adopt?: { available: boolean; reason: string | null };
 }
 
 export class ApiError extends Error {
@@ -1932,9 +1940,17 @@ export const api = {
     mutateJson<AgentAccountPool>("DELETE", `/api/agent-accounts/${enc(engine)}/${enc(account)}`),
   reorderAgentAccounts: (engine: string, order: string[]) =>
     mutateJson<AgentAccountPool>("PUT", `/api/agent-accounts/${enc(engine)}/order`, { order }),
-  /** What NEW sessions of this agent start on: an account id, or "default". */
+  /** What NEW sessions of this agent start on: an account id (never "default", #2499). */
   setAgentAccountForNew: (engine: string, account: string) =>
     mutateJson<AgentAccountPool>("PUT", `/api/agent-accounts/${enc(engine)}/new-sessions`, { account }),
+  /** #2499: adopt the login the CLI already has into a new account (its login file MOVES; the
+   *  plain CLI is signed out of its own home). Finishes an interrupted adoption. */
+  adoptAgentAccount: (engine: string, label: string) =>
+    mutateJson<AgentAccountPool & { adopted: AgentAccount; signed_in: boolean | null }>(
+      "POST",
+      `/api/agent-accounts/${enc(engine)}/adopt`,
+      { label },
+    ),
   /** Asks the vendor's own status command (a subprocess): true, false, or null for unknown. */
   agentAccountStatus: (engine: string, account: string) =>
     mutateJson<{ signed_in: boolean | null }>("POST", `/api/agent-accounts/${enc(engine)}/${enc(account)}/status`),

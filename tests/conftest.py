@@ -552,6 +552,20 @@ def _no_turn_watcher_model(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _accounts_without_a_pick_stay_on_the_default_login(request, monkeypatch):
+    """#2499 refuses a new session of an agent that declares accounts (Claude, Codex) while no
+    account is picked, and the sandboxed store picks none. Tests that are not about accounts
+    launch those agents by the hundred and assert what they did before, so by default a launch
+    with nothing picked resolves as a legacy session does: the default login, nothing recorded.
+    The account suites (`pytest.mark.real_accounts`) run the refusal as shipped."""
+    if request.node.get_closest_marker("real_accounts") is not None:
+        return
+    from agent_sessions import agent_account_store
+
+    monkeypatch.setattr(agent_account_store, "_no_pick", lambda engine: None)
+
+
+@pytest.fixture(autouse=True)
 def _real_store_tripwire():
     """Fail the test that touched a real store, even if the app swallowed the exception."""
     st = _state()

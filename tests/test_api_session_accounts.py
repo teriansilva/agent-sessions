@@ -30,6 +30,8 @@ from test_native_runtime import (  # noqa: F401 — fixtures
     settle,
 )
 
+pytestmark = pytest.mark.real_accounts
+
 POOLED = ["claude", "codex"]
 
 
@@ -116,6 +118,21 @@ async def test_a_new_api_session_runs_on_its_source_agents_pick(host, project, c
     assert _assignments()[key]["account"] == account
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("source", POOLED)
+async def test_a_new_api_session_with_no_pick_is_refused_and_leaves_nothing(
+    host, project, configs, source
+):
+    """#2499: no default login to fall back to. The create refuses with the remedy, before the
+    record, the slot or a spawn."""
+    op = ident()
+    with pytest.raises(runtime.StructuredError) as refused:
+        await runtime.create_session(ENGINES[source], str(project), operation_id=op)
+    assert refused.value.status == 409 and "no account is picked" in str(refused.value)
+    assert native_state.read_session(op) is None
+    assert not host.launches and not configs and _assignments() == {}
+
+
 # --- every later generation reads it --------------------------------------------------------------
 
 
@@ -135,8 +152,8 @@ async def test_a_later_generation_keeps_the_account_after_the_pick_changes(
         first = ident()
         await runtime.submit_turn(key, operation_id=first, text="one")
         await settle(key, first)
-    _pick(source, "C")  # a newer pick, and then the default login: neither moves this session
-    store.set_new_sessions(_source(source), store.DEFAULT)
+    c, _ = _pick(source, "C")  # a newer pick, and then no pick at all: neither moves it
+    store.remove(_source(source), c)
     await _idle_out(key, monkeypatch)
     launched = len(configs)
     nxt = ident()
@@ -188,6 +205,7 @@ async def test_a_session_without_an_assignment_stays_on_the_default_login(
     """An API session created before this shipped has no row. Relaunched in either mode after an
     account is picked, it runs on the default login, as it always did."""
     monkeypatch.setattr(native_runtime, "WORKER_IDLE_TIMEOUT", 0.5)
+    _pick("claude", "A")  # #2499: a create needs a pick; the row is then dropped as if older
     op = ident()
     key = (await runtime.create_session(ENGINES["claude"], str(project), operation_id=op))[
         "session_key"
@@ -240,8 +258,8 @@ async def test_a_refused_account_at_create_writes_no_session_and_leaks_no_slot(
     # A replay of the same operation resolves to the same account and is refused the same way.
     with pytest.raises(runtime.StructuredError):
         await runtime.create_session(ENGINES["claude"], str(project), operation_id=op)
-    # The one slot was handed back: a session on the default login starts.
-    store.set_new_sessions(_source("claude"), store.DEFAULT)
+    # The one slot was handed back: a session on a sound account starts.
+    _pick("claude", "C")
     await runtime.create_session(ENGINES["claude"], str(project), operation_id=ident())
     assert len(host.launches) == 1
 
@@ -267,7 +285,7 @@ async def test_a_refused_account_at_the_first_generation_reserves_no_ownership(
         native_ownership.source_identity(_source("claude"))
     ).pending
     assert not host.launches and not configs
-    store.set_new_sessions(_source("claude"), store.DEFAULT)
+    _pick("claude", "C")
     await runtime.create_session(ENGINES["claude"], str(project), operation_id=ident())
     assert len(host.launches) == 1  # the slot was not leaked
 
@@ -413,12 +431,16 @@ def fresh_models(monkeypatch):
 def test_the_model_list_is_asked_on_the_new_session_account(host, configs, fresh_models, source):
     """A signed-out default home lists generic aliases; the account a new session starts on lists
     its own plan. The list is that account's, cached per account, so a pick change shows the new
-    account's list and a pick back to the default shows the default's again."""
-    assert not {m for m in _offered(source) if m.startswith("fake-on-")}
+    account's list. With nothing picked (#2499) nothing is listed, with the create's reason."""
+    from agent_sessions import native_models
+
+    listing = native_models.models(registry.get(ENGINES[source]))
+    assert listing.status == "unavailable" and "no account is picked" in listing.reason
     account, _home = _pick(source, "B")
     assert f"fake-on-{account}" in _offered(source)
-    store.set_new_sessions(_source(source), store.DEFAULT)
-    assert not {m for m in _offered(source) if m.startswith("fake-on-")}
+    other, _home = _pick(source, "C")
+    offered = _offered(source)
+    assert f"fake-on-{other}" in offered and f"fake-on-{account}" not in offered
     assert _assignments() == {}  # reading the list chose nothing
 
 
@@ -482,11 +504,12 @@ def _switch_pick_during_discovery(monkeypatch, source: str, to: str) -> list[str
 async def test_a_pick_changed_during_the_model_probe_refuses_what_the_new_login_lacks(
     host, project, configs, fresh_models, monkeypatch, source
 ):
-    """Account B offers `fake-on-B` at effort `high`; the pick moves back to the default login
-    while the probe runs. The session is recorded on the default login, which offers neither, so
-    the create is refused and nothing starts on a model its login was not seen to offer."""
+    """Account B offers `fake-on-B` at effort `high`; the pick moves to account C while the probe
+    runs. The session is recorded on C, which offers neither, so the create is refused and
+    nothing starts on a model its login was not seen to offer."""
     account, _home = _pick(source, "B")
-    probed = _switch_pick_during_discovery(monkeypatch, source, store.DEFAULT)
+    other = store.add(_source(source), "C")["id"]
+    probed = _switch_pick_during_discovery(monkeypatch, source, other)
     with pytest.raises(runtime.StructuredError) as refused:
         await runtime.create_session(
             ENGINES[source],
@@ -496,7 +519,7 @@ async def test_a_pick_changed_during_the_model_probe_refuses_what_the_new_login_
             effort="high",
         )
     assert refused.value.status == 422 and not host.launches
-    assert probed == ["account", "default"]  # validated on B, re-checked on the recorded login
+    assert probed == ["account", "account"]  # validated on B, re-checked on the recorded C
     assert frames(project) == []
 
 
@@ -505,12 +528,11 @@ async def test_a_pick_changed_during_the_model_probe_refuses_what_the_new_login_
 async def test_a_pick_changed_during_the_model_probe_runs_on_the_recorded_account(
     host, project, configs, fresh_models, monkeypatch, source
 ):
-    """The pick moves from the default login to account B while the probe runs. The model and
-    effort both logins offer pass the re-check on B, and the session runs on B — the account it
-    was recorded on and its list was checked against."""
+    """The pick moves from account A to account B while the probe runs. The model and effort
+    both logins offer pass the re-check on B, and the session runs on B — the account it was
+    recorded on and its list was checked against."""
     prov = _source(source)
-    rec = agent_accounts.recipe(prov.manifest.accounts_kind)
-    agent_accounts.default_home(rec, {}).mkdir(parents=True, exist_ok=True)
+    _pick(source, "A")
     account = store.add(prov, "B")["id"]
     home = agent_accounts.home(prov.engine_id, account)
     probed = _switch_pick_during_discovery(monkeypatch, source, account)
@@ -520,7 +542,7 @@ async def test_a_pick_changed_during_the_model_probe_runs_on_the_recorded_accoun
             ENGINES[source], str(project), operation_id=ident(), model=model, effort=effort
         )
     )["session_key"]
-    assert probed == ["default", "account"]
+    assert probed == ["account", "account"]
     assert _assignments()[key]["account"] == account
     turn = ident()
     await runtime.submit_turn(key, operation_id=turn, text="hi")

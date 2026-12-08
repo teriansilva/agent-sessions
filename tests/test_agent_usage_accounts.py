@@ -18,6 +18,8 @@ import pytest
 from agent_sessions import agent_account_store, agent_accounts
 from agent_sessions import agent_usage as au
 
+pytestmark = pytest.mark.real_accounts
+
 FIXTURES = Path(__file__).parent / "fixtures"
 BUDGETS = {"threshold_pct": 90, "notify": True, "engines": {}}
 RESET = 1_900_000_000.0
@@ -210,6 +212,24 @@ def test_each_account_is_asked_on_its_own_login_and_kept_under_its_own_key(tmp_p
     # A home `problems()` rejects is never spawned in; its row says which entry, nothing more.
     assert reports["claude@a-2"]["windows"] == []
     assert reports["claude@a-2"]["error"].startswith("login.json")
+
+
+def test_an_adopted_default_login_is_asked_only_as_its_account(tmp_path, two_accounts, monkeypatch):
+    """#2499: once adopted, the default home is signed out and its login is an account: the sweep
+    asks the account, never the default home (no figures, no access check), and no default row
+    is built."""
+    adopted = {**_pool(active="a-1"), "default": False}
+    monkeypatch.setattr(au, "account_pools", lambda engines=None: {"claude": adopted})
+    asked = []
+    monkeypatch.setitem(au.ACCESS_CHECKS, "claude", lambda: asked.append(1) or au.Access(True))
+    store = tmp_path / "usage.json"
+    au.refresh(path=store, engines=["claude"], budgets=BUDGETS)
+    reports = au.load(store)["reports"]
+    assert "claude" not in reports
+    assert reports["claude@a-1"]["email"] == "a-1@example.com"
+    assert asked == []
+    rows = au.build_account_rows(reports, BUDGETS, 0.0, pools={"claude": adopted})["claude"]
+    assert [r["account"]["id"] for r in rows] == ["a-1", "a-2"]
 
 
 def test_a_removed_accounts_figures_are_pruned_and_an_unread_pool_keeps_its_own(

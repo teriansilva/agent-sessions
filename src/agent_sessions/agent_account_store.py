@@ -3,19 +3,24 @@
 `agent_accounts` builds and checks one account's home; this module is the record around it:
 
 * **the pool** — per agent, an ordered list of accounts the operator added (id, label, when);
-* **the new-session pick** — which account a NEW session of that agent starts on, ``default``
-  (the login the CLI already has) unless the operator chose one;
+* **the new-session pick** — which account a NEW session of that agent starts on. There is no
+  ``default`` pick (#2499): with no pick, a new session is refused until the operator picks or
+  adds an account, or adopts the login the CLI already has (`agent_account_adopt`);
 * **assignments** — which account each session was started on, so its every relaunch uses the
-  same login.
+  same login;
+* **the legacy binding** (#2499) — the account the default login was adopted into. Sessions
+  recorded as ``default``, and sessions with no record, resolve through it.
 
 The rules (docs/invariants/agent-accounts.md):
 
 * **An agent whose manifest declares no account kind never reads this store**, and its launch
   environment is byte-identical to one before accounts existed (`for_launch` returns None first).
-* **A session's account is fixed when it is created**, ``default`` included: a new session's
-  choice is recorded whatever it is. A resume uses its assignment; a session with none predates
-  accounts, ran on the default login and stays there. Changing an existing session's account is a
-  cross-account resume, which only the real-CLI proof can show is safe, so it is not offered here.
+* **A session's account is fixed when it is created**: a new session's choice is recorded. A
+  resume uses its assignment; a session recorded as ``default`` (before #2499) or with none
+  predates accounts and ran on the default login: it stays there until that login is adopted, and
+  then resolves to the adopted account through the legacy binding (the same login file, moved).
+  Changing an existing session's account is a cross-account resume, which only the real-CLI
+  proof can show is safe, so it is not offered here.
 * **Doubt refuses, never falls back.** An assignment to an account that was removed, a home that
   `agent_accounts.problems` rejects, or a store that cannot be read refuses the launch. Starting
   such a session on another login would bill the wrong account and could lose its history.
@@ -25,7 +30,11 @@ The rules (docs/invariants/agent-accounts.md):
   vendor's CLI wrote. Whether an account is signed in is asked of the CLI by its exit status
   (`signed_in`); nothing it prints is read.
 
-Stored at ``<accounts dir>/state.json`` (0600, in the 0700 accounts directory).
+Stored at ``<accounts dir>/state.json`` (0600, in the 0700 accounts directory). A pool without
+a pick has no ``new_sessions`` key; a store written before #2499 that says ``default`` reads as no
+pick, and its first rewrite keeps a one-time copy of the old document (`BACKUP`, labels and ids
+only). The document stays version 1 and every #2499 field is additive, so an older build still
+reads it (a missing pick is its ``default``).
 """
 
 from __future__ import annotations
@@ -45,10 +54,20 @@ from . import agent_accounts, agent_tokens
 from .atomicjson import atomic_write_json, json_write_lock
 
 VERSION = 1
+#: The one-time copy of a store written before #2499, kept by its first rewrite.
+BACKUP = "state.json.pre-2499"
 #: The operator expects two or three; five bounds the probe load P2 adds per account (#1820).
 MAX_ACCOUNTS = 5
 LABEL_MAX = 40
 DEFAULT = "default"
+#: Why a new session of an agent with no pick does not start (#2499). Labels only.
+NO_PICK = (
+    "no account is picked for new sessions of this agent: pick or add one, or adopt its current "
+    "login, in Settings → Agents → Accounts"
+)
+#: Why a legacy session (recorded as ``default`` or never assigned) does not start while an
+#: adoption of the default login is unfinished.
+ADOPTING = "adopting the default login did not finish: finish it in Settings → Agents → Accounts"
 #: How long `signed_in` waits for a vendor's status command.
 STATUS_TIMEOUT_S = 20
 
@@ -130,6 +149,15 @@ def _valid(doc: object) -> bool:
             return False
         if not isinstance(pool.get("new_sessions", DEFAULT), str):
             return False
+        if not isinstance(pool.get("legacy", ""), str):
+            return False
+        journal = pool.get("adopting")
+        if journal is not None and not (
+            isinstance(journal, dict)
+            and isinstance(journal.get("id"), str)
+            and isinstance(journal.get("label"), str)
+        ):
+            return False
         for acc in pool["accounts"]:
             if not isinstance(acc, dict) or not isinstance(acc.get("id"), str):
                 return False
@@ -173,6 +201,7 @@ def _mutate(fn):
                 doc = _read()
             except AccountRefused as exc:
                 raise StoreError(exc.detail) from None
+            _migrate(doc)
             out = fn(doc)
             _write(doc)
             return out
@@ -180,8 +209,46 @@ def _mutate(fn):
         raise StoreError("the account store cannot be written") from exc
 
 
+def _migrate(doc: dict) -> None:
+    """#2499: a pick of ``default`` becomes no pick. Before the first such rewrite the old document
+    is copied once to `BACKUP` (0600, beside it): labels, ids and assignments, never a login."""
+    stale = [p for p in doc["engines"].values() if p.get("new_sessions") == DEFAULT]
+    if not stale:
+        return
+    backup = _path().with_name(BACKUP)
+    if not os.path.lexists(backup):
+        atomic_write_json(backup, json.loads(json.dumps(doc)))
+    for p in stale:
+        del p["new_sessions"]
+
+
+def pick_of(pool: Mapping | None) -> str | None:
+    """The account a new session of this pool starts on, or None: no pick, a pre-#2499 ``default``,
+    or an account no longer in the pool."""
+    if not pool:
+        return None
+    pick = pool.get("new_sessions")
+    if not isinstance(pick, str) or pick == DEFAULT:
+        return None
+    return pick if any(a["id"] == pick for a in pool.get("accounts", [])) else None
+
+
+def legacy_of(pool: Mapping | None) -> str | None:
+    """The account the default login was adopted into (#2499), or None (not adopted)."""
+    value = (pool or {}).get("legacy")
+    return value if isinstance(value, str) and value else None
+
+
+def _no_pick(engine: str) -> None:
+    """A new session of ``engine`` while nothing is picked: refused (#2499), before anything is
+    recorded. One function, so the test suite's conftest can keep the tests that are not about
+    accounts on the pre-#2499 default login (it makes this return, and the launch then resolves
+    like a legacy session); the account suites run it as it is."""
+    raise AccountRefused(NO_PICK)
+
+
 def _pool(doc: dict, engine: str) -> dict:
-    return doc["engines"].setdefault(engine, {"accounts": [], "new_sessions": DEFAULT})
+    return doc["engines"].setdefault(engine, {"accounts": []})
 
 
 def _label(value: object) -> str:
@@ -218,9 +285,11 @@ def listing(prov) -> dict:
     """One agent's pool as the API shows it: labels, ids and health, never a path or a login."""
     rec = _recipe_for(prov)
     try:
-        pool = _read()["engines"].get(prov.engine_id) or {"accounts": [], "new_sessions": DEFAULT}
+        pool = _read()["engines"].get(prov.engine_id) or {"accounts": []}
     except AccountRefused as exc:
         return {"engine": prov.engine_id, "error": exc.detail, "accounts": []}
+    from . import agent_account_adopt
+
     shared = agent_accounts.default_home(rec)
     rows = []
     for acc in pool["accounts"]:
@@ -232,26 +301,34 @@ def listing(prov) -> dict:
                 "created_at": acc.get("created_at"),
                 "problems": agent_accounts.problems(rec, home, shared),
                 "token": agent_tokens.stored(prov.engine_id, acc["id"]),
+                "adopted": bool(acc.get("adopted")),
             }
         )
+    journal = pool.get("adopting")
     return {
         "engine": prov.engine_id,
-        "new_sessions": pool.get("new_sessions", DEFAULT),
+        # #2499: an account id, or None (nothing picked: new sessions are refused).
+        "new_sessions": pick_of(pool),
         "max_accounts": MAX_ACCOUNTS,
         "accounts": rows,
-        # #2515: whether this agent's sign-in keeps a long-lived token, and whether the default
-        # login has one. Booleans only.
+        # #2515: whether this agent's sign-in keeps a long-lived token. Boolean only.
         "token_signin": bool(rec.token_login),
-        "default_token": agent_tokens.stored(prov.engine_id, DEFAULT),
+        # #2499: the account the default login was adopted into, an unfinished adoption's label,
+        # and whether the default login can be adopted now (with the reason when not).
+        "legacy": legacy_of(pool),
+        "adopting": {"label": journal["label"]} if journal else None,
+        "adopt": agent_account_adopt.availability(prov, rec, pool),
     }
 
 
 def usage_view(prov) -> dict | None:
     """What the usage sweep needs of one agent's pool (#2331): the recipe, the account new
-    sessions start on, and each account's id and label. None for an agent without an account kind
+    sessions start on, each account's id and label, and whether the default login is still asked
+    (``default``: only until it is adopted, #2499). None for an agent without an account kind
     (before any read, as `for_launch`) or when the store cannot be read: the sweep then asks the
-    default login only, exactly as before accounts existed. A pick naming a removed account is
-    the default, as `remove` makes it."""
+    default login only, exactly as before accounts existed. ``active`` is the pick; with none, the
+    adopted account, and before any adoption the default login, which legacy sessions still run
+    on."""
     rec = agent_accounts.recipe(getattr(prov.manifest, "accounts_kind", "none"))
     if rec is None:
         return None
@@ -260,10 +337,10 @@ def usage_view(prov) -> dict | None:
     except AccountRefused:
         return None
     accounts = [{"id": a["id"], "label": a["label"]} for a in pool.get("accounts", [])]
-    active = pool.get("new_sessions", DEFAULT)
-    if active != DEFAULT and active not in {a["id"] for a in accounts}:
-        active = DEFAULT
-    return {"recipe": rec, "active": active, "accounts": accounts}
+    ids = {a["id"] for a in accounts}
+    legacy = legacy_of(pool)
+    active = pick_of(pool) or (legacy if legacy in ids else None) or DEFAULT
+    return {"recipe": rec, "active": active, "accounts": accounts, "default": legacy is None}
 
 
 def add(prov, label: object) -> dict:
@@ -337,8 +414,10 @@ def reorder(prov, order: object) -> None:
 def remove(prov, account_id: str) -> None:
     """Forget an account. Its home stays on disk, and sessions assigned to it refuse to launch
     rather than start on another login, for good: `add` never adopts an existing home or id, so a
-    re-added label is a new account those sessions never resolve to. A new-session pick of it
-    falls back to the default."""
+    re-added label is a new account those sessions never resolve to. A new-session pick of it is
+    cleared: new sessions refuse until the operator picks again (#2499), never the default login.
+    A legacy binding to it stays, so the default login's old sessions refuse too, rather than
+    falling back to the default home or to a later login."""
     _recipe_for(prov)
 
     def change(doc):
@@ -346,7 +425,7 @@ def remove(prov, account_id: str) -> None:
         _find(pool, account_id)
         pool["accounts"] = [a for a in pool["accounts"] if a["id"] != account_id]
         if pool.get("new_sessions") == account_id:
-            pool["new_sessions"] = DEFAULT
+            del pool["new_sessions"]
 
     _mutate(change)
     # Its sessions refuse for good, so its token can open nothing any more (#2515).
@@ -354,50 +433,64 @@ def remove(prov, account_id: str) -> None:
 
 
 def set_new_sessions(prov, account_id: object) -> None:
-    """Which account new sessions of this agent start on: an account id, or ``default``."""
+    """Which account new sessions of this agent start on: an account in its pool. Never
+    ``default`` (#2499): the default login is adopted into an account, not picked."""
     _recipe_for(prov)
-    if not isinstance(account_id, str):
-        raise StoreError("name an account, or default")
+    if not isinstance(account_id, str) or account_id == DEFAULT:
+        raise StoreError("name an account")
 
     def change(doc):
         pool = _pool(doc, prov.engine_id)
-        if account_id != DEFAULT:
-            _find(pool, account_id)
+        _find(pool, account_id)
         pool["new_sessions"] = account_id
 
     _mutate(change)
 
 
-def assignment(keys: Iterable[str]) -> str | None:
-    """The account a session was started on, or None (the default login, recorded or not).
-    Never raises."""
-    try:
-        rows = _read()["assignments"]
-    except AccountRefused:
-        return None
-    for key in keys:
-        row = rows.get(key)
-        if row is not None:
-            return None if row["account"] == DEFAULT else row["account"]
-    return None
+def _held(doc: dict, keys: Iterable[str]) -> str | None:
+    """The account recorded under the first of ``keys`` that has a row (``default`` included), or
+    None when none has."""
+    rows = doc["assignments"]
+    return next((rows[k]["account"] for k in keys if k in rows), None)
+
+
+def _resolve(doc: dict, engine: str, held: str | None) -> str | None:
+    """The account a recorded (or unrecorded) session runs on: its own account, or, for a session
+    recorded as ``default`` or never assigned, the account the default login was adopted into
+    (#2499). None: the default login, which only such a legacy session still runs on, and only
+    until it is adopted. Raises :class:`AccountRefused` for a legacy session while an adoption is
+    unfinished: its login may already have left the default home."""
+    if held is not None and held != DEFAULT:
+        return held
+    pool = doc["engines"].get(engine) or {}
+    if pool.get("adopting"):
+        raise AccountRefused(ADOPTING)
+    return legacy_of(pool)
 
 
 def session_account(prov, key: str) -> dict:
-    """Which login a session runs on, for its Sign-in button (#2515): ``{"account", "label"}``,
-    ``default`` for the default login (recorded or never assigned) and for an account that was
-    removed (its session refuses anyway; signing in the default is the useful offer). Labels and
-    ids only."""
+    """Which login a session runs on, for its Sign-in button (#2515): ``{"account", "label"}``.
+    ``default`` for the default login, which only a legacy session (recorded as ``default`` or
+    never assigned) still runs on, and only until it is adopted (#2499); after that, the account
+    it was adopted into. An account that was removed answers a `StoreError`: its sessions refuse,
+    and no other login is the right one to sign in. Labels and ids only."""
     _recipe_for(prov)
-    account_id = assignment([key]) if isinstance(key, str) and 0 < len(key) <= 200 else None
-    if account_id is not None:
-        try:
-            pool = _read()["engines"].get(prov.engine_id) or {"accounts": []}
-        except AccountRefused:
-            pool = {"accounts": []}
-        acc = next((a for a in pool["accounts"] if a["id"] == account_id), None)
-        if acc is not None:
-            return {"account": acc["id"], "label": acc["label"]}
-    return {"account": DEFAULT, "label": "default login"}
+    try:
+        doc = _read()
+    except AccountRefused as exc:
+        raise StoreError(exc.detail) from None
+    held = _held(doc, [key]) if isinstance(key, str) and 0 < len(key) <= 200 else None
+    try:
+        account_id = _resolve(doc, prov.engine_id, held)
+    except AccountRefused as exc:
+        raise StoreError(exc.detail) from None
+    if account_id is None:
+        return {"account": DEFAULT, "label": "default login"}
+    pool = doc["engines"].get(prov.engine_id) or {"accounts": []}
+    acc = next((a for a in pool["accounts"] if a["id"] == account_id), None)
+    if acc is None:
+        raise StoreError("this session's account was removed")
+    return {"account": acc["id"], "label": acc["label"]}
 
 
 # --- the launch ----------------------------------------------------------------------------------
@@ -410,49 +503,53 @@ def for_launch(
     new: bool,
     base_env: Mapping[str, str] | None = None,
 ) -> Launch | None:
-    """The account this launch runs on, or None for the default login.
+    """The account this launch runs on, or None for the default login (a legacy session's, until
+    that login is adopted, #2499).
 
     ``keys`` are the session's identities, logical first (``engine:native``, then the runtime key
     where it differs); a new session's choice is recorded under each, so a placeholder-keyed
-    launch and its later resume under the adopted id both find it. Raises :class:`AccountRefused`
-    when the session must not start. Synchronous file I/O: call it off the event loop.
+    launch and its later resume under the adopted id both find it. A new session with no pick is
+    refused (`NO_PICK`) and records nothing. Raises :class:`AccountRefused` when the session must
+    not start. Synchronous file I/O: call it off the event loop.
     """
     rec = agent_accounts.recipe(getattr(prov.manifest, "accounts_kind", "none"))
     if rec is None:
         return None  # before any read: an agent without accounts is untouched
     engine = prov.engine_id
     keys = [k for k in dict.fromkeys(keys) if k]
-    if new:
-        account_id = _record_new(engine, keys)
-    else:
-        doc = _read()
-        account_id = next(
-            (doc["assignments"][k]["account"] for k in keys if k in doc["assignments"]), None
-        )
-    if account_id is None or account_id == DEFAULT:
-        return None  # never assigned (an older session), or created on the default login
+    held = _record_new(engine, keys) if new else _held(_read(), keys)
+    doc = _read()
+    account_id = _resolve(doc, engine, held)
+    if account_id is None:
+        return None  # a legacy session on the default login, not adopted yet
+    legacy = held is None or held == DEFAULT
     return _usable(
         rec,
         engine,
         account_id,
-        _read(),
+        doc,
         base_env,
-        removed="this session's account was removed; start a new session",
+        removed=(
+            "this session's login was adopted into an account that was removed; start a new session"
+            if legacy
+            else "this session's account was removed; start a new session"
+        ),
     )
 
 
 def for_new_session(prov, *, base_env: Mapping[str, str] | None = None) -> Launch | None:
     """The account a NEW session of this agent would start on, recording nothing: for a read
     that must see what that session's login will see, such as an API client's model list (asked
-    of the source agent's CLI, `native_models`). None for the default login, and before any read
-    for an agent without an account kind (as `for_launch`). Raises :class:`AccountRefused` where a
-    create would refuse: an unreadable store, a home `problems()` rejects. Synchronous file I/O."""
+    of the source agent's CLI, `native_models`). None only before any read for an agent without an
+    account kind (as `for_launch`). Raises :class:`AccountRefused` where a create would refuse: an
+    unreadable store, no pick (#2499), a home `problems()` rejects. Synchronous file I/O."""
     rec = agent_accounts.recipe(getattr(prov.manifest, "accounts_kind", "none"))
     if rec is None:
         return None
     doc = _read()
-    pick = (doc["engines"].get(prov.engine_id) or {}).get("new_sessions", DEFAULT)
-    if pick == DEFAULT:
+    pick = pick_of(doc["engines"].get(prov.engine_id))
+    if pick is None:
+        _no_pick(prov.engine_id)
         return None
     return _usable(
         rec,
@@ -489,25 +586,25 @@ def _record_new(engine: str, keys: list[str]) -> str:
     """Fix a new session's account: the agent's new-session pick, recorded under every key in
     the same write that reads the pick, so a pick changed concurrently cannot split the two.
 
-    Every choice is recorded and kept, ``default`` included, pool or no pool. A session's account
-    is fixed only if its choice is durable: a session created on the default login and relaunched
-    before it wrote history is otherwise indistinguishable from one never assigned, and would take
-    whatever the pick had become meanwhile, including a pick made after the first account was
-    added (Hermes on #2048 and #2122). So nothing here deletes a row by age, and a launch whose
-    choice cannot be recorded is refused rather than started unrecorded. A key that already has an
-    assignment keeps it."""
-    doc = _read()
-    held = next((doc["assignments"][k]["account"] for k in keys if k in doc["assignments"]), None)
+    Every choice is recorded and kept. A session's account is fixed only if its choice is
+    durable: a session relaunched before it wrote history must not take whatever the pick had
+    become meanwhile (Hermes on #2048 and #2122). So nothing here deletes a row by age, and a
+    launch whose choice cannot be recorded is refused rather than started unrecorded. A key that
+    already has an assignment keeps it, ``default`` included (a session created on the default
+    login before #2499, resolved like any legacy session). With no pick (#2499) nothing is
+    recorded and the launch is refused (`NO_PICK`)."""
+    held = _held(_read(), keys)
     if held is not None:
         return held  # a new session relaunched before it wrote history keeps its first account
 
     def change(doc):
-        held = next(
-            (doc["assignments"][k]["account"] for k in keys if k in doc["assignments"]), None
-        )
+        held = _held(doc, keys)
         if held is not None:
             return held
-        pick = (doc["engines"].get(engine) or {}).get("new_sessions", DEFAULT)
+        pick = pick_of(doc["engines"].get(engine))
+        if pick is None:
+            _no_pick(engine)
+            return None
         now = round(time.time())
         for key in keys:
             doc["assignments"][key] = {"account": pick, "at": now}
@@ -521,9 +618,19 @@ def _record_new(engine: str, keys: list[str]) -> str:
 
 def for_signin(prov, account_id: str) -> Launch:
     """The account a sign-in runs on: it must be in the pool and its home sound. ``default``
-    (#2515) is the agent's default login, in the vendor's own home."""
+    (#2515) is the agent's default login, in the vendor's own home: only while legacy sessions
+    still run on it, that is until it is adopted, and never during an unfinished adoption (a
+    sign-in there would put a second login where the first may just have left, #2499)."""
     rec = _recipe_for(prov)
     if account_id == DEFAULT:
+        try:
+            pool = _read()["engines"].get(prov.engine_id) or {}
+        except AccountRefused as exc:
+            raise StoreError(exc.detail) from None
+        if pool.get("adopting"):
+            raise StoreError(ADOPTING)
+        if legacy_of(pool) is not None:
+            raise StoreError("the default login was adopted into an account; sign in there")
         return Launch(
             engine=prov.engine_id,
             account_id=DEFAULT,

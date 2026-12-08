@@ -17,6 +17,8 @@ import pytest
 from agent_sessions import agent_accounts
 from agent_sessions.plugins import FIRST_PARTY_DIR, kinds, manifest
 
+pytestmark = pytest.mark.real_accounts
+
 KINDS = sorted(kinds.ACCOUNT_KINDS)
 
 
@@ -60,6 +62,8 @@ def test_every_recipe_is_well_formed(kind):
         assert "/" not in name and name not in (".", ".."), name
     # A launch must not be able to lose its own home variable to the scrub list.
     assert rec.home_env not in rec.clear_env
+    # #2499: what adoption moves is a login entry the recipe already keeps private.
+    assert set(rec.adopt_move) <= set(rec.private)
 
 
 def test_an_unknown_kind_has_no_recipe():

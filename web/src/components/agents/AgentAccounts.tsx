@@ -12,8 +12,10 @@ import s from "./AgentAccounts.module.css";
  *
  *  Several logins of one agent. Each lives in a home only the vendor's CLI writes; BattleLab keeps
  *  a label and asks the CLI whether it is signed in. For an agent whose sign-in mints a long-lived
- *  token (#2515, Claude), BattleLab keeps that token encrypted, the default login's included. A NEW session starts on the account picked
- *  here and keeps it; a running or older session never changes account from this page.
+ *  token (#2515, Claude), BattleLab keeps that token encrypted. A NEW session starts on the account
+ *  picked here and keeps it; a running or older session never changes account from this page.
+ *  There is no "default login" choice (#2499): the login the CLI already has is offered for
+ *  adoption (its login file moves into a new account), and with nothing picked new sessions refuse.
  *
  *  Renders nothing for an agent the server does not list (its manifest names no account kind), so
  *  the section appears only once an agent is proven to hold several logins. */
@@ -37,9 +39,9 @@ export function AgentAccounts({
   /** Every account's usage row (#2331), from `/api/agents/usage`'s `accounts`. */
   usage?: AgentUsageRow[];
   threshold?: number;
-  /** The pool changed (a pick, a removal, a rename, an add): re-read usage, because the agent's
-   *  row may now be another account's — removing the picked account moves new sessions to the
-   *  default login on the server (Hermes on #2340) — and the labels it shows may have changed. */
+  /** The pool changed (a pick, a removal, a rename, an add, an adoption): re-read usage, because
+   *  the agent's row may now be another account's (Hermes on #2340) and the labels it shows may
+   *  have changed. */
   onChanged?: () => void;
 }) {
   const [pool, setPool] = useState<AgentAccountPool | null>(null);
@@ -48,6 +50,8 @@ export function AgentAccounts({
   const [signingIn, setSigningIn] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState<string | null>(null);
+  const [adopting, setAdopting] = useState(false);
+  const [adopted, setAdopted] = useState<{ label: string; signed: boolean | null } | null>(null);
 
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
@@ -106,17 +110,35 @@ export function AgentAccounts({
   if (!pool) return null;
   const usageOf = (id: string) => usage?.find((r) => r.account?.id === id);
   const emailOf = (id: string) => usageOf(id)?.account?.email ?? null;
-  const defaultUsage = usageOf(DEFAULT);
-  // The click shows at once; a refused save puts the stored choice back (`choose`).
-  const pick = picking ?? pool.new_sessions ?? DEFAULT;
+  // The click shows at once; a refused save puts the stored choice back (`choose`). There is no
+  // "default" pick (#2499): with nothing picked, no radio is checked and new sessions refuse.
+  const pick = picking ?? pool.new_sessions ?? null;
   const max = pool.max_accounts ?? 5;
   const full = pool.accounts.length >= max;
+  const empty = pool.accounts.length === 0;
+  const canAdopt = !!pool.adopt?.available && !pool.adopting && !pool.legacy;
+  const adopt = async (name: string) => {
+    setBusy(true);
+    setError(null);
+    setAdopted(null);
+    try {
+      const r = await api.adoptAgentAccount(engine, name);
+      setPool(r);
+      setAdopted({ label: r.adopted.label, signed: r.signed_in });
+      setAdopting(false);
+      onChanged?.();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className={p.stack} data-testid="agent-accounts">
       <p className={s.lede}>
-        Sign in to more than one {label} account. New sessions start on the account you choose
-        below and keep it; a session that is already running stays on its own account.
+        Every new {label} session runs on an account you pick here and keeps it; a session that is
+        already running stays on its own account.
       </p>
       {pool.error && (
         <p className={`${p.note} ${p.error}`} role="alert">
@@ -128,131 +150,135 @@ export function AgentAccounts({
           {error}
         </p>
       )}
+      {adopted && (
+        <p className={p.note} role="status" data-testid="adopted">
+          Adopted as “{adopted.label}”.{" "}
+          {adopted.signed === true
+            ? "Signed in: new sessions and the sessions from before accounts run on it."
+            : "The sign-in could not be confirmed: use Check on the account below."}
+        </p>
+      )}
 
-      <fieldset className={s.pick} disabled={busy}>
-        <legend>New sessions start on</legend>
-        <label className={p.check}>
-          <input
-            type="radio"
-            name={`new-${engine}`}
-            checked={pick === DEFAULT}
-            onChange={() => void choose(DEFAULT)}
-          />
-          <span>
-            Default login
-            {emailOf(DEFAULT) ? <span className={s.email}> · {emailOf(DEFAULT)}</span> : null}
-          </span>
-        </label>
-        {pool.accounts.map((a) => (
-          <label key={a.id} className={p.check}>
-            <input
-              type="radio"
-              name={`new-${engine}`}
-              checked={pick === a.id}
-              disabled={(a.problems?.length ?? 0) > 0}
-              onChange={() => void choose(a.id)}
-            />
-            <span>
-              {a.label}
-              {emailOf(a.id) && emailOf(a.id) !== a.label ? (
-                <span className={s.email}> · {emailOf(a.id)}</span>
-              ) : null}
-            </span>
-          </label>
-        ))}
-      </fieldset>
-
-      <ul className={s.list} aria-label={`${label} accounts`}>
-        <li className={s.row} data-testid="account-default">
-          <div className={s.who}>
-            <span className={s.name}>Default login</span>
-            {emailOf(DEFAULT) ? (
-              <span className={s.email} data-testid="account-email">
-                {emailOf(DEFAULT)}
-                {defaultUsage?.plan ? ` · ${defaultUsage.plan}` : ""}
-              </span>
-            ) : null}
-            <span className={s.meta}>
-              {pool.token_signin
-                ? pool.default_token
-                  ? `Signed in through BattleLab: kept for a year.`
-                  : `The login ${label} already has. Sign in here and BattleLab keeps it for a year, so it no longer expires every day.`
-                : `The login ${label} already has. BattleLab never changes it.`}
-            </span>
-            {pool.token_signin && <SignedState signed={signed[DEFAULT]} />}
+      {pool.adopting && (
+        <div className={s.card} data-testid="adopt-unfinished">
+          <span className={s.name}>Adopting “{pool.adopting.label}” did not finish</span>
+          <p className={s.meta}>
+            Sessions from before accounts will not open until it does. Finishing moves whatever is
+            left of the current login into the account; it refuses while {label} runs on that login.
+          </p>
+          <div className={s.actions}>
+            <button
+              className={button.primary}
+              type="button"
+              disabled={busy}
+              onClick={() => void adopt(pool.adopting!.label)}
+            >
+              Finish adopting
+            </button>
           </div>
-          {pool.token_signin && (
-            <div className={s.actions}>
-              <button
-                className={button.primary}
-                type="button"
-                disabled={busy || signingIn === DEFAULT}
-                onClick={() => setSigningIn(DEFAULT)}
-              >
-                Sign in
+        </div>
+      )}
+
+      {empty ? (
+        <div className={s.card} data-testid="accounts-empty">
+          <span className={s.name}>No {label} account yet</span>
+          <p className={s.meta}>
+            New {label} sessions are refused until there is one.{" "}
+            {canAdopt
+              ? `Adopt the login ${label} already has, or add an account and sign in.`
+              : "Add an account and sign in."}
+          </p>
+          <div className={s.actions}>
+            {canAdopt && (
+              <button className={button.primary} type="button" disabled={busy} onClick={() => setAdopting(true)}>
+                Adopt current login
               </button>
-              <button
-                className={button.ghost}
-                type="button"
-                disabled={busy || signed[DEFAULT] === "checking"}
-                onClick={() => void check(DEFAULT)}
-              >
-                Check
-              </button>
-            </div>
+            )}
+            <button
+              className={canAdopt ? button.ghost : button.primary}
+              type="button"
+              disabled={busy || full}
+              onClick={() => document.getElementById(`new-account-${engine}`)?.focus()}
+            >
+              Add account
+            </button>
+          </div>
+        </div>
+      ) : (
+        <fieldset className={s.pick} disabled={busy}>
+          <legend>New sessions start on</legend>
+          {pick === null && (
+            <p className={`${p.note} ${p.error}`} role="alert" data-testid="no-pick">
+              Nothing is picked: new {label} sessions are refused until you choose an account.
+            </p>
           )}
-          {defaultUsage ? (
-            <div className={s.usage}>
-              <UsageWindows row={defaultUsage} threshold={threshold} compact />
-            </div>
-          ) : null}
-          {signingIn === DEFAULT && (
-            <div className={s.signin}>
-              <p className={s.meta}>
-                The vendor&apos;s own sign-in, for the default login. Nothing in this terminal is kept
-                or shown to HQ, except the login itself, which BattleLab keeps encrypted.
-              </p>
-              <SignInTerminal
-                target={accountSignIn(engine, DEFAULT)}
-                onEnded={() => {
-                  void check(DEFAULT);
-                  setNonce((n) => n + 1);
-                }}
+          {pool.accounts.map((a) => (
+            <label key={a.id} className={p.check}>
+              <input
+                type="radio"
+                name={`new-${engine}`}
+                checked={pick === a.id}
+                disabled={(a.problems?.length ?? 0) > 0}
+                onChange={() => void choose(a.id)}
               />
-              <div className={p.row}>
-                <button className={button.ghost} type="button" onClick={() => setSigningIn(null)}>
-                  Close sign-in
-                </button>
-              </div>
-            </div>
-          )}
-        </li>
-        {pool.accounts.map((a) => (
-          <AccountRow
-            key={a.id}
-            engine={engine}
-            agentLabel={label}
-            tokenSignin={!!pool.token_signin}
-            account={a}
-            usage={usageOf(a.id)}
-            threshold={threshold}
-            signed={signed[a.id]}
-            busy={busy}
-            signingIn={signingIn === a.id}
-            onCheck={() => void check(a.id)}
-            onSignIn={() => setSigningIn(a.id)}
-            onSignInEnded={() => {
-              void check(a.id);
-              setNonce((n) => n + 1);
-            }}
-            onCloseSignIn={() => setSigningIn(null)}
-            onRename={(next) => run(() => api.renameAgentAccount(engine, a.id, next))}
-            onRemove={() => run(() => api.removeAgentAccount(engine, a.id))}
-          />
-        ))}
-      </ul>
+              <span>
+                {a.label}
+                {emailOf(a.id) && emailOf(a.id) !== a.label ? (
+                  <span className={s.email}> · {emailOf(a.id)}</span>
+                ) : null}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+
+      {!empty && (
+        <ul className={s.list} aria-label={`${label} accounts`}>
+          {pool.accounts.map((a) => (
+            <AccountRow
+              key={a.id}
+              engine={engine}
+              agentLabel={label}
+              tokenSignin={!!pool.token_signin}
+              account={a}
+              usage={usageOf(a.id)}
+              threshold={threshold}
+              signed={signed[a.id]}
+              busy={busy}
+              signingIn={signingIn === a.id}
+              onCheck={() => void check(a.id)}
+              onSignIn={() => setSigningIn(a.id)}
+              onSignInEnded={() => {
+                void check(a.id);
+                setNonce((n) => n + 1);
+              }}
+              onCloseSignIn={() => setSigningIn(null)}
+              onRename={(next) => run(() => api.renameAgentAccount(engine, a.id, next))}
+              onRemove={() => run(() => api.removeAgentAccount(engine, a.id))}
+            />
+          ))}
+        </ul>
+      )}
+
+      {canAdopt && (
+        <AdoptCard
+          engine={engine}
+          label={label}
+          email={emailOf(DEFAULT)}
+          usage={usageOf(DEFAULT)}
+          threshold={threshold}
+          busy={busy}
+          open={adopting}
+          // The empty state above already offers "Adopt current login"; one button, not two.
+          offer={!empty}
+          onOpen={() => setAdopting(true)}
+          onCancel={() => setAdopting(false)}
+          onAdopt={adopt}
+        />
+      )}
 
       <AddAccount
+        engine={engine}
         disabled={busy || full}
         full={full}
         max={max}
@@ -263,6 +289,108 @@ export function AgentAccounts({
           })
         }
       />
+    </div>
+  );
+}
+
+/** #2499: the login the CLI already has, before it is adopted. It is no choice for a new session;
+ *  it is shown so it can become an account in one step, with no new sign-in. Adopting MOVES its
+ *  login file, so the confirm says what that does to the plain CLI outside BattleLab. */
+function AdoptCard({
+  engine,
+  label,
+  email,
+  usage,
+  threshold,
+  busy,
+  open,
+  offer,
+  onOpen,
+  onCancel,
+  onAdopt,
+}: {
+  engine: string;
+  label: string;
+  email: string | null;
+  usage?: AgentUsageRow;
+  threshold: number;
+  busy: boolean;
+  open: boolean;
+  offer: boolean;
+  onOpen: () => void;
+  onCancel: () => void;
+  onAdopt: (label: string) => Promise<void>;
+}) {
+  const [name, setName] = useState("");
+  const suggested = (email ?? "").slice(0, 40) || "Main";
+  const value = name || suggested;
+  return (
+    <div className={s.card} data-testid="adopt-current">
+      <div className={s.who}>
+        <span className={s.name}>Current login · not an account yet</span>
+        <span className={s.email}>
+          {email ? `Signed in as ${email}` : `Signed in to ${label}`}
+          {usage?.plan ? ` · ${usage.plan}` : ""}
+        </span>
+        <span className={s.meta}>
+          Sessions from before accounts still run on it. Adopt it to make it an account you can
+          pick, with no new sign-in.
+        </span>
+      </div>
+      {usage ? (
+        <div className={s.usage}>
+          <UsageWindows row={usage} threshold={threshold} compact />
+        </div>
+      ) : null}
+      {open ? (
+        <form
+          className={s.confirm}
+          aria-label="Adopt the current login"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void onAdopt(value.trim());
+          }}
+        >
+          <label className={p.field}>
+            <span>Account name</span>
+            <input
+              className={p.input}
+              value={value}
+              maxLength={40}
+              onChange={(e) => setName(e.target.value)}
+              autoFocus
+            />
+          </label>
+          <div className={p.note} role="note">
+            <p className={s.warnHead}>This moves the sign-in into BattleLab.</p>
+            <ul className={s.points}>
+              <li>
+                The plain <code>{engine}</code> command in a terminal is signed out until you sign in
+                there again.
+              </li>
+              <li>Sessions that ran on this login open on the new account.</li>
+              <li>
+                Stop every {label} running outside BattleLab first: adopting refuses while one runs
+                on this login.
+              </li>
+            </ul>
+          </div>
+          <div className={s.actions}>
+            <button className={button.primary} type="submit" disabled={busy || !value.trim()}>
+              Adopt and move sign-in
+            </button>
+            <button className={button.ghost} type="button" disabled={busy} onClick={onCancel}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : offer ? (
+        <div className={s.actions}>
+          <button className={button.primary} type="button" disabled={busy} onClick={onOpen}>
+            Adopt current login
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -350,6 +478,11 @@ function AccountRow({
           </span>
         ) : null}
         <SignedState signed={signed} broken={problems.length > 0} />
+        {account.adopted && (
+          <span className={s.meta}>
+            {agentLabel}&apos;s former default login, adopted: sessions from before accounts run on it.
+          </span>
+        )}
         {account.token && <span className={s.meta}>Signed in through BattleLab: kept for a year.</span>}
         {problems.length > 0 && (
           <ul className={s.problems}>
@@ -437,11 +570,13 @@ function SignedState({ signed, broken = false }: { signed: Signed | undefined; b
 }
 
 function AddAccount({
+  engine,
   disabled,
   full,
   max,
   onAdd,
 }: {
+  engine: string;
   disabled: boolean;
   full: boolean;
   max: number;
@@ -460,6 +595,7 @@ function AddAccount({
       <label className={p.field}>
         <span>New account name</span>
         <input
+          id={`new-account-${engine}`}
           className={p.input}
           value={name}
           maxLength={40}

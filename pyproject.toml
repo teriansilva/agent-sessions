@@ -137,6 +137,9 @@ markers = [
     # opt-in TWICE — the marker plus AGENT_SESSIONS_REAL_AGENT=1 — and CI never runs it.
     # Deselected by default via addopts below, so a plain `pytest` stays hermetic.
     "real_agent: launches a real agent CLI and spends tokens (opt-in; never run in CI)",
+    # #2499: a new session with no account picked is refused. Tests not about accounts keep the
+    # pre-#2499 default login (tests/conftest.py); the account suites carry this marker.
+    "real_accounts: the account store's no-pick refusal runs unpatched (#2499)",
 ]
 
 [tool.ruff]

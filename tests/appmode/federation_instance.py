@@ -99,9 +99,29 @@ def _host_api_sessions(runtime_dir: str) -> FakeHost:
     script.write_text(f"#!{sys.executable}\n" + (TESTS / "fake_native.py").read_text())
     script.chmod(0o755)
     os.environ["AGENT_SESSIONS_CODEX_BIN"] = str(script)
+    _pick_a_codex_account()
     host = FakeHost(runtime_dir)
     native_runtime.HOST = host
     return host
+
+
+def _pick_a_codex_account() -> None:
+    """#2499: no new session starts without an account the operator picked. This instance's Codex
+    gets one, as an operator adds and picks it in Settings: a home under this instance's own
+    accounts directory, laid over its own (sandboxed) default Codex home. The scripted agent
+    runs in it like any account (the API tests' `account_home` frames)."""
+    from agent_sessions import agent_account_store, agent_accounts
+    from agent_sessions.engines import registry
+
+    # Only this instance's own HOME: a CODEX_HOME inherited from the runner would aim the default
+    # home (and so the account's shared entries) somewhere else.
+    os.environ.pop("CODEX_HOME", None)
+    assert agent_accounts.root().is_relative_to(Path.home())
+    codex = registry.get("codex")
+    rec = agent_accounts.recipe(codex.manifest.accounts_kind)
+    agent_accounts.default_home(rec).mkdir(parents=True, exist_ok=True)  # "started once"
+    account = agent_account_store.add(codex, "Scripted")["id"]
+    agent_account_store.set_new_sessions(codex, account)
 
 
 def main() -> None:

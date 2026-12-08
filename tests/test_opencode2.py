@@ -191,6 +191,9 @@ SPAWNS_ELSEWHERE = {
     "engines/opencode.py": "1.x's unattended argv; spawned by `headless_dispatch`",
     "engines/registry.py": "resolves the binary for display (`launchable_bin`), spawns nothing",
     "ptybridge.py": "wraps an agent argv in dtach (its own `launch_argv`); spawns nothing",
+    # #2499: the adoption fence recognises running processes of the agent's binary; it spawns
+    # nothing.
+    "agent_account_adopt.py": "resolves the binary to recognise running processes; spawns nothing",
 }
 APPLIES = {
     "webterm.py",

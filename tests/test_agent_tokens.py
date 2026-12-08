@@ -19,6 +19,8 @@ from agent_sessions import agent_account_store as store
 from agent_sessions import agent_accounts, agent_tokens, native_runtime, native_worker
 from agent_sessions.plugins import kinds
 
+pytestmark = pytest.mark.real_accounts
+
 ENGINE = "agent"
 RECIPE = {
     "home_env": "AGENT_HOME",
@@ -374,7 +376,9 @@ def test_a_session_names_the_login_its_sign_in_signs_in(pool):
         "label": "default login",
     }
     store.remove(pool, acc)
-    assert store.session_account(pool, f"{ENGINE}:s1")["account"] == "default"
+    # #2499: a removed account's sessions refuse; no other login is the one to sign in.
+    with pytest.raises(store.StoreError, match="removed"):
+        store.session_account(pool, f"{ENGINE}:s1")
 
 
 def test_no_split_point_lets_any_of_the_token_through(pool):

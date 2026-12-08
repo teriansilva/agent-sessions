@@ -638,6 +638,9 @@ def test_launch_site_inventory_requires_review_when_another_route_can_spawn():
         # reaches it (claude, codex), and none of those recipes is a shared-sqlite-store agent;
         # a recipe for one would be reviewed code and would need the store's shared admission.
         ("agent_account_store.py", "entrypoint_path"): 1,
+        # #2499: the adoption fence resolves the binary only to recognise this user's running
+        # processes of it under /proc (a count); it executes nothing.
+        ("agent_account_adopt.py", "entrypoint_path"): 1,
     }
     # The native worker creates two processes (#1312): the `opencode acp` child, and before it
     # the `opencode debug config` probe whose MCP overrides that child needs (#1336). Both run

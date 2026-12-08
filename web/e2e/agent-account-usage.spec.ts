@@ -5,7 +5,8 @@ import { agentPath } from "../src/routes/settingsTabs";
 
 // Every quota of every account (#2331), in a real browser: an agent's Usage section shows every
 // window of the account its NEW sessions start on, with that account's name and email; the
-// Accounts section shows each account's email and windows, the Default login's included; and
+// Accounts section shows each account's email and windows, and the current login's on its Adopt
+// card (#2499: before adoption it is no pick option, but still the login legacy sessions run on); and
 // picking another account switches the Usage section with no probe. The network is mocked; the
 // mock answers `/api/agents/usage` from the pick the page saved, as the server does.
 
@@ -65,8 +66,11 @@ const ROWS = {
 async function mock(page: Page) {
   const state = {
     engine: CLAUDE.id,
-    new_sessions: "default",
+    new_sessions: null as string | null, // #2499: a store that said "default" reads as no pick
     max_accounts: 5,
+    legacy: null,
+    adopting: null,
+    adopt: { available: true, reason: null },
     accounts: [{ id: "a-11111111", label: "Personal", created_at: 1, problems: [] as string[] }],
   };
   await page.route("**/api/**", (r) => r.fulfill({ json: {} }));
@@ -99,7 +103,8 @@ async function mock(page: Page) {
   const probes: string[] = [];
   await page.route("**/api/agents/usage**", (r) => {
     if (r.request().method() !== "GET") probes.push(r.request().url());
-    const active = state.new_sessions as keyof typeof ROWS;
+    // As the server does (#2499): the pick, else the default login while it is not adopted.
+    const active = (state.new_sessions ?? "default") as keyof typeof ROWS;
     const ids = ["default", ...state.accounts.map((a) => a.id)] as (keyof typeof ROWS)[];
     return r.fulfill({
       json: {
@@ -118,10 +123,10 @@ async function mock(page: Page) {
       return r.fulfill({ json: state });
     }
     if (req.method() === "DELETE") {
-      // As the server does: forgetting the picked account moves new sessions to the default login.
+      // As the server does (#2499): forgetting the picked account clears the pick.
       const id = path.split("/").pop();
       state.accounts = state.accounts.filter((a) => a.id !== id);
-      if (state.new_sessions === id) state.new_sessions = "default";
+      if (state.new_sessions === id) state.new_sessions = null;
       return r.fulfill({ json: state });
     }
     return r.fulfill({ json: state });
@@ -149,12 +154,14 @@ test("Usage lists every window of the account new sessions start on, and follows
   await expect(usage.locator('[data-window="week (all models)"]')).toHaveAttribute("data-first", "true");
   await expect(usage.locator('[data-window="week (Fable)"]')).toContainText("58%");
 
-  // Accounts: the Default login's email and its windows; every account's, compactly.
+  // Accounts: the current login's email and windows on its Adopt card, never as a pick option;
+  // every account's, compactly.
   const accounts = accountsSection(page);
-  const def = accounts.getByTestId("account-default");
-  await expect(def.getByTestId("account-email")).toContainText("op@work.example");
-  await expect(def.locator("[data-window]")).toHaveCount(3);
-  await expect(accounts.getByRole("radio", { name: /Default login · op@work\.example/ })).toBeChecked();
+  const current = accounts.getByTestId("adopt-current");
+  await expect(current).toContainText("Signed in as op@work.example");
+  await expect(current.locator("[data-window]")).toHaveCount(3);
+  await expect(accounts.getByRole("radio", { name: /Default login/ })).toHaveCount(0);
+  await expect(accounts.getByTestId("no-pick")).toBeVisible();
   const personal = accounts.getByTestId("account-a-11111111");
   await expect(personal.getByTestId("account-email")).toContainText("op@personal.example");
   await expect(personal.locator('[data-window="week (all models)"]')).toContainText("91%");
@@ -171,7 +178,7 @@ test("Usage lists every window of the account new sessions start on, and follows
   expect(sideways).toBeLessThanOrEqual(1);
 });
 
-test("removing the account new sessions start on switches Usage back to the default login (Hermes on #2340)", async ({ page }) => {
+test("removing the account new sessions start on clears the pick; Usage shows the unadopted login (Hermes on #2340)", async ({ page }) => {
   const probes = await mock(page);
   await page.goto(agentPath(CLAUDE.id));
   const usage = usageSection(page);
@@ -185,11 +192,12 @@ test("removing the account new sessions start on switches Usage back to the defa
   await row.getByRole("button", { name: "Remove" }).click();
   await row.getByRole("button", { name: "Forget account" }).click();
   await expect(accounts.getByTestId("account-a-11111111")).toHaveCount(0);
-  // The server moved new sessions to the default login: the header and the meters follow at once.
-  // With no account left there is no pool to name a choice in, so the login's email stands alone.
+  // The server cleared the pick (#2499); usage is the login legacy sessions still run on, and the
+  // header and the meters follow at once. With no account left the pool's empty state shows.
   await expect(head).toHaveText("op@work.example · max_5x plan");
   await expect(usage.locator('[data-window="week (all models)"]')).toContainText("100%");
-  await expect(accounts.getByRole("radio", { name: /Default login/ })).toBeChecked();
+  await expect(accounts.getByRole("radio")).toHaveCount(0);
+  await expect(accounts.getByTestId("accounts-empty")).toContainText("refused until there is one");
   expect(probes).toEqual([]);
 });
 

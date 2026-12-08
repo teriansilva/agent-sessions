@@ -1723,10 +1723,15 @@ def refresh(
     view = _registry.current().views.get("usage", _roster_view())
     reporters, access_checks = view["reporters"], view["access"]
     wanted = engines if engines is not None else list(reporters)
+    pools = account_pools(wanted)
+    # #2499: once an agent's default login is adopted into an account, its login file has moved
+    # there and the default home is signed out. It is asked as that account, below; asking the
+    # default home too would only record a signed-out answer.
+    adopted = {e for e, pool in pools.items() if not pool.get("default", True)}
     fresh: dict[str, dict] = {}
     for engine in wanted:
         reporter = reporters.get(engine)
-        if reporter is None:
+        if reporter is None or engine in adopted:
             continue
         try:
             with _probe_scope(engine):
@@ -1738,7 +1743,7 @@ def refresh(
 
     # Every added account of an engine that holds several (#2331), after its default login and in
     # the pool's order. Same reporter, same bounds; only the login it runs on differs.
-    for engine, pool in account_pools(wanted).items():
+    for engine, pool in pools.items():
         reporter = reporters.get(engine)
         if reporter is None:
             continue
@@ -1756,7 +1761,7 @@ def refresh(
     seen_access: dict[str, Access] = {}
     for engine in wanted_access:
         check = access_checks.get(engine)
-        if check is None:
+        if check is None or engine in adopted:  # #2499: as above, a signed-out default home
             continue
         try:
             with _probe_scope(engine):
@@ -2101,12 +2106,16 @@ def build_account_rows(
     history: dict | None = None,
     pools: dict | None = None,
 ) -> dict[str, list[dict]]:
-    """engine → one row per account, the default login first, for every engine with a pool
-    (#2331). Built by the same `_build_row` as the engine rows, so an account's meter here and the
-    engine row a dashboard or an alert reads cannot disagree. Each row carries ``active``."""
+    """engine → one row per account, the default login first (until it is adopted, #2499), for
+    every engine with a pool (#2331). Built by the same `_build_row` as the engine rows, so an
+    account's meter here and the engine row a dashboard or an alert reads cannot disagree. Each
+    row carries ``active``."""
     out: dict[str, list[dict]] = {}
     for engine, pool in (pools if isinstance(pools, dict) else {}).items():
-        ids = [DEFAULT_ACCOUNT, *(a["id"] for a in pool["accounts"])]
+        # The default login has a row only while legacy sessions still run on it (#2499): once it
+        # is adopted, its login lives in an account and is asked there.
+        lead = [DEFAULT_ACCOUNT] if pool.get("default", True) else []
+        ids = [*lead, *(a["id"] for a in pool["accounts"])]
         out[engine] = [
             {
                 **_build_row(engine, _account_ref(pool, i), reports, budgets, now, access, history),

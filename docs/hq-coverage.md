@@ -365,6 +365,7 @@ GET    /api/actions/scripts                                                     
 PATCH  /api/agents/budgets                                                        P2
 GET    /api/agent-accounts                                                         P2  # read: pools, labels and health, never a path (#1820, HQ is its P5)
 POST   /api/agent-accounts/{engine}                                                P2
+POST   /api/agent-accounts/{engine}/adopt                                          never  # moves the default login's credential file and signs the plain CLI out (#2499): the operator's own confirm
 PUT    /api/agent-accounts/{engine}/order                                          P2
 PUT    /api/agent-accounts/{engine}/new-sessions                                   P2
 GET    /api/agent-accounts/{engine}/session-account                                P2  # read: the login a session's Sign in signs in, id + label only (#2515)

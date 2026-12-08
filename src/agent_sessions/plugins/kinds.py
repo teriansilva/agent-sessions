@@ -412,6 +412,9 @@ SIGNIN_KINDS = {
 #: - `clear_env`: credentials an inherited environment may carry that would outrank the login and
 #:   bill a different account. Removed from every account launch.
 #: - `login` / `status`: the vendor's own sign-in and identity subcommands, as literal tokens.
+#: - `adopt_move` (#2499): the private entries holding the DEFAULT login's refreshing credential.
+#:   Adopting the default login into a named account moves them there with `rename` (never a
+#:   copy: two holders of one rotating refresh token log each other out). A subset of `private`.
 #:
 #: An engine's manifest names its kind only once #1820 P0 has proven the recipe against the real
 #: CLI; until then a recipe here is a candidate that nothing launches with.
@@ -441,6 +444,11 @@ ACCOUNT_RECIPES = {
         # BattleLab sign-in mints this instead and hands it to launches on the login.
         "token_login": ("setup-token",),
         "token_env": "CLAUDE_CODE_OAUTH_TOKEN",
+        # #2499: only the refreshing login moves. `.claude.json` stays: without a configured
+        # CLAUDE_CONFIG_DIR it is `~/.claude.json`, outside the default home, and holds the plain
+        # CLI's trust, onboarding and MCP state; the adopted account starts its own, as every
+        # added account does.
+        "adopt_move": (".credentials.json",),
     },
     "codex-home": {
         "home_env": "CODEX_HOME",
@@ -453,6 +461,7 @@ ACCOUNT_RECIPES = {
         # signing in from a phone or another machine cannot reach.
         "login": ("login", "--device-auth"),
         "status": ("login", "status"),
+        "adopt_move": ("auth.json",),
     },
 }
 #: What a manifest's `accounts.kind` may say: exactly the recipes above.

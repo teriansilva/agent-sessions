@@ -172,3 +172,50 @@ def default_token(prov) -> tuple[agent_accounts.Recipe, str] | None:
         return None
     token = load(prov.engine_id, DEFAULT)
     return (rec, token) if token else None
+
+
+def _sync_dir(path: Path) -> None:
+    """Make an entry created or removed in ``path`` durable, or raise `AccountError`."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError as exc:
+        raise agent_accounts.AccountError(f"the token cannot be kept ({exc.strerror})") from None
+    try:
+        os.fsync(fd)
+    except OSError as exc:
+        raise agent_accounts.AccountError(f"the token cannot be kept ({exc.strerror})") from None
+    finally:
+        os.close(fd)
+
+
+def move(engine: str, source: str, target: str) -> bool:
+    """Hand ``source``'s stored token to ``target`` (#2499: adopting the default login into an
+    account, or putting it back when the adoption rolls back): re-sealed under ``target``'s own
+    binding and kept DURABLY (the file and its directory entry), and only then ``source``'s file
+    removed, that removal made durable, and its absence verified. Idempotent: run again after a
+    crash between the steps, it finds the target kept and removes the source. A long-lived token
+    is never refreshed, so the moment both files exist is no rotation hazard; the caller's journal
+    fences it. True when ``source`` held a token. Strict, unlike `remove`: raises
+    `agent_accounts.AccountError` when the target cannot be kept or the source cannot be removed
+    (only an already-absent source is success), so the caller keeps its journal (Hermes on #2524).
+    """
+    token = load(engine, source)
+    if token is None:
+        return False
+    kept = path(engine, target)
+    if load(engine, target) != token:
+        save(engine, target, token)
+    _sync_dir(kept.parent)
+    gone = path(engine, source)
+    try:
+        os.unlink(gone)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        raise agent_accounts.AccountError(
+            f"the earlier token cannot be removed ({exc.strerror})"
+        ) from None
+    _sync_dir(gone.parent)
+    if os.path.lexists(gone):
+        raise agent_accounts.AccountError("the earlier token is still there")
+    return True

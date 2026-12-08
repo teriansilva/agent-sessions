@@ -7,8 +7,11 @@
 * ``PATCH  /api/agent-accounts/{engine}/{account}`` ``{label}`` — rename it.
 * ``DELETE /api/agent-accounts/{engine}/{account}`` — forget it. Its home stays on disk.
 * ``PUT    /api/agent-accounts/{engine}/order`` ``{order}`` — the pool's order.
-* ``PUT    /api/agent-accounts/{engine}/new-sessions`` ``{account}`` — an account id, or
-  ``default``: what NEW sessions of this agent start on.
+* ``PUT    /api/agent-accounts/{engine}/new-sessions`` ``{account}`` — an account id (never
+  ``default``, #2499): what NEW sessions of this agent start on.
+* ``POST   /api/agent-accounts/{engine}/adopt`` ``{label}`` — adopt the default login into a new
+  account by moving its login file (#2499, `agent_account_adopt`); finishes an interrupted one.
+  Answers the listing, the new account and a status check of it.
 * ``GET    /api/agent-accounts/{engine}/session-account?key=`` — the login a session runs on
   (id + label, ``default`` for the default login), for its Sign-in button (#2515).
 * ``POST   /api/agent-accounts/{engine}/{account}/status`` — ask the vendor's status command
@@ -30,7 +33,7 @@ import json
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 
-from .. import agent_account_signin, agent_account_store
+from .. import agent_account_adopt, agent_account_signin, agent_account_store
 from ..auth import origin_matches, session_uid
 from ..engines import registry
 from ..plugins import signin_callback
@@ -98,6 +101,18 @@ def register(app: FastAPI, *, logged_in, csrf_guard, cfg, must_change) -> None:
         prov = _provider(engine)
         body = await _body(request, required={"label"})
         return await _call(agent_account_store.add, prov, body["label"])
+
+    @app.post("/api/agent-accounts/{engine}/adopt", dependencies=write)
+    async def adopt_default_login(engine: str, request: Request):
+        # #2499: the default login becomes a named account, its login file moved, never copied.
+        prov = _provider(engine)
+        body = await _body(request, required={"label"})
+        if agent_account_signin.running(prov.engine_id, agent_account_store.DEFAULT):
+            raise HTTPException(409, "a sign-in is running for the default login")
+        acc = await _call(agent_account_adopt.adopt, prov, body["label"])
+        signed = await _call(agent_account_store.signed_in, prov, acc["id"])
+        listing = await _call(agent_account_store.listing, prov)
+        return {**listing, "adopted": acc, "signed_in": signed}
 
     @app.put("/api/agent-accounts/{engine}/order", dependencies=write)
     async def reorder_accounts(engine: str, request: Request):
