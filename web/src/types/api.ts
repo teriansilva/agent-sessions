@@ -1312,6 +1312,9 @@ export interface AskOperationCard {
   team?: AskTeamRow[];
   /** The plan revision the team was staged at. */
   team_revision?: number | null;
+  /** A pending mission card whose forge checks would read nothing (#2534): the project's forge
+   *  host (or "") and why no connector can be read. Display only; staged from local state. */
+  forge_warning?: { host: string; reason: string };
   /** A done (or unconfirmed) Library save: what it saved, for the card's Open in Library link. An
    *  empty id (a new automation, whose id the route chose) opens the list. */
   library?: {
@@ -1491,6 +1494,7 @@ export type AskOperationDecision = Pick<
   | "library"
   | "team"
   | "team_revision"
+  | "forge_warning"
   | "decided_by"
 >;
 
@@ -2148,6 +2152,38 @@ export interface ForgeConfig {
   configured: boolean;
 }
 
+/** One forge connector as Settings → Mission checks lists it (#2534). Local state only. */
+export interface MissionChecksForgeRow {
+  id: string;
+  label: string;
+  /** The forge's web host (`git.example`; `github.com` for the GitHub connector). */
+  host: string;
+  /** The account its current test proved, or "". */
+  login: string;
+  readable: boolean;
+  read_on: boolean;
+  tested: boolean;
+  /** The connector mission checks read for its host (one per host; several need the pick). */
+  used: boolean;
+}
+
+/** Which forge connector mission checks read through (#2534), `/api/config.mission_checks_forge`.
+ *  Never a token; never a network test. */
+export interface MissionChecksForge {
+  state: "ready" | "missing" | "read_off" | "ambiguous" | "legacy" | "unreadable";
+  connectors: MissionChecksForgeRow[];
+  /** The operator's pick (`POST /api/prefs {mission_checks: {connector_id}}`), or "". */
+  pick: string;
+  /** The host two or more connectors reach with no pick among them, or "". */
+  ambiguous_host?: string;
+  /** The connector a check with no project checkout reads (the only one, else the pick), or "". */
+  no_checkout?: string;
+  /** Several connectors and no pick: checks with no checkout answer unknown until one is picked. */
+  needs_pick?: boolean;
+  /** The old Mission checks connection (`prefs.forge`), when enabled. */
+  legacy: { host: string; owner: string; token_set: boolean; shadowed: boolean } | null;
+}
+
 /** Session review depth (#1086 Phase 2) — its own prefs block, never inside `ai_review`. */
 export interface SessionReviewConfig {
   /** Read the screen for numbered options, yes/no and permission prompts. */
@@ -2174,6 +2210,8 @@ export interface AppConfig {
   hostname?: string;
   /** Absent on a server from before #891. */
   forge?: ForgeConfig;
+  /** Which forge connector mission checks read through (#2534). */
+  mission_checks_forge?: MissionChecksForge;
   /** Engines that are installed AND can start a new session (drives the picker). */
   new_session_engines: string[];
   /** Native API clients that cannot start, with why (#1311). Optional: older servers omit it. */

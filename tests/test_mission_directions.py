@@ -1125,6 +1125,31 @@ async def test_a_forge_settings_save_with_no_re_probe_makes_a_pending_direction_
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["approve", "auto"])
+async def test_a_forge_connector_change_with_no_re_probe_makes_a_pending_direction_stale(
+    env, monkeypatch, mode
+):
+    """#2534: mission checks read through the forge connector, so a connector change moves the
+    revision a pending direction's facts were fetched under, exactly as a settings save did."""
+    from agent_sessions.connectors import store as connector_store
+
+    md = _md()
+    mid = _mission()
+    _probed(mid, monkeypatch)
+    before = _snap(mid)
+
+    def change():
+        connector_store.add("forgejo")
+        assert _snap(mid)["probe_rev"] == before["probe_rev"], "the fixture must not re-probe"
+        assert missions.forge_revision() != before["probe_rev"]
+
+    rec, typed = await _deliver_across(monkeypatch, mid, change, mode)
+    assert rec["state"] == "stale" and "forge" in str(rec.get("detail")), rec
+    assert typed == b"", "a direction was typed after the connector its facts came from changed"
+    assert md.render(_snap(mid), prefs.get_orchestrator())["text"] == FILLED
+
+
+@pytest.mark.anyio
 async def test_a_forge_settings_save_leaves_a_FALLBACK_deliverable(env, monkeypatch):
     mid = _mission()
     _probed(mid, monkeypatch, direction=None)

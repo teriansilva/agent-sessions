@@ -399,22 +399,34 @@ MAX_CHOICES = 50
 CHOOSABLE_ARGS = frozenset({"branch"})
 
 
-def _forge_client():
-    """The configured forge's client, or None. Its credential stays server-side."""
-    from . import forge, prefs
+def _forge_client(remote: str = ""):
+    """The read client for the forge a procedure's repository lives on, or None (#2534: the one
+    resolver every forge read shares, `mission_forge.resolve`, from the project checkout's
+    ``origin`` remote). Its credential stays inside the connector transport."""
+    from . import mission_forge
 
     try:
-        cfg = prefs.get_forge()
-        if not cfg.get("enabled") or not str(cfg.get("base_url") or "").strip():
-            return None
-        return forge.ForgeClient(
-            kind=str(cfg.get("kind") or ""),
-            base_url=str(cfg.get("base_url") or ""),
-            token=str(cfg.get("token") or ""),
-            owner=str(cfg.get("owner") or ""),
-        )
+        return mission_forge.client_for(mission_forge.resolve(remote))
     except Exception:  # noqa: BLE001 — fail-soft: no forge means the deployed value only
         return None
+
+
+def _project_remote(mission_id: str, project: object) -> str:
+    """The ``origin`` remote of the objective's project checkout (the mission's own project when
+    `project` is None), or ``""``. Operator-controlled: a project folder, never model text."""
+    from . import gitpanel, mission_probes
+
+    try:
+        pid = _chosen_project(mission_id, project)
+        if pid is None:
+            m = missions.get_mission(mission_id, events_limit=1) or {}
+            pid = str(m.get("project_id") or "")
+            cwd = mission_probes._project_checkout(pid) if pid else str(m.get("cwd") or "")
+        else:
+            cwd = mission_probes._project_checkout(pid)
+        return str(gitpanel.remote_url(cwd) or "") if cwd else ""
+    except Exception:  # noqa: BLE001 — no checkout: the resolver falls back to the operator's pick
+        return ""
 
 
 def _choosable(fid: str, flow: dict, facts: dict) -> dict[str, dict]:
@@ -441,7 +453,7 @@ def _choosable(fid: str, flow: dict, facts: dict) -> dict[str, dict]:
     return {k: v for k, v in out.items() if not v.get("conflict")}
 
 
-def _choices_for(row: dict) -> tuple[list[dict], str]:
+def _choices_for(row: dict, remote: str = "") -> tuple[list[dict], str]:
     """`(choices, listed)`: the deployed value first, then the open, non-fork PRs' head branches
     of the ONE reviewed repository (#1076) in PR-number order, each shaped like a git ref name.
     `listed` says how far the PR list went — `complete`, `partial` (the page budget ran out) or
@@ -450,7 +462,7 @@ def _choices_for(row: dict) -> tuple[list[dict], str]:
     choices = [{"index": 0, "value": row["deployed"], "source": "deployment"}]
     if len(row["repos"]) != 1:
         return choices, "unavailable"
-    client = _forge_client()
+    client = _forge_client(remote)
     if client is None:
         return choices, "unavailable"
     try:
@@ -483,14 +495,14 @@ def _choices_for(row: dict) -> tuple[list[dict], str]:
     return choices, "complete" if complete else "partial"
 
 
-def _input_choices(now: dict, record: dict, bundle: dict, index: int) -> dict:
+def _input_choices(now: dict, record: dict, bundle: dict, index: int, remote: str = "") -> dict:
     row = now["procedures"][index]
     fid = row["flow_id"]
     choosable = _choosable(fid, bundle["flows"][fid], record["review_facts"])
     inputs: dict[str, list[dict]] = {}
     listed: dict[str, str] = {}
     for var in sorted(choosable):
-        inputs[var], listed[var] = _choices_for(choosable[var])
+        inputs[var], listed[var] = _choices_for(choosable[var], remote)
     # The digest binds what a pick MEANS — position, value, source and PR number — and not a
     # PR's title, so retitling a PR is not a stale list (the independent review on #1793).
     basis = {
@@ -519,7 +531,8 @@ def input_choices(
     BLOCKING, and it may make the bounded forge read — run it off the event loop, never inside
     the missions write lock (it takes none)."""
     now, record, bundle = _checked_listing(mission_id, index, listing_digest, project)
-    return _input_choices(now, record, bundle, index)  # type: ignore[arg-type]
+    remote = _project_remote(mission_id, project)
+    return _input_choices(now, record, bundle, index, remote)  # type: ignore[arg-type]
 
 
 def _checked_listing(
@@ -581,7 +594,8 @@ def resolve_picks(
     offered choices (the bounded forge read). BLOCKING and possibly slow: run it off the event
     loop and outside the missions pool; it takes no missions lock."""
     now, record, bundle = _checked_listing(mission_id, index, listing_digest, project)
-    offered = _input_choices(now, record, bundle, index)  # type: ignore[arg-type]
+    remote = _project_remote(mission_id, project)
+    offered = _input_choices(now, record, bundle, index, remote)  # type: ignore[arg-type]
     return _chosen(inputs, choices, offered)
 
 

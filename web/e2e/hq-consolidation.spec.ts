@@ -1,5 +1,7 @@
 /** #2037 / #2029 P1: old links reach one HQ home and independent automation grants stay separate.
  * Real-browser navigation and saves on phone and desktop; the baseline must fail before the move. */
+import { readFileSync } from "node:fs";
+
 import { expect, test, type Page } from "@playwright/test";
 import { mockShell } from "./callFixture";
 import { TOUCH_FLOOR } from "./touchTarget";
@@ -212,6 +214,14 @@ test("a 503 and a failed conflict refresh require a successful reload before edi
 
 test("every settings group is reachable and moved controls keep their existing saves", async ({ page }) => {
   const f = await fixture(page);
+  // #2534: Mission checks reads through a connector; two reach one forge, so it asks for a pick.
+  const conn = (id: string, login: string) => ({
+    id, label: "Forgejo", host: "git.example", login, readable: true, read_on: true, tested: true, used: false,
+  });
+  f.preferences.mission_checks_forge = {
+    state: "ambiguous", ambiguous_host: "git.example", pick: "", legacy: null,
+    connectors: [conn("c_000000000001", "battlelab-hq"), conn("c_000000000002", "personal-bot")],
+  };
   await page.goto("/settings/ai-hq");
   const groups = page.getByRole("navigation", { name: "HQ settings groups" });
   for (const [name, id] of [
@@ -239,15 +249,107 @@ test("every settings group is reachable and moved controls keep their existing s
     await recent.press("Enter");
     expect((f.preferences.pulse as { window_days: number }).window_days).toBe(2);
   }).toPass();
-  await page.getByTestId("forge-base-url").fill("https://forge.example");
-  await page.locator("#hq-forge").getByRole("button", { name: "Save connection", exact: true }).click();
-  await expect.poll(() => (f.preferences.forge as { base_url: string })?.base_url).toBe("https://forge.example");
+  const forge = page.locator("#hq-forge");
+  await forge.getByRole("radio", { name: /personal-bot/ }).check();
+  await forge.getByRole("button", { name: "Use this connector", exact: true }).click();
+  await expect.poll(() => (f.preferences.mission_checks as { connector_id: string })?.connector_id)
+    .toBe("c_000000000002");
   await page.getByRole("combobox", { name: "Speed for General Jessica Hale" }).selectOption("1.05");
   await expect.poll(() => f.calls.saves.length).toBe(1);
   expect(f.calls.saves[0]).toEqual({ contacts: { "us-woman": { speed: 1.05 } } });
   expect(f.saves).toEqual([]);
   expect(f.legacy.some((patch) => "orchestrator" in (patch as object))).toBe(false);
 });
+
+// #2534: Mission checks reads through the forge connector. The panel is a status, not a form: no
+// URL or token field in any state, every control a 44 px target, nothing wider than the phone.
+for (const state of ["ready", "read_off", "missing", "ambiguous", "legacy"] as const) {
+  test(`Mission checks · ${state}: says which connector, with no URL or token field`, async ({ page }) => {
+    const f = await fixture(page);
+    const conn = (id: string, login: string, over: Record<string, unknown> = {}) => ({
+      id, label: "Forgejo", host: "git.example", login, readable: true, read_on: true, tested: true,
+      used: true, ...over,
+    });
+    const legacy = { host: "git.example", owner: "acme", token_set: true, shadowed: false };
+    f.preferences.forge = { enabled: state === "legacy" };
+    f.preferences.mission_checks_forge = {
+      ready: { state, pick: "", legacy: null, connectors: [conn("c_000000000001", "battlelab-hq")] },
+      read_off: {
+        state, pick: "", legacy: null,
+        connectors: [conn("c_000000000001", "battlelab-hq", { readable: false, read_on: false })],
+      },
+      missing: { state, pick: "", legacy: null, connectors: [] },
+      ambiguous: {
+        state, pick: "", legacy: null, ambiguous_host: "git.example",
+        connectors: [
+          conn("c_000000000001", "battlelab-hq", { used: false }),
+          conn("c_000000000002", "personal-bot", { used: false }),
+        ],
+      },
+      legacy: { state, pick: "", legacy, connectors: [] },
+    }[state];
+    await page.goto("/settings/ai-hq#hq-forge");
+    const panel = page.getByTestId("mc-forge");
+    await expect(panel.getByRole("heading", { name: "Forge for mission checks" })).toBeVisible();
+    await expect(panel.locator("input[type=url], input[type=password], input[type=text]")).toHaveCount(0);
+    const words = {
+      ready: "connector battlelab-hq · read on · tested",
+      read_off: "not used instead",
+      missing: "forge checks answer “unknown”",
+      ambiguous: "Choose the one mission checks read with",
+      legacy: "Legacy connection · git.example",
+    }[state];
+    await expect(panel).toContainText(words);
+    for (const control of await panel.locator("a, button, label").all()) {
+      const box = await control.boundingBox();
+      expect(box!.height, await control.innerText()).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+    }
+    const width = await panel.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+    expect(width[0]).toBeLessThanOrEqual(width[1]);
+    if (state === "legacy") {
+      await panel.getByRole("button", { name: "Remove legacy connection" }).click();
+      await expect.poll(() => f.legacy.at(-1)).toEqual({ forge: { enabled: false, token: null } });
+    }
+  });
+}
+
+// Hermes on #2537: the pick stays reachable. The states are the server's real `status()` output
+// (`tests/test_mission_forge.py` proves it): two forges with no checkout ask for a pick; a saved
+// pick on one host can be changed to the other connector.
+const produced = JSON.parse(
+  readFileSync(new URL("../src/routes/fixtures/missionChecksForge.json", import.meta.url), "utf8"),
+) as Record<"two_forges_no_pick" | "one_host_picked", Record<string, unknown>>;
+for (const [name, want] of [
+  ["two_forges_no_pick", "c_00000000000b"],
+  ["one_host_picked", "c_00000000000a"],
+] as const) {
+  test(`Mission checks · ${name}: the connector pick is reachable and saves the other one`, async ({ page }) => {
+    const f = await fixture(page);
+    f.preferences.mission_checks_forge = produced[name];
+    await page.goto("/settings/ai-hq#hq-forge");
+    const panel = page.getByTestId("mc-forge");
+    const radios = panel.getByRole("radio");
+    await expect(radios).toHaveCount(2);
+    if (name === "two_forges_no_pick") {
+      await expect(panel.getByTestId("mc-forge-needs-pick")).toBeVisible();
+    } else {
+      await expect(radios.nth(1)).toBeChecked();
+    }
+    const use = panel.getByRole("button", { name: "Use this connector", exact: true });
+    await expect(use).toBeDisabled();
+    await panel.locator(`input[value="${want}"]`).check();
+    await expect(use).toBeEnabled();
+    for (const control of await panel.locator("a, button, label").all()) {
+      const box = await control.boundingBox();
+      expect(box!.height, await control.innerText()).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+    }
+    const width = await panel.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+    expect(width[0]).toBeLessThanOrEqual(width[1]);
+    await use.click();
+    await expect.poll(() => (f.preferences.mission_checks as { connector_id: string })?.connector_id)
+      .toBe(want);
+  });
+}
 
 // #2179: the session scan is retired. Its card shrinks in place to the one setting that is still
 // read — the recent window — and the `#pulse-h` anchor (deep links, #2180's redirect map) still

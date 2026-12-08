@@ -177,6 +177,7 @@ the same list.
 | `routes/Appearance.module.css` | css | 11 | todo |  |  |
 | `routes/Ask.module.css` | css | 4 | done | popup:hq | none (layout) |
 | `routes/HqCallsSettings.module.css` | css | 11 | done | route:settings-hq-calls | none (layout); the Seg marker and switch knob are the primitives' own |
+| `routes/ForgeSettings.module.css` | css | 11 | done | route:settings-hq | none: connector rows and picks are `nj-plate` option plates; the row LED is `.hud-led` (up readable, att read off or legacy, idle missing) (#2534) |
 | `routes/ConnectorsSettings.module.css` | css | 11 | done | route:settings-hq-connectors | the card LED is `.hud-led` (up/idle/draft/down by connector state) |
 | `routes/Memory.module.css` | css | 10 | done | route:memory route:memory-graph route:memory-quarantine route:memory-off route:memory-acquiring popup:memory-erase route:memory-hq popup:memory-hq-clear | the View / view-tab marker slides; the memory switch's knob slides; the list and inspector fade in; the first read is Acquiring, then skeleton rows |
 | `web/src/routes/MemorySearchSettings.tsx` | page | 11 | done | route:settings-memory-search | none of its own; existing field edges and button states use their primitives |

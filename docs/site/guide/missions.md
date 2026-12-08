@@ -264,8 +264,12 @@ answers, and the third is the one that matters:
 That third case is why a forge outage does not look like your work going backwards. An objective
 nobody could check has not been shown to be unmet.
 
-Probes that talk to a forge need a [forge connection](/guide/settings); without one they answer
-*unknown* rather than failing. Probe targets can only ever come from text a person typed (on
+Probes that talk to a forge read through your forge [connector](/guide/hq#connectors) — the same
+Forgejo or GitHub connector HQ reads through, chosen by the project's git remote (or, without a
+checkout, the one picked in **Settings → AI → HQ → Mission checks**). With no connector for that
+forge, or with its read switched off, they answer *unknown* with that reason rather than failing.
+Repositories are named `owner/name`; a bare name is *unknown*, too. A connection set up in the old
+Mission checks form is still read while no connector reaches its forge, and is marked as legacy. Probe targets can only ever come from text a person typed (on
 missions created before checklists were removed, the checklist they used) — there is no path from
 model output to an address the server will fetch.
 

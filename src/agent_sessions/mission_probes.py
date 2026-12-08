@@ -46,7 +46,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import forge as forge_mod
-from . import gitpanel, missions, prefs
+from . import gitpanel, mission_forge, missions
 
 log = logging.getLogger(__name__)
 
@@ -229,40 +229,18 @@ def _probe_git_local(mission: dict, args: dict) -> Fact:
 
 
 def _client_for(target: Target) -> forge_mod.ForgeClient | None:
-    """The client for the authority this probe was BOUND to — not for whatever prefs say now.
+    """The client for the forge this probe was BOUND to — never whatever the settings say now.
 
-    Re-reading `prefs.get_forge()` here was the last hole in the target fence (#897 re-review,
-    finding 1). The digest is taken from A, the request went to whatever the config held at the
-    moment the client was built, and the digest taken afterwards read A again — so an A→B→A
-    change during the request settled an answer from B against a row bound to A, with every
-    comparison agreeing. A digest cannot see an ABA; not re-reading can.
-
-    So the destination comes from the `Target` itself and the config is consulted for exactly one
-    thing: the CREDENTIAL, which is not part of where a request goes and is deliberately not in
-    the digest. `prefs` drops a retained token when the host changes, so the token on hand always
-    belongs to the host currently configured — and if that is no longer the bound host, the
-    request is refused below rather than sent with the wrong key.
+    Re-reading the forge configuration here was the last hole in the target fence (#897
+    re-review, finding 1): an A→B→A change during the request settled an answer from B against a
+    row bound to A, with every comparison agreeing. A digest cannot see an ABA; not re-reading
+    can. So the destination comes from the `Target`'s resolved `mission_forge.Choice` (#2534: a
+    connector's id + generation + origin, or the legacy connection), and the credential is fetched
+    for exactly that binding: by the connector transport for its bound generation (a changed or
+    disabled connector refuses), or the legacy token only while the configured authority is still
+    the bound one. Each probe gets ONE aggregate deadline across its pages.
     """
-    if not target.forge_enabled or not target.forge_base.strip():
-        return None
-    cfg = {}
-    with contextlib.suppress(Exception):
-        cfg = prefs.get_forge()
-    # The token is only usable when the configured authority is still the bound one. Anything
-    # else would send a credential minted for one host to another.
-    same = (
-        str(cfg.get("kind") or "") == target.forge_kind
-        and str(cfg.get("base_url") or "") == target.forge_base
-    )
-    try:
-        return forge_mod.ForgeClient(
-            kind=target.forge_kind,
-            base_url=target.forge_base,
-            token=str(cfg.get("token") or "") if same else "",
-            owner=target.forge_owner,
-        )
-    except forge_mod.ForgeError:
-        return None
+    return mission_forge.client_for(target.forge)
 
 
 def _probe_http(kind: str, args: dict, mission: dict) -> Fact:
@@ -402,10 +380,9 @@ class Target:
 
     probe: str
     args_json: str
-    forge_kind: str
-    forge_base: str
-    forge_owner: str
-    forge_enabled: bool
+    #: WHICH forge and with which binding (#2534): a connector's id + generation + origin, the
+    #: legacy connection, or none with its reason. Never a credential.
+    forge: mission_forge.Choice
     cwd: str
     merge_sha: str
     #: Derived — none of these appear in `probe_args`, all of them decide the destination.
@@ -420,10 +397,7 @@ class Target:
         parts = [
             self.probe,
             self.args_json,
-            self.forge_kind,
-            self.forge_base,
-            self.forge_owner,
-            str(self.forge_enabled),
+            self.forge.fence(),
             self.cwd,
             self.merge_sha,
             self.repo,
@@ -437,9 +411,6 @@ class Target:
 def resolve_target(mission: dict, obj: dict) -> Target:
     """Read every input a probe's destination depends on, once. Never raises."""
     mission = objective_view(mission, obj)
-    cfg = {}
-    with contextlib.suppress(Exception):
-        cfg = prefs.get_forge()
     args = obj.get("probe_args") if isinstance(obj.get("probe_args"), dict) else {}
     cwd = str(mission.get("cwd") or "")
     branch = _branch_for(mission, args)
@@ -455,13 +426,14 @@ def resolve_target(mission: dict, obj: dict) -> Target:
             remote = str(gitpanel.remote_url(cwd) or "")
         with contextlib.suppress(Exception):
             head = str(gitpanel.head_sha(cwd, branch) or "")
+    # Only forge probes read a forge: the others bind none, so a connector change never discards
+    # a `git_local` or HTTP answer.
+    kind = str(obj.get("probe") or "")
+    choice = mission_forge.resolve(remote) if kind.startswith("forge_") else mission_forge.none("")
     return Target(
-        probe=str(obj.get("probe") or ""),
+        probe=kind,
         args_json=json.dumps(args, sort_keys=True, default=str),
-        forge_kind=str(cfg.get("kind") or ""),
-        forge_base=str(cfg.get("base_url") or ""),
-        forge_owner=str(cfg.get("owner") or ""),
-        forge_enabled=bool(cfg.get("enabled") or False),
+        forge=choice,
         cwd=cwd,
         merge_sha=str(mission.get("merge_sha") or ""),
         repo=repo,
@@ -518,8 +490,9 @@ def probe_one(mission: dict, obj: dict, *, target: Target | None = None) -> Fact
 
         client = _client_for(tgt)
         if client is None:
-            # NOT a failure of the work. "We were not told where to look" is unknown.
-            return Fact.unknown("no forge is configured")
+            # NOT a failure of the work. "We were not told where to look" is unknown — and it
+            # says WHY (no connector, read off, several to choose from), in the operator's terms.
+            return Fact.unknown(tgt.forge.reason or "no forge is configured")
         repo = tgt.repo
         if not repo:
             return Fact.unknown("no repository to ask about")

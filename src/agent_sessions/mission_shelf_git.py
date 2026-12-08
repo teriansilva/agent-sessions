@@ -795,26 +795,22 @@ def _repo_slug(repo: gitpanel.Repo) -> str:
 
 
 def _pull_request(repo: gitpanel.Repo, found: dict) -> dict | None:
-    """The PR for the end branch, when the configured (read-only) forge knows one. Best-effort:
-    no forge, no credential or no answer is simply no link."""
-    from . import forge, prefs
+    """The PR for the end branch, when the forge the checkout's remote names knows one (#2534:
+    read through its connector, `mission_forge.resolve` — the same resolver as the probes).
+    Best-effort: no connector, read off or no answer is simply no link."""
+    from . import mission_forge
 
     branch, head = found.get("branch"), found.get("head")
     if not branch or not head:
         return None
     try:
-        cfg = prefs.get_forge()
-        if not cfg.get("enabled") or not cfg.get("base_url"):
-            return None
         slug = _repo_slug(repo)
         if not slug:
             return None
-        client = forge.ForgeClient(
-            kind=cfg["kind"],
-            base_url=cfg["base_url"],
-            token=cfg.get("token") or "",
-            owner=cfg.get("owner") or "",
-        )
+        choice = mission_forge.resolve(gitpanel.remote_url(repo.toplevel) or "")
+        client = mission_forge.client_for(choice)
+        if client is None:
+            return None
         fact = client.pull_request(slug, branch, head_sha=head)
     except Exception:  # noqa: BLE001
         return None
@@ -822,16 +818,10 @@ def _pull_request(repo: gitpanel.Repo, found: dict) -> dict | None:
     num = extra.get("number")
     if not fact.observed or not isinstance(num, int):
         return None
-    base = cfg["base_url"].rstrip("/")
-    url = (
-        f"https://github.com/{slug}/pull/{num}"
-        if cfg["kind"] == "github"
-        else f"{base}/{slug}/pulls/{num}"
-    )
     return {
         "number": num,
         "state": extra.get("pr_state") or "",
-        "url": url,
+        "url": mission_forge.pr_url(choice, slug, num),
         "merged": bool(extra.get("merged")),
     }
 

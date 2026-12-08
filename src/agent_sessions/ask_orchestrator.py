@@ -4833,6 +4833,7 @@ async def _stage(
     *,
     expected: dict | None = None,
     refused: str = "",
+    display: dict | None = None,
 ) -> tuple[dict, dict]:
     from . import ask_operations
 
@@ -4851,6 +4852,7 @@ async def _stage(
             draft=draft,
             expected=expected,
             refused=refused,
+            display=display,
         )
     except ask_operations.Refused as e:
         raise _ToolRefused(str(e), e.code) from None
@@ -5520,7 +5522,17 @@ async def _propose_mission(turn: _Turn, args: dict) -> tuple[dict, dict]:
     except ask_operations.Refused as e:
         raise _ToolRefused(str(e), e.code) from None
     op = ask_operations.CATALOG[op_id]
-    return await _stage(turn, op, mid or pid, title, fields, draft, expected=validated)
+    # The forge warning (#2534): would this mission's forge checks have a connector to read
+    # through? Local state only; shown on the card, never bound.
+    flow, proc = (draft or {}).get("flow"), fields.get("procedure")
+    warn = await ask_mission.forge_display(
+        pid,
+        flow=flow,
+        procedure=proc if flow is None and type(proc) is int and proc >= 0 else None,
+    )
+    return await _stage(
+        turn, op, mid or pid, title, fields, draft, expected=validated, display=warn
+    )
 
 
 async def _propose_relay(turn: _Turn, args: dict) -> tuple[dict, dict]:

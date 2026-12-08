@@ -467,7 +467,7 @@ test.each([
   ["ai-endpoint", ["Connection", "Model"]],
   ["ai-session-review", ["Session review"]],
   ["ai-auto-sort", ["Auto-sort projects"]],
-  ["ai-hq", ["Question routing", "Memory search", "Session assistance", "Mission orchestration", "Session reports", "Recent window", "Forge connection", "HQ connectors"]],
+  ["ai-hq", ["Question routing", "Memory search", "Session assistance", "Mission orchestration", "Session reports", "Recent window", "Forge for mission checks", "HQ connectors"]],
   ["ai-hq-connectors", ["HQ connectors"]],
   ["ai-prompts", ["Prompts"]],
   ["ai-activity", ["AI activity"]],

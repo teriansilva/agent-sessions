@@ -6,9 +6,10 @@
  *  would refuse: reading can only be turned on for a `ready` connector, and any edit to the
  *  address or token makes it untested again on the server, which this page then shows.
  *
- *  **The token is write-only**, like the AI endpoint's key and the forge connection's token
- *  (`ForgeSettings.tsx`): it is never prefilled, the instance carries `token_set` only, and the
- *  field is cleared after a save only if it still holds what was sent.
+ *  **The token is write-only**, like the AI endpoint's key: it is never prefilled, the instance
+ *  carries `token_set` only, and the field is cleared after a save only if it still holds what was
+ *  sent. A forge connector's token also serves mission checks (#2534, `ForgeSettings.tsx` shows
+ *  which); they read through `connector_http` like HQ, so it never leaves the server either.
  *
  *  **A new address needs the token again.** A stored token is only ever sent to the address it was
  *  saved for (`connectors/store.py`, enforced inside the store's lock). The page asks for it up
@@ -202,7 +203,7 @@ export function ConnectorCard({
     if (origin === base) setOrigin(inst.origin);
   }
   const [token, setToken] = useState("");
-  /** The live field, for a save that resolves after more typing (`ForgeSettings.tsx`, #897). */
+  /** The live field, for a save that resolves after more typing (#897). */
   const tokenRef = useRef("");
   const [editingToken, setEditingToken] = useState(!inst.token_set);
   const [busy, setBusy] = useState<Busy>(null);

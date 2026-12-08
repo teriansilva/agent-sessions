@@ -1296,6 +1296,10 @@ def view(row: dict) -> dict:
         # what passes the store boundary NOW is shown.
         out["team"] = shown["team"]
         out["team_revision"] = shown.get("revision")
+    if shown is not None and isinstance(shown.get("forge"), dict) and state == PENDING:
+        # A mission card's forge warning (#2534), while the card can still be confirmed: its
+        # forge checks would read nothing. Staged from local state; re-admitted on this read.
+        out["forge_warning"] = shown["forge"]
     if op is not None and op.draft:
         # The card fetches what it shows from the content route (#1611), never from this poll.
         out["content"] = True
@@ -1394,6 +1398,7 @@ async def stage(
     draft: dict | None = None,
     expected: dict | None = None,
     refused: str = "",
+    display: dict | None = None,
 ) -> dict:
     """Stage one operation: facts read as the operator, the draft (a library save, #1611) written
     through the store boundary, the card written FIRST, the entry SECOND (a card whose entry never
@@ -1413,7 +1418,9 @@ async def stage(
             raise Refused(
                 f"refused: the {k} contains a secret or looks like a credential", "credential"
             )
-    facts, display = lift_display(await facts_for(op, target, fields, app, operator, cid=cid))
+    facts, lifted = lift_display(await facts_for(op, target, fields, app, operator, cid=cid))
+    # The caller's display (a mission card's forge warning, #2534) when the facts carry none.
+    display = lifted if lifted is not None else display
     if facts is None:
         raise Refused("refused: that is no longer available", "not_available")
     if expected is not None and changed(expected, facts):

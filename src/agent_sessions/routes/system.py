@@ -21,6 +21,7 @@ from .. import (
     engines,
     handoff,
     mission_directions,
+    mission_forge,
     missions,
     model_choice,
     model_grades,
@@ -186,6 +187,7 @@ def _preflight_prefs(payload: dict) -> None:
     for key, validator in (
         ("ai_review", prefs.validate_ai_review_patch),
         ("forge", prefs.validate_forge_patch),
+        ("mission_checks", mission_forge.validate_pick_patch),
         ("auto_sort", prefs.validate_auto_sort_patch),
         ("pulse", prefs.validate_pulse_patch),
         ("session_review", prefs.validate_session_review_patch),
@@ -848,6 +850,9 @@ def register(
                 # Forge connection (#891) — where the objective probes look. PUBLIC view only:
                 # the token is write-only and surfaces here solely as `token_set`.
                 "forge": prefs.public_forge(),
+                # Which forge connector mission checks read through (#2534): local state only —
+                # names, hosts and switches, never a token, never a network test.
+                "mission_checks_forge": mission_forge.status(),
                 # AI auto-sort config (#424 Phase 6) — opt-in; holds no secret of its own,
                 # `configured` mirrors the reused ai_review endpoint readiness.
                 "auto_sort": prefs.public_auto_sort(),
@@ -1157,6 +1162,20 @@ def register(
                     detail="the authorization fence is busy; retry",
                 ) from None
             out["forge"] = prefs.public_forge()
+            out["mission_checks_forge"] = mission_forge.status()
+        if "mission_checks" in payload:
+            # The Mission checks connector pick (#2534), used when several forge connectors reach
+            # one forge. Off the loop: it moves the forge revision inside the byte-one fence.
+            try:
+                await asyncio.to_thread(
+                    mission_forge.set_pick, payload["mission_checks"]["connector_id"]
+                )
+            except session_input.AuthorityFenceBusy:
+                raise HTTPException(
+                    status_code=503,
+                    detail="the authorization fence is busy; retry",
+                ) from None
+            out["mission_checks_forge"] = mission_forge.status()
         if "auto_sort" in payload:
             # AI auto-sort opt-in (#424 Phase 6): enable + interval, server-validated
             # (unknown-key rejection, interval bounds). Holds no secret — it reuses the

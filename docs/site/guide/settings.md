@@ -186,8 +186,14 @@ link, `/settings/appearance#hq-contact`, also redirects here.
 - **Session reports** — whether sessions may report their status to HQ.
 - **Recent window** — how far back the Needs you list, the work recap and HQ look (1–3 days).
   The background session scan, its depth and **Scan now** were retired; nothing showed what it wrote.
-- **Mission checks** — the existing **Forge connection** for reading PRs, checks and reviews.
-  Its token stays server-side. An unavailable reading is unknown, not failed.
+- **Mission checks** — which forge **connector** mission checks read PRs, checks and reviews
+  through. There is no separate address or token any more: it is the connector below, chosen by
+  the project's git remote, and its read switch pauses HQ and mission checks together. With two
+  or more connectors the panel always shows a pick, which you can change: it decides a forge
+  several connectors reach, and which connector a check with no project checkout reads (those
+  answer unknown until you pick one). An old Mission checks connection is
+  still read while no connector reaches its forge, labelled legacy, with **Remove legacy
+  connection**. Without a readable connector a check answers unknown, not failed.
 - **Calls** — speech services, local speech runtime, each General's voice, language, turn-taking,
   interruption, captions and where the audio goes. See [Calling HQ](/guide/calls).
 - **Connectors** — the services [HQ reads from](/guide/hq#connectors), including Forgejo, GitHub,

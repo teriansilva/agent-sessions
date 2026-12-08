@@ -1,20 +1,22 @@
-/** The forge connection panel (#891).
+/** Settings → Mission checks (#2534): which forge connector mission checks read through.
  *
- *  Two properties, and both are about the credential:
+ *  The panel no longer asks for a URL or a token — it shows the server's state and links to
+ *  Connectors. Pinned: each state's words, the pick whenever there is more than one connector
+ *  (and changeable once saved), and that nothing here ever sends a token.
  *
- *  1. **The token is write-only.** It never comes back from the server, so the panel must never
- *     round-trip a value it does not have — sending an empty or masked token would either erase a
- *     working credential or pretend to save one.
- *  2. **Clearing is explicit.** `null` clears where `""` preserves; an operator who wants the
- *     credential gone should not have to guess which empty value means which.
+ *  `fixtures/missionChecksForge.json` is the server's real `status()` output for the pick states:
+ *  `tests/test_mission_forge.py` proves the producer returns exactly it.
  */
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { api } from "../lib/api";
+import type { MissionChecksForge, MissionChecksForgeRow } from "../types/api";
 
 import { ForgeSettings } from "./ForgeSettings";
+import produced from "./fixtures/missionChecksForge.json";
 
 const refresh = vi.fn();
 let cfg: unknown = null;
@@ -29,113 +31,139 @@ vi.mock("../lib/api", async () => {
   return { ...actual, api: { setPrefs: vi.fn() } };
 });
 
-function forge(over: Record<string, unknown> = {}) {
+function row(over: Partial<MissionChecksForgeRow> = {}): MissionChecksForgeRow {
   return {
-    enabled: true,
-    kind: "forgejo",
-    base_url: "https://git.example",
-    owner: "acme",
-    token_set: false,
-    configured: true,
+    id: "c_000000000001",
+    label: "Forgejo",
+    host: "git.example",
+    login: "battlelab-hq",
+    readable: true,
+    read_on: true,
+    tested: true,
+    used: true,
     ...over,
   };
+}
+
+function state(over: Partial<MissionChecksForge> = {}): MissionChecksForge {
+  return { state: "ready", connectors: [row()], pick: "", ambiguous_host: "", legacy: null, ...over };
+}
+
+function show(block: MissionChecksForge, forge: unknown = null) {
+  cfg = { mission_checks_forge: block, forge };
+  return render(
+    <MemoryRouter>
+      <ForgeSettings />
+    </MemoryRouter>,
+  );
 }
 
 beforeEach(() => {
   refresh.mockReset();
   vi.mocked(api.setPrefs).mockReset().mockResolvedValue({} as never);
-  cfg = { forge: forge() };
 });
 
-test("saving does NOT send a token the operator did not type", async () => {
-  cfg = { forge: forge({ token_set: true }) };
-  render(<ForgeSettings />);
-  await userEvent.clear(screen.getByTestId("forge-owner"));
-  await userEvent.type(screen.getByTestId("forge-owner"), "widgets");
-  await userEvent.click(screen.getByTestId("forge-save"));
-
-  await waitFor(() => expect(api.setPrefs).toHaveBeenCalled());
-  const patch = (vi.mocked(api.setPrefs).mock.calls[0][0] as { forge: Record<string, unknown> })
-    .forge;
-  expect(patch.owner).toBe("widgets");
-  // Not "" and not a mask — ABSENT. The route preserves what is stored, and a request with no
-  // reason to carry a credential does not carry one.
-  expect("token" in patch).toBe(false);
+test("ready: names the connector and offers no URL or token field", () => {
+  show(state());
+  expect(screen.getByText("Forgejo · git.example")).toBeInTheDocument();
+  expect(screen.getByText(/connector battlelab-hq · read on · tested/)).toBeInTheDocument();
+  expect(screen.getByTestId("mc-forge-open")).toHaveAttribute(
+    "href",
+    expect.stringContaining("hq-connectors"),
+  );
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(document.querySelector('input[type="password"]')).toBeNull();
 });
 
-test("a typed token IS sent, once", async () => {
-  render(<ForgeSettings />);
-  await userEvent.click(screen.getByTestId("forge-token-edit"));
-  await userEvent.type(screen.getByTestId("forge-token"), "abc123");
-  await userEvent.click(screen.getByTestId("forge-save"));
-  await waitFor(() => expect(api.setPrefs).toHaveBeenCalled());
-  const patch = (vi.mocked(api.setPrefs).mock.calls[0][0] as { forge: Record<string, unknown> })
-    .forge;
-  expect(patch.token).toBe("abc123");
+test("read off: one switch, and the old connection is not used instead", () => {
+  show(state({ state: "read_off", connectors: [row({ readable: false, read_on: false })] }));
+  expect(screen.getByTestId("mc-forge-row")).toHaveAttribute("data-readable", "false");
+  expect(screen.getByTestId("mc-forge-read-off")).toHaveTextContent("not used instead");
 });
 
-test("clearing sends null, which is what the route treats as 'remove it'", async () => {
-  cfg = { forge: forge({ token_set: true }) };
-  render(<ForgeSettings />);
-  await userEvent.click(screen.getByTestId("forge-token-clear"));
-  await waitFor(() => expect(api.setPrefs).toHaveBeenCalled());
-  expect(vi.mocked(api.setPrefs).mock.calls[0][0]).toEqual({ forge: { token: null } });
+test("missing: unknown is not failed, and the way out is a connector", () => {
+  show(state({ state: "missing", connectors: [] }));
+  expect(screen.getByTestId("mc-forge-missing")).toHaveTextContent("forge checks answer “unknown”");
+  expect(screen.getByTestId("mc-forge-add")).toHaveTextContent("Add a Forgejo connector");
 });
 
-test("a save refreshes the config, so `token_set` is not stale on the next render", async () => {
-  render(<ForgeSettings />);
-  await userEvent.click(screen.getByTestId("forge-save"));
-  // The "my settings don't save" shape: a panel that writes and keeps rendering the config it
-  // mounted with looks like the write was ignored.
-  await waitFor(() => expect(refresh).toHaveBeenCalled());
-});
-
-test("an unconfigured forge says objectives read UNKNOWN, not failed", () => {
-  cfg = { forge: forge({ enabled: false, base_url: "", configured: false }) };
-  render(<ForgeSettings />);
-  const note = screen.getByTestId("forge-unconfigured");
-  expect(note).toHaveTextContent(/unknown/i);
-  // The distinction is the whole three-way answer, and saying "failed" here would undo it.
-  expect(note).toHaveTextContent(/has not been shown to be unmet/i);
-});
-
-test("the panel adopts the server's values once the config arrives", async () => {
-  cfg = null;
-  const { rerender } = render(<ForgeSettings />);
-  expect(screen.getByTestId("forge-base-url")).toHaveValue("");
-  cfg = { forge: forge({ base_url: "https://git.acme", owner: "acme" }) };
-  rerender(<ForgeSettings />);
+test("ambiguous: a pick among the connectors for that host, saved as its id", async () => {
+  show(
+    state({
+      state: "ambiguous",
+      ambiguous_host: "git.example",
+      connectors: [
+        row({ used: false }),
+        row({ id: "c_000000000002", login: "personal-bot", used: false }),
+      ],
+    }),
+  );
+  expect(screen.getByTestId("mc-forge-use")).toBeDisabled();
+  await userEvent.click(screen.getByRole("radio", { name: /personal-bot/ }));
+  await userEvent.click(screen.getByTestId("mc-forge-use"));
   await waitFor(() =>
-    expect(screen.getByTestId("forge-base-url")).toHaveValue("https://git.acme"),
+    expect(api.setPrefs).toHaveBeenCalledWith({ mission_checks: { connector_id: "c_000000000002" } }),
+  );
+  expect(refresh).toHaveBeenCalled();
+});
+
+test("legacy: still used, labelled, and removable without ever sending a token", async () => {
+  show(
+    state({
+      state: "legacy",
+      connectors: [],
+      legacy: { host: "git.example", owner: "acme", token_set: true, shadowed: false },
+    }),
+    { enabled: true },
+  );
+  expect(screen.getByTestId("mc-forge-legacy")).toHaveTextContent("Legacy connection · git.example");
+  expect(screen.getByTestId("mc-forge-legacy")).toHaveTextContent("owner acme · stored token");
+  await userEvent.click(screen.getByTestId("mc-forge-legacy-remove"));
+  await waitFor(() =>
+    expect(api.setPrefs).toHaveBeenCalledWith({ forge: { enabled: false, token: null } }),
   );
 });
 
-test("a token typed WHILE a save is in flight is not wiped by that save", async () => {
-  // #897 review: the field stays editable during the request, and the success path used to clear
-  // it unconditionally — so token B, typed after A was submitted, disappeared unsaved.
-  let release: ((v: unknown) => void) | undefined;
-  vi.mocked(api.setPrefs).mockReturnValue(
-    new Promise((r) => (release = r)) as never,
+test("a legacy connection a connector shadows says it is no longer read", () => {
+  show(
+    state({ legacy: { host: "git.example", owner: "", token_set: true, shadowed: true } }),
+    { enabled: true },
   );
-  render(<ForgeSettings />);
-  await userEvent.click(screen.getByTestId("forge-token-edit"));
-  await userEvent.type(screen.getByTestId("forge-token"), "AAA");
-  await userEvent.click(screen.getByTestId("forge-save"));
-
-  // …and the operator keeps typing while it is in flight.
-  await userEvent.type(screen.getByTestId("forge-token"), "BBB");
-  release?.({});
-
-  await waitFor(() => expect(screen.getByTestId("forge-saved")).toBeInTheDocument());
-  // B survives, and the editor stays open on it.
-  expect(screen.getByTestId("forge-token")).toHaveValue("AAABBB");
+  expect(screen.getByTestId("mc-forge-legacy-shadowed")).toHaveTextContent("no longer read");
 });
 
-test("a token that is UNCHANGED when the save lands is cleared, as before", async () => {
-  vi.mocked(api.setPrefs).mockResolvedValue({} as never);
-  render(<ForgeSettings />);
-  await userEvent.click(screen.getByTestId("forge-token-edit"));
-  await userEvent.type(screen.getByTestId("forge-token"), "AAA");
-  await userEvent.click(screen.getByTestId("forge-save"));
-  await waitFor(() => expect(screen.queryByTestId("forge-token")).toBeNull());
+test("two forges and no checkout: the producer's needs_pick shows a picker over both", async () => {
+  show(produced.two_forges_no_pick as MissionChecksForge);
+  expect(screen.getByTestId("mc-forge-needs-pick")).toHaveTextContent("no project checkout");
+  const radios = screen.getAllByRole("radio");
+  expect(radios).toHaveLength(2);
+  expect(radios.every((r) => !(r as HTMLInputElement).checked)).toBe(true);
+  expect(screen.getByTestId("mc-forge-use")).toBeDisabled();
+  await userEvent.click(screen.getByRole("radio", { name: /git2\.example/ }));
+  await userEvent.click(screen.getByTestId("mc-forge-use"));
+  await waitFor(() =>
+    expect(api.setPrefs).toHaveBeenCalledWith({ mission_checks: { connector_id: "c_00000000000b" } }),
+  );
+});
+
+test("a saved pick on one host stays changeable to the other connector", async () => {
+  show(produced.one_host_picked as MissionChecksForge);
+  expect(screen.queryByTestId("mc-forge-needs-pick")).toBeNull();
+  const radios = screen.getAllByRole("radio") as HTMLInputElement[];
+  expect(radios.map((r) => [r.value, r.checked])).toEqual([
+    ["c_00000000000a", false],
+    ["c_00000000000b", true],
+  ]);
+  // Re-saving the saved pick is a no-op, so the button waits for a different choice.
+  expect(screen.getByTestId("mc-forge-use")).toBeDisabled();
+  await userEvent.click(radios[0]);
+  await userEvent.click(screen.getByTestId("mc-forge-use"));
+  await waitFor(() =>
+    expect(api.setPrefs).toHaveBeenCalledWith({ mission_checks: { connector_id: "c_00000000000a" } }),
+  );
+});
+
+test("one connector: no picker, nothing to choose", () => {
+  show(state());
+  expect(screen.queryByTestId("mc-forge-pick")).toBeNull();
 });

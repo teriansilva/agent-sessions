@@ -143,7 +143,15 @@ class ForgeClient:
     #: reports a confident wrong answer.
     KINDS = ("forgejo", "gitea", "github")
 
-    def __init__(self, *, kind: str, base_url: str, token: str = "", owner: str = "") -> None:
+    def __init__(
+        self,
+        *,
+        kind: str,
+        base_url: str,
+        token: str = "",
+        owner: str = "",
+        deadline: float | None = None,
+    ) -> None:
         if kind not in self.KINDS:
             raise ForgeError(f"unknown forge kind {kind!r}")
         base = (base_url or "").strip().rstrip("/")
@@ -158,6 +166,18 @@ class ForgeClient:
         self.base = base
         self._token = token or ""
         self.owner = (owner or "").strip()
+        #: A `time.monotonic()` instant bounding EVERY request this client makes together (#2534:
+        #: one probe walks up to six pages, each with its own timeout). None: per-request only.
+        self._deadline = deadline
+
+    def _remaining(self) -> float:
+        """Seconds left before the aggregate deadline (raises once it has passed)."""
+        if self._deadline is None:
+            return request_timeout()
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise ForgeError("the forge took too long to answer")
+        return min(left, request_timeout())
 
     # -------------------------------------------------------------- wire
 
@@ -192,7 +212,7 @@ class ForgeClient:
         single read ever being slow.
         """
         url = f"{self.base}{path}"
-        budget = request_timeout()
+        budget = self._remaining()
         deadline = time.monotonic() + budget
         # Redirects are not followed here either — same reasoning as the objective probes, and
         # httpx's default is already `False`, stated explicitly so it cannot be relaxed silently.

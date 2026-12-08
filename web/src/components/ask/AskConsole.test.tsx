@@ -2427,6 +2427,35 @@ test("a draft-mission card says Mission, not Session, and is confirmed with a pl
   expect(api.decideAskOperation).toHaveBeenCalledWith(PID, "confirm", undefined);
 });
 
+test("a draft-mission card warns, before the tap, when its forge checks have no connector (#2534)", async () => {
+  withConversation([
+    opTurn(
+      opCard({
+        op: "mission.create",
+        label: "Create a draft mission",
+        verb: "Create draft",
+        title: "Mission review sandbox",
+        text: "Creates a draft mission: “Review a pull request”. Nothing runs until you press Begin.",
+        needs: [],
+        forge_warning: {
+          host: "git.example",
+          reason: "mission checks can't read git.example: read is off for the Forgejo connector",
+        },
+      }),
+    ),
+  ]);
+  await mountAt(<AskConsole configured />);
+  const card = await screen.findByTestId("ask-operation");
+  const warn = within(card).getByTestId("ask-forge-warning");
+  expect(warn).toHaveTextContent("Mission checks can't read git.example.");
+  expect(warn).toHaveTextContent("Read is off for the Forgejo connector.");
+  expect(warn).toHaveTextContent("will stay “unknown”");
+  expect(within(warn).getByRole("link", { name: "Set up in Mission checks" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("hq-forge"),
+  );
+});
+
 // --- #1786: secret cards ----------------------------------------------------------------------
 
 test("a store-secret card takes the value on the card, sends it once and keeps none of it", async () => {

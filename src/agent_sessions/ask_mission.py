@@ -746,6 +746,52 @@ async def refusal(target: str, app, operator) -> str:
     return ""
 
 
+def _uses_forge(flow: object) -> bool:
+    """Does any step of this flow have a forge check (`forge_*` probe)?"""
+    if not isinstance(flow, dict):
+        return False
+    for step in flow.get("steps") or []:
+        for item in (step.get("checklist") if isinstance(step, dict) else None) or []:
+            if isinstance(item, dict) and str(item.get("probe") or "").startswith("forge_"):
+                return True
+    return False
+
+
+def _forge_display_now(project_id: str, flow: object, procedure: int | None) -> dict | None:
+    from . import ask_store, gitpanel, mission_forge, mission_probes, mission_procedures
+
+    if flow is None and procedure is not None:
+        try:
+            flow = mission_procedures.procedure_flow(project_id, procedure)["flow"]
+        except Exception:  # noqa: BLE001 — no flow to look at: no warning, the card stands alone
+            return None
+    if not _uses_forge(flow):
+        return None
+    remote = ""
+    with contextlib.suppress(Exception):
+        cwd = mission_probes._project_checkout(project_id)
+        remote = str(gitpanel.remote_url(cwd) or "") if cwd else ""
+    choice = mission_forge.resolve(remote)
+    if choice.usable:
+        return None
+    return {
+        "forge": {
+            "host": mission_forge.remote_host(remote),
+            "reason": choice.reason[: ask_store.FORGE_REASON_MAX],
+        }
+    }
+
+
+async def forge_display(
+    project_id: str, *, flow: object = None, procedure: int | None = None
+) -> dict | None:
+    """The card's warning when this mission's forge checks would have nothing to read (#2534 —
+    the gap HQ missed on 2026-12-07): the flow has a `forge_*` check and the project's forge
+    resolves to no readable connector (`mission_forge.resolve`, LOCAL state only — no network
+    test). Display only: never bound, never sent; `None` when there is nothing to say."""
+    return await asyncio.to_thread(_forge_display_now, project_id, flow, procedure)
+
+
 async def listing(project_id: str) -> dict:
     """The project's deployed procedures, by index, with the listing digest (off the loop)."""
     from . import mission_procedures

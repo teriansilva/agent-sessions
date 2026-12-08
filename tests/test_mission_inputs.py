@@ -46,7 +46,7 @@ def pulls(monkeypatch):
             _pr(15, "bad branch"),  # not a ref name
         ]
     )
-    monkeypatch.setattr(mission_procedures, "_forge_client", lambda: fake)
+    monkeypatch.setattr(mission_procedures, "_forge_client", lambda _remote="": fake)
     return fake
 
 
@@ -162,7 +162,7 @@ def test_a_pr_that_closed_since_the_choices_were_read_is_a_409(deployed, pulls):
 def test_without_a_reachable_forge_only_the_deployed_value_is_offered(
     deployed, monkeypatch, client
 ):
-    monkeypatch.setattr(mission_procedures, "_forge_client", lambda: client)
+    monkeypatch.setattr(mission_procedures, "_forge_client", lambda _remote="": client)
     mid = deployed["mission"]
     index, digest = _dev(mid)
     out = mission_procedures.input_choices(mid, index, digest)
@@ -248,7 +248,7 @@ def test_how_far_the_pr_list_went_is_reported(deployed, pulls, monkeypatch):
     assert mission_procedures.input_choices(mid, index, digest)["listed"]["work_branch"] == (
         "partial"
     )
-    monkeypatch.setattr(mission_procedures, "_forge_client", lambda: None)
+    monkeypatch.setattr(mission_procedures, "_forge_client", lambda _remote="": None)
     out = mission_procedures.input_choices(mid, index, digest)
     assert out["listed"]["work_branch"] == "unavailable"
     assert out["deployed"] == {"work_branch": "feature/x"}
@@ -322,7 +322,7 @@ def test_a_branch_reused_by_a_later_pr_is_a_new_objective(deployed, pulls):
 
 def test_two_open_prs_on_one_head_are_two_choices(deployed, monkeypatch):
     fake = FakeForge([_pr(31, "feature/c", title="to main"), _pr(32, "feature/c", title="to rel")])
-    monkeypatch.setattr(mission_procedures, "_forge_client", lambda: fake)
+    monkeypatch.setattr(mission_procedures, "_forge_client", lambda _remote="": fake)
     mid = deployed["mission"]
     index, digest = _dev(mid)
     rows = mission_procedures.input_choices(mid, index, digest)["inputs"]["work_branch"]
@@ -419,7 +419,7 @@ def test_a_picked_pr_on_one_head_binds_every_pr_probe_through_the_bridge(deploye
     """Through the plan, the rows and the S1c bridge: the second of two PRs on one head is the
     one its objective's evidence asks about, including the waiting review row once bridged."""
     fake = FakeForge([_pr(31, "feature/c"), _pr(32, "feature/c")])
-    monkeypatch.setattr(mission_procedures, "_forge_client", lambda: fake)
+    monkeypatch.setattr(mission_procedures, "_forge_client", lambda _remote="": fake)
     mid = deployed["mission"]
     index, digest = _dev(mid)
     offered = mission_procedures.input_choices(mid, index, digest)
@@ -528,7 +528,7 @@ def test_only_evidence_about_the_picked_pr_is_bound_to_its_number(setup, tmp_pat
     bindings = [*_tmp.BINDINGS, {"name": "release_branch", "kind": "text", "value": "release/1"}]
     d = _tmp._deploy(folder, tmp_path, monkeypatch, contents, bindings)
     fake = FakeForge([_pr(11, "feature/a")])
-    monkeypatch.setattr(mission_procedures, "_forge_client", lambda: fake)
+    monkeypatch.setattr(mission_procedures, "_forge_client", lambda _remote="": fake)
     mid = d["mission"]
     listing = mission_procedures.listing(mid)
     index = next(p["index"] for p in listing["procedures"] if p["flow_id"] == "rel")
@@ -588,7 +588,7 @@ def test_two_picks_in_one_apply_each_bind_their_own_pr_through_the_probe(
     d = _tmp._deploy(folder, tmp_path, monkeypatch, contents, bindings)
     prs = {31: _pr(31, "feature/c"), 32: _pr(32, "feature/c")}
     fake = FakeForge(list(prs.values()))
-    monkeypatch.setattr(mission_procedures, "_forge_client", lambda: fake)
+    monkeypatch.setattr(mission_procedures, "_forge_client", lambda _remote="": fake)
     mid = d["mission"]
     listing = mission_procedures.listing(mid)
     index = next(p["index"] for p in listing["procedures"] if p["flow_id"] == "two")
@@ -702,7 +702,8 @@ def test_a_shared_step_output_carries_its_producers_pr_through_bridge_and_probe(
     bindings = [*_tmp.BINDINGS, {"name": "release_branch", "kind": "text", "value": "release/1"}]
     d = _tmp._deploy(folder, tmp_path, monkeypatch, contents, bindings)
     prs = {31: _pr(31, "feature/c"), 32: _pr(32, "feature/c")}
-    monkeypatch.setattr(mission_procedures, "_forge_client", lambda: FakeForge(list(prs.values())))
+    fake = FakeForge(list(prs.values()))
+    monkeypatch.setattr(mission_procedures, "_forge_client", lambda _remote="": fake)
     mid = d["mission"]
     listing = mission_procedures.listing(mid)
     index = next(p["index"] for p in listing["procedures"] if p["flow_id"] == "shared")
@@ -801,7 +802,8 @@ def test_an_implicit_repo_consumer_still_asks_about_the_picked_pr(
     contents["flows/implicit.toml"] = flow
     d = _tmp._deploy(folder, tmp_path, monkeypatch, contents, bindings)
     prs = {31: _pr(31, "feature/c"), 32: _pr(32, "feature/c")}
-    monkeypatch.setattr(mission_procedures, "_forge_client", lambda: FakeForge(list(prs.values())))
+    fake = FakeForge(list(prs.values()))
+    monkeypatch.setattr(mission_procedures, "_forge_client", lambda _remote="": fake)
     mid = d["mission"]
     listing = mission_procedures.listing(mid)
     index = next(p["index"] for p in listing["procedures"] if p["flow_id"] == "implicit")

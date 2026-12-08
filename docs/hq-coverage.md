@@ -993,6 +993,7 @@ hq_contact                      P2
 hq_models                       P2  # typed/mission conversation model and thinking (#2040); model from the server's list
 hq_reports                      P2  # off only; turning it on is never (#1882)
 hq_route                        P2  # question routing (#2028): on/off, model from the server's list, thinking
+mission_checks                  never  # which connector's credential mission checks read through (#2534)
 model_grades                    P2  # which grade a model is; specialists derive theirs from it
 onboarded                       n/a  # onboarding flag
 operator_name                   n/a  # a name the operator types in Settings › Profile (#1942)

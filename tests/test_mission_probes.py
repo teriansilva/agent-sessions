@@ -145,7 +145,7 @@ def test_an_unconfigured_forge_makes_every_forge_probe_UNKNOWN(store, monkeypatc
     row = missions.objectives(m["id"])[0]
     assert row["state"] == "pending"
     assert row["observed"]["stale"] is True
-    assert "no forge is configured" in row["observed"]["reason"]
+    assert "no forge connector is set up" in row["observed"]["reason"]
 
 
 def test_a_settled_IMMUTABLE_objective_is_not_re_probed(store, monkeypatch):

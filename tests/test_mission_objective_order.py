@@ -304,7 +304,7 @@ def test_a_three_project_plan_follows_its_order(setup, tmp_path, monkeypatch):
     folder, _body = setup
     base = _deploy(folder, tmp_path, monkeypatch, _files())
     fake = FakeForge([_pr(31, "feature/files-1", repo="org/files")])
-    monkeypatch.setattr(mission_procedures, "_forge_client", lambda: fake)
+    monkeypatch.setattr(mission_procedures, "_forge_client", lambda _remote="": fake)
     try:
         mid = base["mission"]
         mail = base["project"]

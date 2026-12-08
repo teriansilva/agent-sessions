@@ -58,7 +58,7 @@ def test_a_saved_plan_keeps_the_procedure_and_names_no_project_or_value(deployed
     """A mission with a project name, a folder, a picked branch, a pull-request number and an
     instruction: none of them reaches the saved document."""
     fake = FakeForge([_pr(11, "feature/secret-branch", title="Add a")])
-    monkeypatch.setattr(mission_procedures, "_forge_client", lambda: fake)
+    monkeypatch.setattr(mission_procedures, "_forge_client", lambda _remote="": fake)
     mid = deployed["mission"]
     listing = mission_procedures.listing(mid)
     dev = next(p["index"] for p in listing["procedures"] if p["flow_id"] == "dev")

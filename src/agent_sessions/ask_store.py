@@ -1721,6 +1721,8 @@ def _admit_display(raw: object, secrets: list[str], *, fresh: bool) -> dict | No
     its team hidden, offers no Confirm (`ask_operations.team_hidden`). That happens at the
     conversation's next sidecar write AND on every read before it: the view re-admits the stored
     display through this function (`ask_operations.shown_display`, Hermes on #2226)."""
+    if isinstance(raw, dict) and set(raw) == {"forge"}:
+        return _admit_forge_display(raw["forge"], secrets, fresh=fresh)
     if not isinstance(raw, dict) or set(raw) != {"revision", "team"}:
         raise ValueError("malformed operation display")
     rev, team = raw["revision"], raw["team"]
@@ -1789,6 +1791,36 @@ def _admit_display(raw: object, secrets: list[str], *, fresh: bool) -> dict | No
             }
         )
     return None if changed else {"revision": rev, "team": rows}
+
+
+#: A forge host as a mission card's warning names it (#2534): a DNS name, lower case.
+_FORGE_HOST_RE = re.compile(r"\A[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
+FORGE_REASON_MAX = 300
+
+
+def _admit_forge_display(raw: object, secrets: list[str], *, fresh: bool) -> dict | None:
+    """A mission card's forge warning (#2534): ``{"forge": {host, reason}}`` — mission checks can't
+    read this project's forge, so its forge checks would stay unknown. Server-written from LOCAL
+    connector state (`mission_forge.resolve`), display only (it never binds and is never sent).
+    The host is checked against the registered secrets, the reason gets the whole boundary; a
+    NEW card it would change is refused, a STORED one withheld (None), as for a team display."""
+    if not isinstance(raw, dict) or set(raw) != {"host", "reason"}:
+        raise ValueError("malformed forge display")
+    host, reason = raw["host"], raw["reason"]
+    if not (isinstance(host, str) and (host == "" or _FORGE_HOST_RE.match(host))):
+        raise ValueError("malformed forge display host")
+    if not (isinstance(reason, str) and 0 < len(reason) <= FORGE_REASON_MAX):
+        raise ValueError("malformed forge display reason")
+    try:
+        shown_host = template_secrets.redact_text(host, secrets) if host else ""
+    except template_secrets.RedactionUnavailable as e:
+        raise StoreRefused(f"{e} — nothing was stored") from None
+    shown_reason = guard_text(reason, FORGE_REASON_MAX, secrets=secrets)
+    if shown_host != host or shown_reason != reason:
+        if fresh:
+            raise Withheld("the forge warning contains a secret or looks like a credential")
+        return None
+    return {"forge": {"host": host, "reason": reason}}
 
 
 def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: bool) -> dict:

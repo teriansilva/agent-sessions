@@ -16,7 +16,7 @@
  *  default, else the global one (#2351); the tap carries what it shows. "Started" means the
  *  agent's own store has the session and it received the brief; anything less proved says so, and nothing is retried.
  */
-import { Eye, FolderOpen, Play, Send, Square, SquareTerminal } from "lucide-react";
+import { Eye, FolderOpen, Play, Send, Square, SquareTerminal, TriangleAlert } from "lucide-react";
 import { openSessionLimit } from "../../lib/sessionLimit";
 import { type ReactNode, useCallback, useId, useRef, useState } from "react";
 
@@ -40,6 +40,13 @@ import { Led, type LedTone, Stamp } from "../hud/Meters";
 import c from "./AskCards.module.css";
 import type { FollowRow } from "./askUpdates";
 import { relTime } from "../../lib/format";
+
+/** A forge warning's cause, without the "mission checks can't read <host>:" its heading says, and
+ *  capitalised (#2534). The server's sentence otherwise reads as one. */
+function forgeCause(reason: string): string {
+  const cause = reason.replace(/^mission checks can't read [^:]+: /, "");
+  return cause.charAt(0).toUpperCase() + cause.slice(1);
+}
 
 export function QuestionCard({
   ask,
@@ -937,6 +944,20 @@ export function OperationCard({
         ) : null}
         {p.team ? (
           <TeamRows rows={p.team} stale={p.state === "stale"} revision={p.team_revision ?? null} />
+        ) : null}
+        {p.forge_warning ? (
+          // #2534: the mission's forge checks would read nothing — said BEFORE the tap.
+          <div className={c.caution} role="note" data-testid="ask-forge-warning">
+            <TriangleAlert size={14} aria-hidden />
+            <div>
+              <strong>
+                Mission checks can&apos;t read {p.forge_warning.host || "this project's forge"}.
+              </strong>{" "}
+              {forgeCause(p.forge_warning.reason)}. Its forge checks will stay “unknown” until
+              then.{" "}
+              <Link to={settingsPath("ai-hq", "hq-forge")}>Set up in Mission checks</Link>
+            </div>
+          </div>
         ) : null}
         {p.content ? (
           <LibraryContent

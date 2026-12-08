@@ -473,7 +473,7 @@ def test_a_pr_is_picked_from_the_chosen_projects_repo(auth_cfg, two, monkeypatch
     from test_mission_inputs import FakeForge, _pr
 
     fake = FakeForge([_pr(21, "feature/b1", repo="org/beta"), _pr(22, "feature/a1")])
-    monkeypatch.setattr(mission_procedures, "_forge_client", lambda: fake)
+    monkeypatch.setattr(mission_procedures, "_forge_client", lambda _remote="": fake)
     mid, beta = two["mission"], two["beta"].id
     chosen = _pick(mid, beta)
     listing = mission_procedures.listing(mid, chosen)

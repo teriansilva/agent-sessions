@@ -562,6 +562,13 @@ access token in Forgejo under *Settings → Applications* with `read:user`, `rea
 3. Tick **Let HQ read through this connector**. Untick it to stop HQ reading at once, even in the
    middle of an answer.
 
+A Forgejo or GitHub connector is also what **mission checks** read through (is a PR open, are its
+checks green, is it approved at the head). The server reads for itself, so a step is done on
+evidence rather than on an agent's word; agents never get the token, and the checks only read. The
+read switch is one switch for both: unticking it pauses HQ and mission checks. When HQ drafts a
+mission whose forge checks would have no connector to read through, its card says so before you
+confirm it.
+
 **GitHub** always talks to `api.github.com`, so it only needs a token. Create a
 **fine-grained** token on GitHub (*Settings → Developer settings → Personal access tokens*) for
 the repositories HQ may read, with read-only **Contents**, **Issues**, **Pull requests**, **Commit

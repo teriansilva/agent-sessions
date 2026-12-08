@@ -1,291 +1,266 @@
-/** Where MISSION CONTROL looks for the facts its objectives are about (#891).
+/** Settings → HQ → Mission checks: which forge connector mission checks read through (#2534).
  *
- * A mission's checklist says "a PR is open", "checks are green", "it is merged". Those are facts a
- * server can check — but only against a forge it has been pointed at. Without this panel the probe
- * runner would exist and answer `unknown` for ever, which is the shape of half-shipped work #889
- * was about: a reviewed server capability with nothing able to reach it.
+ * A mission's checklist says "a PR is open", "checks are green", "it is approved at the head".
+ * The server checks those facts itself, never on an agent's word — through the forge
+ * **connector** (Settings → Connectors), the same one HQ reads repositories and PRs through: one
+ * place to configure a forge, one token, one read switch. This panel used to be a second form with
+ * its own URL and token; it now only SAYS which connector mission checks use, and links to it.
  *
- * **The token is write-only.** It is stored server-side and never comes back: the config carries
- * `token_set`, and the field is a reveal-to-edit control exactly like the AI endpoint's key, so a
- * form that round-trips a masked value cannot silently erase a working credential.
+ * States (`mission_checks_forge.state`, computed server-side from local state only):
+ * `ready` · `missing` · `read_off` · `ambiguous` (two connectors reach one forge: pick one) ·
+ * `legacy` (no connector, the old connection is still read) · `unreadable` (the connector store).
  *
- * **The primary control is "Save connection", not "Save".** Settings already has a `Save` button
- * (the prompt editor's), and a second one with the same accessible name makes every
- * `getByRole("button", {name: "Save", exact: true})` on the page ambiguous — which is exactly how
- * this broke an unrelated spec in CI. It is also the better label: a page with two identical Save
- * buttons is ambiguous to a person, not only to a locator.
+ * **The pick stays reachable.** With two or more connectors the picker is always shown, preselected
+ * with the saved pick and changeable: it settles a forge several connectors reach, and it is the
+ * only answer for a check with no project checkout, which has no host to match (`needs_pick`).
  *
- * **Not configured is not "broken".** An unconfigured forge makes every forge probe answer
- * `unknown` — objectives stay visibly unmet and stale with a reason — rather than `failed`. The
- * copy says that, because "no forge configured" reading as "your checks are red" would be the same
- * class of lie the probes themselves are built to avoid.
+ * **Unknown is not failed.** Without a readable connector a forge check answers *unknown* and the
+ * objective stays open with that reason; the copy says so rather than reading as red checks.
  */
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { useConfig, useConfigRefresh } from "../app/config";
 import { ApiError, api } from "../lib/api";
+import type { MissionChecksForge, MissionChecksForgeRow } from "../types/api";
 
+import f from "./ForgeSettings.module.css";
 import styles from "./Settings.module.css";
+import { settingsPath } from "./settingsTabs";
 
-const KINDS: { id: string; label: string }[] = [
-  { id: "forgejo", label: "Forgejo" },
-  { id: "gitea", label: "Gitea" },
-  { id: "github", label: "GitHub" },
-];
+const CONNECTORS = settingsPath("ai-hq", "hq-connectors");
+
+function facts(r: MissionChecksForgeRow): string {
+  const who = r.login || r.label;
+  const read = r.read_on ? "read on" : "read is off";
+  return [`connector ${who}`, read, r.tested ? "tested" : "not tested"].join(" · ");
+}
+
+function Row({ r }: { r: MissionChecksForgeRow }) {
+  const tone = r.readable ? "up" : "att";
+  return (
+    <li className={f.row} data-testid="mc-forge-row" data-readable={r.readable ? "true" : "false"}>
+      <span className={`hud-led ${tone}`} aria-hidden="true" />
+      <span className={f.what}>
+        <b>
+          {r.label} · {r.host}
+        </b>
+        <span className={f.meta}>{facts(r)}</span>
+      </span>
+    </li>
+  );
+}
 
 export function ForgeSettings() {
-  const block = useConfig()?.forge;
+  const block: MissionChecksForge | undefined = useConfig()?.mission_checks_forge;
+  const legacyCfg = useConfig()?.forge;
   const refreshConfig = useConfigRefresh();
-
-  const [enabled, setEnabled] = useState(false);
-  const [kind, setKind] = useState("forgejo");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [owner, setOwner] = useState("");
-  const [token, setToken] = useState("");
-  /** The live value, for callbacks that resolve later. A captured `token` answers the question as
-   *  it was when the request started — the moment that does not matter. */
-  const tokenRef = useRef("");
-  const [editingToken, setEditingToken] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [choice, setChoice] = useState("");
 
-  // Adopt the server's values once the config lands — it can arrive after mount, and a form
-  // seeded from `undefined` would quietly offer to save an empty base URL over a working one.
-  //
-  // Adjusted DURING RENDER rather than in an effect, which is the pattern `Pulse.tsx` already uses
-  // for the same problem: React re-renders immediately with the new state and nothing in between
-  // ever paints, where an effect renders the empty form first and then corrects it. The lint rule
-  // (`react-hooks/set-state-in-effect`) names the same thing.
-  const [synced, setSynced] = useState(false);
-  if (block && !synced) {
-    setSynced(true);
-    setEnabled(!!block.enabled);
-    setKind(block.kind || "forgejo");
-    setBaseUrl(block.base_url || "");
-    setOwner(block.owner || "");
-  }
-
-  const save = useCallback(async () => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    setSaved(false);
-    try {
-      // `token` is sent ONLY when the operator actually typed one. Omitting the key preserves
-      // what is stored; sending "" would too, but not sending it at all is the clearer contract
-      // and keeps a stored credential out of a request that had no reason to carry one.
-      const patch: Record<string, unknown> = {
-        enabled,
-        kind,
-        base_url: baseUrl.trim(),
-        owner: owner.trim(),
-      };
-      const submitted = editingToken && token ? token : null;
-      if (submitted) patch.token = submitted;
-      await api.setPrefs({ forge: patch });
-      // CLEAR ONLY WHAT WAS SENT. The field stays editable while the request is in flight, so an
-      // operator who submits token A and types B before A resolves would otherwise have B wiped
-      // unsaved by the success path (#897 review). Compared against the SUBMITTED snapshot rather
-      // than trusted to be unchanged.
-      if (submitted !== null) {
-        // Only if the field still holds what was actually sent. Typing continues during the
-        // request, and closing the editor over a newer draft loses it just as surely as clearing
-        // the value would.
-        //
-        // Read from the REF, not from `token`: the closure captured `token` when the save
-        // started, which is the one moment that cannot answer "has it changed since?".
-        if (tokenRef.current === submitted) {
-          tokenRef.current = "";
-          setToken("");
-          setEditingToken(false);
-        }
+  const run = useCallback(
+    async (patch: Record<string, unknown>) => {
+      if (busy) return;
+      setBusy(true);
+      setError(null);
+      try {
+        await api.setPrefs(patch);
+        refreshConfig();
+      } catch (e) {
+        setError(e instanceof ApiError && e.message ? e.message : "That could not be saved.");
+      } finally {
+        setBusy(false);
       }
-      setSaved(true);
-      // Without this the panel keeps rendering the config it mounted with, and `token_set` never
-      // flips — the "my settings don't save" shape that has bitten three panels already.
-      refreshConfig();
-    } catch (e) {
-      setError(
-        e instanceof ApiError && e.message ? e.message : "That could not be saved.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, enabled, kind, baseUrl, owner, token, editingToken, refreshConfig]);
+    },
+    [busy, refreshConfig],
+  );
 
-  const clearToken = useCallback(async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      // `null` CLEARS, where "" preserves. The three-way contract is the route's, and it is worth
-      // a dedicated control: an operator who wants the credential gone should not have to guess
-      // which empty value means which.
-      await api.setPrefs({ forge: { token: null } });
-      tokenRef.current = "";
-      setToken("");
-      setEditingToken(false);
-      refreshConfig();
-    } catch (e) {
-      setError(
-        e instanceof ApiError && e.message ? e.message : "That could not be saved.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }, [refreshConfig]);
+  const state = block?.state;
+  const rows = block?.connectors ?? [];
+  const used = rows.filter((r) => r.used);
+  const group = rows.filter((r) => r.host === block?.ambiguous_host);
+  const legacy = block?.legacy ?? null;
+  const saved = block?.pick ?? "";
+  const picked = choice || saved;
+  const pickable =
+    rows.length > 1 && (state === "ready" || state === "read_off" || state === "ambiguous");
 
   return (
-    <section className={styles.section} aria-labelledby="forge-h">
-      <h2 id="forge-h">Forge connection</h2>
-      <p className={styles.hint}>
-        Where mission objectives are checked: is there a PR, are its checks green, has it been
-        reviewed, is it merged. Read-only — nothing here can write to your forge. The access token
-        is stored server-side and never sent to the browser.
-      </p>
-      {error && <p className={styles.err} role="alert" data-testid="forge-error">{error}</p>}
-      {saved && !error ? (
-        <p className={styles.hint} data-testid="forge-saved">
-          Saved.
+    <section className={styles.section} aria-labelledby="forge-h" data-testid="mc-forge">
+      <h2 id="forge-h">Forge for mission checks</h2>
+      {error && (
+        <p className={styles.err} role="alert" data-testid="forge-error">
+          {error}
         </p>
-      ) : null}
-      {!block?.configured ? (
-        <p className={styles.hint} data-testid="forge-unconfigured">
-          Not configured — forge objectives will read as <strong>unknown</strong> rather than
-          failed. An objective nobody could check has not been shown to be unmet.
-        </p>
-      ) : null}
+      )}
 
-      <label className={styles.aiToggle}>
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(e) => setEnabled(e.target.checked)}
-          data-testid="forge-enabled"
-        />
-        <span>Check mission objectives against a forge</span>
-      </label>
-
-      <div className={styles.aiField}>
-        <label className={styles.aiFieldLabel} htmlFor="forge-kind">
-          Forge
-        </label>
-        <select
-          id="forge-kind"
-          className={styles.aiInput}
-          value={kind}
-          onChange={(e) => setKind(e.target.value)}
-          data-testid="forge-kind"
-        >
-          {KINDS.map((k) => (
-            <option key={k.id} value={k.id}>
-              {k.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className={styles.aiField}>
-        <label className={styles.aiFieldLabel} htmlFor="forge-base-url">
-          API base URL
-        </label>
-        <input
-          id="forge-base-url"
-          className={styles.aiInput}
-          type="url"
-          spellCheck={false}
-          placeholder="https://git.example.io"
-          value={baseUrl}
-          onChange={(e) => setBaseUrl(e.target.value)}
-          data-testid="forge-base-url"
-        />
-      </div>
-
-      <div className={styles.aiField}>
-        <label className={styles.aiFieldLabel} htmlFor="forge-owner">
-          Default owner or organisation
-        </label>
-        <input
-          id="forge-owner"
-          className={styles.aiInput}
-          spellCheck={false}
-          placeholder="acme"
-          value={owner}
-          onChange={(e) => setOwner(e.target.value)}
-          data-testid="forge-owner"
-        />
-        <p className={styles.hint}>
-          Used when an objective names a bare repository. A mission whose folder is a git checkout
-          can also resolve its own repository from the <code>origin</code> remote.
-        </p>
-      </div>
-
-      <div className={styles.aiField}>
-        <label
-          className={styles.aiFieldLabel}
-          {...(editingToken ? { htmlFor: "forge-token" } : {})}
-        >
-          Access token
-          {block?.token_set ? (
-            <span className={styles.aiKeyBadge} data-testid="forge-token-set">
-              set
-            </span>
-          ) : null}
-        </label>
-        <div className={styles.aiKeyRow}>
-          {editingToken ? (
-            <input
-              id="forge-token"
-              className={styles.aiInput}
-              type="password"
-              autoComplete="new-password"
-              data-1p-ignore="true"
-              data-lpignore="true"
-              data-bwignore="true"
-              value={token}
-              onChange={(e) => {
-                tokenRef.current = e.target.value;
-                setToken(e.target.value);
-              }}
-              data-testid="forge-token"
-            />
+      {state === "ready" || state === "read_off" ? (
+        <>
+          <p className={styles.hint}>
+            {rows.length > 1
+              ? "Mission checks read pull requests, checks and reviews through your connectors."
+              : "Mission checks read pull requests, checks and reviews through your connector. Nothing to configure here."}
+          </p>
+          <ul className={f.rows}>
+            {used.map((r) => (
+              <Row r={r} key={r.id} />
+            ))}
+          </ul>
+          {state === "read_off" ? (
+            <p className={styles.hint} data-testid="mc-forge-read-off">
+              One switch: turning read off pauses HQ&apos;s reads <strong>and</strong> mission
+              checks, which answer <strong>unknown</strong> until read is on again. The old
+              connection is not used instead.
+            </p>
           ) : (
-            <button
-              type="button"
-              className={styles.secBtn}
-              onClick={() => setEditingToken(true)}
-              data-testid="forge-token-edit"
-            >
-              {block?.token_set ? "Replace token" : "Add token"}
-            </button>
+            <p className={styles.hint}>
+              Missions in a project use the forge of the project&apos;s git remote.
+            </p>
           )}
-          {block?.token_set && !editingToken ? (
+          <div className={f.actions}>
+            <Link className={styles.secBtnGhost} to={CONNECTORS} data-testid="mc-forge-open">
+              Open Connectors
+            </Link>
+          </div>
+        </>
+      ) : null}
+
+      {state === "missing" ? (
+        <>
+          <p className={styles.hint}>
+            Mission checks read pull requests, checks and reviews through a connector.
+          </p>
+          <ul className={f.rows}>
+            <li className={f.row} data-testid="mc-forge-missing">
+              <span className="hud-led idle" aria-hidden="true" />
+              <span className={f.what}>
+                <b>No forge connector</b>
+                <span className={f.meta}>forge checks answer “unknown”</span>
+              </span>
+            </li>
+          </ul>
+          <p className={styles.hint}>
+            Unknown is not failed: objectives stay open with this reason until a connector exists.
+          </p>
+          <div className={f.actions}>
+            <Link className={styles.secBtn} to={CONNECTORS} data-testid="mc-forge-add">
+              Add a Forgejo connector
+            </Link>
+          </div>
+        </>
+      ) : null}
+
+      {state === "ambiguous" ? (
+        <>
+          <p className={styles.hint}>
+            {group.length} connectors reach {block?.ambiguous_host}. Choose the one mission checks
+            read with.
+          </p>
+        </>
+      ) : null}
+
+      {pickable ? (
+        <>
+          {state !== "ambiguous" ? (
+            block?.needs_pick ? (
+              <p className={styles.hint} data-testid="mc-forge-needs-pick">
+                Checks with no project checkout can&apos;t tell which forge to read: they answer
+                unknown until you choose one.
+              </p>
+            ) : (
+              <p className={styles.hint}>
+                The pick settles a forge several connectors reach, and is what checks with no
+                project checkout read.
+              </p>
+            )
+          ) : null}
+          <fieldset className={f.picks} data-testid="mc-forge-pick">
+            <legend>Connector mission checks read with</legend>
+            {rows.map((r) => (
+              <label className={f.pick} key={r.id}>
+                <input
+                  type="radio"
+                  name="mc-forge-pick"
+                  value={r.id}
+                  checked={picked === r.id}
+                  onChange={() => setChoice(r.id)}
+                />
+                <span className={f.what}>
+                  <b>
+                    {r.login || r.label} · {r.host}
+                  </b>
+                  <span className={f.meta}>{facts(r).replace(/^connector [^·]+ · /, "")}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <div className={f.actions}>
             <button
               type="button"
               className={styles.secBtn}
-              disabled={busy}
-              onClick={() => void clearToken()}
-              data-testid="forge-token-clear"
+              disabled={busy || !picked || picked === saved}
+              onClick={() => void run({ mission_checks: { connector_id: picked } })}
+              data-testid="mc-forge-use"
             >
-              Clear
+              Use this connector
             </button>
-          ) : null}
-        </div>
-        <p className={styles.hint}>
-          A <strong>read</strong> token is enough, and is what to use. A public forge needs none —
-          the probes work without one.
-        </p>
-      </div>
+          </div>
+        </>
+      ) : null}
 
-      <button
-        type="button"
-        className={styles.secBtn}
-        disabled={busy}
-        onClick={() => void save()}
-        data-testid="forge-save"
-      >
-        {busy ? "Saving…" : "Save connection"}
-      </button>
+      {state === "legacy" && legacy ? (
+        <>
+          <p className={styles.hint}>
+            No connector reaches this forge, so the old Mission checks connection is still used.
+          </p>
+          <ul className={f.rows}>
+            <li className={`${f.row} ${f.legacy}`} data-testid="mc-forge-legacy">
+              <span className="hud-led att" aria-hidden="true" />
+              <span className={f.what}>
+                <b>Legacy connection · {legacy.host}</b>
+                <span className={f.meta}>
+                  {[legacy.owner ? `owner ${legacy.owner}` : "", legacy.token_set ? "stored token" : "no token"]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </span>
+            </li>
+          </ul>
+          <p className={styles.hint}>Add it as a connector; then this connection can be removed.</p>
+        </>
+      ) : null}
+
+      {state === "unreadable" ? (
+        <p className={styles.err} data-testid="mc-forge-unreadable">
+          The connector store can&apos;t be read, so forge checks answer unknown. Open Connectors
+          to see why.
+        </p>
+      ) : null}
+
+      {legacy && (state === "legacy" || legacy.shadowed) ? (
+        <div className={f.actions}>
+          {state === "legacy" ? (
+            <Link className={styles.secBtn} to={CONNECTORS} data-testid="mc-forge-legacy-add">
+              Add as connector
+            </Link>
+          ) : (
+            <p className={styles.hint} data-testid="mc-forge-legacy-shadowed">
+              The old Mission checks connection to {legacy.host} is no longer read: a connector
+              reaches the same forge.
+            </p>
+          )}
+          <button
+            type="button"
+            className={styles.secBtnGhost}
+            disabled={busy || !legacyCfg}
+            onClick={() => void run({ forge: { enabled: false, token: null } })}
+            data-testid="mc-forge-legacy-remove"
+          >
+            Remove legacy connection
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }

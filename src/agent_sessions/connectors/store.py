@@ -28,7 +28,9 @@ generation is still the one the probe read, so a probe of an old origin or token
 newer configuration tested. ``read`` counts as enabled only while ``tested`` is current
 (`readable`); enabling requires it, inside the lock.
 
-**Lock order:** ``template_secrets.registration_fence`` → this store's lock. A token write holds
+**Lock order:** ``session_input.fact_transaction`` (`_fact_fence`, on the mutations that can move a
+forge connector, #2534) → ``template_secrets.registration_fence`` → this store's lock →
+``missions._write_lock`` (the forge-revision bump, `_publish`). A token write holds
 both, so it joins the redaction set strictly before or after any redacting write.
 """
 
@@ -40,6 +42,7 @@ import json
 import os
 import re
 import secrets as _random
+import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -614,8 +617,83 @@ def _reconcile_manifests(doc: dict) -> bool:
     return changed
 
 
+def _forge_print(doc: dict) -> str:
+    """Everything about the FORGE connectors that decides which one a mission check reads and
+    whether it may (#2534): id, origin, generation, credential revision, manifest version, the
+    read switch, the test results. Compared before and after every mutation (`_publish`)."""
+    from ..mission_forge import ADAPTER_KINDS
+
+    bundled = _bundled()
+    rows = [
+        [
+            inst["id"],
+            inst["origin"],
+            inst["generation"],
+            inst["credential_revision"],
+            inst["manifest_version"],
+            inst["enabled"].get("read"),
+            inst["tested"],
+            inst["last_test"],
+        ]
+        for inst in doc["instances"]
+        if getattr(bundled.get(inst["manifest_id"]), "adapter", None) in ADAPTER_KINDS
+    ]
+    return json.dumps(rows, sort_keys=True, default=str)
+
+
+def _publish(path: Path, doc: dict, before: str) -> None:
+    """Write ``doc``. When a forge connector changed (``before`` is `_forge_print` of the document
+    as read), advance `missions.forge_revision` on BOTH sides of the write, inside this store's
+    lock (#2534): a probe bound before the first bump, or between the two, settles nothing — the
+    settling transaction re-reads the revision for itself. Every mutation path comes through here
+    (add, change, test, enable, disable, remove, and manifest reconciliation), so no route can
+    forget it. A missions store that cannot be bumped fails the save closed."""
+    if _forge_print(doc) == before:
+        _write(path, doc)
+        return
+    from .. import missions
+
+    missions.bump_forge_revision()
+    _write(path, doc)
+    missions.bump_forge_revision()
+
+
+_fence_held = threading.local()
+
+
+@contextlib.contextmanager
+def _fact_fence() -> Iterator[None]:
+    """`session_input.fact_transaction` around a change to what a mission check reads (#2534, as
+    `prefs.set_forge` takes it): a pending supervisor nudge re-reads the forge revision inside the
+    PTY write fence before byte one, so a connector change lands before that re-read or after the
+    byte. Taken OUTERMOST — lock order ``session_input._lock → authfence →
+    template_secrets.registration_fence → this store's lock → missions._write_lock``."""
+    from .. import session_input
+
+    if getattr(_fence_held, "depth", 0):
+        # Re-entered on this thread (a mutation inside a mutation): the fence is already held, and
+        # `session_input._lock` is not re-entrant — taking it again would deadlock the thread.
+        _fence_held.depth += 1
+        try:
+            yield
+        finally:
+            _fence_held.depth -= 1
+        return
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(session_input.fact_transaction())
+        except session_input.AuthorityFenceBusy:
+            raise Refused("a mission delivery is in progress — try again", "busy") from None
+        _fence_held.depth = 1
+        try:
+            yield
+        finally:
+            _fence_held.depth = 0
+
+
 def _mutate(fn: Callable[[dict, float], object]) -> object:
     with _locked() as (path, doc):
+        before = _forge_print(doc)
         _reconcile_manifests(doc)
         now = time.time()
         out = fn(doc, now)
@@ -625,7 +703,7 @@ def _mutate(fn: Callable[[dict, float], object]) -> object:
         # repairs the file by hand. A mutation that would produce one is refused instead.
         if not all(_valid_instance(i) for i in doc["instances"]):
             raise Refused("that change can't be stored", "invalid_record")
-        _write(path, doc)
+        _publish(path, doc, before)
         return out
 
 
@@ -906,7 +984,8 @@ def add(manifest_id: str) -> dict:
         _audit(doc, "added", inst, now)
         return dict(inst)
 
-    return _mutate(apply)  # type: ignore[return-value]
+    with _fact_fence():
+        return _mutate(apply)  # type: ignore[return-value]
 
 
 def _old_token(inst: dict) -> str | None:
@@ -1030,7 +1109,7 @@ def patch(iid: str, body: dict) -> dict:
         _audit(doc, "changed", inst, now)
         return dict(inst)
 
-    with template_secrets.registration_fence():
+    with _fact_fence(), template_secrets.registration_fence():
         return _mutate(apply)  # type: ignore[return-value]
 
 
@@ -1104,7 +1183,8 @@ def settle_test(
         _audit(doc, "tested", inst, now)
         return True
 
-    with _locked() as (path, doc):
+    with _fact_fence(), _locked() as (path, doc):
+        before = _forge_print(doc)
         # Settle WITHOUT reconciling first: a manifest bump since the probe also makes it stale.
         bundled = _bundled()
         inst = _find(doc, iid)
@@ -1115,7 +1195,7 @@ def settle_test(
         result = apply(doc, now)
         if result:
             _notify_settle(doc, now)  # a failed re-test turns a notify route off (#1841)
-            _write(path, doc)
+            _publish(path, doc, before)
         return result
 
 
@@ -1136,7 +1216,8 @@ def set_capability(iid: str, read: bool) -> dict:
         _audit(doc, "enabled" if read else "disabled", inst, now)
         return dict(inst)
 
-    return _mutate(apply)  # type: ignore[return-value]
+    with _fact_fence():
+        return _mutate(apply)  # type: ignore[return-value]
 
 
 def set_send(iid: str, send: bool) -> dict:
@@ -1435,7 +1516,7 @@ def remove(iid: str) -> None:
         doc["instances"] = [i for i in doc["instances"] if i["id"] != iid]
         _audit(doc, "removed", inst, now)
 
-    with template_secrets.registration_fence():
+    with _fact_fence(), template_secrets.registration_fence():
         _mutate(apply)
 
 
