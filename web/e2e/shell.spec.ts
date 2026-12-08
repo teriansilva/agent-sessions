@@ -94,6 +94,7 @@ test("opens the fullscreen session map from the Sessions sub-menu at every width
   await expect(menu.getByRole("menuitem")).toHaveText([
     "Sessions",
     "Sessions map",
+    "Rooms",
   ]);
   // The panel is portalled out of the top bar's stacking context: a real click must LAND on it,
   // not on the pane underneath (#752/#987). `click()` would fail if something else was on top.

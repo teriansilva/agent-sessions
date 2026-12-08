@@ -90,6 +90,13 @@ export interface Session {
   mission?: SessionMissionRef | null;
   /** Who drives it (#2398): HQ · task n, You, or a mission. */
   driver?: SessionDriver;
+  /** The room this session is a bot in (#2527), or null. ABSENT when the room store could not
+   *  be read: unknown, never "in no room". */
+  room?: { id: string; title: string; nickname: string } | null;
+  /** The specialist a room bot was added as (#2527), or null; absent like `room`. */
+  specialist?: { id: string; title: string } | null;
+  /** How the agent runs (#2527): `api`, `pty` (terminal), … asked of its manifest. */
+  runtime?: string | null;
   /** The topic cluster this session is in (#1997): `null` when none (or a mission holds it, or
    *  clusters are off). ABSENT when the server could not tell — unknown, never "not clustered". */
   cluster?: SessionClusterRef | null;
@@ -1944,7 +1951,15 @@ export interface SessionsPage {
     /** Main sessions in scope by who started them (#2437), before any filter. Absent when the
      *  automation store could not be read (unknown, never "0 automation sessions"). */
     origins?: SessionOriginCounts;
+    /** Rooms with a bot in scope, and the specialists those bots were added as (#2527), before
+     *  any filter. Absent when the room store could not be read. */
+    rooms?: SessionRefFacet[];
+    specialists?: SessionRefFacet[];
+    /** Sessions in scope by how their agent runs (#2527): `{api: n, pty: n}`. */
+    runtimes?: Record<string, number>;
   };
+  /** A `room` or `specialist` filter was requested but the room store could not be read. */
+  room_filter_unavailable?: boolean;
   /** `origin=operator` (#2437): the sessions every OTHER filter keeps that an automation launched
    *  — exactly what "Show" adds — and how many of them need the operator. */
   origin_hidden?: { count: number; needs_you: number };
@@ -1972,6 +1987,13 @@ export interface SessionsPage {
 
 /** Who started a session (#2437): an automation launched it, or anything else did. */
 export type SessionOrigin = "operator" | "automation";
+
+/** A room or specialist filter option (#2527). */
+export interface SessionRefFacet {
+  id: string;
+  title: string;
+  count: number;
+}
 
 /** `facets.origins` (#2437): main sessions in scope by who started them. */
 export interface SessionOriginCounts {
@@ -3199,6 +3221,10 @@ export interface SessionsQuery {
   /** Pin one server scan across a paging sequence (#1007 Phase 3): `new` on the first page, then
    *  the `snapshot` the previous page returned. Omitted (the sidebar), nothing is pinned. */
   snapshot?: string;
+  /** Rooms (#2527): a room id, `any` (a bot in some room) or `none`. */
+  room?: string;
+  specialist?: string;
+  runtime?: string;
 }
 
 /** Seed-generation mode (#597): "quick" builds the tail locally; "ai" (Phase 2) asks the

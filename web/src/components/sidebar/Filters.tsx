@@ -22,9 +22,11 @@ import type {
   ProjectRef,
   SessionClusterFacet,
   SessionOriginCounts,
+  SessionRefFacet,
   SessionTagFacet,
 } from "../../types/api";
 import { clusterName, clusterProjectName, projectName } from "./scopeNames";
+import { agentPatch, agentValue, groupsOf } from "./agentFilter";
 import styles from "./Filters.module.css";
 
 interface Props {
@@ -37,9 +39,14 @@ interface Props {
     clusters?: SessionClusterFacet[];
     tags?: SessionTagFacet[];
     origins?: SessionOriginCounts;
+    rooms?: SessionRefFacet[];
+    specialists?: SessionRefFacet[];
+    runtimes?: Record<string, number>;
   };
   /** The server could not apply a mission filter (#948). */
   missionFilterUnavailable?: boolean;
+  /** The room store was unreadable: the room / specialist choice could not be applied. */
+  roomFilterUnavailable?: boolean;
   onChange: (patch: Partial<Filters>) => void;
   onClear: () => void;
   /** How many sessions peers share with this instance (#2198): the Shared tab's count, never
@@ -119,7 +126,7 @@ function summary(filters: Filters, scoped: boolean): string {
   const n = (
     tab === "shared"
       ? [filters.sharedQ]
-      : [filters.q, filters.engine, filters.tag, originChoice(filters) !== DEFAULT_ORIGIN]
+      : [filters.q, agentValue(filters), filters.tag, originChoice(filters) !== DEFAULT_ORIGIN]
   ).filter(Boolean).length;
   const parts = [TAB_LABEL[tab]];
   if (n) parts.push(scoped ? `+${n}` : `${n} filter${n === 1 ? "" : "s"}`);
@@ -143,6 +150,7 @@ export function FiltersBar({
   onChange,
   onClear,
   missionFilterUnavailable,
+  roomFilterUnavailable,
   sharedCount = 0,
   children,
 }: Props) {
@@ -153,12 +161,13 @@ export function FiltersBar({
   const tag = filters.tag ?? "";
   const tags = facets.tags ?? [];
   const origin = originChoice(filters);
+  const agentGroups = groupsOf(facets, filters);
   const hasFilter = shared
     ? !!sharedQ
     : !!(
         filters.q ||
         !isEmptySelection(selectionOf(filters)) ||
-        filters.engine ||
+        agentValue(filters) ||
         mission ||
         tag ||
         origin !== DEFAULT_ORIGIN
@@ -316,17 +325,23 @@ export function FiltersBar({
               selected value stays listed even when no session in scope carries it any more. */}
           {shared ? null : (
             <div className={styles.selects}>
-              {facets.engines.length > 1 && (
+              {/* One menu, four groups (#2527): Agent, Specialist, Room, Runs as. A group with
+                  one value or none is not offered, except the value that is selected. */}
+              {agentGroups.length > 0 && (
                 <select
                   aria-label="Filter by agent"
-                  value={filters.engine}
-                  onChange={(e) => onChange({ engine: e.target.value })}
+                  value={agentValue(filters)}
+                  onChange={(e) => onChange(agentPatch(e.target.value))}
                 >
                   <option value="">All agents</option>
-                  {facets.engines.map((e) => (
-                    <option key={e} value={e}>
-                      {e}
-                    </option>
+                  {agentGroups.map((g) => (
+                    <optgroup key={g.label} label={g.label}>
+                      {g.options.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               )}
@@ -443,6 +458,12 @@ export function FiltersBar({
           {missionFilterUnavailable && !shared ? (
             <div className={styles.note} role="status">
               The mission filter could not be applied — mission memberships are unavailable.
+            </div>
+          ) : null}
+          {roomFilterUnavailable && !shared ? (
+            <div className={styles.note} role="status" data-testid="room-filter-unavailable">
+              The room or specialist filter could not be applied: rooms are unavailable right now.
+              No sessions are shown.
             </div>
           ) : null}
           <div

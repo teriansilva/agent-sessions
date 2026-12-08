@@ -30,6 +30,7 @@ import {
   Crosshair,
   FolderKanban,
   LayoutDashboard,
+  MessagesSquare,
   Library,
   Package,
   Plug,
@@ -58,6 +59,7 @@ import {
   MISSION_PLANS_PATH,
   PLAYBOOKS_PATH,
   PROJECTS_PATH,
+  ROOMS_PATH,
   GALLERY_PATH,
   GALLERY_SKILLS_PATH,
   HQ_PATH,
@@ -72,7 +74,7 @@ import {
 
 export type SectionId = "ask" | "sessions" | "mission" | "library";
 
-/** An entry inside a section's sub-menu: Sessions has the session view and its map; Library has
+/** An entry inside a section's sub-menu: Sessions has the session view, its map and rooms (#2527); Library has
  *  templates, variables, memory, artifacts, automations, actions, webhooks, skills and playbooks (#1294,
  *  #1932, #2221, #2248). Skills and
  *  Playbooks each hold their own Browse gallery view (#1440). */
@@ -83,6 +85,7 @@ export type SubsectionId =
   | "projects"
   | "sessions"
   | "map"
+  | "rooms"
   | "templates"
   | "variables"
   | "mcp"
@@ -148,6 +151,7 @@ export const SECTIONS: Section[] = [
     children: [
       { id: "sessions", label: "Sessions", Icon: TerminalSquare, to: null },
       { id: "map", label: "Sessions map", Icon: Network, to: MAP_PATH },
+      { id: "rooms", label: "Rooms", Icon: MessagesSquare, to: ROOMS_PATH },
     ],
   },
   // LIBRARY (#1294): what work is started FROM — templates, automations and playbooks (#1096).
@@ -189,7 +193,7 @@ export const SECTIONS: Section[] = [
  *  entry the first time someone adds a route sharing a prefix. */
 export function activeSection(pathname: string): SectionId | null {
   const sub = activeSubsection(pathname);
-  if (sub === "sessions" || sub === "map") return "sessions";
+  if (sub === "sessions" || sub === "map" || sub === "rooms") return "sessions";
   if (sub === "hq" || sub === "missions" || sub === "dispatches" || sub === "projects")
     return "mission";
   if (sub !== null) return "library";
@@ -206,6 +210,8 @@ export function activeSubsection(pathname: string): SubsectionId | null {
   if (pathname === SESSIONS_PATH || pathname.startsWith("/s/") || pathname.startsWith("/remote/"))
     return "sessions";
   if (pathname === MAP_PATH) return "map";
+  // Rooms OWNS its subtree (#2527): one room is `/rooms/<id>`.
+  if (pathname === ROOMS_PATH || pathname.startsWith(`${ROOMS_PATH}/`)) return "rooms";
   if (pathname === TEMPLATES_PATH || pathname.startsWith(`${TEMPLATES_PATH}/`))
     return "templates";
   // Automations OWNS its subtree: one automation's run history and editor live under it.

@@ -95,7 +95,19 @@ import {
   MCP_RESOLVE_LINK_API,
   mcpReviewPath,
   mcpUpdatesCheckPath,
+  ROOMS_API,
+  roomApiPath,
 } from "./apiPaths";
+import type {
+  AddBotBody,
+  AnswersTo,
+  Room,
+  RoomDispatch,
+  RoomList,
+  RoomMember,
+  RoomPage,
+  RoomPosted,
+} from "../types/rooms";
 import type {
   Automation,
   AutomationConfig,
@@ -832,6 +844,9 @@ export function sessionsUrl(q: SessionsQuery = {}): string {
   for (const v of ([] as string[]).concat(q.cluster ?? [])) if (v) p.append("cluster", v);
   if (q.tag?.trim()) p.set("tag", q.tag.trim());
   if (q.origin) p.set("origin", q.origin);
+  if (q.room) p.set("room", q.room);
+  if (q.specialist) p.set("specialist", q.specialist);
+  if (q.runtime) p.set("runtime", q.runtime);
   if (q.snapshot) p.set("snapshot", q.snapshot);
   return `/api/sessions?${p.toString()}`;
 }
@@ -2164,6 +2179,36 @@ export const api = {
     ),
   /** Shared artifact repositories (#2347 P1) hosted on this BattleLab. A refusal is
    *  `{detail: <words>, code}`, so the dialog shows the server's own words. */
+  /** Rooms (#2527 P1). Every refusal carries the server's own words as `detail`. */
+  rooms: (q = "", archived = false) =>
+    getJsonWithDetail<RoomList>(
+      `${ROOMS_API}?q=${enc(q)}${archived ? "&archived=1" : ""}`,
+    ),
+  room: (id: string) => getJsonWithDetail<Room>(roomApiPath(id)),
+  createRoom: (title: string) => mutateJson<Room>("POST", ROOMS_API, { title }),
+  patchRoom: (id: string, body: { title?: string; archived?: boolean }) =>
+    mutateJson<Room>("PATCH", roomApiPath(id), body),
+  deleteRoom: (id: string) => mutateJson<{ deleted: boolean }>("DELETE", roomApiPath(id)),
+  roomMessages: (id: string, at: { after?: number; before?: number; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (at.after !== undefined) qs.set("after", String(at.after));
+    if (at.before !== undefined) qs.set("before", String(at.before));
+    if (at.limit !== undefined) qs.set("limit", String(at.limit));
+    const tail = qs.toString();
+    return getJsonWithDetail<RoomPage>(`${roomApiPath(id)}/messages${tail ? `?${tail}` : ""}`);
+  },
+  postRoomMessage: (id: string, text: string) =>
+    mutateJson<RoomPosted>("POST", `${roomApiPath(id)}/messages`, { text }),
+  addRoomBot: (id: string, body: AddBotBody) =>
+    mutateJson<RoomMember>("POST", `${roomApiPath(id)}/bots`, body),
+  patchRoomBot: (id: string, member: string, answers_to: AnswersTo) =>
+    mutateJson<RoomMember>("PATCH", `${roomApiPath(id)}/bots/${enc(member)}`, { answers_to }),
+  removeRoomBot: (id: string, member: string) =>
+    mutateJson<RoomMember>("DELETE", `${roomApiPath(id)}/bots/${enc(member)}`),
+  roomSendAgain: (id: string, dispatch: string) =>
+    mutateJson<RoomDispatch>("POST", `${roomApiPath(id)}/dispatches/${enc(dispatch)}/send-again`),
+  roomCheckAgain: (id: string, dispatch: string) =>
+    mutateJson<RoomDispatch>("POST", `${roomApiPath(id)}/dispatches/${enc(dispatch)}/check`),
   artifactRepos: () => getJsonWithDetail<ArtifactRepoList>("/api/repos"),
   artifactRepo: (id: string) => getJsonWithDetail<ArtifactRepo>(`/api/repos/${enc(id)}`),
   createArtifactRepo: (name: string, description: string) =>

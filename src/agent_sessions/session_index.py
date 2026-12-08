@@ -651,6 +651,10 @@ def details(
     ):
         if isinstance(value, str) and value.strip():
             out.append((fld, value))
+    bot = row.get("room")
+    if isinstance(bot, dict):
+        # A room bot (#2527) is found by its nickname and its room's title.
+        out.append(("room", f"{bot.get('nickname') or ''} {bot.get('title') or ''}"))
     rep = (reports or {}).get(row.get("id"))
     if isinstance(rep, dict) and isinstance(rep.get("summary"), str) and rep["summary"].strip():
         out.append(("report", rep["summary"]))
@@ -706,6 +710,7 @@ def _norm_details(row: dict, reports, titles, handoffs) -> list:
         row.get("tag"),
         (row.get("project") or {}).get("name") if isinstance(row.get("project"), dict) else None,
         row.get("first_user_message"),
+        tuple(sorted(row["room"].items())) if isinstance(row.get("room"), dict) else None,
         rep.get("summary") if isinstance(rep, dict) else None,
         (titles or {}).get(src) if src else None,
     )

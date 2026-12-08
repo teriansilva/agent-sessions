@@ -645,14 +645,16 @@ def bot_room(key: str) -> str | None:
 
 
 def bot_rooms() -> dict[str, dict]:
-    """Every current bot's ``{session_key: {id, title, nickname, archived}}``, in one read: who
-    the room's sessions are (`session_driver.views`), archived rooms included (see `bot_room`).
-    Never creates the store."""
+    """Every current bot's ``{session_key: {id, title, nickname, archived, specialist}}``, in one
+    read: who the room's sessions are (`session_driver.views`) and the session list's stamp
+    (``specialist`` is ``{id, version, title}`` or None). Archived rooms are included (see
+    `bot_room`); the list shows the room of an open one only. Never creates the store."""
     if not db_path().exists():
         return {}
     with _read() as con:
         rows = con.execute(
-            "SELECT m.session_key, m.nick, r.id, r.title, r.archived FROM members m JOIN rooms r"
+            "SELECT m.session_key, m.nick, m.specialist, r.id, r.title, r.archived"
+            " FROM members m JOIN rooms r"
             " ON r.id = m.room WHERE m.session_key IS NOT NULL AND m.left IS NULL"
         ).fetchall()
     return {
@@ -661,6 +663,7 @@ def bot_rooms() -> dict[str, dict]:
             "title": r["title"],
             "nickname": r["nick"],
             "archived": r["archived"] is not None,
+            "specialist": json.loads(r["specialist"]) if r["specialist"] else None,
         }
         for r in rows
     }

@@ -14,6 +14,10 @@ export const AUTOMATIONS_API = "/api/automations";
  *  started, for the origin badges. */
 export const AUTOMATION_ORIGINS_API = `${AUTOMATIONS_API}/origins`;
 
+/** Sessions → Rooms (#2527): list/create at the root, one room at `roomApiPath(id)`. */
+export const ROOMS_API = "/api/rooms";
+export const roomApiPath = (id: string) => `${ROOMS_API}/${encodeURIComponent(id)}`;
+
 /** Library → Webhooks (#2221): list/create at the root, one webhook at `webhookApiPath(id)`. */
 export const WEBHOOKS_API = "/api/webhooks";
 export const webhookApiPath = (id: string) => `${WEBHOOKS_API}/${encodeURIComponent(id)}`;

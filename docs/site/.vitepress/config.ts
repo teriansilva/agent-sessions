@@ -155,6 +155,7 @@ export default defineConfig({
           { text: "Agent definitions", link: "/guide/plugins" },
           { text: "Sessions", link: "/guide/sessions" },
           { text: "Terminal", link: "/guide/terminal" },
+          { text: "Rooms", link: "/guide/rooms" },
           { text: "Projects", link: "/guide/projects" },
           { text: "Playbooks", link: "/guide/playbooks" },
           { text: "Specialists", link: "/guide/specialists" },

@@ -53,6 +53,12 @@ export const isHqPath = (pathname: string) =>
 
 /** The session map (#208 / #424). Labelled MAP in the nav; the path is unchanged. */
 export const MAP_PATH = "/overview";
+/** Sessions → Rooms (#2527): the rooms hosted on this BattleLab, and one room at `roomPath(id)`.
+ *  A room id is 32 hex characters; `ROOM_ID_RE` is checked before any request names one. */
+export const ROOMS_PATH = "/rooms";
+export const ROOM_ROUTE = `${ROOMS_PATH}/:roomId`;
+export const roomPath = (id: string) => `${ROOMS_PATH}/${encodeURIComponent(id)}`;
+export const ROOM_ID_RE = /^[0-9a-f]{32}$/;
 
 /** The instruction-template gallery (#905). */
 export const TEMPLATES_PATH = "/templates";

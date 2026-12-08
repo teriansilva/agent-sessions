@@ -663,6 +663,7 @@ export function SessionList({
     missionFilterUnavailable,
     clusterFilterUnavailable,
     originFilterUnavailable,
+    roomFilterUnavailable,
     originHidden,
     attentionOutside,
     search,
@@ -1038,6 +1039,7 @@ export function SessionList({
         onChange={update}
         onClear={clear}
         missionFilterUnavailable={missionFilterUnavailable}
+        roomFilterUnavailable={roomFilterUnavailable}
         sharedCount={remote.length}
       >
         <ScopeTags

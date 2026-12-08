@@ -239,6 +239,9 @@ test("no /api/sessions request differs because of the Shared scope", async () =>
         "origin",
         "project",
         "q",
+        "room",
+        "runtime",
+        "specialist",
         "tag",
       ].sort(),
     );

@@ -804,7 +804,43 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
 
         if recs is None:
             return
-        row["driver"] = session_driver.row_fact(recs.get(row["id"]), bool(row.get("mission")))
+        row["driver"] = session_driver.row_fact(
+            recs.get(row["id"]), bool(row.get("mission")), bool(row.get("room_held"))
+        )
+
+    def _stamp_rooms(rows: list[dict], aliases: dict) -> bool:
+        """The room facts of each row (#2527), from ONE read of the room store: ``row["room"]``
+        (``{id, title, nickname}`` when the session is a bot in an open room, else ``None``) and
+        ``row["specialist"]`` (``{id, title}``, the specialist that bot was added as).
+        ``row["room_held"]`` says the room owns the session, which it also does while archived
+        (`rooms.bot_room`): the driver stamp reads it. An unreadable store stamps none of the
+        three (unknown, never "in no room") and returns ``False``.
+        ``row["runtime"]`` is the agent's own (`api`, `pty`, …), asked of its manifest."""
+        from .. import rooms
+
+        for r in rows:
+            m = engines.manifest_of(r["engine"])
+            r["runtime"] = m.runtime if m is not None else None
+        try:
+            bots = rooms.bot_rooms()
+        except Exception:  # noqa: BLE001 — display + filter only; unknown is said, not guessed
+            log.debug("rooms.bot_rooms failed", exc_info=True)
+            return False
+        for r in rows:
+            bot = bots.get(r["id"]) or bots.get(engines.physical_key(r["id"], aliases))
+            r["room_held"] = bot is not None
+            if bot and bot["archived"]:
+                bot = None  # shown and filtered as "in no room"; still the room's to drive
+            spec = bot["specialist"] if bot else None
+            r["room"] = (
+                {"id": bot["id"], "title": bot["title"], "nickname": bot["nickname"]}
+                if bot
+                else None
+            )
+            r["specialist"] = (
+                {"id": spec["id"], "title": spec.get("title") or spec["id"]} if spec else None
+            )
+        return True
 
     def _cluster_doc() -> dict | None | bool:
         """The cluster store for this request (#1997): the document, ``None`` when it could not be
@@ -1012,6 +1048,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         running: str | None = Query(None, pattern="^(live|working)$"),
         candidates: bool = Query(False),
         origin: str | None = Query(None, pattern="^(operator|automation)$"),
+        room: str | None = Query(None, max_length=64),
+        specialist: str | None = Query(None, max_length=128),
+        runtime: str | None = Query(None, pattern="^(api|pty)$"),
     ) -> JSONResponse:
         _check_scope_values(project, cluster)
 
@@ -1038,6 +1077,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 running=running,
                 candidates=candidates,
                 origin=origin,
+                room=room,
+                specialist=specialist,
+                runtime=runtime,
             )
 
         # #652 measurement probe: time the whole request-serving pipeline (cached scan +
@@ -1136,6 +1178,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         memberships = _membership_index()
         for r in scoped:
             _stamp_mission(r, memberships, aliases)
+        # Rooms (#2527): before the driver stamp, which reads it (a room bot is the room's).
+        _stamp_rooms(scoped, aliases)
         # Who drives each session (#2398), from the mission stamp and ONE driver-store read.
         drivers = _driver_records()
         for r in scoped:
@@ -1171,6 +1215,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         running: str | None = None,
         candidates: bool = False,
         origin: str | None = None,
+        room: str | None = None,
+        specialist: str | None = None,
+        runtime: str | None = None,
     ) -> dict:
         scoped, memberships, pinned, aliases, running_ok, _working_ok, clusters_doc = _scoped_rows(
             archived=archived, snapshot=snapshot
@@ -1239,6 +1286,26 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         if launched is not None:
             n_auto = sum(1 for r in scoped if r["origin"] == "automation")
             facets["origins"] = {"operator": len(scoped) - n_auto, "automation": n_auto}
+        # Rooms (#2527): room, specialist and runtime facets over the same unfiltered set. The
+        # room and specialist facets are omitted when the room store could not be read.
+        runtimes: dict[str, int] = {}
+        for r in scoped:
+            if r.get("runtime"):
+                runtimes[r["runtime"]] = runtimes.get(r["runtime"], 0) + 1
+        facets["runtimes"] = runtimes
+        rooms_known = all("room" in r for r in scoped)
+        if rooms_known:
+            for name, key in (("rooms", "room"), ("specialists", "specialist")):
+                seen: dict[str, dict] = {}
+                for r in scoped:
+                    ref = r.get(key)
+                    if ref is None:
+                        continue
+                    entry = seen.setdefault(
+                        ref["id"], {"id": ref["id"], "title": ref["title"], "count": 0}
+                    )
+                    entry["count"] += 1
+                facets[name] = sorted(seen.values(), key=lambda e: (e["title"].casefold(), e["id"]))
         # Mission facets (#948): computed over the SAME unfiltered scoped set as the project and
         # agent facets, so the dropdown keeps every option however the list is filtered. Only
         # missions holding at least one scoped row are listed; `no_mission` counts the rest.
@@ -1341,6 +1408,21 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # Started by (#2437). Unknown provenance cannot answer "only automations" (say so, as the
         # mission filter does), and must not answer "only yours" by hiding nothing silently or
         # everything: the list stays whole and says the filter could not be applied.
+        # Rooms (#2527): `room` is an id, `any` (a bot in some room) or `none`; unknown membership
+        # cannot answer either question, so it says so, as the mission filter does.
+        room_f = (room or "").strip() or None
+        specialist_f = (specialist or "").strip() or None
+        runtime_f = runtime if runtime in ("api", "pty") else None
+        if (room_f or specialist_f) and not rooms_known:
+            return {
+                "sessions": [],
+                "next_offset": None,
+                "total": 0,
+                "live_total": 0,
+                "facets": facets,
+                "room_filter_unavailable": True,
+                **pinned,
+            }
         origin_f = origin if origin in ("operator", "automation") else None
         origin_unavailable = origin_f is not None and launched is None
         if origin_unavailable and origin_f == "automation":
@@ -1408,6 +1490,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                     return False
             if unclustered and (r.get("cluster") is not None or r.get("mission") is not None):
                 return False
+            if room_f is not None:
+                in_room = r.get("room")
+                if room_f == "none":
+                    if in_room is not None:
+                        return False
+                elif in_room is None or (room_f != "any" and in_room["id"] != room_f):
+                    return False
+            if specialist_f is not None and (r.get("specialist") or {}).get("id") != specialist_f:
+                return False
+            if runtime_f is not None and r.get("runtime") != runtime_f:
+                return False
             return True
 
         # Filter BEFORE limit/offset so total + next_offset describe the filtered
@@ -1433,6 +1526,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             or mission_f
             or running
             or origin_f
+            or room_f
+            or specialist_f
+            or runtime_f
         )
         # Attention guarantee 3 (#2325): a child that needs the operator never matches a filter,
         # so when its main session is filtered out the page says how many such sessions there are
@@ -1734,6 +1830,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # The pane reads the same membership the list does (#948), so the header and the
             # sidebar row can never disagree about which mission holds this session.
             _stamp_mission(row, _membership_index(), aliases)
+            _stamp_rooms([row], aliases)
             _stamp_driver(row, _driver_records())
             _stamp_cluster(row, _cluster_doc(), aliases)
             # Who started it (#2437): the list's stamp, so the pane and the row agree.

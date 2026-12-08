@@ -480,6 +480,14 @@ test("a cluster filter the server could not apply is said under the field, close
   expect(screen.getByText(/Clusters are unavailable right now/)).toBeVisible();
 });
 
+test("a room or specialist filter the server could not apply is said (#2527)", async () => {
+  vi.mocked(api.sessions).mockResolvedValue(page([], { room_filter_unavailable: true }));
+  list();
+  expect(await screen.findByTestId("room-filter-unavailable")).toHaveTextContent(
+    "The room or specialist filter could not be applied",
+  );
+});
+
 test("dissolving the picked cluster from its head puts its project in its place (#2438)", async () => {
   vi.mocked(api.dissolveCluster).mockResolvedValue({ ok: true });
   list();

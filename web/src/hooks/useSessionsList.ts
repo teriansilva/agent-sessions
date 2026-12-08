@@ -60,6 +60,11 @@ export interface Filters {
    *  `automation` (only those) or `all`. Optional for the same reason as `mission`; absent reads
    *  as the default. */
   origin?: OriginFilter;
+  /** Rooms (#2527): the agent filter's other three groups. One of `engine`, `specialist`, `room`
+   *  and `runtime` is set at a time (`sidebar/agentFilter.ts`). Optional like `mission`. */
+  room?: string;
+  specialist?: string;
+  runtime?: string;
   archived: boolean;
   /** The Shared scope (#2198): the list shows what peers share with this instance instead of
    *  this instance's own sessions. Client-only: it is never part of the `/api/sessions` query,
@@ -129,6 +134,9 @@ const EMPTY: Filters = {
   clusters: [],
   tag: "",
   origin: DEFAULT_ORIGIN,
+  room: "",
+  specialist: "",
+  runtime: "",
   archived: false,
   shared: false,
   sharedQ: "",
@@ -167,6 +175,9 @@ export function useSessionsList() {
   const [clusterFilterUnavailable, setClusterFilterUnavailable] = useState(false);
   /** The same for Started by (#2437): the list is the unfiltered one, or empty for Auto. */
   const [originFilterUnavailable, setOriginFilterUnavailable] = useState(false);
+  /** The room store could not be read, so a room / specialist filter was NOT applied and the
+   *  page is empty: said, never shown as "no sessions". */
+  const [roomFilterUnavailable, setRoomFilterUnavailable] = useState(false);
   /** What the default Started-by choice hides (#2437), from the first page. */
   const [originHidden, setOriginHidden] = useState<SessionsPage["origin_hidden"] | null>(null);
   /** Subagents needing the operator whose main session the active filter dropped (#2325). */
@@ -234,6 +245,9 @@ export function useSessionsList() {
       cluster: oneOrMany(scopeQ.cluster),
       tag: filters.tag || undefined,
       origin: originQ,
+      room: filters.room || undefined,
+      specialist: filters.specialist || undefined,
+      runtime: filters.runtime || undefined,
       archived: filters.archived,
       limit: PAGE,
     }),
@@ -244,6 +258,9 @@ export function useSessionsList() {
       filters.mission,
       filters.tag,
       originQ,
+      filters.room,
+      filters.specialist,
+      filters.runtime,
       filters.archived,
     ],
   );
@@ -293,6 +310,7 @@ export function useSessionsList() {
         setMissionFilterUnavailable(Boolean(page.mission_filter_unavailable));
         setClusterFilterUnavailable(Boolean(page.cluster_filter_unavailable));
         setOriginFilterUnavailable(Boolean(page.origin_filter_unavailable));
+        setRoomFilterUnavailable(Boolean(page.room_filter_unavailable));
         if (offset === 0) setOriginHidden(page.origin_hidden ?? null);
         if (offset === 0) setAttentionOutside(page.attention_outside ?? null);
         if (offset === 0) setSearch(page.search ?? null);
@@ -643,6 +661,7 @@ export function useSessionsList() {
     missionFilterUnavailable,
     clusterFilterUnavailable,
     originFilterUnavailable,
+    roomFilterUnavailable,
     originHidden,
     attentionOutside,
     search,

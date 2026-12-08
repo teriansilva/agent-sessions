@@ -798,6 +798,10 @@ test("the list's reset clears the local filters and leaves the Shared search alo
     tag: "",
     // Started by (#2437): the reset returns to the default, automation-launched sessions hidden.
     origin: "operator",
+    // Rooms (#2527): the agent filter's other three groups are local filters too.
+    room: "",
+    specialist: "",
+    runtime: "",
     archived: false,
     shared: false,
     sharedQ: "gpu",
@@ -853,6 +857,15 @@ test("the control is offered while automations started a session in scope, or of
   expect(offersOrigin(f, undefined)).toBe(false);
   expect(offersOrigin({ ...f, origin: "automation" }, undefined)).toBe(true);
   expect(offersOrigin({ ...f, origin: "all" }, { operator: 3, automation: 0 })).toBe(true);
+});
+
+test("an unreadable room store is said: the empty page is not read as no sessions (#2527)", async () => {
+  mockSessions.mockResolvedValue({ ...pageOf([]), room_filter_unavailable: true });
+  const { result } = renderHook(() => useSessionsList());
+  await waitFor(() => expect(result.current.roomFilterUnavailable).toBe(true));
+  mockSessions.mockResolvedValue(pageOf([sess("A")]));
+  act(() => result.current.update({ room: "any" }));
+  await waitFor(() => expect(result.current.roomFilterUnavailable).toBe(false));
 });
 
 test("an unreadable automation store is said, and Shared keeps the Started-by choice (#2437)", async () => {

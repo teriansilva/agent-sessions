@@ -37,6 +37,7 @@ sub:projects         ->  guide/projects                   # HQ → Projects
 section:sessions     ->  guide/sessions                   # Sessions
 sub:sessions         ->  guide/sessions, guide/terminal   # Sessions → Sessions
 sub:map              ->  gap #2250                        # Sessions → Sessions map
+sub:rooms            ->  guide/rooms                      # Sessions → Rooms
 section:library      ->  guide/templates                  # Library (opens Prompt Templates)
 sub:templates        ->  guide/templates                  # Library → Prompt Templates
 sub:variables        ->  guide/templates, guide/secrets   # Library → Variables

@@ -1,0 +1,329 @@
+/* Rooms (#2527 P1). Page chrome, buttons and inputs come from the artifacts page module and
+   ui/actionButton; this file only lays out the room: transcript, composer, members. */
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ── list page ─────────────────────────────────────────────────────────── */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  min-width: 0;
+}
+.search {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 420px;
+}
+
+/* ── room page ─────────────────────────────────────────────────────────── */
+.roomPage {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: var(--sp-4) var(--sp-5) 0;
+  color: var(--text-1);
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
+  min-width: 0;
+  padding-bottom: var(--sp-3);
+}
+.headText {
+  min-width: 0;
+}
+.headText h1 {
+  overflow-wrap: anywhere;
+}
+.headActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.banner {
+  margin: 0 0 var(--sp-2);
+}
+.banner:empty {
+  display: none;
+}
+.room {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+  flex: 1 1 auto;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+.talk {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.msgs {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-height: 0;
+  padding: var(--sp-4) var(--sp-4) var(--sp-4) 0;
+  overflow-y: auto;
+}
+.empty {
+  display: grid;
+  gap: var(--sp-1);
+  margin: auto;
+  text-align: center;
+  color: var(--text-2);
+  font-size: var(--fs-body);
+  line-height: 1.4;
+}
+.empty b {
+  font: 600 var(--fs-title) / 1.2 var(--font-display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--hud-text);
+}
+.msg {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--line-strong);
+}
+.msg.bot {
+  border-left-color: var(--accent-soft);
+}
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  font: 500 var(--fs-meta) / 1.2 var(--font-mono);
+  color: var(--text-2);
+}
+.who b {
+  font-weight: 600;
+  color: var(--text-1);
+}
+.who time {
+  color: var(--text-3);
+}
+.txt {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dispatch {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+  margin-top: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+}
+.dtxt {
+  margin: 0;
+  font-size: var(--fs-row);
+  line-height: 1.4;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.dacts,
+.memActs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.dacts:empty {
+  display: none;
+}
+.rowBtn {
+  composes: ghost compact from "../ui/actionButton.module.css";
+}
+.rowDanger {
+  composes: danger compact from "../ui/actionButton.module.css";
+}
+.readOnly {
+  margin: 0;
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--line);
+}
+.compose {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4) var(--sp-3) 0;
+  border-top: 1px solid var(--line);
+}
+.mentions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.mention {
+  composes: ghost compact from "../ui/actionButton.module.css";
+  text-transform: none;
+  letter-spacing: 0;
+}
+.composeRow {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.box {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.box textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.side {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-3);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--sp-4) 0 var(--sp-4) var(--sp-4);
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+}
+.mem {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+}
+.memName {
+  min-width: 0;
+  font: 600 var(--fs-row) / 1.2 var(--font-mono);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.memFacts,
+.memActs {
+  grid-column: 1 / -1;
+}
+.memFacts {
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.answers {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.answers select {
+  width: 100%;
+}
+
+/* ── Add a bot ─────────────────────────────────────────────────────────── */
+.addBot {
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-1);
+}
+.form {
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.fields {
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  font: 400 var(--fs-meta) / 1.3 var(--font-mono);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.segRow {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.segLabel {
+  font: 500 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+/* Phone: the conversation first, the members under it; the page scrolls as one. */
+@media (max-width: 800px) {
+  .roomPage {
+    display: block;
+    padding: var(--sp-3) var(--sp-3) 0;
+    overflow-y: auto;
+  }
+  .room {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .talk {
+    min-height: auto;
+  }
+  .msgs {
+    min-height: 40vh;
+    max-height: 60vh;
+    padding-right: 0;
+  }
+  .compose {
+    padding-right: 0;
+  }
+  .side {
+    padding: var(--sp-4) 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+    overflow: visible;
+  }
+  .rowBtn,
+  .rowDanger,
+  .mention {
+    min-height: 44px;
+  }
+}
+
+/* The "Rooms" crumb in the kicker reads as part of the label, not as a visited link. */
+.headText a {
+  color: inherit;
+}

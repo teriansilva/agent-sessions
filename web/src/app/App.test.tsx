@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../lib/api";
-import { NEW_SESSION_PATH } from "../lib/routes";
+import { NEW_SESSION_PATH, ROOMS_PATH } from "../lib/routes";
 import App from "./App";
 import { applySWUpdate } from "./swUpdate";
 
@@ -197,6 +197,7 @@ test("the command topbar names every work section, Library last, the map under S
   ).toEqual([
     ["Sessions", NEW_SESSION_PATH],
     ["Sessions map", "/overview"],
+    ["Rooms", ROOMS_PATH],
   ]);
   // …and the cluster beside them is actions ONLY. An `/overview` or `/templates` link outside the
   // nav would mean the old duplication came back.

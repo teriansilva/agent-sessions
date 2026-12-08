@@ -121,6 +121,8 @@ import {
   ARTIFACT_ROUTE,
   ARTIFACT_REPOS_PATH,
   ARTIFACT_REPO_ROUTE,
+  ROOMS_PATH,
+  ROOM_ROUTE,
   NIGHTJAR_GALLERY_PATH,
   POPOUT_PATH,
 } from "../lib/routes";
@@ -195,6 +197,8 @@ const WebhookNew = lazyWithReload(() => import("../routes/WebhookNew"), "webhook
 const WebhookDetail = lazyWithReload(() => import("../routes/WebhookDetail"), "webhook-detail");
 const Artifacts = lazyWithReload(() => import("../routes/Artifacts"), "artifacts");
 const ArtifactDetail = lazyWithReload(() => import("../routes/ArtifactDetail"), "artifact-detail");
+const Rooms = lazyWithReload(() => import("../routes/Rooms"), "rooms");
+const RoomView = lazyWithReload(() => import("../routes/Room"), "room");
 const ArtifactRepos = lazyWithReload(() => import("../routes/ArtifactRepos"), "artifact-repos");
 const ArtifactRepo = lazyWithReload(() => import("../routes/ArtifactRepo"), "artifact-repo");
 const Playbooks = lazyWithReload(() => import("../routes/Playbooks"), "playbooks");
@@ -467,7 +471,10 @@ function Layout() {
     location.pathname.startsWith(`${AUTOMATIONS_PATH}/`) ||
     location.pathname === WEBHOOKS_PATH ||
     location.pathname.startsWith(`${WEBHOOKS_PATH}/`) ||
-    location.pathname === ACTIONS_PATH;
+    location.pathname === ACTIONS_PATH ||
+    // Rooms (#2527): a room has its own members panel; the session list only took its width.
+    location.pathname === ROOMS_PATH ||
+    location.pathname.startsWith(`${ROOMS_PATH}/`);
   /** Which of the five work sections the current route belongs to, `null` on Settings (#1058).
    *  One derivation, read by the top bar's nav and the drawer's copy of it. */
   const section = activeSection(location.pathname);
@@ -986,6 +993,8 @@ function Layout() {
                   <Route path={ARTIFACTS_PATH} element={<Artifacts />} />
                   <Route path={ARTIFACT_ROUTE} element={<ArtifactDetail />} />
                   {/* Shared repositories (#2347 P1): static segments, ranked above `:artifactId`. */}
+                  <Route path={ROOMS_PATH} element={<Rooms />} />
+                  <Route path={ROOM_ROUTE} element={<RoomView />} />
                   <Route path={ARTIFACT_REPOS_PATH} element={<ArtifactRepos />} />
                   <Route path={ARTIFACT_REPO_ROUTE} element={<ArtifactRepo />} />
                   <Route path="/templates" element={<Templates />} />
