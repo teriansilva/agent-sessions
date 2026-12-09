@@ -46,6 +46,7 @@ from . import (
     variable_names,
 )
 from . import templates as tstore
+from .federation import library_gate, library_ids
 
 FIELD_TOKEN_RE = variable_names.FIELD_TOKEN_RE
 CLEAR_DELAY_S = 0.08
@@ -517,6 +518,46 @@ def send(
         raise tstore.TemplateError(f"unknown fields: {unknown}")
     expected = tstore.parse_fence(payload.get("expected_updated_at"))
     template = tstore.get_template(template_id)
+    if not names_mirrors(template_id, template):
+        return _send(template_id, template, payload, expected, extra_guard)
+    # A peer's shared template, or one naming a peer's shared variable (#2128 P4b): read, render
+    # AND deliver under the mirror gate (shared), so no apply is between its writes while this
+    # message is assembled and typed, and an interrupted one refuses until it is recovered.
+    with mirrors_settled(True, SendRefused):
+        return _send(template_id, tstore.get_template(template_id), payload, expected, extra_guard)
+
+
+@contextlib.contextmanager
+def mirrors_settled(needed: bool, refused: Callable[[int, str], Exception]):
+    """:func:`library_gate.settled`, with a gate that can't be had (an apply in progress past
+    the wait, or one interrupted and not yet recovered) raised as ``refused(503, why)``. Only
+    TAKING the gate is translated: an error inside the block is never mistaken for one."""
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(library_gate.settled(needed))
+        except library_gate.Updating as exc:
+            raise refused(503, str(exc)) from None
+        except OSError:
+            raise refused(503, library_gate.UPDATING) from None
+        yield
+
+
+def names_mirrors(template_id: str, template: dict) -> bool:
+    """Whether sending ``template`` reads anything a shared Library update writes: it is a
+    peer's mirrored template, or a library field names a mirrored variable."""
+    return library_ids.is_mirror_shape(template_id, "template") or any(
+        f["source"] == "library" and library_ids.is_mirror_shape(f["name"], "variable")
+        for f in template["fields"]
+    )
+
+
+def _send(
+    template_id: str,
+    template: dict,
+    payload: dict,
+    expected: object,
+    extra_guard: Callable[[], tuple[bool, str]] | None,
+) -> dict:
     if template["updated_at"] != expected:
         raise SendRefused(409, "This template was edited — review and send again")
     phys, cwd = resolve_target(payload.get("session"))

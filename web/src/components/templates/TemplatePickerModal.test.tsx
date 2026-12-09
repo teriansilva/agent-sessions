@@ -239,6 +239,54 @@ test("a library field starts at the library's value, says so, and can be changed
   });
 });
 
+test("a shared update committed BETWEEN the two reads is never rendered: both are read again (#2128 P4b)", async () => {
+  // Read 1: the old shared template (generation g1)... then the update commits, and the
+  // variables answer at g2 with the NEW host. Rendering that pair would type the old instruction
+  // with the new value, a pair the owner never committed. Read 2: both at g2.
+  const old = libTpl();
+  const updated = { ...libTpl(), body: "Deploy {{test_cmd}} to {{host}} for {{ticket}}", updated_at: 3 };
+  mocked.templates
+    .mockResolvedValueOnce({ templates: [old], limits: LIMITS, library_generation: "g1" })
+    .mockResolvedValueOnce({ templates: [updated], limits: LIMITS, library_generation: "g2" });
+  const fresh = library({ test_cmd: "make ship", host: "new.acme.test" });
+  mocked.templateVariables
+    .mockResolvedValueOnce({ ...fresh, library_generation: "g2" })
+    .mockResolvedValueOnce({ ...fresh, library_generation: "g2" });
+  render(<TemplatePickerModal onSend={vi.fn()} onInsert={vi.fn()} onClose={() => {}} />);
+  await userEvent.click(await screen.findByRole("button", { name: /smoke test/i }));
+  expect(screen.getByLabelText(/what will be sent/i)).toHaveTextContent(
+    "Deploy make ship to new.acme.test for",
+  );
+  expect(mocked.templates).toHaveBeenCalledTimes(2);
+  expect(mocked.templateVariables).toHaveBeenCalledTimes(2);
+});
+
+test("reads that keep answering different generations say a shared item is updating and render nothing (#2128 P4b)", async () => {
+  let n = 0;
+  mocked.templates.mockImplementation(() =>
+    Promise.resolve({ templates: [libTpl()], limits: LIMITS, library_generation: `t${n++}` }),
+  );
+  mocked.templateVariables.mockImplementation(() =>
+    Promise.resolve({ ...library({ host: "h" }), library_generation: `v${n}` }),
+  );
+  render(<TemplatePickerModal onSend={vi.fn()} onInsert={vi.fn()} onClose={() => {}} />);
+  expect(await screen.findByText(/a shared template is updating/i)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /smoke test/i })).toBeNull();
+  expect(mocked.templates).toHaveBeenCalledTimes(3);
+});
+
+test("an answer holding no shared item is never compared: one read each (#2128 P4b)", async () => {
+  mocked.templates.mockResolvedValue({ templates: [libTpl()], limits: LIMITS, library_generation: null });
+  mocked.templateVariables.mockResolvedValue({
+    ...library({ test_cmd: "t", host: "h" }),
+    library_generation: "g9",
+  });
+  render(<TemplatePickerModal onSend={vi.fn()} onInsert={vi.fn()} onClose={() => {}} />);
+  await userEvent.click(await screen.findByRole("button", { name: /smoke test/i }));
+  expect(screen.getByLabelText(/what will be sent/i)).toHaveTextContent("Run t against h for");
+  expect(mocked.templates).toHaveBeenCalledTimes(1);
+});
+
 test("a missing library variable disables Send AND Insert and names the variable", async () => {
   mocked.templates.mockResolvedValue({ templates: [libTpl()], limits: LIMITS });
   mocked.templateVariables.mockResolvedValue(library({ host: "staging.acme.test" }));

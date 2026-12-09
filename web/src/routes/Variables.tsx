@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useBlocker, useLocation, useNavigate } from "react-router-dom";
-import { FileKey, LockKeyhole, Plus, Search } from "lucide-react";
+import { FileKey, LockKeyhole, Plus, Search, Share2 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { VARIABLES_PATH } from "../lib/routes";
 import type { CollectionInput, SharedVariable, SharedVariableInput, SharedVariableUpdate, SharedVariablesResponse, VariableCollection } from "../types/variables";
@@ -14,6 +14,11 @@ import type { FederationPeer } from "../lib/federation";
 import type { SharedCopies, VariableGrant } from "../lib/secretShares";
 import { ImportedMark, ShareActions } from "../components/share/ShareDialogs";
 import { useShareImports } from "../components/share/useShareImports";
+import { LibraryShareDialog } from "../components/librarySharing/lazySheets";
+import { MirrorNote } from "../components/librarySharing/MirrorNote";
+import { SharedWithMe } from "../components/librarySharing/SharedWithMe";
+import { mirrorOf, useLibraryShared } from "../components/librarySharing/useLibraryShared";
+import { SHARED_VIEW } from "../lib/librarySharing";
 import buttons from "../components/ui/actionButton.module.css";
 import styles from "./Variables.module.css";
 
@@ -36,7 +41,9 @@ export default function Variables() {
   const [library, setLibrary] = useState<SharedVariablesResponse | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [note, setNote] = useState("");
-  const [selected, setSelected] = useState("all");
+  // `?view=shared` (#2128 P4b) opens the variables paired instances keep in sync here ("peers";
+  // "shared" is #2500's secret copies).
+  const [selected, setSelected] = useState(() => new URLSearchParams(location.search).get("view") === SHARED_VIEW ? "peers" : "all");
   // `?q=` filters to one variable: an import's "Set value" link lands on the secret it created.
   const [query, setQuery] = useState(() => new URLSearchParams(location.search).get("q") ?? "");
   const [shareRound, setShareRound] = useState(0);
@@ -51,7 +58,7 @@ export default function Variables() {
     if (q !== null) {
       setQuery(q);
       setSelected("all");
-    }
+    } else if (new URLSearchParams(location.search).get("view") === SHARED_VIEW) setSelected("peers");
   }
   const [editor, setEditor] = useState<Editor | null>(() => prefilledEditor(location.state));
   const [busy, setBusy] = useState(false);
@@ -94,6 +101,11 @@ export default function Variables() {
   const [copies, setCopies] = useState<SharedCopies | null>(null);
   const [peers, setPeers] = useState<FederationPeer[]>([]);
   const [sharing, setSharing] = useState<null | { variables: SharedVariable[]; collection?: string; from: HTMLElement }>(null);
+  // A variable a peer keeps in sync here (#2128 P4b): its definition (and a text value) is the
+  // owner's; a secret's own value, agent access and projects are this instance's.
+  const { mirrors } = useLibraryShared({ poll: false });
+  const mirrorFor = (v?: SharedVariable) => (v ? mirrorOf(mirrors, "variable", v.name) : undefined);
+  const [libraryShare, setLibraryShare] = useState<null | { variable: SharedVariable; from: HTMLElement }>(null);
   const loadShares = useCallback(async () => {
     const settle = <T,>(read: () => Promise<T>) => Promise.resolve().then(read);
     const [g, c, f] = await Promise.allSettled([settle(() => api.variableGrants()), settle(() => api.sharedCopies()), settle(() => api.federation())]);
@@ -137,9 +149,13 @@ export default function Variables() {
       const { draft, original } = editor;
       // The file is taken with the draft it belongs to: nothing chosen after Save reaches this save.
       const file = draft.kind === "secret_file" ? fileRef.current : null;
-      const payload = variablePayload(draft, original, library?.limits.secret_min);
+      let payload = variablePayload(draft, original, library?.limits.secret_min);
+      // A shared secret's definition is its owner's: the edit sends only what is this instance's.
+      const mirrored = !!mirrorFor(original);
+      if (mirrored) { const { definition: _definition, ...own } = payload as SharedVariableUpdate; void _definition; payload = own; }
+      const noop = mirrored ? Object.keys(payload).length === 0 : isSecret(draft) && !!original && isNoopUpdate(payload as SharedVariableUpdate, original);
       let row = original?.id
-        ? isSecret(draft) && isNoopUpdate(payload as SharedVariableUpdate, original) ? original : await api.updateVariable(original.id, payload as SharedVariableUpdate, original.updated_at)
+        ? noop ? original : await api.updateVariable(original.id, payload as SharedVariableUpdate, original.updated_at)
         : await api.createVariable(payload as SharedVariableInput);
       // A secret's later steps chain on the newest revision. A step that fails leaves the editor
       // on the saved row, so Save again continues as an edit instead of creating it twice.
@@ -197,8 +213,11 @@ export default function Variables() {
   const visible = variables.filter(v => (!collection || v.id !== null && collection.variable_ids.includes(v.id)) && (selected !== "uncollected" || !v.id || !collected.has(v.id)) && `${v.name} ${v.definition.label ?? ""} ${v.definition.help ?? ""}`.toLowerCase().includes(query.toLowerCase()));
   const locked = busy || editor !== null;
   // A collection's secrets that may be shared (#2500 P3): stored, decryptable, global secrets.
-  const shareable = (v: SharedVariable) => (v.kind === "secret" || (v.kind === "secret_file" && !!v.file)) && !!v.id && v.set && !v.needs_reentry;
+  const shareable = (v: SharedVariable) => (v.kind === "secret" || (v.kind === "secret_file" && !!v.file)) && !!v.id && v.set && !v.needs_reentry && !mirrorFor(v);
   const shareableIn = (c: VariableCollection) => variables.filter(v => shareable(v) && c.variable_ids.includes(v.id!));
+  const editorMirror = editor?.kind === "variable" ? mirrorFor(editor.original) : undefined;
+  // A shared text variable is the owner's through and through: nothing to save here.
+  const readOnly = editor?.kind === "variable" && !!editorMirror && !isSecret(editor.draft);
   const needsMigration = library?.migration_required ?? false;
   const conflict = error instanceof ApiError && error.status === 409 && !!(error.record as { current?: unknown } | undefined)?.current;
   const dependencies = error instanceof ApiError ? error.record as { dependants?: { id: string; name: string }[]; projects?: string[] } | undefined : undefined;
@@ -231,6 +250,7 @@ export default function Variables() {
           {[{ id: "all", name: "All variables", count: variables.length }, ...collections.map(c => ({ id: c.id, name: c.name, count: c.variable_ids.length })), { id: "uncollected", name: "Uncollected", count: variables.filter(v => !v.id || !collected.has(v.id)).length }].map(c => <button key={c.id} className={styles.collection} aria-pressed={selected === c.id} disabled={locked} onClick={() => setSelected(c.id)}><span>{c.name}</span><span className={styles.count}>{c.count}</span></button>)}
         </div>
         {((copies?.variables.length ?? 0) > 0 || Object.keys(copies?.refusals ?? {}).length > 0) && <button className={styles.collection} aria-pressed={selected === "shared"} disabled={locked} data-testid="rail-shared-with-you" onClick={() => setSelected("shared")}><span>Shared with you</span><span className={styles.count}>{copies?.variables.length}</span></button>}
+        <button className={styles.collection} aria-pressed={selected === "peers"} disabled={locked} data-testid="rail-shared-with-me" onClick={() => setSelected("peers")}><span>Shared with me</span><span className={styles.count}>{[...mirrors.values()].filter(m => m.kind === "variable").length}</span></button>
         <button className={`${buttons.ghost} ${styles.newCollection}`} disabled={locked || needsMigration || collections.length >= library.limits.collections_max} onClick={() => editCollection()}><Plus size={14} aria-hidden="true" /> New collection</button>
       </aside>
       <section className={styles.content} aria-label={editor ? "Edit library item" : "Variables"}>
@@ -251,21 +271,26 @@ export default function Variables() {
             }
           }}>
           <div className={styles.toolbar}><h2>{editor.original ? "Edit" : "New"} {editor.kind === "collection" ? "collection" : isSecret(editor.draft) ? "secret" : "variable"}</h2></div>
-          {editor.kind === "variable" ? <VariableForm draft={editor.draft} editing={!!editor.original} original={editor.original} projects={projects} onFile={f => { fileRef.current = f; }} disabled={busy || needsMigration} onChange={draft => setEditor({ ...editor, draft })} /> : <fieldset disabled={busy || needsMigration} className={styles.fields}>
+          {editor.kind === "variable" && editorMirror && <MirrorNote kind="variable" mirror={editorMirror} />}
+          {editor.kind === "variable" ? <VariableForm draft={editor.draft} editing={!!editor.original} original={editor.original} projects={projects} onFile={f => { fileRef.current = f; }} disabled={busy || needsMigration || readOnly} locked={!!editorMirror} onChange={draft => setEditor({ ...editor, draft })} /> : <fieldset disabled={busy || needsMigration} className={styles.fields}>
             <label className={styles.field}><span>Collection name</span><input autoFocus value={editor.draft.name} onChange={e => setEditor({ ...editor, draft: { ...editor.draft, name: e.target.value } })} /></label>
             <p className={styles.help}>Choose existing variables. A variable can belong to several collections.</p>
             {variables.length === 0 && <p className={styles.empty}>Create variables first, or save an empty collection.</p>}
             {variables.filter(v => v.id !== null).map(v => <label key={v.id} className={styles.check}><input type="checkbox" checked={editor.draft.variable_ids.includes(v.id!)} onChange={e => setEditor({ ...editor, draft: { ...editor.draft, variable_ids: e.target.checked ? [...editor.draft.variable_ids, v.id!] : editor.draft.variable_ids.filter(id => id !== v.id) } })} /> {v.name}{v.kind !== "text" ? " · secret" : ""}</label>)}
           </fieldset>}
           <div className={styles.actions}>
-            <button type="submit" className={buttons.primary} disabled={busy || needsMigration}>{busy ? "Saving…" : "Save"}</button>
-            <button type="button" className={buttons.ghost} disabled={busy} onClick={() => dirty ? setDiscard(true) : closeEditor()}>Cancel</button>
-            {editor.original && <button type="button" className={buttons.ghost} disabled={busy || needsMigration} onClick={e => setDeleting(editor.kind === "variable" ? { kind: "variable", row: editor.original!, returnTo: e.currentTarget } : { kind: "collection", row: editor.original!, returnTo: e.currentTarget })}>Delete {editor.kind}</button>}
+            {!readOnly && <button type="submit" className={buttons.primary} disabled={busy || needsMigration}>{busy ? "Saving…" : "Save"}</button>}
+            <button type="button" className={buttons.ghost} disabled={busy} onClick={() => dirty ? setDiscard(true) : closeEditor()}>{readOnly ? "Close" : "Cancel"}</button>
+            {editor.kind === "variable" && editor.original?.id && !editorMirror && <button type="button" className={buttons.ghost} disabled={busy || dirty || needsMigration} title={dirty ? "Save first: a peer gets the saved definition" : undefined} data-testid="variable-library-share" onClick={e => setLibraryShare({ variable: editor.original as SharedVariable, from: e.currentTarget })}><Share2 size={14} aria-hidden="true" /> {isSecret(editor.draft) ? "Share definition with a peer…" : "Share with a peer…"}</button>}
+            {editor.original && !editorMirror && <button type="button" className={buttons.ghost} disabled={busy || needsMigration} onClick={e => setDeleting(editor.kind === "variable" ? { kind: "variable", row: editor.original!, returnTo: e.currentTarget } : { kind: "collection", row: editor.original!, returnTo: e.currentTarget })}>Delete {editor.kind}</button>}
           </div>
-          {editor.kind === "variable" && (editor.original?.kind === "secret" || editor.original?.kind === "secret_file") && editor.original.id && <SecretSharing variable={editor.original} grants={grants} peers={peers} disabled={busy || dirty}
+          {editor.kind === "variable" && (editor.original?.kind === "secret" || editor.original?.kind === "secret_file") && editor.original.id && !editorMirror && <SecretSharing variable={editor.original} grants={grants} peers={peers} disabled={busy || dirty}
             onChanged={() => void loadShares()}
             onRotated={() => { void loadShares(); closeEditor(); setNote(`Rotated “${editor.original?.name}”. The new value is on its way to every instance it is shared with.`); void load(); }} />}
-        </form> : selected === "shared" ? <>
+        </form> : selected === "peers" ? <>
+          <div className={styles.toolbar}><h2>Shared with me</h2></div>
+          <SharedWithMe kind="variable" />
+        </> : selected === "shared" ? <>
           <div className={styles.toolbar}><h2>Shared with you</h2></div>
           <SharedWithYou copies={copies} peers={peers} projects={projects} onChanged={() => void loadShares()} />
         </> : <>
@@ -279,7 +304,7 @@ export default function Variables() {
             <div className={styles.value}>{v.needs_reentry ? "Needs re-entry" : !v.set ? "No global value" : v.kind === "secret_file" && v.file ? `Stored · hidden · ${formatSize(v.file.size)}` : v.kind !== "text" ? "Stored · hidden" : String(v.value)}</div>
             <div className={styles.rowActions}>
               {shareable(v) && peers.some(p => p.state === "trusted") && <button className={buttons.ghost} disabled={locked || needsMigration} aria-label={`Share ${v.name}`} onClick={e => setSharing({ variables: [v], from: e.currentTarget })}>Share…</button>}
-              <button className={buttons.ghost} disabled={busy || !v.id || needsMigration} aria-label={`Edit ${v.name}`} onClick={() => editVariable(v)}>Edit</button>
+              <button className={buttons.ghost} disabled={busy || !v.id || needsMigration} aria-label={`${mirrorFor(v) && v.kind === "text" ? "Open" : "Edit"} ${v.name}`} onClick={() => editVariable(v)}>{mirrorFor(v) && v.kind === "text" ? "Open" : "Edit"}</button>
             </div>
           </article>)}
           {visible.length === 0 && <p className={styles.empty}>{query ? "No variables match this search." : collection ? "This collection is empty. Edit it to choose variables from the library." : "No variables here yet. Create a variable or a secret to get started."}</p>}
@@ -293,6 +318,9 @@ export default function Variables() {
         setNote(`Shared ${names.map(n => `“${n}”`).join(", ")}. Each one's state is in its editor.${failed.length ? ` Not shared: ${failed.map(f => `${f.name} (${f.error})`).join(", ")}.` : ""}`);
         void loadShares();
       }} />}
+    <Suspense fallback={null}>
+      {libraryShare && <LibraryShareDialog kind="variable" id={libraryShare.variable.name} title={libraryShare.variable.definition.label || libraryShare.variable.name} returnFocusTo={libraryShare.from} onClose={() => setLibraryShare(null)} />}
+    </Suspense>
     {(discard || blocker.state === "blocked") && <ConfirmDialog tag="UNSAVED CHANGES" title="Discard your changes?" confirmLabel="Discard changes" busy={busy} returnFocusTo={document.activeElement as HTMLElement} onCancel={() => { setDiscard(false); if (blocker.state === "blocked") blocker.reset(); }} onConfirm={() => { closeEditor(); if (blocker.state === "blocked") blocker.proceed(); }}><p>Your unsaved draft will be lost.</p></ConfirmDialog>}
     {deleting && <ConfirmDialog tag={`DELETE ${deleting.kind.toUpperCase()}`} title={`Delete “${deleting.row.name}”?`} confirmLabel={`Delete ${deleting.kind}`} danger busy={busy} returnFocusTo={deleting.returnTo} onCancel={() => { setDeleting(null); setError(null); }} onConfirm={remove}><p>{deleting.kind === "collection" ? "Its variables and stored values stay in the library." : "This removes the definition and stored value. Existing uses must be unbound first."}</p>{errorView}</ConfirmDialog>}
   </div>;

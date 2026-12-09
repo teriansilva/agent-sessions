@@ -5,10 +5,13 @@ import { SecretSection } from "./SecretSection";
 import { VARIABLE_NAME_MAX } from "../../lib/variableNames";
 import styles from "../../routes/Variables.module.css";
 
-export function VariableForm({ draft, editing, disabled, onChange, original, projects = [], onFile = () => {} }: {
+export function VariableForm({ draft, editing, disabled, locked = false, onChange, original, projects = [], onFile = () => {} }: {
   draft: VariableDraft;
   editing: boolean;
   disabled: boolean;
+  /** A peer's shared variable (#2128 P4b): its definition is the owner's, read-only here; a
+   *  secret's own value, agent access and projects stay editable. */
+  locked?: boolean;
   onChange: (draft: VariableDraft) => void;
   original?: SharedVariable;
   projects?: { id: string; name: string }[];
@@ -47,7 +50,7 @@ export function VariableForm({ draft, editing, disabled, onChange, original, pro
       <div className={styles.twoColumns}>
         <label className={styles.field}><span id={nameId}>Name</span>
           <input ref={nameRef} aria-labelledby={nameId} aria-describedby={`${nameId}-help`} value={draft.name} readOnly={editing} maxLength={VARIABLE_NAME_MAX} autoComplete="off" spellCheck={false} onChange={e => update({ name: e.target.value })} />
-          <small id={`${nameId}-help`}>{editing ? "The reference name stays fixed. You can change its label below." : `Lowercase letters, numbers and underscores; start with a letter. Up to ${VARIABLE_NAME_MAX} characters.`}</small>
+          <small id={`${nameId}-help`}>{locked ? "Shared by its owner: the name, definition and rules are theirs." : editing ? "The reference name stays fixed. You can change its label below." : `Lowercase letters, numbers and underscores; start with a letter. Up to ${VARIABLE_NAME_MAX} characters.`}</small>
         </label>
         <label className={styles.field}><span id={typeId}>Value type</span>
           <select aria-labelledby={typeId} value={draft.valueType} disabled={secret} onChange={e => update({ valueType: e.target.value as VariableType, value: "", defaultValue: "", example: "", hasDefault: false, hasExample: false, pattern: "" })}>
@@ -56,10 +59,10 @@ export function VariableForm({ draft, editing, disabled, onChange, original, pro
           {secret && <small>Secrets are write-only text.</small>}
         </label>
       </div>
-      <label className={styles.field}><span>Label</span><input value={draft.label} onChange={e => update({ label: e.target.value })} /></label>
-      <label className={styles.field}><span id={helpId}>Help</span><textarea aria-labelledby={helpId} rows={2} value={draft.help} onChange={e => update({ help: e.target.value })} /></label>
+      <label className={styles.field}><span>Label</span><input value={draft.label} disabled={locked} onChange={e => update({ label: e.target.value })} /></label>
+      <label className={styles.field}><span id={helpId}>Help</span><textarea aria-labelledby={helpId} rows={2} value={draft.help} disabled={locked} onChange={e => update({ help: e.target.value })} /></label>
       {!secret && draft.valueType === "enum" && <label className={styles.field}><span id={choicesId}>Choices, one per line</span><textarea aria-labelledby={choicesId} rows={4} value={draft.choices} onChange={e => update({ choices: e.target.value })} /></label>}
-      {draft.kind !== "secret_file" && <label className={styles.check}><input type="checkbox" checked={draft.required} onChange={e => update({ required: e.target.checked })} /> Require a value when used</label>}
+      {draft.kind !== "secret_file" && <label className={styles.check}><input type="checkbox" checked={draft.required} disabled={locked} onChange={e => update({ required: e.target.checked })} /> Require a value when used</label>}
       {secret ? <SecretSection draft={draft} original={original} editing={editing} disabled={disabled} projects={projects} onChange={update} onFile={onFile} /> : <div className={styles.valueSection}>
         <label className={styles.check}><input type="checkbox" checked={draft.storeValue} onChange={e => update({ storeValue: e.target.checked })} /> Store a global value</label>
         <p className={styles.help}>{draft.storeValue ? "Global values can be reused across projects through explicit bindings." : "Save the definition without a global value. Supply its value when binding it to a project."}</p>
@@ -68,7 +71,7 @@ export function VariableForm({ draft, editing, disabled, onChange, original, pro
       </div>}
       <details className={styles.advanced}>
         <summary>{secret ? "Validation" : "Validation, default & example"}</summary>
-        {draft.kind !== "secret_file" && (draft.valueType === "text" || draft.valueType === "path") && <label className={styles.field}><span>Pattern (regular expression)</span><input value={draft.pattern} spellCheck={false} onChange={e => update({ pattern: e.target.value })} /></label>}
+        {draft.kind !== "secret_file" && (draft.valueType === "text" || draft.valueType === "path") && <label className={styles.field}><span>Pattern (regular expression)</span><input value={draft.pattern} spellCheck={false} disabled={locked} onChange={e => update({ pattern: e.target.value })} /></label>}
         {!secret && <><label className={styles.check}><input type="checkbox" checked={draft.hasDefault} onChange={e => update({ hasDefault: e.target.checked })} /> Define a default</label>
         {draft.hasDefault && valueControl("defaultValue", "Default")}
         <label className={styles.check}><input type="checkbox" checked={draft.hasExample} onChange={e => update({ hasExample: e.target.checked })} /> Add an example</label>

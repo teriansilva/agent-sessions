@@ -18,6 +18,7 @@ import {
 } from "../../lib/templateMessage";
 import { errMessage } from "../../routes/templatesLib";
 import type { Template, TemplateSendResult } from "../../types/api";
+import { loadTogether } from "./loadTogether";
 import { useInertBehind } from "./useInertBehind";
 import styles from "./TemplatePickerModal.module.css";
 
@@ -47,6 +48,7 @@ import styles from "./TemplatePickerModal.module.css";
  *  session that has not reconciled yet has none to bind the send to. */
 
 export type FieldValues = Record<string, string>;
+
 
 const NO_LIBRARY: LibraryValues = {};
 const NO_SECRETS: SecretLibrary = {};
@@ -110,19 +112,16 @@ export function TemplatePickerModal({
 
   useEffect(() => {
     let alive = true;
-    const vars = api
-      .templateVariables()
-      .then((r) => {
-        if (alive && r.limits?.secret_min) setSecretMin(r.limits.secret_min);
-        return splitLibrary(r.variables);
-      })
-      .catch(() => {
-        if (alive) setLibraryError(true);
-        return { text: NO_LIBRARY, secrets: NO_SECRETS };
-      });
-    Promise.all([api.templates(), vars])
-      .then(([r, lib]) => {
+    loadTogether()
+      .then(([r, vars]) => {
         if (!alive) return;
+        let lib = { text: NO_LIBRARY, secrets: NO_SECRETS };
+        if (vars) {
+          if (vars.limits?.secret_min) setSecretMin(vars.limits.secret_min);
+          lib = splitLibrary(vars.variables);
+        } else {
+          setLibraryError(true);
+        }
         setTemplates(r.templates);
         setLibrary(lib.text);
         setSecretLib(lib.secrets);

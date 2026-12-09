@@ -234,3 +234,39 @@ test("a specialist is shared to use only, and the peer chooses what runs it (#21
     expect.objectContaining({ kind: "specialist", id: "release-captain", level: "use" }),
   );
 });
+
+test("a template is shared to use, with its variables; a secret goes as its definition (#2128 P4b)", async () => {
+  // The template travels under a slug of its name, never its local id.
+  api.libraryPreview.mockResolvedValue({
+    kind: "template",
+    id: "a1b2c3d4e5f6a7b8c9d0e1f2",
+    title: "Deploy note",
+    items: [
+      { kind: "variable", id: "api_token", title: "API token" },
+      { kind: "template", id: "deploy-note", title: "Deploy note" },
+    ],
+  });
+  api.createLibraryGrant.mockResolvedValue(grant({ peer_id: LAB, kind: "template", id: "a1b2c3d4e5f6a7b8c9d0e1f2" }));
+  render(
+    <MemoryRouter>
+      <LibraryShareDialog kind="template" id="a1b2c3d4e5f6a7b8c9d0e1f2" title="Deploy note" onClose={() => {}} />
+    </MemoryRouter>,
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Share with a peer" });
+  const edit = within(dialog).getByRole("radio", { name: /^Edit/ });
+  expect(edit).toBeDisabled();
+  expect(edit).toHaveTextContent("A template is shared to use only.");
+  expect(within(dialog).getByTestId("library-share-gets")).toHaveTextContent(
+    "A secret goes as its definition only: lab-west sets their own value.",
+  );
+  const items = await within(dialog).findByTestId("library-share-items");
+  expect(items).toHaveTextContent(/API token\s*Included — needed by Deploy note/);
+  expect(items).toHaveTextContent(/Deploy note\s*deploy-note\s*Chosen/);
+  expect(dialog).toHaveTextContent("A template can't fill its fields without the variables they use");
+  const go = screen.getByTestId("library-share-go");
+  await waitFor(() => expect(go).toBeEnabled());
+  await userEvent.click(go);
+  expect(api.createLibraryGrant).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "template", id: "a1b2c3d4e5f6a7b8c9d0e1f2", level: "use" }),
+  );
+});

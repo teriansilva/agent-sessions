@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { CSRF, GPU, LAPTOP, isMobile, noHorizontalOverflow, setup, type FakeShare } from "./shareFixture";
-import { SKILLS_PATH, SPECIALISTS_PATH } from "../src/lib/routes";
+import { SKILLS_PATH, SPECIALISTS_PATH, TEMPLATES_PATH } from "../src/lib/routes";
 import { settingsPath } from "../src/routes/settingsTabs";
 
 // Library items shared with a paired instance (#2128 P2, P3), in a real browser on both projects,
@@ -199,6 +199,7 @@ class FakeLibrary {
 
   review(row: Json) {
     if (row.kind === "specialist") return this.specialistReview(row);
+    if (row.kind === "template") return this.templateReview(row);
     return {
       peer_id: row.peer_id,
       grant_id: row.grant_id,
@@ -212,6 +213,42 @@ class FakeLibrary {
       pinned: [
         { kind: "specialist", id: "release-captain", title: "Release captain", version: 4, skills: [row.local_id], in_share: false },
       ],
+    };
+  }
+
+  /** A shared template's update (#2128 P4b): its body changed, and so did what its secret
+   *  variable accepts, which clears the value this instance set for it. */
+  templateReview(row: Json) {
+    const token = `peer_${GPU.slice(0, 8)}_deploy_token`;
+    return {
+      peer_id: row.peer_id,
+      grant_id: row.grant_id,
+      content: "c".repeat(64),
+      digest: DIGEST,
+      size: 1500,
+      staged_at: NOW() - 600,
+      items: [
+        {
+          kind: "variable",
+          owner_id: "deploy_token",
+          local_id: token,
+          title: "deploy_token",
+          change: "changed",
+          files: [{ path: "variable.json", change: "changed", diff: '@@ -1 +1 @@\n-{"pattern": null}\n+{"pattern": "^dt_[a-z0-9]+$"}\n', cut: false }],
+          variable: { kind: "secret", arrives_empty: true, contract_changed: true, clears_value: true },
+        },
+        {
+          kind: "template",
+          owner_id: row.owner_item_id,
+          local_id: row.local_id,
+          title: row.title,
+          change: "changed",
+          files: [{ path: "template.json", change: "changed", diff: DIFF, cut: false }],
+        },
+      ],
+      pinned: [],
+      in_use: [],
+      refused: null,
     };
   }
 
@@ -560,5 +597,42 @@ test("a shared specialist (#2128 P4): its own Shared with me, and the review ask
       body: { digest: DIGEST, settle: { engine: "claude", model: "default", effort: null } },
       csrf: CSRF,
     },
+  ]);
+});
+
+test("a shared template (#2128 P4b): Templates › Shared with me, and the review says a secret's value will be cleared", async ({ page }) => {
+  const { lib } = await prepare(page);
+  await page.route(/\/api\/templates$/, (r) => r.fulfill({ json: { templates: [], limits: { name_max: 120 } } }));
+  lib.shared.push({
+    ...lib.shared[1],
+    grant_id: "s6Rf7iJkLmNoPqRsTuVwXy",
+    kind: "template",
+    owner_item_id: "deploy-note",
+    title: "Deploy note",
+    local_id: `peer-${GPU.slice(0, 8)}-deploy-note`,
+  });
+  await page.goto(`${TEMPLATES_PATH}?view=shared`);
+  await expect(page.getByRole("tab", { name: "Shared with me" })).toHaveAttribute("aria-selected", "true");
+  const cards = page.getByTestId("shared-card");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("Template");
+  await cards.first().getByTestId("shared-review").click();
+  const sheet = page.getByRole("dialog", { name: "Review shared update" });
+  const vars = sheet.getByTestId("library-review-variables");
+  await expect(vars).toContainText("Value will be cleared");
+  await expect(vars).toContainText("accepting clears the value you set for it");
+  const accept = sheet.getByTestId("library-review-accept");
+  await expect(accept).toBeEnabled();
+  if (isMobile(page)) {
+    await accept.scrollIntoViewIfNeeded();
+    await expect(accept).toBeInViewport();
+    expect((await accept.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  }
+  await noHorizontalOverflow(page);
+  expect(lib.writes).toEqual([]);
+  await accept.click();
+  await expect(sheet.getByTestId("library-review-done")).toContainText("Accepted.");
+  expect(lib.writes).toEqual([
+    { path: `/shared/${GPU}/s6Rf7iJkLmNoPqRsTuVwXy/update/accept`, body: { digest: DIGEST }, csrf: CSRF },
   ]);
 });

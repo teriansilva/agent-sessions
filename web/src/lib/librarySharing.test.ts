@@ -3,6 +3,7 @@ import {
   alongText,
   canEdit,
   detachedLine,
+  editOff,
   isMirrorShape,
   itemPath,
   kindLabel,
@@ -42,6 +43,12 @@ describe("the reserved mirror id (library_ids.py)", () => {
     expect(isMirrorShape("peer-M5TR2KXW-citations")).toBe(false);
     expect(isMirrorShape("peer-review")).toBe(false);
     expect(isMirrorShape("citations")).toBe(false);
+  });
+  test("a variable's name takes the underscore shape (#2128 P4b)", () => {
+    expect(isMirrorShape("peer_m5tr2kxw_api_token")).toBe(true);
+    expect(isMirrorShape("peer_review_token")).toBe(false);
+    expect(isMirrorShape("peer-m5tr2kxw_api_token")).toBe(false);
+    expect(localBase("peer_m5tr2kxw_api_token")).toBe("api_token");
   });
   test("a local copy starts from the owner's id, never the shape", () => {
     expect(localBase("peer-m5tr2kxw-citations")).toBe("citations");
@@ -109,5 +116,14 @@ describe("what a shared item says", () => {
     const settled = { engine: "claude", model: "default", effort: null };
     expect(needsSettle({ items: [{ ...it, specialist: { ...view, settled } }] })).toBeNull();
     expect(needsSettle(null)).toBeNull();
+  });
+  test("a template and a variable (#2128 P4b): their pages, views and Use only", () => {
+    expect(itemPath("template", "peer-m5tr2kxw-deploy-note")).toBe("/templates/peer-m5tr2kxw-deploy-note");
+    expect(itemPath("variable", "peer_m5tr2kxw_api_token")).toBe("/library/variables?q=peer_m5tr2kxw_api_token");
+    expect(sharedViewPath("template")).toBe("/templates?view=shared");
+    expect(sharedViewPath("variable")).toBe("/library/variables?view=shared");
+    expect([kindLabel("template"), kindLabel("variable")]).toEqual(["Template", "Variable"]);
+    expect([canEdit("template"), canEdit("variable")]).toEqual([false, false]);
+    expect(editOff("variable")).toBe("A variable is shared to use only.");
   });
 });

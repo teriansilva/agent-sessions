@@ -7,6 +7,9 @@ import { UploadImage } from "../components/templates/UploadImage";
 import { SuggestionsPanel } from "../components/templates/SuggestionsPanel";
 import { ImportedMark, ShareActions } from "../components/share/ShareDialogs";
 import { useShareImports } from "../components/share/useShareImports";
+import { SharedWithMe } from "../components/librarySharing/SharedWithMe";
+import { mirrorOf, useLibraryShared } from "../components/librarySharing/useLibraryShared";
+import { SHARED_VIEW } from "../lib/librarySharing";
 import { VARIABLES_PATH } from "../lib/routes";
 import { api, ApiError } from "../lib/api";
 import type {
@@ -40,7 +43,11 @@ export default function Templates() {
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const tabParam = params.get("tab");
-  const tab = tabParam === "suggested" ? "suggested" : "templates";
+  // `?view=shared` (#2128 P4b): the templates paired instances share with this one.
+  const tab =
+    params.get("view") === SHARED_VIEW ? "shared" : tabParam === "suggested" ? "suggested" : "templates";
+  // A peer's shared template is changed by its owner only: no Delete, and Edit reads Open.
+  const { mirrors } = useLibraryShared({ poll: false });
   const [suggestedCount, setSuggestedCount] = useState<number | null>(null);
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [limits, setLimits] = useState<TemplateLimits | null>(null);
@@ -92,8 +99,11 @@ export default function Templates() {
     void load();
   }, [load]);
 
-  const showTab = (next: "templates" | "suggested") => {
-    setParams(next === "templates" ? {} : { tab: next }, { replace: true });
+  const showTab = (next: "templates" | "suggested" | "shared") => {
+    setParams(
+      next === "templates" ? {} : next === "shared" ? { view: SHARED_VIEW } : { tab: next },
+      { replace: true },
+    );
   };
 
   const tagCounts = useMemo(() => {
@@ -254,11 +264,24 @@ export default function Templates() {
         >
           Suggested <span className={styles.chipN}>{suggestedCount ?? "–"}</span>
         </button>
+        <button
+          type="button"
+          role="tab"
+          id="tpl-tab-shared"
+          aria-selected={tab === "shared"}
+          aria-controls="tpl-tabpanel"
+          className={`${styles.tabBtn} ${tab === "shared" ? styles.tabOn : ""}`}
+          onClick={() => showTab("shared")}
+        >
+          Shared with me
+        </button>
       </div>
 
       {/* Keyed by the open tab, so a switch cross-fades the panel in (#1574). */}
       <div key={tab} id="tpl-tabpanel" className={styles.tabPanel} role="tabpanel" aria-labelledby={`tpl-tab-${tab}`}>
-        {tab === "suggested" ? (
+        {tab === "shared" ? (
+          <SharedWithMe kind="template" />
+        ) : tab === "suggested" ? (
           <SuggestionsPanel
             onCountChange={setSuggestedCount}
             onOpenTemplate={(draft) =>
@@ -420,10 +443,10 @@ export default function Templates() {
                       <Link
                         to={`/templates/${encodeURIComponent(t.id)}`}
                         className={styles.act}
-                        aria-label={`Edit ${t.name}`}
+                        aria-label={`${mirrorOf(mirrors, "template", t.id) ? "Open" : "Edit"} ${t.name}`}
                       >
                         <Pencil size={13} aria-hidden="true" />
-                        Edit
+                        {mirrorOf(mirrors, "template", t.id) ? "Open" : "Edit"}
                       </Link>
                       {/* Duplicate and Delete are the board's icon plates; the name stays the
                           accessible label and the title says it on hover. */}
@@ -437,16 +460,18 @@ export default function Templates() {
                       >
                         <Copy size={14} aria-hidden="true" />
                       </button>
-                      <button
-                        type="button"
-                        className={`${styles.actIcon} ${styles.actDanger}`}
-                        aria-label={`Delete ${t.name}`}
-                        title="Delete"
-                        disabled={busy}
-                        onClick={(e) => setPendingDelete({ t, returnTo: e.currentTarget })}
-                      >
-                        <Trash2 size={14} aria-hidden="true" />
-                      </button>
+                      {!mirrorOf(mirrors, "template", t.id) && (
+                        <button
+                          type="button"
+                          className={`${styles.actIcon} ${styles.actDanger}`}
+                          aria-label={`Delete ${t.name}`}
+                          title="Delete"
+                          disabled={busy}
+                          onClick={(e) => setPendingDelete({ t, returnTo: e.currentTarget })}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                        </button>
+                      )}
                     </div>
                   </li>
                 ))}

@@ -41,6 +41,17 @@ here: only this module writes them, and only from a verified update.
   snapshot, and what it runs on is settled here (:func:`_settle`), never taken from the owner: the
   receiver's own choice is kept across updates, and an update with nothing settled that runs here
   waits for the operator (:class:`Held` ``settle``), under auto-apply too.
+* **Templates and variables** (P4b): a variable mirrors under ``peer_<8>_<name>`` and is written
+  before the templates that use it (``kinds.LEVEL``); a template's library fields and ``{{slots}}``
+  are rewritten to the mirrored names. Both revisions are #1714 P3's content digests (a
+  template's images by bytes; a variable's kind, definition and text value, never a secret's).
+  A template travels under a slug of its name, so its mirror is anchored to the GRANT (its map
+  row is keyed ``grant:<id>``): an owner's rename keeps the same mirror. A secret variable
+  arrives as a definition: this instance sets its own value, which never travels, is never
+  journalled and is cleared when an accepted update changes the definition's contract (an
+  automatic apply waits for review then, :class:`Held` ``contract``). A contract change of a
+  variable something local uses waits too (``in_use``), and a change of a variable's KIND is
+  refused (``kind_changed``: stop syncing).
 """
 
 from __future__ import annotations
@@ -61,11 +72,12 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import specialists_store
+from .. import specialists_store, template_vars, templates, variables
 from ..gallery import skills as skill_library
 from ..playbooks import store as playbook_store
 from ..sharebundle import format as fmt
 from ..sharebundle import kinds as bundle_kinds
+from ..sharebundle import template_kinds
 from . import channel as ch
 from . import grants, library, library_gate, library_ids, store
 
@@ -390,12 +402,19 @@ class PlanItem:
     payload: object = None
     #: A specialist's settle view (what the review shows and the operator settles).
     settle: dict | None = None
+    #: The owner key of its mirror-map row: the owner's id, or ``grant:<id>`` for a template
+    #: (it travels under a slug of its name, which a rename changes: anchored to the grant).
+    map_id: str = ""
 
 
 def _free(kind: str, local_id: str) -> bool:
     """Whether no item of ``kind`` holds ``local_id`` here, in any source. One id is read, not
     the whole store (a first sync of 200 shares would otherwise list it 200 times)."""
     try:
+        if kind == "variable":
+            # Not held, and nothing (a template field, a project binding) names it already: a
+            # new variable must never silently become their value (#1714 P3's rule).
+            return not template_kinds.variable_reserved(local_id)
         return bundle_kinds.at(kind, local_id) is None
     except Exception:  # noqa: BLE001 — an id that can't be read is taken, never planned into
         return False
@@ -421,6 +440,11 @@ def plan(
     for item in bundle.items:
         if item.kind not in library.KINDS:
             raise Refused(f"a {item.kind} can't be mirrored by this build")
+        if item.kind == "template" and (mirror.item_kind, mirror.owner_item_id) != (
+            "template",
+            item.id,
+        ):
+            raise Refused("a template travels only as the shared item itself")
         try:
             needs = bundle_kinds.validate(item.kind, item.id, item.files)
         except bundle_kinds.ItemRefused as exc:
@@ -454,7 +478,8 @@ def plan(
     out: list[PlanItem] = []
     renamed: dict[str, dict[str, str]] = {}
     for item in sorted(bundle.items, key=lambda i: (bundle_kinds.LEVEL[i.kind], i.index)):
-        local = mapped.get((item.kind, item.id))
+        map_id = f"grant:{mirror.grant_id}" if item.kind == "template" else item.id
+        local = mapped.get((item.kind, map_id))
         if local is None:
             for attempt in range(64):
                 cand = library_ids.mirror_id(item.kind, peer_id, item.id, attempt)
@@ -484,12 +509,28 @@ def plan(
             files=files,
             revision=fmt.tree_digest(files),
             payload=files,
+            map_id=map_id,
         )
         if item.kind == "specialist":
             pins = {it.local_id: it.revision for it in out if it.kind == "skill"}
             _plan_specialist(planned, pins, settle)
+        elif item.kind in ("template", "variable"):
+            _plan_template_kind(planned)
         out.append(planned)
     return out
+
+
+def _plan_template_kind(it: PlanItem) -> None:
+    """A mirrored template's or variable's write, as #1714 P3 prepares one under its local id:
+    a template's checked document and image bytes, a variable's checked definition and (text
+    only) value; the revision is the content digest ``kinds.at`` reads back."""
+    try:
+        if it.kind == "template":
+            it.payload, it.revision = template_kinds.template_prepare(it.local_id, it.files)
+        else:
+            it.payload, it.revision = template_kinds.variable_prepare(it.local_id, it.files)
+    except template_kinds.Refused as exc:
+        raise Refused(f"{it.kind} {it.owner_id}: {exc}") from None
 
 
 # ── specialists: what runs them here (#2128 P4, as #1714 P2 settles a file's) ─
@@ -610,7 +651,10 @@ def _at(kind: str, local_id: str) -> str | None:
             raise SyncError(
                 "unavailable", f"the {kind} {local_id} can't be read right now", 503
             ) from None
-    got = bundle_kinds.at(kind, local_id)
+    try:
+        got = bundle_kinds.at(kind, local_id)
+    except playbook_store.StoreError:
+        got = "unavailable"  # a template or variable library that can't be read in full
     if got == "unavailable":
         raise SyncError("unavailable", f"the {kind} {local_id} can't be read right now", 503)
     return got
@@ -624,6 +668,10 @@ def _files_at(kind: str, local_id: str) -> dict[str, bytes] | None:
         except specialists_store.NotFound:
             return None
         return _job(cur, [k["id"] for k in cur["skills"]])
+    if kind in ("template", "variable"):
+        # Read as the file would carry it, without the export's scan (it is this instance's own
+        # copy, read for the review's diff and the journal only).
+        return template_kinds.local_files(kind, local_id)
     try:
         return bundle_kinds.export(kind, local_id)["files"]
     except (playbook_store.NotFound, bundle_kinds.ItemRefused):
@@ -719,19 +767,44 @@ def stage_bytes(st: store.Store, peer_id: str, mirror: store.LibraryMirror, data
 
 # ── applying ──────────────────────────────────────────────────────────
 class Held(SyncError):
-    """The update waits for the operator: it changes something pinned here (``pinned``), or
+    """The update waits for the operator: it changes something pinned here (``pinned``),
     nothing settled runs a specialist it carries here (``settle``: the review asks for a
-    choice, and an accept names one)."""
+    choice, and an accept names one), it changes the contract of a shared variable something
+    local uses (``in_use``: an accept is refused too, until that use is gone), or it clears this
+    instance's own value of a shared secret (``contract``: an automatic apply waits)."""
 
-    def __init__(self, pinned: list[dict], *, settle: dict | None = None) -> None:
+    def __init__(
+        self,
+        pinned: list[dict],
+        *,
+        settle: dict | None = None,
+        in_use: list[dict] | None = None,
+        contract: list[str] | None = None,
+    ) -> None:
         if settle is not None:
             super().__init__(
                 "settle", "choose what the shared specialist runs on here, then accept", 409
+            )
+        elif in_use:
+            super().__init__(
+                "in_use",
+                "this update changes what a shared variable accepts, and something here uses it;"
+                " remove that use (or stop syncing), then accept",
+                409,
+            )
+        elif contract:
+            super().__init__(
+                "contract",
+                "this update changes a shared secret's definition, which clears the value you set"
+                " for it; review it",
+                409,
             )
         else:
             super().__init__("pinned", "this update changes a pinned revision; review it", 409)
         self.pinned = pinned
         self.settle = settle
+        self.in_use = in_use or []
+        self.contract = contract or []
 
 
 def _payload(kind: str, files: dict[str, bytes]) -> dict:
@@ -749,10 +822,16 @@ def _payload(kind: str, files: dict[str, bytes]) -> dict:
     return out
 
 
-def _write(kind: str, local_id: str, previous: str | None, payload) -> None:
+def _write(st: store.Store, kind: str, local_id: str, previous: str | None, payload) -> None:
     """One mirror write through its store's own compare-and-swap path."""
     if kind == "specialist":
         _write_specialist(local_id, previous, payload)
+        return
+    if kind == "template":
+        _write_template(local_id, previous, payload)
+        return
+    if kind == "variable":
+        _write_variable(st, local_id, previous, payload)
         return
     files = _payload(kind, payload)
     if kind == "skill":
@@ -795,19 +874,230 @@ def _write_specialist(local_id: str, previous: str | None, body: dict) -> None:
         ) from None
 
 
-def _remove(kind: str, local_id: str, expect: str) -> None:
+# ── templates and variables (#2128 P4b) ──────────────────────────────
+def _mirrored_templates(st: store.Store) -> frozenset[str]:
+    """Every mirrored template: a contract change of a mirrored variable may go through while
+    only these use it (their owner updates them; a local template or project binding holds)."""
+    return frozenset(
+        m["local_id"] for m in st.library_mirror_items() if m["item_kind"] == "template"
+    )
+
+
+def _discard_uploads(local_id: str, written: list[str]) -> None:
+    """Remove the uploads a failed template write just made, unless the template at
+    ``local_id`` uses them (a write can fail after its replace landed)."""
+    try:
+        rec = next((r for r in template_kinds._template_records() if r["id"] == local_id), None)
+    except Exception:  # noqa: BLE001 — can't tell: keep them (a stray upload is harmless)
+        return
+    if rec is not None and {Path(i["path"]).name for i in rec["images"]} & set(written):
+        return
+    template_kinds._remove_uploads(written)
+
+
+def _write_template(local_id: str, previous: str | None, payload: tuple[dict, list]) -> None:
+    """A mirrored template's write (#2128 P4b): each image the mirror does not already hold (by
+    bytes) becomes a new upload, then the template is created at ``local_id`` or replaced,
+    compare-and-swapped on its content digest (`templates.replace_mirror`). The uploads it used
+    before are never removed, so a rollback restores them by path. Its library fields name the
+    mirrored variables, which the same apply wrote first (the store refuses a field that names
+    no variable)."""
+    from fastapi import HTTPException
+
+    from ..routes.upload import store_upload
+
+    doc, data = payload
+    held: dict[str, str] = {}
+    if previous is not None:
+        try:
+            rec = templates.get_template(local_id)
+        except templates.TemplateNotFound:
+            rec = {"images": []}
+        for img in rec["images"]:
+            got = template_kinds._read_upload(Path(img["path"]).name)
+            if got is not None:
+                held.setdefault(hashlib.sha256(got).hexdigest(), img["path"])
+    written: list[str] = []
+    try:
+        images = []
+        for n, (img, body) in enumerate(zip(doc["images"], data, strict=True), 1):
+            path = held.get(hashlib.sha256(body).hexdigest())
+            if path is None:
+                made, _safe = store_upload([body], f"shared-{n}{Path(img['file']).suffix.lower()}")
+                written.append(made.name)
+                path = str(made)
+            images.append({"name": img["name"], "path": path})
+        fields = {k: doc[k] for k in ("name", "description", "tags", "body", "fields")}
+        fields["images"] = images
+        if previous is None:
+            templates.create_template(fields, tid=local_id, _mirror=True)
+        else:
+            templates.replace_mirror(local_id, previous, fields)
+    except BaseException as exc:
+        _discard_uploads(local_id, written)
+        if isinstance(exc, templates.TemplateIdTaken | templates.TemplateConflict):
+            raise SyncError("changed", "a shared template changed during the update") from None
+        if isinstance(exc, templates.TemplateError):
+            raise SyncError("refused", f"the shared template can't be kept here: {exc}") from None
+        if isinstance(exc, HTTPException):
+            raise SyncError(
+                "unavailable", "an image of the shared template can't be stored", 503
+            ) from None
+        if isinstance(
+            exc, templates.TemplateInventoryIncomplete | templates.TemplateStoreUnsupported
+        ):
+            raise SyncError("unavailable", f"the templates can't be written: {exc}", 503) from None
+        raise
+
+
+def _write_variable(st: store.Store, local_id: str, previous: str | None, doc: dict) -> None:
+    """A mirrored variable's write (#2128 P4b): created at ``local_id`` (a secret without a
+    value: this instance sets its own) or replaced, compare-and-swapped on its content digest
+    (`variables.replace_mirror`: this instance's own secret value, agent access and project
+    bindings are kept unless the contract changes). The library's own rules hold: its cap
+    counts mirrors, and a contract change is refused while a local template or project uses it."""
+    from .. import session_input, template_secrets
+
+    try:
+        if previous is None:
+            payload = {"name": local_id, "kind": doc["kind"], "definition": doc["definition"]}
+            if doc["value"] is not None:
+                payload["value"] = doc["value"]
+            variables.create(payload, mirror=True)
+        else:
+            variables.replace_mirror(
+                local_id,
+                previous,
+                doc["definition"],
+                doc["value"],
+                allow_templates=_mirrored_templates(st),
+            )
+    except (template_vars.VariableConflict, template_vars.VariableNotFound):
+        raise SyncError("changed", "a shared variable changed during the update") from None
+    except template_vars.VariableInUse:
+        raise SyncError(
+            "in_use", "a shared variable this update changes is used here; remove that use first"
+        ) from None
+    except session_input.AuthorityFenceBusy:
+        raise SyncError("busy", "the variables library is busy; try again", 503) from None
+    except template_vars.VariableError as exc:
+        raise SyncError("refused", f"the shared variable can't be kept here: {exc}") from None
+    except (
+        template_vars.ResolutionUnavailable,
+        template_vars.VariableStoreUnsupported,
+        templates.TemplateInventoryIncomplete,
+        template_secrets.RedactionUnavailable,
+    ) as exc:
+        raise SyncError("unavailable", f"the variables can't be written: {exc}", 503) from None
+
+
+def _variable_view(items: list[PlanItem], current: dict) -> dict[str, dict]:
+    """Per mirrored variable the update CHANGES (by local id): its kind now and in the update,
+    whether its contract changes, whether that clears this instance's own secret value, and
+    what here uses it. Read before the first write; a library that can't be read raises
+    :class:`SyncError` ``unavailable``."""
+    changing = [
+        it
+        for it in items
+        if it.kind == "variable" and current.get((it.kind, it.local_id)) not in (None, it.revision)
+    ]
+    if not changing:
+        return {}
+    try:
+        records = template_vars._read_strictly_full()
+    except template_vars.ResolutionUnavailable:
+        raise SyncError("unavailable", "the variables can't be read right now", 503) from None
+    out = {}
+    for it in changing:
+        rec = next(
+            (r for r in records if r["name"] == it.local_id and template_vars._is_global(r)), None
+        )
+        if rec is None:
+            continue
+        doc = it.payload
+        view = {
+            "kind": doc["kind"],
+            "kind_now": rec["kind"],
+            "contract_changed": False,
+            "clears_value": False,
+        }
+        if rec["kind"] == doc["kind"]:
+            view["contract_changed"] = variables.contract_changes(
+                it.local_id, rec["kind"], rec.get("definition", {}), doc["definition"]
+            )
+            view["clears_value"] = (
+                view["contract_changed"]
+                and rec["kind"] in template_vars.SECRET_KINDS
+                and not rec.get("unset")
+            )
+        if view["contract_changed"]:
+            view["projects"] = template_vars._project_dependants(records, it.local_id)
+        out[it.local_id] = view
+    return out
+
+
+def _in_use(st: store.Store, items: list[PlanItem], views: dict[str, dict]) -> list[dict]:
+    """What here uses a mirrored variable whose contract the update changes, other than the
+    mirrored templates (this closure's or another share's of the same owner): local templates and
+    project bindings. The library refuses that change while they do, and so does the apply."""
+    mirrored = _mirrored_templates(st) | {it.local_id for it in items if it.kind == "template"}
+    out = []
+    for name, view in views.items():
+        if not view["contract_changed"]:
+            continue
+        try:
+            users = templates.library_references_checked(name)
+        except templates.TemplateInventoryIncomplete:
+            users = [{"id": "", "name": "(the templates can't be read)"}]
+        out += [
+            {"kind": "template", "id": u["id"], "title": u["name"][:200], "variable": name}
+            for u in users
+            if u["id"] not in mirrored
+        ]
+        out += [
+            {"kind": "project", "id": pid, "title": pid, "variable": name}
+            for pid in view.get("projects", [])
+        ]
+    return out
+
+
+def _kind_changed(items: list[PlanItem], views: dict[str, dict]) -> str | None:
+    """Why an update that changes a mirrored variable's KIND is refused, or ``None``."""
+    for it in items:
+        view = views.get(it.local_id) if it.kind == "variable" else None
+        if view and view["kind"] != view["kind_now"]:
+            return (
+                f"The owner changed the variable {it.owner_id} from {view['kind_now']} to"
+                f" {view['kind']}, and a variable's kind never changes here. Stop syncing this"
+                " share (your copy stays) and ask them to share it again."
+            )
+    return None
+
+
+def _remove(st: store.Store, kind: str, local_id: str, expect: str) -> None:
     if kind == "skill":
         skill_library.remove_mirror(local_id, expect)
     elif kind == "specialist":
         specialists_store.remove_mirror(local_id, expect)
+    elif kind == "template":
+        templates.remove_mirror(local_id, expect)
+    elif kind == "variable":
+        variables.remove_mirror(local_id, expect)
     else:
         playbook_store.delete_playbook(local_id, expect, _mirror=True)
 
 
 def _snapshot(kind: str, local_id: str, revision: str) -> bytes:
-    """What a rollback restores the mirror to, journalled BEFORE the write: its files, or a
-    specialist's current version body (its pins at their revisions). :class:`SyncError`
-    ``changed`` when the mirror no longer holds ``revision``."""
+    """What a rollback restores the mirror to, journalled BEFORE the write: its files, a
+    specialist's current version body (its pins at their revisions), a template's editable
+    fields (its images by the paths they have now) or a variable's definition and text value
+    (NEVER a secret's: this instance's own secret value is not journalled, and a rollback never
+    restores one). :class:`SyncError` ``changed`` when the mirror no longer holds ``revision``."""
+    if kind in ("template", "variable"):
+        doc = template_kinds.local_doc(kind, local_id)
+        if doc is None or doc["revision"] != revision:
+            raise SyncError("changed", "a shared copy changed during the update")
+        return json.dumps(doc["snapshot"], ensure_ascii=False, sort_keys=True).encode("utf-8")
     if kind == "specialist":
         try:
             cur = specialists_store.get(local_id)["current"]
@@ -823,15 +1113,26 @@ def _snapshot(kind: str, local_id: str, revision: str) -> bytes:
     return _encode_files(files)
 
 
-def _restore(kind: str, local_id: str, expect: str, previous: bytes) -> None:
+def _restore(st: store.Store, kind: str, local_id: str, expect: str, previous: bytes) -> None:
     """Put a journalled snapshot back over a write that landed (``expect``). A specialist's is a
     NEW version holding the snapshot body: versions are immutable. It goes through
     ``restore_mirror``, which may take one slot past the version cap, so an update that filled
     the last slot is still undone (and the reader marker cleared)."""
     if kind == "specialist":
         specialists_store.restore_mirror(local_id, expect, json.loads(previous.decode("utf-8")))
+    elif kind == "template":
+        templates.replace_mirror(local_id, expect, json.loads(previous.decode("utf-8")))
+    elif kind == "variable":
+        doc = json.loads(previous.decode("utf-8"))
+        variables.replace_mirror(
+            local_id,
+            expect,
+            doc["definition"],
+            doc["value"],
+            allow_templates=_mirrored_templates(st),
+        )
     else:
-        _write(kind, local_id, expect, _decode_files(previous))
+        _write(st, kind, local_id, expect, _decode_files(previous))
 
 
 def _encode_files(files: dict[str, bytes]) -> bytes:
@@ -864,9 +1165,9 @@ def rollback(st: store.Store, journal: list[dict]) -> None:
             )
             continue
         if row["previous"] is None:
-            _remove(kind, local_id, row["written_revision"])
+            _remove(st, kind, local_id, row["written_revision"])
         else:
-            _restore(kind, local_id, row["written_revision"], row["previous"])
+            _restore(st, kind, local_id, row["written_revision"], row["previous"])
 
 
 class Blocked(SyncError):
@@ -947,6 +1248,19 @@ def _apply_blocking(
                 base=_base_doc(current),
             )
             raise SyncError("changed", "the shared copy changed since this update was staged")
+        # A shared variable's kind never changes here; one whose contract changes waits while
+        # something local uses it, and an automatic apply never clears this instance's own
+        # secret value (#2128 P4b). All decided before the first write.
+        views = _variable_view(items, current)
+        kind_changed = _kind_changed(items, views)
+        if kind_changed is not None:
+            raise SyncError("kind_changed", kind_changed)
+        in_use = _in_use(st, items, views)
+        if in_use:
+            raise Held([], in_use=in_use)
+        clears = [name for name, v in views.items() if v["clears_value"]]
+        if clears and not reviewed:
+            raise Held([], contract=clears)
         # What runs a specialist here is settled before the first write, under auto-apply too.
         unsettled = next((it for it in items if it.revision is None), None)
         if unsettled is not None:
@@ -993,7 +1307,7 @@ def _apply_closure(st, peer_id, grant_id, staged, mirror, items, current, *, rev
             # The journal row is durable BEFORE the write it covers.
             st.journal_library_write(apply_id, seq, **row)
             journal.append(row)
-            _write(it.kind, it.local_id, previous_revision, it.payload)
+            _write(st, it.kind, it.local_id, previous_revision, it.payload)
             if _after_write is not None:
                 _after_write(it.kind, it.local_id)
         # The commit record re-checks, in its own transaction, that the update is still the
@@ -1015,7 +1329,7 @@ def _apply_closure(st, peer_id, grant_id, staged, mirror, items, current, *, rev
                 items=[
                     {
                         "item_kind": it.kind,
-                        "owner_item_id": it.owner_id,
+                        "owner_item_id": it.map_id or it.owner_id,
                         "local_id": it.local_id,
                         "owner_revision": it.owner_revision,
                         "local_revision": it.revision,
@@ -1191,6 +1505,7 @@ def review(st: store.Store, peer_id: str, grant_id: str) -> dict:
     except (fmt.Refused, Refused) as exc:
         raise SyncError("refused", f"the waiting update can't be shown: {exc}") from None
     current = _current(items)
+    views = _variable_view(items, current)
     out = []
     for it in items:
         before = current[(it.kind, it.local_id)]
@@ -1217,6 +1532,16 @@ def review(st: store.Store, peer_id: str, grant_id: str) -> dict:
             # What it runs on here: the choice kept (or the owner's suggestion, settled on a
             # first sync), or why the operator must choose before it applies.
             row["specialist"] = it.settle
+        elif it.kind == "variable":
+            # A secret arrives as a definition; an accepted contract change clears the value
+            # this instance set for it (#2128 P4b).
+            view = views.get(it.local_id) or {}
+            row["variable"] = {
+                "kind": it.payload["kind"],
+                "arrives_empty": it.payload["value"] is None,
+                "contract_changed": bool(view.get("contract_changed")),
+                "clears_value": bool(view.get("clears_value")),
+            }
         out.append(row)
     return {
         "peer_id": peer_id,
@@ -1227,6 +1552,10 @@ def review(st: store.Store, peer_id: str, grant_id: str) -> dict:
         "staged_at": staged.staged_at,
         "items": out,
         "pinned": pinned_dependents(items, current),
+        # What here uses a shared variable whose contract it changes (accept waits for them to
+        # go), and why it can't be applied at all (a variable's kind changed: stop syncing).
+        "in_use": _in_use(st, items, views),
+        "refused": _kind_changed(items, views),
     }
 
 

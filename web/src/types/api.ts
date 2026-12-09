@@ -252,6 +252,9 @@ export interface TemplateLimits {
 export interface TemplatesResponse {
   templates: Template[];
   limits: TemplateLimits;
+  /** The shared mirrors' generation when this answer holds a peer's shared template (or one
+   *  naming a shared variable), read under the mirror gate; `null` otherwise (#2128 P4b). */
+  library_generation?: string | null;
 }
 
 /** A template that uses a variable — what a variable's `used_by` and a refused delete list. */
@@ -351,6 +354,8 @@ export interface TemplateSendResult {
 export interface TemplateVariablesResponse {
   variables: TemplateVariable[];
   limits: TemplateVariableLimits;
+  /** As `TemplatesResponse.library_generation`, for an answer holding a shared variable. */
+  library_generation?: string | null;
 }
 
 /** GET /api/sessions/{id}/draft (#477): the saved compose draft for a session, or an empty

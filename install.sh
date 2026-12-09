@@ -1058,12 +1058,26 @@ EOF
 homefree_enable_app_auth() {
   [ -f "$ENVF" ] || return 0
   _tmp="$ENVF.hf.$$"
-  grep -vE '^(AGENT_SESSIONS_AUTH_MODE|AGENT_SESSIONS_FORCE_PASSWORD_CHANGE)=' "$ENVF" > "$_tmp" 2>/dev/null || true
+  # The connect page's URL (#2508): the app links artifacts through it, since its own loopback
+  # origin opens nowhere else. An explicit AGENT_SESSIONS_CONNECT_URL for this run wins; else a
+  # value already in the env file stays (a deliberate setting); else the default is written. A
+  # value with whitespace is never written (it could not be one env line).
+  _keep_connect=0
+  if [ -z "${AGENT_SESSIONS_CONNECT_URL:-}" ] && grep -q '^AGENT_SESSIONS_CONNECT_URL=' "$ENVF" 2>/dev/null; then
+    _keep_connect=1
+  fi
+  case "$HOMEFREE_CONNECT_URL" in *[[:space:]]*|'') _keep_connect=1 ;; esac
+  if [ "$_keep_connect" = 1 ]; then
+    grep -vE '^(AGENT_SESSIONS_AUTH_MODE|AGENT_SESSIONS_FORCE_PASSWORD_CHANGE)=' "$ENVF" > "$_tmp" 2>/dev/null || true
+  else
+    grep -vE '^(AGENT_SESSIONS_AUTH_MODE|AGENT_SESSIONS_FORCE_PASSWORD_CHANGE|AGENT_SESSIONS_CONNECT_URL)=' "$ENVF" > "$_tmp" 2>/dev/null || true
+    printf 'AGENT_SESSIONS_CONNECT_URL=%s\n' "$HOMEFREE_CONNECT_URL" >> "$_tmp"
+  fi
   printf 'AGENT_SESSIONS_AUTH_MODE=none\n' >> "$_tmp"
   mv "$_tmp" "$ENVF"
   chmod 600 "$ENVF" 2>/dev/null || true
   if [ "${AGENT_SESSIONS_NO_SERVICE:-0}" != 1 ] && systemctl --user >/dev/null 2>&1; then
-    systemctl --user restart "$APP.service" 2>/dev/null || true  # pick up AUTH_MODE=none
+    systemctl --user restart "$APP.service" 2>/dev/null || true  # pick up AUTH_MODE=none + connect URL
   fi
 }
 

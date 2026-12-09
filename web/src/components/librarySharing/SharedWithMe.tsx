@@ -1,4 +1,4 @@
-import { ArrowRight, Copy, Download, FileText, GitCompare, PencilLine, Unlink, UserRound, WifiOff, Workflow } from "lucide-react";
+import { ArrowRight, Braces, Copy, Download, FileText, GitCompare, PencilLine, Unlink, UserRound, WifiOff, Workflow } from "lucide-react";
 import { Suspense, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, api } from "../../lib/api";
@@ -31,13 +31,15 @@ function message(e: unknown, fallback: string): string {
   return e instanceof Error && e.message ? e.message : fallback;
 }
 
-/** Library › Skills / Playbooks / Specialists › **Shared with me** (#2128, board 2): the live copies paired
- *  instances share with this one, one card each.
+/** Library › Skills / Playbooks / Specialists / Templates / Variables › **Shared with me**
+ *  (#2128, board 2): the live copies paired instances share with this one, one card each.
  *
  *  A shared copy is a dashed card with the neutral *shared by <peer>* badge (an origin, never a
  *  status colour). Status colour means state only: amber for an update waiting (its one primary
  *  action is **Review update**), grey for an owner offline, green for in sync. A detached copy
- *  carries a neutral *no longer shared* stamp. The ⋯ menu holds Open, **Make a local copy**,
+ *  carries a neutral *no longer shared* stamp. The ⋯ menu holds Open, **Make a local copy** (not
+ *  for a variable, #2128 P4b: a secret's value can't be copied, and a shared variable is used
+ *  as it is),
  *  Export as file, **Propose a change…** on an Edit share (#2128 P3: the change goes to the
  *  owner, the copy stays as it is) and **Stop syncing**. */
 export function SharedWithMe({ kind }: { kind: LibraryKind }) {
@@ -94,14 +96,14 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
     const entries: RowMenuEntry[] = [];
     if (item.local_id) {
       const id = item.local_id;
-      entries.push(
-        {
-          key: "open",
-          label: `Open ${noun}`,
-          icon: <ArrowRight size={16} aria-hidden />,
-          onSelect: () => navigate(itemPath(kind, id)),
-        },
-        {
+      entries.push({
+        key: "open",
+        label: `Open ${noun}`,
+        icon: <ArrowRight size={16} aria-hidden />,
+        onSelect: () => navigate(itemPath(kind, id)),
+      });
+      if (kind !== "variable")
+        entries.push({
           key: "copy",
           label: "Make a local copy",
           hint:
@@ -112,14 +114,13 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
           disabled: busy !== null,
           onSelect: () => void copy(item),
           data: { "data-testid": "shared-copy" },
-        },
-        {
-          key: "export",
-          label: "Export as file",
-          icon: <Download size={16} aria-hidden />,
-          onSelect: () => exporter.open(id),
-        },
-      );
+        });
+      entries.push({
+        key: "export",
+        label: "Export as file",
+        icon: <Download size={16} aria-hidden />,
+        onSelect: () => exporter.open(id),
+      });
     }
     // An Edit share (#2128 P3): the copy stays read-only here; a change goes to its owner.
     const waitingChange = item.proposal?.state === "sending" || item.proposal?.state === "pending";
@@ -160,8 +161,10 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
     <section data-testid="shared-with-me" data-kind={kind}>
       <p className={lib.intro}>
         Live copies that paired instances share with you. They follow the owner’s changes, and you
-        review each update before your agents see it. Use them like your own {noun}s; to change
-        one, make a local copy.
+        review each update before your agents see it. Use them like your own {noun}s;{" "}
+        {kind === "variable"
+          ? "a shared secret arrives without its value, and you set your own."
+          : "to change one, make a local copy."}
       </p>
       {waiting > 0 && (
         <p className={own.waitLine} data-testid="shared-waiting">
@@ -211,6 +214,8 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
                     <Workflow size={14} aria-hidden />
                   ) : kind === "specialist" ? (
                     <UserRound size={14} aria-hidden />
+                  ) : kind === "variable" ? (
+                    <Braces size={14} aria-hidden />
                   ) : (
                     <FileText size={14} aria-hidden />
                   )}

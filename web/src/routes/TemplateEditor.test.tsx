@@ -19,6 +19,10 @@ vi.mock("../lib/api", async () => {
       deleteTemplate: vi.fn(),
       upload: vi.fn(),
       uploadBlob: vi.fn(() => Promise.resolve(new Blob([new Uint8Array([137, 80, 78, 71])]))),
+      libraryShared: vi.fn(() => Promise.resolve({ shared: [], mirrored: [], owner: true })),
+      libraryGrants: vi.fn(() => new Promise(() => {})),
+      federation: vi.fn(() => new Promise(() => {})),
+      libraryPreview: vi.fn(() => new Promise(() => {})),
     },
   };
 });
@@ -705,4 +709,32 @@ test("a suggestion's draft lands with its name, description and fields — and i
     description: "You sent a variant of this 17 times.",
     fields: [{ name: "pr", label: "PR" }],
   });
+});
+
+test("a peer's shared template is read-only with its note, and copies instead of saving (#2128 P4b)", async () => {
+  const id = "peer-m5tr2kxw-pr-review";
+  mocked.templates.mockResolvedValue({ templates: [tpl({ id })], limits: LIMITS });
+  mocked.libraryShared.mockResolvedValue({
+    shared: [],
+    mirrored: [{ peer_id: "p", peer_name: "lab-west", kind: "template", local_id: id, owner_item_id: "pr-review" }],
+    owner: true,
+  });
+  renderEditor(`/templates/${id}`);
+  expect(await screen.findByTestId("mirror-note")).toHaveTextContent("Shared by lab-west");
+  expect(document.getElementById("tpl-name")).toBeDisabled();
+  expect(screen.queryByRole("button", { name: /^save$/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /delete template/i })).toBeNull();
+  expect(screen.queryByTestId("template-share")).toBeNull();
+  mocked.createTemplate.mockResolvedValue(tpl({ id: "pr-review-checklist-copy" }));
+  await userEvent.click(screen.getByRole("button", { name: /make a local copy/i }));
+  await waitFor(() =>
+    expect(mocked.createTemplate).toHaveBeenCalledWith(expect.objectContaining({ name: "PR review checklist (copy)" })),
+  );
+});
+
+test("a local template opens Share with a peer from the editor (#2128 P4b)", async () => {
+  renderEditor("/templates/pr-review");
+  await userEvent.click(await screen.findByTestId("template-share"));
+  expect(await screen.findByTestId("library-share")).toBeInTheDocument();
+  expect(mocked.libraryPreview).toHaveBeenCalledWith("template", "pr-review");
 });

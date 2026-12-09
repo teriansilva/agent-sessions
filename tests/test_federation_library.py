@@ -386,8 +386,9 @@ async def test_granting_checks_the_item_the_level_and_the_peer(lib, tmp_path, mo
             await share(p, "skill", "brief")
         assert err.value.status == 409
         for kwargs, code in (
-            ({"kind": "template", "item_id": "x"}, "invalid"),
+            ({"kind": "memory", "item_id": "x"}, "invalid"),
             ({"kind": "specialist", "item_id": "missing"}, "unavailable"),
+            ({"kind": "template", "item_id": "missing"}, "unavailable"),
             ({"kind": "skill", "item_id": "../x"}, "invalid"),
             ({"kind": "skill", "item_id": "missing"}, "unavailable"),
         ):
@@ -538,7 +539,7 @@ def test_a_mirror_id_is_valid_for_its_kind_and_shortened_with_a_digest():
     long = "a" * 60
     for kind, limit in library_ids.MAX_LEN.items():
         got = library_ids.mirror_id(kind, peer, long)
-        assert len(got) <= limit and library_ids.is_mirror_shape(got)
+        assert len(got) <= limit and library_ids.is_mirror_shape(got, kind)
         assert got != library_ids.mirror_id(kind, peer, long, attempt=1)
     assert library_ids.local_base("peer-abcdefgh-brief") == "brief"
     assert library_ids.local_base("brief") == "brief"

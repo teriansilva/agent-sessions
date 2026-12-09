@@ -43,7 +43,11 @@ async def _run(fn: Callable, *args):
         raise _err(503, "the secret inventory could not be read; nothing was saved") from None
     except vault_files.SecretFileUnavailable as exc:
         raise _err(503, str(exc)) from None
-    except (store.VariableStoreUnsupported, template_secrets.SecretKeyUnavailable) as exc:
+    except (
+        store.VariableStoreUnsupported,
+        template_secrets.SecretKeyUnavailable,
+        store.VariableMirrored,
+    ) as exc:
         raise _err(409, str(exc)) from None
     except store.VariableError as exc:
         raise _err(422, str(exc)) from None

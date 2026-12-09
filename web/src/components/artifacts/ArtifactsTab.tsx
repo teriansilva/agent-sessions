@@ -24,7 +24,7 @@ import {
   engineName,
   useEngineRoster,
 } from "../../app/engineRoster";
-import { api } from "../../lib/api";
+import { api, isApiTunneled } from "../../lib/api";
 import { appUrl } from "../../lib/appBase";
 import {
   ARTIFACTS_PATH,
@@ -47,7 +47,8 @@ import {
 import styles from "./artifacts.module.css";
 
 function Tile({ a }: { a: Artifact }) {
-  const image = isImageEntry(a.kind, a.entry);
+  // Through the relay an <img src> never reaches the box (#2508): the card stands in for it.
+  const image = isImageEntry(a.kind, a.entry) && !isApiTunneled();
   return (
     <Link
       className={styles.tile}

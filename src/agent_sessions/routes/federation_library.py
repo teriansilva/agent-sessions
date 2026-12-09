@@ -12,8 +12,8 @@ The owner's side:
 * ``GET  /api/federation/library/preview?kind=&id=`` — what sharing that item would send (the item
   and its closure, by title), after the credential scan; shares nothing
 * ``POST /api/federation/library/grants`` — ``{kind, id, peer_id, level?, expires_in?}``: share a
-  skill, a playbook or a specialist (with its closure) at ``use`` (``edit``: skills and playbooks
-  only); no expiry unless ``expires_in`` names one.
+  skill, a playbook, a specialist, a template or a variable (with its closure) at ``use``
+  (``edit``: skills and playbooks only); no expiry unless ``expires_in`` names one.
   The item passes the credential scan first (``422 refused`` names the place, never the value)
 * ``POST /api/federation/library/grants/{grant_id}/revoke``
 * ``POST /api/federation/library/grants/{grant_id}/apply-mode`` — ``{mode: review | auto}``: whether
@@ -34,7 +34,9 @@ The receiving side (what peers share with this instance; the mirrors are local i
 * ``GET  /api/federation/library/shared/{peer_id}/{grant_id}/update`` — the waiting update to
   review: per item a diff against the current mirror, and the local items pinning a revision it
   changes
-* ``POST …/update/accept`` — ``{digest, settle?}``: apply exactly that update; ``settle``
+* ``POST …/update/accept`` — ``{digest, settle?}``: apply exactly that update (``409 in_use``
+  with ``in_use`` while a local template or project uses a shared variable whose contract it
+  changes; ``409 kind_changed`` when it changes a variable's kind, #2128 P4b); ``settle``
   ``{engine, model, effort}`` is what a specialist it carries runs on here (#2128 P4), checked the
   way a save is (``422 settle`` otherwise). Without it a specialist keeps what it runs on here, or
   takes the owner's suggestion on a first sync when that runs here; else ``409 settle``
@@ -168,6 +170,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                         "code": exc.code,
                         "pinned": exc.pinned,
                         "settle": exc.settle,
+                        "in_use": exc.in_use,
                     },
                     exc.status,
                 )

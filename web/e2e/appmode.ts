@@ -192,6 +192,9 @@ export async function startStack(
     /** Start the app through `tests/appmode/serve_local_git.py`: the same app, where git may
      *  also clone a repository that is a path on disk (#2519). Test-only; see that file. */
     localGitRemotes?: boolean;
+    /** Added to the app's (and the returned `env`'s) environment, e.g. the connect page's URL a
+     *  relay-only box links through (#2508). */
+    appEnv?: Record<string, string>;
   } = {},
 ): Promise<Stack> {
   // Declared before the fence so `killAll` can reach them from the failure path.
@@ -293,6 +296,7 @@ export async function startStack(
     AGENT_SESSIONS_2FA_FILE: join(home, "2fa.json"),
     AGENT_SESSIONS_METADATA: join(home, "metadata.json"),
     AGENT_SESSIONS_PROJECTS: join(home, "projects.json"),
+    ...opts.appEnv,
   };
 
   return await boot();

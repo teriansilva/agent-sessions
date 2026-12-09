@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 
 import { useConfig } from "../app/config";
-import { ApiError, api } from "../lib/api";
+import { ApiError, api, isApiTunneled } from "../lib/api";
 import { appUrl } from "../lib/appBase";
 import { sessionPathFromKey } from "../lib/format";
 import { missionLink } from "../lib/missionLink";
@@ -46,6 +46,7 @@ import {
   PublicOffDialog,
   SharePubliclyDialog,
 } from "../components/artifacts/ShareDialogs";
+import { TunneledPreview } from "../components/artifacts/TunneledPreview";
 import { useArtifactNames } from "../components/artifacts/useArtifactNames";
 import { usePeerNames } from "../components/artifacts/usePeerNames";
 import {
@@ -157,7 +158,12 @@ export default function ArtifactDetail() {
   const privateLink = absoluteLink(a.url, origin);
   const shown = pinned ?? null;
   const previewPath = hostedArtifactPath(a.id, shown ?? undefined);
-  const previewLink = absoluteLink(previewPath, origin);
+  // Through the relay (#2508) a URL on this page's host never reaches the box: the address shown
+  // and copied is the operator's link, and the preview comes over `/api` (`TunneledPreview`).
+  const tunneled = isApiTunneled();
+  const previewLink = tunneled
+    ? privateLink
+    : absoluteLink(previewPath, origin);
   const offHere = publicLinksOff(config?.auth_mode, config?.artifact_relay);
   const viaRelay = sharesViaRelay(config?.auth_mode, config?.artifact_relay);
   const sessionPath = sessionPathFromKey(a.origin.session_key);
@@ -270,15 +276,17 @@ export default function ArtifactDetail() {
             </p>
           </div>
           <div className={styles.dacts}>
-            <a
-              className={styles.ghost}
-              href={appUrl(hostedArtifactPath(a.id))}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <ExternalLink size={14} aria-hidden="true" />
-              Open
-            </a>
+            {!tunneled && (
+              <a
+                className={styles.ghost}
+                href={appUrl(hostedArtifactPath(a.id))}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink size={14} aria-hidden="true" />
+                Open
+              </a>
+            )}
             {a.provenance ? null : a.visibility === "public" && a.public_url ? (
               <button
                 type="button"
@@ -327,16 +335,31 @@ export default function ArtifactDetail() {
               >
                 <Copy size={14} aria-hidden="true" />
               </button>
-              <a
-                className={styles.rowIcon}
-                href={appUrl(previewPath)}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Open in a new tab"
-              >
-                <ExternalLink size={14} aria-hidden="true" />
-              </a>
+              {!tunneled && (
+                <a
+                  className={styles.rowIcon}
+                  href={appUrl(previewPath)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Open in a new tab"
+                >
+                  <ExternalLink size={14} aria-hidden="true" />
+                </a>
+              )}
             </div>
+            {tunneled && (
+              <p className={styles.relayHint} data-testid="artifact-relay-hint">
+                <b>Previewed through the relay.</b> A new tab can’t reach your
+                box from here
+                {a.provenance ? (
+                  "."
+                ) : (
+                  <>
+                    ; <b>Share publicly</b> gives a link that opens anywhere.
+                  </>
+                )}
+              </p>
+            )}
             <div className={styles.bstrip}>
               <span>
                 <ShieldCheck size={12} aria-hidden="true" />
@@ -360,15 +383,19 @@ export default function ArtifactDetail() {
               </span>
               {a.entry && <span>/{a.entry}</span>}
             </div>
-            <iframe
-              key={previewPath}
-              className={styles.frame}
-              src={appUrl(previewPath)}
-              title={`Preview of ${a.title}`}
-              sandbox={PREVIEW_SANDBOX}
-              referrerPolicy="no-referrer"
-              data-testid="artifact-preview"
-            />
+            {tunneled ? (
+              <TunneledPreview id={a.id} revision={shown} title={a.title} />
+            ) : (
+              <iframe
+                key={previewPath}
+                className={styles.frame}
+                src={appUrl(previewPath)}
+                title={`Preview of ${a.title}`}
+                sandbox={PREVIEW_SANDBOX}
+                referrerPolicy="no-referrer"
+                data-testid="artifact-preview"
+              />
+            )}
           </section>
 
           <div className={styles.side}>

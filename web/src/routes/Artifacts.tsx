@@ -23,7 +23,7 @@ import {
   FileText,
 } from "lucide-react";
 
-import { ApiError, api } from "../lib/api";
+import { ApiError, api, isApiTunneled } from "../lib/api";
 import { useIsMobile } from "../lib/useIsMobile";
 import { artifactPath, hostedArtifactPath } from "../lib/routes";
 import { appUrl } from "../lib/appBase";
@@ -730,16 +730,29 @@ export default function Artifacts() {
                         </span>
                       </div>
                       <div className={styles.acts}>
-                        <a
-                          className={styles.rowBtn}
-                          href={appUrl(hostedArtifactPath(a.id))}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`Open ${a.title} in a new tab`}
-                        >
-                          <ExternalLink size={14} aria-hidden="true" />
-                          Open
-                        </a>
+                        {isApiTunneled() ? (
+                          // Through the relay a new tab cannot reach the box (#2508): Open is
+                          // the artifact's page, whose preview comes over `/api`.
+                          <Link
+                            className={styles.rowBtn}
+                            to={artifactPath(a.id)}
+                            aria-label={`Open ${a.title}`}
+                          >
+                            <ExternalLink size={14} aria-hidden="true" />
+                            Open
+                          </Link>
+                        ) : (
+                          <a
+                            className={styles.rowBtn}
+                            href={appUrl(hostedArtifactPath(a.id))}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Open ${a.title} in a new tab`}
+                          >
+                            <ExternalLink size={14} aria-hidden="true" />
+                            Open
+                          </a>
+                        )}
                         <button
                           type="button"
                           className={styles.rowIcon}

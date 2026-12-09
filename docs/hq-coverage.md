@@ -829,6 +829,7 @@ PUT    /api/artifacts/settings                                                  
 GET    /api/artifacts/activation                                                  never  # widens agents
 PUT    /api/artifacts/activation                                                  never  # widens agents
 GET    /api/artifacts/{aid}                                                       have
+GET    /api/artifacts/{ref}/inline                                                n/a  # the relay preview's document (#2508); HQ hands out the page link
 DELETE /api/artifacts/{aid}                                                       never  # destructive
 POST   /api/artifacts/{aid}/share                                                 never  # public exposure
 DELETE /api/artifacts/{aid}/share                                                 never  # the share's own control

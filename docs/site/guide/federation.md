@@ -9,7 +9,7 @@ may see or do. This is called federation. The other instance is your **peer**.
 - **It connects two instances, each with its own operator.** Your sessions keep running on your
   machine, under your agents and your permissions. A shared session never moves.
 - **Pairing shares nothing.** After pairing, the two instances recognise each other and nothing
-  else. Every share is one session, given to one peer, at one level, until a date.
+  else. Every share is one session or one Library item, given to one peer, at one level.
 - **It is not several users on one instance.** BattleLab still has one operator account. A peer
   is another machine, never a login on yours, and it can do only what a share you made allows.
 - **There is no directory and no discovery.** A peer exists only after you exchanged an invite
@@ -348,6 +348,100 @@ whether the copy is live, lapsed, waiting to be sent again, or refused because o
   is used only through the secrets tool, so nothing uses it while this is off.
 - **A revoked secret disappears** from the list, with its bindings.
 
+## Share Library items with a peer
+
+You can also share a **skill, playbook, specialist, prompt template or variable** with a paired
+instance. The other instance gets a **live copy** that follows your saves: when you change the
+item, their copy updates, without a file going back and forth. You stay the owner. Their copy is
+read-only there, and nothing changes in it that you did not save or accept.
+
+### Sharing an item
+
+**Share with a peer…** is on the item: in a skill's or a playbook's menu, in a specialist's ⋯ menu,
+in the template editor, and in the variable editor (for a secret it reads **Share definition with
+a peer…**). In the dialog:
+
+- **Who.** Choose one paired instance.
+- **Access.** **Use** (the default) gives them a live copy they can run but not change. **Edit**
+  also lets them propose changes to you; each one waits for your review. Edit is offered for skills
+  and playbooks only. A specialist, a template and a variable are shared to use.
+- **Goes along.** What travels with the item: a playbook takes the skills its roles use, a
+  specialist the skills it pins, a template the library variables its fields use. Your later
+  edits to any of them reach the peer too.
+- **Expires.** **Never** by default, or 7, 30 or 90 days.
+
+Before anything is shared, BattleLab checks every file and field for your stored secrets and for
+text that looks like a credential. If it finds one, the item is not shared and the dialog names
+the item, the file and the line, never the value. It can't catch a secret it was never told
+about, one in an unknown format, or one an agent re-encoded: check the text before you share it.
+If the check itself can't run, nothing is shared.
+
+A copy a peer keeps in sync here can't be shared on. Make a local copy first.
+
+### On the receiving side: Shared with me
+
+Each Library page has a **Shared with me** view beside **Yours**; for prompt templates and
+variables it is part of their own page. Settings → Peers lists the same items under each peer.
+Each row says who shares it and whether it is **in sync**, has an **update waiting**, or is **no
+longer shared**.
+
+- **The first copy is reviewed too.** Nothing is added to your library until you accept it.
+- **Review update** shows what changed, file by file, against your current copy, and which of
+  your own specialists pin a skill the update replaces. **Accept update** or **Reject**. Your
+  agents keep reading the current copy until you accept. A rejected update is not fetched again;
+  a newer one is.
+- **Automatic updates.** Under the share in Settings → Peers (or in the review's *Updates to this
+  share*), **Apply automatically…** lets each update land without a review. You confirm it, and
+  **Review each update** turns it back. Some updates still wait for you: one that changes a skill
+  one of your specialists pins, a specialist whose suggested agent and model don't run here, and
+  a variable change that would clear a secret value you set or change one a local template or
+  project uses.
+- **A shared specialist runs on your choice.** The owner's agent and model go along only as a
+  suggestion. The review asks you to choose when the suggestion doesn't run here, and your choice
+  is kept across updates.
+- **A shared copy opens read-only.** To change it on your own, use **Make a local copy** in the
+  row's ⋯ menu: an editable copy that no longer follows the owner. (A variable has no local copy;
+  you use it as it is.)
+
+Only the BattleLab process that runs federation for your instance can accept an update. In any
+other process the lists show, but **Review update** is not offered.
+
+### Proposing a change (Edit)
+
+With Edit access, **Propose a change…** in the row's ⋯ menu opens the copy's text files. Edit
+them and choose **Send to** the owner. Your copy stays as it is. One change per item waits at a
+time, and it is checked for your own stored secrets before it leaves: one that holds them is not
+sent.
+
+**As the owner,** the change appears under the peer in Settings → Peers (*Changes … proposed*).
+**Review change** shows the diff against your current item and who an accepted change reaches.
+**Accept change** saves it into your item, and from there it reaches everyone the item is shared
+with as an ordinary update. **Reject** tells the peer no and changes nothing. A change made
+against an older revision than yours is **Stale** and can't be accepted; a change whose share
+ended reads **Withdrawn**. **Apply their changes automatically…**, per share, saves each change
+without your review if it was made against your current revision and holds none of your stored
+secrets.
+
+### What never travels
+
+- **Secret values.** A secret or secret-file variable goes as its **definition only**. The other
+  instance sets its own value under Variables; that value never leaves their instance either. A
+  text variable's value goes along and is read-only there. When an accepted update changes what a
+  secret accepts, the review says *Value will be cleared*, and the receiver sets it again.
+- **A playbook's deployment secrets.** They are never part of a shared playbook.
+
+To give a peer a secret's value, use [Sharing a secret](#sharing-a-secret) instead. The two are
+separate: sharing a definition never delivers a value.
+
+### Ending a Library share
+
+- **The owner revokes** in the share dialog or under the peer in Settings → Peers.
+- **The receiver chooses Stop syncing** in the row's ⋯ menu or in Settings → Peers.
+- **Unpairing** ends every Library share with that peer.
+
+In every case the receiver's copy **stays**, marked *no longer shared*, as an ordinary item they
+can edit. Nothing is deleted on either side. A waiting proposal is withdrawn.
+
 ## Ending a share
 
 - **The owner revokes.** In the session's **Share → Peer…** dialog, or under the peer in
@@ -422,14 +516,13 @@ happened.
 - **Missions across instances.** A mission, its plan and its checks run on one instance. A
   step cannot be given to an agent on a peer.
 - **Shared memory.** Project, specialist and HQ memory stay on their instance.
-- **Keeping templates, variables or specialists in sync.** Skills and playbooks are shared at
-  Use or Edit from the Library (*Share with a peer…* on the item, *Shared with me* beside
-  *Yours*, and Settings → Peers). Under Edit the peer proposes a change (*Propose a change…* on
-  its copy) and you review it in Settings → Peers before anything changes; to change a shared
-  copy on your own, make a local copy. A secret variable or secret file can be shared with a peer
-  under an explicit grant ([Sharing a secret](#sharing-a-secret)). Templates, other variables and
-  specialists move between installs as a file. See
-  [Sharing specialists, skills & playbooks](/guide/sharing).
+- **Keeping mission plans or project memory in sync.** They move between installs as a file
+  ([Sharing specialists, skills & playbooks](/guide/sharing)). Skills, playbooks, specialists,
+  templates and variables can be kept in sync
+  ([Share Library items with a peer](#share-library-items-with-a-peer)). A secret variable's or
+  secret file's VALUE is shared only under its own grant ([Sharing a secret](#sharing-a-secret)).
+- **Editing a peer's specialist, template or variable.** They are shared to use only; Edit is
+  for skills and playbooks.
 - **Repository tools for agents.** A paired instance can give you access to **read** a
   repository and copy its items, or to **contribute** to it and add items and revisions, from the
   Repositories tab ([Artifact repositories](/guide/artifact-repositories)); an agent can't do
@@ -499,5 +592,7 @@ Commit `2b47f807`: `src/agent_sessions/federation/` (`service.py`, `channel.py`,
 `grants.py`, `sharing.py`, `terminal.py`, `frames.py`, `inputs.py`, `together.py`, `notes.py`,
 `continue_here.py`, `remote.py`, `notices.py`, `verbs.py`), `src/agent_sessions/routes/federation.py`,
 `src/agent_sessions/homefree/peerpipe.py`, `web/src/components/federation/`,
-`web/src/lib/federation*.ts`.
+`web/src/lib/federation*.ts`. *Share Library items with a peer*: commit `f17f9ef6`,
+`src/agent_sessions/federation/library*.py`, `src/agent_sessions/routes/federation_library.py`,
+`web/src/components/librarySharing/`, `web/src/lib/librarySharing.ts`.
 :::

@@ -48,7 +48,15 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-from .. import artifact_relay, artifact_store, artifacts_mcp, auth, repo_store, shares
+from .. import (
+    artifact_inline,
+    artifact_relay,
+    artifact_store,
+    artifacts_mcp,
+    auth,
+    repo_store,
+    shares,
+)
 from ..auth import AuthConfig, enforce_origin, session_uid
 
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -268,7 +276,14 @@ def _decode_text(data: bytes) -> str:
     return data.decode("utf-8-sig", errors="replace")
 
 
-def markdown_page(name: str, rel: str, data: bytes, renderer: tuple[str, str] | None) -> str:
+def markdown_page(
+    name: str,
+    rel: str,
+    data: bytes,
+    renderer: tuple[str, str] | None,
+    *,
+    download: str = "?download=1",
+) -> str:
     """A Markdown file opened AS A PAGE (#2210): the file's text in a ``<pre>``, HTML-escaped, under
     a header with Download, plus the renderer that turns it into a document in place.
 
@@ -305,7 +320,7 @@ def markdown_page(name: str, rel: str, data: bytes, renderer: tuple[str, str] | 
         '<span id="md-switch" class="md-seg" role="group" aria-label="View" hidden>'
         '<button type="button" data-view="rendered" aria-pressed="true">Rendered</button>'
         '<button type="button" data-view="source" aria-pressed="false">Source</button></span>',
-        '<a class="md-dl" href="?download=1" download data-md-download="">'
+        f'<a class="md-dl" href="{html.escape(download)}" download data-md-download="">'
         '<span aria-hidden="true">↓</span> Download</a>',
         "</header>",
         f'<p class="md-note" id="md-note-big">This file is {_size_label(len(data))}: shown as'
@@ -324,6 +339,44 @@ def markdown_page(name: str, rel: str, data: bytes, renderer: tuple[str, str] | 
         )
     body.append("</body></html>")
     return "".join(head + body)
+
+
+#: The app's own assets a page BattleLab renders (Markdown) links, by root path: the only ones the
+#: inlined document (#2508) may fold in. Exact names, nothing else under /static or /assets.
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+_INLINE_STATIC = frozenset({"/static/nightjar/tokens.css"})
+
+
+def _app_asset(path: str) -> Path | None:
+    if path in _INLINE_STATIC:
+        return _STATIC_DIR / path.removeprefix("/static/")
+    name = path.removeprefix("/assets/")
+    if path.startswith("/assets/") and name in _RENDERER_FILES and _RENDERER_DIR is not None:
+        return _RENDERER_DIR / name
+    return None
+
+
+def _inline_markdown(served: artifact_store.Served, data: bytes, download: str) -> str:
+    js, css = (_renderer_url(f) for f in _RENDERER_FILES)
+    renderer = (js, css) if js and css else None
+    return markdown_page(served.name, served.path, data, renderer, download=download)
+
+
+def inline_document(aid: str, rel: str, revision: int | None) -> str:
+    """One artifact file as a self-contained document (#2508). Raises as `artifact_inline.build`;
+    a directory without an index is its listing."""
+    entry, manifest = artifact_store.revision_manifest(aid, revision=revision)
+    for _ in range(2):  # a directory once: ``docs`` → ``docs/`` (its index.html)
+        try:
+            return artifact_inline.build(
+                entry, manifest, rel, markdown=_inline_markdown, app_asset=_app_asset
+            )
+        except artifact_store.Redirect as r:
+            if r.location == "index":
+                files = [{"path": p, "size": m["size"]} for p, m in sorted(manifest.items())]
+                return bytes(_listing_page(aid, files).body).decode("utf-8")
+            rel = rel.rstrip("/") + "/"
+    raise artifact_store.NotServed()
 
 
 async def _serve(
@@ -562,6 +615,37 @@ def register(
         if out is None:
             return JSONResponse({"detail": "no such artifact"}, status_code=404, headers=_NO_STORE)
         return JSONResponse(out, headers=_NO_STORE)
+
+    @app.get("/api/artifacts/{ref}/inline")
+    async def artifact_inline_doc(
+        ref: str, path: str = "", _user: str = Depends(logged_in)
+    ) -> Response:
+        """The preview through the relay (#2508): one file as ONE self-contained HTML document, as
+        TEXT. The SPA shows it as ``srcdoc`` in the preview's sandbox; ``text/plain`` + nosniff +
+        the sandbox CSP keep it inert if this URL is ever opened on its own."""
+        m = _REF.fullmatch(ref)
+        if m is None or len(path) > 4096:
+            return JSONResponse({"detail": "no such artifact"}, status_code=404, headers=_NO_STORE)
+        rev = int(m.group("rev")) if m.group("rev") else None
+        try:
+            doc = await asyncio.to_thread(inline_document, m.group("id"), path, rev)
+        except (artifact_store.NotServed, artifact_store.ArtifactsUnavailable):
+            return JSONResponse({"detail": "not found"}, status_code=404, headers=_NO_STORE)
+        except artifact_inline.TooLarge:
+            mb = artifact_inline.MAX_DOCUMENT // (1024 * 1024)
+            return JSONResponse(
+                {
+                    "detail": "Too large to preview through the relay: as one page it would pass"
+                    f" {mb} MB. Share it publicly to open it from the relay instead."
+                },
+                status_code=413,
+                headers=_NO_STORE,
+            )
+        return Response(
+            doc,
+            media_type="text/plain; charset=utf-8",
+            headers={**SANDBOX_HEADERS, **_NO_STORE},
+        )
 
     @app.delete("/api/artifacts/{aid}")
     async def artifact_delete(

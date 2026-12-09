@@ -64,6 +64,11 @@ const choiceWords = (c: ShareChoice) =>
  *  across updates, or on a first copy the owner's suggestion when it works here. When neither
  *  works, the settle picker the file import uses asks for one, and Accept sends it.
  *
+ *  A shared variable (#2128 P4b) says what its update does here: a secret arrives without its
+ *  value, a change of what a secret accepts clears the value this instance set for it, and while
+ *  a local template or project uses a variable whose rules change, Accept waits (the list names
+ *  them). A variable whose kind changed can't be applied at all: the reason says so.
+ *
  *  The server re-checks everything at accept (the update is still the one waiting, the share is
  *  live): a stale or revoked accept writes nothing and says so here. */
 export function UpdateReview({
@@ -159,7 +164,10 @@ export function UpdateReview({
         onSettled();
         // Re-staged against the copy as it is now, or what runs a specialist must be chosen
         // now: show what Accept would apply this time.
-        if (codeOf(e) === "changed" || codeOf(e) === "settle") void load();
+        // A use of a shared variable it changes, or a variable's kind changing (#2128 P4b):
+        // read it again, so the reason and the list show what to do.
+        const code = codeOf(e);
+        if (code === "changed" || code === "settle" || code === "in_use" || code === "kind_changed") void load();
       }
     } finally {
       if (now()) setBusy(null);
@@ -197,8 +205,18 @@ export function UpdateReview({
   const specialistsHere = items.filter((i) => i.specialist);
   // A mirrored specialist of this very share is re-pinned by the same apply: not a re-save.
   const pinned = (update?.pinned ?? []).filter((d) => d.in_share !== true);
+  const variablesHere = items.filter(
+    (i) => i.variable && ((i.change === "new" && i.variable.arrives_empty) || i.variable.contract_changed),
+  );
+  const inUse = update?.in_use ?? [];
   const offAccept =
-    !owner || !update || busy !== null || settled !== null || (!!asking && !choice.engine);
+    !owner ||
+    !update ||
+    busy !== null ||
+    settled !== null ||
+    (!!asking && !choice.engine) ||
+    !!update.refused ||
+    inUse.length > 0;
 
   return createPortal(
     <div className={dlg.backdrop} onMouseDown={() => !busy && onClose()}>
@@ -360,6 +378,68 @@ export function UpdateReview({
                 );
               })}
 
+              {variablesHere.length > 0 && (
+                <section aria-labelledby="library-review-variables" data-testid="library-review-variables">
+                  <h3 id="library-review-variables" className={`${dlg.label} ${styles.label}`}>
+                    Variables · {variablesHere.length}
+                  </h3>
+                  <ul className={own.deps}>
+                    {variablesHere.map((it) => {
+                      const v = it.variable!;
+                      return (
+                        <li key={`var:${it.local_id}`} className={own.dep}>
+                          <span className={own.itemMain}>
+                            <span className={own.itemTitle}>
+                              <span className={own.kindChip}>{kindLabel(it.kind)}</span>
+                              {it.title}
+                            </span>
+                            <span className={own.itemLine} data-testid="library-review-variable-note">
+                              {v.clears_value
+                                ? "What it accepts changes, so accepting clears the value you set for it. Set it again under Variables afterwards."
+                                : v.contract_changed
+                                  ? "What it accepts changes."
+                                  : "Arrives without its value. Set your own under Variables; it never leaves this instance."}
+                            </span>
+                          </span>
+                          {v.clears_value && <span className={own.need}>Value will be cleared</span>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
+
+              {inUse.length > 0 && (
+                <section aria-labelledby="library-review-in-use" data-testid="library-review-in-use">
+                  <h3 id="library-review-in-use" className={`${dlg.label} ${styles.label}`}>
+                    Used here · {inUse.length}
+                  </h3>
+                  <p className={styles.help}>
+                    This update changes what these shared variables accept, and they are in use here.
+                    Accept waits until nothing here uses them: remove each use, or stop syncing.
+                  </p>
+                  <ul className={own.deps}>
+                    {inUse.map((u) => (
+                      <li key={`${u.kind}:${u.id}:${u.variable}`} className={own.dep}>
+                        <span className={own.itemMain}>
+                          <span className={own.itemTitle}>
+                            <span className={own.kindChip}>{u.kind === "project" ? "Project" : kindLabel(u.kind)}</span>
+                            {u.title}
+                          </span>
+                          <span className={own.itemLine}>Uses {u.variable}</span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {update.refused && (
+                <p className={dlg.error} role="alert" data-testid="library-review-refused">
+                  {update.refused}
+                </p>
+              )}
+
               {pinned.length > 0 && (
                 <section aria-labelledby="library-review-pinned" data-testid="library-review-pinned">
                   <h3 id="library-review-pinned" className={`${dlg.label} ${styles.label}`}>
@@ -407,7 +487,8 @@ export function UpdateReview({
                   <span className={own.checkDesc}>
                     Only for {item.title}
                     {items.length > 1 ? ` and the ${items.length - 1} ${items.length === 2 ? "item" : "items"} that come with it` : ""}. An
-                    update that changes something a specialist pins still waits here for you.
+                    update that changes something a specialist pins, or clears a secret value you
+                    set, still waits here for you.
                     Change it any time in Settings → Peers.
                   </span>
                 </span>

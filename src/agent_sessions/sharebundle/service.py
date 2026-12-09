@@ -60,6 +60,9 @@ _VIEW_KEYS = ("specialist", "template", "variable", "memory", "notebook", "missi
 class ShareError(store.StoreError):
     """A request the share routes refuse; `status` and `reason` reach the client."""
 
+    #: An export the credential scan refused (`template_kinds.Refused.scanned`).
+    scanned = False
+
 
 def _now() -> float:
     return time.time()
@@ -154,7 +157,10 @@ def export(items: object, source: object = None, report: dict | None = None) -> 
             what = f"{kinds.LABELS[kind]} {shown_id}"
             if via is not None:
                 what += f" (needed by {_label(via[0])} {via[1]})"
-            raise ShareError(f"{what}: {exc}", status=422) from None
+            refused = ShareError(f"{what}: {exc}", status=422)
+            # The credential scan refused it (#1714 P3): a Library share answers `refused`.
+            refused.scanned = getattr(exc, "scanned", False)
+            raise refused from None
         if kind == "specialist":
             # A specialist's pins are requirements, never references: one the library can't
             # read refuses its export (and its bytes are proved below).
@@ -262,10 +268,10 @@ def _fresh_id(
     within the store's ID length. A renamed copy also stays clear of `avoid`."""
     if item_id not in taken and not kinds.reserved(kind, item_id):
         return item_id
-    if kinds.reserved(kind, item_id) and kind in ("skill", "playbook", "specialist"):
+    if library_ids.is_mirror_shape(item_id, kind) and kind in library_ids.MAX_LEN:
         # A copy exported from a mirror (#2128) is imported as an unlinked local copy under the
         # owner's own id, never in the reserved mirror shape.
-        base = library_ids.local_base(item_id)
+        base = library_ids.local_base(item_id, kind)
         if kinds.id_ok(kind, base) and base not in taken and not kinds.reserved(kind, base):
             return base
         item_id = base if kinds.id_ok(kind, base) else item_id

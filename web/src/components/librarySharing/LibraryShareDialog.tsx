@@ -12,9 +12,11 @@ import {
 import {
   ACCESS_TILES,
   LIBRARY_EXPIRIES,
-  SPECIALIST_EDIT_OFF,
+  alongNote,
   canEdit,
   editNote,
+  editOff,
+  inputsNote,
   specialistNote,
   SECRETS_HEADLINE,
   SECRETS_LIMIT,
@@ -317,7 +319,7 @@ export function LibraryShareDialog({
                     <span className={styles.tileBody}>
                       <span className={styles.tileName}>{ACCESS_TILES[tile].name}</span>
                       <span className={styles.tileDesc}>
-                        {tile === "edit" && !canEdit(kind) ? SPECIALIST_EDIT_OFF : ACCESS_TILES[tile].desc}
+                        {tile === "edit" && !canEdit(kind) ? editOff(kind) : ACCESS_TILES[tile].desc}
                       </span>
                     </span>
                   </button>
@@ -328,6 +330,7 @@ export function LibraryShareDialog({
                 {whatTheyGet(chosen?.name ?? "The peer", fed?.self.name ?? "this instance")}
                 {level === "edit" && ` ${editNote(chosen?.name ?? "The peer")}`}
                 {kind === "specialist" && ` ${specialistNote(chosen?.name ?? "The peer")}`}
+                {(kind === "template" || kind === "variable") && ` ${inputsNote(kind, chosen?.name ?? "the peer")}`}
               </p>
 
               <span className={`${dlg.label} ${styles.label}`}>
@@ -341,7 +344,9 @@ export function LibraryShareDialog({
               {items.length > 0 && (
                 <ul className={own.items} data-testid="library-share-items">
                   {items.map((it) => {
-                    const root = it.kind === kind && it.id === id;
+                    // A template travels under a slug of its name, never its id; its closure
+                    // holds no other template (#2128 P4b).
+                    const root = it.kind === kind && (it.id === id || kind === "template");
                     return (
                       <li key={`${it.kind}:${it.id}`} className={own.item}>
                         <span className={own.itemMain}>
@@ -363,10 +368,7 @@ export function LibraryShareDialog({
                 </ul>
               )}
               {items.length > 1 && (
-                <p className={styles.help}>
-                  A playbook can't run without the skills its roles use, so they are shared with it.
-                  Your later edits to any of them reach {chosen?.name ?? "the peer"} too.
-                </p>
+                <p className={styles.help}>{alongNote(kind, chosen?.name ?? "the peer")}</p>
               )}
 
               <span className={`${dlg.label} ${styles.label}`}>Expires</span>

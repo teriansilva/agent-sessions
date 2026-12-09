@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 import unicodedata
 
-from .. import specialists
+from .. import specialists, variable_names
 from .. import specialists_store as specialist_store
 from ..federation import library_ids
 from ..gallery import contract as gallery_contract
@@ -81,7 +81,7 @@ RENAME = {
     "playbook": ("-", 48),
     "specialist": ("-", 48),
     "template": ("-", 64),
-    "variable": ("_", 32),
+    "variable": ("_", variable_names.VARIABLE_NAME_MAX),
     "mission-plan": ("-", 48),
 }
 
@@ -563,9 +563,9 @@ def view(kind: str, item_id: str, files: dict[str, bytes]) -> dict | None:
 
 def reserved(kind: str, value: str) -> bool:
     """Whether the store refuses a new item `value` that no item holds yet (see
-    `template_kinds.variable_reserved`; a skill, playbook or specialist id in the reserved
-    mirror shape, #2128): never planned as a destination."""
-    if kind in ("skill", "playbook", "specialist") and library_ids.is_mirror_shape(value):
+    `template_kinds.variable_reserved`; an id in its kind's reserved mirror shape, #2128):
+    never planned as a destination."""
+    if kind in library_ids.MAX_LEN and library_ids.is_mirror_shape(value, kind):
         return True
     return kind == "variable" and template_kinds.variable_reserved(value)
 

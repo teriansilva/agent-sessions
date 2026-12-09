@@ -303,3 +303,78 @@ describe("a shared specialist", () => {
     expect(api.acceptLibraryUpdate).toHaveBeenCalledWith(PEER, GRANT, DIGEST);
   });
 });
+
+describe("a shared template and its variables (#2128 P4b)", () => {
+  const tpl = (variable: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
+    ...UPDATE,
+    items: [
+      {
+        kind: "template",
+        owner_id: "deploy-note",
+        local_id: "peer-m5tr2kxw-deploy-note",
+        title: "Deploy note",
+        change: "changed",
+        files: [{ path: "template.json", change: "changed", diff: "@@ -1 +1 @@\n-a\n+b\n", cut: false }],
+      },
+      {
+        kind: "variable",
+        owner_id: "api_token",
+        local_id: "peer_m5tr2kxw_api_token",
+        title: "api_token",
+        change: "changed",
+        files: [{ path: "variable.json", change: "changed", diff: "@@ -1 +1 @@\n-a\n+b\n", cut: false }],
+        variable,
+      },
+    ],
+    pinned: [],
+    in_use: [],
+    refused: null,
+    ...over,
+  });
+  const secret = { kind: "secret", arrives_empty: true, contract_changed: true, clears_value: true };
+
+  test("a held contract change says the value will be cleared, and Accept sends the update", async () => {
+    api.libraryUpdate.mockResolvedValue(tpl(secret));
+    api.acceptLibraryUpdate.mockResolvedValue({ applied: true });
+    render(shown({ item: item({ kind: "template" }) }));
+    const vars = await screen.findByTestId("library-review-variables");
+    expect(vars).toHaveTextContent("Value will be cleared");
+    expect(within(vars).getByTestId("library-review-variable-note")).toHaveTextContent(
+      "accepting clears the value you set for it",
+    );
+    await userEvent.click(screen.getByTestId("library-review-accept"));
+    expect(api.acceptLibraryUpdate).toHaveBeenCalledWith(PEER, GRANT, DIGEST);
+  });
+
+  test("a new shared secret arrives without its value", async () => {
+    const fresh = tpl({ ...secret, contract_changed: false, clears_value: false });
+    api.libraryUpdate.mockResolvedValue({ ...fresh, items: fresh.items.map((i) => ({ ...i, change: "new" })) });
+    render(shown({ item: item({ kind: "template", local_id: null }) }));
+    const note = await screen.findByTestId("library-review-variable-note");
+    expect(note).toHaveTextContent("Arrives without its value");
+    expect(screen.getByTestId("library-review-variables")).not.toHaveTextContent("Value will be cleared");
+  });
+
+  test("a use here holds Accept and names what uses the variable", async () => {
+    api.libraryUpdate.mockResolvedValue(
+      tpl(secret, {
+        in_use: [{ kind: "template", id: "a1", title: "My release note", variable: "peer_m5tr2kxw_api_token" }],
+      }),
+    );
+    render(shown({ item: item({ kind: "template" }) }));
+    const used = await screen.findByTestId("library-review-in-use");
+    expect(used).toHaveTextContent("My release note");
+    expect(used).toHaveTextContent("Uses peer_m5tr2kxw_api_token");
+    expect(screen.getByTestId("library-review-accept")).toBeDisabled();
+  });
+
+  test("a variable whose kind changed can't be applied: the reason is shown and Accept is off", async () => {
+    api.libraryUpdate.mockResolvedValue(
+      tpl(secret, { refused: "The owner changed the variable api_token from secret to text. Stop syncing this share." }),
+    );
+    render(shown({ item: item({ kind: "template" }) }));
+    expect(await screen.findByTestId("library-review-refused")).toHaveTextContent("Stop syncing this share");
+    expect(screen.getByTestId("library-review-accept")).toBeDisabled();
+    expect(screen.getByTestId("library-review-reject")).toBeEnabled();
+  });
+});

@@ -9,7 +9,9 @@ an apply journal (``library_sync``): readers must never run a closure half writt
 * a launch that resolves any mirror (a specialist's pinned skills, built into its skill bundle by
   ``skill_bundles``) holds it **shared** while it reads them. It WAITS for an apply in progress,
   at most :data:`WAIT_S`, and then is refused as *a shared item is updating* (a transient
-  refusal: nothing was launched, and trying again is safe).
+  refusal: nothing was launched, and trying again is safe). A template send, an automation's
+  rendered message and the template picker's reads hold it the same way whenever they read a
+  mirrored template or variable (:func:`settled`).
 
 It is one advisory ``flock`` beside the Library stores (``<AGENT_SESSIONS_HOME>/
 library-mirrors.lock``), so it orders processes, not only threads; a holder that dies releases
@@ -27,12 +29,14 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import secrets
 import time
 from collections.abc import Iterator
 from pathlib import Path
 
 LOCK_NAME = "library-mirrors.lock"
 MARK_NAME = "library-mirrors.applying"
+GENERATION_NAME = "library-mirrors.generation"
 #: How long a launch waits for an apply in progress before it is refused (the P0 board's
 #: "nothing launched after 20 seconds").
 WAIT_S = 20.0
@@ -58,8 +62,36 @@ def _mark_path() -> Path:
     return path().with_name(MARK_NAME)
 
 
+def _bump_generation() -> None:
+    """A new generation token, durably, replacing the last one in one rename."""
+    p = path().with_name(GENERATION_NAME)
+    p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = p.with_name(f".{GENERATION_NAME}.{secrets.token_hex(4)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(fd, secrets.token_hex(16).encode("ascii"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(tmp, p)
+
+
+def generation() -> str:
+    """The mirrors' generation: it changes before every apply's first write (:func:`mark`), so
+    two reads made under the gate (shared) that answer the same generation saw the same
+    committed mirrors. Read it under the gate, with the data it labels."""
+    try:
+        with open(path().with_name(GENERATION_NAME), "rb") as f:
+            return f.read(64).decode("ascii", "replace") or "0"
+    except FileNotFoundError:
+        return "0"
+
+
 def mark() -> None:
-    """Raise the marker, durably, before an apply's first write."""
+    """Raise the marker, durably, before an apply's first write; a new :func:`generation` first,
+    so a reader that compares two reads never takes one from before an apply and one after it
+    for the same mirrors."""
+    _bump_generation()
     p = _mark_path()
     p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
@@ -121,6 +153,18 @@ def reading(timeout: float = WAIT_S) -> Iterator[None]:
     with _held(fcntl.LOCK_SH, timeout):
         if marked():
             raise Updating()
+        yield
+
+
+@contextlib.contextmanager
+def settled(needed: bool) -> Iterator[None]:
+    """:func:`reading` when ``needed`` (what is about to be read names a mirror), else nothing:
+    the one reader fence for a consumer outside the skill bundles (a template send, a rendered
+    message, the template picker's reads). The wait is :data:`WAIT_S` as it is NOW."""
+    if not needed:
+        yield
+        return
+    with reading(WAIT_S):
         yield
 
 

@@ -16,6 +16,7 @@ from copy import deepcopy
 from . import template_secrets, variable_document, variable_types, vault_files
 from . import template_vars as store
 from . import templates as templates
+from .federation import library_ids
 
 
 class LibraryNotFound(LookupError):
@@ -120,10 +121,12 @@ def _value(name: str, kind: str, definition: dict, raw: object) -> str:
     return store._value({"value": variable_types.text(native)})
 
 
-def create(payload: object) -> dict:
+def create(payload: object, *, mirror: bool = False) -> dict:
     """A new library variable. ``id`` is optional: a caller that must note the record BEFORE it
     exists (HQ's custody-transfer move, #1786) chooses a fresh one; it must be well-formed and
-    unused, and is otherwise assigned here."""
+    unused, and is otherwise assigned here. A name in the reserved mirror shape is refused
+    unless ``mirror`` (the federation's mirror-apply path, #2128 P4b) asks for it; mirrors count
+    against the library's cap like every variable."""
     if not isinstance(payload, dict) or set(payload) - {
         "name",
         "kind",
@@ -138,6 +141,13 @@ def create(payload: object) -> dict:
     ):
         raise store.VariableError("id is 32 lowercase hex characters")
     name = store._name(payload.get("name"))
+    if mirror:
+        if not library_ids.is_mirror_shape(name, "variable"):
+            raise store.VariableError("a mirrored variable takes a reserved name")
+        if payload.get("kind") in store.SECRET_KINDS and "value" in payload:
+            raise store.VariableError("a mirrored secret arrives without its value")
+    else:
+        store.refuse_reserved(name)
     kind = store._kind(payload.get("kind"))
     definition = _definition(name, kind, payload.get("definition", {}))
     fields = {"name": name, "kind": kind}
@@ -212,13 +222,16 @@ def update(vid: str, payload: object, expected: float) -> dict:
             raise store.VariableConflict(_public(rec))
         old = _definition(rec["name"], rec["kind"], rec["definition"])
         definition = _definition(rec["name"], rec["kind"], payload.get("definition", old))
+        if store.synced_mirror(rec["name"]) and (rec["kind"] == "text" or definition != old):
+            # #2128 P4b: its owner changes its definition (and a text value). A mirrored secret
+            # takes this instance's own value, agent access and project bindings.
+            raise store.VariableMirrored(store.MIRRORED)
         if definition != old:
             _withhold_metadata(rec["name"], definition, old)
 
         # Labels/help are descriptive only. Every contract-affecting edit needs an unused
         # definition; dependants must be explicitly unbound and reviewed first.
-        def contract(d: dict) -> dict:
-            return {k: v for k, v in d.items() if k not in {"label", "help"}}
+        contract = _contract
 
         if contract(old) != contract(definition):
             dependants = templates.library_references_checked(rec["name"])
@@ -243,12 +256,7 @@ def update(vid: str, payload: object, expected: float) -> dict:
         ):
             raise store.VariableError("re-enter the secret when changing its constraints")
         if payload.get("clear_value"):
-            store._retire(rec)
-            store._drop_file(rec)
-            rec.pop("value", None)
-            rec.pop("secret", None)
-            rec.pop("file", None)
-            rec["unset"] = True
+            _clear(rec)
         elif "value" in payload:
             value = _value(rec["name"], rec["kind"], definition, payload["value"])
             if rec["kind"] == "secret":
@@ -279,6 +287,118 @@ def update(vid: str, payload: object, expected: float) -> dict:
         return _public(rec, records)
 
     return store._mutate_document(lambda records, collections: fn(records))  # type: ignore[return-value]
+
+
+def _contract(definition: dict) -> dict:
+    """What a definition promises its consumers: everything but its label and help text."""
+    return {k: v for k, v in definition.items() if k not in {"label", "help"}}
+
+
+def contract_changes(name: str, kind: str, old: object, new: object) -> bool:
+    """Whether ``new`` changes the contract of the definition ``old`` (#2128 P4b's review)."""
+    return _contract(_definition(name, kind, old)) != _contract(_definition(name, kind, new))
+
+
+def _clear(rec: dict) -> None:
+    """Drop a record's value (a secret's envelope or file is retired first): it reads unset."""
+    store._retire(rec)
+    store._drop_file(rec)
+    rec.pop("value", None)
+    rec.pop("secret", None)
+    rec.pop("file", None)
+    rec["unset"] = True
+
+
+# ---- mirrors of a peer's variables (#2128 P4b) ------------------------------------------------
+
+
+def _mirror_digest(rec: dict) -> str:
+    from .sharebundle import template_kinds
+
+    return template_kinds.variable_record_digest(rec)
+
+
+def _mirror_name(name: str) -> None:
+    if not isinstance(name, str) or not library_ids.is_mirror_shape(name, "variable"):
+        raise store.VariableError("only a mirrored variable is written by the mirror-apply path")
+
+
+def _global_named(records: list[dict], name: str) -> dict | None:
+    return next((r for r in records if r["name"] == name and store._is_global(r)), None)
+
+
+def replace_mirror(
+    name: str,
+    expect: str,
+    definition: object,
+    value: object,
+    *,
+    allow_templates: frozenset[str] | set[str] = frozenset(),
+) -> dict:
+    """The federation mirror-apply path's write of a mirrored variable (#2128 P4b), only while
+    it still holds ``expect`` (its content digest: kind, definition and a text value; never a
+    secret's) — compare-and-swap inside the library's transaction. Its kind never changes.
+
+    * A text variable takes the owner's ``definition`` and value (``None``: no value).
+    * A secret or secret file takes the definition only (``value`` must be ``None``): this
+      instance's OWN value, agent access and project bindings are kept, unless the definition's
+      contract changes, which clears the value (a secret re-entered under its new constraints,
+      as a local edit requires).
+    * A contract change is refused while anything uses the variable (`VariableInUse`), as a
+      local edit is, except the mirrored templates named in ``allow_templates`` (the same
+      peer's mirrors, which the same owner updates)."""
+    _mirror_name(name)
+
+    def fn(records: list[dict]) -> dict:
+        rec = _global_named(records, name)
+        if rec is None:
+            raise store.VariableNotFound(name)
+        if _mirror_digest(rec) != expect:
+            raise store.VariableConflict(_public(rec))
+        kind = rec["kind"]
+        old = _definition(name, kind, rec["definition"])
+        new = _definition(name, kind, definition)
+        if new != old:
+            _withhold_metadata(name, new, old)
+        if _contract(old) != _contract(new):
+            used = templates.library_references_checked(name)
+            dependants = [d for d in used if d["id"] not in allow_templates]
+            projects = store._project_dependants(records, name)
+            if dependants or projects:
+                raise store.VariableInUse(name, dependants, projects)
+            if kind in store.SECRET_KINDS and not rec.get("unset"):
+                _clear(rec)
+        if kind == "text":
+            if value is None:
+                rec.pop("value", None)
+                rec["unset"] = True
+            else:
+                rec["value"] = _value(name, kind, new, value)
+                rec.pop("unset", None)
+        elif value is not None:
+            raise store.VariableError("a mirrored secret arrives without its value")
+        rec["definition"] = new
+        rec["updated_at"] = store._bumped(rec["updated_at"])
+        return _public(rec, records)
+
+    return store._mutate_document(lambda records, collections: fn(records))  # type: ignore[return-value]
+
+
+def remove_mirror(name: str, expect: str) -> bool:
+    """Take out a mirrored variable a failed apply had just created (it still holds ``expect``):
+    the apply journal's rollback, after the template that used it. False when already gone."""
+    _mirror_name(name)
+
+    def fn(records: list[dict], collections: list[dict]) -> bool:
+        rec = _global_named(records, name)
+        if rec is None:
+            return False
+        if _mirror_digest(rec) != expect:
+            raise store.VariableConflict(_public(rec))
+        store._delete_record(records, collections, rec)
+        return True
+
+    return bool(store._mutate_document(fn))
 
 
 def _withhold_metadata(name: str, definition: dict, old: dict | None = None) -> None:
@@ -468,6 +588,8 @@ def delete(vid: str, expected: float) -> None:
         rec = _find(records, vid)
         if rec["updated_at"] != expected:
             raise store.VariableConflict(_public(rec))
+        if store.synced_mirror(rec["name"]):
+            raise store.VariableMirrored(store.MIRRORED)
         store._delete_record(records, collections, rec)
 
     store._mutate_document(fn)

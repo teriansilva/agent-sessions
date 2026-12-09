@@ -68,6 +68,7 @@ from pathlib import Path
 
 from . import variable_names
 from .atomicjson import atomic_write_json, json_write_lock
+from .federation import library_ids
 from .routes.upload import STORED_RE, open_upload, uploads_dir
 
 log = logging.getLogger(__name__)
@@ -143,6 +144,11 @@ class TemplateConflict(Exception):
     def __init__(self, current: dict) -> None:
         super().__init__("template changed since it was read")
         self.current = current
+
+
+class TemplateMirrored(TemplateError):
+    """A template another instance keeps in sync (#2128 P4b): only its owner changes it. The
+    route answers 409."""
 
 
 class TemplateStoreUnsupported(RuntimeError):
@@ -491,6 +497,9 @@ def _find(records: list[dict], tid: str) -> dict:
 
 def _mint_id(name: str, taken: set[str]) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:48].strip("-") or "template"
+    if library_ids.is_mirror_shape(base):
+        # Never the reserved mirror shape (#2128 P4b), with or without a `-<n>` suffix.
+        base = f"template-{base}"[:48].strip("-")
     candidate, n = base, 2
     while candidate in taken:
         candidate = f"{base}-{n}"
@@ -657,12 +666,20 @@ class TemplateIdTaken(TemplateError):
     """``create_template(tid=…)`` found that id already held: nothing was written."""
 
 
-def create_template(payload: object, *, tid: str | None = None) -> dict:
+def create_template(payload: object, *, tid: str | None = None, _mirror: bool = False) -> dict:
     """A new template. Its id is minted from the name, or is exactly ``tid`` (a share-bundle
-    import, #1714 P3): then a held id raises ``TemplateIdTaken`` and nothing is written."""
+    import, #1714 P3): then a held id raises ``TemplateIdTaken`` and nothing is written. An id in
+    the reserved mirror shape is refused unless ``_mirror`` (the federation's mirror-apply path,
+    #2128 P4b) asks for it; mirrors count against ``TEMPLATES_MAX`` like every template."""
     fields = validate(payload)
     if tid is not None and (not isinstance(tid, str) or not ID_RE.fullmatch(tid)):
         raise TemplateError("not a template id")
+    if (tid is not None and library_ids.is_mirror_shape(tid)) != _mirror:
+        raise TemplateError(
+            "a mirrored template takes a reserved id"
+            if _mirror
+            else "that template id is reserved for templates another instance shares with this one"
+        )
 
     def fn(records: list[dict]) -> dict:
         taken = {r["id"] for r in records}
@@ -687,7 +704,9 @@ def create_template(payload: object, *, tid: str | None = None) -> dict:
 
 
 def update_template(tid: str, payload: object, expected_updated_at: float) -> dict:
-    """Replace the editable fields, or raise ``TemplateConflict`` if the record moved."""
+    """Replace the editable fields, or raise ``TemplateConflict`` if the record moved. A mirror
+    another instance keeps in sync is refused (``TemplateMirrored``, #2128 P4b)."""
+    _not_synced(tid)
     fields = validate(payload)
 
     def fn(records: list[dict]) -> dict:
@@ -703,6 +722,8 @@ def update_template(tid: str, payload: object, expected_updated_at: float) -> di
 
 
 def delete_template(tid: str, expected_updated_at: float) -> None:
+    _not_synced(tid)
+
     def fn(records: list[dict]) -> None:
         rec = _find(records, tid)
         if rec["updated_at"] != expected_updated_at:
@@ -711,6 +732,77 @@ def delete_template(tid: str, expected_updated_at: float) -> None:
         return None
 
     _mutate(fn)
+
+
+# ---- mirrors of a peer's templates (#2128 P4b) -----------------------------------------------
+
+
+def synced_mirror(tid: str) -> bool:
+    """Whether ``tid`` is a mirror another instance keeps in sync right now. Only an id in the
+    reserved shape is looked up; a federation store that can't be read counts as synced (a local
+    write is refused, never let through on a guess)."""
+    if not library_ids.is_mirror_shape(tid):
+        return False
+    from .federation import store as fed_store
+
+    try:
+        return fed_store.Store().is_synced_mirror("template", tid)
+    except Exception:  # noqa: BLE001 — unreadable: refuse the local write
+        return True
+
+
+def _not_synced(tid: str) -> None:
+    if synced_mirror(tid):
+        raise TemplateMirrored(
+            "another instance keeps this template in sync; it changes only when its owner"
+            " changes it (make a local copy to edit it)"
+        )
+
+
+def _content(rec: dict) -> str:
+    from .sharebundle import template_kinds
+
+    return template_kinds.record_digest(rec)
+
+
+def replace_mirror(tid: str, expect: str, payload: object) -> dict:
+    """The federation mirror-apply path's write of a mirrored template (#2128 P4b): its editable
+    fields replaced, only while it still holds ``expect`` (its content digest, images by bytes:
+    compare-and-swap under the library's lock). New images are new uploads the caller wrote; the
+    uploads it used before stay where they are (this store never removes an upload), so a
+    rollback restores the previous fields, paths included."""
+    if not isinstance(tid, str) or not library_ids.is_mirror_shape(tid):
+        raise TemplateError("only a mirrored template is replaced in place")
+    fields = validate(payload)
+
+    def fn(records: list[dict]) -> dict:
+        rec = _find(records, tid)
+        if _content(rec) != expect:
+            raise TemplateConflict(dict(rec))
+        _check_library_fields(fields, rec)
+        rec.update(fields)
+        rec["updated_at"] = _bumped(rec["updated_at"])
+        return dict(rec)
+
+    return _mutate(fn)  # type: ignore[return-value]
+
+
+def remove_mirror(tid: str, expect: str) -> bool:
+    """Take out a mirrored template a failed apply had just created (it still holds ``expect``):
+    the apply journal's rollback. False when it is already gone; its uploads stay."""
+    if not isinstance(tid, str) or not library_ids.is_mirror_shape(tid):
+        raise TemplateError("only a mirrored template is removed this way")
+
+    def fn(records: list[dict]) -> dict:
+        rec = next((r for r in records if r["id"] == tid), None)
+        if rec is None:
+            return {"removed": False}
+        if _content(rec) != expect:
+            raise TemplateConflict(dict(rec))
+        records.remove(rec)
+        return {"removed": True}
+
+    return bool(_mutate(fn)["removed"])  # type: ignore[index]
 
 
 def mark_used(tid: str) -> dict:
@@ -746,6 +838,7 @@ __all__ = [
     "TemplateIdTaken",
     "TemplateError",
     "TemplateInventoryIncomplete",
+    "TemplateMirrored",
     "TemplateNotFound",
     "TemplateStoreUnsupported",
     "create_template",

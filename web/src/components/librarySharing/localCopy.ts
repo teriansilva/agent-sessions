@@ -25,6 +25,22 @@ export async function makeLocalCopy(kind: string, id: string): Promise<string> {
     void _c;
     return (await api.createSpecialist(draft)).id;
   }
+  if (kind === "template") {
+    // A new template from the copy's current content (#2128 P4b): the create mints its own id,
+    // never the reserved shape. Its fields keep using the shared variables, read from here.
+    const list = await api.templates();
+    const t = list.templates.find((x) => x.id === id);
+    if (!t) throw new Error("This template can't be read right now.");
+    const made = await api.createTemplate({
+      name: `${t.name} (copy)`.slice(0, list.limits?.name_max ?? 120),
+      description: t.description,
+      tags: t.tags,
+      body: t.body,
+      fields: t.fields,
+      images: t.images,
+    });
+    return made.id;
+  }
   if (kind === "playbook") {
     const pb = await api.playbook(id);
     if (!pb.revision) throw new Error("This playbook can't be read right now.");

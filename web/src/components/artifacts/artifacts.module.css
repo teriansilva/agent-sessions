@@ -605,6 +605,35 @@ a.title:focus-visible {
   border: 0;
   background: var(--surface-3);
 }
+/* The relay preview's loading / refused state (#2508): the frame's box, so nothing shifts. */
+.frameState {
+  display: grid;
+  place-items: start center;
+  padding: var(--sp-6, 32px) var(--sp-4);
+}
+.frameNote {
+  max-width: 52ch;
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line-strong);
+  border-left: 2px solid var(--status-degraded);
+  background: var(--surface-2);
+  color: var(--text-1);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+}
+/* Through the relay a new tab cannot reach the box: this line says so where Open was (#2508). */
+.relayHint {
+  padding: 6px var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.relayHint b {
+  font-weight: 600;
+  color: var(--text-1);
+}
 .side {
   display: grid;
   gap: var(--sp-3);

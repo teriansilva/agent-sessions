@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -47,6 +48,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import artifacts_mcp, mission_shelf, prefs, project_dirs
 
@@ -1210,7 +1212,67 @@ def base_url() -> str:
     return (os.environ.get("AGENT_SESSIONS_ORIGIN") or "").rstrip("/")
 
 
+#: Where the BattleLab connect page lives when the installer did not record one (#2508): the
+#: installer's own default (`HOMEFREE_CONNECT_URL`).
+DEFAULT_CONNECT_URL = "https://battlelabos.com/connect"
+_LOOPBACK_HOSTS = frozenset({"localhost", "::1"})
+
+
+def _is_loopback(host: str) -> bool:
+    host = host.strip("[]").lower()
+    if host in _LOOPBACK_HOSTS or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _homefree_configured() -> bool:
+    """Whether this box is set up for Home Free: the installer's PERSISTED config (the connect URL
+    in the app env, or the agent's access key file), never the agent's live socket, so an agent
+    restart cannot flip a link back to loopback (#2508)."""
+    if os.environ.get("AGENT_SESSIONS_CONNECT_URL"):
+        return True
+    home = os.environ.get("AGENT_SESSIONS_HOME") or str(
+        Path.home() / ".local" / "share" / "agent-sessions"
+    )
+    return (Path(home) / "homefree" / "access_key").is_file()
+
+
+def connect_url() -> str | None:
+    """The connect page's URL (no trailing slash) when this box is reachable ONLY through the relay:
+    its own origin is loopback and Home Free is configured. ``None`` for every other box, whose own
+    origin is the link (#2508)."""
+    try:
+        host = urlsplit(base_url()).hostname or ""
+    except ValueError:
+        return None
+    if not _is_loopback(host) or not _homefree_configured():
+        return None
+    raw = (os.environ.get("AGENT_SESSIONS_CONNECT_URL") or "").strip().rstrip("/")
+    if raw:
+        try:
+            parts = urlsplit(raw)
+            ok = parts.scheme == "https" or (
+                parts.scheme == "http" and _is_loopback(parts.hostname or "")
+            )
+            ok = ok and bool(parts.hostname) and not parts.query and not parts.fragment
+        except ValueError:
+            ok = False
+        if ok:
+            return raw
+        log.warning("artifacts: AGENT_SESSIONS_CONNECT_URL is not an https URL; using the default")
+    return DEFAULT_CONNECT_URL
+
+
 def operator_url(aid: str) -> str:
+    """The operator's stable link to an artifact. A relay-only box's own origin is loopback, which
+    no browser elsewhere can open, so there the link is the artifact's page in the app as the
+    connect page serves it (#2508); its preview reaches the box through the relay."""
+    connect = connect_url()
+    if connect is not None:
+        return f"{connect}/library/artifacts/{aid}"
     return f"{base_url()}/artifacts/{aid}/"
 
 
@@ -1404,6 +1466,9 @@ class Served:
     size: int
     type: str | None
     name: str
+    #: The manifest key (``docs/index.html``): what a relative reference in this file resolves
+    #: against (#2508).
+    path: str = ""
 
 
 class NotServed(Exception):
@@ -1421,6 +1486,13 @@ class Redirect(Exception):
 def resolve(aid: str, rel: str, *, revision: int | None = None) -> Served:
     """The file ``rel`` names in the artifact's revision (latest by default), by MANIFEST LOOKUP.
     An empty ``rel`` is the entry point; a directory is its ``index.html``. Raises `NotServed`."""
+    entry, manifest = revision_manifest(aid, revision=revision)
+    return resolve_in(entry, manifest, rel)
+
+
+def revision_manifest(aid: str, *, revision: int | None = None) -> tuple[str | None, dict]:
+    """One revision's entry point and manifest (latest by default): what `resolve_in` looks every
+    file up in. Raises `NotServed`."""
     if not ID_RE.fullmatch(aid or "") or _absent():
         raise NotServed()
     with _con() as con:
@@ -1433,7 +1505,7 @@ def resolve(aid: str, rel: str, *, revision: int | None = None) -> Served:
         ).fetchone()
     if rev is None:
         raise NotServed()
-    return resolve_in(rev["entry"], json.loads(rev["manifest"]), rel)
+    return rev["entry"], json.loads(rev["manifest"])
 
 
 def resolve_in(entry: str | None, manifest: dict, rel: str) -> Served:
@@ -1454,7 +1526,9 @@ def resolve_in(entry: str | None, manifest: dict, rel: str) -> Served:
     blob = _blob_path(meta["sha256"])
     if not blob.is_file():
         raise NotServed()
-    return Served(blob=blob, size=meta["size"], type=meta["type"], name=rel.rsplit("/", 1)[-1])
+    return Served(
+        blob=blob, size=meta["size"], type=meta["type"], name=rel.rsplit("/", 1)[-1], path=rel
+    )
 
 
 def listing(aid: str, *, revision: int | None = None) -> list[dict]:

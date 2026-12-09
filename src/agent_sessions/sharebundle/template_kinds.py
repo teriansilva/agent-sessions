@@ -399,6 +399,12 @@ def _variable_view(rec: dict) -> tuple[str, dict, object]:
     return kind, definition, value
 
 
+def variable_record_digest(rec: dict) -> str:
+    """The content digest of a stored global variable record: kind, definition and a text value
+    (a secret's value never takes part). What a mirror write is compare-and-swapped on."""
+    return _variable_content(*_variable_view(rec))
+
+
 def variable_ids() -> dict[str, str | None]:
     return {r["name"]: _variable_content(*_variable_view(r)) for r in _variable_records()}
 
@@ -791,10 +797,64 @@ def template_publish(dest: str, payload: tuple[dict, list]) -> str:
 
 def template_at(dest: str) -> str | None:
     rec = next((r for r in _template_records() if r["id"] == dest), None)
-    if rec is None:
-        return None
+    return None if rec is None else record_digest(rec)
+
+
+def record_digest(rec: dict) -> str:
+    """The content digest of a stored template record (its editable fields, each image by name
+    and bytes): what a mirror write is compare-and-swapped on (#2128 P4b)."""
     data = [_read_upload(Path(i["path"]).name) for i in rec["images"]]
     return _template_content(rec, data)
+
+
+# ---- a mirror's own copy (#2128 P4b) ----------------------------------------------------------
+
+
+def local_doc(kind: str, item_id: str) -> dict | None:
+    """``{revision, snapshot}`` of this install's template or global variable ``item_id``, or
+    ``None`` when there is none: what a mirror's apply journals before it writes. A template's
+    snapshot is its editable fields (its images by the upload paths it uses now); a variable's
+    is its definition and, for a text variable only, its value. A secret's value is never part
+    of it, in any form."""
+    if kind == "template":
+        rec = next((r for r in _template_records() if r["id"] == item_id), None)
+        if rec is None:
+            return None
+        fields = {k: rec[k] for k in ("name", "description", "tags", "body", "fields")}
+        images = [{"name": i["name"], "path": i["path"]} for i in rec["images"]]
+        return {"revision": record_digest(rec), "snapshot": {**fields, "images": images}}
+    rec = next((r for r in _variable_records() if r["name"] == item_id), None)
+    if rec is None:
+        return None
+    vkind, definition, value = _variable_view(rec)
+    return {
+        "revision": _variable_content(vkind, definition, value),
+        "snapshot": {"definition": definition, "value": value},
+    }
+
+
+def local_files(kind: str, item_id: str) -> dict[str, bytes] | None:
+    """This install's template or global variable as a share bundle would carry it, WITHOUT the
+    export's scan (a mirror's own copy, read for an update's diff): ``None`` when absent. An
+    image that can't be read is empty."""
+    if kind == "variable":
+        rec = next((r for r in _variable_records() if r["name"] == item_id), None)
+        if rec is None:
+            return None
+        vkind, definition, value = _variable_view(rec)
+        doc = {"format": FILE_FORMAT, "kind": vkind, "definition": definition, "value": value}
+        return {VARIABLE_FILE: _json_bytes(doc)}
+    rec = next((r for r in _template_records() if r["id"] == item_id), None)
+    if rec is None:
+        return None
+    images = _outgoing_images(rec)
+    files = {
+        out["file"]: _read_upload(Path(img["path"]).name) or b""
+        for img, out in zip(rec["images"], images, strict=True)
+    }
+    doc = {k: rec[k] for k in ("name", "description", "tags", "body", "fields")}
+    files[TEMPLATE_FILE] = _json_bytes({"format": FILE_FORMAT, **doc, "images": images})
+    return files
 
 
 # ---- the export picker ------------------------------------------------------------------------

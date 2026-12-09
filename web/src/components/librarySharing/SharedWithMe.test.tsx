@@ -15,6 +15,8 @@ const api = vi.hoisted(() => ({
   libraryUpdate: vi.fn(),
   specialist: vi.fn(),
   createSpecialist: vi.fn(),
+  templates: vi.fn(),
+  createTemplate: vi.fn(),
 }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
@@ -173,4 +175,74 @@ test("Specialists › Shared with me (#2128 P4): its own cards, and a local copy
   void _v;
   void _c;
   expect(api.createSpecialist).toHaveBeenCalledWith(draft);
+});
+
+test("Templates and Variables › Shared with me (#2128 P4b): a template copies, a variable doesn't", async () => {
+  const note = row({
+    grant_id: "n7Jx9aBcDeFgHiJkLmNoPq",
+    kind: "template",
+    owner_item_id: "deploy-note",
+    title: "Deploy note",
+    local_id: "peer-m5tr2kxw-deploy-note",
+  });
+  const token = row({
+    grant_id: "o7Jx9aBcDeFgHiJkLmNoPq",
+    kind: "variable",
+    owner_item_id: "api_token",
+    title: "api_token",
+    local_id: "peer_m5tr2kxw_api_token",
+  });
+  api.libraryShared.mockResolvedValue({ shared: [...SHARED, note, token], mirrored: [], owner: true });
+  const tpl = {
+    id: note.local_id,
+    name: "Deploy note",
+    description: "d",
+    tags: ["ops"],
+    body: "Ship {{env}}",
+    fields: [{ name: "env", source: "library", variable: "peer_m5tr2kxw_env" }],
+    images: [],
+  };
+  api.templates.mockResolvedValue({ templates: [tpl], limits: { name_max: 120 } });
+  api.createTemplate.mockResolvedValue({ id: "deploy-note-copy" });
+  const { unmount } = render(
+    <MemoryRouter initialEntries={["/templates?view=shared"]}>
+      <Routes>
+        <Route path="/templates" element={<SharedWithMe kind="template" />} />
+        <Route path="/templates/:id" element={<p data-testid="opened">opened</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  const cards = await screen.findAllByTestId("shared-card");
+  expect(cards).toHaveLength(1);
+  expect(cards[0]).toHaveTextContent("Template");
+  await userEvent.click(within(cards[0]).getByTestId("shared-more"));
+  await userEvent.click(await screen.findByTestId("shared-copy"));
+  await screen.findByTestId("opened");
+  expect(api.createTemplate).toHaveBeenCalledWith({
+    name: "Deploy note (copy)",
+    description: "d",
+    tags: ["ops"],
+    body: "Ship {{env}}",
+    fields: tpl.fields,
+    images: [],
+  });
+  unmount();
+
+  render(
+    <MemoryRouter initialEntries={["/library/variables?view=shared"]}>
+      <Routes>
+        <Route path="/library/variables" element={<SharedWithMe kind="variable" />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  const vars = await screen.findAllByTestId("shared-card");
+  expect(vars).toHaveLength(1);
+  expect(within(vars[0]).getByRole("link", { name: /Open variable/ })).toHaveAttribute(
+    "href",
+    "/library/variables?q=peer_m5tr2kxw_api_token",
+  );
+  expect(screen.getByTestId("shared-with-me")).toHaveTextContent("you set your own");
+  await userEvent.click(within(vars[0]).getByTestId("shared-more"));
+  await screen.findByRole("menuitem", { name: /Export as file/ });
+  expect(screen.queryByTestId("shared-copy")).toBeNull();
 });

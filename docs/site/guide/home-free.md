@@ -59,6 +59,20 @@ share sessions with it. That connection has its own end-to-end encryption betwee
 BattleLab processes; the relay and the Home Free agents pass it along unread. See
 [How two instances reach each other](/guide/federation#how-two-instances-reach-each-other).
 
+## Artifacts through the relay
+
+On a box reachable only through Home Free, the link to an artifact (in an agent's answer, from HQ,
+on a mission's shelf, or from *Copy link*) opens the artifact's page **through the connect page**
+(`https://battlelabos.com/connect/library/artifacts/<id>`, or your own `AGENT_SESSIONS_CONNECT_URL`),
+never the box's loopback address. After the connect gate you land on that page.
+
+Its preview comes over the relay too: the box folds the artifact's stylesheets, scripts and images
+into one document, shown in the same sandbox as always, so the relay still sees nothing. That
+covers a static page and its own files; a reference the box cannot fold in (an absolute or external
+URL, a module script's own imports, a URL a script builds, a link to another page) is left as
+written. Previews are capped at 25 MB. A new browser tab cannot reach the box from the connect page,
+so *Open in a new tab* is not offered there: **Share publicly** gives a link that opens anywhere.
+
 ## Running your own relay
 
 Nothing here depends on the public instance. `AGENT_SESSIONS_RELAY_URL` and

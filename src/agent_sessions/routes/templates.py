@@ -50,6 +50,7 @@ from .. import (
 )
 from .. import template_vars as vstore
 from .. import templates as store
+from ..federation import library_gate, library_ids
 from .upload import NO_STORE
 
 #: What a PATCH body may carry beyond the editable fields. Unknown keys are refused rather than
@@ -86,6 +87,28 @@ def _conflict(exc: store.TemplateConflict, what: str = "template") -> JSONRespon
 
 def _json(payload: object, status_code: int = 200) -> JSONResponse:
     return JSONResponse(payload, status_code=status_code, headers=NO_STORE)
+
+
+def _settled_read(read, mirrored):
+    """``(read(), generation)``. When what it read holds a peer's shared template or variable
+    (#2128 P4b) it is read again under the mirror gate, so the picker never renders a shared
+    update half applied (or one interrupted and not yet recovered), and labelled with the
+    mirrors' generation read under the same gate; else the generation is ``None``. The picker
+    reads templates and variables in two requests: it uses them together only when both
+    generations match (or either holds no mirror). Blocking."""
+    out = read()
+    if not mirrored(out):
+        return out, None
+    with template_send.mirrors_settled(True, _err):
+        return read(), library_gate.generation()
+
+
+def _mirrored_templates(rows: list[dict]) -> bool:
+    return any(template_send.names_mirrors(t["id"], t) for t in rows)
+
+
+def _mirrored_variables(rows: list[dict]) -> bool:
+    return any(library_ids.is_mirror_shape(v["name"], "variable") for v in rows)
 
 
 def _err(status_code: int, detail: str) -> HTTPException:
@@ -130,9 +153,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
 
     @app.get("/api/templates")
     async def list_templates(_user: str = Depends(logged_in)) -> JSONResponse:
-        return _json(
-            {"templates": await asyncio.to_thread(store.list_templates), "limits": store.LIMITS}
+        rows, generation = await asyncio.to_thread(
+            _settled_read, store.list_templates, _mirrored_templates
         )
+        return _json({"templates": rows, "limits": store.LIMITS, "library_generation": generation})
 
     @app.post("/api/templates", status_code=201)
     async def create_template(
@@ -165,6 +189,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             rec = await asyncio.to_thread(store.update_template, tid, fields, expected)
         except store.TemplateInventoryIncomplete as e:
             raise _err(503, str(e)) from None
+        except store.TemplateMirrored as e:
+            raise _err(409, str(e)) from None
         except store.TemplateError as e:
             raise _err(422, str(e)) from None
         except store.TemplateStoreUnsupported as e:
@@ -185,6 +211,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         expected = _expected(request.query_params.get("expected_updated_at"))
         try:
             await asyncio.to_thread(store.delete_template, tid, expected)
+        except store.TemplateMirrored as e:
+            raise _err(409, str(e)) from None
         except store.TemplateStoreUnsupported as e:
             raise _err(409, str(e)) from None
         except store.TemplateNotFound:
@@ -311,8 +339,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     async def list_variables(_user: str = Depends(logged_in)) -> JSONResponse:
         # Off the event loop: it reads and validates both stores (the whole template library,
         # bodies included), and a stall here would stall every terminal WebSocket (#678).
-        variables = await asyncio.to_thread(vstore.list_variables)
-        return _json({"variables": variables, "limits": vstore.LIMITS})
+        variables, generation = await asyncio.to_thread(
+            _settled_read, vstore.list_variables, _mirrored_variables
+        )
+        return _json(
+            {"variables": variables, "limits": vstore.LIMITS, "library_generation": generation}
+        )
 
     @app.post("/api/template-variables", status_code=201)
     async def create_variable(
@@ -352,6 +384,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         fields = {k: v for k, v in payload.items() if k not in _PATCH_EXTRA}
         try:
             rec = await asyncio.to_thread(vstore.update_variable, name, fields, expected)
+        except vstore.VariableMirrored as e:
+            raise _err(409, str(e)) from None
         except vstore.VariableError as e:
             raise _err(422, str(e)) from None
         except vstore.VariableStoreUnsupported as e:
@@ -377,6 +411,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         expected = _expected(request.query_params.get("expected_updated_at"))
         try:
             await asyncio.to_thread(vstore.delete_variable, name, expected)
+        except vstore.VariableMirrored as e:
+            raise _err(409, str(e)) from None
         except vstore.VariableError as e:
             raise _err(422, str(e)) from None
         except vstore.VariableStoreUnsupported as e:

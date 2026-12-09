@@ -81,6 +81,44 @@ VariableError = tstore.TemplateError
 VariableConflict = tstore.TemplateConflict
 
 
+class VariableMirrored(VariableError):
+    """A variable another instance keeps in sync (#2128 P4b): its definition (and a text
+    variable's value) changes only when its owner changes it. The routes answer 409."""
+
+
+def synced_mirror(name: str) -> bool:
+    """Whether the global variable ``name`` is a mirror another instance keeps in sync right
+    now (#2128 P4b). Only a name in the reserved ``peer_<8>_`` shape is looked up; a federation
+    store that can't be read counts as synced (a local write is refused, never let through on a
+    guess)."""
+    from .federation import library_ids
+
+    if not library_ids.is_mirror_shape(name, "variable"):
+        return False
+    from .federation import store as fed_store
+
+    try:
+        return fed_store.Store().is_synced_mirror("variable", name)
+    except Exception:  # noqa: BLE001 — unreadable: refuse the local write
+        return True
+
+
+def refuse_reserved(name: str) -> None:
+    """A new local variable never takes the reserved mirror shape (#2128 P4b)."""
+    from .federation import library_ids
+
+    if library_ids.is_mirror_shape(name, "variable"):
+        raise VariableError(
+            "that name is reserved for variables another instance shares with this one"
+        )
+
+
+MIRRORED = (
+    "another instance keeps this variable in sync; its definition and value change only when its"
+    " owner changes them"
+)
+
+
 class BindingExists(Exception):
     """A create-only binding named something the project already holds (`bind_project`)."""
 
@@ -1092,6 +1130,7 @@ def _drop_file(rec: dict) -> None:
 
 def create_variable(payload: object) -> dict:
     fields = validate(payload)
+    refuse_reserved(fields["name"])
 
     def fn(records: list[dict]) -> dict:
         from . import variables  # the shared library's label check, under the same fences
@@ -1133,6 +1172,9 @@ def update_variable(name: str, payload: object, expected_updated_at: float) -> d
             raise VariableConflict(public(rec))
         if rec["kind"] == "secret_file":
             raise VariableError("a secret file is replaced by uploading it in the shared library")
+        if rec["kind"] == "text" and synced_mirror(name):
+            # A mirrored secret takes this instance's OWN value; a text value is the owner's.
+            raise VariableMirrored(MIRRORED)
         if rec["kind"] == "secret":
             value = _secret_value(payload)
             refuse_secret_in_labels(records, value)
@@ -1174,7 +1216,10 @@ def _delete_record(records: list[dict], collections: list[dict], rec: dict) -> N
 
 
 def delete_variable(name: str, expected_updated_at: float) -> None:
-    """Delete a global value only after checking its complete consumer inventory."""
+    """Delete a global value only after checking its complete consumer inventory. A mirror
+    another instance keeps in sync is refused (#2128 P4b)."""
+    if synced_mirror(name):
+        raise VariableMirrored(MIRRORED)
 
     def fn(records: list[dict], collections: list[dict]) -> None:
         rec = _find(records, name)

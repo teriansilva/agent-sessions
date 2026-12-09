@@ -4366,10 +4366,14 @@ class Store:
                         ),
                     )
                 elif row["state"] == "shared":
+                    # The owner id is refreshed too: a template travels under a slug of its
+                    # name, which a rename changes (#2128 P4b; its mirror is keyed by grant).
                     con.execute(
-                        "UPDATE library_mirrors SET title = ?, level = ?, grant_revision = ?,"
-                        " content = ?, updated_at = ? WHERE peer_id = ? AND grant_id = ?",
+                        "UPDATE library_mirrors SET owner_item_id = ?, title = ?, level = ?,"
+                        " grant_revision = ?, content = ?, updated_at = ?"
+                        " WHERE peer_id = ? AND grant_id = ?",
                         (
+                            e["id"],
                             e["title"],
                             e["level"],
                             e["revision"],

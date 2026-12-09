@@ -1,19 +1,21 @@
 /** Library items shared with a paired instance (#2128): the types of
  *  `routes/federation_library.py` and the pure rules every sharing screen reads.
  *
- *  The owner shares a skill, a playbook (with the skills its roles use) or a specialist (with
+ *  The owner shares a skill, a playbook (with the skills its roles use), a specialist (with
  *  every skill it pins, #2128 P4: shared to use only, and what it runs on is chosen on the
- *  receiving side); the peer keeps a **mirror**, an ordinary local item under a reserved id that
- *  only the owner's updates change.
+ *  receiving side), a template (with the variables its fields use) or a variable (#2128 P4b: to
+ *  use only; a secret goes as its definition, and the receiver sets its own value); the peer
+ *  keeps a **mirror**, an ordinary local item under a reserved id that only the owner's updates
+ *  change.
  *  Each update waits for review by default; applying them automatically is an opt-in per share,
  *  and an update that moves something a specialist pins still waits. Ending a share never deletes
  *  anything: the copy stays, marked *no longer shared*. */
 import type { ShareChoice, SharePreviewSpecialist } from "../types/share";
-import { PLAYBOOKS_PATH, SKILLS_PATH, SPECIALISTS_PATH } from "./routes";
+import { PLAYBOOKS_PATH, SKILLS_PATH, SPECIALISTS_PATH, TEMPLATES_PATH, VARIABLES_PATH } from "./routes";
 
-export type LibraryKind = "skill" | "playbook" | "specialist";
-export const LIBRARY_KINDS: readonly LibraryKind[] = ["skill", "playbook", "specialist"];
-/** The kinds a peer may be given Edit of (`library.EDIT_KINDS`): a specialist is shared to use. */
+export type LibraryKind = "skill" | "playbook" | "specialist" | "template" | "variable";
+export const LIBRARY_KINDS: readonly LibraryKind[] = ["skill", "playbook", "specialist", "template", "variable"];
+/** The kinds a peer may be given Edit of (`library.EDIT_KINDS`): the others are shared to use. */
 export const EDIT_KINDS: readonly string[] = ["skill", "playbook"];
 export const canEdit = (kind: string): boolean => EDIT_KINDS.includes(kind);
 
@@ -192,6 +194,17 @@ export interface SharedSpecialistView extends SharePreviewSpecialist {
   kept: ShareChoice | null;
 }
 
+/** A shared variable in an update (#2128 P4b). */
+export interface SharedVariableView {
+  kind: "text" | "secret" | "secret_file" | (string & {});
+  /** A secret arrives as its definition: the value is this instance's own to set. */
+  arrives_empty: boolean;
+  /** What the definition promises its users changes (anything but its label and help). */
+  contract_changed: boolean;
+  /** Accepting clears the value this instance set for it (a contract change of a secret). */
+  clears_value: boolean;
+}
+
 export interface ReviewItem {
   kind: LibraryKind | (string & {});
   owner_id: string;
@@ -201,6 +214,17 @@ export interface ReviewItem {
   files: ReviewFile[];
   /** A specialist's (#2128 P4): what runs it here. */
   specialist?: SharedSpecialistView | null;
+  /** A variable's (#2128 P4b). */
+  variable?: SharedVariableView | null;
+}
+
+/** Something here that uses a shared variable whose contract an update changes (#2128 P4b):
+ *  Accept waits until that use is gone. */
+export interface VariableUse {
+  kind: "template" | "project" | (string & {});
+  id: string;
+  title: string;
+  variable: string;
 }
 
 /** The specialist of an update that waits for the operator's choice of what runs it, if any. */
@@ -227,12 +251,17 @@ export interface LibraryUpdate {
   staged_at: number;
   items: ReviewItem[];
   pinned: PinnedDependent[];
+  /** #2128 P4b: what here uses a variable whose contract this update changes. */
+  in_use?: VariableUse[];
+  /** #2128 P4b: why this update can't be applied at all (a variable's kind changed). */
+  refused?: string | null;
 }
 
 // ---- ids ---------------------------------------------------------------------------------------
 
-/** The reserved shape of a mirror's id (`federation/library_ids.py`). */
-const MIRROR_SHAPE = /^peer-[a-z2-7]{8}-/;
+/** The reserved shape of a mirror's id (`federation/library_ids.py`); a variable's name takes
+ *  underscores (`peer_<8>_<name>`, #2128 P4b). */
+const MIRROR_SHAPE = /^peer-[a-z2-7]{8}-|^peer_[a-z2-7]{8}_/;
 export const isMirrorShape = (id: string): boolean => MIRROR_SHAPE.test(id);
 
 /** The id a local copy of a mirror starts from: the owner's id, never the reserved shape (a
@@ -286,14 +315,25 @@ export function detachedLine(item: SharedItem): string {
 export const applyModeWord = (mode: string): string =>
   mode === "auto" ? "updates: Automatic" : "updates: Reviewed";
 
-export const kindLabel = (kind: string): string =>
-  kind === "playbook" ? "Playbook" : kind === "skill" ? "Skill" : kind === "specialist" ? "Specialist" : kind;
+const KIND_LABELS: Record<string, string> = {
+  playbook: "Playbook",
+  skill: "Skill",
+  specialist: "Specialist",
+  template: "Template",
+  variable: "Variable",
+};
+export const kindLabel = (kind: string): string => KIND_LABELS[kind] ?? kind;
 
 /** The noun a sharing screen uses for one kind. */
 export const kindNoun = (kind: string): string => kindLabel(kind).toLowerCase();
 
-const sectionPath = (kind: string): string =>
-  kind === "playbook" ? PLAYBOOKS_PATH : kind === "specialist" ? SPECIALISTS_PATH : SKILLS_PATH;
+const SECTIONS: Record<string, string> = {
+  playbook: PLAYBOOKS_PATH,
+  specialist: SPECIALISTS_PATH,
+  template: TEMPLATES_PATH,
+  variable: VARIABLES_PATH,
+};
+const sectionPath = (kind: string): string => SECTIONS[kind] ?? SKILLS_PATH;
 
 /** "+ 2 skills" for what goes along with a shared playbook; "" when nothing does. */
 export function alongText(n: number | undefined): string {
@@ -301,8 +341,10 @@ export function alongText(n: number | undefined): string {
   return `+ ${n} ${n === 1 ? "skill" : "skills"}`;
 }
 
-/** The local item's page: a mirror is an ordinary item in its section. */
+/** The local item's page: a mirror is an ordinary item in its section. Variables have no page
+ *  of their own: the library lands filtered to the one variable (its `?q=`). */
 export function itemPath(kind: string, id: string): string {
+  if (kind === "variable") return `${VARIABLES_PATH}?q=${encodeURIComponent(id)}`;
   return `${sectionPath(kind)}/${encodeURIComponent(id)}`;
 }
 
@@ -333,10 +375,25 @@ export const ACCESS_TILES = {
   },
 } as const;
 
-/** Why a specialist offers Use only, and what the peer chooses (#2128 P4). */
-export const SPECIALIST_EDIT_OFF = "A specialist is shared to use only.";
+/** Why a kind outside `EDIT_KINDS` offers Use only (#2128 P4). */
+export const editOff = (kind: string): string => `A ${kindNoun(kind)} is shared to use only.`;
+/** What the peer chooses for a shared specialist (#2128 P4). */
 export const specialistNote = (peer: string): string =>
   `${peer} chooses the agent and model it runs on there; yours goes along only as a suggestion.`;
+
+/** What the peer gets of a shared template or variable (#2128 P4b). */
+export const inputsNote = (kind: string, peer: string): string =>
+  kind === "template"
+    ? `The library variables its fields use go with it. A secret goes as its definition only: ${peer} sets their own value.`
+    : `${peer} gets its definition, and a text variable's value. A secret's value never goes: they set their own.`;
+
+/** What the "Goes along" list says about the items that come with the chosen one. */
+export const alongNote = (kind: string, peer: string): string =>
+  kind === "template"
+    ? `A template can't fill its fields without the variables they use, so they are shared with it. Your later edits to any of them reach ${peer} too.`
+    : kind === "specialist"
+      ? `A specialist can't run without the skills it pins, so they are shared with it. Your later edits to any of them reach ${peer} too.`
+      : `A playbook can't run without the skills its roles use, so they are shared with it. Your later edits to any of them reach ${peer} too.`;
 
 export const editNote = (peer: string): string =>
   `With Edit, ${peer} can propose changes. Nothing changes here until you accept one, unless you choose to apply their changes automatically in Settings → Peers.`;

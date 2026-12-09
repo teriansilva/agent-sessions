@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -8,7 +9,10 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useBlocker, useLocation, useNavigate, useParams } from "react-router-dom";
-import { Copy, ImagePlus, Plus, Trash2, X } from "lucide-react";
+import { Copy, ImagePlus, Plus, Share2, Trash2, X } from "lucide-react";
+import { LibraryShareDialog } from "../components/librarySharing/lazySheets";
+import { MirrorNote } from "../components/librarySharing/MirrorNote";
+import { mirrorOf, useLibraryShared } from "../components/librarySharing/useLibraryShared";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { UploadImage } from "../components/templates/UploadImage";
 import { api, ApiError } from "../lib/api";
@@ -103,6 +107,10 @@ function TemplateEditorFor() {
   const location = useLocation();
   const isMobile = useIsMobile();
   const isNew = !id;
+  // A peer's shared template (#2128 P4b) is read-only here: only its owner's updates change it.
+  const { mirrors } = useLibraryShared({ poll: false });
+  const mirror = id ? mirrorOf(mirrors, "template", id) : undefined;
+  const [sharing, setSharing] = useState<HTMLElement | null>(null);
   // #905 P3: "Save as template" from the composer or its history lands here with the body and
   // the image paths prefilled (router state, read once). The snapshot stays EMPTY, so the form
   // is dirty from the start — Save enables as soon as it has a name.
@@ -524,6 +532,7 @@ function TemplateEditorFor() {
         </div>
       </header>
 
+      {mirror && <MirrorNote kind="template" mirror={mirror} />}
       {note && <p className={styles.note}>{note}</p>}
       {error && (
         <p className={styles.err} role="alert">
@@ -532,8 +541,9 @@ function TemplateEditorFor() {
       )}
 
       <div className={styles.ed}>
-        {/* Frozen while a save is out: no edit can slip in between submit and the success path. */}
-        <fieldset className={styles.form} disabled={saving}>
+        {/* Frozen while a save is out: no edit can slip in between submit and the success path.
+            A shared copy (#2128 P4b) stays frozen: its owner's updates are what change it. */}
+        <fieldset className={styles.form} disabled={saving || !!mirror}>
           <label className={styles.lbl} htmlFor="tpl-name">
             <span>Name</span>
             <span className={cp(form.name) > limits.name_max ? styles.over : undefined}>
@@ -852,17 +862,19 @@ function TemplateEditorFor() {
       </div>
 
       <div className={styles.foot}>
-        <button
-          type="button"
-          className={styles.cta}
-          disabled={!canSave}
-          onClick={() => void commit()}
-          title={uploading ? "Wait for the upload to finish" : problems[0]}
-        >
-          {saving ? "Saving…" : "Save"}
-        </button>
+        {!mirror && (
+          <button
+            type="button"
+            className={styles.cta}
+            disabled={!canSave}
+            onClick={() => void commit()}
+            title={uploading ? "Wait for the upload to finish" : problems[0]}
+          >
+            {saving ? "Saving…" : "Save"}
+          </button>
+        )}
         <button type="button" className={styles.ghost} onClick={leave}>
-          Cancel
+          {mirror ? "Back to templates" : "Cancel"}
         </button>
         {!isNew && (
           <button
@@ -872,11 +884,24 @@ function TemplateEditorFor() {
             onClick={() => void duplicate()}
           >
             <Copy size={13} aria-hidden="true" />
-            Duplicate
+            {mirror ? "Make a local copy" : "Duplicate"}
+          </button>
+        )}
+        {!isNew && !mirror && (
+          <button
+            type="button"
+            className={styles.ghost}
+            disabled={saving || uploading || dirty}
+            title={dirty ? "Save first: a peer gets the saved template" : undefined}
+            data-testid="template-share"
+            onClick={(e) => setSharing(e.currentTarget)}
+          >
+            <Share2 size={13} aria-hidden="true" />
+            Share with a peer…
           </button>
         )}
         <span className={styles.sp} />
-        {!isNew && (
+        {!isNew && !mirror && (
           <button
             type="button"
             className={styles.danger}
@@ -928,6 +953,18 @@ function TemplateEditorFor() {
           </p>
         </ConfirmDialog>
       )}
+
+      <Suspense fallback={null}>
+        {sharing && id && (
+          <LibraryShareDialog
+            kind="template"
+            id={id}
+            title={loaded?.name || id}
+            returnFocusTo={sharing}
+            onClose={() => setSharing(null)}
+          />
+        )}
+      </Suspense>
 
       {conflict && (
         <ConfirmDialog

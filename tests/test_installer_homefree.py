@@ -9,6 +9,7 @@ import re
 import signal
 import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -29,6 +30,7 @@ _LEAK_KEYS = (
     "AGENT_SESSIONS_ASSUME_YES",
     "AGENT_SESSIONS_REMOTE",
     "AGENT_SESSIONS_RELAY_URL",
+    "AGENT_SESSIONS_CONNECT_URL",
 )
 
 
@@ -1247,3 +1249,76 @@ def test_rotation_refuses_a_rollback_destination_that_is_a_symlink(tmp_path):
     assert r.returncode != 0
     assert "not a regular file" in (r.stdout + r.stderr)
     assert (hf / "access_key").read_text() == key_before
+
+
+# ---- the connect page's URL reaches the app (#2508) ---------------------------------------------
+
+
+def _stream_run(tmp_path: Path, extra: dict | None = None, seed: str = "") -> str:
+    home = tmp_path / "home"
+    env = {
+        "AGENT_SESSIONS_HOME": str(home),
+        "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+        "AGENT_SESSIONS_NO_SERVICE": "1",
+        "AGENT_SESSIONS_REMOTE": "stream",
+        "AGENT_SESSIONS_RELAY_URL": "wss://box.example/relay/ws",
+        **(extra or {}),
+    }
+    snippet = (
+        'mkdir -p "$PREFIX"; '
+        '[ -f "$ENVF" ] || printf "AGENT_SESSIONS_PASSWORD_HASH=x\\n" > "$ENVF"; '
+        f"printf '{seed}' >> \"$ENVF\"; homefree_maybe_setup </dev/null"
+    )
+    r = _run(snippet, tmp_path, env)
+    assert r.returncode == 0, r.stderr
+    return (home / "env").read_text()
+
+
+def _connect_lines(envf: str) -> list[str]:
+    return [line for line in envf.splitlines() if line.startswith("AGENT_SESSIONS_CONNECT_URL=")]
+
+
+def test_stream_mode_writes_the_default_connect_url(tmp_path):
+    envf = _stream_run(tmp_path)
+    assert _connect_lines(envf) == ["AGENT_SESSIONS_CONNECT_URL=https://battlelabos.com/connect"]
+
+
+def test_stream_mode_writes_a_custom_connect_url(tmp_path):
+    envf = _stream_run(tmp_path, {"AGENT_SESSIONS_CONNECT_URL": "https://connect.example.org/c"})
+    assert _connect_lines(envf) == ["AGENT_SESSIONS_CONNECT_URL=https://connect.example.org/c"]
+
+
+def test_a_rerun_keeps_a_deliberate_connect_url_and_an_explicit_one_replaces_it(tmp_path):
+    seed = "AGENT_SESSIONS_CONNECT_URL=https://mine.example.org/connect\\n"
+    envf = _stream_run(tmp_path, seed=seed)
+    assert _connect_lines(envf) == ["AGENT_SESSIONS_CONNECT_URL=https://mine.example.org/connect"]
+    envf = _stream_run(tmp_path, {"AGENT_SESSIONS_CONNECT_URL": "https://new.example.org/c"})
+    assert _connect_lines(envf) == ["AGENT_SESSIONS_CONNECT_URL=https://new.example.org/c"]
+
+
+def test_installer_to_app_the_operator_link_uses_the_installed_connect_url(tmp_path):
+    """The whole producer chain: the installer writes the env file, the app (a fresh process
+    reading only that file, as the unit's EnvironmentFile would) hands out the link."""
+    envf = _stream_run(tmp_path, {"AGENT_SESSIONS_CONNECT_URL": "https://connect.example.org/c"})
+    app_env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_SESSIONS_")}
+    for line in envf.splitlines():
+        if "=" in line and not line.startswith("#"):
+            k, v = line.split("=", 1)
+            app_env[k] = v
+    app_env["AGENT_SESSIONS_ORIGIN"] = "http://127.0.0.1:8765"
+    app_env["AGENT_SESSIONS_HOME"] = str(tmp_path / "home")
+    r = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from agent_sessions import artifact_store;"
+            "print(artifact_store.operator_url('5449-5592-2107-4372'))",
+        ],
+        capture_output=True,
+        text=True,
+        env=app_env,
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == (
+        "https://connect.example.org/c/library/artifacts/5449-5592-2107-4372"
+    )

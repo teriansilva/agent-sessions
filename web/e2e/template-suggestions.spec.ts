@@ -200,7 +200,8 @@ test("every Templates tab fits a 320px phone — measured against the tab row, n
   await boot(page);
   await page.goto("/templates?tab=suggested");
   const row = page.getByRole("tablist", { name: /templates sections/i });
-  await expect(row.getByRole("tab")).toHaveCount(2);
+  // Templates, Suggested and Shared with me (#2128 P4b): all three fit the 320px row.
+  await expect(row.getByRole("tab")).toHaveCount(3);
   // The page hides horizontal overflow, so the document never widens: a clipped tab only shows
   // as a tab box running past the row that holds it.
   const box = (await row.boundingBox())!;

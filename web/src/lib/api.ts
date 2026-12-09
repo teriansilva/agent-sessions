@@ -935,6 +935,19 @@ async function errorDetail(r: Response): Promise<string> {
   }
 }
 
+/** An artifact file as ONE self-contained HTML document (#2508): how a relay-only box previews
+ *  an artifact, since a frame's own `src` never reaches the box through the tunnel. Text, shown by
+ *  the caller as `srcdoc` in the preview sandbox. A refusal is an `ApiError` (413 = too large). */
+async function artifactInline(ref: string, path: string, signal?: AbortSignal): Promise<string> {
+  const r = await apiFetch(`/api/artifacts/${enc(ref)}/inline?path=${enc(path)}`, {
+    credentials: "same-origin",
+    signal,
+  });
+  if (r.status === 401 || r.status === 403) await authGate(r);
+  if (!r.ok) throw new ApiError(r.status, (await errorDetail(r)) || `preview → ${r.status}`);
+  return await r.text();
+}
+
 /** A file's raw bytes THROUGH the fetch seam (#1530) — how app mode previews and downloads,
  *  bounded by `FILE_BLOB_CAP` whether or not the server sent a length. A refusal is an `ApiError`
  *  whose `record` carries `{ retryAfter }` on a 503. */
@@ -2235,6 +2248,7 @@ export const api = {
   artifacts: (query: ArtifactQuery = {}, signal?: AbortSignal) =>
     getJsonWithDetail<ArtifactPage>("/api/artifacts" + artifactQueryString(query), signal),
   artifact: (id: string) => getJsonWithDetail<ArtifactDetail>(`/api/artifacts/${enc(id)}`),
+  artifactInline,
   deleteArtifact: (id: string) => mutateJson<{ deleted: string }>("DELETE", `/api/artifacts/${enc(id)}`),
   shareArtifact: (id: string, options?: ArtifactShareOptions) =>
     mutateJson<Artifact>("POST", `/api/artifacts/${enc(id)}/share`, options),

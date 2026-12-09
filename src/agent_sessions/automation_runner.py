@@ -341,6 +341,19 @@ def _render_plain(
         t = tstore.get_template(msg["template_id"])
     except tstore.TemplateNotFound:
         raise RunRefused(409, "the template was deleted") from None
+    if not template_send.names_mirrors(msg["template_id"], t):
+        return _render_plain_read(msg, t, pins, carried_refusal)
+    # A peer's shared template or variable (#2128 P4b): read and rendered under the mirror gate,
+    # never between the writes of a shared update (or after an interrupted one).
+    with template_send.mirrors_settled(True, RunRefused):
+        try:
+            t = tstore.get_template(msg["template_id"])
+        except tstore.TemplateNotFound:
+            raise RunRefused(409, "the template was deleted") from None
+        return _render_plain_read(msg, t, pins, carried_refusal)
+
+
+def _render_plain_read(msg: dict, t: dict, pins: dict, carried_refusal: str) -> tuple[str, dict]:
     if (pins.get("template") or {}).get("digest") != model.template_digest(t):
         raise RunRefused(409, "the template was edited since you approved this automation")
     try:
@@ -899,16 +912,21 @@ def _send_text(run: dict, phys: str, cwd: str | None, text: str) -> tuple[str, s
 
 def _masked_template(template_id: str, values: dict) -> str:
     """The message as the operator may see it — secrets as ``[secret: name]`` — computed WITHOUT
-    reading any secret, so it can be recorded before a byte is sent."""
+    reading any secret, so it can be recorded before a byte is sent. Under the mirror gate when
+    the template reads a peer's shared item (#2128 P4b), as the send itself is."""
     t = tstore.get_template(template_id)
-    names = [f["name"] for f in t["fields"] if f["kind"] == "secret"]
-    return template_send.render(
-        t,
-        values,
-        library=template_vars.values(),
-        secrets={n: template_send.mask(n) for n in names},
-        secret_state=dict.fromkeys(names, "ok"),
-    ).masked
+    mirrored = template_send.names_mirrors(template_id, t)
+    with template_send.mirrors_settled(mirrored, template_send.SendRefused):
+        if mirrored:
+            t = tstore.get_template(template_id)
+        names = [f["name"] for f in t["fields"] if f["kind"] == "secret"]
+        return template_send.render(
+            t,
+            values,
+            library=template_vars.values(),
+            secrets={n: template_send.mask(n) for n in names},
+            secret_state=dict.fromkeys(names, "ok"),
+        ).masked
 
 
 def _send(run: dict, config: dict, pins: dict) -> tuple[str, str]:

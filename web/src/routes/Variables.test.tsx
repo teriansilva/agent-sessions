@@ -8,7 +8,7 @@ import Variables from "./Variables";
 
 vi.mock("../lib/api", async () => ({
   ...await vi.importActual<typeof import("../lib/api")>("../lib/api"),
-  api: Object.fromEntries(["variables", "enableSharedVariables", "createVariable", "updateVariable", "deleteVariable", "createVariableCollection", "updateVariableCollection", "deleteVariableCollection", "projectPickerEntities", "putVariableFile", "setVariableProjects", "variableAccessLog", "shareImports", "variableGrants", "sharedCopies", "federation", "createVariableGrant", "revokeVariableGrant", "variableGrantEvents", "bindSharedCopy", "unbindSharedCopy"].map(k => [k, vi.fn()])),
+  api: Object.fromEntries(["variables", "enableSharedVariables", "createVariable", "updateVariable", "deleteVariable", "createVariableCollection", "updateVariableCollection", "deleteVariableCollection", "projectPickerEntities", "putVariableFile", "setVariableProjects", "variableAccessLog", "shareImports", "variableGrants", "sharedCopies", "federation", "createVariableGrant", "revokeVariableGrant", "variableGrantEvents", "bindSharedCopy", "unbindSharedCopy", "libraryShared", "libraryGrants", "libraryPreview"].map(k => [k, vi.fn()])),
 }));
 const mocked = vi.mocked(api);
 const variable = (patch: Partial<SharedVariable> = {}): SharedVariable => ({ id: "id-host", name: "host", kind: "text", definition: { value_type: "text" }, set: true, value: "a.test", created_at: 1, updated_at: 10, ...patch });
@@ -621,4 +621,59 @@ test("a refused first delivery with no copy at all keeps Shared with you reachab
   expect(refused).toHaveTextContent("CLOCK SKEW");
   expect(refused).toHaveTextContent("Set both clocks from NTP");
   expect(screen.queryByTestId("copy-row")).toBeNull();
+});
+
+// A variable a paired instance keeps in sync here (#2128 P4b).
+const mirrored = (name: string) => ({ shared: [], mirrored: [{ peer_id: "p", peer_name: "lab-west", kind: "variable", local_id: name, owner_item_id: name.slice(14) }], owner: true });
+
+test("a peer's shared secret: its definition is read-only, its own value is set here and sends no definition (#2128 P4b)", async () => {
+  const name = "peer_m5tr2kxw_api_token";
+  data.variables = [variable({ id: "id-tok", name, kind: "secret", value: undefined, set: false, definition: { value_type: "text", label: "API token" } })];
+  mocked.libraryShared.mockResolvedValue(mirrored(name) as never);
+  mocked.federation.mockResolvedValue({ peers: [{ peer_id: "p", state: "trusted" }] } as never);
+  mocked.updateVariable.mockImplementation(async (_id, input) => variable({ id: "id-tok", name, kind: "secret", set: true, value: undefined, ...input, updated_at: 11 }) as never);
+  show();
+  await edit(name);
+  expect(await screen.findByTestId("mirror-note")).toHaveTextContent("Shared by lab-west");
+  expect(screen.getByLabelText("Label")).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Delete variable" })).toBeNull();
+  expect(screen.queryByTestId("variable-library-share")).toBeNull();
+  // It arrived without a value: storing one is this instance's own choice.
+  await userEvent.click(screen.getByLabelText("Store a global value"));
+  await userEvent.type(screen.getByLabelText("Replacement secret"), "my-own-secret-value");
+  await save();
+  await waitFor(() => expect(mocked.updateVariable).toHaveBeenCalledTimes(1));
+  const sent = mocked.updateVariable.mock.calls[0][1];
+  expect(sent).toEqual({ value: "my-own-secret-value" });
+});
+
+test("a peer's shared text variable opens read-only, with nothing to save (#2128 P4b)", async () => {
+  const name = "peer_m5tr2kxw_region";
+  data.variables = [variable({ id: "id-reg", name, value: "eu-west" })];
+  mocked.libraryShared.mockResolvedValue(mirrored(name) as never);
+  show();
+  await userEvent.click(await screen.findByRole("button", { name: `Open ${name}`, exact: true }));
+  expect(await screen.findByTestId("mirror-note")).toBeInTheDocument();
+  expect(screen.getByLabelText("Global value", { exact: true })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Save", exact: true })).toBeNull();
+  expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
+});
+
+test("a local variable is shared with a peer from its editor; Shared with me is a rail view (#2128 P4b)", async () => {
+  mocked.libraryShared.mockResolvedValue({ shared: [], mirrored: [], owner: true } as never);
+  mocked.libraryGrants.mockReturnValue(new Promise(() => {}) as never);
+  mocked.federation.mockReturnValue(new Promise(() => {}) as never);
+  mocked.libraryPreview.mockReturnValue(new Promise(() => {}) as never);
+  show();
+  await edit();
+  await userEvent.click(screen.getByTestId("variable-library-share"));
+  expect(await screen.findByTestId("library-share")).toBeInTheDocument();
+  expect(mocked.libraryPreview).toHaveBeenCalledWith("variable", "host");
+});
+
+test("?view=shared lands on the variables peers share (#2128 P4b)", async () => {
+  mocked.libraryShared.mockResolvedValue({ shared: [], mirrored: [], owner: true } as never);
+  show(undefined, "?view=shared");
+  expect(await screen.findByTestId("shared-with-me")).toHaveAttribute("data-kind", "variable");
+  expect(screen.getByTestId("rail-shared-with-me")).toHaveAttribute("aria-pressed", "true");
 });

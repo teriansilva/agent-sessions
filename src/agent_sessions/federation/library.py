@@ -1,10 +1,12 @@
 """Library items shared with a paired instance, the OWNER's side (#2128 P1).
 
-An operator shares one Library item (a skill, a playbook or, since P4, a specialist) with a peer
-at ``use``: the peer keeps a live **mirror** of it, and of its dependency closure (a playbook
-travels with the role skills this library holds, a specialist with every skill it pins), and
-updates flow without any file. ``edit`` (P3) is for skills and playbooks only. This module is
-everything the owner does:
+An operator shares one Library item (a skill, a playbook or, since P4, a specialist, a template
+or a variable) with a peer at ``use``: the peer keeps a live **mirror** of it, and of its
+dependency closure (a playbook travels with the role skills this library holds, a specialist with
+every skill it pins, a template with every library variable its fields use), and updates flow
+without any file. ``edit`` (P3) is for skills and playbooks only. A template travels under a slug
+of its current name, never its local id (#1714 P3's rule): its ``library.list`` entry names that
+slug, and the receiver anchors the mirror to the grant. This module is everything the owner does:
 
 * **Grants** (``library_grants`` in ``federation.db``): ``(item kind, item id, peer, level,
   expiry?, revision)``. No expiry by default; a revoke of the grant, or of the peer (the same
@@ -55,9 +57,9 @@ from . import grants, identity, library_ids, store
 
 log = logging.getLogger(__name__)
 
-#: The kinds this build shares (P1: skills and playbooks; P4: specialists. Templates and
-#: variables come next, through the same per-kind dispatch).
-KINDS = ("skill", "playbook", "specialist")
+#: The kinds this build shares (P1: skills and playbooks; P4a: specialists; P4b: templates and
+#: variables, through the same per-kind dispatch).
+KINDS = ("skill", "playbook", "specialist", "template", "variable")
 #: The kinds a peer may be granted ``edit`` of (#2128 P3). P4 does not extend it.
 EDIT_KINDS = ("skill", "playbook")
 #: The levels this build grants. ``edit`` (#2128 P3) lets the peer PROPOSE changes; the owner
@@ -154,6 +156,12 @@ def scan_items(items: list[tuple[str, str, str, dict[str, bytes]]], secrets: lis
     one is not echoed."""
     for kind, item_id, title, files in items:
         label = bundle_kinds.LABELS.get(kind, kind)
+        # A template's images are pictures: their bytes are not text (decoded, they would look
+        # like a random run), so only their names are judged here, as #1714 P3's export judges
+        # them; every text of the template was already scanned field by field on export.
+        pictures = (
+            {p for p in files if p != template_kinds.TEMPLATE_FILE} if kind == "template" else set()
+        )
         what = _holds(item_id, secrets, identifier=True)
         if what:
             raise LibraryError(
@@ -167,6 +175,8 @@ def scan_items(items: list[tuple[str, str, str, dict[str, bytes]]], secrets: lis
             what = _holds(path, secrets, identifier=True)
             if what:
                 raise LibraryError("refused", f"{named}: a file name holds {what}", status=422)
+            if path in pictures:
+                continue
             text = files[path].decode("utf-8", "replace")
             what = _holds(text, secrets)
             if not what:
@@ -192,6 +202,8 @@ class Built:
     items: list[tuple[str, str, str]]
     scanned_with: str
     used: float = field(default_factory=time.monotonic)
+    #: The id the item travels under in the file: its own, or a template's slug of its name.
+    root_id: str = ""
 
     @property
     def size(self) -> int:
@@ -217,7 +229,9 @@ def _export(kind: str, item_id: str) -> tuple[fmt.Bundle, bytes]:
     try:
         _name, data = bundle_service.export([{"kind": kind, "id": item_id}])
     except bundle_service.ShareError as exc:
-        raise LibraryError(UNAVAILABLE, str(exc), status=422) from None
+        # #1714 P3's per-field scan of a template or a variable names the place, never the value.
+        code = "refused" if exc.scanned else UNAVAILABLE
+        raise LibraryError(code, str(exc), status=422) from None
     except store.StoreError as exc:  # pragma: no cover — a federation error is not expected here
         raise LibraryError(UNAVAILABLE, str(exc), status=503) from None
     except Exception as exc:  # noqa: BLE001 — a store that can't be read sends nothing
@@ -258,7 +272,7 @@ def build(kind: str, item_id: str, secrets: template_kinds.Inventory | None = No
             _BUILDS.move_to_end((kind, item_id))
             return kept
     scan_items([(i.kind, i.id, i.title, i.files) for i in bundle.items], secrets)
-    root = next((i for i in bundle.items if i.kind == kind and i.id == item_id), None)
+    root = _root(bundle, kind, item_id)
     if root is None:  # pragma: no cover — the exporter always carries the item asked for
         raise LibraryError(UNAVAILABLE, "the item is not in its own bundle", status=503)
     with _BUILDS_LOCK:
@@ -277,11 +291,20 @@ def build(kind: str, item_id: str, secrets: template_kinds.Inventory | None = No
             items=[(i.kind, i.id, i.revision) for i in bundle.items],
             scanned_with=key,
             used=now,
+            root_id=root.id,
         )
         _BUILDS[(kind, item_id)] = made
         _BUILDS.move_to_end((kind, item_id))
         _evict(now)
         return made
+
+
+def _root(bundle: fmt.Bundle, kind: str, item_id: str) -> fmt.Item | None:
+    """The shared item in its own bundle. A template travels under a slug of its name, and a
+    template's closure holds no other template (nothing depends on one), so it is THE template."""
+    if kind == "template":
+        return next((i for i in bundle.items if i.kind == "template"), None)
+    return next((i for i in bundle.items if i.kind == kind and i.id == item_id), None)
 
 
 def forget_builds() -> None:
@@ -298,11 +321,12 @@ def forget_builds() -> None:
 def shareable(kind: object, item_id: object) -> tuple[str, str]:
     if kind not in KINDS:
         raise LibraryError(
-            "invalid", "a skill, a playbook or a specialist can be shared with a peer"
+            "invalid",
+            "a skill, a playbook, a specialist, a template or a variable can be shared with a peer",
         )
     if not isinstance(item_id, str) or not bundle_kinds.id_ok(kind, item_id):
         raise LibraryError("invalid", f"that is not a {kind} id")
-    if library_ids.is_mirror_shape(item_id) and _synced(kind, item_id):
+    if library_ids.is_mirror_shape(item_id, kind) and _synced(kind, item_id):
         raise LibraryError(
             "invalid",
             "this is a copy another instance keeps in sync; make a local copy to share it",
@@ -409,7 +433,7 @@ def mirror_source(items: object, st: store.Store | None = None) -> str | None:
     wanted = {
         (i.get("kind"), i.get("id"))
         for i in items
-        if isinstance(i, dict) and library_ids.is_mirror_shape(i.get("id"))
+        if isinstance(i, dict) and library_ids.is_mirror_shape(i.get("id"), i.get("kind"))
     }
     if not wanted:
         return None
@@ -523,7 +547,8 @@ def _entry(
         log.info("federation library: grant %s not sent (%s)", grant.grant_id, exc.code)
         return {**base, "unavailable": True}
     listed = {
-        "id": grant.item_id,
+        # The id the item travels under (a template's slug, never its local id).
+        "id": built.root_id or grant.item_id,
         "title": built.title,
         "content": built.content,
         "size": built.size,
@@ -721,13 +746,13 @@ _REVISIONS: tuple[str, dict[str, dict[str, str | None]]] | None = None
 
 def _fingerprint() -> str:
     """A digest of every file's name, type and mode, size, modification AND change time, and
-    inode under the skills library and the playbook roots, and of the specialist store's database
-    (and its write-ahead log): equal while nothing in them changed. A walk of ``stat`` calls, no
-    reads, so the 15-second change detection doesn't read and validate every item each time.
-    ``st_ctime_ns`` is what makes it complete: an in-place, equal-size write that restores the
-    old ``mtime`` (``os.utime``, a timestamp-preserving sync) still moves the change time, which
-    no caller can set back."""
-    from .. import specialists_store
+    inode under the skills library and the playbook roots, of the specialist store's database (and
+    its write-ahead log), and of the template and variable stores (#2128 P4b): equal while nothing
+    in them changed. A walk of ``stat`` calls, no reads, so the 15-second change detection doesn't
+    read and validate every item each time. ``st_ctime_ns`` is what makes it complete: an
+    in-place, equal-size write that restores the old ``mtime`` (``os.utime``, a
+    timestamp-preserving sync) still moves the change time, which no caller can set back."""
+    from .. import specialists_store, template_vars, templates
     from ..gallery import storage as skill_storage
     from ..playbooks import store as playbook_store
 
@@ -754,7 +779,12 @@ def _fingerprint() -> str:
                     f"\0{st.st_ctime_ns}\0{st.st_ino}\n".encode()
                 )
     db = specialists_store.db_path()
-    for path in (db, db.with_name(db.name + "-wal")):
+    for path in (
+        db,
+        db.with_name(db.name + "-wal"),
+        templates.store_path(),
+        template_vars.store_path(),
+    ):
         try:
             st = os.stat(path)
         except OSError:
