@@ -247,7 +247,7 @@ def test_schema_7_is_taken_by_a_store_at_5_through_6_in_place_after_a_complete_b
     st = store.Store(d)
     assert st.list_library_grants() == [] and st.library_mirrors() == []
     con = sqlite3.connect(db)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 12
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 13
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {
         "variable_grants",  # schema 6 (#2500), taken on the way

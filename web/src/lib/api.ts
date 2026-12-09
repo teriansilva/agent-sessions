@@ -257,6 +257,7 @@ import type {
 } from "../types/api";
 import type { CloneOperation, PlaybookDiscovery } from "../types/clone";
 import { clearSent } from "./sentHistory";
+import { forgetAllRemoteShares } from "./remoteToolsStore";
 import type {
   ConformanceReport,
   VoiceCall,
@@ -1483,11 +1484,49 @@ export const api = {
       `/api/federation/remote/${enc(peerId)}/${enc(grantId)}/suggest`,
       body,
     ),
-  federationRemoteSend: (peerId: string, grantId: string, body: { client_key: string; text: string }) =>
+  federationRemoteSend: (
+    peerId: string,
+    grantId: string,
+    body: { client_key: string; text: string; attachments?: string[] },
+  ) =>
     mutateJson<{ operation_id_known: boolean; handoff: string | null }>(
       "POST",
       `/api/federation/remote/${enc(peerId)}/${enc(grantId)}/turns`,
       body,
+    ),
+  // Files and Send now on a session a peer shares (#2518), only when its owner lists the tool.
+  // A file goes in slices; every answer says how many bytes the owner has, so a lost answer is
+  // resumed from there (`remoteUploads.ts`). Its name never leaves this instance.
+  federationRemoteUploadBegin: (
+    peerId: string,
+    grantId: string,
+    body: { client_key: string; name: string; size: number },
+  ) =>
+    mutateJson<{ upload_id: string; received: number }>(
+      "POST",
+      `/api/federation/remote/${enc(peerId)}/${enc(grantId)}/uploads`,
+      body,
+    ),
+  federationRemoteUploadSlice: (peerId: string, grantId: string, uploadId: string, offset: number, bytes: Blob) =>
+    postBytes<{ received: number }>(
+      `/api/federation/remote/${enc(peerId)}/${enc(grantId)}/uploads/${enc(uploadId)}?offset=${offset}`,
+      bytes,
+    ),
+  federationRemoteUploadEnd: (peerId: string, grantId: string, uploadId: string) =>
+    mutateJson<{ handle: string; size: number }>(
+      "POST",
+      `/api/federation/remote/${enc(peerId)}/${enc(grantId)}/uploads/${enc(uploadId)}/end`,
+    ),
+  federationRemoteUploadCancel: (peerId: string, grantId: string, uploadId: string) =>
+    mutateJson<Record<string, never>>(
+      "POST",
+      `/api/federation/remote/${enc(peerId)}/${enc(grantId)}/uploads/${enc(uploadId)}/cancel`,
+    ),
+  federationRemoteSendNow: (peerId: string, grantId: string, queuedTurnId: string) =>
+    mutateJson<{ sent: boolean }>(
+      "POST",
+      `/api/federation/remote/${enc(peerId)}/${enc(grantId)}/send-now`,
+      { queued_turn_id: queuedTurnId },
     ),
   federationRemoteSuggestions: (peerId: string, grantId: string, signal?: AbortSignal) =>
     getJsonWithDetail<{ suggestions: OwnSuggestion[] }>(
@@ -4116,6 +4155,7 @@ async function logout(): Promise<void> {
     throw new ApiError(r.status, `POST /logout → ${r.status}`);
   }
   clearSent(); // #619: sent prompt text must not outlive the session on a shared device
+  forgetAllRemoteShares(); // #2518: and a shared session's sent messages neither
   // Through the relay, signing out of the app ends the relay session too (#1735): the box's login
   // page is not reachable from here, and the connect page is where the next sign-in starts.
   if (getRelaySnapshot()) {

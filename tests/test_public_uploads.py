@@ -433,7 +433,7 @@ async def test_reconcile_settles_an_unknown_outcome_by_asking_the_session(tmp_pa
         asked.append(operation_id)
         return operation_id == op
 
-    monkeypatch.setattr(public_uploads, "_admitted", admitted)
+    monkeypatch.setattr(public_uploads, "turn_admitted", admitted)
     assert await public_uploads.reconcile(st, now=now[0]) == 0  # too fresh to ask about
     now[0] += public_uploads.CLAIM_RECONCILE_S + 1
     assert await public_uploads.reconcile(st, now=now[0]) == 2
@@ -453,7 +453,7 @@ async def test_reconcile_keeps_a_claim_it_cannot_settle(tmp_path, monkeypatch):
     async def undetermined(session_key, operation_id):
         return None
 
-    monkeypatch.setattr(public_uploads, "_admitted", undetermined)
+    monkeypatch.setattr(public_uploads, "turn_admitted", undetermined)
     now[0] += public_uploads.CLAIM_RECONCILE_S + 1
     assert await public_uploads.reconcile(st, now=now[0]) == 0
     assert st.stale_claims(float("inf")) == [(sid, "k1")]
@@ -677,3 +677,45 @@ async def test_the_upload_body_is_joined_into_pieces_and_nothing_else_is_touched
     gone = {"type": "http.disconnect"}
     await joined(upload, feed([chunk, gone]), None)
     assert seen == [("/api/public/upload", None, None)]  # a disconnect passes through
+
+
+@pytest.mark.anyio
+async def test_a_retry_admitted_after_the_absence_was_read_keeps_its_upload(tmp_path, monkeypatch):
+    """Review 9562: reconcile reads the turn as absent; before it takes the link's fence, a parked
+    retry of the same key is admitted (its answer lost, so the claim is still open). The decision
+    is made again under the fence: the claim is settled sent, never released to the sweep."""
+    now = [1_800_000_000.0]
+    st, sid = _two_uploads(tmp_path, clock=lambda: now[0])
+    st.claim_uploads(sid, [A], "k-parked")
+    st.record_turn(share_id=sid, session_key="codex-api:x", client_key="k-parked", author="v")
+    asked: list = []
+
+    async def admitted(session_key, operation_id):
+        asked.append(operation_id)
+        return len(asked) > 1  # absent at the first look; the retry lands right after it
+
+    monkeypatch.setattr(public_uploads, "turn_admitted", admitted)
+    now[0] += public_uploads.CLAIM_RECONCILE_S + 1
+    assert await public_uploads.reconcile(st, now=now[0]) == 1
+    assert st.stale_claims(float("inf")) == []
+    assert not st.begin_drop(sid, A), "an upload an admitted turn names was freed for deletion"
+    assert st.unsent_uploads(share_id=sid) == [(sid, B)]
+
+
+@pytest.mark.anyio
+async def test_the_fenced_recheck_holds_the_links_fence(tmp_path, monkeypatch):
+    now = [1_800_000_000.0]
+    st, sid = _two_uploads(tmp_path, clock=lambda: now[0])
+    st.claim_uploads(sid, [A], "k1")
+    st.record_turn(share_id=sid, session_key="codex-api:x", client_key="k1", author="v")
+    held_during: list = []
+
+    async def admitted(session_key, operation_id):
+        held_during.append(st.fence(sid).locked())
+        return False
+
+    monkeypatch.setattr(public_uploads, "turn_admitted", admitted)
+    now[0] += public_uploads.CLAIM_RECONCILE_S + 1
+    assert await public_uploads.reconcile(st, now=now[0]) == 1
+    assert held_during == [False, True]  # the cheap look outside, the deciding one inside
+    assert st.unsent_uploads(share_id=sid) == [(sid, A), (sid, B)]  # proven absent: released

@@ -3,7 +3,19 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState }
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { refreshRemoteShares, useRemoteShares } from "../../app/remoteShares";
 import { ApiError, api } from "../../lib/api";
+import {
+  PEER_ATTACHMENTS_MAX,
+  PEER_FILE_MAX,
+  forgetRemoteShare,
+  offers,
+  readRemoteAlwaysSendNow,
+  remoteAutoSendNowTarget,
+  remoteSentKey,
+  uploadRemoteFile,
+  writeRemoteAlwaysSendNow,
+} from "../../lib/remoteTools";
 import { SESSIONS_PATH } from "../../lib/routes";
+import { appendSent, confirmOperation, readSent, type SentMessage } from "../../lib/sentHistory";
 import {
   REMOTE_EVENTS_WAIT_S,
   REMOTE_GONE,
@@ -76,6 +88,7 @@ import { ContinueHereDialog } from "./ContinueHereDialog";
 import { NotesDrawer } from "./NotesDrawer";
 import { PeerDecisionCard, SettledDecisionCard, type AnswerState } from "./PeerDecisions";
 import { RemoteFrame } from "./RemoteFrame";
+import { PEER_EXPIRED_HINT, RemoteTools, type RemoteFile } from "./RemoteTools";
 import { LeaveButton } from "./LeaveButton";
 import { useLeaveShare } from "./useLeaveShare";
 import styles from "./Remote.module.css";
@@ -85,6 +98,9 @@ const statusOf = (e: unknown) => (e instanceof ApiError ? e.status : 0);
 const codeOf = (e: unknown) =>
   e instanceof ApiError ? (e.record as { code?: unknown } | null | undefined)?.code : undefined;
 const uuid = () => crypto.randomUUID();
+/** What one retry key stands for: the words AND the files. Other files are another message. */
+const sendIdentity = (text: string, handles: readonly string[]) =>
+  handles.length ? `${text}\u0000${handles.join(",")}` : text;
 
 /** How a message this instance sent fared: a word with its LED, and what it means. */
 function Delivery({
@@ -130,10 +146,15 @@ function Delivery({
  *  a pane that was cleared or now shows another session, never re-enables its composer, and
  *  never clears or overwrites what is being typed now.
  *
- *  **Nothing stale, nothing kept.** Turns, typed text and suggestions live in this component's
- *  state and nowhere else. The ONE thing in storage is `pendingOps`: while a Suggest or Send is
+ *  **Nothing stale, little kept.** Turns, typed text and suggestions live in this component's
+ *  state and nowhere else. Two things are in storage. `pendingOps`: while a Suggest or Send is
  *  in flight, `{peer_id, grant_id, client_key, kind, started_at}` in `sessionStorage`, so a
- *  reload can ASK the owner what became of it. It holds no text and is never used to resubmit.
+ *  reload can ASK the owner what became of it; it holds no text and is never used to resubmit.
+ *  And, since #2518, the messages SENT to this share from this device (Sent messages → Restore:
+ *  the last 10, 256 KiB, the words, the files' handles and names) and the Always send now
+ *  choice, in `localStorage` under a digest of `peer_id/grant_id` (`remoteTools.ts`). Restore
+ *  puts words back in the box; it never sends. Both are cleared on Leave, when this pane sees
+ *  the share ended, and at sign-out. Never a secret, never a suggestion's text, never a draft.
  *
  *  **The owner decides.** The mirrored level only chooses which composer to offer. Whether a
  *  message is accepted, and what became of it, is what the owner answered, shown as answered:
@@ -243,8 +264,12 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   // follows no longer has the row.
   const gone = state.status === "gone";
   useEffect(() => {
-    if (gone) void refreshRemoteShares();
-  }, [gone]);
+    if (gone) {
+      void refreshRemoteShares();
+      // What this device kept for the share goes with it (#2518).
+      forgetRemoteShare(peerId, grantId);
+    }
+  }, [gone, peerId, grantId]);
 
   const turns = remoteTurns(state);
   const oldest = turns[0]?.turn_id;
@@ -321,6 +346,135 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   });
   const canWrite = state.status === "live" && liveLevel !== null;
 
+  // ---- files, Restore and Always send now (#2518) --------------------------------------------
+  // A tool is drawn only when the owner lists it; Restore needs no verb. All of it is for THIS
+  // share: another share on the same mounted route starts with none of it.
+  const snapNow = state.snapshot;
+  const sendsHere = composer.kind === "send";
+  const takesFiles = !!snapNow?.files;
+  const canUpload = sendsHere && offers(snapNow, "upload") && (takesFiles || !!snapNow?.images);
+  const canSendNow = sendsHere && offers(snapNow, "send_now");
+  const historyKey = remoteSentKey(peerId, grantId);
+  const [attached, setAttached] = useState<{ target: string; files: RemoteFile[] }>({ target, files: [] });
+  const files = attached.target === target ? attached.files : [];
+  // The share on screen NOW (#2518 review 9562). A callback started for share A (an upload's
+  // progress, completion or failure; the held-file recheck) can land after the pane moved to B:
+  // it is checked against this, never against the target its own render closed over.
+  const liveTarget = useRef(target);
+  liveTarget.current = target;
+  const attachedNow = useRef(attached);
+  attachedNow.current = attached;
+  /** Change share `t`'s files, only while `t` is the share on screen: a late answer for another
+   *  share changes nothing. */
+  const editFiles = (t: string, fn: (files: RemoteFile[]) => RemoteFile[]) => {
+    if (t !== liveTarget.current) return;
+    setAttached((a) => (a.target === t ? { target: t, files: fn(a.files) } : { target: t, files: fn([]) }));
+  };
+  // Leaving a share (another share, or the pane closed) retires its transfers: their bytes would
+  // only land on the owner as files nothing can send (dropped there, unsent, after a day).
+  useEffect(
+    () => () => {
+      const a = attachedNow.current;
+      if (a.target === target) a.files.forEach((f) => f.ctl?.abort());
+    },
+    [target],
+  );
+  const [history, setHistory] = useState<{ target: string; entries: SentMessage[] } | null>(null);
+  const shownHistory = history?.target === target ? history.entries : null;
+  const [always, setAlways] = useState(() => ({ target, on: readRemoteAlwaysSendNow(peerId, grantId) }));
+  if (always.target !== target) setAlways({ target, on: readRemoteAlwaysSendNow(peerId, grantId) });
+  const alwaysOn = always.target === target && always.on;
+
+  /** Which of `handles` the owner still holds unsent, asked now (the snapshot on screen may be a
+   *  poll old): the rest are marked expired, never dropped silently. */
+  const recheckHeld = async (t: string, handles: Set<string>) => {
+    let held: Set<string>;
+    try {
+      const fresh = await api.federationRemoteSnapshot(peerId, grantId);
+      held = new Set(fresh.held_uploads ?? []);
+    } catch {
+      return; // the pane's own reads say what happened to the share
+    }
+    editFiles(t, (fs) =>
+      fs.map((f) => (f.handle && handles.has(f.handle) && !held.has(f.handle) ? { ...f, status: "expired" } : f)),
+    );
+  };
+
+  const pick = (list: FileList | null, replace: string | null) => {
+    if (!list || !canUpload) return;
+    const t = target;
+    const room = PEER_ATTACHMENTS_MAX - files.length + (replace ? 1 : 0);
+    for (const file of Array.from(list).slice(0, replace ? 1 : room)) {
+      const id = uuid();
+      const ctl = new AbortController();
+      const item: RemoteFile =
+        file.size > PEER_FILE_MAX
+          ? { id, name: file.name, status: "failed", progress: 0, handle: null, error: "A file for another instance can be at most 5 MiB." }
+          : file.size === 0
+            ? { id, name: file.name, status: "failed", progress: 0, handle: null, error: "That file is empty." }
+            : { id, name: file.name, status: "uploading", progress: 0, handle: null, ctl };
+      const target_ = replace;
+      editFiles(t, (fs) => (target_ && fs.some((f) => f.id === target_) ? fs.map((f) => (f.id === target_ ? item : f)) : [...fs, item]));
+      if (item.status !== "uploading") continue;
+      const update = (patch: Partial<RemoteFile>) => editFiles(t, (fs) => fs.map((f) => (f.id === id ? { ...f, ...patch } : f)));
+      void uploadRemoteFile(peerId, grantId, file, (progress) => update({ progress }), ctl.signal).then(
+        ({ handle }) => update({ status: "ready", handle, progress: 1, ctl: undefined }),
+        (e: unknown) => {
+          if (e instanceof DOMException && e.name === "AbortError") return; // taken back
+          update({
+            status: "failed",
+            ctl: undefined,
+            error: (e instanceof ApiError && e.message) || "Couldn’t upload that file.",
+          });
+        },
+      );
+    }
+  };
+
+  const removeFile = (f: RemoteFile) => {
+    f.ctl?.abort();
+    // A held file is taken back from the owner too (best effort: unsent files go there anyway).
+    if (f.status === "ready" && f.handle)
+      void api.federationRemoteUploadCancel(peerId, grantId, f.handle).catch(() => undefined);
+    editFiles(target, (fs) => fs.filter((x) => x.id !== f.id));
+  };
+
+  /** Sent messages → Restore: the words and the files back in the composer as a draft. A file the
+   *  owner no longer holds unsent comes back EXPIRED (struck, re-attach), never dropped. */
+  const restore = (entry: SentMessage) => {
+    if (sending) return;
+    const t = target;
+    files.forEach((f) => f.ctl?.abort());
+    const held = new Set(snapNow?.held_uploads ?? []);
+    const restored = entry.attachments.slice(0, PEER_ATTACHMENTS_MAX).map<RemoteFile>((handle, i) => ({
+      id: uuid(),
+      name: entry.labels?.[i] || "file",
+      status: held.has(handle) ? "ready" : "expired",
+      progress: 1,
+      handle,
+    }));
+    setAttached({ target: t, files: restored });
+    setDraft({ target: t, text: entry.text });
+    // An unconfirmed send keeps its retry key: sent unchanged, the owner answers the recorded turn.
+    composing.current =
+      !entry.confirmed && entry.operation
+        ? { target: t, text: sendIdentity(entry.text, entry.attachments), key: entry.operation }
+        : null;
+    setHistory(null);
+    setFlash(null);
+    if (entry.attachments.length > 0) void recheckHeld(t, new Set(entry.attachments));
+  };
+
+  // Always send now: the share's own first queued message, pressed once per queued turn. A press
+  // that fails is not repeated: the next snapshot says what happened, and a click decides.
+  const autoTarget = alwaysOn && canSendNow && state.status === "live" ? remoteAutoSendNowTarget(snapNow) : null;
+  const pressed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!autoTarget || pressed.current === autoTarget) return;
+    pressed.current = autoTarget;
+    void api.federationRemoteSendNow(peerId, grantId, autoTarget).catch(() => undefined);
+  }, [autoTarget, peerId, grantId]);
+
   const loadSuggestions = useCallback(async () => {
     const signal = signalRef.current;
     if (!signal || signal.aborted) return;
@@ -370,14 +524,31 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
     if (!again && !composer.enabled) return;
     const g = generation;
     const t = target;
+    // The files go with a fresh message only, once every one of them is held by the owner.
+    const withFiles = kind === "send" && !again ? files : [];
+    if (withFiles.some((f) => f.status === "uploading")) {
+      setFlash({ target: t, generation: g, text: "Wait for the files to finish uploading." });
+      return;
+    }
+    if (withFiles.some((f) => f.status !== "ready")) {
+      setFlash({ target: t, generation: g, text: PEER_EXPIRED_HINT });
+      return;
+    }
+    const handles = withFiles.map((f) => f.handle as string);
     let key: string;
     if (again) key = again.client_key;
     else {
       const held_ = composing.current?.target === t ? composing.current : null;
-      const next = draftKey(held_, message, uuid);
+      const next = draftKey(held_, kind === "send" ? sendIdentity(message, handles) : message, uuid);
       composing.current = { target: t, ...next };
       key = next.key;
     }
+    // Recorded before it goes, once per retry key, so Restore has it even if the page goes too.
+    if (kind === "send" && !again && !readSent(historyKey).some((e) => e.operation === key))
+      appendSent(
+        { text: message, attachments: handles, labels: withFiles.map((f) => f.name), session: null, operation: key },
+        historyKey,
+      );
     setInFlight({ target: t, generation: g });
     setFlash(null);
     // The content-free record: which request is in flight, so a reload can ask about it.
@@ -391,11 +562,17 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
     };
     try {
       if (kind === "send") {
-        const answer = await api.federationRemoteSend(peerId, grantId, { client_key: key, text: message });
+        const answer = await api.federationRemoteSend(peerId, grantId, {
+          client_key: key,
+          text: message,
+          ...(handles.length > 0 ? { attachments: handles } : {}),
+        });
         pendingOps.remove(key);
+        confirmOperation(key, historyKey);
         if (!current(g, t)) return; // a late success: the pane it was for is gone
         dispatch({ type: "sent", generation: g, client_key: key, handoff: answer?.handoff });
         accepted();
+        if (handles.length > 0) editFiles(t, (fs) => fs.filter((f) => !f.handle || !handles.includes(f.handle)));
       } else {
         const answer = await api.federationRemoteSuggest(peerId, grantId, { client_key: key, text: message });
         pendingOps.remove(key);
@@ -422,6 +599,8 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
       }
       // A definite refusal: nothing was accepted, and the text stays in the box.
       if (kind === "send" && !again) dispatch({ type: "unsent", generation: g, client_key: key });
+      // A file the owner no longer holds: the pills say which one, and the box keeps the words.
+      if (codeOf(e) === "expired" && handles.length > 0) void recheckHeld(t, new Set(handles));
       if (again) dispatch({ type: "sent", generation: g, client_key: key, handoff: "not_sent" });
       if (failure === "refused") {
         dispatch({ type: "refused", generation: g, revision: listed?.revision ?? null });
@@ -942,6 +1121,25 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
         <p className={styles.paneNote} role="alert" data-testid="remote-composer-error">
           {notice}
         </p>
+      )}
+      {sendsHere && composer.enabled && (
+        <RemoteTools
+          files={files}
+          canUpload={canUpload}
+          takesFiles={takesFiles}
+          room={PEER_ATTACHMENTS_MAX - files.length}
+          disabled={sending}
+          history={shownHistory}
+          onPick={pick}
+          onRemove={removeFile}
+          onToggleHistory={() => setHistory(shownHistory ? null : { target, entries: readSent(historyKey) })}
+          onRestore={restore}
+          always={canSendNow ? alwaysOn : null}
+          onAlways={(on) => {
+            writeRemoteAlwaysSendNow(peerId, grantId, on);
+            setAlways({ target, on });
+          }}
+        />
       )}
       <form
         className={`${styles.composer} ${composer.enabled ? "" : styles.composerOff}`}

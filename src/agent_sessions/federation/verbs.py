@@ -11,9 +11,12 @@ or a session key from a peer's arguments: a shared session is addressed by its *
 (#2054), and the handlers behind those verbs live in :mod:`sharing`.
 
 Input (#2057, handlers in :mod:`inputs`): ``input.suggest``, ``input.suggestions``,
-``input.withdraw``, ``input.send`` and the read ``input.status`` (#2061). A peer never names an
-operation id (the owner mints them) and **no verb changes a grant**: none extends, raises or
-re-creates one.
+``input.withdraw``, ``input.send`` and the read ``input.status`` (#2061). #2518 adds
+``input.send_now`` (a queued turn id of the session, which the owner checks is this grant's own)
+and the upload verbs ``input.upload_begin`` / ``input.upload_chunk`` / ``input.upload_end`` /
+``input.upload_cancel`` (an upload id the owner minted, a byte offset, base64 bytes: never a
+path or a name; only a plain extension). A peer never names an operation id (the owner mints
+them) and **no verb changes a grant**: none extends, raises or re-creates one.
 
 ``share.leave`` (#2201, handler in :mod:`sharing`): the receiving instance gives up ONE grant it
 holds. A grant reference and nothing else. It is the only verb that ends a grant, and it can do
@@ -77,6 +80,7 @@ from . import (
     store,
     terminal,
     together,
+    uploads,
 )
 
 APP_PROTOCOL = 1
@@ -236,8 +240,37 @@ def _suggest_args(args: dict) -> dict:
     }
 
 
+def _upload_id(args: dict) -> str:
+    upload_id = args.get("upload_id")
+    if not grants.valid_grant_id(upload_id):  # the same shape: `store.new_grant_id`
+        raise ch.BadArgs("upload_id")
+    return upload_id
+
+
+def _attachments(args: dict) -> list[str]:
+    """Handles of finished uploads (#2518), at most the runtime's four, none twice."""
+    raw = args.get("attachments")
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > uploads.ATTACHMENTS_MAX:
+        raise ch.BadArgs("attachments")
+    out = [_upload_id({"upload_id": a}) for a in raw]
+    if len(set(out)) != len(out):
+        raise ch.BadArgs("attachments")
+    return out
+
+
 def _send_args(args: dict) -> dict:
-    _only(args, "grant_id", "revision", "client_key", "text", "actor", "expected_revision")
+    _only(
+        args,
+        "grant_id",
+        "revision",
+        "client_key",
+        "text",
+        "actor",
+        "expected_revision",
+        "attachments",
+    )
     expected = args.get("expected_revision")
     if expected is not None and (type(expected) is not int or not 0 <= expected <= 2**53):
         raise ch.BadArgs("expected_revision")
@@ -247,7 +280,48 @@ def _send_args(args: dict) -> dict:
         "text": _text(args),
         "actor": _actor(args),
         "expected_revision": expected,
+        "attachments": _attachments(args),
     }
+
+
+def _send_now_args(args: dict) -> dict:
+    """``input.send_now``: the grant and ONE queued turn id. The running turn is the owner's to
+    pick; the operation id is the owner's to mint."""
+    _only(args, "grant_id", "revision", "queued_turn_id")
+    queued = args.get("queued_turn_id")
+    if not chat_store.valid_turn_id(queued):
+        raise ch.BadArgs("queued_turn_id")
+    return {**_grant_ref(args), "queued_turn_id": queued}
+
+
+def _upload_begin_args(args: dict) -> dict:
+    """The grant, the retry key of THIS file, its size and (optionally) a plain extension. No
+    name, no path: the stored name is the owner's."""
+    _only(args, "grant_id", "revision", "client_key", "size", "ext")
+    ext = args.get("ext", "")
+    if not uploads.valid_ext(ext):
+        raise ch.BadArgs("ext")
+    return {
+        **_grant_ref(args),
+        "client_key": _client_key(args),
+        "size": _int(args, "size", default=0, low=1, high=uploads.MAX_FILE_BYTES),
+        "ext": ext,
+    }
+
+
+def _upload_chunk_args(args: dict) -> dict:
+    _only(args, "grant_id", "revision", "upload_id", "offset", "data")
+    return {
+        **_grant_ref(args),
+        "upload_id": _upload_id(args),
+        "offset": _int(args, "offset", default=-1, low=0, high=uploads.MAX_FILE_BYTES),
+        "data": uploads.decode_chunk(args.get("data")),
+    }
+
+
+def _upload_ref_args(args: dict) -> dict:
+    _only(args, "grant_id", "revision", "upload_id")
+    return {**_grant_ref(args), "upload_id": _upload_id(args)}
 
 
 def _suggestions_args(args: dict) -> dict:
@@ -594,6 +668,13 @@ PEER = _table(
     ("input.send", _send_args, inputs.input_send),
     # What became of one of the caller's own messages (#2061): a read, no text.
     ("input.status", _status_args, inputs.input_status),
+    # Send now and files for the next message (#2518), answered by the OWNER at level `send`.
+    # Offered in the snapshot's `tools`: a guest calls them only when its owner lists them.
+    ("input.send_now", _send_now_args, inputs.input_send_now),
+    ("input.upload_begin", _upload_begin_args, inputs.input_upload_begin),
+    ("input.upload_chunk", _upload_chunk_args, inputs.input_upload_chunk),
+    ("input.upload_end", _upload_ref_args, inputs.input_upload_end),
+    ("input.upload_cancel", _upload_ref_args, inputs.input_upload_cancel),
     # Working together (#2059), answered by the OWNER. None of them changes a grant.
     ("access.request", _access_request_args, together.access_request),
     ("access.status", _access_status_args, together.access_status),

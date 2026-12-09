@@ -192,7 +192,7 @@ def test_a_store_at_5_to_9_takes_the_proposal_tables_after_a_backup_and_keeps_it
     st = store.Store(d)
     assert st.library_proposals() == [] and st.library_outbox() == []
     con = sqlite3.connect(db)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 12
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 13
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"library_proposals", "library_outbox", "library_grants", "variable_mirrors"} <= tables
     mirror_cols = {r[1] for r in con.execute("PRAGMA table_info(variable_mirrors)")}

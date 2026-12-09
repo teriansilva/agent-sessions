@@ -346,6 +346,31 @@ def commit_staged(staged: StagedUpload, filename: str | None) -> Path:
         return _commit_locked(staged, safe, stamp)
 
 
+def commit_staged_as(staged: StagedUpload, basename: str) -> Path:
+    """Install a staged upload under exactly ``basename``, a name its caller owns (#2518 review
+    9564: a peer upload's name carries its upload id, so no other upload can hold it, and the
+    caller journals it once, before this). The link is atomic and never replaces: an existing
+    name raises ``FileExistsError`` (only the owner's own earlier attempt can hold it). The
+    staging name goes either way."""
+    if basename in (".", "..") or not STORED_RE.fullmatch(basename):
+        raise ValueError("not a stored-upload name")
+    with staged._lock:
+        if staged._done:
+            raise HTTPException(status_code=409, detail="the upload was abandoned")
+        try:
+            staged._fh.close()
+            os.link(
+                staged.name,
+                basename,
+                src_dir_fd=staged._dir_fd,
+                dst_dir_fd=staged._dir_fd,
+                follow_symlinks=False,
+            )
+            return uploads_dir() / basename
+        finally:
+            staged.discard()
+
+
 def _commit_locked(staged: StagedUpload, safe: str, stamp: str) -> Path:
     try:
         staged._fh.close()

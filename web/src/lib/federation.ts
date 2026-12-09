@@ -610,6 +610,13 @@ export interface RemoteSnapshot {
   owner_present?: boolean;
   /** Who settled the newest requests (#2059). Untrusted: read through `cleanDecisions`. */
   decisions?: unknown;
+  /** The engine takes pictures / any file (#2518). */
+  images?: boolean;
+  files?: boolean;
+  /** What the owner offers a `send` peer beyond text (#2518): only a listed tool is drawn. */
+  tools?: string[];
+  /** This share's own finished uploads the owner still holds unsent, by handle (#2518). */
+  held_uploads?: string[];
 }
 
 export interface RemoteEventPage {
@@ -1451,6 +1458,8 @@ const REFUSED_CODES: Record<number, readonly string[]> = {
   409: ["conflict", "not_pending"],
   413: ["too_large"],
   422: ["invalid", "not_possible"],
+  // A file the owner no longer holds (#2518): refused before anything was recorded.
+  410: ["expired"],
 };
 
 export function writeFailure(status: number, code: unknown): WriteFailure {

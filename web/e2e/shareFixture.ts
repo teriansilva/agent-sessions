@@ -254,6 +254,14 @@ export class FakeShare {
   notifications: Json[] = [];
   /** This instance's suggestions per remote grant, as the owner lists them (no text). */
   own: Record<string, Json[]> = {};
+  /** The owner's model of this instance's uploads (#2518), by handle. */
+  uploads: Record<string, { grant: string; key: string; size: number; received: number; state: string }> = {};
+  /** Every queued turn Send now was pressed for (#2518), in order. */
+  sendNows: string[] = [];
+  /** The handles a grant holds unsent, as its snapshot's `held_uploads` says. */
+  heldUploads(grant: string): string[] {
+    return Object.keys(this.uploads).filter((k) => this.uploads[k].grant === grant && this.uploads[k].state === "held");
+  }
   /** How a write to a remote session is answered; `undefined` = the default below. */
   onWrite: (kind: "suggest" | "turns" | "withdraw", grant: string, body: Json | null, n: number) => Answer | undefined =
     () => undefined;
@@ -622,7 +630,9 @@ export class FakeShare {
       }
       return json({ detail: "not mocked" }, 404);
     }
-    const body = (req.postDataJSON() ?? null) as Json | null;
+    // An upload slice (#2518) is raw bytes: recorded by size, never parsed as JSON.
+    const raw = req.headers()["content-type"] === "application/octet-stream";
+    const body = (raw ? { bytes: req.postDataBuffer()?.length ?? 0 } : (req.postDataJSON() ?? null)) as Json | null;
     this.writes.push({ method, path, body, csrf: req.headers()["x-csrf-token"] });
     if (req.headers()["x-csrf-token"] !== CSRF) return json({ detail: "bad csrf" }, 403);
     const refusal = this.refuse[`${method} ${path}`];
@@ -808,6 +818,52 @@ export class FakeShare {
         ];
       } else Object.assign(row, { state: "rejected", end_reason: "rejected" });
       return json({ suggestion: row });
+    }
+    // ---- files and Send now on a shared session (#2518): the owner's model ----
+    if (method === "POST" && (m = path.match(/^\/remote\/([^/]+)\/([^/]+)\/uploads$/))) {
+      const grant = m[2];
+      const key = String(body?.client_key);
+      const known = Object.values(this.uploads).find((u) => u.grant === grant && u.key === key);
+      const up =
+        known ??
+        (this.uploads[`up${Object.keys(this.uploads).length + 1}`.padEnd(22, "u")] = {
+          grant,
+          key,
+          size: Number(body?.size),
+          received: 0,
+          state: "receiving",
+        });
+      const id = Object.keys(this.uploads).find((k) => this.uploads[k] === up)!;
+      return json({ upload_id: id, received: up.received }, 201);
+    }
+    if (method === "POST" && (m = path.match(/^\/remote\/([^/]+)\/([^/]+)\/uploads\/([^/]+)$/))) {
+      const up = this.uploads[m[3]];
+      if (!up || up.grant !== m[2]) return json({ detail: "that attachment expired — re-attach it", code: "expired" }, 410);
+      if (Number(url.searchParams.get("offset")) === up.received) up.received += Number(body?.bytes ?? 0);
+      return json({ received: up.received });
+    }
+    if (method === "POST" && (m = path.match(/^\/remote\/([^/]+)\/([^/]+)\/uploads\/([^/]+)\/(end|cancel)$/))) {
+      const up = this.uploads[m[3]];
+      if (m[4] === "cancel") {
+        if (up && up.grant === m[2] && up.state !== "sent") up.state = "dropped";
+        return json({});
+      }
+      if (!up || up.grant !== m[2] || up.received !== up.size)
+        return json({ detail: "that attachment expired — re-attach it", code: "expired" }, 410);
+      if (up.state === "receiving") up.state = "held";
+      return json({ handle: m[3], size: up.size });
+    }
+    if (method === "POST" && (m = path.match(/^\/remote\/([^/]+)\/([^/]+)\/send-now$/))) {
+      this.sendNows.push(String(body?.queued_turn_id));
+      return json({ sent: true }, 202);
+    }
+    if (method === "POST" && (m = path.match(/^\/remote\/([^/]+)\/([^/]+)\/turns$/)) && body?.attachments) {
+      // A message's files: each held by this grant, else the whole message is refused.
+      const grant = m[2];
+      const handles = (body.attachments as string[]) ?? [];
+      const ok = handles.every((h) => this.uploads[h]?.grant === grant && this.uploads[h].state === "held");
+      if (!ok) return json({ detail: "that attachment expired — re-attach it", code: "expired" }, 410);
+      handles.forEach((h) => (this.uploads[h].state = "sent"));
     }
     if (method === "POST" && (m = path.match(/^\/remote\/([^/]+)\/([^/]+)\/(suggest|turns)$/))) {
       const [, , grant, kind] = m as unknown as [string, string, string, "suggest" | "turns"];

@@ -29,6 +29,8 @@ field together), under the channel's 256 KiB cap. One oversized turn or request 
 guarantee, :func:`_enforce` is.
 
 Images are not served to a peer in this phase: an attachment carries its name and type only.
+A ``send`` peer's snapshot lists the ``tools`` this owner offers it (#2518: ``send_now``,
+``upload``) and the handles of its own unsent uploads (``held_uploads``).
 
 ``share.leave`` (#2201) is the one verb here that writes: the peer gives up a grant it holds.
 It reads no session and returns no data; :func:`share_leave` says how it is fenced.
@@ -51,7 +53,7 @@ import logging
 from .. import chat_store, engines, metadata, prefs, share_api, shares, template_secrets
 from .. import structured_runtime as runtime
 from . import channel as ch
-from . import grants, notices, offers, presence, store
+from . import grants, notices, offers, presence, store, uploads
 
 log = logging.getLogger(__name__)
 
@@ -538,6 +540,13 @@ async def session_snapshot(channel: ch.Channel, args: dict) -> dict:
         decisions = share_api.decision_views(decided, viewer=grant.principal)
         if decisions:
             view["decisions"] = decisions
+        if store.level_includes(grant.level, "send"):
+            # What this owner offers a `send` peer beyond text (#2518): the guest draws a tool
+            # only when it is listed here, so it never calls a verb an older owner lacks. And
+            # which of its finished uploads it still holds unsent (Restore marks the rest
+            # expired), by handle: this grant's own, nothing about anyone else's.
+            view["tools"] = list(uploads.TOOLS)
+            view["held_uploads"] = fed.store.held_peer_uploads(grant.grant_id)
         return fit_snapshot(view)
 
     answer = await _projected(build)
@@ -659,6 +668,8 @@ async def _leave(fed, peer_id: str, grant_id: str, revision: int) -> str:
         return NO_GRANT
     fed.watching.forget(grant.grant_id)  # presence is only under a live grant
     fed.background(asyncio.to_thread(notices.announce_left, fed.store, grant))
+    # Its unsent files and transfers go with it (#2518).
+    fed.background(uploads.drop_grant(fed, grant.grant_id))
     # Best effort and no data: should the answer below be lost, the peer reads the list again.
     fed.notify_share_changed(peer_id)
     return LEFT

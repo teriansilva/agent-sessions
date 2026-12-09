@@ -148,6 +148,8 @@ import asyncio
 import contextlib
 import json
 import math
+import os
+import re
 import uuid
 
 from fastapi import Depends, FastAPI, Request, WebSocket
@@ -173,6 +175,7 @@ from ..federation import (
     sharing,
     store,
     together,
+    uploads,
 )
 from ..federation.service import Federation, FederationError
 
@@ -232,6 +235,10 @@ _READ_STATUS = {
     "owner_only": 403,
     "not_pending": 409,
     "not_possible": 422,
+    # Files and Send now on a shared session (#2518).
+    "expired": 410,
+    "full": 429,
+    "not_mine": 403,
 }
 _READ_DETAIL = {
     sharing.NO_GRANT: "this session is not shared with this instance",
@@ -251,6 +258,9 @@ _READ_DETAIL = {
     "owner_only": "only the operator of that instance can give that answer",
     "not_pending": "that request is no longer waiting for an answer",
     "not_possible": "that isn't possible for this kind of share",
+    "expired": "that attachment expired — re-attach it",
+    "full": "this share has uploaded enough files",
+    "not_mine": "you can only send your own message now",
 }
 
 
@@ -291,6 +301,39 @@ def _message(body: dict, *allowed: str) -> dict:
             raise FederationError("invalid", "actor must be a short label")
         out["actor"] = actor
     return out
+
+
+#: The bytes one upload request from the browser carries (#2518): this instance forwards them to
+#: the owner in ``uploads.CHUNK_MAX`` chunks, paced, so one request is a second or two of work.
+UPLOAD_SLICE_MAX = 64 * 1024
+#: The extension a file keeps on its way to the owner; its name never leaves this instance.
+_EXT_RE = re.compile(r"\.[A-Za-z0-9]{1,10}")
+
+
+async def _slice(request: Request) -> bytes:
+    """One upload slice: the raw body, at most :data:`UPLOAD_SLICE_MAX` bytes, never empty."""
+    declared = request.headers.get("content-length", "")
+    if declared.isascii() and declared.isdigit() and int(declared) > UPLOAD_SLICE_MAX:
+        raise FederationError("too_large", "an upload slice is at most 64 KiB", status=413)
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > UPLOAD_SLICE_MAX:
+            raise FederationError("too_large", "an upload slice is at most 64 KiB", status=413)
+        chunks.append(chunk)
+    if not total:
+        raise FederationError("invalid", "an upload slice has bytes")
+    return b"".join(chunks)
+
+
+def _file_ext(name: object) -> str:
+    """The plain extension of the browser's file name, or nothing. An image's is not kept: the
+    owner names a picture by what its bytes are."""
+    if not isinstance(name, str) or len(name) > 512:
+        return ""
+    ext = os.path.splitext(name)[1]
+    return ext.lower() if _EXT_RE.fullmatch(ext) and uploads.valid_ext(ext.lower()) else ""
 
 
 def _client_key(body: dict) -> str:
@@ -630,6 +673,8 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
     async def federation_grant_revoke(grant_id: str) -> JSONResponse:
         async def run() -> dict:
             grant = await asyncio.to_thread(grants.revoke, federation.store, grant_id)
+            # Its peer's unsent files and transfers go with it (#2518).
+            federation.background(uploads.drop_grant(federation, grant.grant_id))
             return await _changed(grant)
 
         return await guarded(run)()
@@ -935,12 +980,23 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         async def run() -> dict:
             _remote_ids(peer_id, grant_id)
             body = await _body(request)
-            extra = _message(body, "expected_revision")
+            extra = _message(body, "expected_revision", "attachments")
             expected = body.get("expected_revision")
             if expected is not None:
                 if type(expected) is not int or not 0 <= expected <= grants.REVISION_MAX:
                     raise FederationError("invalid", "expected_revision must be an integer")
                 extra["expected_revision"] = expected
+            handles = body.get("attachments")
+            if handles is not None:
+                # Handles the owner gave this instance for finished uploads (#2518).
+                if (
+                    not isinstance(handles, list)
+                    or len(handles) > uploads.ATTACHMENTS_MAX
+                    or not all(grants.valid_grant_id(h) for h in handles)
+                ):
+                    raise FederationError("invalid", "attachments must be upload handles")
+                if handles:
+                    extra["attachments"] = handles
             return await remote.read(
                 federation,
                 peer_id,
@@ -954,6 +1010,136 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             )
 
         return await guarded(run, 202)()
+
+    # ── remote: files and Send now on a session a peer shares (#2518) ──
+    # Called only when the owner lists the tool in its snapshot (`tools`): an owner on an older
+    # build does not know these verbs, and an unknown verb counts against the channel.
+    @app.post(
+        f"{PREFIX}/remote/{{peer_id}}/{{grant_id}}/send-now",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def federation_remote_send_now(
+        peer_id: str, grant_id: str, request: Request
+    ) -> JSONResponse:
+        async def run() -> dict:
+            _remote_ids(peer_id, grant_id)
+            body = await _body(request)
+            _only(body, "queued_turn_id")
+            queued = body.get("queued_turn_id")
+            if not chat_store.valid_turn_id(queued):
+                raise FederationError("invalid", "queued_turn_id must be a turn id")
+            return await remote.read(
+                federation,
+                peer_id,
+                grant_id,
+                "input.send_now",
+                {"queued_turn_id": queued},
+                check=remote.check_sent_now,
+                timeout=remote.INPUT_CALL_TIMEOUT_S,
+                retry=False,  # a write: never repeated
+            )
+
+        return await guarded(run, 202)()
+
+    @app.post(
+        f"{PREFIX}/remote/{{peer_id}}/{{grant_id}}/uploads",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def federation_remote_upload_begin(
+        peer_id: str, grant_id: str, request: Request
+    ) -> JSONResponse:
+        """Begin (or find again, by the browser's retry key) one file for the next message. The
+        answer says how many bytes the owner has: a browser that lost an answer resumes there.
+        The file's name stays here; only its plain extension goes to the owner."""
+
+        async def run() -> dict:
+            _remote_ids(peer_id, grant_id)
+            body = await _body(request)
+            _only(body, "client_key", "name", "size")
+            size = body.get("size")
+            if type(size) is not int or not 1 <= size <= uploads.MAX_FILE_BYTES:
+                raise FederationError(
+                    "too_large", "a file for another instance is at most 5 MiB", status=413
+                )
+            return await remote.read(
+                federation,
+                peer_id,
+                grant_id,
+                "input.upload_begin",
+                {
+                    "client_key": _client_key(body),
+                    "size": size,
+                    "ext": _file_ext(body.get("name")),
+                },
+                check=remote.check_upload_begun,
+                retry=False,  # a write: never repeated (a repeat by the browser is safe)
+            )
+
+        return await guarded(run, 201)()
+
+    @app.post(
+        f"{PREFIX}/remote/{{peer_id}}/{{grant_id}}/uploads/{{upload_id}}",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def federation_remote_upload_slice(
+        peer_id: str, grant_id: str, upload_id: str, request: Request, offset: str | None = None
+    ) -> JSONResponse:
+        """Up to 64 KiB of one file, from byte ``offset``, as the raw body. Forwarded in paced
+        chunks; the answer is what the owner has received."""
+
+        async def run() -> dict:
+            _remote_ids(peer_id, grant_id)
+            if not grants.valid_grant_id(upload_id):
+                raise FederationError("expired", _READ_DETAIL["expired"], status=410)
+            at = _query_int(offset, "offset", default=-1, low=0, high=uploads.MAX_FILE_BYTES)
+            if at < 0:
+                raise FederationError("invalid", "offset is required")
+            data = await _slice(request)
+            return await remote.upload_slice(federation, peer_id, grant_id, upload_id, at, data)
+
+        return await guarded(run)()
+
+    async def _upload_ref(peer_id, grant_id, upload_id, verb, check) -> dict:
+        _remote_ids(peer_id, grant_id)
+        if not grants.valid_grant_id(upload_id):
+            raise FederationError("expired", _READ_DETAIL["expired"], status=410)
+        return await remote.read(
+            federation,
+            peer_id,
+            grant_id,
+            verb,
+            {"upload_id": upload_id},
+            check=check,
+            retry=False,  # a write: never repeated (both are safe to repeat by hand)
+        )
+
+    @app.post(
+        f"{PREFIX}/remote/{{peer_id}}/{{grant_id}}/uploads/{{upload_id}}/end",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def federation_remote_upload_end(
+        peer_id: str, grant_id: str, upload_id: str
+    ) -> JSONResponse:
+        async def run() -> dict:
+            return await _upload_ref(
+                peer_id, grant_id, upload_id, "input.upload_end", remote.check_upload_ended
+            )
+
+        return await guarded(run)()
+
+    @app.post(
+        f"{PREFIX}/remote/{{peer_id}}/{{grant_id}}/uploads/{{upload_id}}/cancel",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def federation_remote_upload_cancel(
+        peer_id: str, grant_id: str, upload_id: str
+    ) -> JSONResponse:
+        async def run() -> dict:
+            return await _upload_ref(
+                peer_id, grant_id, upload_id, "input.upload_cancel", remote.check_upload_cancelled
+            )
+
+        return await guarded(run)()
 
     @app.get(
         f"{PREFIX}/remote/{{peer_id}}/{{grant_id}}/suggestions", dependencies=[Depends(logged_in)]

@@ -8,7 +8,13 @@ Five verbs answer here (``verbs.py`` holds their validators and the table):
 * ``input.send``: deliver a message as a turn (grant level ``send``);
 * ``input.status``: what became of one of the caller's own messages, by its retry key (#2061):
   a read with no text. ``{"known": false}`` is "this grant has no such key NOW", never "it did
-  not arrive": a request still on its way is admitted after this answer.
+  not arrive": a request still on its way is admitted after this answer;
+* ``input.send_now`` (#2518): deliver one of THIS grant's queued messages into the running turn
+  now, as a public link's Send now does (grant level ``send``);
+* ``input.upload_begin`` / ``input.upload_chunk`` / ``input.upload_end`` / ``input.upload_cancel``
+  (#2518): a file for the next message, in chunks (grant level ``send``). The bytes, limits and
+  lifetime are :mod:`uploads`'; ``input.send`` names finished uploads by handle in
+  ``attachments``.
 
 **A suggestion's text goes nowhere but the store and the operator's screen.** It is not passed to
 the agent, to HQ, to a summary, to retrieval or to any model while it is pending or rejected. No
@@ -44,12 +50,14 @@ Everything a peer is told about a failure is a short code; the reasons stay in t
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import uuid
 
 from .. import orchestrator_ledger, share_guardrails
 from .. import structured_runtime as runtime
 from . import channel as ch
-from . import fence, grants, notices, sharing, store
+from . import fence, grants, notices, sharing, store, uploads
 
 log = logging.getLogger(__name__)
 
@@ -154,10 +162,13 @@ def _bound_note(st: store.Store, grant: store.Grant, operation_id: str) -> str:
 
 
 # ── input.send ────────────────────────────────────────────────────────
-def _admit_send(st: store.Store, peer_id: str, args: dict) -> tuple[store.Grant, str, str]:
+def _admit_send(
+    st: store.Store, peer_id: str, args: dict
+) -> tuple[store.Grant, str, str, list[str], list[str]]:
     """INSIDE the fence: the grant again (state, expiry, level, revision, the peer, the
-    session), no mission, then the operation looked up or minted and recorded with its author
-    and its agent-only note (#2518). Blocking."""
+    session), no mission, the message's files claimed (#2518: each one this grant holds, else the
+    whole message is ``expired``; ``made`` is what THIS attempt claimed), then the operation
+    looked up or minted and recorded with its author and its agent-only note (#2518). Blocking."""
     grant = grants.authorize(
         st, args["grant_id"], peer_id, args["revision"], kind=grants.KIND_API, need="send"
     )
@@ -166,6 +177,7 @@ def _admit_send(st: store.Store, peer_id: str, args: dict) -> tuple[store.Grant,
     try:
         if _held(grant.session_key):
             raise ch.VerbError(HELD)
+        names, made = uploads.claim(st, grant.grant_id, args["attachments"], args["client_key"])
         operation_id, _fresh = st.record_peer_turn(
             grant_id=grant.grant_id,
             session_key=grant.session_key,
@@ -178,7 +190,7 @@ def _admit_send(st: store.Store, peer_id: str, args: dict) -> tuple[store.Grant,
         note = _bound_note(st, grant, operation_id)
     except (grants.GrantError, store.StoreError):
         raise ch.VerbError(sharing.UNAVAILABLE) from None
-    return grant, operation_id, note
+    return grant, operation_id, note, names, made
 
 
 def _record_delivery(st: store.Store, grant: store.Grant, operation_id: str, handoff, actor: str):
@@ -205,7 +217,9 @@ async def _send(fed, peer_id: str, args: dict) -> dict:
     st = fed.store
 
     async def body() -> dict:
-        grant, operation_id, note = await asyncio.to_thread(_admit_send, st, peer_id, args)
+        grant, operation_id, note, names, made = await asyncio.to_thread(
+            _admit_send, st, peer_id, args
+        )
         try:
             handoff = await _submit(
                 grant.session_key,
@@ -213,9 +227,24 @@ async def _send(fed, peer_id: str, args: dict) -> dict:
                 args["text"],
                 expected_revision=args["expected_revision"],
                 preamble=note,
+                attachments=names or None,
             )
         except runtime.StructuredError as exc:
+            if made and exc.status < 500:
+                # Refused before admission: no turn holds what THIS attempt claimed, so those files
+                # go with the peer's next message instead. A claim the key already held (an
+                # earlier attempt, outcome unknown) stays for `uploads.reconcile`.
+                with contextlib.suppress(store.StoreError):
+                    await asyncio.to_thread(
+                        st.release_peer_uploads, grant.grant_id, args["client_key"], made
+                    )
             raise sharing._runtime_refusal(exc) from None
+        # Any other failure (a timeout, a lost client) propagates and leaves the claims open.
+        if names:
+            try:
+                await asyncio.to_thread(st.settle_peer_uploads, grant.grant_id, args["client_key"])
+            except store.StoreError:
+                log.error("federation: a peer turn's files could not be marked sent")
         await asyncio.to_thread(_record_delivery, st, grant, operation_id, handoff, args["actor"])
         return {"operation_id_known": True, "handoff": handoff}
 
@@ -255,6 +284,118 @@ async def input_send(channel: ch.Channel, args: dict) -> dict:
     grant = await sharing._authorize(fed, peer_id, args, kind=grants.KIND_API, need="send")
     await _refuse_held(grant.session_key)  # early and cheap; decided again inside the fence
     answer = await _send(fed, peer_id, args)
+    # The second check, directly before the answer is returned: nothing may wait after it.
+    await sharing._authorize(fed, peer_id, args, kind=grants.KIND_API, need="send")
+    return answer
+
+
+# ── input.send_now (#2518) ────────────────────────────────────────────
+async def _send_now(fed, grant: store.Grant, queued: str) -> None:
+    """Push THIS grant's queued message into the running turn, under the grant's fence. Only a
+    message this grant sent (``mine``, the check ``public_send_now`` makes per link) qualifies:
+    the operator's, another peer's or a link's queued message is not this peer's to push ahead,
+    and neither is a text the operator edited (its author entry carries no grant)."""
+    try:
+        snap = await runtime.snapshot(grant.session_key)
+    except runtime.StructuredError as exc:
+        raise sharing._runtime_refusal(exc) from None
+    authors = await sharing._authors(fed, grant.session_key)
+    mine = {
+        t.get("turn_id")
+        for t in snap.get("turns") or []
+        if (authors.get(t.get("operation_id")) or {}).get("share_id") == grant.grant_id
+    }
+    if queued not in mine:
+        raise ch.VerbError("not_mine")
+    active = snap.get("active_turn")
+    native = snap.get("native") or {}
+    if not active and native.get("send_now_background") == "interrupt":
+        active = native.get("background_turn")
+    if not active:
+        raise ch.VerbError("conflict")  # nothing is running to send it into
+
+    async def body() -> None:
+        def recheck() -> None:
+            # Inside the fence: the grant again, and no mission.
+            again = grants.authorize(
+                fed.store,
+                grant.grant_id,
+                grant.peer_id,
+                grant.revision,
+                kind=grants.KIND_API,
+                need="send",
+            )
+            if again is None:
+                raise ch.VerbError(sharing.NO_GRANT)
+            if _held(grant.session_key):
+                raise ch.VerbError(HELD)
+
+        await asyncio.to_thread(recheck)
+        try:
+            await runtime.send_now(
+                grant.session_key,
+                operation_id=str(uuid.uuid4()),
+                turn_id=active,
+                queued_turn_id=queued,
+            )
+        except runtime.StructuredError as exc:
+            raise sharing._runtime_refusal(exc) from None
+
+    try:
+        async with asyncio.timeout(ANSWER_WAIT_S):
+            await fence.run_fenced(fed.store.directory, grant.grant_id, body)
+    except TimeoutError:
+        raise ch.VerbError(TIMEOUT) from None
+    except fence.FenceBusy:
+        raise ch.VerbError(BUSY) from None
+    except grants.GrantError:
+        raise ch.VerbError(sharing.UNAVAILABLE) from None
+
+
+async def input_send_now(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+    grant = await sharing._authorize(fed, peer_id, args, kind=grants.KIND_API, need="send")
+    await _refuse_held(grant.session_key)
+    await _send_now(fed, grant, args["queued_turn_id"])
+    answer = {"sent": True}
+    # The second check, directly before the answer is returned: nothing may wait after it.
+    await sharing._authorize(fed, peer_id, args, kind=grants.KIND_API, need="send")
+    return answer
+
+
+# ── input.upload_* (#2518) ────────────────────────────────────────────
+async def input_upload_begin(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+    grant = await sharing._authorize(fed, peer_id, args, kind=grants.KIND_API, need="send")
+    await _refuse_held(grant.session_key)
+    answer = await uploads.begin(fed, grant, args)
+    # The second check, directly before the answer is returned: nothing may wait after it.
+    await sharing._authorize(fed, peer_id, args, kind=grants.KIND_API, need="send")
+    return answer
+
+
+async def input_upload_chunk(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+    grant = await sharing._authorize(fed, peer_id, args, kind=grants.KIND_API, need="send")
+    answer = await uploads.chunk(fed, grant, args)
+    # The second check, directly before the answer is returned: nothing may wait after it.
+    await sharing._authorize(fed, peer_id, args, kind=grants.KIND_API, need="send")
+    return answer
+
+
+async def input_upload_end(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+    grant = await sharing._authorize(fed, peer_id, args, kind=grants.KIND_API, need="send")
+    answer = await uploads.end(fed, grant, args)
+    # The second check, directly before the answer is returned: nothing may wait after it.
+    await sharing._authorize(fed, peer_id, args, kind=grants.KIND_API, need="send")
+    return answer
+
+
+async def input_upload_cancel(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+    grant = await sharing._authorize(fed, peer_id, args, kind=grants.KIND_API, need="send")
+    answer = await uploads.abandon(fed, grant, args)
     # The second check, directly before the answer is returned: nothing may wait after it.
     await sharing._authorize(fed, peer_id, args, kind=grants.KIND_API, need="send")
     return answer

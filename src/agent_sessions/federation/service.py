@@ -77,6 +77,7 @@ from . import (
     store,
     terminal,
     together,
+    uploads,
     verbs,
 )
 
@@ -491,6 +492,8 @@ class Federation:
         self.waits: dict[str, int] = {}
         #: A peer's deliveries in flight in this process (`inputs.DELIVERIES_PER_PEER`).
         self.deliveries: dict[str, int] = {}
+        #: The peer uploads this process is receiving (#2518, :mod:`uploads`).
+        self.uploads = uploads.Transfers()
         #: Parked `terminal.frame` waits per peer (`terminal.FRAME_WAITS_PER_PEER` bounds it),
         #: and the shared renders of the terminal screens peers watch (#2056).
         self.frame_waits: dict[str, int] = {}
@@ -1730,6 +1733,11 @@ class Federation:
             # Approvals whose grant ended are withdrawn, and the bell rows of suggestions that
             # are no longer pending go (also for a change another process wrote).
             await inputs.settle_ended(self)
+            # Peer uploads (#2518): a send whose outcome was never learned is settled; idle
+            # transfers end; unsent files of ended grants, those unsent for a day, and those whose
+            # delete did not finish go.
+            await uploads.reconcile(self)
+            await uploads.sweep(self)
             # Peer decisions a crash or a lost answer left without an outcome get the one the
             # journal holds (never a second call), and peers that may answer are told when a
             # session's pending requests changed (#2059).

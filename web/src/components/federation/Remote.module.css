@@ -259,6 +259,17 @@
   background: var(--bg-1);
   border-top: 1px solid var(--border);
 }
+/* Above a shared session's composer (#2518): sent messages with Restore, the files for the next
+ * message, and the tools. The composer under it keeps its own edge off. */
+.composerTray {
+  flex: none;
+  padding: var(--sp-2) var(--sp-2) 0;
+  background: var(--bg-1);
+  border-top: 1px solid var(--border);
+}
+.composerTray + .composer {
+  border-top: none;
+}
 .composerOff {
   background: color-mix(in srgb, var(--text-1) 4%, var(--bg-1));
 }

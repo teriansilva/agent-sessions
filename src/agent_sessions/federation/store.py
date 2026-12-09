@@ -77,7 +77,7 @@ import threading
 import time
 import unicodedata
 import uuid
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -85,7 +85,7 @@ from . import fence, identity
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 BUSY_TIMEOUT_MS = 5000
 #: How long the pre-migration backup (`_backup`) keeps retrying a source it cannot lock (#2240).
 #: Without it SQLite's backup retries a busy source with no end of its own, so with no request
@@ -857,6 +857,35 @@ _SCHEMA_V12 = (
     "CREATE INDEX repo_outbox_by_repo ON repo_outbox (peer_id, repo_id, created_at)",
 )
 
+# Schema 13 (#2518 P2; 9-12 went to #2500/#2128/#2347): files a peer uploads under a `send`
+# grant, owner side. `input.upload_begin` mints a row (`receiving`); it is `held` once its bytes
+# are complete and stored, `claimed` while a send that names it has an open outcome, `sent` once
+# that send was admitted, and `dropping` then `dropped` when it is deleted unsent (only a
+# confirmed delete reaches `dropped`). The bytes live in the uploads folder under `stored`; while
+# receiving, in a staging file this process holds. A dropped row stays: it still counts against
+# the grant, and a send that names it is refused as expired. ``peer-uploads.md`` has the rules.
+_SCHEMA_V13 = (
+    """
+    CREATE TABLE peer_uploads (
+        upload_id TEXT PRIMARY KEY,
+        grant_id TEXT NOT NULL,
+        client_key TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        -- receiving -> held -> claimed (a send's outcome is open) -> sent (admitted), or back to
+        -- held (refused, or reconciled as never admitted); held -> dropping (no longer
+        -- attachable) -> dropped (only once the file is confirmed gone).
+        state TEXT NOT NULL CHECK (state IN
+            ('receiving', 'held', 'claimed', 'sent', 'dropping', 'dropped')),
+        stored TEXT,
+        sent_key TEXT,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL,
+        UNIQUE (grant_id, client_key)
+    )
+    """,
+    "CREATE INDEX peer_uploads_state ON peer_uploads (state, updated_at)",
+)
+
 
 class StoreError(RuntimeError):
     def __init__(self, message: str, status: int = 500) -> None:
@@ -991,6 +1020,13 @@ class NotGranted(StoreError):
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason, status=404)
+
+
+class UploadsFull(StoreError):
+    """The grant has made as many uploads as it may (#2518)."""
+
+    def __init__(self) -> None:
+        super().__init__("this share has uploaded enough files", status=429)
 
 
 class Full(StoreError):
@@ -1890,6 +1926,7 @@ class Store:
                     (10, _SCHEMA_V10),
                     (11, _SCHEMA_V11),
                     (12, _SCHEMA_V12),
+                    (13, _SCHEMA_V13),
                 ):
                     if v < step:
                         for stmt in statements:
@@ -3170,6 +3207,342 @@ class Store:
             "state": row["state"],
             "handoff": row["handoff"],
         }
+
+    # ── peer uploads (#2518 P2), owner side ───────────────────────────
+    def begin_peer_upload(
+        self,
+        *,
+        grant_id: str,
+        client_key: str,
+        size: int,
+        limit: int,
+        now: float | None = None,
+    ) -> tuple[dict, bool]:
+        """The upload a peer begins under ``grant_id`` with ``client_key``: ``(row, fresh)``. The
+        same key on the same grant returns the same row (a retried begin, across a restart too),
+        whatever size it now names. A fresh one is refused with :class:`UploadsFull` when the grant
+        has already made ``limit`` uploads (a dropped one counts; a cancelled transfer does not)."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            row = con.execute(
+                "SELECT * FROM peer_uploads WHERE grant_id = ? AND client_key = ?",
+                (grant_id, client_key),
+            ).fetchone()
+            if row is not None:
+                return dict(row), False
+            made = con.execute(
+                "SELECT COUNT(*) FROM peer_uploads WHERE grant_id = ?", (grant_id,)
+            ).fetchone()[0]
+            if made >= limit:
+                raise UploadsFull()
+            upload_id = new_grant_id()
+            con.execute(
+                "INSERT INTO peer_uploads (upload_id, grant_id, client_key, size, state,"
+                " created_at, updated_at) VALUES (?, ?, ?, ?, 'receiving', ?, ?)",
+                (upload_id, grant_id, client_key, size, now, now),
+            )
+            out = con.execute(
+                "SELECT * FROM peer_uploads WHERE upload_id = ?", (upload_id,)
+            ).fetchone()
+            return dict(out), True
+
+    def peer_upload(self, grant_id: str, upload_id: str) -> dict | None:
+        """One upload, only as the grant that made it: another grant's id is not found."""
+        if not self.db_path.exists():
+            return None
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT * FROM peer_uploads WHERE grant_id = ? AND upload_id = ?",
+                (grant_id, upload_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def restart_peer_upload(self, upload_id: str, *, now: float | None = None) -> None:
+        """A receiving upload whose staging file this process does not hold (a restart): its
+        bytes start again from zero under the same id."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            con.execute(
+                "UPDATE peer_uploads SET updated_at = ?"
+                " WHERE upload_id = ? AND state = 'receiving'",
+                (now, upload_id),
+            )
+
+    def journal_peer_upload(self, upload_id: str, stored: str, *, now: float | None = None) -> bool:
+        """Record the ONE name a receiving upload is about to be installed under (reviews 9562,
+        9564), before the file exists under it. The name carries the upload id
+        (``uploads.owned_name``), so no other upload can hold it. A failure or a crash before
+        :meth:`finish_peer_upload` then leaves a receiving row naming a file only this upload can
+        own, and whoever forgets that row deletes the file first. False when the row is no longer
+        receiving, or already names another file: the caller installs nothing."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            return bool(
+                con.execute(
+                    "UPDATE peer_uploads SET stored = ?, updated_at = ?"
+                    " WHERE upload_id = ? AND state = 'receiving'"
+                    " AND (stored IS NULL OR stored = ?)",
+                    (stored, now, upload_id, stored),
+                ).rowcount
+            )
+
+    def clear_peer_upload_journal(self, upload_id: str, stored: str) -> None:
+        """The file a crashed install left under ``stored`` is confirmed gone: the receiving row
+        names nothing again (its transfer starts over)."""
+        with self._write() as con:
+            con.execute(
+                "UPDATE peer_uploads SET stored = NULL"
+                " WHERE upload_id = ? AND stored = ? AND state = 'receiving'",
+                (upload_id, stored),
+            )
+
+    def finish_peer_upload(self, upload_id: str, stored: str, *, now: float | None = None) -> bool:
+        """``receiving → held`` with the stored name. False when the row is no longer receiving
+        (cancelled, or dropped because its grant ended): the caller deletes the file."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            return bool(
+                con.execute(
+                    "UPDATE peer_uploads SET state = 'held', stored = ?, updated_at = ?"
+                    " WHERE upload_id = ? AND state = 'receiving'",
+                    (stored, now, upload_id),
+                ).rowcount
+            )
+
+    def cancel_peer_upload(self, grant_id: str, upload_id: str, *, now: float | None = None):
+        """The peer takes an upload back: a receiving one is forgotten (it never counted), a held
+        one starts dropping. Returns ``(upload_id, stored)`` to delete (then
+        :meth:`finish_peer_drop`), also for one already dropping, or ``None``. A claimed or sent
+        one stays."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            row = con.execute(
+                "SELECT state, stored FROM peer_uploads WHERE grant_id = ? AND upload_id = ?",
+                (grant_id, upload_id),
+            ).fetchone()
+            if row is None:
+                return None
+            if row["state"] == "receiving" and not row["stored"]:
+                con.execute("DELETE FROM peer_uploads WHERE upload_id = ?", (upload_id,))
+                return None
+            if row["state"] in ("receiving", "held"):  # a receiving one names a crashed install
+                con.execute(
+                    "UPDATE peer_uploads SET state = 'dropping', updated_at = ?"
+                    " WHERE upload_id = ? AND state IN ('receiving', 'held')",
+                    (now, upload_id),
+                )
+            if row["state"] in ("receiving", "held", "dropping"):
+                return upload_id, row["stored"]
+            return None
+
+    def claim_peer_uploads(
+        self, grant_id: str, upload_ids: list[str], client_key: str, *, now: float | None = None
+    ) -> tuple[list[str], list[str]] | None:
+        """ONE transaction, before a send is recorded and submitted: every named upload of this
+        grant is ``held`` (it becomes ``claimed`` by ``client_key``), or is already claimed or
+        sent by this same retry key. Returns ``(names, made)``: the stored names in order, and the
+        upload ids THIS call claimed, which are the only ones a refusal of this attempt gives
+        back (a claim the key already held, from an attempt whose outcome is unknown, stays).
+        ``None``, and nothing changed, when any upload is not so (unknown, another grant's,
+        dropping or dropped, still receiving, or claimed or sent by another message)."""
+        now = time.time() if now is None else now
+        if not upload_ids:
+            return [], []
+        with self._write() as con:
+            names: list[str] = []
+            for upload_id in upload_ids:
+                row = con.execute(
+                    "SELECT state, stored, sent_key FROM peer_uploads"
+                    " WHERE grant_id = ? AND upload_id = ?",
+                    (grant_id, upload_id),
+                ).fetchone()
+                ok = row is not None and (
+                    row["state"] == "held"
+                    or (row["state"] in ("claimed", "sent") and row["sent_key"] == client_key)
+                )
+                if not ok:
+                    return None  # nothing was written yet
+                names.append(row["stored"])
+            made = [
+                u
+                for u in dict.fromkeys(upload_ids)
+                if con.execute(
+                    "UPDATE peer_uploads SET state = 'claimed', sent_key = ?, updated_at = ?"
+                    " WHERE grant_id = ? AND upload_id = ? AND state = 'held'",
+                    (client_key, now, grant_id, u),
+                ).rowcount
+            ]
+            return names, made
+
+    def settle_peer_uploads(self, grant_id: str, client_key: str, *, now: float | None = None):
+        """The message keyed ``client_key`` was admitted: every upload it claimed is ``sent``,
+        kept for good (the transcript names it). Idempotent."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            con.execute(
+                "UPDATE peer_uploads SET state = 'sent', updated_at = ?"
+                " WHERE grant_id = ? AND sent_key = ? AND state = 'claimed'",
+                (now, grant_id, client_key),
+            )
+
+    def release_peer_uploads(
+        self,
+        grant_id: str,
+        client_key: str,
+        upload_ids: list[str] | None = None,
+        *,
+        now: float | None = None,
+    ) -> None:
+        """The message keyed ``client_key`` was refused before admission (``upload_ids``: only
+        what that attempt claimed) or, reconciled, never reached the session (``None``: every
+        claim of the key). They are held again, so the same files can go with the next message,
+        and fall to the unsent sweep or the grant's end like any other. A sent one stays sent."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            if upload_ids is None:
+                con.execute(
+                    "UPDATE peer_uploads SET state = 'held', sent_key = NULL, updated_at = ?"
+                    " WHERE grant_id = ? AND sent_key = ? AND state = 'claimed'",
+                    (now, grant_id, client_key),
+                )
+            else:
+                con.executemany(
+                    "UPDATE peer_uploads SET state = 'held', sent_key = NULL, updated_at = ?"
+                    " WHERE grant_id = ? AND sent_key = ? AND upload_id = ? AND state = 'claimed'",
+                    [(now, grant_id, client_key, u) for u in upload_ids],
+                )
+
+    def stale_peer_claims(self, before: float) -> list[tuple[str, str]]:
+        """``[(grant_id, client_key)]`` of claims made before ``before`` and still open: sends
+        whose outcome was never learned (a timeout, a crash), for reconciliation."""
+        if not self.db_path.exists():
+            return []
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT DISTINCT grant_id, sent_key FROM peer_uploads"
+                " WHERE state = 'claimed' AND updated_at < ?",
+                (before,),
+            ).fetchall()
+        return [(r["grant_id"], r["sent_key"]) for r in rows]
+
+    def held_peer_uploads(self, grant_id: str) -> list[str]:
+        """The upload ids this grant holds unsent, oldest first."""
+        if not self.db_path.exists():
+            return []
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT upload_id FROM peer_uploads WHERE grant_id = ? AND state = 'held'"
+                " ORDER BY created_at",
+                (grant_id,),
+            ).fetchall()
+        return [r["upload_id"] for r in rows]
+
+    def drop_peer_uploads(
+        self,
+        *,
+        grant_id: str | None = None,
+        unsent_before: float | None = None,
+        receiving_before: float | None = None,
+        ended_at: float | None = None,
+        every_dropping: bool = False,
+        live: Collection[str] = (),
+        now: float | None = None,
+    ) -> list[tuple[str, str]]:
+        """Begin dropping unsent uploads, ONE transaction: ``held`` ones of ``grant_id``; those
+        held unsent since before ``unsent_before``; those of a grant that ended or expired by
+        ``ended_at``. They become ``dropping``: no longer attachable (a send naming one is
+        ``expired``), and only :meth:`finish_peer_drop`, once the file is confirmed gone, books
+        them ``dropped``. A claimed or sent upload is never dropped. Receiving rows untouched since
+        ``receiving_before`` (and every receiving row of a named or ended grant) are forgotten,
+        except one that names a file (a journaled install never booked): that one starts
+        dropping, so its file is deleted first.
+        Returns ``[(upload_id, stored)]`` to delete: what began dropping now, and every row still
+        dropping from an earlier attempt that matches (``every_dropping``: all of them).
+
+        ``live``: upload ids whose transfer this process holds. Their receiving rows are left alone
+        (review 9564): only the holder installs, under the transfer's lock, and the caller retires
+        a transfer under that lock before its row may go."""
+        now = time.time() if now is None else now
+        if not self.db_path.exists():
+            return []
+        where: list[str] = []
+        params: list = []
+        if grant_id is not None:
+            where.append("grant_id = ?")
+            params.append(grant_id)
+        if ended_at is not None:
+            where.append(
+                "grant_id NOT IN (SELECT grant_id FROM grants WHERE state = 'live'"
+                " AND (expires_at IS NULL OR expires_at > ?))"
+            )
+            params.append(ended_at)
+        whole = " OR ".join(f"({w})" for w in where) or "0"
+        with self._write() as con:
+            held_where = whole
+            held_params = list(params)
+            if unsent_before is not None:
+                held_where = f"{held_where} OR updated_at < ?"
+                held_params.append(unsent_before)
+            rows = con.execute(
+                f"SELECT upload_id, stored FROM peer_uploads WHERE state = 'held'"  # noqa: S608
+                f" AND ({held_where})",
+                held_params,
+            ).fetchall()
+            con.executemany(
+                "UPDATE peer_uploads SET state = 'dropping', updated_at = ?"
+                " WHERE upload_id = ? AND state = 'held'",
+                [(now, r["upload_id"]) for r in rows],
+            )
+            begun = {r["upload_id"]: r["stored"] for r in rows}
+            retry_where = "1" if every_dropping else whole
+            retried = con.execute(
+                f"SELECT upload_id, stored FROM peer_uploads WHERE state = 'dropping'"  # noqa: S608
+                f" AND ({retry_where})",
+                [] if every_dropping else params,
+            ).fetchall()
+            gone_where = whole
+            gone_params = list(params)
+            if receiving_before is not None:
+                gone_where = f"{gone_where} OR updated_at < ?"
+                gone_params.append(receiving_before)
+            if live:
+                marks = ",".join("?" * len(live))
+                gone_where = f"({gone_where}) AND upload_id NOT IN ({marks})"
+                gone_params.extend(sorted(live))
+            # A receiving row that names a file (an install that failed or crashed before its
+            # booking, review 9562) is not forgotten: it starts dropping, so its file is deleted
+            # (confirmed) like any other. One that names nothing is forgotten.
+            named = con.execute(
+                f"SELECT upload_id, stored FROM peer_uploads WHERE state = 'receiving'"  # noqa: S608
+                f" AND stored IS NOT NULL AND ({gone_where})",
+                gone_params,
+            ).fetchall()
+            con.executemany(
+                "UPDATE peer_uploads SET state = 'dropping', updated_at = ?"
+                " WHERE upload_id = ? AND state = 'receiving'",
+                [(now, r["upload_id"]) for r in named],
+            )
+            begun.update({r["upload_id"]: r["stored"] for r in named})
+            con.execute(
+                f"DELETE FROM peer_uploads WHERE state = 'receiving' AND stored IS NULL"  # noqa: S608
+                f" AND ({gone_where})",
+                gone_params,
+            )
+        begun.update({r["upload_id"]: r["stored"] for r in retried})
+        return [(u, stored) for u, stored in begun.items() if stored]
+
+    def finish_peer_drop(self, upload_id: str, *, now: float | None = None) -> bool:
+        """A dropping upload's file is confirmed gone: it is ``dropped``. The row stays: it still
+        counts toward the grant's uploads, and a send naming it is refused as expired."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            return bool(
+                con.execute(
+                    "UPDATE peer_uploads SET state = 'dropped', updated_at = ?"
+                    " WHERE upload_id = ? AND state = 'dropping'",
+                    (now, upload_id),
+                ).rowcount
+            )
 
     def peer_authors(self, session_key: str) -> dict[str, dict]:
         """``{operation_id: {"name", "peer_id", "grant_id", "actor", "via", "edited"}}`` for every

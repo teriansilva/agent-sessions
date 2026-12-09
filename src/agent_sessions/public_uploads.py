@@ -132,9 +132,12 @@ def drop_link(store: shares.ShareStore, share_id: str) -> int:
 def sweep(store: shares.ShareStore, *, now: float | None = None) -> int:
     """Delete every unsent upload past ``UNSENT_TTL_S``, of a link that ended, or whose delete
     did not finish, and any staging file a crash left behind. Blocking: off the loop."""
-    if not store.exists():
-        return 0  # no link was ever made here: nothing to sweep, and nothing to create
     now = time.time() if now is None else now
+    if not store.exists():
+        # No link was ever made here: no rows to sweep, and nothing to create. Staging files are
+        # still swept: a peer's upload (#2518 P2) stages in the same folder.
+        upload_routes.sweep_staging(now - shares.PENDING_UPLOAD_TTL_S)
+        return 0
     n = sum(
         1
         for sid, stored in store.unsent_uploads(before=now - UNSENT_TTL_S)
@@ -144,8 +147,9 @@ def sweep(store: shares.ShareStore, *, now: float | None = None) -> int:
     return n
 
 
-async def _admitted(session_key: str, operation_id: str) -> bool | None:
-    """Did the session admit the turn ``operation_id``? True, False (its whole history was read
+async def turn_admitted(session_key: str, operation_id: str) -> bool | None:
+    """Did the session admit the turn ``operation_id``? Shared by public links and peer shares
+    (`federation/uploads.reconcile`). True, False (its whole history was read
     and the turn is not there), or None (undetermined: an error, or the page budget ran out)."""
     from . import structured_runtime as runtime
 
@@ -163,34 +167,71 @@ async def _admitted(session_key: str, operation_id: str) -> bool | None:
                 return True
             before = page.get("before")
     except Exception:  # noqa: BLE001 — undetermined: the claim is kept and asked again
-        log.warning("public uploads: could not reconcile a send", exc_info=True)
+        log.warning("could not reconcile a shared send", exc_info=True)
     return None
+
+
+def _decide_fenced(store: shares.ShareStore, share_id: str, claim_key: str, loop) -> bool | None:
+    """In a fence-pool thread: hold the link's fence and decide the claim on what is read UNDER
+    it. A same-key retry records its turn, submits and settles under this fence, so nothing read
+    here can be overtaken: settle when the turn is admitted, release only when it is provably
+    absent (no turn recorded, or the session's whole history read without it), keep otherwise.
+    The session is asked even when the link has ended (no retry can be admitted any more, but one
+    admitted before the revoke may be what the first, unfenced look missed); asking costs a read,
+    and a wrong release costs a file an admitted turn names. Returns the decision, None if kept."""
+    import concurrent.futures
+
+    from .routes import public_api  # lazy: that module imports this one
+
+    with store.fence(share_id):
+        found = store.turn_operation(share_id, claim_key)
+        if found is None:
+            admitted: bool | None = False  # no turn recorded: the send never reached the session
+        else:
+            fut = asyncio.run_coroutine_threadsafe(turn_admitted(found[1], found[0]), loop)
+            try:
+                admitted = fut.result(timeout=public_api.EFFECT_TIMEOUT_S)
+            except concurrent.futures.TimeoutError:
+                fut.cancel()
+                admitted = None
+        if admitted is None:
+            return None
+        if admitted:
+            store.settle_sent(share_id, claim_key)
+        else:
+            store.release_claims(share_id, claim_key)
+        return admitted
 
 
 async def reconcile(store: shares.ShareStore, *, now: float | None = None) -> int:
     """Settle claims whose send never learned its outcome (older than ``CLAIM_RECONCILE_S``).
-    Returns how many were settled. A claim is released only on proof the turn is absent."""
+    Returns how many were settled. A first, unfenced look settles an admitted turn at once; an
+    absence seen there is never acted on: the claim is decided again under the link's fence
+    (:func:`_decide_fenced`), and released only on evidence read there (review 9562)."""
     if not await asyncio.to_thread(store.exists):
         return 0
+    from .routes import public_api  # lazy: that module imports this one
+
     now = time.time() if now is None else now
+    loop = asyncio.get_running_loop()
     settled = 0
     for share_id, claim_key in await asyncio.to_thread(store.stale_claims, now - CLAIM_RECONCILE_S):
         found = await asyncio.to_thread(store.turn_operation, share_id, claim_key)
-        # No turn recorded: the send stopped before it could reach the session.
-        admitted = False if found is None else await _admitted(found[1], found[0])
-        if admitted is None:
-            continue
-        if admitted:
-            await asyncio.to_thread(store.settle_sent, share_id, claim_key)
-        else:
-
-            def release(share_id=share_id, claim_key=claim_key):
-                # Under the fence: a retry of the same key claims and submits under it too.
-                with store.fence(share_id):
-                    store.release_claims(share_id, claim_key)
-
-            await asyncio.to_thread(release)
-        settled += 1
+        if found is not None:
+            admitted = await turn_admitted(found[1], found[0])
+            if admitted is None:
+                continue
+            if admitted:
+                await asyncio.to_thread(store.settle_sent, share_id, claim_key)
+                settled += 1
+                continue
+        # The fence is a thread lock taken only off the loop; a fence-pool thread holds it while
+        # the session is asked on the loop (as `public_api._fenced` does for a send).
+        decided = await loop.run_in_executor(
+            public_api._FENCE_POOL, _decide_fenced, store, share_id, claim_key, loop
+        )
+        if decided is not None:
+            settled += 1
     return settled
 
 

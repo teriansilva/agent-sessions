@@ -23,15 +23,17 @@ of it as HTML, a path or a key.
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import math
 import re
+import time
 import unicodedata
 
 from .. import chat_store, engines, scrollback
 from ..plugins import kinds
 from . import channel as ch
-from . import frames, grants, identity, notices, offers, sharing, store
+from . import frames, grants, identity, notices, offers, sharing, store, uploads
 
 log = logging.getLogger(__name__)
 
@@ -441,6 +443,28 @@ def _decisions(value: object) -> None:
             raise Invalid("decision")
 
 
+#: The most tool words an owner may list (#2518). A word this build does not know is kept and
+#: never acted on: a newer owner may offer more.
+TOOLS_MAX = 16
+TOOL_RE = re.compile(r"[a-z_]{1,32}")
+
+
+def _tools(doc: dict) -> None:
+    """``tools`` and ``held_uploads`` (#2518): short words, and upload handles of the id shape."""
+    tools = doc.get("tools")
+    if tools is not None:
+        if not isinstance(tools, list) or len(tools) > TOOLS_MAX:
+            raise Invalid("tools")
+        if not all(isinstance(t, str) and TOOL_RE.fullmatch(t) for t in tools):
+            raise Invalid("tool")
+    held = doc.get("held_uploads")
+    if held is not None:
+        if not isinstance(held, list) or len(held) > uploads.MAX_UPLOADS_PER_GRANT:
+            raise Invalid("held_uploads")
+        if not all(grants.valid_grant_id(h) for h in held):
+            raise Invalid("held upload")
+
+
 def check_snapshot(doc: dict) -> dict:
     """A ``session.snapshot`` answer fit to hand to the viewer, or :class:`Invalid`."""
     _bounded(doc)
@@ -454,6 +478,7 @@ def check_snapshot(doc: dict) -> dict:
         raise Invalid("owner_present")
     if doc.get("can_send") is not False:
         raise Invalid("a view grant never sends")  # whatever the peer claims
+    _tools(doc)
     if type(doc.get("omitted_turns")) is not int or doc["omitted_turns"] < 0:
         raise Invalid("omitted_turns")
     _cursor(doc.get("revision"))
@@ -541,6 +566,49 @@ def check_sent(doc: dict) -> dict:
         raise Invalid("send answer")
     if doc["handoff"] is not None and doc["handoff"] not in HANDOFFS:
         raise Invalid("handoff")
+    return doc
+
+
+def check_sent_now(doc: dict) -> dict:
+    """An ``input.send_now`` answer (#2518): that it was pushed, nothing else."""
+    if doc != {"sent": True}:
+        raise Invalid("send-now answer")
+    return doc
+
+
+def _received(value: object) -> int:
+    if type(value) is not int or not 0 <= value <= uploads.MAX_FILE_BYTES:
+        raise Invalid("received")
+    return value
+
+
+def check_upload_begun(doc: dict) -> dict:
+    """An ``input.upload_begin`` answer: the owner's handle and how much it has received."""
+    if set(doc) != {"upload_id", "received"} or not grants.valid_grant_id(doc["upload_id"]):
+        raise Invalid("upload")
+    _received(doc["received"])
+    return doc
+
+
+def check_upload_received(doc: dict) -> dict:
+    """An ``input.upload_chunk`` answer: how much the owner has received."""
+    if set(doc) != {"received"}:
+        raise Invalid("upload chunk")
+    _received(doc["received"])
+    return doc
+
+
+def check_upload_ended(doc: dict) -> dict:
+    """An ``input.upload_end`` answer: the handle a message attaches it by, and its size."""
+    if set(doc) != {"handle", "size"} or not grants.valid_grant_id(doc["handle"]):
+        raise Invalid("upload end")
+    _received(doc["size"])
+    return doc
+
+
+def check_upload_cancelled(doc: dict) -> dict:
+    if doc != {}:
+        raise Invalid("upload cancel")
     return doc
 
 
@@ -964,3 +1032,50 @@ async def leave(fed, peer_id: str, grant_id: str, revision: int | None = None) -
     fed.left_remote(peer_id, grant_id)
     await asyncio.to_thread(_forget, fed, peer_id, grant_id)
     return {"left": True}
+
+
+# ── files for a shared session (#2518) ────────────────────────────────
+#: When this instance may next send a chunk to each owner (monotonic). One schedule per owner,
+#: shared by every transfer to it: the channel's call budget is per channel.
+_NEXT_CHUNK: dict[str, float] = {}
+
+
+async def _paced(peer_id: str) -> None:
+    """Wait for this owner's next chunk slot: :data:`uploads.CALLS_PER_S` per owner."""
+    now = time.monotonic()
+    start = max(now, _NEXT_CHUNK.get(peer_id, 0.0))
+    _NEXT_CHUNK[peer_id] = start + 1.0 / uploads.CALLS_PER_S
+    if start > now:
+        await asyncio.sleep(start - now)
+
+
+async def upload_slice(
+    fed, peer_id: str, grant_id: str, upload_id: str, offset: int, data: bytes
+) -> dict:
+    """Forward ``data`` (bytes ``offset`` on of one upload) to the owner in chunks of
+    :data:`uploads.CHUNK_MAX`, paced. Each chunk is a write sent ONCE; the owner answers what it
+    has received, and when that is not where the next chunk would start (a lost answer earlier,
+    a chunk it already had), this stops and answers the owner's count: the caller resumes from
+    there. Nothing is repeated here."""
+    answer = {"received": offset}
+    at = 0
+    while at < len(data):
+        piece = data[at : at + uploads.CHUNK_MAX]
+        await _paced(peer_id)
+        answer = await read(
+            fed,
+            peer_id,
+            grant_id,
+            "input.upload_chunk",
+            {
+                "upload_id": upload_id,
+                "offset": offset + at,
+                "data": base64.b64encode(piece).decode("ascii"),
+            },
+            check=check_upload_received,
+            retry=False,  # a write: never repeated, a lost answer is `peer_lost`
+        )
+        at += len(piece)
+        if answer["received"] != offset + at:
+            break
+    return answer

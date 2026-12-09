@@ -131,8 +131,21 @@ const box = (pane: Locator) => pane.getByTestId("remote-composer-text");
 const go = (pane: Locator) => pane.getByTestId("remote-composer-go");
 const writes = (fake: FakeShare, path: string) => fake.writes.filter((w) => w.path === path);
 const keys = (fake: FakeShare, path: string) => writes(fake, path).map((w) => String(w.body?.client_key));
+/** Browser storage, without the one place sent words are kept on purpose since #2518: a share's
+ *  Sent messages ring (`as:sent:v1:peer:<digest>`, what Restore reads). Nothing typed, received
+ *  or in flight is anywhere else. */
 const stored = (page: Page) =>
-  page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+  page.evaluate(() =>
+    JSON.stringify([
+      Object.fromEntries(Object.entries(localStorage).filter(([k]) => !k.startsWith("as:sent:v1:peer:"))),
+      { ...sessionStorage },
+    ]),
+  );
+/** The Sent messages rings of every share (#2518). */
+const rings = (page: Page) =>
+  page.evaluate(() =>
+    JSON.stringify(Object.entries(localStorage).filter(([k]) => k.startsWith("as:sent:v1:peer:"))),
+  );
 const records = (page: Page) =>
   page.evaluate((k) => JSON.parse(sessionStorage.getItem(k) ?? "[]") as Record<string, unknown>[], OPS_KEY);
 
@@ -1114,6 +1127,11 @@ test("nothing typed reaches storage: the one record of a request in flight is fi
   const all = await stored(page);
   for (const text of ["IN-FLIGHT-MESSAGE", "TYPED-BUT-NOT-SENT", "render queue", "Tune the render"])
     expect(all, `storage holds "${text}"`).not.toContain(text);
+  // #2518: what was SENT is in this share's Restore ring (recorded before it went); a draft never.
+  const ring = await rings(page);
+  expect(ring).toContain("IN-FLIGHT-MESSAGE");
+  expect(ring).not.toContain("TYPED-BUT-NOT-SENT");
+  expect(ring).not.toContain(GRANT_A); // the key is a digest, the ids are not in it
 
   held.open(); // the answer arrives: the record goes
   await expect(pane.getByTestId("remote-delivery")).toHaveText("sent");
@@ -1566,4 +1584,120 @@ test("Your suggestions with times no Date can hold: every row is drawn, as an un
   await expect(pane.locator("[data-turn]")).toHaveCount(2); // the pane is still the pane
   await expect(box(pane)).toBeEnabled();
   expect(errors).toEqual([]);
+});
+
+// =================================================================================================
+// Files, Restore and Always send now (#2518 P2)
+// =================================================================================================
+
+const TOOLS = { tools: ["send_now", "upload"], files: true, images: true };
+
+/** A send share whose owner offers the tools; `held` is what the owner holds unsent now. */
+async function toolsSetup(page: Page, over: (fake: FakeShare, convo: Convo) => Json = () => ({})) {
+  return inputSetup(page, "send", (f, convo) => {
+    const plain = f.onRead;
+    f.onRead = (kind, grant, url, n) => {
+      const out = plain(kind, grant, url, n);
+      if (kind !== "snapshot" || grant !== GRANT_A || !out.json) return out;
+      return { json: { ...(out.json as Json), ...TOOLS, held_uploads: f.heldUploads(GRANT_A), ...over(f, convo) } };
+    };
+  });
+}
+
+test("a file for a shared session: a name-only pill, uploaded in slices, sent by handle; the tray fits", async ({
+  page,
+}) => {
+  const { fake } = await toolsSetup(page);
+  const pane = await openPane(page);
+  const tools = pane.getByTestId("remote-tools");
+  await expect(tools).toBeVisible();
+  await pane.getByTestId("remote-file-input").setInputFiles({
+    name: "Q3 render plan.log",
+    mimeType: "text/plain",
+    buffer: Buffer.alloc(150 * 1024, 97),
+  });
+  const pill = pane.getByTestId("remote-file");
+  await expect(pill).toHaveCount(1);
+  await expect(pill).toContainText("Q3 render plan.log");
+  await expect(pill).toHaveAttribute("data-status", "ready");
+  // three slices of at most 64 KiB, each from where the owner said it was; the name stayed here
+  const slices = fake.writes.filter((w) => /\/uploads\/[^/]+$/.test(w.path));
+  expect(slices.map((w) => w.body?.bytes)).toEqual([65536, 65536, 22528]);
+  const begun = writes(fake, `/remote/${GPU}/${GRANT_A}/uploads`)[0];
+  expect(begun.body).toMatchObject({ name: "Q3 render plan.log", size: 150 * 1024 });
+  await noHorizontalOverflow(page);
+  await controlsAtLeast44(tools);
+
+  await say(pane, "Read the plan, please.");
+  await expect.poll(() => writes(fake, SEND_PATH).length).toBe(1);
+  const [handle] = Object.keys(fake.uploads);
+  expect(writes(fake, SEND_PATH)[0].body).toMatchObject({ text: "Read the plan, please.", attachments: [handle] });
+  await expect(pill).toHaveCount(0); // it went with the message
+  await expect(box(pane)).toHaveValue("");
+});
+
+test("Restore: the sent words come back; a file the owner no longer holds is struck, with re-attach", async ({
+  page,
+}) => {
+  const { fake } = await toolsSetup(page);
+  const pane = await openPane(page);
+  await pane.getByTestId("remote-file-input").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+  await expect(pane.getByTestId("remote-file")).toHaveAttribute("data-status", "ready");
+  await say(pane, "Summarise the notes.");
+  await expect.poll(() => writes(fake, SEND_PATH).length).toBe(1);
+  await expect(box(pane)).toHaveValue("");
+
+  await pane.getByTestId("remote-history").click();
+  const sent = pane.getByTestId("remote-sent");
+  await expect(sent).toContainText("Sent messages · this device");
+  await expect(sent).toContainText("Summarise the notes.");
+  await expect(sent).toContainText("1 file");
+  await sent.getByTestId("remote-restore").click();
+  await expect(box(pane)).toHaveValue("Summarise the notes.");
+  const pill = pane.getByTestId("remote-file");
+  await expect(pill).toContainText("notes.txt");
+  // it went with the first message: the owner holds it no longer, so it is expired, never dropped
+  await expect(pill).toHaveAttribute("data-status", "expired");
+  await expect(pill.getByRole("button", { name: "re-attach" })).toBeVisible();
+  await go(pane).click();
+  await expect(pane.getByTestId("remote-composer-error")).toContainText("expired");
+  expect(writes(fake, SEND_PATH)).toHaveLength(1); // refused here: nothing went
+  await noHorizontalOverflow(page);
+});
+
+test("Always send now presses only this share's own queued message, once", async ({ page }) => {
+  const RUNNING = "cccccccc-0000-4000-8000-000000000001";
+  const MINE = "cccccccc-0000-4000-8000-000000000002";
+  const THEIRS = "cccccccc-0000-4000-8000-000000000003";
+  let mineFirst = false;
+  const { fake } = await toolsSetup(page, () => ({
+    active_turn: RUNNING,
+    turns: [
+      turn(RUNNING, "Running now", null, { state: "running" }),
+      ...(mineFirst
+        ? [turn(MINE, "Mine, queued", null, { state: "queued", mine: true })]
+        : [turn(THEIRS, "The operator's, queued", null, { state: "queued" })]),
+    ],
+  }));
+  const pane = await openPane(page);
+  const toggle = pane.getByTestId("remote-always-send-now");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  // the head of the queue is not this share's: nothing is pressed
+  await neverAgain(page, () => fake.sendNows.length, 0, 800);
+  mineFirst = true;
+  await page.reload();
+  await expect(pane.getByTestId("remote-always-send-now")).toHaveAttribute("aria-pressed", "true"); // kept per share
+  await expect.poll(() => fake.sendNows).toEqual([MINE]);
+  await neverAgain(page, () => fake.sendNows.length, 1, 800);
+});
+
+test("an owner on an older build offers no tools: the plain composer, Restore still there", async ({ page }) => {
+  await inputSetup(page, "send");
+  const pane = await openPane(page);
+  await expect(pane.getByTestId("remote-composer")).toHaveAttribute("data-kind", "send");
+  await expect(pane.getByTestId("remote-attach")).toHaveCount(0);
+  await expect(pane.getByTestId("remote-always-send-now")).toHaveCount(0);
+  await expect(pane.getByTestId("remote-history")).toBeVisible();
 });

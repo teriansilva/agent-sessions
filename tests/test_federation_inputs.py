@@ -273,7 +273,7 @@ def test_an_older_store_migrates_in_place_and_a_backup_is_taken_first(tmp_path, 
     assert st.by_key(key).name == "old box"
     con = sqlite3.connect(path)
     # (schema 5, #2059, in the same step: `test_federation_together.py` pins 2, 3, 4 → 5)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 12
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 13
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"suggestions", "peer_turns", "grants", "peers"} <= tables
     assert "kind" in {r[1] for r in con.execute("PRAGMA table_info(grants)")}
@@ -669,6 +669,13 @@ async def test_no_verb_extends_raises_or_recreates_a_grant(owner, submits):
         "input.withdraw",
         "input.send",
         "input.status",
+        # #2518: Send now and files for the next message. They push a queued turn or hold bytes
+        # for one and change no grant (`test_federation_uploads.py`).
+        "input.send_now",
+        "input.upload_begin",
+        "input.upload_chunk",
+        "input.upload_end",
+        "input.upload_cancel",
         "terminal.frame",  # reads only (#2056)
         # #2059: working together. None of them changes a grant either
         # (`test_federation_together.py` drives each one against the same source scan).
@@ -737,7 +744,7 @@ async def test_no_verb_extends_raises_or_recreates_a_grant(owner, submits):
             assert not names & writers, _rel(path)
     modules = ("inputs", "sharing", "verbs", "remote", "channel", "notices", "fence", "terminal")
     modules += ("together", "notes", "offers", "inbox", "presence", "continue_here")
-    modules += ("library", "library_sync")
+    modules += ("library", "library_sync", "uploads")
     for module in modules:
         tree = ast.parse((SRC / "federation" / f"{module}.py").read_text())
         for node in ast.walk(tree):
@@ -1421,6 +1428,12 @@ def test_every_input_verb_checks_the_grant_first_and_again_as_its_last_await():
         inputs.input_suggestions: None,
         inputs.input_withdraw: None,
         inputs.input_status: None,
+        # #2518: all at level `send`.
+        inputs.input_send_now: "send",
+        inputs.input_upload_begin: "send",
+        inputs.input_upload_chunk: "send",
+        inputs.input_upload_end: "send",
+        inputs.input_upload_cancel: "send",
     }
     for handler, need in needs.items():
         tree = ast.parse(textwrap.dedent(inspect.getsource(handler)))
@@ -2101,6 +2114,14 @@ NEW_WRITES = [
      {"session_key": "codex-api:x", "peer_id": "a" * 32, "level": "send", "accept_risk": True}),
     ("patch", f"/api/federation/grants/{'g' * 22}",
      {"level": "send", "revision": 1, "accept_risk": True}),
+    # #2518: files and Send now on a session a peer shares
+    ("post", f"{REMOTE}/turns", {**MESSAGE, "attachments": ["u" * 22]}),
+    ("post", f"{REMOTE}/send-now", {"queued_turn_id": str(uuid.UUID(int=8))}),
+    ("post", f"{REMOTE}/uploads",
+     {"client_key": str(uuid.UUID(int=9)), "size": 10, "name": "a.log"}),
+    ("post", f"{REMOTE}/uploads/{'u' * 22}?offset=0", {"bytes": "x"}),
+    ("post", f"{REMOTE}/uploads/{'u' * 22}/end", None),
+    ("post", f"{REMOTE}/uploads/{'u' * 22}/cancel", None),
 ]  # fmt: skip
 NEW_READS = [
     "/api/federation/suggestions",
@@ -2130,6 +2151,7 @@ def test_every_new_route_needs_a_session_and_every_new_write_csrf_and_origin(
         for name in ("decide_approve", "decide_reject"):
             mp.setattr(inputs, name, never)
         mp.setattr(remote, "read", never)
+        mp.setattr(remote, "upload_slice", never)
         for url in NEW_READS:
             assert c.get(url).status_code == 401, url
         for method, url, body in NEW_WRITES:

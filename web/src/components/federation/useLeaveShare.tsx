@@ -8,6 +8,7 @@ import {
 } from "../../app/remoteShares";
 import { ApiError, api } from "../../lib/api";
 import type { RemoteShare } from "../../lib/federation";
+import { forgetRemoteShare } from "../../lib/remoteTools";
 import {
   LEAVE_IDLE,
   LEAVE_TAG,
@@ -132,6 +133,8 @@ export function useLeaveShare(
     if (failed === null) {
       // Proof, whatever became of this dialog meanwhile: the row goes now, and the list is re-read.
       void proveLeft(share.peer_id, share.grant_id);
+      // This device forgets what it sent to that share, and its Always send now (#2518).
+      forgetRemoteShare(share.peer_id, share.grant_id);
       flight.current = false;
       if (!current()) return;
       setBusy(false);
