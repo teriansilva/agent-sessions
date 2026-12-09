@@ -686,6 +686,8 @@ GET    /api/projects/{project}/playbook/verify                                  
 GET    /api/prompts                                                               P2  # read
 PATCH  /api/prompts/{pid}                                                         never  # HQ's own fence
 GET    /api/public/avatar                                                         n/a  # public share visitor surface
+POST   /api/public/calls                                                          n/a  # public share visitor surface: a link's call (#2518 P3)
+DELETE /api/public/calls/{call_id}                                                n/a  # public share visitor surface: hanging up a link's call
 GET    /api/public/events                                                         n/a  # public share visitor surface
 POST   /api/public/interrupt                                                      n/a  # public share visitor surface
 POST   /api/public/name                                                           n/a  # public share visitor surface
@@ -697,6 +699,7 @@ POST   /api/public/turns                                                        
 POST   /api/public/unlock                                                         n/a  # public share visitor surface
 POST   /api/public/upload                                                         n/a  # public share visitor surface
 GET    /api/public/uploads/{image}                                                n/a  # public share visitor surface
+WS     /api/public/voice                                                          n/a  # public share visitor surface: the link's call itself (#2518 P3)
 GET    /api/pulse                                                                 P2
 POST   /api/pulse/actions/{action_id}/approve                                     never  # a tap approving a tap
 POST   /api/pulse/actions/{action_id}/choose                                      never  # a tap approving a tap

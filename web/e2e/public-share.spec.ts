@@ -60,6 +60,9 @@ class FakeServer {
   /** A visitor's turn waits in the queue behind the running one (Always send now, #2518). */
   queueNext = false;
   sendNowBodies: Json[] = [];
+  /** What the link says about calls (#2518 P3): null when it offers none. */
+  calls: Json | null = null;
+  callBodies: Json[] = [];
   turns: Json[] = [
     {
       turn_id: "t1",
@@ -126,6 +129,7 @@ class FakeServer {
       can_send: this.visitorRow()?.share.mode === "send",
       mission_held: false,
       background: this.background,
+      calls: this.calls,
     };
   }
 }
@@ -355,6 +359,11 @@ async function visitorContext(browser: Browser, testInfo: TestInfo, server: Fake
       server.uploads.push({ stored, name, bytes: req.postDataBuffer()?.length ?? 0, type: req.headers()["content-type"] ?? "" });
       server.held.push(stored);
       return r.fulfill({ status: 201, json: { stored, image: null, mime: "application/octet-stream" } });
+    }
+    if (path === "/api/public/calls") {
+      if (!csrfOk) return r.fulfill({ status: 403, json: { detail: "bad csrf" } });
+      server.callBodies.push({ method: req.method() });
+      return r.fulfill({ status: 429, json: { detail: "this link's call time for today is used up", code: "spent" } });
     }
     if (path === "/api/public/send-now") {
       if (!csrfOk) return r.fulfill({ status: 403, json: { detail: "bad csrf" } });
@@ -1013,5 +1022,41 @@ test("Always send now presses only this link's own queued message (#2518)", asyn
   await expect.poll(() => server.sendNowBodies, { timeout: 10_000 }).toEqual([{ queued_turn_id: "v4" }]);
   await expect(visitor.getByTestId("share-transcript")).toContainText("Sent ahead and done.");
   expect(server.sendNowBodies).toHaveLength(1);
+  await ctx.close();
+});
+
+test("a link that allows calls: the Call button and its states; one that doesn't draws none (#2518 P3)", async ({
+  browser,
+}, testInfo) => {
+  const server = new FakeServer();
+  const { ctx, visitor } = await sendVisitor(browser, testInfo, server, "dark");
+  const composer = visitor.getByTestId("share-composer");
+  // Calls off: no button at all.
+  await expect(composer.getByTestId("share-call")).toHaveCount(0);
+  test.setTimeout(120_000);
+  // Spent, busy: drawn, disabled, saying why.
+  server.calls = { state: "spent" };
+  server.revision += 1;
+  const call = composer.getByTestId("share-call");
+  await expect(call).toBeDisabled({ timeout: 25_000 }); // the idle poll is 10 s
+  await expect(call).toHaveAttribute("title", "This link's call time is used up for now");
+  server.calls = { state: "busy" };
+  server.revision += 1;
+  await expect(call).toHaveAttribute("title", "A call is already in progress on this link", { timeout: 25_000 });
+  await expect(call).toBeDisabled();
+  // Ready: a tap tries to call. Whatever stops it (no microphone here, or the server's refusal),
+  // the visitor reads why in the call bar and closes it; the composer still fits.
+  server.calls = { state: "ready" };
+  server.revision += 1;
+  await expect(call).toBeEnabled({ timeout: 25_000 });
+  await controlsAtLeast44(composer);
+  await noHorizontalOverflow(visitor);
+  await call.click();
+  const bar = visitor.getByTestId("share-call-bar");
+  await expect(bar).toHaveAttribute("data-phase", "ended");
+  await expect(bar).toContainText(/microphone|couldn.t start/i);
+  await noHorizontalOverflow(visitor);
+  await bar.getByRole("button", { name: "Close" }).click();
+  await expect(bar).toHaveCount(0);
   await ctx.close();
 });

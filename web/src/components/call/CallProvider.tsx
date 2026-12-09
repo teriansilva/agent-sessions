@@ -18,6 +18,7 @@ import { browserCallAudio, type CallAudioFactory } from "./callAudio";
 import { CallClient, IDLE, type CallSnapshot } from "./callClient";
 import { CallContext, type CallContextValue } from "./callContext";
 import { holdScreen } from "./callWakeLock";
+import { operatorSocket } from "./operatorSocket";
 
 const noClient = {
   subscribe: () => () => undefined,
@@ -85,6 +86,7 @@ export function CallProvider({
         admit: (body) => api.startCall(body),
         hangUp: (id) => api.endCall(id),
         openSocket: openAppSocket,
+        socket: operatorSocket,
         csrf: currentCsrfToken,
         // HQ shows it on screen (#2102): the call's directives go to the same executor the
         // typed stream uses, which applies each id at most once.

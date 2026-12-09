@@ -1,5 +1,5 @@
 import { FileText, History, Image as ImageIcon, Paperclip, X, Zap } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { appendSent, confirmOperation, readSent, sentKey, type SentMessage } from "../lib/sentHistory";
 import { PublicError, publicApi, type PublicSnapshot, type VisitorShare } from "./publicApi";
 import styles from "./ShareViewer.module.css";
@@ -41,6 +41,7 @@ export function Composer({
   refused,
   alwaysSendNow = false,
   onAlwaysSendNow,
+  callButton,
 }: {
   share: VisitorShare;
   csrf: string;
@@ -53,6 +54,8 @@ export function Composer({
   /** Always send now (#2518): presses Send now for this link's own queued message only. */
   alwaysSendNow?: boolean;
   onAlwaysSendNow?: (on: boolean) => void;
+  /** The link's Call button (#2518 P3), when it offers calls. */
+  callButton?: ReactNode;
 }) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(share.name ?? "");
@@ -480,6 +483,7 @@ export function Composer({
             <span className={styles.alwaysLabel}>Always send now</span>
           </button>
         )}
+        {callButton}
       </div>
       {error && (
         <p className={styles.error} role="alert">

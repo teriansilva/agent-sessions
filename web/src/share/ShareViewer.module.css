@@ -623,3 +623,47 @@
     flex: 1;
   }
 }
+
+/* A link's call (#2518 P3): the bar above the composer while a call runs or just ended. */
+.callBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-strong);
+  border-left: 2px solid var(--accent);
+}
+.callBar[data-phase="ended"] {
+  border-left-color: var(--line-strong);
+  justify-content: space-between;
+}
+.callMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.callStatus {
+  font: 500 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.callCaption {
+  font: 400 var(--fs-meta) / 1.4 var(--font-mono);
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hangUp {
+  composes: ghost from "../components/ui/actionButton.module.css";
+  flex: none;
+  gap: 6px;
+  --nj-edge: var(--status-down);
+  color: var(--danger-text);
+}

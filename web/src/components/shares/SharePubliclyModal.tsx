@@ -16,6 +16,7 @@ import {
 import { settingsPath } from "../../routes/settingsTabs";
 import dlg from "../HudDialog.module.css";
 import { useFocusContainment } from "../pulse/useModalDrawer";
+import { CallsSwitch } from "./CallsSwitch";
 import { GuardrailsField } from "./GuardrailsField";
 import { ShareRow } from "./ShareRow";
 import styles from "./Shares.module.css";
@@ -78,6 +79,7 @@ export function SharePubliclyModal({
   const [picked, setPicked] = useState("");
   // The owner's agent-only instructions for a send link (#2518).
   const [guardrails, setGuardrails] = useState("");
+  const [allowCalls, setAllowCalls] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedShare | null>(null);
@@ -150,6 +152,7 @@ export function SharePubliclyModal({
         expires_at: expiryFor(preset, nowSeconds(), picked),
         ...(mode === "send" ? { accept_risk: true as const } : {}),
         ...(mode === "send" && guardrails.trim() ? { guardrails } : {}),
+        ...(mode === "send" && allowCalls ? { allow_calls: true } : {}),
       });
       setCreated(made);
       setPassword("");
@@ -341,6 +344,9 @@ export function SharePubliclyModal({
             </p>
             {mode === "send" && (
               <GuardrailsField value={guardrails} onChange={setGuardrails} audience="visitors" disabled={creating} />
+            )}
+            {mode === "send" && (
+              <CallsSwitch checked={allowCalls} onChange={setAllowCalls} disabled={creating} testId="share-allow-calls" />
             )}
             <label className={dlg.label} htmlFor="share-title">
               Title visitors see

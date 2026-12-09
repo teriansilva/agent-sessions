@@ -809,6 +809,7 @@ TURN_PROMPTS = {
     "session_call": "voice_session.py",
     "room_bot": "rooms.py",
     "shared_session": "share_guardrails.py",
+    "shared_call": "share_guardrails.py",
 }
 
 

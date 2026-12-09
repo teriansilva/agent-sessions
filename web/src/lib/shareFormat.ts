@@ -22,6 +22,8 @@ export interface PublicShare {
   last_opened_at: number | null;
   /** The owner's agent-only instructions (#2518). Only the operator's own list carries them. */
   guardrails?: string;
+  /** The link takes calls (#2518 P3): a send link only, off unless the owner turned it on. */
+  allow_calls?: boolean;
 }
 
 export interface ShareList {

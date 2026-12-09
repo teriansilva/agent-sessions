@@ -10,6 +10,8 @@ import {
 import { clearSent, sentKey } from "../lib/sentHistory";
 import { autoSendNowTarget, readAlwaysSendNow, writeAlwaysSendNow } from "./alwaysSendNow";
 import { Composer } from "./Composer";
+import { PublicCallBar, PublicCallButton } from "./PublicCall";
+import { usePublicCall } from "./usePublicCall";
 import { Bars, ShareApproval, ShareTurn } from "./Turns";
 import styles from "./ShareViewer.module.css";
 
@@ -115,6 +117,9 @@ export function ApiView({
     cursor.current = s.revision;
     setSnap(s);
   }, [foreign]);
+  // A call starting or ending changes what the link says about calls (#2518 P3): read it then,
+  // not at the next idle poll, so the button never says "in progress" about a call just ended.
+  const call = usePublicCall(csrf, () => void load().catch(() => undefined));
 
   useEffect(() => {
     let alive = true;
@@ -296,6 +301,7 @@ export function ApiView({
           {actionError}
         </p>
       )}
+      {share.mode === "send" && snap && <PublicCallBar call={call} />}
       {share.mode === "send" && snap && (
         <Composer
           share={share}
@@ -307,6 +313,9 @@ export function ApiView({
           refused={refused}
           alwaysSendNow={alwaysSendNow}
           onAlwaysSendNow={setAlwaysSendNow}
+          callButton={
+            snap.calls ? <PublicCallButton offer={snap.calls} call={call} disabled={!share.name} /> : undefined
+          }
         />
       )}
       {share.mode === "view" && (

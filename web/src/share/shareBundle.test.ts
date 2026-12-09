@@ -62,14 +62,30 @@ const ALLOWED_OUTSIDE = new Set([
   // Markdown's own rules and its code block, split out so a live reply shares them (#1727).
   "components/structured/markdownTree.tsx",
   "components/structured/CodeBlock.tsx",
+  // A link's call (#2518 P3): the operator's call client and audio, reused. The client talks
+  // through the deps it is given (the viewer gives it `/api/public/*` and its one socket), the
+  // audio is the browser's microphone and speaker; neither imports a route, a client or the app.
+  "components/call/callClient.ts",
+  "components/call/callAudio.ts",
+  "components/call/captureWorklet.js",
+  "components/call/audioDevices.ts",
+  "components/call/noiseGate.ts",
+  "components/call/pcm.ts",
+  "components/call/playbackClock.ts",
+  "components/call/playbackMarkers.ts",
+  "types/voice.ts",
+  "types/hq.ts",
 ]);
+
+/** The viewer's ONE socket: a link's call, opened here and only here, at `/api/public/voice`. */
+const SOCKET_MODULE = "share/usePublicCall.ts";
 
 const SPEC = /(?:import|export)\s[^'"]*?from\s*["']([^"']+)["']|import\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
 const CSS_SPEC = /@import\s+["']([^"']+)["']|composes:[^;]*from\s+["']([^"']+)["']/g;
 
 function resolveLocal(from: string, spec: string): string | null {
   if (!spec.startsWith(".")) return null; // a package (react, react-markdown, lucide-react…)
-  const base = resolve(dirname(from), spec);
+  const base = resolve(dirname(from), spec.replace(/\?.*$/, "")); // `./x.js?url` is the file x.js
   for (const cand of [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts"), join(base, "index.tsx")]) {
     if (existsSync(cand) && statSync(cand).isFile()) return cand;
   }
@@ -130,17 +146,23 @@ describe("the share viewer bundle", () => {
 
   test("talks only to /api/public", () => {
     const viewer = reached.filter((f) => /\.tsx?$/.test(f));
+    const strip = (f: string) =>
+      readFileSync(join(SRC, f), "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "") // comments may NAME a route; code may not call one
+        .replace(/^\s*\/\/.*$/gm, "");
     const paths = viewer.flatMap((f) =>
-      [...readFileSync(join(SRC, f), "utf8").matchAll(/["'`](\/api\/[^"'`$?]*)/g)].map((m) => m[1]),
+      [...strip(f).matchAll(/["'`](\/api\/[^"'`$?]*)/g)].map((m) => m[1]),
     );
     expect(paths.length).toBeGreaterThan(0);
     expect(paths.filter((p) => p !== "/api/public" && !p.startsWith("/api/public/"))).toEqual([]);
-    // No other way out: no WebSocket, beacon, operator page or socket path.
-    const code = viewer
-      .map((f) => readFileSync(join(SRC, f), "utf8"))
-      .join("\n")
-      .replace(/\/\*[\s\S]*?\*\//g, "") // comments may NAME a route; code may not call one
-      .replace(/^\s*\/\/.*$/gm, "");
-    expect(code).not.toMatch(/new WebSocket|sendBeacon|["'`]\/(ws|login|logout|link)\b/);
+    // No other way out: no beacon, operator page or socket path, and no socket but the call's.
+    const code = viewer.map(strip).join("\n");
+    expect(code).not.toMatch(/sendBeacon|["'`]\/(ws|login|logout|link)\b/);
+    // One socket (#2518 P3): a link's call, in its own module, at the public call path.
+    expect(viewer.filter((f) => /new WebSocket/.test(strip(f)))).toEqual([SOCKET_MODULE]);
+    expect(strip(SOCKET_MODULE)).toMatch(/PUBLIC_CALL_SOCKET/);
+    expect(readFileSync(join(SRC, "share/publicApi.ts"), "utf8")).toMatch(
+      /PUBLIC_CALL_SOCKET = "\/api\/public\/voice"/,
+    );
   });
 });

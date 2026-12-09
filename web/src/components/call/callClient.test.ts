@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { CallAudio } from "./callAudio";
 import { CallClient, endedText, normalEnd, phaseAnnouncement, type CallDeps } from "./callClient";
+import { operatorSocket } from "./operatorSocket";
 
 class FakeAudio implements CallAudio {
   prepared = false;
@@ -98,6 +99,7 @@ beforeEach(() => {
       sock = new FakeSocket(url);
       return sock as unknown as WebSocket;
     }),
+    socket: operatorSocket,
     csrf: () => "tok",
     now: () => 1_000,
   };

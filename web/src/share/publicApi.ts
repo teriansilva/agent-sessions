@@ -103,6 +103,9 @@ export interface PublicSnapshot {
   operator_name?: string | null;
   /** How many people have this session open right now, this browser included (#1931). */
   present?: number;
+  /** This link takes calls (#2518 P3): null when it offers none, else whether one can start now,
+   *  one is in progress, or the link's call time is used up. */
+  calls?: { state: "ready" | "busy" | "spent" } | null;
 }
 
 export interface PublicEventPage {
@@ -193,6 +196,14 @@ export const publicApi = {
       csrf,
       json: { queued_turn_id: queuedTurnId },
     }),
+  /** Admit a call on this link (#2518 P3); its socket is `PUBLIC_CALL_SOCKET`. */
+  startCall: (csrf: string) =>
+    call<{ id: string; state: string; max_s: number }>("/api/public/calls", { method: "POST", csrf }),
+  endCall: (csrf: string, id: string) =>
+    call<{ id: string; state: string }>(`/api/public/calls/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      csrf,
+    }),
   /** The raw file as the body. `name` only lends a file its extension; the server names it. */
   upload: (csrf: string, file: Blob, name?: string) =>
     call<{ stored: string; image: string | null; mime: string }>(
@@ -215,6 +226,9 @@ export function tokenFromPath(pathname: string): string | null {
   const m = /^\/p\/([A-Za-z0-9_-]+)\/?$/.exec(pathname);
   return m ? m[1] : null;
 }
+
+/** A link's call socket (#2518 P3): under `/api/public`, where the share cookie goes. */
+export const PUBLIC_CALL_SOCKET = "/api/public/voice";
 
 /** Where the viewer moves the address bar once the token has been traded for a cookie. */
 export const VIEWER_PATH = "/p/";

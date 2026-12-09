@@ -58,9 +58,11 @@ def _quoted(name: str | None) -> str | None:
     return json.dumps(flat, ensure_ascii=False) if flat else None
 
 
-def preamble(guardrails: str, *, via: str, who: str | None = None) -> str:
+def preamble(guardrails: str, *, via: str, who: str | None = None, call: bool = False) -> str:
     """The agent-only text a shared user's turn carries. ``via`` says how they reached the
-    session; ``who`` is their name as this instance knows it (a visitor's is self-chosen)."""
+    session; ``who`` is their name as this instance knows it (a visitor's is self-chosen).
+    ``call``: the turn was spoken on a call (#2518 P3), so the note also says the answer is
+    spoken (the registered `shared_call` prompt), after the owner's instructions."""
     name = _quoted(who)
     if via == VIA_PEER:
         origin = "It was sent from a paired BattleLab instance" + (
@@ -82,6 +84,8 @@ def preamble(guardrails: str, *, via: str, who: str | None = None) -> str:
         parts.append("The owner's instructions for this share:\n" + text)
     else:
         parts.append("The owner gave no further instructions for this share.")
+    if call:
+        parts.append(prompts.effective("shared_call"))
     parts.append(CLOSE_MARK)
     return "\n\n".join(parts)
 

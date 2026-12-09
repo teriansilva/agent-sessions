@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   createShare: vi.fn(),
   revokeShare: vi.fn(),
   editShareGuardrails: vi.fn(),
+  editShareCalls: vi.fn(),
   templates: vi.fn(),
 }));
 vi.mock("../../lib/api", async (orig) => ({
@@ -187,4 +188,47 @@ test("a refused guardrails save keeps the editor open with the server's words", 
   await userEvent.click(screen.getByTestId("share-guardrails-save"));
   expect(await screen.findByRole("alert")).toHaveTextContent("this link has ended");
   expect(screen.getByTestId("share-guardrails-text")).toBeInTheDocument();
+});
+
+test("a send link can allow calls, off by default, with the cost said", async () => {
+  api.createShare.mockResolvedValue({ share: { ...SHARE, mode: "send", allow_calls: true }, url: "https://lab.example/p/tok" });
+  openDialog();
+  expect(screen.queryByTestId("share-allow-calls")).toBeNull(); // a view link: no switch
+  await userEvent.click(await screen.findByRole("radio", { name: /Can send messages/ }));
+  const sw = screen.getByTestId("share-allow-calls");
+  expect(sw).toHaveAttribute("aria-checked", "false");
+  expect(screen.getByText(/A call uses your speech-to-text, text-to-speech and the session's AI/)).toBeInTheDocument();
+  await userEvent.click(sw);
+  expect(sw).toHaveAttribute("aria-checked", "true");
+  const create = screen.getByRole("button", { name: /Create public link/ });
+  await waitFor(() => expect(create).toBeEnabled());
+  await userEvent.click(create);
+  await waitFor(() => expect(api.createShare).toHaveBeenCalledTimes(1));
+  expect(api.createShare.mock.calls[0][0]).toMatchObject({ mode: "send", allow_calls: true });
+});
+
+test("a send link left with calls off sends no allow_calls", async () => {
+  api.createShare.mockResolvedValue({ share: { ...SHARE, mode: "send" }, url: "https://lab.example/p/tok" });
+  openDialog();
+  await userEvent.click(await screen.findByRole("radio", { name: /Can send messages/ }));
+  const create = screen.getByRole("button", { name: /Create public link/ });
+  await waitFor(() => expect(create).toBeEnabled());
+  await userEvent.click(create);
+  await waitFor(() => expect(api.createShare).toHaveBeenCalledTimes(1));
+  expect(api.createShare.mock.calls[0][0]).not.toHaveProperty("allow_calls");
+});
+
+test("a listed send link's calls switch saves at once; a view link has none", async () => {
+  const send = { ...SHARE, share_id: "s2", mode: "send", allow_calls: false };
+  api.shares.mockResolvedValue({ available: true, reason: null, shares: [SHARE, send] });
+  api.editShareCalls.mockResolvedValue({ share: { ...send, allow_calls: true } });
+  openDialog();
+  const rows = await screen.findAllByRole("listitem");
+  expect(within(rows[0]).queryByTestId("share-row-calls")).toBeNull();
+  const sw = within(rows[1]).getByTestId("share-row-calls");
+  expect(sw).toHaveAttribute("aria-checked", "false");
+  await userEvent.click(sw);
+  await waitFor(() => expect(api.editShareCalls).toHaveBeenCalledWith("s2", true));
+  await waitFor(() => expect(within(rows[1]).getByTestId("share-row-calls")).toHaveAttribute("aria-checked", "true"));
+  expect(within(rows[1]).getByTestId("share-row-calls-chip")).toHaveTextContent("CALLS");
 });

@@ -317,3 +317,32 @@
   flex-direction: column;
   gap: 6px;
 }
+
+/* "Allow calls" on a send link (#2518 P3): the switch, its label, and what a call costs. */
+.calls {
+  margin-top: var(--sp-3, 12px);
+}
+.callsHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.callsLabel {
+  font: 500 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.rowCalls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.rowCallsLabel {
+  font: 500 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}

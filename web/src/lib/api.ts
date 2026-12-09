@@ -1262,11 +1262,18 @@ export const api = {
     accept_risk?: true;
     /** The owner's agent-only instructions (#2518). Never shown to a visitor. */
     guardrails?: string;
+    /** The link takes calls (#2518 P3): a send link only. */
+    allow_calls?: boolean;
   }) => mutateJson<CreatedShare>("POST", "/api/shares", body),
   /** Replace a live link's guardrails (#2518): newly admitted visitor turns use them. */
   editShareGuardrails: (shareId: string, guardrails: string) =>
     mutateJson<{ share: PublicShare }>("PATCH", `/api/shares/${encodeURIComponent(shareId)}`, {
       guardrails,
+    }),
+  /** Turn a live send link's calls on or off (#2518 P3): off ends a call in progress at once. */
+  editShareCalls: (shareId: string, allowCalls: boolean) =>
+    mutateJson<{ share: PublicShare }>("PATCH", `/api/shares/${encodeURIComponent(shareId)}`, {
+      allow_calls: allowCalls,
     }),
   revokeShare: (shareId: string) =>
     mutateJson<{ revoked: boolean }>("DELETE", `/api/shares/${encodeURIComponent(shareId)}`),

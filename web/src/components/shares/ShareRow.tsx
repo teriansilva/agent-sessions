@@ -8,6 +8,8 @@ import {
   type PublicShare,
 } from "../../lib/shareFormat";
 import dlg from "../HudDialog.module.css";
+import { Switch } from "../hud/Controls";
+import { CALLS_COST } from "./CallsSwitch";
 import { GuardrailsField } from "./GuardrailsField";
 import styles from "./Shares.module.css";
 
@@ -38,6 +40,27 @@ export function ShareRow({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const guarded = Boolean(share.guardrails?.trim());
+  // Calls (#2518 P3): the owner's switch, shown as saved until the save answers.
+  const [calls, setCalls] = useState<boolean | null>(null);
+  const callsOn = calls ?? Boolean(share.allow_calls);
+  const [callsError, setCallsError] = useState<string | null>(null);
+  const [savingCalls, setSavingCalls] = useState(false);
+
+  const toggleCalls = async (on: boolean) => {
+    setCalls(on);
+    setSavingCalls(true);
+    setCallsError(null);
+    try {
+      const saved = await api.editShareCalls(share.share_id, on);
+      setCalls(Boolean(saved.share.allow_calls));
+      onGuardrailsSaved?.();
+    } catch (e) {
+      setCalls(null);
+      setCallsError(e instanceof ApiError && e.message ? e.message : "Couldn’t change calls for this link.");
+    } finally {
+      setSavingCalls(false);
+    }
+  };
 
   const save = async () => {
     setSaving(true);
@@ -71,11 +94,30 @@ export function ShareRow({
               GUARDRAILS
             </span>
           )}
+          {guardable && callsOn && (
+            <span className={styles.chip} data-testid="share-row-calls-chip">
+              CALLS
+            </span>
+          )}
         </span>
         <span className={styles.rowMeta}>
           {createdLabel(share.created_at)} · {openedLabel(share, now)}
         </span>
       </div>
+      {guardable && (
+        <span className={styles.rowCalls} title={CALLS_COST}>
+          <span className={styles.rowCallsLabel} aria-hidden="true">
+            Calls
+          </span>
+          <Switch
+            checked={callsOn}
+            onChange={(on) => void toggleCalls(on)}
+            label={`Allow calls${showTitle && share.title ? ` on ${share.title}` : ""}`}
+            disabled={busy || savingCalls}
+            testId="share-row-calls"
+          />
+        </span>
+      )}
       {guardable && !editing && (
         <button
           type="button"
@@ -101,6 +143,11 @@ export function ShareRow({
       >
         {busy ? "Revoking…" : "Revoke"}
       </button>
+      {callsError && (
+        <p className={`${dlg.error} ${styles.rowEdit}`} role="alert">
+          {callsError}
+        </p>
+      )}
       {editing && (
         <div className={styles.rowEdit}>
           <GuardrailsField value={draft} onChange={setDraft} audience="visitors" disabled={saving} />

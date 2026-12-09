@@ -43,7 +43,7 @@ import threading
 import time
 import unicodedata
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -138,6 +138,16 @@ CREATE TABLE IF NOT EXISTS share_uploads (
 -- request's client key: a claimed upload is never swept. The send's outcome settles the claim
 -- (admitted: the upload is marked sent; refused: the claims it made are released). A claim whose
 -- outcome was never learned (a timeout, a crash) is reconciled against the session later.
+-- Calls a visitor placed through a link (#2518 P3): the budgets are counted from these rows, so a
+-- restart never resets a link's day. `ended_at` NULL with `started_at` older than the longest call
+-- counts as a call that ran its full length (a crash never refunds minutes).
+CREATE TABLE IF NOT EXISTS share_calls (
+  call_id       TEXT PRIMARY KEY,
+  share_id      TEXT NOT NULL,
+  started_at    REAL NOT NULL,
+  ended_at      REAL
+);
+CREATE INDEX IF NOT EXISTS share_calls_by_share ON share_calls(share_id, started_at);
 CREATE TABLE IF NOT EXISTS share_upload_claims (
   share_id      TEXT NOT NULL,
   stored        TEXT NOT NULL,
@@ -152,6 +162,8 @@ CREATE TABLE IF NOT EXISTS share_upload_claims (
 #: on open; ``backfill`` (or None) runs in the same transaction as the add.
 _ADDED_COLUMNS = (
     ("shares", "guardrails", "TEXT NOT NULL DEFAULT ''", None),
+    # A public link can take a call (#2518 P3): off unless the owner turned it on, send links only.
+    ("shares", "allow_calls", "INTEGER NOT NULL DEFAULT 0", None),
     ("share_turns", "preamble", "TEXT", None),
     # Public uploads (#2518): each stored upload's size (the link's retained-byte budget), when a
     # turn first sent it, and when it was dropped unsent. An upload stored before these existed
@@ -223,6 +235,8 @@ class Share:
     #: The owner's guardrails (#2518). The operator's row carries them; a visitor's never does
     #: (`routes.shares.visitor_view` is an allowlist).
     guardrails: str = ""
+    #: The owner let visitors call (#2518 P3): a call spends the owner's voice and AI.
+    allow_calls: bool = False
 
     def public(self) -> dict:
         """The operator-facing row. Never carries the token, its digest or the password hash."""
@@ -293,6 +307,7 @@ class ShareStore:
         self._fences_lock = threading.Lock()
         self._listeners: list[Callable[[str], None]] = []
         self._listeners_lock = threading.Lock()
+        self._calls_lock = threading.Lock()
         self._schema_ready: set[str] = set()
 
     # -- connection --------------------------------------------------------------------
@@ -343,6 +358,7 @@ class ShareStore:
             last_opened_at=r["last_opened_at"],
             key_id=r["key_id"] or "",
             guardrails=r["guardrails"] or "",
+            allow_calls=bool(r["allow_calls"]),
         )
 
     # -- create / list -----------------------------------------------------------------
@@ -358,6 +374,7 @@ class ShareStore:
         password_hash: str | None = None,
         expires_at: float | None = None,
         guardrails: str = "",
+        allow_calls: bool = False,
     ) -> tuple[Share, str]:
         """Mint a link. Returns ``(share, token)`` — the ONLY time the token exists in the clear.
 
@@ -371,6 +388,8 @@ class ShareStore:
             raise ShareError("access must be 'view' or 'send'")
         if kind == "terminal" and mode != "view":
             raise ShareError("terminal sessions can only be shared view only")
+        if allow_calls and mode != "send":
+            raise ShareError("only a link that can send can take calls")
         now = self._clock()
         if expires_at is not None:
             if expires_at <= now:
@@ -390,8 +409,8 @@ class ShareStore:
         with self._con() as con:
             con.execute(
                 "INSERT INTO shares (share_id, token_digest, session_key, kind, mode, title,"
-                " password_hash, expires_at, created_at, key_id, guardrails)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                " password_hash, expires_at, created_at, key_id, guardrails, allow_calls)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     share_id,
                     token_digest,
@@ -404,6 +423,7 @@ class ShareStore:
                     now,
                     kid,
                     guardrails,
+                    int(bool(allow_calls)),
                 ),
             )
         self.sweep()
@@ -710,6 +730,102 @@ class ShareStore:
             return None
         share = self.get(share_id)
         return share if self._live(share) else None
+
+    def set_allow_calls(self, share_id: str, on: bool) -> Share | None:
+        """Turn a link's calls on or off (#2518 P3). Off ends a call in progress (the route asks
+        the call registry). Only a `send` link can take calls. ``None`` for a link that is
+        unknown or has ended."""
+        share = self.get(share_id)
+        if not self._live(share):
+            return None
+        if on and share.mode != "send":
+            raise ShareError("only a link that can send can take calls")
+        with self._con() as con:
+            con.execute(
+                "UPDATE shares SET allow_calls = ? WHERE share_id = ? AND revoked_at IS NULL",
+                (int(bool(on)), share_id),
+            )
+        share = self.get(share_id)
+        return share if self._live(share) else None
+
+    # -- calls (#2518 P3) ----------------------------------------------------------------
+
+    def call_usage(
+        self,
+        share_id: str,
+        *,
+        max_call_s: float,
+        live: Collection[str] | None = None,
+        now: float | None = None,
+    ) -> dict:
+        """What a link's calls have used: ``{"active": bool, "starts_hour": int, "seconds_day":
+        float}`` (the last hour and the last 24 hours, rolling). A call with no end counts as
+        ended at its full length when it is older than ``max_call_s`` or, given ``live`` (the
+        ids of the calls this process holds), is not one of them — a call a restart cut off
+        refunds nothing and blocks nothing. Otherwise it is in progress."""
+        now = self._clock() if now is None else now
+        with self._con() as con:
+            rows = con.execute(
+                "SELECT call_id, started_at, ended_at FROM share_calls"
+                " WHERE share_id = ? AND started_at > ?",
+                (share_id, now - 86400 - max_call_s),
+            ).fetchall()
+        active, starts, seconds = False, 0, 0.0
+        for r in rows:
+            start, end = r["started_at"], r["ended_at"]
+            if end is None:
+                if now - start < max_call_s and (live is None or r["call_id"] in live):
+                    active = True
+                    end = now
+                else:
+                    end = start + max_call_s
+            end = min(end, start + max_call_s)
+            if start > now - 3600:
+                starts += 1
+            # Only the part of the call inside the last 24 hours counts against the day.
+            seconds += max(0.0, end - max(start, now - 86400))
+        return {"active": active, "starts_hour": starts, "seconds_day": seconds}
+
+    def start_call(
+        self,
+        share_id: str,
+        call_id: str,
+        *,
+        max_call_s: float,
+        day_budget_s: float,
+        starts_per_hour: int,
+        live: Collection[str] | None = None,
+    ) -> str | None:
+        """Record a call starting on a live link that takes calls, if its budgets allow. Returns
+        None when it started, else the refusal: ``"off"`` (the link does not take calls, or has
+        ended), ``"busy"`` (a call is in progress), ``"starts"`` (too many this hour), ``"spent"``
+        (the day's minutes are used). The check and the insert run under one lock, so two taps
+        can't both start a call (the store is one process's, like its fences)."""
+        with self._calls_lock:
+            share = self.get(share_id)
+            if not self._live(share) or share.mode != "send" or not share.allow_calls:
+                return "off"
+            usage = self.call_usage(share_id, max_call_s=max_call_s, live=live)
+            if usage["active"]:
+                return "busy"
+            if usage["starts_hour"] >= starts_per_hour:
+                return "starts"
+            if usage["seconds_day"] >= day_budget_s:
+                return "spent"
+            with self._con() as con:
+                con.execute(
+                    "INSERT INTO share_calls (call_id, share_id, started_at) VALUES (?, ?, ?)",
+                    (call_id, share_id, self._clock()),
+                )
+        return None
+
+    def end_call(self, call_id: str) -> None:
+        """Record a call's end (idempotent: the first end stands)."""
+        with self._con() as con:
+            con.execute(
+                "UPDATE share_calls SET ended_at = ? WHERE call_id = ? AND ended_at IS NULL",
+                (self._clock(), call_id),
+            )
 
     def exists(self) -> bool:
         """Whether this store's database is there. A sweep asks first, so it never creates one."""
@@ -1075,6 +1191,10 @@ class ShareStore:
                 "DELETE FROM reply_shares WHERE (revoked_at IS NOT NULL AND revoked_at < ?)"
                 " OR (expires_at IS NOT NULL AND expires_at < ?)",
                 (cutoff, cutoff),
+            )
+            # A link's call records (#2518 P3) are kept only as long as its budgets look back.
+            con.execute(
+                "DELETE FROM share_calls WHERE started_at < ?", (self._clock() - 2 * 86400,)
             )
             return cur.rowcount + cur2.rowcount
 

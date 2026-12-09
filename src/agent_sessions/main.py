@@ -1121,6 +1121,12 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     public_api_routes.register(
         app, store=app.state.share_store, require_share=app.state.require_share
     )
+    # …and a call on a `send` link that allows one (#2518 P3): the visitor speaks turns into it.
+    from .routes import public_voice as public_voice_routes
+
+    public_voice_routes.register(
+        app, cfg=cfg, store=app.state.share_store, require_share=app.state.require_share
+    )
 
     # SPA shell + history fallback. The ``/{spa_path}`` catch-all is registered LAST so it
     # never shadows the API/ws/auth routes above. ``_WEB_DIST`` / ``_SPA_RESERVED`` stay

@@ -29,7 +29,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-from .. import auth, engines, presence, share_api, shares, template_secrets
+from .. import auth, engines, presence, public_calls, share_api, shares, template_secrets
 from ..auth import AuthConfig, enforce_origin
 
 SHARE_COOKIE = "agent_sessions_share"
@@ -387,6 +387,9 @@ def register(
         guardrails = body.get("guardrails", "")
         if guardrails is not None and not isinstance(guardrails, str):
             raise HTTPException(status_code=422, detail="guardrails must be text")
+        allow_calls = body.get("allow_calls", False)
+        if not isinstance(allow_calls, bool):
+            raise HTTPException(status_code=422, detail="allow_calls must be true or false")
         if not isinstance(session, str) or not session:
             raise HTTPException(status_code=422, detail="session is required")
         if password is not None and not isinstance(password, str):
@@ -425,6 +428,7 @@ def register(
                 title=title,
                 expires_at=expires_at,
                 guardrails=guardrails or "",
+                allow_calls=allow_calls,
             )
         except shares.ShareError as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
@@ -442,25 +446,42 @@ def register(
         _user: str = Depends(logged_in),
         _csrf: None = Depends(csrf_guard),
     ) -> Response:
-        """Change a live link's guardrails (#2518), the one thing about a link that changes after
-        it is made. The next visitor turn uses them; turns already sent keep what they had."""
+        """Change a live link's guardrails (#2518) or whether it takes calls (#2518 P3): the
+        things about a link that change after it is made. New guardrails apply to the next
+        visitor turn (turns already sent keep what they had); calls turned off end a call in
+        progress at once."""
         try:
             body = await request.json()
         except ValueError:
             raise HTTPException(status_code=422, detail="invalid JSON") from None
-        if not isinstance(body, dict) or set(body) != {"guardrails"}:
-            raise HTTPException(status_code=422, detail='send exactly {"guardrails": text}')
-        guardrails = body["guardrails"]
-        if guardrails is not None and not isinstance(guardrails, str):
+        allowed = {"guardrails", "allow_calls"}
+        if not isinstance(body, dict) or not body or not set(body) <= allowed:
+            raise HTTPException(
+                status_code=422, detail='send {"guardrails": text} and/or {"allow_calls": bool}'
+            )
+        guardrails = body.get("guardrails")
+        if "guardrails" in body and guardrails is not None and not isinstance(guardrails, str):
             raise HTTPException(status_code=422, detail="guardrails must be text")
+        if "allow_calls" in body and not isinstance(body["allow_calls"], bool):
+            raise HTTPException(status_code=422, detail="allow_calls must be true or false")
         if await asyncio.to_thread(store.get, share_id) is None:
             raise HTTPException(status_code=404, detail="unknown link")
+        share = None
         try:
-            share = await asyncio.to_thread(store.set_guardrails, share_id, guardrails or "")
+            if "guardrails" in body:
+                share = await asyncio.to_thread(store.set_guardrails, share_id, guardrails or "")
+                if share is None:
+                    raise HTTPException(status_code=409, detail="this link has ended")
+            if "allow_calls" in body:
+                share = await asyncio.to_thread(
+                    store.set_allow_calls, share_id, body["allow_calls"]
+                )
         except shares.ShareError as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
         if share is None:
             raise HTTPException(status_code=409, detail="this link has ended")
+        if not share.allow_calls:
+            await public_calls.REGISTRY.end_link(share_id, "calls_off")
         return _no_store(JSONResponse({"share": share.public()}))
 
     @app.delete("/api/shares/{share_id}")

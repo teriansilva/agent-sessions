@@ -40,6 +40,7 @@ from .. import (
     prefs,
     presence,
     profile_avatar,
+    public_calls,
     public_uploads,
     share_api,
     share_guardrails,
@@ -282,6 +283,81 @@ async def _fenced_sync(store: shares.ShareStore, share_id: str, fn):
         raise HTTPException(status_code=404, detail="link unavailable") from None
 
 
+async def submit_visitor_turn(
+    store: shares.ShareStore,
+    share: shares.Share,
+    *,
+    name: str | None,
+    client_key: str,
+    text: str,
+    attachments: list[str] | None = None,
+    expected: int | None = None,
+    call: bool = False,
+) -> dict:
+    """Admit one visitor turn: the ONE path a typed message and a heard one (``call``, #2518 P3)
+    both take. The mission hold, the link's fence with its row re-checked, the turn recorded under
+    the client key with the guardrails bound at first admission, uploads claimed and settled by
+    the outcome. A call turn's agent-only note also carries the spoken-answer instruction."""
+    attachments = attachments or []
+    await asyncio.to_thread(_not_mission_held, share.session_key)  # early, cheap refusal
+
+    def effect():
+        # The link's guardrails as they are NOW (#2518), read under the fence with the row
+        # re-checked; bound to the turn at its first admission, so a retry replays them.
+        def note() -> str:
+            current = store.get(share.share_id)
+            return share_guardrails.preamble(
+                current.guardrails if current is not None else "",
+                via=share_guardrails.VIA_PUBLIC_LINK,
+                who=name,
+                call=call,
+            )
+
+        # Under the fence, before the turn is recorded: the sweep drops unsent uploads under
+        # the same fence, so these are still held now and, claimed, are kept while the send's
+        # outcome is open (#2518). Only the outcome marks them sent.
+        missing, claimed = store.claim_uploads(share.share_id, attachments, client_key)
+        if missing:
+            raise shares.ShareError(EXPIRED_ATTACHMENT)
+        op, _fresh, preamble = store.record_turn(
+            share_id=share.share_id,
+            session_key=share.session_key,
+            client_key=client_key,
+            author=name,
+            preamble=note,
+        )
+
+        async def submit():
+            try:
+                out = await runtime.submit_turn(
+                    share.session_key,
+                    operation_id=op,
+                    text=text,
+                    expected_revision=expected,
+                    attachments=attachments or None,
+                    # A retry key recorded before #2518 has no stored note: it is sent with
+                    # today's, never unguarded. If that turn had already reached the session,
+                    # the request no longer matches and this one retry is refused instead.
+                    preamble=preamble or note(),
+                )
+            except runtime.StructuredError as e:
+                if e.status < 500 and claimed:
+                    # Refused before admission: no turn holds what THIS attempt claimed. A
+                    # claim the key already held (an earlier attempt, outcome unknown) stays.
+                    await asyncio.to_thread(
+                        store.release_claims, share.share_id, client_key, claimed
+                    )
+                raise
+            # Any other failure (a timeout, a lost worker) leaves the claim for reconcile.
+            if attachments:
+                await asyncio.to_thread(store.settle_sent, share.share_id, client_key, attachments)
+            return out
+
+        return submit()
+
+    return await _fenced(store, share.share_id, effect, session_key=share.session_key)
+
+
 def _not_mission_held(key: str) -> None:
     if missions.session_mission(key) is not None:
         raise HTTPException(
@@ -373,6 +449,9 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
             # The uploads this link still holds (#2518): the composer marks any other it would
             # restore as expired. Names this link's own uploads were given, never anyone else's.
             view["held_uploads"] = await asyncio.to_thread(store.held_uploads, share.share_id)
+        # Whether this link takes calls (#2518 P3): null when it offers none, else whether one can
+        # start now ("ready"), one is in progress ("busy"), or its budget is used up ("spent").
+        view["calls"] = await asyncio.to_thread(public_calls.call_state, store, share)
         view["mission_held"] = mission_held is not None
         # The operator's avatar (#1931): its version for `?v=`, or null — never the operator's
         # name, which a visitor never learns.
@@ -683,64 +762,15 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         expected = body.get("expected_revision")
         if expected is not None and (isinstance(expected, bool) or not isinstance(expected, int)):
             raise HTTPException(status_code=422, detail="expected_revision must be an integer")
-        await asyncio.to_thread(_not_mission_held, share.session_key)  # early, cheap refusal
-
-        def effect():
-            # The link's guardrails as they are NOW (#2518), read under the fence with the row
-            # re-checked; bound to the turn at its first admission, so a retry replays them.
-            def note() -> str:
-                current = store.get(share.share_id)
-                return share_guardrails.preamble(
-                    current.guardrails if current is not None else "",
-                    via=share_guardrails.VIA_PUBLIC_LINK,
-                    who=visitor.name,
-                )
-
-            # Under the fence, before the turn is recorded: the sweep drops unsent uploads under
-            # the same fence, so these are still held now and, claimed, are kept while the send's
-            # outcome is open (#2518). Only the outcome marks them sent.
-            missing, claimed = store.claim_uploads(share.share_id, attachments, client_key)
-            if missing:
-                raise shares.ShareError(EXPIRED_ATTACHMENT)
-            op, _fresh, preamble = store.record_turn(
-                share_id=share.share_id,
-                session_key=share.session_key,
-                client_key=client_key,
-                author=visitor.name,
-                preamble=note,
-            )
-
-            async def submit():
-                try:
-                    out = await runtime.submit_turn(
-                        share.session_key,
-                        operation_id=op,
-                        text=text,
-                        expected_revision=expected,
-                        attachments=attachments or None,
-                        # A retry key recorded before #2518 has no stored note: it is sent with
-                        # today's, never unguarded. If that turn had already reached the session,
-                        # the request no longer matches and this one retry is refused instead.
-                        preamble=preamble or note(),
-                    )
-                except runtime.StructuredError as e:
-                    if e.status < 500 and claimed:
-                        # Refused before admission: no turn holds what THIS attempt claimed. A
-                        # claim the key already held (an earlier attempt, outcome unknown) stays.
-                        await asyncio.to_thread(
-                            store.release_claims, share.share_id, client_key, claimed
-                        )
-                    raise
-                # Any other failure (a timeout, a lost worker) leaves the claim for reconcile.
-                if attachments:
-                    await asyncio.to_thread(
-                        store.settle_sent, share.share_id, client_key, attachments
-                    )
-                return out
-
-            return submit()
-
-        out = await _fenced(store, share.share_id, effect, session_key=share.session_key)
+        out = await submit_visitor_turn(
+            store,
+            share,
+            name=visitor.name,
+            client_key=client_key,
+            text=text,
+            attachments=attachments,
+            expected=expected,
+        )
         state = out.get("state") if isinstance(out, dict) else None
         return _no_store(
             JSONResponse({"state": state}, status_code=202 if state == "running" else 200)

@@ -188,7 +188,7 @@ async def test_an_edit_reaches_the_next_turn_and_a_retry_replays_what_it_was_adm
         assert r.status_code in (200, 202), r.text
         second = next(o for o in st.authors(key) if o != ops[0])
         await settle(key, second)
-        # Only the operator edits them, and only as {"guardrails": text}.
+        # Only the operator edits them, and only as {"guardrails": text} (+ allow_calls, P3).
         assert (
             await v.patch(f"/api/shares/{share.share_id}", json={"guardrails": ""})
         ).status_code in (

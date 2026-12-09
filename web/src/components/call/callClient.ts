@@ -1,7 +1,7 @@
 /** One call to HQ (#1397 P1), as a state machine the UI subscribes to.
  *
  *  `start()` runs on the Call tap: it acquires the microphone (kept silent), asks the server to
- *  admit a call, opens `/ws/voice/{id}` through `openAppSocket` (so a Home Free page would ride its
+ *  admit a call, opens its socket (`deps.socket`) through `openAppSocket` (so a Home Free page would ride its
  *  tunnel — the server refuses calls there for now, with the reason), and proves itself with the
  *  CSRF token in its first message. Audio flows only after the server says `connected`.
  *
@@ -91,6 +91,10 @@ export interface CallDeps {
   now?: () => number;
   /** A screen directive arrived on the call socket (#2102): handed to the app's one executor. */
   onScreen?: (directive: unknown, meta: { title: string; turnId: string | null }) => void;
+  /** Where the call's socket is and what its hello says: the operator's (`operatorSocket`), or
+   *  a public link's (#2518 P3: `/api/public/voice`, where the share cookie goes, with the call
+   *  named in the hello). Given, never defaulted, so the visitor's bundle names no `/ws` path. */
+  socket: (callId: string, csrf: string) => { path: string; hello: Record<string, unknown> };
 }
 
 export const CAPTIONS_KEPT = 40;
@@ -225,7 +229,7 @@ export class CallClient {
     });
     let ws: WebSocket;
     try {
-      ws = this.deps.openSocket(socketUrl(`/ws/voice/${encodeURIComponent(call.id)}`));
+      ws = this.deps.openSocket(socketUrl(this.socketFor(call.id).path));
     } catch (e) {
       // The call is admitted: end it by id, or it holds the server's one call slot until its
       // dial timer runs out.
@@ -236,7 +240,7 @@ export class CallClient {
     }
     ws.binaryType = "arraybuffer";
     this.ws = ws;
-    ws.onopen = () => ws.send(JSON.stringify({ t: "hello", csrf: this.deps.csrf() }));
+    ws.onopen = () => ws.send(JSON.stringify(this.socketFor(call.id).hello));
     ws.onmessage = (e: MessageEvent) => this.onMessage(e.data);
     ws.onclose = (e: CloseEvent) => {
       if (this.ws !== ws) return;
@@ -251,6 +255,10 @@ export class CallClient {
         );
       }
     };
+  }
+
+  private socketFor(callId: string): { path: string; hello: Record<string, unknown> } {
+    return this.deps.socket(callId, this.deps.csrf());
   }
 
   private onMessage(data: unknown): void {

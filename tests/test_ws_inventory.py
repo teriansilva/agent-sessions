@@ -31,6 +31,7 @@ WS_MODULES = {
     "homefree/agent": "the Home Free agent's two legs to the relay the operator configured",
     "homefree/appproxy": "Home Free's proxy to this box's OWN app on loopback",
     "routes/voice": "the call worker's unix socket on this host",
+    "routes/public_voice": "a public link's call: the call worker's unix socket on this host",
     "federation/service": "the peer dialer: vetted address, no redirect, Noise inside (#1246)",
     "homefree/peerpipe": "the agent's blind pipe for peer calls: its own relay, its own app",
 }
@@ -41,6 +42,7 @@ WS_CONNECT_SITES = {
     ("homefree/agent", "_handle_session"): 1,
     ("homefree/appproxy", "__init__"): 1,  # the default of an injectable connect, not a call
     ("routes/voice", "call_socket"): 1,
+    ("routes/public_voice", "public_call_socket"): 1,  # #2518 P3: the same worker socket
     # The subclass that refuses redirects, and the one call that uses it.
     ("federation/service", "<module>"): 1,
     ("federation/service", "dial_direct"): 1,
