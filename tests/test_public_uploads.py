@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import sqlite3
 import threading
 import time
@@ -29,6 +30,8 @@ from test_share_api import (  # noqa: F401 — fixtures
     env,
 )
 
+OWNED_FILE = re.compile(r"\d{8}-\d{6}-shared-file-[0-9a-f]{32}(\.[a-z0-9]{1,10})?")
+OWNED_IMAGE = re.compile(r"\d{8}-\d{6}-shared-image-[0-9a-f]{32}\.(png|jpg|gif|webp)")
 TEXT = b"line one\nline two\n"
 
 
@@ -77,12 +80,15 @@ async def test_a_files_engine_takes_a_file_under_our_name_and_never_serves_it(en
         assert up.status_code == 201, up.text
         body = up.json()
         # Our name, keeping only a plain extension; never the client's path or file name.
-        assert body["stored"].endswith("-shared-file.log") and "secret" not in body["stored"]
+        # The slot's own id makes it ours alone (#2561): no other upload can hold the name.
+        assert OWNED_FILE.fullmatch(body["stored"]) and body["stored"].endswith(".log")
+        assert "secret" not in body["stored"]
         assert body["image"] is None and body["mime"] == native_attachments.FILE_MIME
         assert (upload_routes.uploads_dir() / body["stored"]).read_bytes() == TEXT
         # An image extension is never kept for a file the bytes didn't prove is a picture.
         disguised = await _upload(v, TEXT, name="x.png")
-        assert disguised.json()["stored"].endswith("-shared-file")
+        assert OWNED_FILE.fullmatch(disguised.json()["stored"])
+        assert not disguised.json()["stored"].endswith(".png")
         assert (await v.get("/api/public/session")).json()["held_uploads"] == [
             body["stored"],
             disguised.json()["stored"],
@@ -94,8 +100,9 @@ async def test_a_files_engine_takes_a_file_under_our_name_and_never_serves_it(en
         (turn,) = [t for t in view["turns"] if t.get("mine")]
         # A name-only pill: no handle, no stored name.
         assert turn["attachments"] == [
-            {"name": "shared-file.log", "mime": native_attachments.FILE_MIME}
+            {"name": body["stored"].split("-", 2)[-1], "mime": native_attachments.FILE_MIME}
         ]
+        assert turn["attachments"][0]["name"].startswith("shared-file-")
         # Not served back, by any name: the handle it would have, the stored name.
         handle = share_api.image_handle(share.share_id, body["stored"])
         assert (await v.get(f"/api/public/uploads/{handle}")).status_code == 404
@@ -109,7 +116,7 @@ async def test_a_picture_on_a_files_engine_is_still_a_picture(env, host, project
     async with contextlib.aclosing(v):
         up = await _upload(v, PNG, name="screen.png", content_type="image/png")
         assert up.status_code == 201
-        assert up.json()["stored"].endswith("-shared-image.png") and up.json()["image"]
+        assert OWNED_IMAGE.fullmatch(up.json()["stored"]) and up.json()["image"]
 
 
 @pytest.mark.anyio
@@ -496,14 +503,14 @@ def _fail_one_delete(monkeypatch):
 
 
 def _capture_written(monkeypatch) -> list:
-    written, commit_staged = [], upload_routes.commit_staged
+    written, commit_staged = [], upload_routes.commit_staged_as
 
     def capture(*args, **kwargs):
         dest = commit_staged(*args, **kwargs)
         written.append(dest)
         return dest
 
-    monkeypatch.setattr(upload_routes, "commit_staged", capture)
+    monkeypatch.setattr(upload_routes, "commit_staged_as", capture)
     return written
 
 

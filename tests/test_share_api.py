@@ -1153,7 +1153,7 @@ async def test_an_upload_cancelled_after_it_was_stored_leaves_nothing_behind(
     store = env.app.state.share_store
     committed, go_on = threading.Event(), threading.Event()
     fill, written = store.fill_upload, []
-    commit_staged = upload_routes.commit_staged
+    commit_staged = upload_routes.commit_staged_as
 
     def capture(*args, **kwargs):
         dest = commit_staged(*args, **kwargs)
@@ -1166,7 +1166,7 @@ async def test_an_upload_cancelled_after_it_was_stored_leaves_nothing_behind(
         go_on.wait(10)  # the row is filled; the handler hasn't got the answer yet
         return ok
 
-    monkeypatch.setattr(upload_routes, "commit_staged", capture)
+    monkeypatch.setattr(upload_routes, "commit_staged_as", capture)
     monkeypatch.setattr(store, "fill_upload", slow_return)
     async with contextlib.aclosing(v):
         post = asyncio.ensure_future(
@@ -1198,7 +1198,7 @@ async def test_an_upload_whose_handle_cant_be_made_answers_503_and_leaves_nothin
     key = await _session("codex", project)
     v, share = await _visitor(env, key)
     store, written = env.app.state.share_store, []
-    commit_staged = upload_routes.commit_staged
+    commit_staged = upload_routes.commit_staged_as
 
     def capture(*args, **kwargs):
         dest = commit_staged(*args, **kwargs)
@@ -1208,7 +1208,7 @@ async def test_an_upload_whose_handle_cant_be_made_answers_503_and_leaves_nothin
     def unusable(*_a, **_k):
         raise template_secrets.SecretKeyUnavailable("bad key")
 
-    monkeypatch.setattr(upload_routes, "commit_staged", capture)
+    monkeypatch.setattr(upload_routes, "commit_staged_as", capture)
     monkeypatch.setattr(share_api, "image_handle", unusable)
     async with contextlib.aclosing(v):
         r = await v.post("/api/public/upload", content=PNG, headers={"Content-Type": "image/png"})

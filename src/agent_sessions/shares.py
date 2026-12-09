@@ -180,6 +180,10 @@ _ADDED_COLUMNS = (
     # `dropped_at` only once the file is confirmed gone. A failed or interrupted delete leaves
     # the row dropping, and every later sweep retries it.
     ("share_uploads", "dropping_at", "REAL", None),
+    # The name a pending slot's file is linked under, written ONCE before the link (#2561): an
+    # install whose booking never happened (a store error, a crash) stays findable. Recovery
+    # metadata only: the row stays `pending:` (never attachable) until `fill_upload` books it.
+    ("share_uploads", "journal", "TEXT", None),
 )
 
 
@@ -866,9 +870,13 @@ class ShareStore:
             con.execute("BEGIN IMMEDIATE")
             try:
                 # A slot a crashed upload never filled or released would count forever: an
-                # upload finishes in seconds, so a pending slot this old is abandoned.
+                # upload finishes in seconds, so a pending slot this old is abandoned. Only an
+                # UNJOURNALED one goes here (#2561): no file can exist for it. A journaled slot
+                # may own a file, so it keeps its charge until the sweep confirms the delete,
+                # under its own link's fence (`public_uploads.drop_journaled`).
                 con.execute(
-                    "DELETE FROM share_uploads WHERE stored LIKE 'pending:%' AND created_at < ?",
+                    "DELETE FROM share_uploads WHERE stored LIKE 'pending:%' AND created_at < ?"
+                    " AND journal IS NULL AND dropping_at IS NULL",
                     (self._clock() - PENDING_UPLOAD_TTL_S,),
                 )
                 (n,) = con.execute(
@@ -899,14 +907,29 @@ class ShareStore:
                 raise
         return slot
 
-    def fill_upload(self, share_id: str, slot: str, stored: str, size: int | None = None) -> bool:
-        """Record the stored name (and its real size) in the reserved slot. False when the slot is
-        gone — the caller must then remove the file it wrote, or it would sit on disk outside the
-        cap."""
+    def journal_upload(self, share_id: str, slot: str, name: str) -> bool:
+        """Write ``name``, the owned name the slot's file is about to be linked under, onto the
+        pending slot ONCE, before the link (#2561). True when the slot is still pending and now
+        journals exactly ``name``; False (nothing may be installed) when it is gone, is being
+        dropped, or journals another name. Called under the link's fence, in the same fenced step
+        as the link and :meth:`fill_upload`."""
         with self._con() as con:
             cur = con.execute(
-                "UPDATE share_uploads SET stored = ?, size = COALESCE(?, size)"
-                " WHERE share_id = ? AND stored = ?",
+                "UPDATE share_uploads SET journal = ? WHERE share_id = ? AND stored = ?"
+                " AND stored LIKE 'pending:%' AND dropping_at IS NULL"
+                " AND (journal IS NULL OR journal = ?)",
+                (name, share_id, slot, name),
+            )
+            return cur.rowcount > 0
+
+    def fill_upload(self, share_id: str, slot: str, stored: str, size: int | None = None) -> bool:
+        """Record the stored name (and its real size) in the reserved slot, which books it and
+        clears its journal. False when the slot is gone or being dropped — the caller must then
+        remove the file it wrote, or it would sit on disk outside the cap."""
+        with self._con() as con:
+            cur = con.execute(
+                "UPDATE share_uploads SET stored = ?, size = COALESCE(?, size), journal = NULL"
+                " WHERE share_id = ? AND stored = ? AND dropping_at IS NULL",
                 (stored, size, share_id, slot),
             )
             return cur.rowcount > 0
@@ -918,12 +941,68 @@ class ShareStore:
             ).fetchone()
         return int(n)
 
-    def release_upload(self, share_id: str, slot: str) -> None:
-        """Hand an unused slot back (the write failed or was refused)."""
+    def release_upload(self, share_id: str, slot: str) -> str | None:
+        """Hand an unused slot back (the write failed or was refused). An unjournaled slot (no
+        file can exist) goes at once, and None is returned. A JOURNALED one (#2561) may own a
+        file: it is marked dropping instead, keeping its charge and its place, and its journaled
+        name is returned for the caller to delete and confirm (`drop_journaled`). Call it under
+        the link's fence when the slot may be journaled."""
         with self._con() as con:
-            con.execute(
-                "DELETE FROM share_uploads WHERE share_id = ? AND stored = ?", (share_id, slot)
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                row = con.execute(
+                    "SELECT journal FROM share_uploads WHERE share_id = ? AND stored = ?",
+                    (share_id, slot),
+                ).fetchone()
+                name = row["journal"] if row is not None else None
+                if row is not None and name is None:
+                    con.execute(
+                        "DELETE FROM share_uploads WHERE share_id = ? AND stored = ?",
+                        (share_id, slot),
+                    )
+                elif name is not None:
+                    con.execute(
+                        "UPDATE share_uploads SET dropping_at = COALESCE(dropping_at, ?)"
+                        " WHERE share_id = ? AND stored = ?",
+                        (self._clock(), share_id, slot),
+                    )
+                con.execute("COMMIT")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+        return name
+
+    def journaled_slots(
+        self, *, share_id: str | None = None, before: float | None = None
+    ) -> list[tuple[str, str]]:
+        """``[(share_id, slot)]`` of pending slots with a journaled name (#2561): every one of a
+        link (``share_id``: its link ended), or, across links, every one already dropping or
+        reserved before ``before`` (an install whose booking never happened)."""
+        with self._con() as con:
+            if share_id is not None:
+                rows = con.execute(
+                    "SELECT share_id, stored FROM share_uploads WHERE share_id = ?"
+                    " AND stored LIKE 'pending:%' AND journal IS NOT NULL",
+                    (share_id,),
+                ).fetchall()
+            else:
+                rows = con.execute(
+                    "SELECT share_id, stored FROM share_uploads WHERE stored LIKE 'pending:%'"
+                    " AND journal IS NOT NULL AND (dropping_at IS NOT NULL OR created_at < ?)",
+                    (before if before is not None else float("-inf"),),
+                ).fetchall()
+        return [(r["share_id"], r["stored"]) for r in rows]
+
+    def forget_journaled(self, share_id: str, slot: str) -> bool:
+        """The journaled slot's file is confirmed gone (#2561): the row goes, freeing its bytes
+        and its place. It was never booked, so nobody holds its name and no send can name it."""
+        with self._con() as con:
+            cur = con.execute(
+                "DELETE FROM share_uploads WHERE share_id = ? AND stored = ?"
+                " AND stored LIKE 'pending:%' AND journal IS NOT NULL AND dropping_at IS NOT NULL",
+                (share_id, slot),
             )
+            return cur.rowcount > 0
 
     def note_upload(self, share_id: str, stored: str) -> None:
         with self._con() as con:

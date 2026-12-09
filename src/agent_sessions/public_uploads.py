@@ -17,6 +17,13 @@ what visitors can make this instance hold, in memory, on disk and over time:
 * **Deletion is confirmed before it is booked:** a drop marks the row dropping (no longer
   attachable, still charged), deletes the file, and only then marks it dropped. A failed or
   interrupted delete leaves it dropping, and every sweep retries it.
+* **An install is journaled before it happens** (#2561): the upload route writes the file's owned
+  name (``<stamp>-shared-{image|file}-<slot id><ext>``, `owned_name`) onto its pending slot, then
+  links the file under exactly that name, then books it, all in ONE step under the link's fence. A
+  slot left journaled but unbooked (a store error, a crash) is never deleted outright: it goes
+  through dropping → delete → confirm (`drop_journaled`) on the handler's cleanup, the link's end,
+  or the sweep, keeping its bytes and its place until the delete is confirmed. Cleanup deletes
+  only a slot's own journaled name, which no other upload can hold.
 * **A send claims, the outcome settles:** a send claims the unsent uploads it names before its
   turn is submitted (a claimed upload is never swept). Admitted: they are marked sent and kept.
   Refused before admission: the claims that attempt made are released. Unknown (a timeout, a
@@ -29,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import uuid
 
 from . import shares
 from .routes import upload as upload_routes
@@ -122,11 +130,46 @@ def discard(store: shares.ShareStore, share_id: str, stored: str) -> bool:
     return True
 
 
+def owned_name(slot: str, kind: str, ext: str) -> str:
+    """The name a public upload's file is installed under (#2561): derived from its own pending
+    slot's unique id, so no other upload can ever hold it, and it fits ``STORED_RE``. ``kind``:
+    ``image`` or ``file``."""
+    slot_id = uuid.UUID(slot.removeprefix("pending:")).hex
+    return f"{time.strftime('%Y%m%d-%H%M%S')}-shared-{kind}-{slot_id}{ext}"
+
+
+def drop_journaled(store: shares.ShareStore, share_id: str, slot: str) -> bool:
+    """Drop a pending slot whose journaled install was never booked (#2561): under its link's
+    fence (an install is journaled, linked and booked in one fenced step, so here it is either
+    booked — and skipped — or never will be), the slot is marked dropping; then its own journaled
+    name is deleted, and only a confirmed delete frees the row. A failed delete leaves it
+    dropping, charged, for the next sweep. Blocking: off the loop."""
+    with store.fence(share_id):
+        name = store.release_upload(share_id, slot)
+    if name is None:
+        return False  # booked meanwhile, unjournaled (released outright), or already gone
+    try:
+        upload_routes.remove_upload(name)  # absent already counts as gone
+    except OSError:
+        log.warning("public uploads: could not delete an unbooked install; retried", exc_info=True)
+        return False
+    return store.forget_journaled(share_id, slot)
+
+
+def release_slot(store: shares.ShareStore, share_id: str, slot: str) -> None:
+    """The upload route's cleanup of a slot it never booked. An unjournaled slot is handed back
+    at once; a journaled one is dropped and confirmed (`drop_journaled`). Blocking."""
+    drop_journaled(store, share_id, slot)
+
+
 def drop_link(store: shares.ShareStore, share_id: str) -> int:
-    """Delete a link's completed, unsent uploads (its link ended). Blocking: off the loop."""
-    return sum(
+    """Delete a link's completed, unsent uploads and its unbooked installs (its link ended).
+    Blocking: off the loop."""
+    n = sum(
         1 for sid, stored in store.unsent_uploads(share_id=share_id) if _drop(store, sid, stored)
     )
+    unbooked = store.journaled_slots(share_id=share_id)
+    return n + sum(1 for sid, slot in unbooked if drop_journaled(store, sid, slot))
 
 
 def sweep(store: shares.ShareStore, *, now: float | None = None) -> int:
@@ -142,6 +185,12 @@ def sweep(store: shares.ShareStore, *, now: float | None = None) -> int:
         1
         for sid, stored in store.unsent_uploads(before=now - UNSENT_TTL_S)
         if _drop(store, sid, stored)
+    )
+    # Installs whose booking never happened (#2561), each under its own link's fence.
+    n += sum(
+        1
+        for sid, slot in store.journaled_slots(before=now - shares.PENDING_UPLOAD_TTL_S)
+        if drop_journaled(store, sid, slot)
     )
     upload_routes.sweep_staging(now - shares.PENDING_UPLOAD_TTL_S)
     return n

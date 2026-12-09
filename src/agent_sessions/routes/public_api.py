@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-import contextlib
 import logging
 import os
 import re
@@ -95,8 +94,9 @@ def _detached(awaitable) -> asyncio.Future:
 
 
 def _release(store, share_id: str, slot) -> asyncio.Future:
-    """Hand a reserved upload slot back, in its own task (#1780)."""
-    return _detached(asyncio.to_thread(store.release_upload, share_id, slot))
+    """Hand a reserved upload slot back, in its own task (#1780). A slot whose install was
+    journaled is dropped and confirmed instead (#2561, `public_uploads.release_slot`)."""
+    return _detached(asyncio.to_thread(public_uploads.release_slot, store, share_id, slot))
 
 
 async def _owned(awaitable, *, if_abandoned):
@@ -670,20 +670,28 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
                 raise HTTPException(status_code=415, detail="only PNG, JPEG, GIF and WebP images")
             if is_image:
                 ext = {v: k for k, v in upload_routes.IMAGE_TYPES.items()}.get(mime)
-                stored_as = f"shared-image{ext}"
+                stored_as = public_uploads.owned_name(slot, "image", ext or "")
             else:
                 mime = native_attachments.FILE_MIME
-                stored_as = f"shared-file{file_ext}"
+                stored_as = public_uploads.owned_name(slot, "file", file_ext)
             size = staged.size
 
             def settle():
                 # Under the fence, the row re-checked: a link revoked while the body streamed
-                # stores nothing. Naming the staged bytes is a link, never a copy. A slot that's
-                # gone means the file must not stay on disk.
-                dest = upload_routes.commit_staged(staged, stored_as)
+                # stores nothing. Journal, link and booking are ONE fenced step (#2561): the
+                # owned name is written onto the slot first, so an install whose booking never
+                # happens stays findable by every cleanup, which takes the same fence. Naming
+                # the staged bytes is a link, never a copy, and never replaces a file.
+                if not store.journal_upload(share.share_id, slot, stored_as):
+                    raise HTTPException(status_code=409, detail="the upload slot expired")
+                try:
+                    dest = upload_routes.commit_staged_as(staged, stored_as)
+                except FileExistsError:
+                    # Only this slot can own the name: it is left for the slot's cleanup.
+                    raise HTTPException(status_code=409, detail="the upload slot expired") from None
                 if not store.fill_upload(share.share_id, slot, dest.name, size):
-                    with contextlib.suppress(OSError):
-                        os.unlink(dest)
+                    # Cannot happen under the fence (a journaled slot is never removed outright);
+                    # if it does, the journal keeps the file findable for the cleanup.
                     raise HTTPException(status_code=409, detail="the upload slot expired")
                 return dest
 
