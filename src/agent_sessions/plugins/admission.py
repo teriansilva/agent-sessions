@@ -37,6 +37,23 @@ class Guard:
 
 
 def acquire(prov, native_id: str | None = None) -> Guard:
+    return _acquire(prov, native_id, allow_pending=False)
+
+
+def acquire_sessionless(prov) -> Guard:
+    """Admit an agent process that is no session: an account sign-in or a usage probe.
+
+    Same launch lock, same roster check, same refusal of an API-owned history. Only a pending
+    API creation does not refuse it. That refusal exists because a console launch could write the
+    unknown history the creation is about to bind. A sign-in (``claude auth login`` /
+    ``setup-token``) or a probe (``claude --no-session-persistence -p /usage``, ``auth status``)
+    writes no history, so there is nothing it could take. Refusing them anyway meant one stuck
+    creation took the agent's sign-in and its usage figures offline with it.
+    """
+    return _acquire(prov, None, allow_pending=True)
+
+
+def _acquire(prov, native_id: str | None, *, allow_pending: bool) -> Guard:
     from .. import native_ownership
     from ..engines import registry
 
@@ -48,7 +65,7 @@ def acquire(prov, native_id: str | None = None) -> Guard:
                 UNAVAILABLE if "manager" in registry.capture().problems else "agent removed"
             )
         else:
-            native_ownership.check_console(prov, native_id)
+            native_ownership.check_console(prov, native_id, allow_pending=allow_pending)
     except native_ownership.OwnershipError as exc:
         guard.release()
         guard.reason = str(exc)
@@ -82,6 +99,10 @@ async def _acquire_async(acquire_guard) -> Guard:
 
 async def acquire_async(prov, native_id: str | None = None) -> Guard:
     return await _acquire_async(partial(acquire, prov, native_id))
+
+
+async def acquire_sessionless_async(prov) -> Guard:
+    return await _acquire_async(partial(acquire_sessionless, prov))
 
 
 def acquire_attach(prov, native_id: str) -> Guard:

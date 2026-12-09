@@ -1580,12 +1580,25 @@ def _reserve_and_launch_admitted(
             )
             if record["native_id"] is not None:
                 # Claude: the id is ours, so permanent exclusion commits before any process.
-                native_ownership.bind(
-                    session_key,
-                    operation_id=session_id,
-                    owner_token=record["owner_token"],
-                    native_id=record["native_id"],
-                )
+                try:
+                    native_ownership.bind(
+                        session_key,
+                        operation_id=session_id,
+                        owner_token=record["owner_token"],
+                        native_id=record["native_id"],
+                    )
+                except BaseException:
+                    # Nothing was launched and the launch lock is still held: release the
+                    # reservation made just above. Left behind, it refused every console launch,
+                    # sign-in and usage probe of the source for good, because the record already
+                    # carries its (pre-chosen) native id and no later discharge looked again.
+                    with contextlib.suppress(native_ownership.OwnershipError):
+                        native_ownership.discharge(
+                            session_key,
+                            operation_id=session_id,
+                            owner_token=record["owner_token"],
+                        )
+                    raise
     except BaseException:
         specialist_launch.abandon(claim)
         raise
@@ -5166,7 +5179,11 @@ def _discharge_if_unused(engine_id: str, session_id: str, record: dict) -> None:
     """Every generation is proved gone: a creation that never bound and never ran a turn
     releases its reservation (which otherwise holds new console launches for the source).
     The caller holds the session lifecycle lock."""
-    if record.get("workers") or record.get("native_id") is not None:
+    if record.get("workers"):
+        return
+    # Claude's native id is chosen at creation, before any bind: on that adapter a record id
+    # proves nothing, and the ledger below decides. Elsewhere the id is learned from a bound worker.
+    if record.get("native_id") is not None and record.get("adapter") != "claude-stream-json":
         return
     with contextlib.suppress(NativeError):
         prov = _api_provider(engine_id, retiring_ok=True)

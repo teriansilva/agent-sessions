@@ -249,7 +249,8 @@ def _run(
             # #1078: the probe is a child of the app too — never the app's own secrets.
             env = agent_env.scrubbed()
             if prov is not None:
-                guard = stack.enter_context(admission.acquire(prov))
+                # A probe is no session: a pending API creation does not refuse it.
+                guard = stack.enter_context(admission.acquire_sessionless(prov))
                 if guard.reason:
                     return 126, guard.reason
                 # A managed agent's updater stays off in a probe too (`self_update_off`).

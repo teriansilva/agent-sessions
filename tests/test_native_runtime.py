@@ -356,6 +356,57 @@ async def test_claude_history_is_bound_before_the_worker_exists(host, project, m
 
 
 @pytest.mark.anyio
+async def test_a_claude_creation_whose_bind_is_refused_leaves_no_reservation(
+    host, project, monkeypatch
+):
+    """Claude reserves and binds its pre-chosen id in one step. A refused bind (a console writer
+    busy, say) must take the reservation back: the record already carries the id, so nothing
+    later would, and the leftover refused every console launch, sign-in and usage probe."""
+    from agent_sessions import engines
+
+    def busy(*args, **kwargs):
+        raise native_ownership.OwnershipError("busy", "native binding refused: synthetic")
+
+    monkeypatch.setattr(native_ownership, "bind", busy)
+    create = ident()
+    with pytest.raises(Exception):  # noqa: B017 — how the refusal surfaces is not this test's
+        await runtime.create_session(ENGINES["claude"], str(project), operation_id=create)
+    assert native_ownership.lookup(f"{ENGINES['claude']}:{create}") is None
+    native_ownership.check_console(engines.get("claude"), f"new-{ident()}")
+
+
+@pytest.mark.anyio
+async def test_an_unused_claude_reservation_is_discharged_despite_its_chosen_id(host, project):
+    """A Claude record has its native id from birth. That id is no proof of a bind: the ledger
+    decides, so a worker-less creation that never bound and never ran a turn is released."""
+    from agent_sessions import engines
+    from agent_sessions.plugins import storage
+
+    session_id = ident()
+    key = f"{ENGINES['claude']}:{session_id}"
+    record = {
+        "session_key": key,
+        "adapter": "claude-stream-json",
+        "owner_token": ident(),
+        "native_id": ident(),
+        "workers": [],
+    }
+    with storage.locked("launch", wait=30):
+        native_ownership.reserve(
+            key,
+            native_ownership.source_identity(engines.get("claude")),
+            operation_id=session_id,
+            request={"fixture": True},
+            owner_token=record["owner_token"],
+        )
+    with pytest.raises(native_ownership.OwnershipError, match="unresolved API creation"):
+        native_ownership.check_console(engines.get("claude"), f"new-{ident()}")
+    native_runtime._discharge_if_unused(ENGINES["claude"], session_id, record)
+    assert native_ownership.lookup(key) is None
+    native_ownership.check_console(engines.get("claude"), f"new-{ident()}")
+
+
+@pytest.mark.anyio
 async def test_a_creation_that_never_starts_is_stopped_and_discharged(host, project, monkeypatch):
     """A failed Codex creation must not leave the source's new-console launches blocked."""
     from agent_sessions import engines

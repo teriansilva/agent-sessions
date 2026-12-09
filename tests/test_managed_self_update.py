@@ -272,7 +272,7 @@ def test_the_usage_probe_carries_it(monkeypatch, tmp_path):
     monkeypatch.setattr(subprocess, "Popen", popen)
     monkeypatch.setattr(
         agent_usage.admission,
-        "acquire",
+        "acquire_sessionless",
         lambda prov: contextlib.nullcontext(SimpleNamespace(reason=None)),
     )
     for prov, want in ((managed(tmp_path), "1"), (adopted(tmp_path), None)):

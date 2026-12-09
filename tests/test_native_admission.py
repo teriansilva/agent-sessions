@@ -38,6 +38,19 @@ def test_bound_and_pending_console_admission_are_refused_but_other_history_still
         assert not guard.reason
 
 
+def test_a_sessionless_process_is_not_refused_by_a_pending_creation(source):
+    """A sign-in or a usage probe writes no history, so a pending creation does not refuse it.
+    The roster check and the launch lock still apply."""
+    reserve(source)
+    with admission.acquire(source) as guard:
+        assert "unresolved API creation" in guard.reason
+    with admission.acquire_sessionless(source) as guard:
+        assert not guard.reason
+        with pytest.raises(storage.StateError):  # the launch lock is held
+            with storage.locked(admission.LOCK, wait=0):
+                pass
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("attaching", [False, True])
 async def test_webterm_checks_logical_history_before_actual_process_creation(

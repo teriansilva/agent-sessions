@@ -447,8 +447,9 @@ async def spawn(
         # jobs/signin own the worker fence for the operation's entire lifetime. Order its
         # actual spawn with native creation and roster changes, then release after handoff.
         if account is not None:
-            # A live agent's own launch admission (raises `Refused` on a refusal).
-            launch_guard = await admission.acquire_async(prov)
+            # A live agent's own launch admission (raises `Refused` on a refusal). A sign-in is no
+            # session, so a pending API creation on the agent does not refuse it.
+            launch_guard = await admission.acquire_sessionless_async(prov)
         else:
             launch_guard = await admission.acquire_candidate_async(
                 prov, purpose, operation_id, native_id
