@@ -124,21 +124,32 @@ def _pick_a_codex_account() -> None:
     agent_account_store.set_new_sessions(codex, account)
 
 
-def _host_repository(name: str) -> None:
-    """A repository with one item, put in the way an operator would: an artifact published
-    through the one publish judge, then added to the repository (#2347)."""
-    from agent_sessions import artifact_store, prefs, repo_store
+def _publish(filename: str, text: str, title: str, why: str) -> dict:
+    """One artifact of this instance's own, published the way an agent's ``artifact_publish``
+    does: through the one publish judge, from a session's folder (#2347)."""
+    from agent_sessions import artifact_store, prefs
 
     prefs.set_artifacts_enabled(True)
     work = Path(os.environ["HOME"]) / "work" / "seed"
     work.mkdir(parents=True, exist_ok=True)
-    (work / "tokens.md").write_text("# Design tokens\n\nAccent: amber. Grid: 8 px.\n")
+    (work / filename).write_text(text)
     session = "claude:7c1e1a00-5b2d-4c8e-9f31-0a6d2e8b4002"
     origin = artifact_store.Origin(
         engine="claude", session_key=session, phys_key=session, cwd=str(work)
     )
-    art = artifact_store.publish(
-        origin, {"path": "tokens.md", "title": "Design tokens", "why": "the shared palette"}
+    return artifact_store.publish(origin, {"path": filename, "title": title, "why": why})
+
+
+def _host_repository(name: str) -> None:
+    """A repository with one item, put in the way an operator would: an artifact published
+    through the one publish judge, then added to the repository (#2347)."""
+    from agent_sessions import repo_store
+
+    art = _publish(
+        "tokens.md",
+        "# Design tokens\n\nAccent: amber. Grid: 8 px.\n",
+        "Design tokens",
+        "the shared palette",
     )
     repo = repo_store.create(name, "Shared design files")
     repo_store.add_artifact(repo["id"], art["id"])
@@ -173,6 +184,12 @@ def _seed_library() -> None:
         playbook_store.create_playbook(files)
 
 
+def _own_artifact(title: str) -> None:
+    """One artifact of this instance's own, for the spec where it is offered to a paired
+    instance's repository (#2347 P3)."""
+    _publish("release-notes.md", "# Release notes\n\n- Faster copies.\n", title, "what changed")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
@@ -191,9 +208,16 @@ def main() -> None:
     parser.add_argument(
         "--library", action="store_true", help="seed two playbooks and their role skills (#2128)"
     )
+    parser.add_argument(
+        "--artifact",
+        metavar="TITLE",
+        help="publish one artifact of this instance's own, titled TITLE (#2347 P3)",
+    )
     args = parser.parse_args()
     if args.repo:
         _host_repository(args.repo)
+    if args.artifact:
+        _own_artifact(args.artifact)
 
     if args.library:
         _seed_library()

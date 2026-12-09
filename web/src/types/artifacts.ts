@@ -143,7 +143,9 @@ export interface ArtifactRepoList {
 /** Who added an item: the operator, or an agent session on this BattleLab (by its key). */
 export type RepoAddedBy =
   | { kind: "operator" }
-  | { kind: "session"; session_key: string };
+  | { kind: "session"; session_key: string }
+  /** A paired instance with contribute access added it (#2347 P3): `added_by` `peer:<id>`. */
+  | { kind: "peer"; peer_id: string };
 
 /** One item of a repository; `files`, `bytes` and `entry` are its latest revision's. */
 export interface ArtifactRepoItem {

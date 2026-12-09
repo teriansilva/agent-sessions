@@ -48,6 +48,10 @@ MEANING: dict[str, str] = {
         "the kind does not match the path: a site is a directory, a file is a single file "
         "(and a new revision keeps its artifact's kind)"
     ),
+    "item_full": (
+        "that repository item already holds its 20 revisions, and an addition from another "
+        "instance never removes one: add it as a new item instead"
+    ),
     "not_found": "no such file or directory",
     "not_a_file": "that is not a regular file or directory",
     "symlink": (

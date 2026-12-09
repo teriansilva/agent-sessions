@@ -167,6 +167,7 @@ from ..federation import (
     notices,
     offers,
     remote,
+    repo_outbox,
     repo_remote,
     repos,
     sharing,
@@ -1422,13 +1423,14 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
     async def federation_repo_access_change(grant_id: str, request: Request) -> JSONResponse:
         async def run() -> dict:
             body = await _body(request)
-            _only(body, "expires_in", "revision")
+            _only(body, "expires_in", "revision", "level")
             grant = await asyncio.to_thread(
                 lambda: repos.change(
                     federation.store,
                     grant_id,
                     expires_in=body.get("expires_in"),
                     revision=body.get("revision"),
+                    level=body.get("level"),
                 )
             )
             return await _repo_changed(grant)
@@ -1490,6 +1492,54 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 raise FederationError(
                     "not_found", repo_remote.COPY_WORDS.get(exc.code, exc.code), status=404
                 ) from None
+
+        return await guarded(run)()
+
+    # Contributor side (#2347 P3): offer one of this instance's artifacts to a repository a peer
+    # gives it `contribute` access to; the host pulls the files and judges them.
+    @app.post(
+        f"{PREFIX}/remote-repos/{{peer_id}}/{{repo_id}}/offers",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def federation_remote_repo_offer(
+        peer_id: str, repo_id: str, request: Request
+    ) -> JSONResponse:
+        async def run() -> dict:
+            _remote_repo_ids(peer_id, repo_id)
+            body = await _body(request)
+            _only(body, "artifact_id", "revision", "item_id")
+            try:
+                offer = await repo_outbox.offer_artifact(
+                    federation,
+                    peer_id,
+                    repo_id,
+                    body.get("artifact_id"),
+                    body.get("revision"),
+                    body.get("item_id"),
+                )
+            except repo_outbox.OfferError as exc:
+                raise FederationError(
+                    exc.code,
+                    repo_outbox.WORDS.get(exc.code)
+                    or repo_remote.COPY_WORDS.get(exc.code)
+                    or "That artifact cannot be offered to this repository.",
+                    status=exc.status,
+                ) from None
+            return {"offer": offer}
+
+        return await guarded(run, 201)()
+
+    @app.get(
+        f"{PREFIX}/remote-repos/{{peer_id}}/{{repo_id}}/offers", dependencies=[Depends(logged_in)]
+    )
+    async def federation_remote_repo_offers(peer_id: str, repo_id: str) -> JSONResponse:
+        async def run() -> dict:
+            _remote_repo_ids(peer_id, repo_id)
+            offers = await asyncio.to_thread(repo_outbox.offers_of, federation, peer_id, repo_id)
+            if any(o["state"] in store.Store.OUTBOX_OPEN for o in offers):
+                # Ask the host again, in the background; the page polls and sees the new state.
+                federation.background(repo_outbox.refresh(federation, peer_id))
+            return {"offers": offers}
 
         return await guarded(run)()
 

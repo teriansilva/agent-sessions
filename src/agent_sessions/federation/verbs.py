@@ -44,7 +44,10 @@ No library verb takes a path or an item id: a shared item is addressed by its gr
 Shared artifact repositories (#2347 P2, handlers in :mod:`repos`): ``repo.list``,
 ``repo.items``, ``repo.manifest`` and ``repo.blob`` are answered by the repository's HOST, each
 behind its own repository grant (never a session grant), and only read. ``repo.changed`` is the
-host's hint to the receiver: no arguments, no data.
+host's hint to the receiver: no arguments, no data. Contributions (#2347 P3, handlers in
+:mod:`repo_contrib` and :mod:`repo_outbox`): ``repo.offer`` and ``repo.offer_status`` are answered
+by the HOST; ``offer.manifest`` and ``offer.blob`` are the host's pulls, answered by the
+CONTRIBUTOR only for its own open offer to that host.
 """
 
 from __future__ import annotations
@@ -66,6 +69,8 @@ from . import (
     library_edit,
     notes,
     offers,
+    repo_contrib,
+    repo_outbox,
     repos,
     secret_delivery,
     sharing,
@@ -636,4 +641,12 @@ PEER = _table(
     ("repo.manifest", repos.manifest_args, repos.repo_manifest),
     ("repo.blob", repos.blob_args, repos.repo_blob),
     ("repo.changed", _no_args, repos.repo_changed),
+    # Contributions (#2347 P3). `repo.offer` and `repo.offer_status` are answered by the HOST
+    # (`contribute`, and `read` for the status of the caller's own offer); `offer.manifest` and
+    # `offer.blob` are the host's PULLS, answered by the CONTRIBUTOR only for an offer it made to
+    # that host, while it is open.
+    ("repo.offer", repo_contrib.offer_args, repo_contrib.repo_offer),
+    ("repo.offer_status", repo_contrib.status_args, repo_contrib.repo_offer_status),
+    ("offer.manifest", repo_outbox.manifest_args, repo_outbox.offer_manifest),
+    ("offer.blob", repo_outbox.blob_args, repo_outbox.offer_blob),
 )

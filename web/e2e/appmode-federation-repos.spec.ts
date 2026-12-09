@@ -1,18 +1,23 @@
-/** A shared artifact repository read by a paired instance, between two REAL instances, through
- *  the pages (#2347 P2).
+/** A shared artifact repository read by a paired instance, then added to by it, between two REAL
+ *  instances, through the pages (#2347 P2, P3).
  *
  *  Nothing is mocked. alpha hosts `design-assets` with one item, published through the real
- *  publish judge (`federation_instance.py --repo`). The two operators pair through Settings →
- *  Peers. alpha's operator gives beta read access in the Give access dialog; beta's operator finds
- *  the repository under "From paired instances", opens the item (a verified copy over the real
- *  peer channel, into beta's own artifact store) and sees the copy in My artifacts as a copy.
- *  alpha's operator then ends the access: the repository leaves beta's list, the copy stays.
+ *  publish judge (`federation_instance.py --repo`); beta has one artifact of its own
+ *  (`--artifact`). The two operators pair through Settings → Peers, once, for both tests (serial).
  *
- *  The mocked spec (artifact-repos-peers.spec.ts) covers every state; this one proves the pages
- *  and the two servers agree. */
+ *  1. alpha's operator gives beta read access in the Give access dialog; beta's operator finds the
+ *     repository under "From paired instances", opens the item (a verified copy over the real peer
+ *     channel, into beta's own artifact store) and sees the copy in My artifacts as a copy. alpha's
+ *     operator then ends the access: the repository leaves beta's list, the copy stays.
+ *  2. alpha's operator gives beta Contribute; beta's operator adds its own artifact with "Add one
+ *     of my artifacts…" (the copy from test 1 is not offered), watches the offer to "added", and
+ *     alpha's repository page then lists the new item, added by beta, "· peer".
+ *
+ *  The mocked specs (artifact-repos-peers.spec.ts, artifact-repos-contribute.spec.ts) cover every
+ *  state; this one proves the pages and the two servers agree. */
 import { expect, test } from "@playwright/test";
 import { PY_STACK_AVAILABLE } from "./appmode";
-import { ACROSS_MS, dumpLogs, twoOperators } from "./federationJourney";
+import { ACROSS_MS, dumpLogs, twoOperators, type Operators } from "./federationJourney";
 import { startFederationPair, type FederationPair } from "./federationPair";
 import { HOOK_TIMEOUT_MS } from "./harness";
 import { ARTIFACTS_PATH, ARTIFACT_REPOS_PATH } from "../src/lib/routes";
@@ -23,19 +28,23 @@ test.skip(!PY_STACK_AVAILABLE, "needs the Python stack (uv)");
 
 const REPO = "design-assets";
 const ITEM = "Design tokens";
+const OWN = "Release notes 0.21";
 
 let pair: FederationPair;
+// Paired once, for both tests: the contexts live on the worker's browser until afterAll.
+let ops: Operators | undefined;
 
 test.beforeAll(async () => {
   test.setTimeout(HOOK_TIMEOUT_MS);
-  pair = await startFederationPair({ repo: REPO });
+  pair = await startFederationPair({ repo: REPO, artifact: OWN });
 });
 test.afterAll(async () => {
+  await ops?.close();
   await pair?.stop();
 });
 
 test("a repository is given, copied on the other instance, and its access ended", async ({ browser }) => {
-  const ops = await twoOperators(browser, pair);
+  ops = await twoOperators(browser, pair);
   const { alpha, beta } = ops;
   try {
     // alpha: its repository, nobody has access yet.
@@ -105,7 +114,71 @@ test("a repository is given, copied on the other instance, and its access ended"
   } catch (e) {
     dumpLogs(pair);
     throw e;
-  } finally {
-    await ops.close();
+  }
+});
+
+test("beta, given Contribute, adds one of its own artifacts; alpha lists it as added by beta", async () => {
+  test.skip(!ops, "needs the pair the first test made");
+  const { alpha, beta } = ops!;
+  try {
+    // alpha gives beta Contribute: 30 days preselected, the storage warning shown.
+    await alpha.goto(`${pair.a.origin}${ARTIFACT_REPOS_PATH}`);
+    await alpha.getByRole("link", { name: REPO }).click();
+    await expect(alpha.getByTestId("repo-access-none")).toBeVisible();
+    await alpha.getByTestId("repo-give-access").click();
+    const dialog = alpha.getByTestId("repo-access-dialog");
+    await expect(dialog.getByRole("combobox")).toHaveValue(/.+/);
+    await dialog.getByRole("button", { name: "Contribute", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: "30 days" })).toHaveAttribute("aria-pressed", "true");
+    await expect(dialog.getByTestId("repo-access-warning")).toContainText(
+      "Their additions use this repository's storage:",
+    );
+    await dialog.getByRole("button", { name: "Give access" }).click();
+    await expect(dialog).toHaveCount(0);
+    const access = alpha.getByTestId("repo-access");
+    await expect(access.getByTestId("repo-access-level")).toHaveText("Contribute");
+
+    // beta: the repository arrives with Contribute, and the page offers to add to it.
+    await beta.goto(`${pair.b.origin}${ARTIFACT_REPOS_PATH}`);
+    const fromPeers = beta.getByTestId("repos-from-peers");
+    await expect(async () => {
+      await beta.reload();
+      await expect(fromPeers.getByRole("link", { name: REPO })).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: ACROSS_MS });
+    await fromPeers.getByRole("link", { name: REPO }).click();
+    const add = beta.getByTestId("peer-repo-offer");
+    await expect(async () => {
+      await beta.reload();
+      await expect(add).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: ACROSS_MS });
+
+    // Add one of my artifacts: beta's own is listed, the copy from the first test is not.
+    await add.click();
+    const offer = beta.getByTestId("repo-offer-dialog");
+    const list = offer.getByTestId("repo-offer-list");
+    await expect(list.getByText(OWN, { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(list.getByText(ITEM, { exact: true })).toHaveCount(0);
+    await list.getByText(OWN, { exact: true }).click();
+    await expect(offer.getByLabel("Add as")).toHaveValue("");
+    await offer.getByRole("button", { name: "Add to repository" }).click();
+    await expect(offer).toHaveCount(0);
+
+    // The host pulls the files, checks them and stores the item: the offer reads "added".
+    const mine = beta.getByTestId("peer-repo-offers").getByRole("listitem").filter({ hasText: OWN });
+    await expect(mine.getByText("added", { exact: true }).filter({ visible: true })).toBeVisible({
+      timeout: ACROSS_MS,
+    });
+    await expect(mine.getByTestId("offer-outcome")).toHaveText("Added as a new item, r1.");
+
+    // alpha: the new item, added by beta (a peer), beside its own.
+    const row = alpha.getByRole("listitem").filter({ hasText: OWN });
+    await expect(async () => {
+      await alpha.reload();
+      await expect(row).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: ACROSS_MS });
+    await expect(row).toContainText(/beta\s*· peer/);
+  } catch (e) {
+    dumpLogs(pair);
+    throw e;
   }
 });

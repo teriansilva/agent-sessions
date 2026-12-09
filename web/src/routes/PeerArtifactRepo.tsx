@@ -1,31 +1,51 @@
-/** A repository a paired instance gives this BattleLab, receiver side (#2347 P2, mockup frames 4
- *  and 6): who hosts it and until when this BattleLab may read it, its items (kind, who added it,
- *  size) and, per item, HERE: its latest revision copied here (`copied r12`), a copy in flight
- *  (`copying 62%`, polled), or COPY FAILED with the server's words and Try again. Opening an item
- *  copies it here first; once copied, Open shows that copy sandboxed like any artifact of yours.
- *  With the host offline the page shows the list last read from it, and says from when. */
-import { useCallback, useEffect, useState } from "react";
+/** A repository a paired instance gives this BattleLab, receiver side (#2347 P2 + P3, mockup
+ *  frames 4 and 6): who hosts it and until when this BattleLab may read it (or add to it), its
+ *  items (kind, who added it, size) and, per item, HERE: its latest revision copied here
+ *  (`copied r12`), a copy in flight (`copying 62%`, polled), or COPY FAILED with the server's words
+ *  and Try again. Opening an item copies it here first; once copied, Open shows that copy sandboxed
+ *  like any artifact of yours. With the host offline the page shows the list last read from it, and
+ *  says from when.
+ *
+ *  With Contribute access, "Add one of my artifacts…" offers one of this BattleLab's own artifacts
+ *  (`OfferArtifactDialog`), and "Your offers" lists what the host reported for each: sending,
+ *  receiving, checking, then added (the item and its revision) or refused with the server's words.
+ *  The page reads the offers again every 2 s while one is on its way, and the items once one is
+ *  added (a few times: the host's list reaches this BattleLab's mirror a moment later). */
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Download, ExternalLink, RotateCw, TriangleAlert, WifiOff } from "lucide-react";
+import {
+  ArrowLeft,
+  Download,
+  ExternalLink,
+  Plus,
+  RotateCw,
+  TriangleAlert,
+  WifiOff,
+} from "lucide-react";
 
 import { ApiError, api } from "../lib/api";
 import { ARTIFACT_REPOS_PATH, hostedArtifactPath } from "../lib/routes";
 import { appUrl } from "../lib/appBase";
-import type { RemoteRepoDetail, RemoteRepoItem } from "../types/remoteRepos";
+import type { RemoteRepoDetail, RemoteRepoItem, RepoOffer } from "../types/remoteRepos";
 import { Callsign, Panel } from "../components/hud/Panel";
 import { Loader } from "../components/hud/Loader";
 import { KindTag } from "../components/artifacts/ArtifactBits";
 import { ago, formatSize, revLabel } from "../components/artifacts/artifactModel";
 import { itemsLabel } from "../components/artifacts/repoModel";
+import { OfferArtifactDialog } from "../components/artifacts/RepoDialogs";
 import {
   anyCopying,
+  anyOfferOpen,
   dayLabel,
   hereState,
   levelLabel,
+  offerOutcome,
+  offerStateLabel,
   remoteAddedBy,
   seenLabel,
   type HereState,
 } from "../components/artifacts/remoteRepoModel";
+import { nowSeconds } from "../lib/shareFormat";
 import styles from "../components/artifacts/artifacts.module.css";
 
 /** How often the page reads again while an item is copying. */
@@ -35,6 +55,10 @@ const COPY_POLL_MS = 1500;
 const FIRST_FOLLOW_UP_MS = 2000;
 /** At rest, while the page is visible: the server reads the host at most every 10 s anyway. */
 const IDLE_POLL_MS = 10_000;
+/** How often the page reads the offers again while one is on its way (#2347 P3). */
+const OFFER_POLL_MS = 2000;
+/** Reads of the items after an offer is added: the host's new list reaches the mirror shortly. */
+const AFTER_ADDED_READS = 3;
 
 const message = (e: unknown) =>
   e instanceof ApiError || e instanceof Error
@@ -67,6 +91,13 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
   // Items whose Open answered "copying", until a successful read shows them copying or settled:
   // a read that fails right after Open must not leave the page believing nothing is running.
   const [started, setStarted] = useState<ReadonlySet<string>>(() => new Set());
+  // This BattleLab's offers to the repository (#2347 P3); null = not read, or unreadable.
+  const [offers, setOffers] = useState<RepoOffer[] | null>(null);
+  const [offering, setOffering] = useState<{ returnTo: HTMLElement | null } | null>(null);
+  const [afterAdded, setAfterAdded] = useState(0);
+  const storedSeen = useRef<Set<string> | null>(null);
+  // Bumped by every offers read, failed or not: the offers poll re-arms on it.
+  const [offerReads, setOfferReads] = useState(0);
 
   const load = useCallback(
     () =>
@@ -90,6 +121,46 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadOffers = useCallback(
+    () =>
+      Promise.resolve()
+        .then(() => api.remoteRepoOffers(peerId, repoId))
+        .then(
+          ({ offers: next }) => {
+            setOffers(next);
+            // An offer just added: its item appears in the host's list, read it again.
+            const stored = new Set(next.filter((o) => o.state === "stored").map((o) => o.client_key));
+            const before = storedSeen.current;
+            storedSeen.current = stored;
+            if (before && [...stored].some((k) => !before.has(k))) {
+              setAfterAdded(AFTER_ADDED_READS);
+              void load();
+            }
+          },
+          () => undefined,
+        )
+        .finally(() => setOfferReads((n) => n + 1)),
+    [peerId, repoId, load],
+  );
+  useEffect(() => {
+    void loadOffers();
+  }, [loadOffers]);
+
+  const offersOpen = offers ? anyOfferOpen(offers) : false;
+  useEffect(() => {
+    if (!offersOpen) return;
+    const t = window.setTimeout(() => void loadOffers(), OFFER_POLL_MS);
+    return () => window.clearTimeout(t);
+  }, [offersOpen, offerReads, loadOffers]);
+  useEffect(() => {
+    if (afterAdded <= 0) return;
+    const t = window.setTimeout(() => {
+      setAfterAdded((n) => n - 1);
+      void load();
+    }, OFFER_POLL_MS);
+    return () => window.clearTimeout(t);
+  }, [afterAdded, load]);
 
   // While any item is copying, read again: the copy's progress, then its `here`.
   const copying = started.size > 0 || (repo ? anyCopying(repo.items) : false);
@@ -148,6 +219,7 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
     );
 
   const host = repo?.peer_name || "a paired instance";
+  const canAdd = !!repo && repo.level === "contribute" && repo.expires_at > nowSeconds();
   return (
     <div className={styles.page} data-testid="peer-repo-page">
       <div className={styles.wrap}>
@@ -174,10 +246,24 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
                 <h1 className={styles.h2}>{repo.name}</h1>
                 {repo.description && <p className={styles.whyLine}>{repo.description}</p>}
               </div>
+              {canAdd && (
+                <div className={styles.dacts}>
+                  <button
+                    type="button"
+                    className={styles.primary}
+                    data-testid="peer-repo-offer"
+                    onClick={(e) => setOffering({ returnTo: e.currentTarget })}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    Add one of my artifacts…
+                  </button>
+                </div>
+              )}
             </div>
             <p className={styles.note} data-testid="peer-repo-terms">
-              Hosted by {host}. You may read it until {dayLabel(repo.expires_at)}. Opening an item
-              copies it here first, then shows it sandboxed like your own artifacts.
+              Hosted by {host}. You may {repo.level === "contribute" ? "read it and add items" : "read it"}{" "}
+              until {dayLabel(repo.expires_at)}. Opening an item copies it here first, then shows it
+              sandboxed like your own artifacts.
             </p>
             {!repo.connected && (
               <div className={styles.info} data-testid="peer-repo-offline">
@@ -304,6 +390,28 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
                 })}
               </div>
             )}
+            {offers && offers.length > 0 && (
+              <section
+                className={styles.accessSection}
+                aria-labelledby="peer-repo-offers-head"
+                data-testid="peer-repo-offers"
+              >
+                <h2 className={styles.sh2} id="peer-repo-offers-head">
+                  Your offers
+                </h2>
+                <div className={styles.list} role="list" aria-label={`Your offers to ${repo.name}`}>
+                  {offers.map((o) => (
+                    <OfferRow key={o.client_key} offer={o} items={repo.items} />
+                  ))}
+                </div>
+                {offersOpen && (
+                  <p className={styles.note}>
+                    {host} fetches the files from this BattleLab while an offer is on its way: keep
+                    this BattleLab connected until it is added.
+                  </p>
+                )}
+              </section>
+            )}
             <div className={styles.warn} data-testid="peer-repo-untrusted">
               <TriangleAlert size={16} aria-hidden="true" />
               <p>
@@ -317,6 +425,85 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
           {status}
         </p>
       </div>
+      {offering && repo && (
+        <OfferArtifactDialog
+          repo={repo}
+          returnFocusTo={offering.returnTo}
+          onClose={() => setOffering(null)}
+          onOffered={(offer) => {
+            setOffering(null);
+            setStatus(
+              offer.state === "refused"
+                ? `${host} refused “${offer.title}”.`
+                : `“${offer.title}” is on its way to ${host}; it shows under Your offers.`,
+            );
+            setOffers((cur) => [offer, ...(cur ?? []).filter((o) => o.client_key !== offer.client_key)]);
+            void loadOffers();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** One offer under "Your offers" (frame 6): the artifact, "your offer", its size, and the host's
+ *  state as a tag (REFUSED and UNKNOWN as warnings), with what it became or why not. */
+function OfferRow({ offer, items }: { offer: RepoOffer; items: RemoteRepoItem[] }) {
+  const label = offerStateLabel(offer.state);
+  const warn = offer.state === "refused" || offer.state === "unknown";
+  const outcome = offerOutcome(offer, items);
+  const tag = (
+    <span className={warn ? `${styles.fact} ${styles.factWarn}` : styles.fact}>{label}</span>
+  );
+  return (
+    <div
+      className={`${styles.row} ${styles.peerItemGrid}`}
+      role="listitem"
+      data-offer={offer.client_key}
+      data-state={offer.state}
+    >
+      <div className={styles.kindCol}>
+        <KindTag kind={offer.kind} />
+      </div>
+      <div className={styles.main}>
+        <div className={styles.mtop}>
+          <KindTag kind={offer.kind} />
+          <span className={styles.meta}>
+            <b>{revLabel(offer.artifact_rev)}</b>
+            <span className={styles.dot}>{formatSize(offer.bytes)}</span>
+            <span className={styles.dot}>{ago(offer.created_at)}</span>
+          </span>
+        </div>
+        <span className={styles.title} title={offer.title}>
+          {offer.title}
+        </span>
+        {outcome &&
+          (warn ? (
+            <p className={styles.copyFailed} data-testid="offer-outcome">
+              {outcome}
+            </p>
+          ) : (
+            <p className={styles.why} data-testid="offer-outcome">
+              {outcome}
+            </p>
+          ))}
+      </div>
+      <div className={styles.prov}>
+        <span className={styles.provTop}>
+          <b className={styles.byWho}>your offer</b>
+        </span>
+      </div>
+      <div className={styles.num}>
+        {formatSize(offer.bytes)}
+        <small>{`${offer.files} ${offer.files === 1 ? "file" : "files"}`}</small>
+      </div>
+      <div className={`${styles.visCol} ${styles.hereCol}`} data-testid="offer-state">
+        {tag}
+      </div>
+      <div className={styles.visM}>
+        {tag}
+      </div>
+      <div className={styles.acts} />
     </div>
   );
 }

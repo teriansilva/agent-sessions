@@ -152,7 +152,7 @@ def artifact_count() -> int:
 # ── the grant rules ───────────────────────────────────────────────────
 
 
-def test_only_read_is_given_in_this_phase_within_its_expiry_bounds(tmp_path, origin, proj):
+def test_read_and_contribute_are_given_within_their_expiry_bounds(tmp_path, origin, proj):
     st = store.Store(tmp_path / "fed")
     peer = trusted(st)
     repo, _item, _sha = hosted(origin, proj)
@@ -160,9 +160,13 @@ def test_only_read_is_given_in_this_phase_within_its_expiry_bounds(tmp_path, ori
     def give_(**kw):
         return repos.create(st, repo_id=repo["id"], peer_id=peer.peer_id, **kw)
 
-    for bad in ({"level": "contribute"}, {"level": "write"}, {"level": 3}):
+    for bad in (
+        {"level": "write"},
+        {"level": 3},
+        {"level": "contribute", "expires_in": 91 * 86400},
+    ):
         with pytest.raises(Exception) as exc:
-            give_(expires_in=None, **bad)
+            give_(**{"expires_in": None, **bad})
         assert exc.value.code == "invalid"
     for seconds in (10, 366 * 86400, float("inf"), True, "90"):
         with pytest.raises(Exception) as exc:
@@ -763,9 +767,9 @@ def test_the_repository_access_routes_need_login_csrf_and_origin(client, origin,
     assert grant["repo_name"] == "design-assets"
     listed = client.get(path).json()
     assert [g["grant_id"] for g in listed["grants"]] == [grant["grant_id"]]
-    assert listed["levels"] == ["read"]
+    assert listed["levels"] == ["read", "contribute"]
     assert client.get("/api/federation/repo-access").json()["grants"][0]["repo_id"] == repo["id"]
-    refused = client.post(path, json={**body, "level": "contribute"}, headers=client.write)
+    refused = client.post(path, json={**body, "level": "write"}, headers=client.write)
     assert refused.status_code == 422
     changed = client.patch(
         f"/api/federation/repo-access/{grant['grant_id']}",
@@ -887,7 +891,8 @@ def test_no_verb_gives_extends_or_raises_a_repository_grant():
         tree = ast.parse(path.read_text())
         names = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
         assert not names & writers, rel
-    for module in ("verbs", "repo_remote", "sharing", "remote", "channel", "service"):
+    modules = ("verbs", "repo_remote", "sharing", "remote", "channel", "service")
+    for module in (*modules, "repo_contrib", "repo_outbox"):
         tree = ast.parse((src / "federation" / f"{module}.py").read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):

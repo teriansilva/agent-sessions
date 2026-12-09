@@ -42,9 +42,19 @@ export interface FederationPair {
  *  client on a scripted Codex (`tests/fake_native.py`), each generation the real worker process.
  *  A spec creates one through the app's own route and drives it by typing in the page.
  *
- *  `repo`: alpha hosts a shared artifact repository of that name with one published item (#2347). */
+ *  `repo`: alpha hosts a shared artifact repository of that name with one published item (#2347).
+ *
+ *  `artifact`: beta has one published artifact of its own with that title, to offer to alpha's
+ *  repository (#2347 P3). */
 export async function startFederationPair(
-  opts: { terminal?: string; api?: boolean; repo?: string; library?: boolean; secondB?: boolean } = {},
+  opts: {
+    terminal?: string;
+    api?: boolean;
+    repo?: string;
+    artifact?: string;
+    library?: boolean;
+    secondB?: boolean;
+  } = {},
 ): Promise<FederationPair> {
   const procs: ChildProcess[] = [];
   const runtimeDirs: string[] = [];
@@ -152,7 +162,7 @@ export async function startFederationPair(
         ...(opts.repo ? ["--repo", opts.repo] : []),
         ...(opts.library ? ["--library"] : []),
       ]);
-      const b = await start("beta");
+      const b = await start("beta", opts.artifact ? ["--artifact", opts.artifact] : []);
       const b2 = opts.secondB ? await start("beta-2", [], "beta") : undefined;
       return {
         a,

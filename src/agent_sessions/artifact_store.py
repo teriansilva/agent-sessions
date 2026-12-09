@@ -282,8 +282,9 @@ def content_dir() -> Path:
 
 
 #: 2: shared artifact repositories (#2347 P1, `repo_store`): their rows live here, beside the
-#: artifacts whose blobs they reference.
-SCHEMA_VERSION = 2
+#: artifacts whose blobs they reference. 3: a paired instance's contributions to one of them
+#: (#2347 P3, `repo_offers`): an open offer's RESERVATION counts in the same accounting.
+SCHEMA_VERSION = 3
 DDL = """
 CREATE TABLE IF NOT EXISTS artifacts (
   id TEXT PRIMARY KEY,
@@ -370,6 +371,35 @@ CREATE TABLE IF NOT EXISTS repo_item_revisions (
   source_rev INTEGER,
   PRIMARY KEY (item_id, n)
 );
+CREATE TABLE IF NOT EXISTS repo_offers (
+  id TEXT PRIMARY KEY,
+  repo_id TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+  peer_id TEXT NOT NULL,
+  client_key TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  grant_id TEXT NOT NULL,
+  grant_revision INTEGER NOT NULL,
+  item_id TEXT,
+  title TEXT NOT NULL,
+  why TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('file','site')),
+  files INTEGER NOT NULL,
+  bytes INTEGER NOT NULL,
+  manifest_sha256 TEXT NOT NULL,
+  manifest TEXT,
+  entry TEXT,
+  state TEXT NOT NULL CHECK (state IN ('pulling','judging','stored','refused')),
+  reason TEXT,
+  reserved INTEGER NOT NULL,
+  opened_by TEXT NOT NULL,
+  result_item TEXT,
+  result_rev INTEGER,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL,
+  expires_at REAL NOT NULL,
+  UNIQUE (peer_id, repo_id, client_key)
+);
+CREATE INDEX IF NOT EXISTS repo_offers_open ON repo_offers(state, peer_id);
 """
 
 #: One writer at a time in this process (the CLI and the unit run one uvicorn process).
@@ -865,6 +895,22 @@ def _stored_bytes(con: sqlite3.Connection) -> int:
     return sum(_held(con).values())
 
 
+#: An offer still being pulled or judged (#2347 P3) holds a reservation.
+OFFER_OPEN = ("pulling", "judging")
+
+
+def _reserved(con: sqlite3.Connection, repo_id: str | None = None) -> int:
+    """Bytes the OPEN contributions from paired instances have reserved (#2347 P3): host-wide, or
+    for one repository. Every capacity check counts them with the stored blobs, so a publish, a
+    copy and an offer can never together pass `TOTAL_BYTES_MAX` or a repository's quota."""
+    row = con.execute(
+        "SELECT COALESCE(SUM(reserved), 0) FROM repo_offers WHERE state IN (?, ?)"
+        " AND (? IS NULL OR repo_id = ?)",
+        (*OFFER_OPEN, repo_id, repo_id),
+    ).fetchone()
+    return int(row[0])
+
+
 def public_now(row: dict, now: float | None = None) -> bool:
     """Whether anyone but the operator can open this artifact NOW, in any form: a live box link,
     a relay copy, or a relay publication whose outcome is not known yet (`view`'s ``public``)."""
@@ -929,7 +975,7 @@ def publish(origin: Origin, args: object, *, private_only: bool = False) -> dict
         raise ArtifactRefused("too_large")
     if not _absent():
         with _con() as con:
-            if _stored_bytes(con) + sizes > TOTAL_BYTES_MAX:
+            if _stored_bytes(con) + _reserved(con) + sizes > TOTAL_BYTES_MAX:
                 raise ArtifactRefused("store_full")
     return _publish_members(
         origin, item, kind, members, skipped, b, private_only=private_only, repository=repository
@@ -1010,7 +1056,7 @@ def _stage_and_commit(
     with _tx() as con:
         held = _held(con)
         fresh = {m["sha256"]: m["size"] for m in manifest.values() if m["sha256"] not in held}
-        if sum(held.values()) + sum(fresh.values()) > TOTAL_BYTES_MAX:
+        if sum(held.values()) + sum(fresh.values()) + _reserved(con) > TOTAL_BYTES_MAX:
             raise ArtifactRefused("store_full")
         aid = item["artifact_id"]
         started_new = False
@@ -1685,10 +1731,11 @@ def delete(aid: str) -> bool:
 def usage() -> dict:
     """The store's totals and caps (Settings → Artifacts)."""
     if _absent():
-        held = count = public = 0
+        held = count = public = reserved = 0
     else:
         with _con() as con:
             held = _stored_bytes(con)
+            reserved = _reserved(con)
             count = con.execute("SELECT count(*) FROM artifacts").fetchone()[0]
             public = con.execute(
                 "SELECT count(*) FROM artifacts WHERE (public_id IS NOT NULL"
@@ -1700,6 +1747,8 @@ def usage() -> dict:
         "artifacts": count,
         "public": public,
         "bytes": held,
+        # Held for contributions from paired instances still being pulled (#2347 P3).
+        "reserved_bytes": reserved,
         "caps": {
             "revision_bytes": REVISION_BYTES_MAX,
             "revision_files": REVISION_FILES_MAX,
@@ -1757,6 +1806,7 @@ def import_manifest(kind: object, paths: list[dict]) -> tuple[dict[str, dict], s
     if kind == "file" and len(paths) != 1:
         raise ArtifactRefused("kind_mismatch")
     manifest: dict[str, dict] = {}
+    sizes: dict[str, int] = {}
     total = 0
     for p in paths:
         rel, sha, size = p.get("path"), p.get("sha256"), p.get("size")
@@ -1766,6 +1816,10 @@ def import_manifest(kind: object, paths: list[dict]) -> tuple[dict[str, dict], s
         if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
             raise ArtifactRefused("bad_request", rel)
         if type(size) is not int or size < 0:
+            raise ArtifactRefused("bad_request", rel)
+        if sizes.setdefault(sha, size) != size:
+            # One content, one size: a second size for the same sha256 is a lie about one of
+            # them, and the store counts a blob once, by the size its manifests name.
             raise ArtifactRefused("bad_request", rel)
         total += size
         if total > REVISION_BYTES_MAX:
@@ -1786,8 +1840,9 @@ def fits(manifest: dict[str, dict]) -> bool:
         return sum({m["sha256"]: m["size"] for m in manifest.values()}.values()) <= TOTAL_BYTES_MAX
     with _con() as con:
         held = _held(con)
+        reserved = _reserved(con)
     fresh = {m["sha256"]: m["size"] for m in manifest.values() if m["sha256"] not in held}
-    return sum(held.values()) + sum(fresh.values()) <= TOTAL_BYTES_MAX
+    return sum(held.values()) + sum(fresh.values()) + reserved <= TOTAL_BYTES_MAX
 
 
 def stage_file() -> tuple[int, Path]:
@@ -1828,7 +1883,7 @@ def import_copy(
             return view(dict(existing))
         held = _held(con)
         fresh = {m["sha256"]: m["size"] for m in manifest.values() if m["sha256"] not in held}
-        if sum(held.values()) + sum(fresh.values()) > TOTAL_BYTES_MAX:
+        if sum(held.values()) + sum(fresh.values()) + _reserved(con) > TOTAL_BYTES_MAX:
             raise ArtifactRefused("store_full")
         aid = new_id()
         who = f"peer:{provenance['peer_id']}"
@@ -1862,3 +1917,42 @@ def import_copy(
         row = con.execute("SELECT * FROM artifacts WHERE id=?", (aid,)).fetchone()
         _place(staged)
     return view(dict(row))
+
+
+# ---------------------------------------------------------------- a contribution's source (P3)
+
+
+def offer_source(aid: str, revision: int | None = None) -> dict:
+    """One of THIS instance's artifact revisions, as a contribution to a peer's repository offers
+    it (#2347 P3): ``{title, why, kind, revision, manifest, imported}``. Raises
+    `ArtifactRefused` ``unknown_artifact``."""
+    validate_id(aid)
+    if _absent():
+        raise ArtifactRefused("unknown_artifact", status=404)
+    with _con() as con:
+        art = con.execute("SELECT * FROM artifacts WHERE id=?", (aid,)).fetchone()
+        if art is None:
+            raise ArtifactRefused("unknown_artifact", status=404)
+        n = art["latest"] if revision is None else revision
+        rev = con.execute(
+            "SELECT * FROM artifact_revisions WHERE artifact_id=? AND n=?", (aid, n)
+        ).fetchone()
+    if rev is None:
+        raise ArtifactRefused("unknown_artifact", status=404)
+    return {
+        "title": art["title"],
+        "why": art["why"],
+        "kind": art["kind"],
+        "revision": n,
+        "manifest": json.loads(rev["manifest"]),
+        "imported": bool(art["provenance"]),
+    }
+
+
+def read_blob_range(sha: str, offset: int, size: int, chunk: int) -> bytes:
+    """At most ``chunk`` bytes of blob ``sha`` from ``offset`` (never following a link)."""
+    fd = os.open(_blob_path(sha), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        return os.pread(fd, min(chunk, max(0, size - offset)), offset)
+    finally:
+        os.close(fd)

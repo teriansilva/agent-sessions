@@ -5,20 +5,29 @@ import { expect, test } from "vitest";
 
 import type { RemoteRepo } from "../../types/remoteRepos";
 import {
+  accessGivenLabel,
   anyCopying,
+  anyOfferOpen,
   copyPercent,
   copyProvenance,
   dayLabel,
   defaultExpiry,
   expiryChoices,
   hereState,
+  isOfferable,
   isPeerCopyKey,
+  levelHint,
   levelLabel,
+  longestNote,
+  offerOpen,
+  offerOutcome,
+  offerStateLabel,
   peerReposLine,
   remoteAddedBy,
   remoteFacts,
   seenLabel,
   sharedWithLabel,
+  storageLeftLabel,
 } from "./remoteRepoModel";
 
 const DAY = 86400;
@@ -141,4 +150,75 @@ test("a copy's provenance names the repository and its host, never a session", (
   });
   expect(isPeerCopyKey(`peer:${REMOTE.peer_id}`)).toBe(true);
   expect(isPeerCopyKey("claude:abc")).toBe(false);
+});
+
+// ── Contribute (#2347 P3) ────────────────────────────────────────────
+
+test("Until per level: Contribute 7 / 30 (default) / 90 days, Read 30 / 90 (default) / 1 year", () => {
+  const byLevel = { read: 365 * DAY, contribute: 90 * DAY };
+  const defaults = { read: 90 * DAY, contribute: 30 * DAY };
+  const contribute = expiryChoices(byLevel.contribute);
+  expect(contribute.map((c) => c.label)).toEqual(["7 days", "30 days", "90 days"]);
+  expect(defaultExpiry(contribute, defaults.contribute).label).toBe("30 days");
+  const read = expiryChoices(byLevel.read);
+  expect(read.map((c) => c.label)).toEqual(["30 days", "90 days", "1 year"]);
+  expect(defaultExpiry(read, defaults.read).label).toBe("90 days");
+  expect(longestNote("contribute", byLevel.contribute)).toBe("Contribute lasts at most 90 days.");
+  expect(longestNote("read", byLevel.read)).toBeNull();
+  expect(longestNote("contribute", undefined)).toBeNull();
+});
+
+test("Contribute's hint and the storage its additions may use", () => {
+  expect(levelHint("contribute")).toContain(
+    "This BattleLab checks every file they send (size, hidden and key files, secrets) before it stores anything.",
+  );
+  expect(storageLeftLabel(412 * 2 ** 20, 2 * 2 ** 30)).toBe("1.6 GB left of 2 GB");
+  expect(storageLeftLabel(3 * 2 ** 30, 2 * 2 ** 30)).toBe("0 B left of 2 GB");
+  expect(accessGivenLabel("Stephan's lab", "contribute", "design-assets", NOW + 30 * DAY, NOW)).toBe(
+    "Stephan's lab may read and add to design-assets until Jan 7, 2027.",
+  );
+  expect(accessGivenLabel("", "read", "design-assets", NOW + 10 * DAY, NOW)).toBe(
+    "That instance may read design-assets until Dec 18.",
+  );
+});
+
+test("an offer's state in the manual's words, and which are still on their way", () => {
+  expect(["sending", "pulling", "judging", "stored", "refused", "unknown"].map(offerStateLabel)).toEqual(
+    ["sending", "receiving", "checking", "added", "refused", "unknown"],
+  );
+  expect(["sending", "pulling", "judging"].every(offerOpen)).toBe(true);
+  expect(["stored", "refused", "unknown"].some(offerOpen)).toBe(false);
+  expect(anyOfferOpen([{ state: "stored" }, { state: "judging" }])).toBe(true);
+  expect(anyOfferOpen([{ state: "stored" }, { state: "refused" }])).toBe(false);
+  expect(anyOfferOpen([])).toBe(false);
+});
+
+test("what an offer became: the item and revision it was added as, or the server's reason", () => {
+  const items = [{ item_id: "1111-2222-3333-4444", title: "Nightly e2e summary" }];
+  const base = { message: null, item_id: null, result_item: null, result_rev: null };
+  expect(offerOutcome({ ...base, state: "judging" }, items)).toBeNull();
+  expect(
+    offerOutcome({ ...base, state: "stored", result_item: "5555-6666-7777-8888", result_rev: 1 }, items),
+  ).toBe("Added as a new item, r1.");
+  expect(
+    offerOutcome(
+      { ...base, state: "stored", item_id: items[0].item_id, result_item: items[0].item_id, result_rev: 13 },
+      items,
+    ),
+  ).toBe("Added as r13 of “Nightly e2e summary”.");
+  expect(offerOutcome({ ...base, state: "stored", item_id: "9999-0000-1111-2222" }, items)).toBe(
+    "Added as a new revision of its item.",
+  );
+  const secret = "The host refused it: a file looks like it holds a secret. Nothing was stored.";
+  expect(offerOutcome({ ...base, state: "refused", message: secret }, items)).toBe(secret);
+  expect(offerOutcome({ ...base, state: "refused" }, items)).toBe(
+    "The host did not add it. Nothing was stored; try again.",
+  );
+  expect(offerOutcome({ ...base, state: "unknown" }, items)).toContain("access to that repository ended");
+});
+
+test("a copy from another instance's repository is never offered", () => {
+  expect(isOfferable({ provenance: null })).toBe(true);
+  expect(isOfferable({})).toBe(true);
+  expect(isOfferable({ provenance: { kind: "peer", peer_id: "p" } })).toBe(false);
 });

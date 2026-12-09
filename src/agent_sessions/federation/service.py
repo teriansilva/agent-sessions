@@ -69,6 +69,8 @@ from . import (
     notices,
     presence,
     remote,
+    repo_contrib,
+    repo_outbox,
     repo_remote,
     repos,
     secret_delivery,
@@ -544,6 +546,14 @@ class Federation:
         self._repos_refreshed_at: dict[str, float] = {}
         self.repo_copies: dict[str, repo_remote.Copy] = {}
         self.repo_copy_slots: dict[str, asyncio.Semaphore] = {}
+        # The contributions (#2347 P3) this process is pulling now, by offer id.
+        self.repo_pulls: set[str] = set()
+        # Contributions (#2347 P3): this process's mark on the offers it opens as a host (a start
+        # refuses every open offer another process left), and when the contributor last asked
+        # its hosts what became of its offers.
+        self.boot = secrets.token_hex(8)
+        self._offers_asked_at = 0.0
+        self._offers_task: asyncio.Task | None = None
 
     # ── addresses and dialing ─────────────────────────────────────────
     def reachable(self) -> list[dict]:
@@ -614,6 +624,9 @@ class Federation:
             if self._hold_owner_lock():
                 self._library_recovered = False
                 self._recover_library_now()
+                # Contributions a previous process was pulling are refused (`interrupted`) and
+                # their reservations released, before any peer can offer anew (#2347 P3).
+                repo_contrib.recover(self.boot)
             self._dialer_task = asyncio.create_task(self._dialer())
             # Approvals a crash or a lost answer left between their two steps are replayed
             # (#2057): each under its grant's fence, with its eligibility checked again.
@@ -1690,6 +1703,14 @@ class Federation:
                             told.add(grant.peer_id)
                             self.notify_repo_changed(grant.peer_id)
             self._repo_content = content
+            # Contributions (#2347 P3): the host sweeps expired offers; the contributor asks its
+            # hosts about its open ones.
+            await asyncio.to_thread(repo_contrib.expire)
+            if time.monotonic() - self._offers_asked_at >= repo_outbox.STATUS_EVERY_S and (
+                self._offers_task is None or self._offers_task.done()
+            ):
+                self._offers_asked_at = time.monotonic()
+                self._offers_task = self._spawn(repo_outbox.refresh(self))
             now = time.monotonic()
             for peer_id in list(self._channels):
                 if self.channel_for(peer_id) is None:

@@ -20,12 +20,15 @@ export const storageLabel = (bytes: number, quota: number) =>
 export const repoFacts = (r: ArtifactRepo) =>
   `${itemsLabel(r.items)} · ${storageLabel(r.bytes, r.quota_bytes)}`;
 
-/** Who added an item, as the page words it: always this BattleLab in P1, then you or a session
- *  (its title when known, else its key). */
+/** Who added an item, as the page words it: this BattleLab (you, or a session by its title when
+ *  known, else its key), or a paired instance that contributes (#2347 P3) by the name this
+ *  operator gave it, else "a paired instance". */
 export function addedByLabel(
   by: RepoAddedBy,
   sessionTitle?: string | null,
+  peerName?: string | null,
 ): { who: string; how: string } {
   if (by.kind === "operator") return { who: "this BattleLab", how: "you" };
+  if (by.kind === "peer") return { who: peerName || "a paired instance", how: "peer" };
   return { who: "this BattleLab", how: sessionTitle || by.session_key };
 }

@@ -52,6 +52,10 @@ def _fresh(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_SESSIONS_PROJECTS", str(tmp_path / "projects.json"))
     files.reset_capabilities_for_test()
     prefs.set_artifacts_enabled(True)
+    # Building an app sets this module global from its auth mode (`routes/artifacts.register`) and
+    # nothing restores it, so a `none`-mode test earlier on the same worker would leave public
+    # links off here. Each test starts from the default instead.
+    monkeypatch.setattr(artifact_store, "PUBLIC_AVAILABLE", True)
     yield
 
 

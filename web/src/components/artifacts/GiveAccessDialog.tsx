@@ -1,9 +1,10 @@
-/** Give access (#2347 P2, mockup frame 2): give one paired instance access to a repository hosted
- *  here. The instance is one of the peers paired in Settings → Peers (trusted only); the level
- *  control is drawn from the server's `levels`, so Contribute arrives with P3 without a redesign;
- *  "Until" offers 30 days, 90 days (the default) and 1 year, bounded by the level's longest. The
- *  warning says what read access means before anything is sent. A refusal shows the server's own
- *  words and keeps the dialog open. */
+/** Give access (#2347 P2 + P3, mockup frames 2 and 5): give one paired instance access to a
+ *  repository hosted here. The instance is one of the peers paired in Settings → Peers (trusted
+ *  only); the level control is drawn from the server's `levels`. Switching level resets "Until" to
+ *  that level's choices, bounded by its longest: Read 30 days, 90 days (the default), 1 year;
+ *  Contribute 7 days, 30 days (the default), 90 days. The warning says what the level means before
+ *  anything is sent: copies outlive access, and Contribute's additions use this repository's
+ *  remaining storage. A refusal shows the server's own words and keeps the dialog open. */
 import { useEffect, useId, useMemo, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 
@@ -19,6 +20,8 @@ import {
   expiryChoices,
   levelHint,
   levelLabel,
+  longestNote,
+  storageLeftLabel,
 } from "./remoteRepoModel";
 import styles from "./artifacts.module.css";
 
@@ -104,6 +107,7 @@ export function GiveAccessDialog({
   };
 
   const ends = openedAt + chosen.seconds;
+  const longest = longestNote(level, access.max_expires_in_by_level[level]);
   return (
     <ArtifactDialog
       tag="Repository"
@@ -199,15 +203,26 @@ export function GiveAccessDialog({
           ))}
         </div>
         <p className={styles.note} data-testid="repo-access-ends">
-          Ends {dayLabel(ends)}. You can end it sooner from the repository page.
+          {longest ? `${longest} ` : ""}Ends {dayLabel(ends)}. You can end it sooner from the
+          repository page.
         </p>
 
-        <div className={styles.warn}>
+        <div className={styles.warn} data-testid="repo-access-warning">
           <TriangleAlert size={16} aria-hidden="true" />
-          <p>
-            <b>They can copy every item in this repository, including the ones added later.</b>{" "}
-            A copy stays on their machine after their access ends.
-          </p>
+          {level === "contribute" ? (
+            <p>
+              <b>
+                Their additions use this repository's storage:{" "}
+                {storageLeftLabel(repo.bytes, repo.quota_bytes)}.
+              </b>{" "}
+              They can copy every item, and a copy stays on their machine after their access ends.
+            </p>
+          ) : (
+            <p>
+              <b>They can copy every item in this repository, including the ones added later.</b>{" "}
+              A copy stays on their machine after their access ends.
+            </p>
+          )}
         </div>
         {error && (
           <p className={styles.error} role="alert">

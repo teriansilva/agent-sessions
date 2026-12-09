@@ -9,12 +9,14 @@ Open **Library → Artifacts → Repositories**. The tab beside **My artifacts**
 repositories hosted on this BattleLab, each with its number of items and the storage it uses.
 
 A repository lives on the BattleLab that hosts it. You can give a **paired BattleLab** (see
-[Working with another BattleLab](/guide/federation)) access to **read** one of your repositories:
-it lists the items and copies the ones it opens. Nothing leaves this machine until you give access.
+[Working with another BattleLab](/guide/federation)) access to **read** one of your repositories
+(it lists the items and copies the ones it opens) or to **contribute** to it (it can also add new
+items and new revisions). Nothing leaves this machine, and nothing is added to it, until you give
+access.
 
 ::: info Coming later
-Letting a paired BattleLab **add** items to your repository (Contribute), and agents listing and
-fetching repository items themselves, are later steps.
+Agents listing, fetching and contributing repository items themselves are a later step. Today a
+person does it from the Repositories tab.
 :::
 
 ## Create a repository
@@ -62,9 +64,14 @@ Space comes back as soon as nothing else uses the same files.
 
 ## Give a paired BattleLab access
 
-On a repository's page, **Who has access** lists the paired instances that can read it. Select
-**Give access…**, pick the instance, and choose until when: 30 days, 90 days (the default) or
-1 year.
+On a repository's page, **Who has access** lists the paired instances that can read it or
+contribute to it. Select **Give access…**, pick the instance and the level, and choose until when:
+
+- **Read**: 30 days, 90 days (the default) or 1 year.
+- **Contribute** (read, and add items and revisions): 30 days (the default), at most 90 days.
+
+You can change the level or the end date later; a peer still offering something when you change
+it has that offer refused, and offers it again if it still may.
 
 - **Pairing alone gives nothing.** A peer sees only the repositories you gave it access to, and
   only while that access lasts.
@@ -76,6 +83,29 @@ On a repository's page, **Who has access** lists the paired instances that can r
   instance**. It never learns which other instances you share the repository with.
 - **Settings → Peers** shows, per instance, the repositories you share with it and the ones it
   shares with you.
+
+## Contributions from a paired BattleLab
+
+A peer with **Contribute** access can offer one of its own artifacts as a new item, or as a new
+revision of an item already in the repository. Your BattleLab does the work, not the peer:
+
+- **It checks the offer before anything moves**: the repository's 2 GB, the store's room, and at
+  most two offers on their way from one instance at a time. An offer that doesn't fit is refused
+  at once, and the peer sees why.
+- **It fetches the files itself**, checks every one against its checksum, and **judges them the
+  way a publish is judged**: no hidden files, no key files, no archives, no file names that climb
+  out of the item, and a file with a secret in it refuses the whole offer. Only files the
+  repository doesn't already hold are fetched.
+- **It stores the item only if the access still allows it at that moment.** Ending access,
+  lowering it to Read, changing it or its running out while an offer is on its way means nothing
+  is stored.
+- An offer that hasn't finished within an hour, or that was on its way while this BattleLab
+  restarted, is refused and stores nothing; the peer can offer it again.
+
+Contributed items show who added them as that instance. A peer can't remove an item or rename
+one it didn't add: a revision it adds to your item keeps your title. It can't push old revisions
+out either: an item that already holds its 20 revisions takes no more from a peer, who can add a
+new item instead. You can remove a contributed item like any other.
 
 ## Repositories a paired BattleLab gives you
 
@@ -96,6 +126,28 @@ hosts each one and until when you have access.
   your disk.
 - Files from another instance are **untrusted**. Treat a copied site or document like anything
   else from outside: sites open in the sandbox, and nothing runs a copied file by itself.
+
+### Add to a repository a paired BattleLab gives you
+
+When the host gave you **Contribute** access, you can offer one of **your own** artifacts to its
+repository: as a new item, or as a new revision of an item that is already there (an item keeps
+its kind).
+
+- The offer shows its progress as the host reports it: **sending**, **receiving**, **checking**,
+  then **added** (with the item and its revision) or **refused** with the reason in words, for
+  example that the repository is full or that a file looks like it holds a secret.
+- The host fetches the files from your BattleLab while the offer is open, at the same unhurried
+  pace as copies, so keep your BattleLab connected until it is added.
+- A **copy** from another instance's repository can't be offered: BattleLab doesn't pass copies
+  on.
+- An offer made while the host is offline stays **sending** and goes out by itself when the host
+  is back, for up to 15 minutes; after that it reads **refused** (the host was unreachable) and
+  you offer it again.
+- If the host restarts or your access changes while an offer is on its way, nothing is added and
+  the offer says so; offer it again.
+- An offer shows **unknown** when its outcome can no longer be asked: your access ended, or the
+  host stayed unreachable for over an hour after you offered it. Look in the repository to see
+  whether it arrived.
 
 ## Storage
 

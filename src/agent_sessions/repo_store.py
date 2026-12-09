@@ -60,6 +60,10 @@ WORDS: dict[str, str] = {
     "unknown_item": "There is no such item in this repository.",
     "unknown_artifact": "There is no such artifact, or that revision was pruned.",
     "kind_mismatch": "A new revision keeps its item's kind: a site stays a site, a file a file.",
+    "item_full": (
+        "That item already holds its 20 revisions, and an addition from another instance never"
+        " removes one."
+    ),
     "quota": "That would put the repository over its quota. Nothing was added.",
     "store_full": "BattleLab's artifact store is full.",
     "imported": (
@@ -125,6 +129,31 @@ def _repo_bytes(con: sqlite3.Connection, repo_id: str) -> int:
     return sum(seen.values())
 
 
+def repo_blobs(con: sqlite3.Connection, repo_id: str) -> dict[str, int]:
+    """``{sha256: size}`` of every blob a revision of THIS repository names. What a contribution
+    from a paired instance (#2347 P3) may count as already present: nothing else, whatever the
+    rest of the store holds (the offer oracle)."""
+    seen: dict[str, int] = {}
+    for r in con.execute(
+        "SELECT r.manifest FROM repo_item_revisions r JOIN repo_items i ON i.id = r.item_id"
+        " WHERE i.repo_id=?",
+        (repo_id,),
+    ):
+        for meta in json.loads(r["manifest"]).values():
+            seen[meta["sha256"]] = meta["size"]
+    return seen
+
+
+def item_full(con: sqlite3.Connection, item_id: str) -> bool:
+    """Whether one more revision would prune this item's oldest one (`REVISIONS_MAX`). A
+    contribution from a paired instance (#2347 P3) never does: it may add to an item's history,
+    never take from it."""
+    row = con.execute(
+        "SELECT count(*) FROM repo_item_revisions WHERE item_id=?", (item_id,)
+    ).fetchone()
+    return row[0] >= REVISIONS_MAX
+
+
 def _view(con: sqlite3.Connection, row: sqlite3.Row) -> dict:
     count = con.execute("SELECT count(*) FROM repo_items WHERE repo_id=?", (row["id"],)).fetchone()
     return {
@@ -185,9 +214,15 @@ def lookup(ref: str) -> dict:
         return _view(con, row)
 
 
+#: ``added_by`` of an item a paired instance contributed (#2347 P3): ``peer:<peer_id>``.
+PEER_PREFIX = "peer:"
+
+
 def _added_by(value: str) -> dict:
     if value == OPERATOR:
         return {"kind": "operator"}
+    if value.startswith(PEER_PREFIX):
+        return {"kind": "peer", "peer_id": value[len(PEER_PREFIX) :]}
     return {"kind": "session", "session_key": value}
 
 
@@ -326,13 +361,16 @@ def add_in_tx(
     now: float,
     item_id: str | None = None,
     new_item: bool = False,
+    contributed: bool = False,
 ) -> dict:
     """Add one revision to a repository INSIDE the caller's write transaction: a new revision of
     ``item_id`` when given; with ``new_item`` always a new item; else a new revision of the item
     ``source``'s artifact already feeds in this repository (an agent publishing that artifact
     again), or a new item when there is none. The manifest is copied; the blobs
     are not. Over the quota (measured after pruning) raises ``quota``, which rolls the caller's
-    transaction back. Returns ``{"placed": {...}, "pruned": bool}``."""
+    transaction back. A ``contributed`` revision (a paired instance's, #2347 P3) never prunes
+    (``item_full``) and never retitles an item another added. Returns ``{"placed": {...},
+    "pruned": bool}``."""
     repo = con.execute("SELECT * FROM repositories WHERE id=?", (repo_id,)).fetchone()
     if repo is None:
         raise _refuse("unknown_repository", 404)
@@ -353,6 +391,8 @@ def add_in_tx(
         ).fetchone()
     if item is not None and item["kind"] != kind:
         raise _refuse("kind_mismatch")
+    if contributed and item is not None and item_full(con, item["id"]):
+        raise _refuse("item_full")
     files = len(manifest)
     total = sum(m["size"] for m in manifest.values())
     if item is None:
@@ -364,10 +404,17 @@ def add_in_tx(
         )
     else:
         iid, n = item["id"], item["latest"] + 1
+        if contributed and item["added_by"] != added_by:
+            # A paired instance adds a revision to someone else's item: the item keeps the title
+            # and why its owner gave it.
+            title, why = item["title"], item["why"]
+        # The item's ``source_artifact`` is how a later publish of the same artifact finds the
+        # item to revise. A contributed revision has no local artifact, so it keeps the item's.
+        feeds = item["source_artifact"] if contributed else aid
         con.execute(
             "UPDATE repo_items SET title=?, why=?, source_artifact=?, updated_at=?, latest=?"
             " WHERE id=?",
-            (title, why or item["why"], aid, now, n, iid),
+            (title, why or item["why"], feeds, now, n, iid),
         )
     con.execute(
         "INSERT INTO repo_item_revisions (item_id, n, created_at, files, bytes, entry, manifest,"
@@ -391,7 +438,8 @@ def add_in_tx(
         ).rowcount
         > 0
     )
-    if _repo_bytes(con, repo_id) > repo["quota_bytes"]:
+    # Open contributions' reservations (#2347 P3) count: they will land in this repository.
+    if _repo_bytes(con, repo_id) + artifact_store._reserved(con, repo_id) > repo["quota_bytes"]:
         raise _refuse("quota")
     con.execute("UPDATE repositories SET updated_at=? WHERE id=?", (now, repo_id))
     return {

@@ -4,7 +4,8 @@
  *  Receiving side: the repositories peers give this BattleLab, read from its mirror. */
 import type { ArtifactKind } from "./artifacts";
 
-/** `read` in P2; `contribute` arrives with P3. The server's `levels` says which can be given. */
+/** `read` (P2) and `contribute` (P3: also offer items and revisions). The server's `levels` says
+ *  which can be given. */
 export type RepoAccessLevel = "read" | "contribute" | (string & {});
 
 /** One live grant: `peer_id` may read `repo_id` until `expires_at` (epoch seconds). */
@@ -97,3 +98,43 @@ export interface RemoteRepoDetail extends Omit<RemoteRepo, "items"> {
 export type RemoteOpen =
   | { state: "done"; artifact_id: string; url: string }
   | (RemoteCopy & { state: "copying" | "failed" });
+
+/** The host's state of one offer (#2347 P3, `repo_outbox`): `sending` → `pulling` → `judging` →
+ *  `stored` or `refused`; `unknown` when the access ended before the host could be asked. */
+export type RepoOfferState =
+  | "sending"
+  | "pulling"
+  | "judging"
+  | "stored"
+  | "refused"
+  | "unknown"
+  | (string & {});
+
+/** One of this BattleLab's offers to a peer's repository (`repo_outbox.view`). */
+export interface RepoOffer {
+  client_key: string;
+  peer_id: string;
+  repo_id: string;
+  /** The item it is a new revision of; null = a new item. */
+  item_id: string | null;
+  artifact_id: string;
+  artifact_rev: number;
+  title: string;
+  kind: ArtifactKind;
+  files: number;
+  bytes: number;
+  state: RepoOfferState;
+  /** Why it was refused (or ended), as a code; `message` is the server's words for it. */
+  reason: string | null;
+  message: string | null;
+  /** Once stored: the item and the revision the host made of it. */
+  result_item: string | null;
+  result_rev: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+/** `GET /api/federation/remote-repos/{peer}/{repo}/offers`, newest first. */
+export interface RepoOfferList {
+  offers: RepoOffer[];
+}

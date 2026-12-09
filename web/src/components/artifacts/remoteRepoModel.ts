@@ -1,7 +1,7 @@
 /** Shared repositories between paired instances (#2347 P2): the pure wording the Repositories tab,
  *  a host repository's access section, the Give access dialog, a peer's repository page and
  *  Settings → Peers share. Nothing here reads the DOM or the network. */
-import type { ArtifactProvenance } from "../../types/artifacts";
+import type { Artifact, ArtifactProvenance } from "../../types/artifacts";
 import type {
   RemoteAddedBy,
   RemoteCopy,
@@ -9,8 +9,10 @@ import type {
   RemoteRepoItem,
   RepoAccessLevel,
   RepoGrant,
+  RepoOffer,
+  RepoOfferState,
 } from "../../types/remoteRepos";
-import { ago, revLabel } from "./artifactModel";
+import { ago, formatSize, revLabel } from "./artifactModel";
 import { itemsLabel } from "./repoModel";
 
 const DAY = 86400;
@@ -43,11 +45,37 @@ export function levelLabel(level: RepoAccessLevel): string {
   return level ? level[0].toUpperCase() + level.slice(1) : "";
 }
 
-/** What a level lets the peer do, under the dialog's level control. */
+/** What a level lets the peer do, under the dialog's level control (frames 2 and 5). */
 export function levelHint(level: RepoAccessLevel): string {
   if (level === "contribute")
-    return "Contribute: also add new items and new revisions. A peer never deletes anything; only you do.";
+    return "They can also add items and new revisions. This BattleLab checks every file they send (size, hidden and key files, secrets) before it stores anything. A peer never deletes anything; only you do.";
   return "Read: list the items and copy them. A peer never deletes anything; only you do.";
+}
+
+/** `Contribute lasts at most 90 days.` under Until (frame 5), from the server's bound; nothing for
+ *  a level whose longest is a year or more (Read's choices already say it). */
+export function longestNote(level: RepoAccessLevel, maxSeconds: number | undefined): string | null {
+  if (!maxSeconds || maxSeconds <= 0 || maxSeconds >= 365 * DAY) return null;
+  const days = Math.floor(maxSeconds / DAY);
+  return `${levelLabel(level)} lasts at most ${days} ${days === 1 ? "day" : "days"}.`;
+}
+
+/** `1.6 GB left of 2 GB`: what a contributor's additions may still use (frame 5). */
+export function storageLeftLabel(bytes: number, quota: number): string {
+  return `${formatSize(Math.max(0, quota - bytes))} left of ${formatSize(quota)}`;
+}
+
+/** The status line once access is given or changed: what the instance may now do, and until when. */
+export function accessGivenLabel(
+  peerName: string,
+  level: RepoAccessLevel,
+  repoName: string,
+  expiresAt: number,
+  nowS = Date.now() / 1000,
+): string {
+  const who = peerName || "That instance";
+  const may = level === "contribute" ? "may read and add to" : "may read";
+  return `${who} ${may} ${repoName} until ${dayLabel(expiresAt, nowS)}.`;
 }
 
 export interface ExpiryChoice {
@@ -181,3 +209,53 @@ export const NO_PUBLIC_COPY =
 
 /** The session keys `useArtifactNames` may resolve: a copy's `peer:<id>` is no session. */
 export const isPeerCopyKey = (key: string) => key.startsWith("peer:");
+
+// ── Contribute (#2347 P3) ────────────────────────────────────────────
+
+/** The host's states, in the manual's words (docs/site/guide/artifact-repositories.md):
+ *  sending, receiving, checking, then added or refused. `unknown`: the access ended before the
+ *  host could be asked what became of it. */
+const OFFER_WORDS: Record<string, string> = {
+  sending: "sending",
+  pulling: "receiving",
+  judging: "checking",
+  stored: "added",
+  refused: "refused",
+  unknown: "unknown",
+};
+
+export const offerStateLabel = (state: RepoOfferState): string => OFFER_WORDS[state] ?? state;
+
+/** Still on its way: the host may yet store or refuse it. */
+export const offerOpen = (state: RepoOfferState): boolean =>
+  state === "sending" || state === "pulling" || state === "judging";
+
+/** Whether any offer is still on its way: the page polls while one is. */
+export const anyOfferOpen = (offers: readonly Pick<RepoOffer, "state">[]) =>
+  offers.some((o) => offerOpen(o.state));
+
+const REFUSED_FALLBACK = "The host did not add it. Nothing was stored; try again.";
+const UNKNOWN_FALLBACK =
+  "This BattleLab's access to that repository ended before the host could say what became of it.";
+
+/** The line under an offer: what it became (added: the item and revision), or why not, in the
+ *  server's words. Null while it is on its way. */
+export function offerOutcome(
+  offer: Pick<RepoOffer, "state" | "message" | "item_id" | "result_item" | "result_rev">,
+  items: readonly Pick<RemoteRepoItem, "item_id" | "title">[],
+): string | null {
+  if (offer.state === "stored") {
+    const rev = typeof offer.result_rev === "number" ? revLabel(offer.result_rev) : null;
+    if (!offer.item_id) return rev ? `Added as a new item, ${rev}.` : "Added as a new item.";
+    const target = items.find((i) => i.item_id === (offer.result_item || offer.item_id));
+    const of = target ? `“${target.title}”` : "its item";
+    return rev ? `Added as ${rev} of ${of}.` : `Added as a new revision of ${of}.`;
+  }
+  if (offer.state === "refused") return offer.message || REFUSED_FALLBACK;
+  if (offer.state === "unknown") return offer.message || UNKNOWN_FALLBACK;
+  return null;
+}
+
+/** An artifact this BattleLab may offer: its own, never a copy from another instance's
+ *  repository (BattleLab does not pass copies on; the server refuses one as `imported`). */
+export const isOfferable = (a: Pick<Artifact, "provenance">) => !a.provenance;

@@ -234,7 +234,7 @@ def test_a_read_never_creates_the_store_and_a_version_1_store_gains_the_tables(o
     assert repo_store.list_repos() == []
     repo_store.create("after-upgrade")
     con = sqlite3.connect(artifact_store.db_path())
-    assert con.execute("PRAGMA user_version").fetchone()[0] == artifact_store.SCHEMA_VERSION == 2
+    assert con.execute("PRAGMA user_version").fetchone()[0] == artifact_store.SCHEMA_VERSION == 3
     con.close()
 
 

@@ -28,8 +28,8 @@ between turns the answer into ``no_grant``.
 per minute and at most two calls in flight per peer (:class:`Bulk`); past either the peer hears
 ``busy`` before any blob is read, so session sharing on the same channel stays responsive.
 
-Levels: ``read`` (list, manifest, copy) in this phase. ``contribute`` (adding items) arrives with
-P3; the store can hold it, this build does not grant it.
+Levels: ``read`` (list, manifest, copy) and ``contribute`` (#2347 P3: also offer new items and
+revisions, `repo_contrib.py`). ``contribute`` includes ``read``; it lasts at most 90 days.
 """
 
 from __future__ import annotations
@@ -48,8 +48,8 @@ from . import grants, identity, store
 
 log = logging.getLogger(__name__)
 
-#: The levels this build GRANTS. ``contribute`` is P3's (its verbs do not exist yet).
-LEVELS = ("read",)
+#: The levels this build GRANTS, weakest first.
+LEVELS = ("read", "contribute")
 DEFAULT_LEVEL = "read"
 DEFAULT_EXPIRY_S = {"read": 90 * 86400, "contribute": 30 * 86400}
 MAX_EXPIRY_BY_LEVEL = {"read": 365 * 86400, "contribute": 90 * 86400}
@@ -134,7 +134,7 @@ def _code(exc: store.StoreError) -> str:
         return "not_found"
     if isinstance(exc, store.Conflict):
         return "conflict"
-    if isinstance(exc, store.StoreBusy):
+    if isinstance(exc, store.StoreBusy | store.Busy):
         return "busy"
     return "store"
 
@@ -160,9 +160,17 @@ def create(
 
 
 def change(
-    st: store.Store, grant_id: object, *, expires_in: object, revision: object
+    st: store.Store,
+    grant_id: object,
+    *,
+    expires_in: object,
+    revision: object,
+    level: object = None,
 ) -> store.RepoGrant:
-    """A new expiry, counted from now. Bumps the revision. Only the operator route calls it."""
+    """A new expiry (counted from now), a new level, or both. Bumps the revision. Only the
+    operator route calls it. A new level without a new expiry keeps the end date, when that end
+    date fits the new level (``contribute`` lasts at most 90 days); otherwise a new one is
+    required."""
     if not grants.valid_grant_id(grant_id):
         raise grants.GrantError("not_found", "unknown access", status=404)
     if not grants.valid_revision(revision):
@@ -170,16 +178,29 @@ def change(
     current = st.get_repo_grant(grant_id)
     if current is None:
         raise grants.GrantError("not_found", "unknown access", status=404)
-    if current.level not in LEVELS:
+    new_level = current.level if level is None else _level(level)
+    if new_level not in LEVELS:
         raise grants.GrantError("invalid", "this access cannot be changed by this build")
-    if expires_in is None:
-        raise grants.GrantError("invalid", "expires_in is required")
     now = _clock()
+    if expires_in is None:
+        if level is None:
+            raise grants.GrantError("invalid", "expires_in or level is required")
+        left = current.expires_at - now
+        if left > MAX_EXPIRY_BY_LEVEL[new_level]:
+            raise grants.GrantError(
+                "invalid",
+                f"{new_level} access lasts at most"
+                f" {MAX_EXPIRY_BY_LEVEL[new_level] // 86400} days: pick a new end date",
+            )
+        expires_at = current.expires_at
+    else:
+        expires_at = now + _expiry(new_level, expires_in)
     try:
         return st.change_repo_grant(
             grant_id,
-            expires_at=now + _expiry(current.level, expires_in),
+            expires_at=expires_at,
             revision=revision,
+            level=None if level is None else new_level,
             now=now,
         )
     except store.StoreError as exc:

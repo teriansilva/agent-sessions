@@ -106,6 +106,15 @@ test("the wording: facts, storage and who added an item", () => {
     how: "Brand refresh",
   });
   expect(addedByLabel({ kind: "session", session_key: "claude:x" }).how).toBe("claude:x");
+  // A paired instance that contributes (#2347 P3): by the name this operator gave it, "· peer".
+  expect(addedByLabel({ kind: "peer", peer_id: "p" }, null, "Stephan's lab")).toEqual({
+    who: "Stephan's lab",
+    how: "peer",
+  });
+  expect(addedByLabel({ kind: "peer", peer_id: "p" })).toEqual({
+    who: "a paired instance",
+    how: "peer",
+  });
 });
 
 test("New repository sends the name and description and shows the server's refusal", async () => {

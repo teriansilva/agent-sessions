@@ -85,7 +85,7 @@ from . import fence, identity
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 BUSY_TIMEOUT_MS = 5000
 #: How long the pre-migration backup (`_backup`) keeps retrying a source it cannot lock (#2240).
 #: Without it SQLite's backup retries a busy source with no end of its own, so with no request
@@ -822,6 +822,39 @@ _SCHEMA_V11 = (
     )
     """,
     "INSERT INTO meta (key, value) VALUES ('repo_generation', 0)",
+)
+
+
+# Schema 12 (#2347 P3): the CONTRIBUTOR's offers to a peer's repository. What it offered (a local
+# artifact revision and its manifest), the key the host binds the offer to, and the last state
+# the host reported. The host's own rows live in `artifacts.db` (`repo_offers.py`).
+_SCHEMA_V12 = (
+    """
+    CREATE TABLE repo_outbox (
+        client_key TEXT PRIMARY KEY,
+        peer_id TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        item_id TEXT,
+        artifact_id TEXT NOT NULL,
+        artifact_rev INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        why TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        manifest TEXT NOT NULL,
+        manifest_sha256 TEXT NOT NULL,
+        files INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        offer_id TEXT,
+        state TEXT NOT NULL CHECK (state IN
+            ('sending', 'pulling', 'judging', 'stored', 'refused', 'unknown')),
+        reason TEXT,
+        result_item TEXT,
+        result_rev INTEGER,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    )
+    """,
+    "CREATE INDEX repo_outbox_by_repo ON repo_outbox (peer_id, repo_id, created_at)",
 )
 
 
@@ -1856,6 +1889,7 @@ class Store:
                     (9, _SCHEMA_V9),
                     (10, _SCHEMA_V10),
                     (11, _SCHEMA_V11),
+                    (12, _SCHEMA_V12),
                 ):
                     if v < step:
                         for stmt in statements:
@@ -2160,11 +2194,16 @@ class Store:
             )
             con.execute("DELETE FROM remote_repos WHERE peer_id = ?", (peer_id,))
             con.execute("DELETE FROM remote_repo_items WHERE peer_id = ?", (peer_id,))
+            # …and the offers this instance made to it (#2347 P3): it pulls nothing more.
+            con.execute("DELETE FROM repo_outbox WHERE peer_id = ?", (peer_id,))
             return con.execute("SELECT * FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
 
         return _peer(
             self._with_fences(
-                lambda con: self._input_grant_ids(con, "principal = ?", (principal,)),
+                lambda con: self._input_grant_ids(con, "principal = ?", (principal,))
+                # …and its repository grants' (#2347 P3): a contribution commits wholly before
+                # this revoke or not at all.
+                + self._repo_grant_ids(con, "principal = ?", (principal,)),
                 work,
                 wait=wait,
                 inner=inner,
@@ -5019,6 +5058,17 @@ class Store:
         )
 
     @staticmethod
+    def _repo_grant_ids(con: sqlite3.Connection, where: str, params: tuple) -> list[str]:
+        """The LIVE repository grants matching ``where``: the fences a write that ends or changes
+        them holds (#2347 P3), so it lands wholly before a contribution's commit or after it.
+        ``where`` is a fixed fragment written in this module, never input."""
+        rows = con.execute(
+            f"SELECT grant_id FROM repo_grants WHERE state = 'live' AND {where}",  # noqa: S608
+            params,
+        ).fetchall()
+        return [r["grant_id"] for r in rows]
+
+    @staticmethod
     def _repo_bump(con: sqlite3.Connection) -> None:
         con.execute("UPDATE meta SET value = value + 1 WHERE key = 'repo_generation'")
 
@@ -5121,14 +5171,17 @@ class Store:
         revision: int,
         level: str | None = None,
         now: float | None = None,
+        wait: float | None = None,
     ) -> RepoGrant:
         """A new expiry, and optionally a new level, for a live repository grant. ``revision``
         is the one the operator saw; EVERY change bumps it, so a peer holding the old one is
-        refused until it lists again."""
+        refused until it lists again, and an offer opened under the old one is never stored
+        (#2347 P3). Holds the grant's fence around its transaction."""
         if level is not None and level not in REPO_LEVELS:
             raise Invalid("unknown repository level")
         now = time.time() if now is None else now
-        with self._write() as con:
+
+        def work(con: sqlite3.Connection) -> RepoGrant:
             row = con.execute(
                 "SELECT * FROM repo_grants WHERE grant_id = ?", (grant_id,)
             ).fetchone()
@@ -5148,47 +5201,80 @@ class Store:
             row = con.execute("SELECT * FROM repo_grants WHERE grant_id = ?", (grant_id,))
             return _repo_grant(row.fetchone())
 
-    def revoke_repo_grant(self, grant_id: str, *, now: float | None = None) -> RepoGrant:
-        """End one repository grant. Idempotent."""
+        return self._with_fences(
+            lambda con: self._repo_grant_ids(con, "grant_id = ?", (grant_id,)), work, wait=wait
+        )
+
+    def revoke_repo_grant(
+        self, grant_id: str, *, now: float | None = None, wait: float | None = None
+    ) -> RepoGrant:
+        """End one repository grant, under its fence. Idempotent."""
         now = time.time() if now is None else now
-        with self._write() as con:
-            if con.execute("SELECT 1 FROM repo_grants WHERE grant_id = ?", (grant_id,)).fetchone():
-                self._end_repo_grants(
-                    con, "grant_id = ?", (grant_id,), reason="revoked", actor="operator", now=now
-                )
-                row = con.execute("SELECT * FROM repo_grants WHERE grant_id = ?", (grant_id,))
-                return _repo_grant(row.fetchone())
-        raise NotFound("unknown grant")
+
+        def work(con: sqlite3.Connection) -> RepoGrant:
+            if not con.execute(
+                "SELECT 1 FROM repo_grants WHERE grant_id = ?", (grant_id,)
+            ).fetchone():
+                raise NotFound("unknown grant")
+            self._end_repo_grants(
+                con, "grant_id = ?", (grant_id,), reason="revoked", actor="operator", now=now
+            )
+            row = con.execute("SELECT * FROM repo_grants WHERE grant_id = ?", (grant_id,))
+            return _repo_grant(row.fetchone())
+
+        return self._with_fences(
+            lambda con: self._repo_grant_ids(con, "grant_id = ?", (grant_id,)), work, wait=wait
+        )
 
     def end_repo_grants_for_repo(
-        self, repo_id: str, *, now: float | None = None
+        self, repo_id: str, *, now: float | None = None, wait: float | None = None
     ) -> list[RepoGrant]:
-        """End every live grant of a repository the host operator deleted."""
+        """End every live grant of a repository the host operator deleted, under their fences."""
         if not self.db_path.exists():
             return []  # never used: a delete creates nothing here
         now = time.time() if now is None else now
-        with self._write() as con:
-            return self._end_repo_grants(
+        return self._with_fences(
+            lambda con: self._repo_grant_ids(con, "repo_id = ?", (repo_id,)),
+            lambda con: self._end_repo_grants(
                 con, "repo_id = ?", (repo_id,), reason="repo_deleted", actor="system", now=now
-            )
+            ),
+            wait=wait,
+        )
 
     def expire_repo_grants(self, *, now: float | None = None) -> list[RepoGrant]:
-        """The sweep: end live repository grants whose expiry passed. The per-call check never
-        depends on it having run."""
+        """The sweep: end live repository grants whose expiry passed, each under its own fence.
+        It never waits: a grant whose fence is held (a contribution committing) is ended on a
+        later round. The per-call check and the commit's re-read never depend on it."""
         if not self.db_path.exists():
             return []  # never used: reading creates nothing
         now = time.time() if now is None else now
         with self._connect() as con:
-            due = con.execute(
-                "SELECT 1 FROM repo_grants WHERE state = 'live' AND expires_at <= ? LIMIT 1",
-                (now,),
-            ).fetchone()
-        if due is None:
-            return []  # the common round: no write lock taken
-        with self._write() as con:
-            return self._end_repo_grants(
-                con, "expires_at <= ?", (now,), reason="expired", actor="system", now=now
-            )
+            due = [
+                r["grant_id"]
+                for r in con.execute(
+                    "SELECT grant_id FROM repo_grants WHERE state = 'live' AND expires_at <= ?"
+                    " ORDER BY grant_id",
+                    (now,),
+                ).fetchall()
+            ]
+        ended: list[RepoGrant] = []
+        for grant_id in due:  # the common round: none, so no fence and no write lock taken
+            try:
+                ended += self._with_fences(
+                    lambda con, gid=grant_id: self._repo_grant_ids(con, "grant_id = ?", (gid,)),
+                    lambda con, gid=grant_id: self._end_repo_grants(
+                        con,
+                        "grant_id = ? AND expires_at <= ?",
+                        (gid, now),
+                        reason="expired",
+                        actor="system",
+                        now=now,
+                    ),
+                    wait=fence.SWEEP_WAIT_S,
+                )
+            except Busy:
+                continue
+        return ended
 
     def get_repo_grant(self, grant_id: str) -> RepoGrant | None:
         if not self.db_path.exists():
@@ -5406,5 +5492,98 @@ class Store:
                 "SELECT item_id, title, why, kind, revision, files, bytes, added_by, updated_at"
                 " FROM remote_repo_items WHERE peer_id = ? AND repo_id = ? ORDER BY position",
                 (peer_id, repo_id),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ── offers this instance made to a peer's repository (contributor side, #2347 P3) ──
+    OUTBOX_OPEN = ("sending", "pulling", "judging")
+    #: Closed offers kept per peer for the operator's list; older ones go on the next add.
+    OUTBOX_KEEP = 200
+
+    def add_outbox(self, row: dict) -> dict:
+        """Record one offer this instance is about to send. The peer must be trusted."""
+        with self._write() as con:
+            peer = con.execute(
+                "SELECT state FROM peers WHERE peer_id = ?", (row["peer_id"],)
+            ).fetchone()
+            if peer is None or peer["state"] != "trusted":
+                raise Conflict("this peer is no longer trusted")
+            con.execute(
+                "INSERT INTO repo_outbox (client_key, peer_id, repo_id, item_id, artifact_id,"
+                " artifact_rev, title, why, kind, manifest, manifest_sha256, files, bytes,"
+                " offer_id, state, reason, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,'sending',NULL,?,?)",
+                (
+                    row["client_key"],
+                    row["peer_id"],
+                    row["repo_id"],
+                    row["item_id"],
+                    row["artifact_id"],
+                    row["artifact_rev"],
+                    row["title"],
+                    row["why"],
+                    row["kind"],
+                    row["manifest"],
+                    row["manifest_sha256"],
+                    row["files"],
+                    row["bytes"],
+                    row["created_at"],
+                    row["created_at"],
+                ),
+            )
+            con.execute(
+                "DELETE FROM repo_outbox WHERE peer_id = ? AND state NOT IN (?, ?, ?)"
+                " AND client_key NOT IN (SELECT client_key FROM repo_outbox WHERE peer_id = ?"
+                " ORDER BY created_at DESC LIMIT ?)",
+                (row["peer_id"], *self.OUTBOX_OPEN, row["peer_id"], self.OUTBOX_KEEP),
+            )
+            out = con.execute(
+                "SELECT * FROM repo_outbox WHERE client_key = ?", (row["client_key"],)
+            ).fetchone()
+        return dict(out)
+
+    def get_outbox(self, peer_id: str, client_key: str) -> dict | None:
+        """One offer this instance made to ``peer_id`` (never another peer's)."""
+        if not self.db_path.exists():
+            return None  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT * FROM repo_outbox WHERE client_key = ? AND peer_id = ?",
+                (client_key, peer_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def update_outbox(self, client_key: str, *, only_open: bool = True, **fields) -> bool:
+        """Set ``fields`` (a fixed set of columns) on one offer; by default only while it is
+        open, so a final state is never overwritten. True when a row changed."""
+        allowed = {"offer_id", "state", "reason", "result_item", "result_rev"}
+        if not fields or set(fields) - allowed:
+            raise Invalid("unknown outbox field")
+        cols = sorted(fields)
+        sets = ", ".join(f"{c} = ?" for c in cols)
+        where = " AND state IN (?, ?, ?)" if only_open else ""
+        with self._write() as con:
+            cur = con.execute(
+                f"UPDATE repo_outbox SET {sets}, updated_at = ? WHERE client_key = ?{where}",  # noqa: S608
+                (
+                    *(fields[c] for c in cols),
+                    time.time(),
+                    client_key,
+                    *(self.OUTBOX_OPEN if only_open else ()),
+                ),
+            )
+        return cur.rowcount > 0
+
+    def list_outbox(
+        self, *, peer_id: str | None = None, repo_id: str | None = None, open_only: bool = False
+    ) -> list[dict]:
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT * FROM repo_outbox WHERE (? IS NULL OR peer_id = ?)"
+                " AND (? IS NULL OR repo_id = ?) AND (? = 0 OR state IN (?, ?, ?))"
+                " ORDER BY created_at DESC",
+                (peer_id, peer_id, repo_id, repo_id, int(open_only), *self.OUTBOX_OPEN),
             ).fetchall()
         return [dict(r) for r in rows]

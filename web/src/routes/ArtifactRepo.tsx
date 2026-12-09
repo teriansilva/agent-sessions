@@ -1,9 +1,10 @@
-/** One shared artifact repository, host side (#2347 P1 + P2, mockup frame 3): its storage against
- *  its quota, its items (kind, who added it, size, revision), Open (the item's latest revision,
- *  sandboxed like an artifact), "Add an artifact…", Remove item behind a confirm, Delete
- *  repository, and "Who has access": the paired instances that may read it (level, until when),
- *  End access behind a confirm, and "Give access…". The access half fails soft: with federation
- *  off or unreadable it is not drawn and the rest of the page still is. */
+/** One shared artifact repository, host side (#2347 P1–P3, mockup frame 3): its storage against
+ *  its quota, its items (kind, who added it: you, a session, or a paired instance that contributes,
+ *  by the name you gave it, "· peer"), size, revision), Open (the item's latest revision, sandboxed
+ *  like an artifact), "Add an artifact…", Remove item behind a confirm, Delete repository, and
+ *  "Who has access": the paired instances that may read it or contribute (level, until when), Change
+ *  level and End access behind a confirm, and "Give access…". The access half fails soft: with
+ *  federation off or unreadable it is not drawn and the rest of the page still is. */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ExternalLink, Plus, Trash2, UserPlus } from "lucide-react";
@@ -24,7 +25,15 @@ import { KindTag } from "../components/artifacts/ArtifactBits";
 import { StoreGauge } from "../components/artifacts/StoreGauge";
 import { AddArtifactDialog } from "../components/artifacts/RepoDialogs";
 import { GiveAccessDialog } from "../components/artifacts/GiveAccessDialog";
-import { dayLabel, levelLabel } from "../components/artifacts/remoteRepoModel";
+import {
+  accessGivenLabel,
+  dayLabel,
+  levelLabel,
+  longestNote,
+  storageLeftLabel,
+} from "../components/artifacts/remoteRepoModel";
+import { nowSeconds } from "../lib/shareFormat";
+import { usePeerNames } from "../components/artifacts/usePeerNames";
 import { useArtifactNames } from "../components/artifacts/useArtifactNames";
 import { ago, formatSize, revLabel } from "../components/artifacts/artifactModel";
 import { addedByLabel, itemsLabel, storageLabel } from "../components/artifacts/repoModel";
@@ -35,10 +44,46 @@ const message = (e: unknown) =>
     ? e.message
     : "The request failed. Try again.";
 
+/** What a level change means, in the confirm: what the instance may do next, its storage, and the
+ *  end date that stays (the server refuses, in words, when it does not fit the new level). */
+function levelChangeNote(
+  level: string,
+  expiresAt: number,
+  expiresIn: number | null,
+  longest: string | null,
+  repo: Repo,
+): string {
+  const offers =
+    "An addition still on its way is refused and stores nothing; they can offer it again if they still may.";
+  const until =
+    expiresIn === null
+      ? `The end date stays ${dayLabel(expiresAt)}.`
+      : `${longest ?? ""} The end date becomes ${dayLabel(nowSeconds() + expiresIn)}.`.trim();
+  if (level === "contribute")
+    return `They can also add items and new revisions; this BattleLab checks every file before it stores anything. Their additions use this repository's storage: ${storageLeftLabel(repo.bytes, repo.quota_bytes)}. ${until}`;
+  return `They can list and copy items, but no longer add any. ${offers} ${until}`;
+}
+
+/** A level change keeps the end date when it fits the new level's longest (the server's rule);
+ *  when it does not, the new level's default is sent with it, and the confirm says so. */
+function levelChangeExpiry(g: RepoGrant, level: string, access: RepoAccessList): number | null {
+  const longest = access.max_expires_in_by_level[level];
+  if (!longest || g.expires_at - nowSeconds() <= longest) return null;
+  return Math.min(access.default_expires_in[level] ?? longest, longest);
+}
+
 type Confirm =
   | { kind: "remove"; item: ArtifactRepoItem; returnTo: HTMLElement | null }
   | { kind: "delete"; returnTo: HTMLElement | null }
-  | { kind: "end"; grant: RepoGrant; returnTo: HTMLElement | null };
+  | { kind: "end"; grant: RepoGrant; returnTo: HTMLElement | null }
+  | {
+      kind: "level";
+      grant: RepoGrant;
+      level: string;
+      /** Set when the current end date is past the new level's longest: a new one is sent. */
+      expiresIn: number | null;
+      returnTo: HTMLElement | null;
+    };
 
 export default function ArtifactRepo() {
   const { repoId = "" } = useParams();
@@ -94,6 +139,8 @@ export default function ArtifactRepo() {
       [items],
     ),
   );
+  // Items a paired instance contributed (#2347 P3) name it as this operator calls it.
+  const peerName = usePeerNames(items.some((i) => i.added_by.kind === "peer"));
 
   const loadMore = async () => {
     if (!page?.next_cursor || loadingMore) return;
@@ -117,6 +164,24 @@ export default function ArtifactRepo() {
         setStatus(`“${confirm.item.title}” is removed from ${repo.name}.`);
         setConfirm(null);
         await load();
+      } else if (confirm.kind === "level") {
+        // A level alone keeps the end date only when it fits the new level's longest; else the
+        // server says so in words, shown below.
+        const { grant } = await api.changeRepoAccess(confirm.grant.grant_id, {
+          level: confirm.level,
+          revision: confirm.grant.revision,
+          ...(confirm.expiresIn === null ? {} : { expires_in: confirm.expiresIn }),
+        });
+        setStatus(
+          accessGivenLabel(
+            grant.peer_name || confirm.grant.peer_name,
+            grant.level,
+            repo.name,
+            grant.expires_at,
+          ),
+        );
+        setConfirm(null);
+        await loadAccess();
       } else if (confirm.kind === "end") {
         await api.endRepoAccess(confirm.grant.grant_id);
         setStatus(`${confirm.grant.peer_name || "That instance"} can no longer read ${repo.name}.`);
@@ -235,6 +300,7 @@ export default function ArtifactRepo() {
                   const by = addedByLabel(
                     i.added_by,
                     i.added_by.kind === "session" ? names.session(i.added_by.session_key) : null,
+                    i.added_by.kind === "peer" ? peerName(i.added_by.peer_id) : null,
                   );
                   return (
                     <div
@@ -327,14 +393,37 @@ export default function ArtifactRepo() {
                 </h2>
                 {access.grants.length === 0 ? (
                   <p className={styles.note} data-testid="repo-access-none">
-                    Only you. <b>Give access…</b> lets a paired instance read it.
+                    Only you. <b>Give access…</b> lets a paired instance read it
+                    {access.levels.includes("contribute") ? " or add to it" : ""}.
                   </p>
                 ) : (
                   <ul className={styles.repoList} aria-label={`Who has access to ${repo.name}`}>
-                    {access.grants.map((g) => (
+                    {access.grants.map((g) => {
+                      const other = access.levels.find((l) => l !== g.level);
+                      return (
                       <li key={g.grant_id} className={styles.accessRow} data-grant={g.grant_id}>
                         <span className={styles.accessWho}>{g.peer_name || "A paired instance"}</span>
-                        <span className={styles.vis}>{levelLabel(g.level)}</span>
+                        <span className={styles.vis} data-testid="repo-access-level">
+                          {levelLabel(g.level)}
+                        </span>
+                        {other && (
+                          <button
+                            type="button"
+                            className={styles.rowBtn}
+                            aria-label={`Change ${g.peer_name || "this instance"}’s level to ${levelLabel(other)}`}
+                            onClick={(e) =>
+                              setConfirm({
+                                kind: "level",
+                                grant: g,
+                                level: other,
+                                expiresIn: levelChangeExpiry(g, other, access),
+                                returnTo: e.currentTarget,
+                              })
+                            }
+                          >
+                            Change level
+                          </button>
+                        )}
                         <button
                           type="button"
                           className={styles.rowBtn}
@@ -347,7 +436,8 @@ export default function ArtifactRepo() {
                         </button>
                         <span className={styles.accessFacts}>until {dayLabel(g.expires_at)}</span>
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                 )}
                 <div className={styles.btnRow}>
@@ -390,9 +480,7 @@ export default function ArtifactRepo() {
           onClose={() => setGiving(null)}
           onGiven={(grant) => {
             setGiving(null);
-            setStatus(
-              `${grant.peer_name || "That instance"} may read ${repo.name} until ${dayLabel(grant.expires_at)}.`,
-            );
+            setStatus(accessGivenLabel(grant.peer_name, grant.level, repo.name, grant.expires_at));
             void loadAccess();
           }}
         />
@@ -404,19 +492,29 @@ export default function ArtifactRepo() {
               ? "Remove item"
               : confirm.kind === "end"
                 ? "End access"
-                : "Delete repository"
+                : confirm.kind === "level"
+                  ? "Change level"
+                  : "Delete repository"
           }
           title={
             confirm.kind === "remove"
               ? `Remove “${confirm.item.title}” from ${repo.name}?`
               : confirm.kind === "end"
                 ? `End ${confirm.grant.peer_name || "this instance"}’s access to ${repo.name}?`
-                : `Delete the repository “${repo.name}”?`
+                : confirm.kind === "level"
+                  ? `Change ${confirm.grant.peer_name || "this instance"}’s access to ${repo.name} to ${levelLabel(confirm.level)}?`
+                  : `Delete the repository “${repo.name}”?`
           }
           confirmLabel={
-            confirm.kind === "remove" ? "Remove" : confirm.kind === "end" ? "End access" : "Delete"
+            confirm.kind === "remove"
+              ? "Remove"
+              : confirm.kind === "end"
+                ? "End access"
+                : confirm.kind === "level"
+                  ? `Change to ${levelLabel(confirm.level)}`
+                  : "Delete"
           }
-          danger
+          danger={confirm.kind !== "level"}
           busy={busy}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void act()}
@@ -429,7 +527,17 @@ export default function ArtifactRepo() {
               ? "Every revision of this item leaves the repository. Your own artifact, if it still exists, is not touched."
               : confirm.kind === "end"
                 ? "It can no longer list or copy anything in this repository, from its next request. Copies it already made stay on its machine."
-                : `Every item in it is removed (${itemsLabel(repo.items)}). Your own artifacts are not touched.`}
+                : confirm.kind === "level"
+                  ? levelChangeNote(
+                      confirm.level,
+                      confirm.grant.expires_at,
+                      confirm.expiresIn,
+                      access
+                        ? longestNote(confirm.level, access.max_expires_in_by_level[confirm.level])
+                        : null,
+                      repo,
+                    )
+                  : `Every item in it is removed (${itemsLabel(repo.items)}). Your own artifacts are not touched.`}
           </p>
         </ConfirmDialog>
       )}

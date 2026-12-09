@@ -91,6 +91,8 @@ import type {
   RemoteRepoList,
   RepoAccessList,
   RepoGrant,
+  RepoOffer,
+  RepoOfferList,
 } from "../types/remoteRepos";
 import type { PlaybookDetail, PlaybookFleet, PlaybookFleetResult, PlaybookFleetReview, PlaybookList, PlaybookVerify, PlaybookWriteResult } from "../types/playbooks";
 import {
@@ -2308,7 +2310,12 @@ export const api = {
     getJsonWithDetail<RepoAccessList>(`/api/federation/repos/${enc(repoId)}/access`),
   giveRepoAccess: (repoId: string, body: { peer_id: string; level: string; expires_in: number }) =>
     mutateJson<{ grant: RepoGrant }>("POST", `/api/federation/repos/${enc(repoId)}/access`, body),
-  changeRepoAccess: (grantId: string, body: { expires_in: number; revision: number }) =>
+  /** A new end date (counted from now), a new level (#2347 P3), or both; `revision` is the one
+   *  the operator saw. A level alone keeps the end date only when it fits that level's longest. */
+  changeRepoAccess: (
+    grantId: string,
+    body: { revision: number; expires_in?: number; level?: string },
+  ) =>
     mutateJson<{ grant: RepoGrant }>("PATCH", `/api/federation/repo-access/${enc(grantId)}`, body),
   endRepoAccess: (grantId: string) =>
     mutateJson<{ grant: RepoGrant }>("POST", `/api/federation/repo-access/${enc(grantId)}/revoke`),
@@ -2323,6 +2330,19 @@ export const api = {
     mutateJson<RemoteOpen>(
       "POST",
       `/api/federation/remote-repos/${enc(peerId)}/${enc(repoId)}/items/${enc(itemId)}/open`,
+    ),
+  /** Contribute (#2347 P3): offer one of this BattleLab's own artifacts (its latest revision) to
+   *  a peer's repository, as a new item or a new revision of `itemId`; the host pulls and judges
+   *  it. Poll `remoteRepoOffers` for what the host reports. */
+  offerToRemoteRepo: (peerId: string, repoId: string, artifactId: string, itemId?: string) =>
+    mutateJson<{ offer: RepoOffer }>(
+      "POST",
+      `/api/federation/remote-repos/${enc(peerId)}/${enc(repoId)}/offers`,
+      { artifact_id: artifactId, ...(itemId ? { item_id: itemId } : {}) },
+    ),
+  remoteRepoOffers: (peerId: string, repoId: string) =>
+    getJsonWithDetail<RepoOfferList>(
+      `/api/federation/remote-repos/${enc(peerId)}/${enc(repoId)}/offers`,
     ),
   /** Shared project memory (#1441): one notebook per project, read and added to by its agents. */
   memoryProjects: () => getJsonWithDetail<{ projects: MemoryProject[] }>("/api/memory"),
