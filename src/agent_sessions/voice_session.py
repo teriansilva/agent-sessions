@@ -54,6 +54,7 @@ from . import (
     voice_callbacks,
     voice_cues,
     voice_judge,
+    voice_peer,
 )
 from .voice_text import (
     broader_grant,
@@ -365,6 +366,9 @@ class SessionLeg:
     #: the one before, so words are handled in the order heard. `held` counts them.
     hearing: asyncio.Lock = field(default_factory=asyncio.Lock)
     held: int = 0
+    #: A session a peer shares (#2518 P4, `voice_peer.RemoteRef`): read and written through this
+    #: instance's federation routes, never a local session's. None for a local session.
+    remote: voice_peer.RemoteRef | None = None
 
     def public(self) -> dict:
         return {
@@ -376,6 +380,8 @@ class SessionLeg:
             "voice_shared": self.voice_shared,
             "bypass": self.bypass,
             "voices": list(self.voices),
+            # The call screen offers no Back to HQ and no Stop on it (`voice_peer`).
+            "remote": self.remote is not None,
         }
 
 
@@ -383,13 +389,21 @@ def _body(resp: asgi_call.Response) -> dict:
     return resp.body if isinstance(resp.body, dict) else {}
 
 
-async def resolve(app, operator, key: object, block: dict, hq_voice: str) -> SessionLeg:
+async def resolve(
+    app, operator, key: object, block: dict, hq_voice: str, *, remote_ok: bool = False
+) -> SessionLeg:
     """The leg for session `key`, or `Unavailable` with the FIXED line (#2341 §1, §6b). Read as
     the operator, through the routes the pane reads (`GET /api/sessions/{key}` and the structured
-    snapshot), so the scope rules are the pane's own."""
+    snapshot), so the scope rules are the pane's own. A session a peer shares (#2518 P4) is a
+    party only of a call placed straight to it (``remote_ok``, the call route): never one HQ puts
+    the Commander through to."""
     nobody = unavailable_line("That session")
     if not isinstance(key, str) or len(key) > 200:
         raise Unavailable(nobody, "unknown")
+    if voice_peer.is_remote(key):
+        if not remote_ok:
+            raise Unavailable(nobody, "remote")
+        return await voice_peer.resolve(app, operator, key, block, hq_voice)
     try:
         prov, native = engines.parse_key(key)
     except Exception:  # noqa: BLE001 — an unknown engine or a malformed id is no session
@@ -441,8 +455,9 @@ async def set_voice(call, voice: object) -> None:
     if leg is None or not isinstance(voice, str) or voice not in leg.voices:
         return
     leg.voice, leg.voice_shared = voice, False
-    with contextlib.suppress(Exception):
-        await asyncio.to_thread(hq_calls_settings.set_session_voice, leg.key, voice)
+    if leg.remote is None:  # a remote key is no local session: its pick lasts this call
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(hq_calls_settings.set_session_voice, leg.key, voice)
     if call.leg is leg:
         # The SAME party, re-described (review 9091): ``update`` tells the screen this is no party
         # switch, so its working band, Stop and challenge stay.
@@ -458,7 +473,11 @@ def hq_available() -> bool:
 async def attach(call, leg: SessionLeg) -> None:
     """The leg became the call's party: follow the turn the session is ALREADY working on (or
     waiting on a permission for), so its progress, its prompt and Stop work without a new
-    message. At most one follower per turn."""
+    message. At most one follower per turn. A peer's shared session (#2518 P4) is watched for
+    its share instead: a reply is spoken only for a turn the call itself sent."""
+    if leg.remote is not None:
+        call._side(voice_peer.watch(call, leg))
+        return
     snap = await _read(call, leg)
     active = (snap or {}).get("active_turn")
     if not _here(call, leg) or not isinstance(active, str) or active in leg.running:
@@ -473,6 +492,9 @@ async def back_to_hq(call) -> None:
     endpoint the session says so and the call stays with it."""
     leg = call.leg
     if leg is None or call.state == "ended":
+        return
+    if leg.remote is not None:  # a call straight to a peer's share has no HQ on it (#2518 P4)
+        await call.say(voice_peer.NO_HQ_LINE, kind="status", leg=leg)
         return
     if not hq_available():
         await call.say(NO_HQ_LINE, kind="status", leg=leg)
@@ -701,6 +723,9 @@ async def submit(call, leg: SessionLeg, words: str, op: str) -> None:
     """Send heard words as ONE turn with ONE operation id, in the order heard. Words whose leg is
     gone by now (a party change, the call ended) are dropped unsent: a switch and a submission
     never both act on them (#2341 §1b). Never resent: an uncertain outcome is said, no more."""
+    if leg.remote is not None:
+        await voice_peer.submit(call, leg, words, op)
+        return
     async with leg.sending:
         if not _here(call, leg):
             return
@@ -797,9 +822,8 @@ async def _settle_state(call, leg: SessionLeg) -> None:
 
 
 async def _read(call, leg: SessionLeg) -> dict | None:
-    resp = await asgi_call.call(
-        call.app, call.operator, "GET", f"/api/structured/sessions/{leg.key}", None
-    )
+    path = leg.remote.snapshot if leg.remote else f"/api/structured/sessions/{leg.key}"
+    resp = await asgi_call.call(call.app, call.operator, "GET", path, None)
     return resp.body if resp.status == 200 and isinstance(resp.body, dict) else None
 
 
@@ -812,7 +836,7 @@ async def _wait(call, leg: SessionLeg, cursor: object, since: float) -> None:
                 call.app,
                 call.operator,
                 "GET",
-                f"/api/structured/sessions/{leg.key}/events",
+                leg.remote.events if leg.remote else f"/api/structured/sessions/{leg.key}/events",
                 None,
                 query=f"after={cursor}&limit=1&wait={EVENTS_WAIT_S:g}",
             )
@@ -930,6 +954,10 @@ async def _decisions(call, leg: SessionLeg, snap: dict, turn_id: str) -> None:
         if not isinstance(rid, str) or req.get("turn_id") != turn_id or rid in leg.told:
             continue
         leg.told.add(rid)
+        if leg.remote is not None:
+            # A peer answers the owner's prompts in the chat, never by voice (#2518 P4).
+            await call.say(voice_peer.decision_line(leg.title), kind="status", leg=leg)
+            continue
         card = decision_card(req)
         if card is None or leg.decision is not None:
             await call.say(decision_line(leg.title), kind="status", leg=leg)
@@ -1076,7 +1104,11 @@ async def _settled(call, leg: SessionLeg, turn: dict) -> None:
 async def call_me_back(call, leg: SessionLeg) -> None:
     """Record a one-shot callback for the turn running now (#2341 §4), say so, and hang up once
     that has played. The turn is the session's active one as its snapshot says, else this call's
-    newest; with none, the call says there is nothing to call back about and stays up."""
+    newest; with none, the call says there is nothing to call back about and stays up. A peer's
+    shared session has no call-back (#2518 P4): the callback list is this instance's sessions."""
+    if leg.remote is not None:
+        await call.say(voice_peer.NO_CALL_BACK_LINE, kind="status", leg=leg)
+        return
     snap = await _read(call, leg)
     active = (snap or {}).get("active_turn")
     turn = active if isinstance(active, str) else (leg.running[-1] if leg.running else None)
@@ -1111,6 +1143,10 @@ def stop_turn(call) -> bool:
     leg = call.leg
     if leg is None or not leg.running or call.state == "ended":
         return False
+    if leg.remote is not None:
+        # A peer has no interrupt (#2518 P4): the owner's turn is the owner's to stop.
+        call._side(call.say(voice_peer.NO_STOP_LINE, kind="status", leg=leg))
+        return True
     leg.stops += 1  # a cue timer started before this Stop says nothing (#2464)
     call._side(_interrupt(call, leg))
     return True

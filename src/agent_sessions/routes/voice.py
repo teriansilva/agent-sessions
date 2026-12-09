@@ -485,8 +485,9 @@ def register(
             # The session the Commander called (#2341 §1): admitted only as an API session that
             # can take a turn now, read as the operator. Anything else is its FIXED line.
             try:
+                # A call placed straight to a session may reach one a peer shares (#2518 P4).
                 leg = await voice_session.resolve(
-                    request.app, operator, party, block, profile["voice"]
+                    request.app, operator, party, block, profile["voice"], remote_ok=True
                 )
             except voice_session.Unavailable as e:
                 return JSONResponse({"detail": e.line, "code": "unavailable", "why": e.why}, 409)

@@ -1,9 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useContext, type ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api";
 import { pendingOps } from "../../lib/federation";
+import type { VoiceCapabilities } from "../../types/voice";
 import { readSent } from "../../lib/sentHistory";
+import { CallContext } from "../call/callContext";
 
 // Files, Restore and Always send now on a session another instance shares (#2518 P2). The owner
 // is mocked at the api seam; the real-browser journeys are e2e/peer-input.spec.ts's.
@@ -98,14 +101,32 @@ beforeEach(() => {
   api.federationRemoteUploadCancel.mockResolvedValue({});
 });
 
-async function pane() {
+async function pane(call?: { start: (opts?: { party?: string | null }) => void }) {
   await refreshRemoteShares();
-  render(
+  const body = (
     <MemoryRouter>
       <RemotePane peerId={GPU} grantId={GRANT} />
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+  render(call ? <CallsHere start={call.start}>{body}</CallsHere> : body);
   await screen.findByText("One lock for the batch.");
+}
+
+/** This instance has calls set up (#2518 P4): the shell's call context, with `start` observed. */
+function CallsHere({ start, children }: { start: (opts?: { party?: string | null }) => void; children: ReactNode }) {
+  const base = useContext(CallContext);
+  const caps = {
+    configured: true,
+    runtime: true,
+    available: true,
+    reason: "",
+    sessions: true,
+    destinations: {},
+    captions: true,
+    mic: "open",
+    active_call: null,
+  } as unknown as VoiceCapabilities;
+  return <CallContext.Provider value={{ ...base, caps, start }}>{children}</CallContext.Provider>;
 }
 
 const attach = (file: File) =>
@@ -272,4 +293,35 @@ test("the share's sent messages and Always send now go when the share ends, and 
   expect(localStorage.getItem("as:sent:v1:peer:0123456789abcdef")).toBe("[]"); // another share's
   forgetAllRemoteShares();
   expect(localStorage.getItem("as:sent:v1:peer:0123456789abcdef")).toBeNull();
+});
+
+// ---- Call (#2518 P4) -----------------------------------------------------------------------------
+
+test("an owner that offers call draws Call, which calls the share itself as the party", async () => {
+  api.federationRemoteSnapshot.mockResolvedValue(snapshot({ tools: ["send_now", "upload", "call"] }));
+  const start = vi.fn();
+  await pane({ start });
+  const button = await screen.findByTestId("structured-call");
+  expect(button).toHaveAccessibleName("Call Tune the render queue");
+  fireEvent.click(button);
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(start.mock.calls[0][0]).toMatchObject({ party: row().key });
+});
+
+test("no Call from an older owner, on a suggest share, or where calls aren't set up here", async () => {
+  const start = vi.fn();
+  await pane({ start }); // the owner lists no `call`
+  expect(screen.queryByTestId("structured-call")).toBeNull();
+  cleanup();
+  resetRemoteSharesForTest();
+  api.federationRemoteSnapshot.mockResolvedValue(snapshot({ tools: ["send_now", "upload", "call"] }));
+  api.federationRemote.mockResolvedValue({ remote: [row({ level: "suggest" })] });
+  await pane({ start });
+  expect(screen.queryByTestId("structured-call")).toBeNull();
+  cleanup();
+  resetRemoteSharesForTest();
+  api.federationRemote.mockResolvedValue({ remote: [row()] });
+  await pane(); // no call context: this instance has no calls set up
+  expect(screen.queryByTestId("structured-call")).toBeNull();
+  expect(start).not.toHaveBeenCalled();
 });

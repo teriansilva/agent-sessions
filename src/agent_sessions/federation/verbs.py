@@ -270,10 +270,16 @@ def _send_args(args: dict) -> dict:
         "actor",
         "expected_revision",
         "attachments",
+        "call",
     )
     expected = args.get("expected_revision")
     if expected is not None and (type(expected) is not int or not 0 <= expected <= 2**53):
         raise ch.BadArgs("expected_revision")
+    # Spoken on the peer's own call (#2518 P4): only ever ``true`` when present. It shapes how the
+    # answer is phrased (the `shared_call` note) and asks for the turn's id back; it grants nothing.
+    call = args.get("call", False)
+    if call is not False and call is not True:
+        raise ch.BadArgs("call")
     return {
         **_grant_ref(args),
         "client_key": _client_key(args),
@@ -281,6 +287,7 @@ def _send_args(args: dict) -> dict:
         "actor": _actor(args),
         "expected_revision": expected,
         "attachments": _attachments(args),
+        "call": call,
     }
 
 

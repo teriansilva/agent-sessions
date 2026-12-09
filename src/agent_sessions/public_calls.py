@@ -30,7 +30,7 @@ visitor's HTTP view (`share_api.redactor`: whole secrets and their encoded forms
 every edge the runtime cut) BEFORE it is selected or shortened for speech, or a FIXED line. An
 unreadable secret store says `UNREADABLE_LINE` and nothing of the reply. Nothing else the visitor
 receives carries text from the owner's side: an end's detail (a worker's error, an endpoint) is
-logged, never sent.
+discarded unread, neither sent nor logged; the log gets the end's reason word only.
 """
 
 from __future__ import annotations

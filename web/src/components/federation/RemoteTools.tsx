@@ -1,6 +1,7 @@
 import { FileText, History, Paperclip, X, Zap } from "lucide-react";
 import { useRef } from "react";
 import type { SentMessage } from "../../lib/sentHistory";
+import { SessionCallButton } from "../call/SessionCallButton";
 import viewer from "../../share/ShareViewer.module.css";
 import styles from "./Remote.module.css";
 
@@ -18,12 +19,13 @@ export interface RemoteFile {
   ctl?: AbortController;
 }
 
-export const PEER_EXPIRED_HINT = "An attachment expired. Re-attach it or remove it, then send.";
+export const PEER_EXPIRED_HINT =
+  "An attachment expired. Re-attach it or remove it, then send.";
 const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
 
 /** The tray above a shared session's composer: sent messages · this device with Restore, the
- *  files for the next message, and the tools (attach, sent messages, Always send now). Each tool
- *  is drawn only when the pane offers it. */
+ *  files for the next message, and the tools (attach, sent messages, Always send now, Call). Each
+ *  tool is drawn only when the pane offers it. */
 export function RemoteTools({
   files,
   canUpload,
@@ -37,6 +39,7 @@ export function RemoteTools({
   onRestore,
   always,
   onAlways,
+  call,
 }: {
   files: RemoteFile[];
   canUpload: boolean;
@@ -51,6 +54,9 @@ export function RemoteTools({
   /** `null`: the owner does not offer Send now. */
   always: boolean | null;
   onAlways: (on: boolean) => void;
+  /** The share as a call's party (#2518 P4): the call runs on THIS instance, on its own voice.
+   *  `null`: the owner does not offer calls. */
+  call?: { key: string; title: string } | null;
 }) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const replace = useRef<string | null>(null);
@@ -58,9 +64,17 @@ export function RemoteTools({
   return (
     <div className={styles.composerTray} data-testid="remote-tools">
       {history && (
-        <section className={viewer.sent} data-testid="remote-sent" aria-label="Sent messages on this device">
+        <section
+          className={viewer.sent}
+          data-testid="remote-sent"
+          aria-label="Sent messages on this device"
+        >
           <p className={viewer.sentHead}>Sent messages · this device</p>
-          {history.length === 0 && <p className={viewer.sentEmpty}>Nothing sent to this session from this device yet.</p>}
+          {history.length === 0 && (
+            <p className={viewer.sentEmpty}>
+              Nothing sent to this session from this device yet.
+            </p>
+          )}
           {history.length > 0 && (
             <ul className={viewer.sentList}>
               {history.map((entry) => (
@@ -70,7 +84,8 @@ export function RemoteTools({
                     {entry.attachments.length > 0 && (
                       <span className={viewer.sentMeta}>
                         {" "}
-                        · {entry.attachments.length} file{entry.attachments.length === 1 ? "" : "s"}
+                        · {entry.attachments.length} file
+                        {entry.attachments.length === 1 ? "" : "s"}
                       </span>
                     )}
                   </span>
@@ -90,7 +105,11 @@ export function RemoteTools({
         </section>
       )}
       {files.length > 0 && (
-        <ul className={viewer.pending} aria-label="Attachments" data-testid="remote-files">
+        <ul
+          className={viewer.pending}
+          aria-label="Attachments"
+          data-testid="remote-files"
+        >
           {files.map((f) => (
             <li
               key={f.id}
@@ -174,6 +193,15 @@ export function RemoteTools({
               }}
             />
           </>
+        )}
+        {call && (
+          <SessionCallButton
+            sessionKey={call.key}
+            title={call.title}
+            className={viewer.alwaysChip}
+            onClassName={viewer.callOn}
+            labelClassName={viewer.alwaysLabel}
+          />
         )}
         <button
           type="button"

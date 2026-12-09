@@ -478,7 +478,7 @@ async def test_a_send_grants_snapshot_lists_the_tools_and_its_own_held_uploads(o
     handle = await upload(owner, made, LOG)
     await upload(owner, other, LOG)
     snap = await owner.call("session.snapshot", ref(made))
-    assert snap["tools"] == ["send_now", "upload"]
+    assert snap["tools"] == ["send_now", "upload", "call"]
     assert snap["held_uploads"] == [handle]  # its own, nothing of the other grant's
     assert snap["files"] is True
     remote.check_snapshot(snap)
@@ -596,7 +596,7 @@ def test_two_real_instances_upload_a_file_send_it_and_push_it_now(
     _wait(lambda: rows())
     base = f"/api/federation/remote/{a_id}/{grant['grant_id']}"
     snap = b.http.get(f"{base}/snapshot", headers=b.read).json()
-    assert snap["tools"] == ["send_now", "upload"]
+    assert snap["tools"] == ["send_now", "upload", "call"]
     takes_files = snap.get("files") is True
     data = LOG * 3 if takes_files else PNG  # 108 000 bytes: two slices, eleven chunks
     name = "Q3-secret-plans.log" if takes_files else "photo.png"

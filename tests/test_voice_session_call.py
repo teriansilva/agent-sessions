@@ -671,8 +671,9 @@ def test_a_call_to_a_session_needs_no_hq_endpoint_and_makes_no_hq_conversation(c
     c, hdr = client
     seen: dict = {}
 
-    async def resolve(app, operator, key, block, hq_voice):
-        seen.update(key=key, hq_voice=hq_voice, operator=operator)
+    async def resolve(app, operator, key, block, hq_voice, *, remote_ok=False):
+        # A call placed straight to a session may reach a peer's share (#2518 P4).
+        seen.update(key=key, hq_voice=hq_voice, operator=operator, remote_ok=remote_ok)
         return _leg()
 
     monkeypatch.setattr(voice_session, "resolve", resolve)
@@ -683,7 +684,7 @@ def test_a_call_to_a_session_needs_no_hq_endpoint_and_makes_no_hq_conversation(c
     body = r.json()
     assert body["party"]["key"] == KEY and body["party"]["voice"] == "sol"
     assert not ask_store.exists(body["conversation_id"])
-    assert seen["key"] == KEY and seen["hq_voice"] == "aria"
+    assert seen["key"] == KEY and seen["hq_voice"] == "aria" and seen["remote_ok"] is True
     # The operator the call acts as is the one who admitted it (cookie, CSRF, Origin).
     names = {k for k, _ in seen["operator"].headers}
     assert {b"cookie", b"x-csrf-token", b"origin"} <= names

@@ -534,7 +534,7 @@ def test_a_heard_turn_is_a_guarded_visitor_turn_and_its_reply_is_spoken(
     assert turn["text"] == f"{voice_session.CALL_MARK} Do the tests pass?"
     assert RULES in turn["preamble"] and "Alex" in turn["preamble"]
     assert turn["preamble"].endswith(share_guardrails.CLOSE_MARK)
-    assert "voice call through the shared link" in turn["preamble"]
+    assert "voice call through the share" in turn["preamble"]
     assert app.state.share_store.authors(KEY)[turn["op"]]["name"] == "Alex"
     # What was spoken: the greeting, then exactly the reply as words.
     assert worker.said == [public_calls.GREETING_LINE, voice_session.speakable_reply(REPLY)]

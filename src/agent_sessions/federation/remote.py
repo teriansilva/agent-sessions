@@ -559,11 +559,15 @@ def check_suggestions(doc: dict) -> dict:
     return doc
 
 
-def check_sent(doc: dict) -> dict:
+def check_sent(doc: dict, *, call: bool = False) -> dict:
     """An ``input.send`` answer: the owner knows the operation, and the runtime's receipt (or
-    ``null`` when that runtime gives none). Nothing here is read as more than it says."""
-    if set(doc) != {"operation_id_known", "handoff"} or doc["operation_id_known"] is not True:
+    ``null`` when that runtime gives none). Nothing here is read as more than it says. ``call``:
+    this instance asked for the turn's id (#2518 P4), and the answer must carry exactly one."""
+    keys = {"operation_id_known", "handoff", *(("turn_id",) if call else ())}
+    if set(doc) != keys or doc["operation_id_known"] is not True:
         raise Invalid("send answer")
+    if call and not chat_store.valid_turn_id(doc["turn_id"]):
+        raise Invalid("turn id")
     if doc["handoff"] is not None and doc["handoff"] not in HANDOFFS:
         raise Invalid("handoff")
     return doc

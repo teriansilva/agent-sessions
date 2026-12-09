@@ -233,7 +233,7 @@ EXPECTED_DEFAULT_SHA = {
     "room_bot": "ac5a42de0437242e",  # #2527: a bot in a room
     "session_call": "5596d7de8d55d980",  # #2341: an API session answers a call; #2464
     "shared_session": "ede9adbdc0cad823",  # #2518: a shared user's turn, the agent's note
-    "shared_call": "bead33d3e5b84d55",  # #2518 P3: the same note on a link's call
+    "shared_call": "9074a621cc31cf5d",  # #2518 P3/P4: the same note on a shared user's call
     "hq_conversation_compact": "c7fe648ee4b538ff",  # #2137 P2: the background summary
     "hq_notify": "7e181d31107a52e1",  # #1837 (+ #2221 "automation message"): facts only
     "hq_handover": "a27b7d563b8cb484",  # the Commander switched contact mid-conversation

@@ -519,5 +519,7 @@ async def sweep(fed, *, now: float | None = None) -> int:
 
 #: The verbs this owner offers on a shared session (``session.snapshot``'s ``tools``). A guest
 #: draws a tool only when its owner offers it, so an older owner shows the plain composer and is
-#: never sent a verb it does not know (an unknown verb counts against the channel).
-TOOLS = ("send_now", "upload")
+#: never sent a verb it does not know (an unknown verb counts against the channel). ``call``: this
+#: owner takes ``input.send``'s ``call: true`` and answers the turn's id (#2518 P4); the call itself
+#: runs on the guest, which spends its own voice.
+TOOLS = ("send_now", "upload", "call")

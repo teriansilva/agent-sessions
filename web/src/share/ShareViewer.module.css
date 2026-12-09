@@ -525,7 +525,8 @@
   flex: none;
   white-space: nowrap;
 }
-.alwaysChip[aria-pressed="true"] {
+.alwaysChip[aria-pressed="true"],
+.callOn {
   --nj-edge: var(--accent);
   --nj-face: color-mix(in srgb, var(--accent) 15%, var(--bg-1));
   color: var(--accent-text);

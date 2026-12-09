@@ -447,19 +447,24 @@ function CallPanel() {
                   {formatElapsed(Math.max(0, now - snap.work.since))}
                 </span>
               </div>
-              <button
-                type="button"
-                className={`${b.danger} ${s.workStop}`}
-                aria-label={party ? `Stop ${party.title}` : "Stop HQ"}
-                disabled={snap.work.stopping}
-                onClick={call.stopTurn}
-                data-testid="call-stop"
-              >
-                <span className={s.workSquare} aria-hidden="true" />
-                Stop
-              </button>
+              {/* A peer's share (#2518 P4): its turn is the owner's to stop, so no Stop here. */}
+              {party?.remote ? null : (
+                <button
+                  type="button"
+                  className={`${b.danger} ${s.workStop}`}
+                  aria-label={party ? `Stop ${party.title}` : "Stop HQ"}
+                  disabled={snap.work.stopping}
+                  onClick={call.stopTurn}
+                  data-testid="call-stop"
+                >
+                  <span className={s.workSquare} aria-hidden="true" />
+                  Stop
+                </button>
+              )}
             </div>
-            <p className={s.workSay}>Or say “stop”. The call stays open.</p>
+            <p className={s.workSay}>
+              {party?.remote ? "Only the owner can stop it." : "Or say “stop”. The call stays open."}
+            </p>
           </div>
         ) : null}
         {/* #2341 §5: HQ putting you through — the card until the session picks up. */}
@@ -487,7 +492,8 @@ function CallPanel() {
           </div>
         ) : null}
         {/* #2341: Back to HQ gets its own row above the controls on a session leg. */}
-        {party && snap.phase === "connected" ? (
+        {/* A call straight to a peer's share has no HQ on it (#2518 P4): no Back to HQ row. */}
+        {party && !party.remote && snap.phase === "connected" ? (
           <div className={s.backRow}>
             <button
               type="button"

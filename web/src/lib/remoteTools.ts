@@ -32,7 +32,7 @@ export const PEER_ATTACHMENTS_MAX = 4;
 /** How many lost answers in a row one upload rides out (asking the owner where it stands). */
 const LOST_ANSWERS_MAX = 4;
 
-export const offers = (snap: RemoteSnapshot | null, tool: "upload" | "send_now") =>
+export const offers = (snap: RemoteSnapshot | null, tool: "upload" | "send_now" | "call") =>
   Array.isArray(snap?.tools) && snap.tools.includes(tool);
 
 /** The queued message Always send now would press next on a shared session, or null: the first

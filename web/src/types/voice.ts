@@ -170,6 +170,9 @@ export interface CallParty {
   bypass: boolean;
   /** The voices the call screen offers for it: the pool, never HQ's voice on this call. */
   voices?: string[];
+  /** A session a peer shares (#2518 P4): no Back to HQ and no Stop on it (a peer can't stop the
+   *  owner's turn). */
+  remote?: boolean;
 }
 
 export interface VoiceCall {

@@ -458,6 +458,39 @@ describe("the running turn and its Stop (#2076)", () => {
   });
 });
 
+describe("a call to a session a peer shares (#2518 P4)", () => {
+  const party = {
+    key: "peer:m5tr2kxwq7ahd3ny6bpev4czj2osu7fl/codex-api:0d0f6a52-1111-4222-8333-444455556666",
+    title: "Tune the render queue",
+    engine: "Codex",
+    project: "gpu-box",
+    voice: "sol",
+    voice_shared: false,
+    bypass: false,
+    remote: true,
+  };
+
+  test("there is no HQ on it, from the admission on and after a re-description", async () => {
+    deps.admit = vi.fn(async () => ({ id: "call1", conversation_id: "c".repeat(32), party }));
+    const c = new CallClient(deps);
+    await c.start({ contact: null, party: party.key });
+    expect(c.snapshot.party).toEqual(party);
+    expect(c.snapshot.hqReachable).toBe(false);
+    sock.open();
+    sock.msg({ t: "connected" });
+    sock.msg({ t: "party", party: { ...party, voice: "atlas" }, hq: true, update: true });
+    expect(c.snapshot.party?.voice).toBe("atlas");
+    expect(c.snapshot.hqReachable).toBe(false);
+  });
+
+  test("the share ending says why the call ended", () => {
+    const hosts = { stt: "", tts: "" };
+    expect(endedText({ reason: "share_ended", detail: "", endpoint: "" }, hosts)).toBe(
+      "The session isn't shared with you for sending any more, so the call ended.",
+    );
+  });
+});
+
 describe("a call to an API session (#2341)", () => {
   const party = {
     key: "claude-api:11111111-2222-4333-8444-555555555555",

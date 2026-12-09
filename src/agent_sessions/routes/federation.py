@@ -980,7 +980,14 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         async def run() -> dict:
             _remote_ids(peer_id, grant_id)
             body = await _body(request)
-            extra = _message(body, "expected_revision", "attachments")
+            extra = _message(body, "expected_revision", "attachments", "call")
+            # Said on this operator's call (#2518 P4, `voice_session`): the owner phrases the
+            # answer for speech and names the turn, which the call follows. Only ever `true`.
+            call = body.get("call", False)
+            if call is not False and call is not True:
+                raise FederationError("invalid", "call must be true")
+            if call:
+                extra["call"] = True
             expected = body.get("expected_revision")
             if expected is not None:
                 if type(expected) is not int or not 0 <= expected <= grants.REVISION_MAX:
@@ -1003,7 +1010,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 grant_id,
                 "input.send",
                 extra,
-                check=remote.check_sent,
+                check=lambda doc: remote.check_sent(doc, call=call),
                 # Past the owner's handler timeout: its own `timeout` answer arrives first.
                 timeout=remote.INPUT_CALL_TIMEOUT_S,
                 retry=False,  # a refused write is answered as it is, never repeated

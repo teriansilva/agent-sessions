@@ -354,6 +354,10 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   const takesFiles = !!snapNow?.files;
   const canUpload = sendsHere && offers(snapNow, "upload") && (takesFiles || !!snapNow?.images);
   const canSendNow = sendsHere && offers(snapNow, "send_now");
+  // Call (#2518 P4): a call from THIS instance, on its own speech endpoints, to the share as its
+  // party. Offered only by an owner that takes a call's sends (`call` in its tools).
+  const callParty =
+    sendsHere && offers(snapNow, "call") && listed ? { key: listed.key, title: listed.title || peer } : null;
   const historyKey = remoteSentKey(peerId, grantId);
   const [attached, setAttached] = useState<{ target: string; files: RemoteFile[] }>({ target, files: [] });
   const files = attached.target === target ? attached.files : [];
@@ -1139,6 +1143,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
             writeRemoteAlwaysSendNow(peerId, grantId, on);
             setAlways({ target, on });
           }}
+          call={callParty}
         />
       )}
       <form

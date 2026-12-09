@@ -147,12 +147,15 @@ async def _submit(session_key: str, operation_id: str, text: str, **kwargs) -> s
     return receipt(out)
 
 
-def _note(st: store.Store, grant: store.Grant) -> str:
+def _note(st: store.Store, grant: store.Grant, *, call: bool = False) -> str:
     """The agent-only note a turn this grant causes is admitted with (#2518): the registered
     shared-session note and the grant's guardrails as they are NOW, naming the peer as this
-    instance knows it. Blocking."""
+    instance knows it. ``call``: the peer spoke it on its own call (P4), so the note also says the
+    answer is spoken (`shared_call`). Blocking."""
     name = next((p.name for p in st.list_peers() if p.peer_id == grant.peer_id), None)
-    return share_guardrails.preamble(grant.guardrails, via=share_guardrails.VIA_PEER, who=name)
+    return share_guardrails.preamble(
+        grant.guardrails, via=share_guardrails.VIA_PEER, who=name, call=call
+    )
 
 
 def _bound_note(st: store.Store, grant: store.Grant, operation_id: str) -> str:
@@ -185,7 +188,7 @@ def _admit_send(
             client_key=args["client_key"],
             actor=args["actor"],
             via="send",
-            preamble=_note(st, grant),
+            preamble=_note(st, grant, call=args["call"]),
         )
         note = _bound_note(st, grant, operation_id)
     except (grants.GrantError, store.StoreError):
@@ -246,7 +249,12 @@ async def _send(fed, peer_id: str, args: dict) -> dict:
             except store.StoreError:
                 log.error("federation: a peer turn's files could not be marked sent")
         await asyncio.to_thread(_record_delivery, st, grant, operation_id, handoff, args["actor"])
-        return {"operation_id_known": True, "handoff": handoff}
+        answer = {"operation_id_known": True, "handoff": handoff}
+        if args["call"]:
+            # The peer's call follows the reply of THIS turn (#2518 P4). Its id is no secret to
+            # this peer: its own turns show it in the snapshot (`share_api.project`'s `turn_id`).
+            answer["turn_id"] = operation_id
+        return answer
 
     if fed.deliveries.get(peer_id, 0) >= DELIVERIES_PER_PEER:
         raise ch.VerbError(BUSY)

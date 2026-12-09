@@ -226,6 +226,8 @@ export class CallClient {
       callId: call.id,
       conversationId: call.conversation_id,
       party: call.party ?? null,
+      // A call straight to a peer's share has no HQ on it (#2518 P4).
+      hqReachable: !call.party?.remote,
     });
     let ws: WebSocket;
     try {
@@ -328,7 +330,7 @@ export class CallClient {
         // The same session re-described (its voice pick, review 9091): no switch, so the running
         // turn's working band, its Stop and any challenge stay.
         if (msg.update && msg.party && this.snap.party?.key === msg.party.key) {
-          this.set({ party: msg.party, hqReachable: msg.hq !== false });
+          this.set({ party: msg.party, hqReachable: msg.hq !== false && !msg.party.remote });
           return;
         }
         // The party changed (#2341): the old party's work band and challenge go with it.
@@ -595,6 +597,8 @@ export function endedText(end: CallEnd, hosts: { stt: string; tts: string }): st
     case "unavailable":
       // The session can't take calls (#2341): its FIXED line, as the server said it.
       return end.detail || "That session can't take calls right now.";
+    case "share_ended":
+      return "The session isn't shared with you for sending any more, so the call ended.";
     default:
       return "The connection dropped.";
   }
