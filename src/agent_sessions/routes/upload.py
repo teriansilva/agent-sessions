@@ -21,7 +21,9 @@ import errno
 import os
 import re
 import stat
+import threading
 import time
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -63,6 +65,9 @@ IMAGE_TYPES = {
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 #: Read the served image in slices of this size from the validated descriptor.
 _READ_CHUNK = 64 * 1024
+#: A public upload's bytes land under this name while they stream (#2518). It can never match
+#: ``STORED_RE``, so a staging file is never an upload: nothing serves, attaches or lists it.
+STAGING_PREFIX = ".staging-"
 
 
 def uploads_dir() -> Path:
@@ -169,6 +174,12 @@ def _iter_fd(fh, remaining: int) -> Iterator[bytes]:
             yield chunk
 
 
+def _safe_basename(filename: str | None) -> str:
+    """A bare, safe basename — no path separators, no traversal."""
+    raw_name = Path(filename or "upload").name
+    return re.sub(r"[^A-Za-z0-9._-]", "_", raw_name)[:80] or "upload"
+
+
 def store_upload(chunks: list[bytes], filename: str | None) -> tuple[Path, str]:
     """Write already-read upload bytes to the shared uploads folder; return ``(dest, safe)``.
 
@@ -176,9 +187,7 @@ def store_upload(chunks: list[bytes], filename: str | None) -> tuple[Path, str]:
     one place claims names with ``O_EXCL``, pins the mode before any byte, and cleans a partial
     file up through the directory that received it. Raises ``HTTPException`` like the route did.
     """
-    raw_name = Path(filename or "upload").name
-    # Sanitise to a bare, safe basename — no path separators, no traversal.
-    safe = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name)[:80] or "upload"
+    safe = _safe_basename(filename)
     dest_dir = ensure_uploads_dir()
     # Bind the folder the same way the read-back does — by descriptor, never through a
     # symlink — so what this writes is by construction what that can serve.
@@ -255,6 +264,147 @@ def store_upload(chunks: list[bytes], filename: str | None) -> tuple[Path, str]:
     # basename actually written, which is what `GET /api/uploads/{stored}` reads back
     # (#905 P1 — Hermes caught that a client keying on `name` would 404).
     return dest_dir / basename, safe
+
+
+class StagedUpload:
+    """An upload written to disk AS IT ARRIVES (#2518), never gathered in memory first.
+
+    The bytes go to a ``.staging-<random>`` file in the uploads folder, bound by descriptor like
+    every other upload write, created ``O_EXCL`` and pinned to ``FILE_MODE`` before any byte. Its
+    name never matches ``STORED_RE``, so until :func:`commit_staged` gives it a stored name it is
+    not an upload. :meth:`discard` (idempotent) removes it through the folder that received it.
+    ``write``, ``commit_staged`` and ``discard`` block (call them off the event loop) and take one
+    lock: a handler cancelled mid-write or mid-commit discards from another thread, and must
+    neither close the folder descriptor under them nor race them for it."""
+
+    def __init__(self) -> None:
+        ensure_uploads_dir()
+        try:
+            self._dir_fd = open_uploads_dir()
+        except OSError:
+            raise HTTPException(
+                status_code=500,
+                detail="the uploads folder is not a plain directory (a symlink is refused)",
+            ) from None
+        self.name = f"{STAGING_PREFIX}{uuid.uuid4().hex}"
+        self.size = 0
+        self._done = False
+        self._lock = threading.RLock()
+        try:
+            fd = os.open(
+                self.name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                FILE_MODE,
+                dir_fd=self._dir_fd,
+            )
+        except BaseException:
+            os.close(self._dir_fd)
+            raise
+        try:
+            os.fchmod(fd, FILE_MODE)
+            self._fh = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            with contextlib.suppress(OSError):
+                os.unlink(self.name, dir_fd=self._dir_fd)
+            os.close(self._dir_fd)
+            raise
+
+    def write(self, data: bytes) -> None:
+        with self._lock:
+            if self._done:
+                raise OSError(errno.EBADF, "the staged upload was discarded")
+            self._fh.write(data)
+            self.size += len(data)
+
+    def discard(self) -> None:
+        """Close and remove the staging name. A no-op once done."""
+        with self._lock:
+            if self._done:
+                return
+            self._done = True
+            try:
+                with contextlib.suppress(OSError):
+                    self._fh.close()
+                with contextlib.suppress(OSError):
+                    os.unlink(self.name, dir_fd=self._dir_fd)
+            finally:
+                os.close(self._dir_fd)
+
+
+def commit_staged(staged: StagedUpload, filename: str | None) -> Path:
+    """Give a staged upload its stored name; return the stored path.
+
+    The name is claimed exactly as :func:`store_upload` claims one — ``<stamp>[-n]-<safe>``, the
+    claim atomic (``link`` fails on an existing name, where a rename would replace it) — then the
+    staging name goes. The bytes are never copied."""
+    safe = _safe_basename(filename)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    with staged._lock:
+        if staged._done:
+            raise HTTPException(status_code=409, detail="the upload was abandoned")
+        return _commit_locked(staged, safe, stamp)
+
+
+def _commit_locked(staged: StagedUpload, safe: str, stamp: str) -> Path:
+    try:
+        staged._fh.close()
+        for n in range(MAX_NAME_ATTEMPTS):
+            basename = f"{stamp}-{safe}" if n == 0 else f"{stamp}-{n}-{safe}"
+            try:
+                os.link(
+                    staged.name,
+                    basename,
+                    src_dir_fd=staged._dir_fd,
+                    dst_dir_fd=staged._dir_fd,
+                    follow_symlinks=False,
+                )
+            except FileExistsError:
+                continue
+            return uploads_dir() / basename
+        raise HTTPException(status_code=500, detail="could not allocate an upload filename")
+    finally:
+        staged.discard()
+
+
+def remove_upload(stored: str) -> bool:
+    """Delete the upload named ``stored`` through the bound folder. False when there was nothing of
+    the stored shape to delete; any other ``OSError`` is the caller's."""
+    if stored in (".", "..") or not STORED_RE.fullmatch(stored):
+        return False
+    try:
+        dir_fd = open_uploads_dir()
+    except FileNotFoundError:
+        return False
+    try:
+        os.unlink(stored, dir_fd=dir_fd)
+        return True
+    except FileNotFoundError:
+        return False
+    finally:
+        os.close(dir_fd)
+
+
+def sweep_staging(older_than: float) -> int:
+    """Remove staging files last written before ``older_than`` (epoch seconds): only a crash
+    mid-upload leaves one, since every failure path discards its own."""
+    try:
+        dir_fd = open_uploads_dir()
+    except FileNotFoundError:
+        return 0
+    n = 0
+    try:
+        with os.scandir(dir_fd) as it:
+            for entry in it:
+                if not entry.name.startswith(STAGING_PREFIX):
+                    continue
+                with contextlib.suppress(OSError):
+                    if entry.stat(follow_symlinks=False).st_mtime < older_than:
+                        os.unlink(entry.name, dir_fd=dir_fd)
+                        n += 1
+    finally:
+        os.close(dir_fd)
+    return n
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:

@@ -172,7 +172,7 @@ test("the open conversation: the answer, its tools and the composer on the NIGHT
   await expect(page.locator("header").first()).toHaveCSS("border-top-width", "2px");
   await expect(page.locator("header").first()).toContainText("Fix the auth redirect loop");
   await expect(composer.locator("textarea")).toHaveClass(/\bnj-field\b/);
-  const send = composer.getByRole("button", { name: /send/i });
+  const send = composer.getByRole("button", { name: /^send$/i });
   await expect(send).toHaveClass(/\bnj-plate\b/);
   expect((await send.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
   await expect(page.locator(".nj-atmo")).toBeAttached();

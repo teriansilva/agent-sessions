@@ -53,6 +53,13 @@ class FakeServer {
   running = false;
   /** A background task on the worker, no turn running (#1430). */
   background = false;
+  /** The engine takes any file (#2518); what the visitor uploaded and the link still holds. */
+  files = false;
+  uploads: { stored: string; name: string | null; bytes: number; type: string }[] = [];
+  held: string[] = [];
+  /** A visitor's turn waits in the queue behind the running one (Always send now, #2518). */
+  queueNext = false;
+  sendNowBodies: Json[] = [];
   turns: Json[] = [
     {
       turn_id: "t1",
@@ -114,6 +121,8 @@ class FakeServer {
         : [],
       read_only: false,
       images: true,
+      files: this.files,
+      held_uploads: this.held,
       can_send: this.visitorRow()?.share.mode === "send",
       mission_held: false,
       background: this.background,
@@ -311,27 +320,55 @@ async function visitorContext(browser: Browser, testInfo: TestInfo, server: Fake
       if (!csrfOk) return r.fulfill({ status: 403, json: { detail: "bad csrf" } });
       if (!server.cookie.name) return r.fulfill({ status: 403, json: { detail: "enter your name first" } });
       const body = req.postDataJSON() as Json;
+      const attached = (body.attachments as string[] | undefined) ?? [];
+      if (attached.some((a) => !server.held.includes(a))) {
+        return r.fulfill({ status: 422, json: { detail: "that attachment expired — re-attach it" } });
+      }
       server.turnBodies.push({ body, csrf: req.headers()["x-csrf-token"] });
       server.revision += 1;
       server.turns = [
         ...server.turns,
         {
           turn_id: `v${server.revision}`,
-          state: "completed",
+          state: server.queueNext ? "queued" : "completed",
           delivery: null,
           text: body.text,
           text_truncated: false,
-          reply: "Checked: logout clears the cookie on the same path.",
-          reply_ts: 1_800_000_100,
+          reply: server.queueNext ? null : "Checked: logout clears the cookie on the same path.",
+          reply_ts: server.queueNext ? null : 1_800_000_100,
           reply_truncated: false,
-          attachments: [],
+          // A name-only pill: the server's own name, never a link to the bytes.
+          attachments: attached.map((a) => ({ name: a.slice(16), mime: "application/octet-stream" })),
           tools: [],
           tools_truncated: false,
           author: { name: server.cookie.name, via: "public_link" },
           mine: true,
         },
       ];
-      return r.fulfill({ status: 200, json: { state: "completed" } });
+      return r.fulfill({ status: 200, json: { state: server.queueNext ? "queued" : "completed" } });
+    }
+    if (path === "/api/public/upload") {
+      if (!csrfOk) return r.fulfill({ status: 403, json: { detail: "bad csrf" } });
+      const name = url.searchParams.get("name");
+      const ext = /\.[A-Za-z0-9]{1,10}$/.exec(name ?? "")?.[0]?.toLowerCase() ?? "";
+      const stored = `20261207-10101${server.uploads.length}-shared-file${ext}`;
+      server.uploads.push({ stored, name, bytes: req.postDataBuffer()?.length ?? 0, type: req.headers()["content-type"] ?? "" });
+      server.held.push(stored);
+      return r.fulfill({ status: 201, json: { stored, image: null, mime: "application/octet-stream" } });
+    }
+    if (path === "/api/public/send-now") {
+      if (!csrfOk) return r.fulfill({ status: 403, json: { detail: "bad csrf" } });
+      const body = req.postDataJSON() as Json;
+      const target = server.turns.find((t) => t.turn_id === body.queued_turn_id);
+      if (!target || target.mine !== true) {
+        return r.fulfill({ status: 403, json: { detail: "you can only send your own message now" } });
+      }
+      server.sendNowBodies.push(body);
+      server.revision += 1;
+      server.turns = server.turns.map((t) =>
+        t === target ? { ...t, state: "completed", reply: "Sent ahead and done.", reply_ts: 1_800_000_200 } : t,
+      );
+      return r.fulfill({ status: 202, json: { sent: true } });
     }
     return r.fulfill({ status: 404, json: { detail: "not mocked" } });
   });
@@ -557,7 +594,7 @@ test("send link: the RISKY warning before creating, accept_risk sent; the visito
   await expect(composer).toContainText("Sending as Alex");
   await controlsAtLeast44(composer);
   await composer.getByLabel("Message the agent").fill("Can you also check the logout path?");
-  await composer.getByRole("button", { name: "Send" }).click();
+  await composer.getByRole("button", { name: "Send", exact: true }).click();
   await expect(visitor.getByTestId("share-transcript")).toContainText("Alex · via public link");
   await expect(visitor.getByTestId("share-transcript")).toContainText("Can you also check the logout path?");
   expect(server.turnBodies).toHaveLength(1);
@@ -860,4 +897,121 @@ test("send link guardrails: typed, the default inserted, a template inserted, se
   // Escape still belongs to the dialog after the template select and the row editor were used.
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+});
+
+/** A `send` link straight into the model, opened by a visitor who has named themselves. */
+async function sendVisitor(browser: Browser, testInfo: TestInfo, server: FakeServer, theme: "dark" | "light") {
+  server.rows.push({
+    share: {
+      share_id: "share1",
+      session_key: KEY,
+      mode: "send",
+      title: TITLE,
+      revoked_at: null,
+      expires_at: null,
+      open_count: 0,
+      last_opened_at: null,
+    },
+    token: "tok1xxxxxxxxxxxxxxxx",
+    password: null,
+  });
+  const ctx = await visitorContext(browser, testInfo, server);
+  await ctx.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
+  const visitor = await ctx.newPage();
+  await visitor.goto("/p/tok1xxxxxxxxxxxxxxxx");
+  const nameForm = visitor.getByTestId("share-name-form");
+  await nameForm.getByLabel("Your name — shown with your messages").fill("Ada");
+  await nameForm.getByRole("button", { name: "Continue" }).click();
+  await expect(visitor.getByTestId("share-composer")).toContainText("Sending as Ada");
+  return { ctx, visitor };
+}
+
+test("send link tools: a file sent as a name-only pill; Restore strikes an expired file; the composer fits (#2518)", async ({
+  browser,
+}, testInfo) => {
+  const server = new FakeServer();
+  server.files = true;
+  const { ctx, visitor } = await sendVisitor(browser, testInfo, server, "light");
+  const composer = visitor.getByTestId("share-composer");
+  // Any file, not only pictures; its own name in the pill, the server's in the transcript.
+  await composer.getByTestId("share-file-input").setInputFiles({
+    name: "trace.log",
+    mimeType: "text/plain",
+    buffer: Buffer.from("line one\nline two\n"),
+  });
+  const pills = composer.getByRole("list", { name: "Attachments" }).getByRole("listitem");
+  await expect(pills).toHaveText(["trace.log"]);
+  expect(server.uploads).toEqual([
+    { stored: "20261207-101010-shared-file.log", name: "trace.log", bytes: 18, type: "text/plain" },
+  ]);
+  await composer.getByLabel("Message the agent").fill("Please check the failing test in parser.py");
+  await controlsAtLeast44(composer);
+  await noHorizontalOverflow(visitor);
+  await composer.getByRole("button", { name: "Send", exact: true }).click();
+  const transcript = visitor.getByTestId("share-transcript");
+  await expect(transcript).toContainText("Please check the failing test in parser.py");
+  await expect(transcript.getByText("shared-file.log", { exact: true })).toBeVisible();
+  await expect(transcript.locator("a, img[src*='/api/public/uploads/']")).toHaveCount(0); // never served back
+  await expect(pills).toHaveCount(0);
+  expect(server.turnBodies[0].body).toMatchObject({ attachments: ["20261207-101010-shared-file.log"] });
+
+  // The link no longer holds the file: Restore brings the words back and strikes it.
+  server.held = [];
+  await composer.getByRole("button", { name: "Sent messages" }).click();
+  const sent = composer.getByTestId("share-sent");
+  await expect(sent).toContainText("Sent messages · this device");
+  await expect(sent).toContainText("Please check the failing test in parser.py · 1 file");
+  await controlsAtLeast44(composer);
+  await noHorizontalOverflow(visitor);
+  await sent.getByRole("button", { name: "Restore" }).click();
+  await expect(composer.getByLabel("Message the agent")).toHaveValue("Please check the failing test in parser.py");
+  await expect(pills).toHaveText(["trace.logexpiredre-attach"]);
+  await expect(pills.first().locator("span").first()).toHaveCSS("text-decoration-line", "line-through");
+  await controlsAtLeast44(composer);
+  await noHorizontalOverflow(visitor);
+  await composer.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(composer.getByRole("alert")).toContainText("An attachment expired");
+  expect(server.turnBodies).toHaveLength(1);
+  // re-attach: the file picked again takes the struck pill's place, and the message goes.
+  const chooser = visitor.waitForEvent("filechooser");
+  await composer.getByRole("button", { name: "re-attach" }).click();
+  await (await chooser).setFiles({ name: "trace.log", mimeType: "text/plain", buffer: Buffer.from("again\n") });
+  await expect(pills).toHaveText(["trace.log"]);
+  await composer.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => server.turnBodies.length).toBe(2);
+  expect(server.turnBodies[1].body).toMatchObject({ attachments: ["20261207-101011-shared-file.log"] });
+  await ctx.close();
+});
+
+test("Always send now presses only this link's own queued message (#2518)", async ({ browser }, testInfo) => {
+  const server = new FakeServer();
+  server.running = true;
+  server.queueNext = true;
+  // Another link's message waits at the head of the queue.
+  server.turns = [
+    ...server.turns,
+    { ...server.turns[0], turn_id: "other", state: "queued", text: "Another link's message", reply: null, tools: [], author: { name: "Bo", via: "public_link" }, mine: false },
+  ];
+  const { ctx, visitor } = await sendVisitor(browser, testInfo, server, "dark");
+  const composer = visitor.getByTestId("share-composer");
+  const toggle = composer.getByRole("button", { name: "Always send now" });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await controlsAtLeast44(composer);
+  await noHorizontalOverflow(visitor);
+  await composer.getByLabel("Message the agent").fill("Also look at the README typo");
+  await composer.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(visitor.getByTestId("share-transcript")).toContainText("Also look at the README typo");
+  // Behind another link's message: never pushed, by the toggle or a button.
+  await visitor.waitForTimeout(2_500);
+  expect(server.sendNowBodies).toEqual([]);
+  await expect(visitor.getByRole("button", { name: "Send now", exact: true })).toHaveCount(0);
+  // The other message is delivered: this link's is the head now, and goes at once.
+  server.turns = server.turns.filter((t) => t.turn_id !== "other");
+  server.revision += 1;
+  await expect.poll(() => server.sendNowBodies, { timeout: 10_000 }).toEqual([{ queued_turn_id: "v4" }]);
+  await expect(visitor.getByTestId("share-transcript")).toContainText("Sent ahead and done.");
+  expect(server.sendNowBodies).toHaveLength(1);
+  await ctx.close();
 });

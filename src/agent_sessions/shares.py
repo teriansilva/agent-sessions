@@ -134,29 +134,71 @@ CREATE TABLE IF NOT EXISTS share_uploads (
   created_at    REAL NOT NULL,
   PRIMARY KEY (share_id, stored)
 );
+-- A send that names an unsent upload claims it (#2518) BEFORE the turn is submitted, keyed by the
+-- request's client key: a claimed upload is never swept. The send's outcome settles the claim
+-- (admitted: the upload is marked sent; refused: the claims it made are released). A claim whose
+-- outcome was never learned (a timeout, a crash) is reconciled against the session later.
+CREATE TABLE IF NOT EXISTS share_upload_claims (
+  share_id      TEXT NOT NULL,
+  stored        TEXT NOT NULL,
+  claim_key     TEXT NOT NULL,
+  claimed_at    REAL NOT NULL,
+  PRIMARY KEY (share_id, stored, claim_key)
+);
 """
 
-#: Columns added after a store may already exist (#2518): ``(table, column, declaration)``.
-#: `CREATE TABLE IF NOT EXISTS` leaves an existing table as it was, so each is added on open.
+#: Columns added after a store may already exist (#2518): ``(table, column, declaration,
+#: backfill)``. `CREATE TABLE IF NOT EXISTS` leaves an existing table as it was, so each is added
+#: on open; ``backfill`` (or None) runs in the same transaction as the add.
 _ADDED_COLUMNS = (
-    ("shares", "guardrails", "TEXT NOT NULL DEFAULT ''"),
-    ("share_turns", "preamble", "TEXT"),
+    ("shares", "guardrails", "TEXT NOT NULL DEFAULT ''", None),
+    ("share_turns", "preamble", "TEXT", None),
+    # Public uploads (#2518): each stored upload's size (the link's retained-byte budget), when a
+    # turn first sent it, and when it was dropped unsent. An upload stored before these existed
+    # counts as SENT: it may be in a transcript, and the unsent sweep must never delete it.
+    ("share_uploads", "size", "INTEGER NOT NULL DEFAULT 0", None),
+    (
+        "share_uploads",
+        "sent_at",
+        "REAL",
+        "UPDATE share_uploads SET sent_at = created_at WHERE stored NOT LIKE 'pending:%'",
+    ),
+    ("share_uploads", "dropped_at", "REAL", None),
+    # Deletion in two steps (#2518): `dropping_at` first (no longer attachable, still charged),
+    # `dropped_at` only once the file is confirmed gone. A failed or interrupted delete leaves
+    # the row dropping, and every later sweep retries it.
+    ("share_uploads", "dropping_at", "REAL", None),
 )
 
 
 def _add_columns(con: sqlite3.Connection) -> None:
-    for table, column, decl in _ADDED_COLUMNS:
-        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
-        if column not in have:
-            try:
+    for table, column, decl, backfill in _ADDED_COLUMNS:
+        if column in {r[1] for r in con.execute(f"PRAGMA table_info({table})")}:
+            continue
+        # The check, the add and its backfill are one write transaction: a concurrent opener
+        # waits and then finds the column, and a crash never leaves it added but not backfilled.
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            if column not in {r[1] for r in con.execute(f"PRAGMA table_info({table})")}:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
-            except sqlite3.OperationalError as e:  # a concurrent opener added it first
-                if "duplicate column" not in str(e):
-                    raise
+                if backfill:
+                    con.execute(backfill)
+            con.execute("COMMIT")
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
 
 
 class ShareError(Exception):
     """A refused create — the message is safe to show the operator."""
+
+
+class UploadSpaceFull(Exception):
+    """A link's uploads would pass its retained-byte budget (#2518). ``remaining`` bytes fit."""
+
+    def __init__(self, remaining: int) -> None:
+        super().__init__(f"{remaining} bytes of upload space left")
+        self.remaining = remaining
 
 
 class SharesUnavailable(Exception):
@@ -669,6 +711,10 @@ class ShareStore:
         share = self.get(share_id)
         return share if self._live(share) else None
 
+    def exists(self) -> bool:
+        """Whether this store's database is there. A sweep asks first, so it never creates one."""
+        return (self._path or db_path()).exists()
+
     def authors(self, session_key: str) -> dict[str, dict]:
         """``{operation_id: {"name", "share_id"}}`` for every visitor turn of a session.
 
@@ -686,12 +732,19 @@ class ShareStore:
             ).fetchall()
         return {r["operation_id"]: {"name": r["author"], "share_id": r["share_id"]} for r in rows}
 
-    def reserve_upload(self, share_id: str, cap: int) -> str | None:
+    def reserve_upload(
+        self, share_id: str, cap: int, *, want: int = 0, budget: int | None = None
+    ) -> str | None:
         """Take one of the link's ``cap`` upload slots BEFORE any byte is accepted; return the
         slot id, or None when the link has used them all. The count and the claim are one
         ``BEGIN IMMEDIATE`` transaction, so concurrent uploads serialize on the database and can't
         all see the old count (Hermes on #1423). The slot holds a placeholder name that can never
-        match a stored upload, until :meth:`fill_upload` or :meth:`release_upload`."""
+        match a stored upload, until :meth:`fill_upload` or :meth:`release_upload`.
+
+        ``want`` bytes are reserved with the slot (#2518): with ``budget``, the link's retained
+        uploads plus every slot still in flight plus ``want`` must fit it, or
+        :class:`UploadSpaceFull` says how much is left. Concurrent uploads therefore can't
+        overrun the budget together, and a fill only ever shrinks the reservation."""
         slot = f"pending:{uuid.uuid4()}"
         with self._con() as con:
             con.execute("BEGIN IMMEDIATE")
@@ -708,23 +761,37 @@ class ShareStore:
                 if n >= cap:
                     con.execute("ROLLBACK")
                     return None
+                if budget is not None:
+                    (held,) = con.execute(
+                        "SELECT COALESCE(SUM(size), 0) FROM share_uploads"
+                        " WHERE share_id = ? AND dropped_at IS NULL",
+                        (share_id,),
+                    ).fetchone()
+                    if held + want > budget:
+                        con.execute("ROLLBACK")
+                        raise UploadSpaceFull(max(0, budget - held))
                 con.execute(
-                    "INSERT INTO share_uploads (share_id, stored, created_at) VALUES (?,?,?)",
-                    (share_id, slot, self._clock()),
+                    "INSERT INTO share_uploads (share_id, stored, created_at, size)"
+                    " VALUES (?,?,?,?)",
+                    (share_id, slot, self._clock(), max(0, int(want))),
                 )
                 con.execute("COMMIT")
+            except UploadSpaceFull:
+                raise
             except BaseException:
                 con.execute("ROLLBACK")
                 raise
         return slot
 
-    def fill_upload(self, share_id: str, slot: str, stored: str) -> bool:
-        """Record the stored name in the reserved slot. False when the slot is gone — the caller
-        must then remove the file it wrote, or it would sit on disk outside the cap."""
+    def fill_upload(self, share_id: str, slot: str, stored: str, size: int | None = None) -> bool:
+        """Record the stored name (and its real size) in the reserved slot. False when the slot is
+        gone — the caller must then remove the file it wrote, or it would sit on disk outside the
+        cap."""
         with self._con() as con:
             cur = con.execute(
-                "UPDATE share_uploads SET stored = ? WHERE share_id = ? AND stored = ?",
-                (stored, share_id, slot),
+                "UPDATE share_uploads SET stored = ?, size = COALESCE(?, size)"
+                " WHERE share_id = ? AND stored = ?",
+                (stored, size, share_id, slot),
             )
             return cur.rowcount > 0
 
@@ -756,6 +823,212 @@ class ShareStore:
                 (share_id, stored),
             ).fetchone()
         return row is not None
+
+    def upload_state(self, share_id: str, stored: str) -> str | None:
+        """``"held"`` for an upload this link stored and still has, ``"expired"`` for one it
+        stored and that was dropped unsent (#2518), None for anything else."""
+        if stored.startswith("pending:"):
+            return None
+        with self._con() as con:
+            row = con.execute(
+                "SELECT dropped_at, dropping_at FROM share_uploads"
+                " WHERE share_id = ? AND stored = ?",
+                (share_id, stored),
+            ).fetchone()
+        if row is None:
+            return None
+        held = row["dropped_at"] is None and row["dropping_at"] is None
+        return "held" if held else "expired"
+
+    def held_uploads(self, share_id: str) -> list[str]:
+        """The stored names this link can still attach (#2518): stored, not dropped or dropping."""
+        with self._con() as con:
+            rows = con.execute(
+                "SELECT stored FROM share_uploads WHERE share_id = ? AND dropped_at IS NULL"
+                " AND dropping_at IS NULL AND stored NOT LIKE 'pending:%' ORDER BY created_at",
+                (share_id,),
+            ).fetchall()
+        return [r["stored"] for r in rows]
+
+    def retained_upload_bytes(self, share_id: str) -> int:
+        with self._con() as con:
+            (n,) = con.execute(
+                "SELECT COALESCE(SUM(size), 0) FROM share_uploads"
+                " WHERE share_id = ? AND dropped_at IS NULL",
+                (share_id,),
+            ).fetchone()
+        return int(n)
+
+    def claim_uploads(self, share_id: str, names: list[str], claim_key: str) -> tuple[list, list]:
+        """Claim ``names`` for the send keyed ``claim_key`` (#2518), before its turn is submitted,
+        so the unsent sweep keeps them while the outcome is open. All or nothing: returns
+        ``(missing, claimed)``: the names this link no longer holds (and then claims none), and
+        the claims THIS call made, which are the only ones a refusal of this attempt releases (a
+        claim the same key already held, from an attempt whose outcome is unknown, stays).
+        Called under the share's fence, as :meth:`begin_drop` is, so a sweep lands before a send
+        (which is then refused) or after its claim (and keeps the upload)."""
+        if not names:
+            return [], []
+        with self._con() as con:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                rows = {
+                    r["stored"]: r["sent_at"]
+                    for r in con.execute(
+                        "SELECT stored, sent_at FROM share_uploads WHERE share_id = ?"
+                        " AND dropped_at IS NULL AND dropping_at IS NULL"
+                        " AND stored NOT LIKE 'pending:%'",
+                        (share_id,),
+                    )
+                }
+                missing = [n for n in names if n not in rows]
+                claimed: list[str] = []
+                if not missing:
+                    now = self._clock()
+                    for n in dict.fromkeys(names):
+                        if rows[n] is not None:
+                            continue  # sent by an earlier turn: kept for good, nothing to claim
+                        cur = con.execute(
+                            "INSERT OR IGNORE INTO share_upload_claims"
+                            " (share_id, stored, claim_key, claimed_at) VALUES (?, ?, ?, ?)",
+                            (share_id, n, claim_key, now),
+                        )
+                        if cur.rowcount:
+                            claimed.append(n)
+                con.execute("COMMIT")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+        return missing, claimed
+
+    def settle_sent(self, share_id: str, claim_key: str, names: list[str] | None = None) -> None:
+        """The send keyed ``claim_key`` was admitted: mark ``names`` (else every upload it
+        claimed) sent, kept for good, and drop its claims. Idempotent."""
+        with self._con() as con:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                if names is None:
+                    names = [
+                        r["stored"]
+                        for r in con.execute(
+                            "SELECT stored FROM share_upload_claims"
+                            " WHERE share_id = ? AND claim_key = ?",
+                            (share_id, claim_key),
+                        )
+                    ]
+                con.executemany(
+                    "UPDATE share_uploads SET sent_at = ? WHERE share_id = ? AND stored = ?"
+                    " AND sent_at IS NULL",
+                    [(self._clock(), share_id, n) for n in names],
+                )
+                con.execute(
+                    "DELETE FROM share_upload_claims WHERE share_id = ? AND claim_key = ?",
+                    (share_id, claim_key),
+                )
+                con.execute("COMMIT")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+
+    def release_claims(self, share_id: str, claim_key: str, names: list[str] | None = None) -> None:
+        """The send keyed ``claim_key`` was refused before admission (or, reconciled, never
+        reached the session): release ``names`` (else every claim of that key). The uploads
+        stay held, unsent, and fall to the unsent sweep or the link's end like any other. Never
+        touches ``sent_at``: an upload an earlier turn sent stays kept."""
+        with self._con() as con:
+            if names is None:
+                con.execute(
+                    "DELETE FROM share_upload_claims WHERE share_id = ? AND claim_key = ?",
+                    (share_id, claim_key),
+                )
+            else:
+                con.executemany(
+                    "DELETE FROM share_upload_claims"
+                    " WHERE share_id = ? AND claim_key = ? AND stored = ?",
+                    [(share_id, claim_key, n) for n in names],
+                )
+
+    def stale_claims(self, before: float) -> list[tuple[str, str]]:
+        """``[(share_id, claim_key)]`` of claims made before ``before`` and still open: sends
+        whose outcome was never learned (a timeout, a crash), for reconciliation."""
+        with self._con() as con:
+            rows = con.execute(
+                "SELECT DISTINCT share_id, claim_key FROM share_upload_claims"
+                " WHERE claimed_at < ?",
+                (before,),
+            ).fetchall()
+        return [(r["share_id"], r["claim_key"]) for r in rows]
+
+    def turn_operation(self, share_id: str, client_key: str) -> tuple[str, str] | None:
+        """``(operation_id, session_key)`` recorded for this link's ``client_key``, else None
+        (the send never got as far as recording its turn)."""
+        with self._con() as con:
+            row = con.execute(
+                "SELECT operation_id, session_key FROM share_turns"
+                " WHERE share_id = ? AND client_key = ?",
+                (share_id, client_key),
+            ).fetchone()
+        return None if row is None else (row["operation_id"], row["session_key"])
+
+    def unsent_uploads(self, *, share_id: str | None = None, before: float | None = None):
+        """``[(share_id, stored)]`` of completed uploads no turn has sent or claimed and whose
+        deletion is not confirmed: of one link (``share_id``), or every link's that is past
+        ``before``, whose link has ended (revoked, expired, or swept away), or whose deletion
+        began and did not finish (retried on every pass)."""
+        with self._con() as con:
+            if share_id is not None:
+                rows = con.execute(
+                    "SELECT u.share_id, u.stored FROM share_uploads u WHERE u.share_id = ?"
+                    " AND u.stored NOT LIKE 'pending:%' AND u.sent_at IS NULL"
+                    " AND u.dropped_at IS NULL AND NOT EXISTS (SELECT 1 FROM share_upload_claims c"
+                    " WHERE c.share_id = u.share_id AND c.stored = u.stored)",
+                    (share_id,),
+                ).fetchall()
+            else:
+                rows = con.execute(
+                    "SELECT u.share_id, u.stored FROM share_uploads u"
+                    " LEFT JOIN shares s ON s.share_id = u.share_id"
+                    " WHERE u.stored NOT LIKE 'pending:%' AND u.sent_at IS NULL"
+                    " AND u.dropped_at IS NULL AND NOT EXISTS (SELECT 1 FROM share_upload_claims c"
+                    " WHERE c.share_id = u.share_id AND c.stored = u.stored)"
+                    " AND (u.dropping_at IS NOT NULL"
+                    " OR u.created_at < ? OR s.share_id IS NULL OR s.revoked_at IS NOT NULL"
+                    " OR (s.expires_at IS NOT NULL AND s.expires_at <= ?))",
+                    (before if before is not None else float("-inf"), self._clock()),
+                ).fetchall()
+        return [(r["share_id"], r["stored"]) for r in rows]
+
+    def begin_drop(self, share_id: str, stored: str) -> bool:
+        """Start dropping an unsent, unclaimed upload (#2518); True when it is (now, or still
+        from an earlier attempt) dropping, and the caller then deletes the file and calls
+        :meth:`finish_drop`. From here a send that names it is refused as expired, but its bytes
+        stay charged to the link until the file is confirmed gone."""
+        with self._con() as con:
+            con.execute(
+                "UPDATE share_uploads SET dropping_at = ? WHERE share_id = ? AND stored = ?"
+                " AND sent_at IS NULL AND dropped_at IS NULL AND dropping_at IS NULL"
+                " AND NOT EXISTS (SELECT 1 FROM share_upload_claims c"
+                " WHERE c.share_id = share_uploads.share_id AND c.stored = share_uploads.stored)",
+                (self._clock(), share_id, stored),
+            )
+            row = con.execute(
+                "SELECT 1 FROM share_uploads WHERE share_id = ? AND stored = ?"
+                " AND dropping_at IS NOT NULL AND dropped_at IS NULL",
+                (share_id, stored),
+            ).fetchone()
+        return row is not None
+
+    def finish_drop(self, share_id: str, stored: str) -> bool:
+        """The dropping upload's file is confirmed gone: mark it dropped, freeing its bytes. The
+        row stays: it still counts against the link's upload count, and lets a send that names
+        it be refused as expired."""
+        with self._con() as con:
+            cur = con.execute(
+                "UPDATE share_uploads SET dropped_at = ? WHERE share_id = ? AND stored = ?"
+                " AND dropping_at IS NOT NULL AND dropped_at IS NULL",
+                (self._clock(), share_id, stored),
+            )
+            return cur.rowcount > 0
 
     # -- end listeners (open streams) --------------------------------------------------
 

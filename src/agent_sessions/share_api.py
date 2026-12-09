@@ -319,6 +319,9 @@ def project(snapshot: dict, authors: dict[str, dict], r: _Redactor, share_id: st
         "pending_requests": [_request(q, r) for q in snapshot.get("pending_requests") or []],
         "read_only": bool(snapshot.get("read_only")),
         "images": bool(snapshot.get("images")),
+        # The engine takes any file, not only pictures (#2518): a send link's composer attaches
+        # files then, as the operator's does.
+        "files": bool(snapshot.get("files")),
         # A background task runs on a live worker (#1430): one bit, derived here so `native`
         # itself (worker and native ids) never reaches the visitor.
         "background": bool(

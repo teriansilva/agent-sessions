@@ -626,6 +626,10 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
         # Maintenance; it takes its own ownership lock before recovering or running anything.
         # Env kill-switch AGENT_SESSIONS_PRUNE_LOOP=0.
         prune_task = asyncio.create_task(_app.state.prune_schedule.run())
+        # Public-link uploads no turn sent (#2518): dropped after 24 h, or once their link ended.
+        from . import public_uploads
+
+        public_uploads_task = asyncio.create_task(public_uploads.run(_app.state.share_store))
         # API sessions answer at launch (#1505): a launch the previous process left `starting`
         # is settled from its worker's own lifecycle and liveness. A drained task, not an await.
         with contextlib.suppress(Exception):
@@ -736,6 +740,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
                 capacity_task,
                 archive_sweep_task,
                 prune_task,
+                public_uploads_task,
                 ask_follow_task,
                 hq_tasks_task,
                 models_task,
@@ -1121,6 +1126,10 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # never shadows the API/ws/auth routes above. ``_WEB_DIST`` / ``_SPA_RESERVED`` stay
     # defined here so tests can monkeypatch ``main._WEB_DIST`` before create_app runs.
     spa_routes.register(app, web_dist=_WEB_DIST, spa_reserved=_SPA_RESERVED)
+
+    # Added LAST, so it is the outermost layer (#2518): a public upload's body crosses every
+    # `@app.middleware` layer in ~1 MiB pieces, not one task group per socket read per layer.
+    app.add_middleware(public_api_routes.CoalescedUploadBody)
 
     return app
 

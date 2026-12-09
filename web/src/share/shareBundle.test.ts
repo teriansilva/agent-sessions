@@ -55,6 +55,8 @@ const ALLOWED_OUTSIDE = new Set([
   "brand/logo-horizontal-notag-on-dark.svg",
   "brand/logo-horizontal-notag-on-light.svg",
   "lib/shareFormat.ts",
+  // The composer's sent-message ring (#2518): localStorage only, no imports, no network.
+  "lib/sentHistory.ts",
   "components/structured/Markdown.tsx",
   "components/structured/Markdown.module.css",
   // Markdown's own rules and its code block, split out so a live reply shares them (#1727).

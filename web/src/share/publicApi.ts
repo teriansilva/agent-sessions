@@ -89,6 +89,10 @@ export interface PublicSnapshot {
   pending_requests: PublicRequest[];
   read_only: boolean;
   images: boolean;
+  /** The engine takes any file, not only pictures (#2518). */
+  files?: boolean;
+  /** A `send` link's uploads it can still attach (#2518); any other it would restore is expired. */
+  held_uploads?: string[];
   can_send: boolean;
   mission_held: boolean;
   /** A background task runs with no turn running (#1430). */
@@ -189,13 +193,12 @@ export const publicApi = {
       csrf,
       json: { queued_turn_id: queuedTurnId },
     }),
-  upload: (csrf: string, file: Blob) =>
-    call<{ stored: string; image: string; mime: string }>("/api/public/upload", {
-      method: "POST",
-      csrf,
-      body: file,
-      type: file.type,
-    }),
+  /** The raw file as the body. `name` only lends a file its extension; the server names it. */
+  upload: (csrf: string, file: Blob, name?: string) =>
+    call<{ stored: string; image: string | null; mime: string }>(
+      `/api/public/upload${name ? `?name=${encodeURIComponent(name)}` : ""}`,
+      { method: "POST", csrf, body: file, type: file.type },
+    ),
 };
 
 /** The operator's avatar, versioned so a new upload shows at once (#1931). */

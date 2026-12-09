@@ -101,6 +101,7 @@ def test_the_projection_is_an_allowlist():
         "pending_requests",
         "read_only",
         "images",
+        "files",
         "background",
     }
     assert view["background"] is False
@@ -506,9 +507,16 @@ async def test_a_visitor_attaches_only_their_own_upload_and_reads_only_shown_ima
 
 
 @pytest.mark.anyio
-async def test_public_upload_is_bounded_and_sniffed(env, host, project):  # noqa: F811
+async def test_public_upload_is_bounded_and_sniffed(env, host, project, monkeypatch):  # noqa: F811
+    """An engine that takes pictures only (a files engine takes these as files, #2518)."""
     key = await _session("codex", project)
     v, _ = await _visitor(env, key)
+    real = public_api._snapshot
+
+    async def images_only(k):
+        return {**await real(k), "files": False}
+
+    monkeypatch.setattr(public_api, "_snapshot", images_only)
     async with contextlib.aclosing(v):
         big = PNG + b"\x00" * (public_api.MAX_PUBLIC_IMAGE_BYTES + 1)
         r = await v.post("/api/public/upload", content=big, headers={"Content-Type": "image/png"})
@@ -834,7 +842,7 @@ async def test_a_session_without_images_takes_no_upload(env, host, project, monk
 
     async def no_images(k):
         snap = await real(k)
-        return {**snap, "images": False}
+        return {**snap, "images": False, "files": False}
 
     monkeypatch.setattr(public_api, "_snapshot", no_images)
     async with contextlib.aclosing(v):
@@ -1145,12 +1153,12 @@ async def test_an_upload_cancelled_after_it_was_stored_leaves_nothing_behind(
     store = env.app.state.share_store
     committed, go_on = threading.Event(), threading.Event()
     fill, written = store.fill_upload, []
-    store_upload = upload_routes.store_upload
+    commit_staged = upload_routes.commit_staged
 
     def capture(*args, **kwargs):
-        dest, safe = store_upload(*args, **kwargs)
+        dest = commit_staged(*args, **kwargs)
         written.append(dest)
-        return dest, safe
+        return dest
 
     def slow_return(*args, **kwargs):
         ok = fill(*args, **kwargs)
@@ -1158,7 +1166,7 @@ async def test_an_upload_cancelled_after_it_was_stored_leaves_nothing_behind(
         go_on.wait(10)  # the row is filled; the handler hasn't got the answer yet
         return ok
 
-    monkeypatch.setattr(upload_routes, "store_upload", capture)
+    monkeypatch.setattr(upload_routes, "commit_staged", capture)
     monkeypatch.setattr(store, "fill_upload", slow_return)
     async with contextlib.aclosing(v):
         post = asyncio.ensure_future(
@@ -1190,17 +1198,17 @@ async def test_an_upload_whose_handle_cant_be_made_answers_503_and_leaves_nothin
     key = await _session("codex", project)
     v, share = await _visitor(env, key)
     store, written = env.app.state.share_store, []
-    store_upload = upload_routes.store_upload
+    commit_staged = upload_routes.commit_staged
 
     def capture(*args, **kwargs):
-        dest, safe = store_upload(*args, **kwargs)
+        dest = commit_staged(*args, **kwargs)
         written.append(dest)
-        return dest, safe
+        return dest
 
     def unusable(*_a, **_k):
         raise template_secrets.SecretKeyUnavailable("bad key")
 
-    monkeypatch.setattr(upload_routes, "store_upload", capture)
+    monkeypatch.setattr(upload_routes, "commit_staged", capture)
     monkeypatch.setattr(share_api, "image_handle", unusable)
     async with contextlib.aclosing(v):
         r = await v.post("/api/public/upload", content=PNG, headers={"Content-Type": "image/png"})

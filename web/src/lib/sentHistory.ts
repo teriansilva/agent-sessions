@@ -12,6 +12,10 @@
 // missed the very message that motivated this. One ring, newest first, tagged with the session it
 // came from.
 //
+// A public link's composer (#2518) keeps its own ring under a per-link key (`sentKey`): the link's
+// opaque id, never a token or a share id, cleared when the link is gone. Every function takes the
+// key; the default is the operator's device-global ring.
+//
 // Fail-soft everywhere: private mode, a disabled/full localStorage, or corrupt JSON must never
 // block a send or leave the composer half-cleared. A missing safety net is bad; a safety net that
 // breaks the thing it protects is worse.
@@ -22,6 +26,9 @@ export interface SentMessage {
   text: string;
   /** Server-side attachment paths — never blobs. */
   attachments: string[];
+  /** What each attachment is called on screen (a public link's: the name the visitor picked it
+   *  under, which the server never stores). Same order as `attachments`. */
+  labels?: string[];
   ts: number;
   /** The socket accepted every frame. NEVER a claim that the agent processed it (#619). */
   confirmed: boolean;
@@ -39,6 +46,11 @@ export const SENT_HISTORY_EVENT = "as:sent-changed";
 export const MAX_ENTRIES = 10;
 /** Total serialized budget, so one giant paste can't exhaust the localStorage quota. */
 export const MAX_BYTES = 256 * 1024;
+
+/** The ring of one public link (#2518): keyed by the link's opaque id. */
+export function sentKey(link: string): string {
+  return `${SENT_HISTORY_KEY}:link:${link}`;
+}
 
 function store(): Storage | null {
   try {
@@ -59,16 +71,17 @@ function isEntry(v: unknown): v is SentMessage {
     typeof e.ts === "number" &&
     typeof e.confirmed === "boolean" &&
     (e.session === null || typeof e.session === "string") &&
-    (e.operation === undefined || typeof e.operation === "string")
+    (e.operation === undefined || typeof e.operation === "string") &&
+    (e.labels === undefined || (Array.isArray(e.labels) && e.labels.every((l) => typeof l === "string")))
   );
 }
 
 /** The ring, newest first. `[]` on any storage/parse failure — a corrupt ring is not an error. */
-export function readSent(): SentMessage[] {
+export function readSent(key: string = SENT_HISTORY_KEY): SentMessage[] {
   const s = store();
   if (!s) return [];
   try {
-    const raw = s.getItem(SENT_HISTORY_KEY);
+    const raw = s.getItem(key);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter(isEntry) : [];
@@ -85,11 +98,11 @@ function fit(entries: SentMessage[]): SentMessage[] {
   return out;
 }
 
-function write(entries: SentMessage[]): boolean {
+function write(entries: SentMessage[], key: string = SENT_HISTORY_KEY): boolean {
   const s = store();
   if (!s) return false;
   try {
-    s.setItem(SENT_HISTORY_KEY, JSON.stringify(entries));
+    s.setItem(key, JSON.stringify(entries));
     // `storage` fires in OTHER tabs only; a second composer in this tab (a map window, an API
     // pane) listens for this instead (#1332 Phase 3b).
     if (typeof window !== "undefined") window.dispatchEvent(new Event(SENT_HISTORY_EVENT));
@@ -109,18 +122,22 @@ function newId(): string {
 
 /** Record a submission at submit time, before the composer and the draft are cleared.
  *  Returns its id (for a later `confirmSent`), or null when nothing could be persisted. */
-export function appendSent(entry: {
-  text: string;
-  attachments: string[];
-  session: string | null;
-  operation?: string;
-}): string | null {
+export function appendSent(
+  entry: {
+    text: string;
+    attachments: string[];
+    labels?: string[];
+    session: string | null;
+    operation?: string;
+  },
+  key: string = SENT_HISTORY_KEY,
+): string | null {
   const id = newId();
   const next = fit([
     { id, ts: Date.now(), confirmed: false, ...entry },
-    ...readSent(),
+    ...readSent(key),
   ]);
-  return write(next) ? id : null;
+  return write(next, key) ? id : null;
 }
 
 /** Mark a recorded submission as delivered to the socket. A no-op if it has been evicted. */
@@ -133,12 +150,12 @@ export function confirmSent(id: string): void {
 }
 
 /** Mark the entry recorded under an API operation id as delivered (the server has the turn). */
-export function confirmOperation(operation: string): void {
-  const entries = readSent();
+export function confirmOperation(operation: string, key: string = SENT_HISTORY_KEY): void {
+  const entries = readSent(key);
   const hit = entries.find((e) => e.operation === operation);
   if (!hit || hit.confirmed) return;
   hit.confirmed = true;
-  write(entries);
+  write(entries, key);
 }
 
 /** Rebind an unconfirmed entry to a NEW operation id (#1733): Send again after a known refusal
@@ -154,11 +171,11 @@ export function rebindSent(id: string, operation: string): boolean {
 }
 
 /** Drop the whole ring — sent prompt text must not outlive the session on a shared device. */
-export function clearSent(): void {
+export function clearSent(key: string = SENT_HISTORY_KEY): void {
   const s = store();
   if (!s) return;
   try {
-    s.removeItem(SENT_HISTORY_KEY);
+    s.removeItem(key);
   } catch {
     /* nothing we can do, and nothing that should break sign-out */
   }

@@ -1,0 +1,205 @@
+"""Limits and lifetime of what public-link visitors upload (#2518).
+
+A `send` visitor can attach files (any file, when the engine takes files). A visitor with send can
+already instruct the agent in text, so a file adds data, not authority. What has to be bounded is
+what visitors can make this instance hold, in memory, on disk and over time:
+
+* **In flight, instance-wide:** at most ``MAX_IN_FLIGHT`` public uploads and ``MAX_IN_FLIGHT_BYTES``
+  at once. A request over either is refused 429 with ``Retry-After`` before any byte is read. Each
+  upload counts what it declared (``Content-Length``) or, without one, the most it may send.
+* **Per link:** ``public_api.MAX_UPLOADS_PER_SHARE`` uploads ever stored, and a retained-byte
+  budget of ``MAX_RETAINED_BYTES_PER_SHARE``, reserved with the slot
+  (``ShareStore.reserve_upload``).
+* **Over time:** a completed upload no turn has sent is deleted when its link ends (revoked at
+  once, through ``ShareStore.on_end``; expired, at the next sweep) and by the sweep once it has
+  sat unsent for ``UNSENT_TTL_S``. A dropped upload keeps its row, so it still counts against the
+  link's upload count and a send that names it is refused as expired.
+* **Deletion is confirmed before it is booked:** a drop marks the row dropping (no longer
+  attachable, still charged), deletes the file, and only then marks it dropped. A failed or
+  interrupted delete leaves it dropping, and every sweep retries it.
+* **A send claims, the outcome settles:** a send claims the unsent uploads it names before its
+  turn is submitted (a claimed upload is never swept). Admitted: they are marked sent and kept.
+  Refused before admission: the claims that attempt made are released. Unknown (a timeout, a
+  crash): the claim stays, and after ``CLAIM_RECONCILE_S`` the sweep asks the session whether
+  the turn exists. Found: sent. Provably absent: released. Undetermined: kept, asked again.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+
+from . import shares
+from .routes import upload as upload_routes
+
+log = logging.getLogger(__name__)
+
+MAX_IN_FLIGHT = 4
+MAX_IN_FLIGHT_BYTES = 64 * 1024 * 1024
+#: Bytes per second all public uploads together may bring (#2518). The server is one event loop: an
+#: upload accepted at loopback speed spends it on body messages, and the operator's sends and every
+#: visitor's events wait behind them. Paced, the socket is read only as fast as this (uvicorn stops
+#: reading a body nobody consumes), so the loop's share stays small.
+MAX_IN_FLIGHT_RATE = 16 * 1024 * 1024
+#: What a refused visitor is told to wait: uploads finish in seconds.
+RETRY_AFTER_S = 5
+MAX_RETAINED_BYTES_PER_SHARE = 100 * 1024 * 1024
+UNSENT_TTL_S = 24 * 3600
+#: How often the sweep runs. Hourly, so an expired link's unsent uploads go within the hour.
+SWEEP_INTERVAL_S = 3600
+#: How old an open claim must be before the sweep reconciles it: well past the longest a send can
+#: run (``public_api.EFFECT_TIMEOUT_S``), so only an outcome that was never learned is asked about.
+CLAIM_RECONCILE_S = 3600
+#: History pages (``structured_runtime.SNAPSHOT_TURNS`` turns each) a reconciliation reads before it
+#: gives up for this pass and keeps the claim.
+RECONCILE_MAX_PAGES = 20
+
+
+class InFlight:
+    """The instance-wide count of public uploads streaming now, and the bytes they may bring.
+    Touched only on the event loop, so it needs no lock."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.bytes = 0
+        self._next = 0.0  # when the shared schedule takes its next byte (monotonic)
+
+    def admit(self, want: int) -> bool:
+        if self.count + 1 > MAX_IN_FLIGHT or self.bytes + want > MAX_IN_FLIGHT_BYTES:
+            return False
+        self.count += 1
+        self.bytes += want
+        return True
+
+    def release(self, want: int) -> None:
+        self.count -= 1
+        self.bytes -= want
+
+    def pace(self, n: int) -> float:
+        """Book ``n`` bytes just received on the shared schedule; how long to wait before reading
+        more. Idle time is not banked: a burst after a quiet spell starts from now."""
+        now = time.monotonic()
+        start = max(now, self._next)
+        self._next = start + n / MAX_IN_FLIGHT_RATE
+        return start - now
+
+
+IN_FLIGHT = InFlight()
+
+
+def _drop(store: shares.ShareStore, share_id: str, stored: str) -> bool:
+    """Drop one unsent, unclaimed upload: marked dropping under its link's fence (a send claims
+    uploads under the same fence, so a send lands wholly before this — and keeps the upload — or
+    after it, and is refused as expired), then the file is deleted, and only a confirmed delete
+    marks it dropped and frees its bytes. A failure leaves it dropping, for the next sweep."""
+    with store.fence(share_id):
+        if not store.begin_drop(share_id, stored):
+            return False
+    try:
+        upload_routes.remove_upload(stored)  # absent already counts as gone
+    except OSError:
+        log.warning("public uploads: could not delete a dropped upload; retried", exc_info=True)
+        return False
+    return store.finish_drop(share_id, stored)
+
+
+def discard(store: shares.ShareStore, share_id: str, stored: str) -> bool:
+    """Remove an upload whose response never reached its visitor (#1780), through the same
+    dropping → delete → confirm steps as :func:`_drop`. Once the delete is confirmed the row
+    goes too: nobody ever held its handle, so it does not keep one of the link's slots. A failed
+    or interrupted delete leaves it dropping (booked, retried by the sweep, which then keeps the
+    row as dropped like any other)."""
+    with store.fence(share_id):
+        if not store.begin_drop(share_id, stored):
+            return False
+    try:
+        upload_routes.remove_upload(stored)  # absent already counts as gone
+    except OSError:
+        log.warning("public uploads: could not delete an abandoned upload; retried", exc_info=True)
+        return False
+    store.release_upload(share_id, stored)
+    return True
+
+
+def drop_link(store: shares.ShareStore, share_id: str) -> int:
+    """Delete a link's completed, unsent uploads (its link ended). Blocking: off the loop."""
+    return sum(
+        1 for sid, stored in store.unsent_uploads(share_id=share_id) if _drop(store, sid, stored)
+    )
+
+
+def sweep(store: shares.ShareStore, *, now: float | None = None) -> int:
+    """Delete every unsent upload past ``UNSENT_TTL_S``, of a link that ended, or whose delete
+    did not finish, and any staging file a crash left behind. Blocking: off the loop."""
+    if not store.exists():
+        return 0  # no link was ever made here: nothing to sweep, and nothing to create
+    now = time.time() if now is None else now
+    n = sum(
+        1
+        for sid, stored in store.unsent_uploads(before=now - UNSENT_TTL_S)
+        if _drop(store, sid, stored)
+    )
+    upload_routes.sweep_staging(now - shares.PENDING_UPLOAD_TTL_S)
+    return n
+
+
+async def _admitted(session_key: str, operation_id: str) -> bool | None:
+    """Did the session admit the turn ``operation_id``? True, False (its whole history was read
+    and the turn is not there), or None (undetermined: an error, or the page budget ran out)."""
+    from . import structured_runtime as runtime
+
+    try:
+        snap = await runtime.snapshot(session_key)
+        turns = snap.get("turns") or []
+        if any(t.get("operation_id") == operation_id for t in turns):
+            return True
+        before = snap.get("history_before")  # where scrolling up continues; None at the first
+        for _ in range(RECONCILE_MAX_PAGES):
+            if before is None:
+                return False
+            page = await runtime.history(session_key, before=before)
+            if any(t.get("operation_id") == operation_id for t in page.get("turns") or []):
+                return True
+            before = page.get("before")
+    except Exception:  # noqa: BLE001 — undetermined: the claim is kept and asked again
+        log.warning("public uploads: could not reconcile a send", exc_info=True)
+    return None
+
+
+async def reconcile(store: shares.ShareStore, *, now: float | None = None) -> int:
+    """Settle claims whose send never learned its outcome (older than ``CLAIM_RECONCILE_S``).
+    Returns how many were settled. A claim is released only on proof the turn is absent."""
+    if not await asyncio.to_thread(store.exists):
+        return 0
+    now = time.time() if now is None else now
+    settled = 0
+    for share_id, claim_key in await asyncio.to_thread(store.stale_claims, now - CLAIM_RECONCILE_S):
+        found = await asyncio.to_thread(store.turn_operation, share_id, claim_key)
+        # No turn recorded: the send stopped before it could reach the session.
+        admitted = False if found is None else await _admitted(found[1], found[0])
+        if admitted is None:
+            continue
+        if admitted:
+            await asyncio.to_thread(store.settle_sent, share_id, claim_key)
+        else:
+
+            def release(share_id=share_id, claim_key=claim_key):
+                # Under the fence: a retry of the same key claims and submits under it too.
+                with store.fence(share_id):
+                    store.release_claims(share_id, claim_key)
+
+            await asyncio.to_thread(release)
+        settled += 1
+    return settled
+
+
+async def run(store: shares.ShareStore) -> None:
+    """The sweep, at startup and every ``SWEEP_INTERVAL_S``. A failed pass is retried next time."""
+    while True:
+        try:
+            await reconcile(store)
+            await asyncio.to_thread(sweep, store)
+        except Exception:  # noqa: BLE001 — retried on the next pass
+            log.warning("public uploads: sweep failed", exc_info=True)
+        await asyncio.sleep(SWEEP_INTERVAL_S)

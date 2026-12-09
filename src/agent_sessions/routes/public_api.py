@@ -14,8 +14,9 @@ a visitor name. On top of that, here:
   (with the visitor's retry key for idempotency), so a visitor can't claim an operator turn.
 * **Approvals, start/stop and settings are not here** — they stay with the operator.
 * **A mission-held session** can be watched, not sent to.
-* **Images:** a visitor attaches only images they uploaded through this link, and reads back only
-  images this session's turns show.
+* **Uploads:** a visitor attaches only uploads they made through this link, and reads back only
+  images this session's turns show. A file (an engine that takes files, #2518) is never served
+  back to anyone. Limits and lifetime: ``public_uploads``.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import concurrent.futures
 import contextlib
 import logging
 import os
+import re
 import uuid
 
 import anyio
@@ -33,10 +35,12 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .. import (
     missions,
+    native_attachments,
     native_images,
     prefs,
     presence,
     profile_avatar,
+    public_uploads,
     share_api,
     share_guardrails,
     shares,
@@ -48,6 +52,15 @@ from . import upload as upload_routes
 
 MAX_TEXT = 20_000  # the facade's own per-turn text budget
 MAX_PUBLIC_IMAGE_BYTES = native_images.MAX_IMAGE_BYTES
+# A file (#2518): the operator's own upload cap, for an engine that takes any file.
+MAX_PUBLIC_FILE_BYTES = upload_routes.MAX_UPLOAD_BYTES
+# The extension a visitor's file keeps (its name never): short, plain, and never an image's, so a
+# file the runtime would read as a picture is always one the bytes proved is a picture.
+_FILE_EXT_RE = re.compile(r"\.[A-Za-z0-9]{1,10}")
+# The size the public upload's body reaches the app in (``CoalescedUploadBody``), and so of each
+# write to the staging file: about the most one upload holds in memory.
+UPLOAD_WRITE_CHUNK = 1024 * 1024
+EXPIRED_ATTACHMENT = "that attachment expired — re-attach it"
 # Uploads stay on disk whether or not a turn attaches them; bound what one link can leave behind.
 MAX_UPLOADS_PER_SHARE = 20
 # The longest one upload request may stream its body. Bounding it is what makes an old reserved
@@ -104,16 +117,51 @@ async def _owned(awaitable, *, if_abandoned):
 
 def _discard_upload(store, share_id: str, dest) -> asyncio.Future:
     """Remove an upload whose response never reached its visitor (#1780): nobody holds its
-    handle, so it could only count against the link's cap."""
+    handle, so it could only count against the link's cap. Deleted the way every unsent upload
+    is (#2518): its row and bytes stay booked until the file is confirmed gone, and a delete that
+    fails is retried by the sweep (`public_uploads.discard`)."""
+    return _detached(asyncio.to_thread(public_uploads.discard, store, share_id, dest.name))
 
-    def drop() -> None:
-        # The row first: while the file still exists its name can't be taken by another upload,
-        # so this delete can only ever match the abandoned upload's own row.
-        store.release_upload(share_id, dest.name)
-        with contextlib.suppress(OSError):
-            os.unlink(dest)
 
-    return _detached(asyncio.to_thread(drop))
+class CoalescedUploadBody:
+    """Pure ASGI, the OUTERMOST layer (#2518): the public upload's body reaches the app in pieces of
+    about ``UPLOAD_WRITE_CHUNK``, not as the server read them off the socket.
+
+    Every ``@app.middleware`` layer is a ``BaseHTTPMiddleware`` that runs an anyio task group per
+    body message it relays. With ~15 of them, that per-message cost, not the bytes, is what a
+    stream of 64-256 KiB messages spends the event loop on: concurrent public uploads at loopback
+    speed took send/event p95 past +200% (measured). Joined here, each layer sees ~1 MiB messages.
+    At most one piece (plus the message that completed it) is held per upload. Every other
+    request, and every non-body message, passes through untouched."""
+
+    def __init__(self, app, *, path: str = "/api/public/upload", size: int | None = None):
+        self.app, self.path, self.size = app, path, size
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != self.path:
+            return await self.app(scope, receive, send)
+        size = self.size or UPLOAD_WRITE_CHUNK
+        finished = False
+
+        async def joined():
+            nonlocal finished
+            if finished:
+                return await receive()
+            parts, n = [], 0
+            while True:
+                message = await receive()
+                if message["type"] != "http.request":
+                    return message  # a disconnect: the request is over, its pieces with it
+                body = message.get("body", b"")
+                parts.append(body)
+                n += len(body)
+                more = message.get("more_body", False)
+                if not more or n >= size:
+                    finished = not more
+                    body = parts[0] if len(parts) == 1 else b"".join(parts)
+                    return {"type": "http.request", "body": body, "more_body": more}
+
+        return await self.app(scope, joined, send)
 
 
 class _Gone(Exception):
@@ -270,6 +318,9 @@ async def _handle_or_503(share_id: str, stored: str) -> str:
 def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
     _view = require_share()
     _send = require_share(send=True)
+    # A link that ends takes its completed, unsent uploads with it (#2518). Listeners run in the
+    # revoking thread, after the revoke, and every revoke runs off the loop.
+    store.on_end(lambda share_id: public_uploads.drop_link(store, share_id))
 
     def _authors(session_key: str) -> dict:
         """Whose turn each one was: this session's link visitors, and the paired instances that
@@ -318,6 +369,10 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
             view["decisions"] = decisions
         mission_held = await asyncio.to_thread(missions.session_mission, share.session_key)
         view["can_send"] = share.mode == "send" and not view["read_only"] and mission_held is None
+        if share.mode == "send":
+            # The uploads this link still holds (#2518): the composer marks any other it would
+            # restore as expired. Names this link's own uploads were given, never anyone else's.
+            view["held_uploads"] = await asyncio.to_thread(store.held_uploads, share.share_id)
         view["mission_held"] = mission_held is not None
         # The operator's avatar (#1931): its version for `?v=`, or null — never the operator's
         # name, which a visitor never learns.
@@ -398,43 +453,121 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         request: Request,
         visitor=Depends(_send),  # noqa: B008
     ) -> Response:
-        """A visitor's image, as the RAW request body (``Content-Type: image/…``). Read with a hard
-        cap charged per chunk, so nothing is spooled before the limit applies; the format is
-        sniffed from the bytes, not trusted from the header."""
+        """A visitor's image, or any file when the engine takes files (#2518), as the RAW request
+        body. It streams to a staging file as it arrives (``upload_routes.StagedUpload``), with a
+        hard cap charged per chunk; nothing is gathered in memory beyond one write's worth. An
+        image's format is sniffed from the bytes, never trusted from the header.
+
+        ``?name=`` is the visitor's file name, used for ONE thing: a file that is not a picture
+        keeps its plain extension (``.log``, ``.csv``) so the agent can tell what it holds. The
+        stored name is ours either way, and a file is never served back to anyone."""
         share = visitor.share
         _api_only(share)
         await asyncio.to_thread(_not_mission_held, share.session_key)
         snap = await _snapshot(share.session_key)
-        if not snap.get("images"):
-            raise HTTPException(status_code=409, detail="this session doesn't take images")
+        takes_images = bool(snap.get("images"))
+        takes_files = bool(snap.get("files"))
+        if not takes_images and not takes_files:
+            raise HTTPException(status_code=409, detail="this session doesn't take files")
+        cap = MAX_PUBLIC_FILE_BYTES if takes_files else MAX_PUBLIC_IMAGE_BYTES
+        too_big = "files can be at most 25 MiB" if takes_files else "images can be at most 5 MiB"
+        raw_ext = os.path.splitext(request.query_params.get("name") or "")[1]
+        file_ext = (
+            raw_ext.lower()
+            if _FILE_EXT_RE.fullmatch(raw_ext) and raw_ext.lower() not in upload_routes.IMAGE_TYPES
+            else ""
+        )
+        # What this upload may bring: what it declares, else the most it may send. Counted
+        # instance-wide while it streams, and reserved against the link's budget with its slot.
+        try:
+            declared = int(request.headers.get("content-length") or "")
+        except ValueError:
+            declared = None
+        if declared is not None and declared > cap:
+            raise HTTPException(status_code=413, detail=too_big)
+        want = cap if declared is None or declared < 0 else declared
+        gate = public_uploads.IN_FLIGHT
+        if not gate.admit(want):
+            raise HTTPException(
+                status_code=429,
+                detail="too many uploads right now — try again in a few seconds",
+                headers={"Retry-After": str(public_uploads.RETRY_AFTER_S)},
+            )
+        try:
+            return await _receive_upload(
+                request,
+                share,
+                cap=cap,
+                too_big=too_big,
+                want=want,
+                file_ext=file_ext,
+                takes_images=takes_images,
+                takes_files=takes_files,
+            )
+        finally:
+            # On the loop, no await: runs even when the handler is cancelled.
+            gate.release(want)
+
+    async def _receive_upload(
+        request, share, *, cap, too_big, want, file_ext, takes_images, takes_files
+    ):
+        def reserve():
+            try:
+                return store.reserve_upload(
+                    share.share_id,
+                    MAX_UPLOADS_PER_SHARE,
+                    want=want,
+                    budget=public_uploads.MAX_RETAINED_BYTES_PER_SHARE,
+                )
+            except shares.UploadSpaceFull as e:
+                mib = e.remaining // (1024 * 1024)
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"this link has {mib} MiB of upload space left"
+                    if mib
+                    else "this link has used all its upload space",
+                ) from None
+
         # A slot is RESERVED before any byte is accepted (count + claim in one transaction), under
         # the share's fence with the row re-checked, so concurrent uploads can't slip under the cap
         # and a revoked link reserves nothing. It is handed back on any failure.
         # Owned by its own task (#1780, Hermes 7389): a handler cancelled while the reservation
         # commits never receives its slot, so the slot is given back once it lands.
         slot = await _owned(
-            _fenced_sync(
-                store,
-                share.share_id,
-                lambda: store.reserve_upload(share.share_id, MAX_UPLOADS_PER_SHARE),
-            ),
+            _fenced_sync(store, share.share_id, reserve),
             if_abandoned=lambda got: got is not None and _release(store, share.share_id, got),
         )
         if slot is None:
-            raise HTTPException(status_code=429, detail="this link has uploaded enough images")
+            raise HTTPException(
+                status_code=429,
+                detail="this link has uploaded enough files"
+                if takes_files
+                else "this link has uploaded enough images",
+            )
         filled = False
+        staged = None
         try:
+            staged = await asyncio.to_thread(upload_routes.StagedUpload)
+            limit = min(cap, want)
 
-            async def read() -> tuple[list[bytes], bytes]:
-                size, chunks, head = 0, [], b""
+            async def read() -> bytes:
+                # Each piece is written as it arrives (``CoalescedUploadBody`` makes them ~1 MiB),
+                # off the loop; nothing else of the body is kept.
+                size, head = 0, b""
                 async for chunk in request.stream():
+                    if not chunk:
+                        continue
                     size += len(chunk)
-                    if size > MAX_PUBLIC_IMAGE_BYTES:
-                        raise HTTPException(status_code=413, detail="images can be at most 5 MiB")
-                    chunks.append(chunk)
+                    if size > limit:
+                        raise HTTPException(status_code=413, detail=too_big)
                     if len(head) < 16:
                         head += chunk[: 16 - len(head)]
-                return chunks, head
+                    await asyncio.to_thread(staged.write, chunk)
+                    # The instance-wide rate: the next piece is read only on schedule.
+                    delay = public_uploads.IN_FLIGHT.pace(len(chunk))
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                return head
 
             # anyio's scope, never `asyncio.wait_for` (#1769): every `@app.middleware` layer is a
             # BaseHTTPMiddleware that cancels its own anyio scope after each body chunk, and under
@@ -442,21 +575,34 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
             # and a stalled upload held its slot. A nested anyio scope's cancellation survives.
             try:
                 with anyio.fail_after(UPLOAD_READ_TIMEOUT_S):
-                    chunks, head = await read()
+                    head = await read()
             except TimeoutError:
                 raise HTTPException(status_code=408, detail="the upload took too long") from None
-            if not chunks or not any(chunks):
+            if not staged.size:
                 raise HTTPException(status_code=422, detail="empty upload")
             mime = native_images.sniff(head)
-            if mime is None:
+            # A picture is one the bytes prove is a picture AND the runtime can take as one; any
+            # other upload of a files engine is a plain file (a 9 MiB PNG included), named so the
+            # runtime never reads it as an image.
+            is_image = mime is not None and takes_images and staged.size <= MAX_PUBLIC_IMAGE_BYTES
+            if not is_image and not takes_files:
+                if mime is not None:
+                    raise HTTPException(status_code=413, detail="images can be at most 5 MiB")
                 raise HTTPException(status_code=415, detail="only PNG, JPEG, GIF and WebP images")
-            ext = {v: k for k, v in upload_routes.IMAGE_TYPES.items()}.get(mime)
+            if is_image:
+                ext = {v: k for k, v in upload_routes.IMAGE_TYPES.items()}.get(mime)
+                stored_as = f"shared-image{ext}"
+            else:
+                mime = native_attachments.FILE_MIME
+                stored_as = f"shared-file{file_ext}"
+            size = staged.size
 
             def settle():
                 # Under the fence, the row re-checked: a link revoked while the body streamed
-                # writes nothing. A slot that's gone means the file must not stay on disk.
-                dest, _safe = upload_routes.store_upload(chunks, f"shared-image{ext}")
-                if not store.fill_upload(share.share_id, slot, dest.name):
+                # stores nothing. Naming the staged bytes is a link, never a copy. A slot that's
+                # gone means the file must not stay on disk.
+                dest = upload_routes.commit_staged(staged, stored_as)
+                if not store.fill_upload(share.share_id, slot, dest.name, size):
                     with contextlib.suppress(OSError):
                         os.unlink(dest)
                     raise HTTPException(status_code=409, detail="the upload slot expired")
@@ -464,6 +610,8 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
 
             async def stored_with_handle():
                 dest = await _fenced_sync(store, share.share_id, settle)
+                if not is_image:
+                    return dest, None  # a file has no read-back: nobody is ever served it
                 try:
                     return dest, await _handle_or_503(share.share_id, dest.name)
                 except BaseException:
@@ -480,15 +628,22 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
             )
             filled = True
         finally:
+            # Both started before anything is awaited, each its own task, awaited together through
+            # a shield (#1780): this `finally` also runs when the handler is cancelled from
+            # outside (a client gone, a shutdown), inside the middleware's cancelled anyio scope,
+            # which cancels every await here. A release awaited directly was cancelled with it and
+            # the slot stayed reserved; the tasks finish whatever happens to this await.
+            cleanup = []
+            if staged is not None:
+                # The staging name goes on every path (a stored upload has its own name by now).
+                cleanup.append(_detached(asyncio.to_thread(staged.discard)))
             if not filled:
-                # Its own task, awaited through a shield (#1780): this `finally` also runs when
-                # the handler is cancelled from outside (a client gone, a shutdown), inside the
-                # middleware's cancelled anyio scope, which cancels every await here. A release
-                # awaited directly was cancelled with it and the slot stayed reserved; the task
-                # finishes the release whatever happens to this await.
-                await asyncio.shield(_release(store, share.share_id, slot))
-        # `stored` is the name THIS visitor attaches by (it is ours — "shared-image" plus a
-        # timestamp — so it carries no operator filename); `image` is its read-back handle.
+                cleanup.append(_release(store, share.share_id, slot))
+            if cleanup:
+                await asyncio.shield(asyncio.gather(*cleanup))
+        # `stored` is the name THIS visitor attaches by (it is ours — "shared-image"/"shared-file"
+        # plus a timestamp — so it carries no operator filename); `image` is a picture's read-back
+        # handle, and null for a file.
         return _no_store(
             JSONResponse(
                 {
@@ -518,9 +673,13 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         if not isinstance(attachments, list) or not all(isinstance(a, str) for a in attachments):
             raise HTTPException(status_code=422, detail="attachments must be a list of names")
         for stored in attachments:
-            if not await asyncio.to_thread(store.owns_upload, share.share_id, stored):
+            state = await asyncio.to_thread(store.upload_state, share.share_id, stored)
+            if state is None:
                 # Uploads share one folder; a visitor attaches only what THEY uploaded here.
-                raise HTTPException(status_code=422, detail="attach images you uploaded here")
+                raise HTTPException(status_code=422, detail="attach files you uploaded here")
+            if state == "expired":
+                # Dropped unsent (#2518): refused by name, never sent without it.
+                raise HTTPException(status_code=422, detail=EXPIRED_ATTACHMENT)
         expected = body.get("expected_revision")
         if expected is not None and (isinstance(expected, bool) or not isinstance(expected, int)):
             raise HTTPException(status_code=422, detail="expected_revision must be an integer")
@@ -537,6 +696,12 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
                     who=visitor.name,
                 )
 
+            # Under the fence, before the turn is recorded: the sweep drops unsent uploads under
+            # the same fence, so these are still held now and, claimed, are kept while the send's
+            # outcome is open (#2518). Only the outcome marks them sent.
+            missing, claimed = store.claim_uploads(share.share_id, attachments, client_key)
+            if missing:
+                raise shares.ShareError(EXPIRED_ATTACHMENT)
             op, _fresh, preamble = store.record_turn(
                 share_id=share.share_id,
                 session_key=share.session_key,
@@ -544,17 +709,36 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
                 author=visitor.name,
                 preamble=note,
             )
-            return runtime.submit_turn(
-                share.session_key,
-                operation_id=op,
-                text=text,
-                expected_revision=expected,
-                attachments=attachments or None,
-                # A retry key recorded before #2518 has no stored note: it is sent with today's,
-                # never unguarded. If that turn had already reached the session, the request no
-                # longer matches and this one retry is refused instead of replayed.
-                preamble=preamble or note(),
-            )
+
+            async def submit():
+                try:
+                    out = await runtime.submit_turn(
+                        share.session_key,
+                        operation_id=op,
+                        text=text,
+                        expected_revision=expected,
+                        attachments=attachments or None,
+                        # A retry key recorded before #2518 has no stored note: it is sent with
+                        # today's, never unguarded. If that turn had already reached the session,
+                        # the request no longer matches and this one retry is refused instead.
+                        preamble=preamble or note(),
+                    )
+                except runtime.StructuredError as e:
+                    if e.status < 500 and claimed:
+                        # Refused before admission: no turn holds what THIS attempt claimed. A
+                        # claim the key already held (an earlier attempt, outcome unknown) stays.
+                        await asyncio.to_thread(
+                            store.release_claims, share.share_id, client_key, claimed
+                        )
+                    raise
+                # Any other failure (a timeout, a lost worker) leaves the claim for reconcile.
+                if attachments:
+                    await asyncio.to_thread(
+                        store.settle_sent, share.share_id, client_key, attachments
+                    )
+                return out
+
+            return submit()
 
         out = await _fenced(store, share.share_id, effect, session_key=share.session_key)
         state = out.get("state") if isinstance(out, dict) else None

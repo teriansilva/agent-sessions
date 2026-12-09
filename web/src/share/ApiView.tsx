@@ -7,6 +7,8 @@ import {
   type Unlocked,
   type VisitorShare,
 } from "./publicApi";
+import { clearSent, sentKey } from "../lib/sentHistory";
+import { autoSendNowTarget, readAlwaysSendNow, writeAlwaysSendNow } from "./alwaysSendNow";
 import { Composer } from "./Composer";
 import { Bars, ShareApproval, ShareTurn } from "./Turns";
 import styles from "./ShareViewer.module.css";
@@ -62,6 +64,16 @@ export function ApiView({
   const scroller = useRef<HTMLDivElement | null>(null);
   const stick = useRef(true);
   const { share, csrf } = unlocked;
+  const [alwaysSendNow, setAlwaysSendNowState] = useState(() => readAlwaysSendNow(share.link));
+  const setAlwaysSendNow = useCallback(
+    (on: boolean) => {
+      setAlwaysSendNowState(on);
+      writeAlwaysSendNow(share.link, on);
+    },
+    [share.link],
+  );
+  /** Queued messages Always send now has pressed once already: a refusal is never looped on. */
+  const autoPressed = useRef(new Set<string>());
   /** Every answer is checked against the link this view was opened for: an answer for another
    *  link (another tab unlocked it, replacing the browser's one share cookie) is never shown. The
    *  parent re-reads the link and remounts this view for whatever the cookie names now — a fresh
@@ -80,6 +92,9 @@ export function ApiView({
   const refused = useCallback(
     (e: unknown): boolean => {
       if (e instanceof PublicError && e.status === 404) {
+        // The link is over: what this device kept for it (sent messages, Always send now) goes.
+        clearSent(sentKey(share.link));
+        writeAlwaysSendNow(share.link, false);
         onGone();
         return true;
       }
@@ -89,7 +104,7 @@ export function ApiView({
       }
       return false;
     },
-    [onGone, onExpired],
+    [onGone, onExpired, share.link],
   );
 
   const load = useCallback(async () => {
@@ -167,23 +182,32 @@ export function ApiView({
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [snap]);
 
-  const act = async (fn: () => Promise<unknown>) => {
-    setActionError(null);
-    try {
-      await fn();
-    } catch (e) {
-      if (refused(e)) return;
-      setActionError(e instanceof PublicError ? e.message : "That didn’t go through — try again.");
-      return;
-    }
-    // The action was taken; a failed re-read is the poll's to retry, not the action's failure.
-    await load().catch(() => setReconnecting(true));
-  };
+  const sendNow = useCallback(
+    (turnId: string) => {
+      setPushing(turnId);
+      setActionError(null);
+      void publicApi
+        .sendNow(csrf, turnId)
+        .then(
+          // Taken; a failed re-read is the poll's to retry, not the action's failure.
+          () => load().catch(() => setReconnecting(true)),
+          (e: unknown) => {
+            if (refused(e)) return;
+            setActionError(e instanceof PublicError ? e.message : "That didn’t go through — try again.");
+          },
+        )
+        .finally(() => setPushing(null));
+    },
+    [csrf, load, refused],
+  );
 
-  const sendNow = (turnId: string) => {
-    setPushing(turnId);
-    void act(() => publicApi.sendNow(csrf, turnId)).finally(() => setPushing(null));
-  };
+  // Always send now (#2518): this link's own first queued message, pressed once, as the button.
+  const autoTarget = alwaysSendNow && share.mode === "send" ? autoSendNowTarget(snap) : null;
+  useEffect(() => {
+    if (!autoTarget || pushing || autoPressed.current.has(autoTarget)) return;
+    autoPressed.current.add(autoTarget);
+    sendNow(autoTarget);
+  }, [autoTarget, pushing, sendNow]);
 
   const present = typeof snap?.present === "number" ? snap.present : null;
   useEffect(() => {
@@ -241,6 +265,8 @@ export function ApiView({
               // Already on its way past the running turn (or steered in): the worker
               // would refuse a second push, as the operator pane knows too.
               (!t.delivery || t.delivery === "interrupt_failed") &&
+              // Always send now presses it by itself, except after a refusal (a deliberate click).
+              (!alwaysSendNow || t.delivery === "interrupt_failed") &&
               share.mode === "send" &&
               snap?.can_send ? (
                 <button
@@ -279,6 +305,8 @@ export function ApiView({
           onSent={() => load().catch(() => setReconnecting(true))}
           onRecheck={onRecheck}
           refused={refused}
+          alwaysSendNow={alwaysSendNow}
+          onAlwaysSendNow={setAlwaysSendNow}
         />
       )}
       {share.mode === "view" && (
