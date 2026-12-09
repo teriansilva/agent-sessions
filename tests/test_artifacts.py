@@ -588,6 +588,8 @@ def test_the_real_tool_publishes_over_the_socket_and_explains_refusals(broker, p
         "artifact_publish",
         "artifact_share_public",
         "artifact_list",
+        "repo_list",  # #2347 P4
+        "repo_fetch",
     ]
     assert replies[3]["result"]["isError"] is False
     assert "/artifacts/" in replies[3]["result"]["content"][0]["text"]

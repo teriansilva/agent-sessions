@@ -17,8 +17,10 @@ same session retires every earlier capability (token files first, then rows); ar
 session's runtime ends them too (`revoke_launch`, from `runtime_cleanup`).
 
 **Separate from the shelf, secrets and HQ brokers on every axis**: its own store, table, socket,
-digest label and verbs (``publish``, ``list``). Nothing it accepts can act on the box: an artifact
-is a copy the operator opens.
+digest label and verbs (``publish``, ``list``, ``share``; and #2347 P4's ``repo_list`` and
+``repo_fetch``, `artifact_repo_tools`). Nothing it accepts can act on the box: an artifact is a
+copy the operator opens, and a fetch only writes a NEW folder of plain files inside the session's
+own workspace.
 """
 
 from __future__ import annotations
@@ -46,7 +48,16 @@ ALL_ENV_KEYS = ENV_KEYS
 TOKEN_FILE = ".token"  # noqa: S105 — a file NAME
 REQUEST_MAX = 16 * 1024
 _CAPABILITY_LABEL = "artifact-capability"
-OPS = frozenset({"publish", "list", "share"})
+OPS = frozenset({"publish", "list", "share", "repo_list", "repo_fetch"})
+
+
+#: The app's federation service (#2347 P4: peers' repositories), set once at startup.
+_FEDERATION = None
+
+
+def set_federation(fed) -> None:
+    global _FEDERATION
+    _FEDERATION = fed
 
 
 class Refused(Exception):
@@ -305,19 +316,47 @@ def _capability(token: object):
     return cap
 
 
-def handle(token: object, op: object, args: object = None) -> dict:
+def _origin(cap) -> artifact_store.Origin:
+    return artifact_store.Origin(
+        engine=cap["engine"],
+        session_key=cap["session_key"],
+        phys_key=cap["phys_key"],
+        cwd=cap["cwd"],
+    )
+
+
+def _refusal(exc: BaseException) -> dict:
+    """What an agent hears for a failed request: a refusal code (and the offending path inside
+    its own workspace), never a traceback."""
+    from . import artifact_repo_tools
+
+    if isinstance(exc, Refused):
+        return {"ok": False, "error": exc.code}
+    if isinstance(exc, artifact_store.ArtifactRefused | artifact_repo_tools.Refused):
+        reply: dict = {"ok": False, "error": exc.code}
+        if exc.path:
+            reply["path"] = exc.path
+        return reply
+    if isinstance(exc, artifact_store.ArtifactsUnavailable):
+        return {"ok": False, "error": "store_unavailable"}
+    log.warning("artifacts broker: a request failed", exc_info=exc)
+    return {"ok": False, "error": "store_unavailable"}
+
+
+def handle(token: object, op: object, args: object = None, *, fed=None) -> dict:
     """One request from an agent. Never raises, never says more than a refusal code (and the
-    offending path inside the agent's own workspace, which it named)."""
+    offending path inside the agent's own workspace, which it named). ``repo_fetch`` and a
+    publish into a PEER's repository wait on the network: they are :func:`respond`'s."""
     try:
-        if op not in OPS:
+        if op not in OPS or op == "repo_fetch":
             raise Refused("bad_request")
         cap = _capability(token)
-        origin = artifact_store.Origin(
-            engine=cap["engine"],
-            session_key=cap["session_key"],
-            phys_key=cap["phys_key"],
-            cwd=cap["cwd"],
-        )
+        origin = _origin(cap)
+        if op == "repo_list":
+            from . import artifact_repo_tools
+
+            fed = _FEDERATION if fed is None else fed
+            return artifact_repo_tools.repo_list(fed, origin, args)
         if op == "share":
             if cap["mode"] != "public":
                 raise Refused("not_public")
@@ -342,18 +381,42 @@ def handle(token: object, op: object, args: object = None) -> dict:
             # Published into a hosted repository (#2347 P1): which one, which item, which revision.
             reply["repository"] = out["repository"]
         return reply
-    except Refused as r:
-        return {"ok": False, "error": r.code}
-    except artifact_store.ArtifactRefused as r:
-        reply: dict = {"ok": False, "error": r.code}
-        if r.path:
-            reply["path"] = r.path
+    except Exception as exc:  # noqa: BLE001 — an agent never sees a traceback
+        return _refusal(exc)
+
+
+async def respond(token: object, op: object, args: object = None, *, fed=None) -> dict:
+    """One request from an agent, in the app's event loop: the network-bound ones here (#2347
+    P4: ``repo_fetch``; a publish naming a repository, resolved here first, so one hosted by a
+    peer becomes a local publish plus an offer), the rest through :func:`handle` in a thread.
+    Never raises."""
+    from . import artifact_repo_tools as tools
+
+    fed = _FEDERATION if fed is None else fed
+    named = isinstance(args, dict) and args.get("repository") is not None
+    if op != "repo_fetch" and not (op == "publish" and named):
+        return await asyncio.to_thread(handle, token, op, args, fed=fed)
+    try:
+        origin = _origin(await asyncio.to_thread(_capability, token))
+        if op == "repo_fetch":
+            return await tools.repo_fetch(fed, origin, args)
+        target = await asyncio.to_thread(
+            lambda: tools.resolve(fed, args.get("repository"), write=True)
+        )
+        if target.where == "here":
+            # The P1 path, unchanged, with the repository this resolution chose.
+            return await asyncio.to_thread(
+                handle, token, op, {**args, "repository": target.repo_id}, fed=fed
+            )
+        tools.usable_for_offer(target)  # read access refuses before anything is published
+        local = {k: v for k, v in args.items() if k != "repository"}
+        reply = await asyncio.to_thread(handle, token, op, local, fed=fed)
+        if reply.get("ok") is True:
+            art = reply["artifact"]
+            reply["offer"] = await tools.offer(fed, target, art["id"], art["revision"])
         return reply
-    except artifact_store.ArtifactsUnavailable:
-        return {"ok": False, "error": "store_unavailable"}
-    except Exception:  # noqa: BLE001 — an agent never sees a traceback
-        log.warning("artifacts broker: a request failed", exc_info=True)
-        return {"ok": False, "error": "store_unavailable"}
+    except Exception as exc:  # noqa: BLE001 — an agent never sees a traceback
+        return _refusal(exc)
 
 
 async def _relay_followup(req: dict, reply: dict) -> dict:
@@ -443,9 +506,7 @@ async def _client(reader, writer) -> None:
             if not isinstance(req, dict):
                 reply = {"ok": False, "error": "bad_request"}
             else:
-                reply = await asyncio.to_thread(
-                    handle, req.get("token"), req.get("op"), req.get("args")
-                )
+                reply = await respond(req.get("token"), req.get("op"), req.get("args"))
                 reply = await _relay_followup(req, reply)
         with contextlib.suppress(ConnectionError):
             writer.write(json.dumps(reply).encode() + b"\n")

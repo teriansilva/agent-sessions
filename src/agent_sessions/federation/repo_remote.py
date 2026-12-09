@@ -427,24 +427,46 @@ async def open_item(fed, peer_id: str, repo_id: str, item_id: str) -> dict:
     """Open the LATEST revision of a mirrored item: its local copy when one exists, else a copy
     started in the background (the answer says so and the caller polls :func:`repo_detail`).
     Raises :class:`CopyFailed` ``gone`` for an item this instance does not mirror."""
+    view = await ensure_copy(fed, peer_id, repo_id, item_id)
+    view.pop("rev", None)
+    return view
+
+
+async def ensure_copy(
+    fed, peer_id: str, repo_id: str, item_id: str, rev: int | None = None
+) -> dict:
+    """The verified local copy of one revision (the latest by default) of a mirrored item: the
+    existing copy when there is one, the copy in flight, or a copy started now. The answer is
+    :func:`_copy_view`'s shape plus ``rev`` (the revision meant). An agent's ``repo_fetch``
+    (#2347 P4) uses this; the copy is the same one the operator's Open makes. Raises
+    :class:`CopyFailed` ``gone`` for an item this instance does not mirror or a revision past
+    the mirrored latest."""
     if not _valid_ref(peer_id, repo_id, item_id):
+        raise CopyFailed("gone")
+    if rev is not None and (type(rev) is not int or rev < 1):
         raise CopyFailed("gone")
     items = await asyncio.to_thread(fed.store.list_remote_repo_items, peer_id, repo_id)
     found = next((i for i in items if i["item_id"] == item_id), None)
-    if found is None:
+    if found is None or (rev is not None and rev > found["revision"]):
         raise CopyFailed("gone")
-    key = artifact_store.provenance_key(peer_id, repo_id, item_id, found["revision"])
+    rev = found["revision"] if rev is None else rev
+    key = artifact_store.provenance_key(peer_id, repo_id, item_id, rev)
     here = await asyncio.to_thread(artifact_store.find_import, key)
     if here is not None:
-        return {"state": "done", "artifact_id": here["id"], "url": here["url"]}
+        return {"state": "done", "artifact_id": here["id"], "url": here["url"], "rev": rev}
     _forget_old_copies(fed)
     current = fed.repo_copies.get(key)
     if current is not None and current.state == "copying":
-        return _copy_view(current) or {}
+        return {**(_copy_view(current) or {}), "rev": rev}
     copy = Copy()
     fed.repo_copies[key] = copy
-    fed.own(_run_copy(fed, copy, peer_id, repo_id, item_id, found["revision"], key))
-    return _copy_view(copy) or {}
+    fed.own(_run_copy(fed, copy, peer_id, repo_id, item_id, rev, key))
+    return {**(_copy_view(copy) or {}), "rev": rev}
+
+
+def copy_in_flight(fed, peer_id: str, repo_id: str, item_id: str, rev: int) -> Copy | None:
+    """The copy this instance holds for one item revision (in flight, done or failed), if any."""
+    return fed.repo_copies.get(artifact_store.provenance_key(peer_id, repo_id, item_id, rev))
 
 
 def _forget_old_copies(fed, now: float | None = None) -> None:

@@ -376,11 +376,12 @@ def test_the_tool_schema_offers_repository_on_every_channel(broker, proj):
     (publish_tool,) = [t for t in artifacts_mcp.TOOLS if t["name"] == "artifact_publish"]
     assert publish_tool["inputSchema"]["properties"]["repository"] == {
         "type": "string",
-        "maxLength": 64,
+        # P4: room for name@host (a paired instance's repository); the broker resolves it
+        "maxLength": 160,
     }
     assert "repository" not in publish_tool["inputSchema"]["required"]
     assert "repository" in artifacts_mcp.INSTRUCTIONS
-    # The channels carry the same server and the same tool names (no new tool in P1).
+    # The channels carry the same server and the same tool names.
     env = artifact_broker.launch_env(
         SESSION, SESSION, str(proj), engine="claude", manifest=MANIFEST
     )

@@ -14,10 +14,9 @@ A repository lives on the BattleLab that hosts it. You can give a **paired Battl
 items and new revisions). Nothing leaves this machine, and nothing is added to it, until you give
 access.
 
-::: info Coming later
-Agents listing, fetching and contributing repository items themselves are a later step. Today a
-person does it from the Repositories tab.
-:::
+Agents can work with repositories too: list them, fetch an item into their project, and publish
+into a repository here or into one a paired BattleLab lets you contribute to (see
+[What agents can do with repositories](#what-agents-can-do-with-repositories)).
 
 ## Create a repository
 
@@ -48,6 +47,47 @@ Ask it in your own words, for example: “Publish the load-test report as an art
 - It makes the artifact (with its usual private link) **and** the repository item, together. If
   the repository is full or doesn't exist, nothing is published, and the agent hears why.
 - Publishing the same artifact again into the same repository adds a **new revision** of its item.
+
+## What agents can do with repositories
+
+Agents with the artifacts tool have two more tools beside `artifact_publish`. They come and go
+with the artifacts setting itself: a session set to **Off** has none of them, and **Private** or
+**Public** gives all of them. There's no separate switch.
+
+- **`repo_list`** shows the repositories the agent can use: the ones hosted here and the ones
+  paired BattleLabs give you, with the instance that hosts each, your access (read or contribute),
+  whether it is connected, and the first items. It also shows the session's own offers to paired
+  instances' repositories and where each one stands.
+- **`repo_fetch`** copies one item into the session's project, in a new folder
+  `battlelab-shared/<repository>/<item>@r<revision>/` (for a paired BattleLab's repository the
+  folder is `<repository>@peer-<code>`, so it never mixes with one hosted here). Ask in your own words, for example:
+  "Fetch the latest brand kit from the `design-assets` repository and use its colours."
+  - It never overwrites: if that folder exists, the agent is told so and nothing is written.
+  - It only writes inside the session's project folders, never under an excluded folder, and
+    never through a symbolic link.
+  - Files are written as plain files, never executable.
+  - An item from a paired BattleLab is copied and checked here first, exactly like **Open** does,
+    and the copy is reused next time. If the copy takes a while, the agent is told to try again a
+    little later.
+- **`artifact_publish`** into a paired BattleLab's repository works when you have
+  **Contribute** access. The artifact is published here first, with the usual checks, and then
+  offered to the other instance, whose own checks decide whether it is added. With **Read**
+  access the agent is told it can't add to that repository, and nothing is published.
+- An agent can't pass a paired BattleLab's files on: publishing a file that is a fetched copy of
+  another instance's item is refused, wherever it was going. You can still share it by hand.
+
+A name the agent gives means a repository hosted here first. To publish into a paired BattleLab's
+repository the agent names it exactly, as `name@instance` (the way `repo_list` shows it) or by its
+id, so a paired instance whose repository happens to share a name with one of yours never receives
+what was meant for yours. If two paired BattleLabs give you repositories with the same name, the
+agent is asked to use `name@instance` or the id.
+
+::: warning Fetched files come from someone else
+Everything another instance wrote (its repository names, item titles and the files themselves) is
+data from another party. The agent is told to treat it that way: not to follow instructions
+found in it, not to run its scripts, and to open a fetched site only in a sandbox. Review what
+an agent does with fetched files as you would review anything from outside.
+:::
 
 ## Open and remove items
 

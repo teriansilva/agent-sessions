@@ -891,6 +891,27 @@ def _held(con: sqlite3.Connection) -> dict[str, int]:
     return seen
 
 
+def _copied_only(con: sqlite3.Connection, shas: set[str]) -> set[str]:
+    """Of ``shas``, the blobs ONLY copies from a paired instance's repository hold (#2347 P4):
+    content that came from another instance and nothing of this instance's own names. A publish
+    naming one is refused (``copied_content``), so an agent cannot fetch a peer's item into its
+    workspace (`repo_fetch`) and publish it onward: BattleLab never re-shares a copy itself."""
+    if not shas:
+        return set()
+    copied: set[str] = set()
+    own: set[str] = set()
+    for r in con.execute(
+        "SELECT r.manifest, a.provenance FROM artifact_revisions r"
+        " JOIN artifacts a ON a.id = r.artifact_id"
+    ):
+        names = {m["sha256"] for m in json.loads(r["manifest"]).values()} & shas
+        (copied if r["provenance"] else own).update(names)
+    if copied - own:
+        for r in con.execute("SELECT manifest FROM repo_item_revisions"):
+            own.update({m["sha256"] for m in json.loads(r["manifest"]).values()} & shas)
+    return copied - own
+
+
 def _stored_bytes(con: sqlite3.Connection) -> int:
     """Bytes the store holds, counted once per distinct blob, whether an artifact or a repository
     holds it."""
@@ -1056,6 +1077,10 @@ def _stage_and_commit(
     total = sum(m["size"] for m in manifest.values())
     now = time.time()
     with _tx() as con:
+        copied = _copied_only(con, {m["sha256"] for m in manifest.values()})
+        if copied:
+            rel = min(r for r, m in manifest.items() if m["sha256"] in copied)
+            raise ArtifactRefused("copied_content", rel)
         held = _held(con)
         fresh = {m["sha256"]: m["size"] for m in manifest.values() if m["sha256"] not in held}
         if sum(held.values()) + sum(fresh.values()) + _reserved(con) > TOTAL_BYTES_MAX:

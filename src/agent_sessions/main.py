@@ -1010,6 +1010,8 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # Federation (#1246): the operator's pairing API, and `WS /ws/fed`, which authenticates
     # another instance by the Noise handshake inside it and takes no cookie at all.
     app.state.federation = Federation(origin=cfg.origin)
+    # An agent's repository tools (#2347 P4) reach peers' repositories through this service.
+    artifact_broker.set_federation(app.state.federation)
     federation_routes.register(
         app, federation=app.state.federation, logged_in=_logged_in, csrf_guard=_csrf_guard
     )
