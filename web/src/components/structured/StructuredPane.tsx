@@ -1296,7 +1296,11 @@ function TurnView({
   notSent,
   signinAgent,
   signinKey,
+  hideOperator = false,
 }: {
+  /** Leave out the operator's own message (the embedded one-turn view, `focusTurn`): its host
+   *  shows that message itself. Everything the agent did for it stays. */
+  hideOperator?: boolean;
   folder?: string;
   turn: StructuredTurn;
   /** Acknowledged additions to this turn, after its activity/approvals and before its reply. */
@@ -1375,7 +1379,7 @@ function TurnView({
   return (
     <div className={`${chat.exchange}${arrive(`turn:${turn.turn_id}`)}`} data-testid="structured-turn"
       data-state={turn.state}>
-      <div className={`${chat.turn} ${chat.user}`}>
+      {!hideOperator && <div className={`${chat.turn} ${chat.user}`}>
         {/* A visitor's turn (#1404 P2) names them; the name is their own choice, not proof. When
             attribution can't be read, no turn claims to be the operator's. */}
         <MessageHeader
@@ -1442,7 +1446,7 @@ function TurnView({
           </div>
         )}
         {!!turn.text && <OperatorText text={turn.text} truncated={!!turn.text_truncated} />}
-      </div>
+      </div>}
       {activity(order ? order.lead : turn.tools)}
       <RequestQueue requests={requests} render={(r) => requestQuestions(r) ? (
         <QuestionRequest
@@ -1660,9 +1664,16 @@ export function StructuredPane({
   id,
   host = NO_HOST,
   runtimeConfirmed = true,
+  focusTurn,
 }: {
   engine: string;
   id: string;
+  /** Show ONE turn of this session and nothing else of the pane (#2547): what the agent is
+   *  doing for it (commands and tools, the working line, the streamed reply), its pending
+   *  requests with their answers, Stop and Send now, and the session's background work. No
+   *  head, no log, no message box. A room shows a bot's turn this way, so the turn looks and
+   *  behaves as it does in the bot's own session, from the same code. */
+  focusTurn?: string;
   /** What the session's host hands a pane: Files, To map, a window's chrome slot (#1332). */
   host?: PaneHost;
   /** False while this pane was chosen from a CACHED runtime hint the roster has not confirmed
@@ -2243,7 +2254,7 @@ export function StructuredPane({
       },
       globalSpace: false,
     },
-    !readOnly && !!snap,
+    !readOnly && !!snap && !focusTurn,
   );
   const {
     listening: dictListening,
@@ -2654,6 +2665,9 @@ export function StructuredPane({
     if (readOnly || interrupting) return;
     const target = interruptTarget(snap);
     if (!target || stoppingNow === target) return;
+    // The one-turn view (#2547) stops only the turn it shows: under a message that waits behind
+    // another running turn, Escape must not stop that other, unseen work.
+    if (focusTurn && target !== focusTurn) return;
     e.preventDefault();
     void interrupt(target);
   };
@@ -3832,6 +3846,7 @@ export function StructuredPane({
       question={questionFor(t)}
       signinAgent={signinAgent}
       signinKey={key}
+      hideOperator={!!focusTurn}
       notSent={t.not_sent && (
         <NotSentRow
           turn={t}
@@ -3848,6 +3863,73 @@ export function StructuredPane({
       )}
     />
   );
+  if (focusTurn) {
+    // A message a room (or any host) sent is the operator's turn; an agent's own turn is not shown here.
+    const focused = operatorTurns(snap).find((t) => t.turn_id === focusTurn);
+    return (
+      <div
+        ref={bindPane}
+        className={styles.embed}
+        data-testid="structured-embed"
+        data-turn={focusTurn}
+        onKeyDown={onPaneKey}
+      >
+        <QuestionDockTarget.Provider value={questionDock}>
+          {focused && renderTurn(focused)}
+          {/* Only a background task THIS turn started asks here; another turn's request stays
+              in the session, where its own turn is in view (Hermes on #2574). */}
+          {focused && pending.some((r) => r.background_task && r.turn_id === focusTurn) && (
+            <div className={styles.backgroundRequests} data-testid="structured-background-requests">
+              <RequestQueue
+                requests={pending.filter((r) => r.background_task && r.turn_id === focusTurn)}
+                render={(r) => (
+                  <BackgroundRequest
+                    key={requestKey(r)}
+                    req={r}
+                    folder={snap?.cwd}
+                    agent={agent}
+                    deciding={deciding[requestKey(r)] ?? null}
+                    readOnly={readOnly || permissionPending}
+                    onDecide={(q, c) => void decide(q, c)}
+                  />
+                )}
+              />
+            </div>
+          )}
+        </QuestionDockTarget.Provider>
+        <QuestionDock dockRef={setQuestionDock} />
+        <BackgroundStrip
+          snap={snap}
+          onStop={readOnly ? undefined : () => void stop()}
+          onStopEverything={readOnly ? undefined : stopEverything}
+          sendNow={sendNowInStrip
+            ? { state: sendNowState as "would_stop_background" | "unknown", sentence: sendNowSentence }
+            : undefined}
+        />
+        {stopChoiceView}
+        {stopConfirm?.key === key && (
+          <StopConfirmDialog
+            key={`${stopConfirm.inventory.worker}:${stopConfirm.inventory.digest ?? "everything"}`}
+            inventory={stopConfirm.inventory}
+            previous={stopConfirm.previous}
+            busy={stopping}
+            onKeep={() => {
+              resumeAfterStop.current = null;
+              setStopConfirm(null);
+            }}
+            onStop={(everything) => void stop(stopConfirm.inventory, everything)}
+            resuming={!!resumeAfterStop.current}
+          />
+        )}
+        {sendNowHint}
+        {(sendError || actionError) && (
+          <p className={chat.sendError} role="alert" data-testid="structured-error">
+            {sendError ?? actionError}
+          </p>
+        )}
+      </div>
+    );
+  }
   return (
     <div
       ref={bindPane}

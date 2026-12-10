@@ -22,6 +22,7 @@ import { Loader } from "../components/hud/Loader";
 import { Stamp } from "../components/hud/Meters";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { AddBot } from "../components/rooms/AddBot";
+import { BotTurn } from "../components/rooms/BotTurn";
 import { PeopleList } from "../components/rooms/PeopleList";
 import { RoomComposer } from "../components/rooms/RoomComposer";
 import { UploadImage } from "../components/templates/UploadImage";
@@ -36,10 +37,12 @@ import {
   dispatchLine,
   isOpen,
   isPicture,
+  liveViews,
   mergeDispatches,
   mergeMessages,
   replaceAt,
   settled,
+  toolsLine,
 } from "../components/rooms/roomModel";
 import page from "../components/artifacts/artifacts.module.css";
 import styles from "../components/rooms/rooms.module.css";
@@ -262,6 +265,18 @@ function RoomBody({ roomId }: { roomId: string }) {
     return by;
   }, [dispatches]);
 
+  // A bot's turn is read live only while the room is on screen: a hidden tab reads nothing.
+  const [hidden, setHidden] = useState(() => document.hidden);
+  useEffect(() => {
+    const seen = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, []);
+  const live = useMemo(
+    () => (hidden ? new Map<string, { key: string; turn: string }>() : liveViews(open, names)),
+    [hidden, open, names],
+  );
+
   const archived = !!room?.archived;
   const canAddress = addressable(room);
 
@@ -456,6 +471,8 @@ function RoomBody({ roomId }: { roomId: string }) {
                 const author = names.get(m.author);
                 const isBot = author?.kind === "bot";
                 const sentTo = addressedLine(m, names);
+                const did = toolsLine(m);
+                const session = author?.session_key ? sessionPathFromKey(author.session_key) : null;
                 return (
                   <article
                     key={m.seq}
@@ -468,6 +485,19 @@ function RoomBody({ roomId }: { roomId: string }) {
                       <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
                       {sentTo && <span className={styles.sentTo}>{sentTo}</span>}
                     </p>
+                    {did && (
+                      // What the bot ran for this answer: the count stays with the answer; the
+                      // list itself is the session's history.
+                      <p className={styles.did} data-testid="room-tools">
+                        {did}
+                        {session && (
+                          <>
+                            {" · "}
+                            <Link to={session}>Open its session</Link>
+                          </>
+                        )}
+                      </p>
+                    )}
                     {m.text && <p className={styles.txt}>{m.text}</p>}
                     {!!m.attachments?.length && (
                       <div className={styles.msgFiles} data-testid="room-files">
@@ -505,7 +535,11 @@ function RoomBody({ roomId }: { roomId: string }) {
                             <b>{nick}</b>
                             <Stamp tone={line.tone}>{line.label}</Stamp>
                           </p>
-                          <p className={styles.dtxt}>{line.text}</p>
+                          {/* The live view says what the bot is doing; the sentence would repeat it. */}
+                          {!live.has(d.id) && <p className={styles.dtxt}>{line.text}</p>}
+                          {live.has(d.id) && (
+                            <BotTurn sessionKey={live.get(d.id)!.key} turn={live.get(d.id)!.turn} />
+                          )}
                           <div className={styles.dacts}>
                             {line.action === "send-again" && !archived && (
                               <button

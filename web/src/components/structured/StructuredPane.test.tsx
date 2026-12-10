@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -1776,4 +1776,161 @@ test("work that ended after a steered turn renders after its group, not nowhere 
   renderPane();
   const row = await screen.findByTestId("structured-worker-end");
   expect(row).toHaveTextContent("node · pid 4121 · operator stop");
+});
+
+// ── One turn, embedded (#2547): what a room shows of a bot's turn ──────────────────────────
+
+function renderFocused(turnId: string) {
+  return render(
+    <MemoryRouter>
+      <StructuredPane engine="codex-api" id={ID} focusTurn={turnId} />
+    </MemoryRouter>,
+  );
+}
+
+test("focusTurn shows that turn's work and nothing else of the pane", async () => {
+  const earlier = turn({ text: "an older message", reply: "an older answer" });
+  const mine = turn({
+    state: "running",
+    text: "PRIVATE CONTEXT the room already shows",
+    reply: "Looking at the page",
+    tools: [{ tool_id: "t1", kind: "command", title: "npm test", outcome: "ok" } as never],
+  });
+  vi.mocked(api.structuredSnapshot).mockResolvedValue(
+    snap({ state: "running", active_turn: mine.turn_id, turns: [earlier, mine] }),
+  );
+  renderFocused(mine.turn_id);
+  const embed = await screen.findByTestId("structured-embed");
+  expect(embed).toHaveAttribute("data-turn", mine.turn_id);
+  expect(await within(embed).findByTestId("structured-activity")).toBeInTheDocument();
+  expect(within(embed).getByTestId("structured-working")).toBeInTheDocument();
+  expect(within(embed).getByTestId("structured-reply")).toHaveTextContent("Looking at the page");
+  // Not the operator's message (its host shows it), not another turn, no pane chrome.
+  expect(embed).not.toHaveTextContent("PRIVATE CONTEXT");
+  expect(embed).not.toHaveTextContent("an older answer");
+  expect(screen.queryByTestId("structured-pane")).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(document.querySelector("[data-panel-head]")).toBeNull();
+});
+
+test("focusTurn answers that turn's tool request through the session's own decide route", async () => {
+  const other = turn({ state: "completed" });
+  const mine = turn({ state: "awaiting_approval", reply: "" });
+  vi.mocked(api.structuredSnapshot).mockResolvedValue(
+    snap({
+      state: "awaiting_approval",
+      active_turn: mine.turn_id,
+      turns: [other, mine],
+      pending_requests: [
+        { request_id: "7", turn_id: mine.turn_id, kind: "command", choices: ["approve", "reject"], payload: { command: "ls" } },
+      ],
+    }),
+  );
+  vi.mocked(api.structuredDecide).mockResolvedValue({});
+  renderFocused(mine.turn_id);
+  await userEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+  await waitFor(() => expect(api.structuredDecide).toHaveBeenCalledTimes(1));
+  const [sessionKey, body] = vi.mocked(api.structuredDecide).mock.calls[0];
+  expect(sessionKey).toBe(KEY);
+  expect(body).toMatchObject({ request_id: "7", turn_id: mine.turn_id, decision: "approve" });
+});
+
+test("focusTurn offers no answer for a request that belongs to another turn", async () => {
+  const other = turn({ state: "awaiting_approval", reply: "" });
+  const mine = turn({ state: "queued", reply: "" });
+  vi.mocked(api.structuredSnapshot).mockResolvedValue(
+    snap({
+      state: "awaiting_approval",
+      active_turn: other.turn_id,
+      turns: [other, mine],
+      pending_requests: [
+        { request_id: "7", turn_id: other.turn_id, kind: "command", choices: ["approve", "reject"], payload: { command: "rm -rf /" } },
+      ],
+    }),
+  );
+  renderFocused(mine.turn_id);
+  expect(await screen.findByTestId("structured-queued")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull();
+  expect(screen.getByTestId("structured-embed")).not.toHaveTextContent("rm -rf");
+});
+
+test("focusTurn: Escape under a queued turn does not interrupt the other turn that is running", async () => {
+  // Hermes on #2574: the pane's Escape stops the session's running turn. Under a room message
+  // that only waits behind it, that would stop work this view does not show.
+  const other = turn({ state: "running", reply: "" });
+  const mine = turn({ state: "queued", reply: "" });
+  vi.mocked(api.structuredSnapshot).mockResolvedValue(
+    snap({ state: "running", active_turn: other.turn_id, turns: [other, mine] }),
+  );
+  vi.mocked(api.structuredInterrupt).mockResolvedValue({} as never);
+  renderFocused(mine.turn_id);
+  const queued = await screen.findByTestId("structured-queued");
+  fireEvent.keyDown(within(queued).queryAllByRole("button")[0] ?? queued, { key: "Escape" });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(api.structuredInterrupt).not.toHaveBeenCalled();
+});
+
+test("focusTurn: Escape under the turn that is running interrupts that turn", async () => {
+  const mine = turn({ state: "running", reply: "working" });
+  vi.mocked(api.structuredSnapshot).mockResolvedValue(
+    snap({ state: "running", active_turn: mine.turn_id, turns: [mine] }),
+  );
+  vi.mocked(api.structuredInterrupt).mockResolvedValue({} as never);
+  renderFocused(mine.turn_id);
+  fireEvent.keyDown(await screen.findByTestId("structured-reply"), { key: "Escape" });
+  await waitFor(() => expect(api.structuredInterrupt).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(api.structuredInterrupt).mock.calls[0]).toEqual(
+    expect.arrayContaining([KEY, mine.turn_id]),
+  );
+});
+
+test("focusTurn shows a background task's request only when it belongs to that turn", async () => {
+  // Hermes on #2574: a background command another turn started must not be approvable under
+  // this room message. Its own is (the positive control).
+  const other = turn({ state: "running", reply: "" });
+  const mine = turn({ state: "queued", reply: "" });
+  const ask = (turn_id: string, command: string, request_id: string) => ({
+    request_id,
+    turn_id,
+    kind: "command",
+    choices: ["approve", "reject"],
+    payload: { command },
+    background_task: { task_id: `task-${request_id}`, description: command },
+  });
+  vi.mocked(api.structuredSnapshot).mockResolvedValue(
+    snap({
+      state: "running",
+      active_turn: other.turn_id,
+      turns: [other, mine],
+      pending_requests: [
+        ask(other.turn_id, "deploy --prod", "8"),
+        ask(mine.turn_id, "npm run watch", "9"),
+      ] as never,
+    }),
+  );
+  vi.mocked(api.structuredDecide).mockResolvedValue({});
+  renderFocused(mine.turn_id);
+  const embed = await screen.findByTestId("structured-embed");
+  const cards = await within(embed).findAllByTestId("structured-background-request");
+  expect(cards).toHaveLength(1);
+  expect(cards[0]).toHaveTextContent("npm run watch");
+  expect(embed).not.toHaveTextContent("deploy --prod");
+  await userEvent.click(within(cards[0]).getByRole("button", { name: "Approve once" }));
+  await waitFor(() => expect(api.structuredDecide).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(api.structuredDecide).mock.calls[0][1]).toMatchObject({
+    request_id: "9",
+    turn_id: mine.turn_id,
+  });
+});
+
+test("focusTurn on a turn the session does not show draws nothing of another turn", async () => {
+  const other = turn({ state: "running", reply: "someone else's work" });
+  vi.mocked(api.structuredSnapshot).mockResolvedValue(
+    snap({ state: "running", active_turn: other.turn_id, turns: [other] }),
+  );
+  renderFocused(crypto.randomUUID());
+  const embed = await screen.findByTestId("structured-embed");
+  await waitFor(() => expect(api.structuredSnapshot).toHaveBeenCalled());
+  expect(embed).not.toHaveTextContent("someone else's work");
+  expect(screen.queryByTestId("structured-turn")).toBeNull();
 });

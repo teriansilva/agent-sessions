@@ -144,6 +144,38 @@ export function isPicture(name: string): boolean {
   return /\.(png|jpe?g|gif|webp)$/i.test(name);
 }
 
+/** How many bots' sessions a room reads live at once (#2547). Each live view is one reader of
+ *  that bot's session, as its own pane would be; the rest keep their one-line status. */
+export const LIVE_VIEWS_MAX = 3;
+
+/** Which unfinished dispatches show the bot's turn live: one per bot session (the turn it is
+ *  working on before one that waits, then the oldest), at most `max` sessions, oldest message
+ *  first. A dispatch with no turn in a session yet (still on its way) has nothing to show. */
+export function liveViews(
+  open: readonly RoomDispatch[],
+  members: ReadonlyMap<string, RoomMember>,
+  max: number = LIVE_VIEWS_MAX,
+): Map<string, { key: string; turn: string }> {
+  const rank = (d: RoomDispatch) => (d.state === "sent" ? 0 : 1);
+  const bySession = new Map<string, RoomDispatch>();
+  for (const d of [...open].sort((a, b) => rank(a) - rank(b) || a.seq - b.seq)) {
+    if ((d.state !== "sent" && d.state !== "queued") || !d.turn) continue;
+    const key = members.get(d.target)?.session_key;
+    if (key && !bySession.has(key)) bySession.set(key, d);
+  }
+  const out = new Map<string, { key: string; turn: string }>();
+  for (const [key, d] of [...bySession].sort((a, b) => a[1].seq - b[1].seq).slice(0, max))
+    out.set(d.id, { key, turn: d.turn as string });
+  return out;
+}
+
+/** "12 commands & tools" under a bot's answer, in the API chat's own words; null for none. */
+export function toolsLine(message: RoomMessage): string | null {
+  const t = message.tools;
+  if (!t || t.count <= 0) return null;
+  return `${t.more ? "Latest " : ""}${t.count} commands & tools`; // `StructuredPane.toolCount`
+}
+
 /** The dot beside a bot's name: what it is doing for this room now. */
 export type BotTone = "starting" | "needs" | "working" | "ready";
 

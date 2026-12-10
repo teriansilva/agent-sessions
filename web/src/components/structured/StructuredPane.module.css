@@ -1096,3 +1096,11 @@ button.callOn:hover {
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
+
+/* One turn of the session, embedded in another page (#2547, `focusTurn`): the turn's own blocks
+   at their natural height; no pane chrome, no scroll box of its own. */
+.embed {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+}

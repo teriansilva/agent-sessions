@@ -28,6 +28,12 @@ vi.mock("../lib/api", async (importOriginal) => {
     },
   };
 });
+// The bot's live turn is the API chat's pane (its own tests cover it): here, only where it is.
+vi.mock("../components/rooms/BotTurn", () => ({
+  BotTurn: ({ sessionKey, turn }: { sessionKey: string; turn: string }) => (
+    <div data-testid="room-bot-turn" data-session={sessionKey} data-turn={turn} />
+  ),
+}));
 import { api } from "../lib/api";
 const mocked = vi.mocked(api);
 
@@ -483,6 +489,63 @@ test("in an archived room a bot's menu only opens its session", async () => {
   expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
     "Open its session",
   ]);
+});
+
+
+// ── A bot's turn, live (#2547) ───────────────────────────────────────────────────────────────
+
+test("a message a bot is working on shows that bot's turn live, by the turn the server names", async () => {
+  const working = disp({ state: "sent", attempt: "op-1", turn: "turn-steered" });
+  open(room({ dispatches: [working] }), pageOf([msg(1, ME, "@pixel hello")], [working]));
+  const view = await screen.findByTestId("room-bot-turn");
+  expect(view).toHaveAttribute("data-session", "claude:7c1e1a00-5b2d-4c8e-9f31-0a6d2e8b4001");
+  expect(view).toHaveAttribute("data-turn", "turn-steered"); // not the attempt it was sent as
+  expect(view.closest('[data-dispatch="sent"]')).not.toBeNull();
+});
+
+test("a message that was not sent, or is still on its way, shows no live turn", async () => {
+  const refused = disp({ state: "not_sent", reason: "The session is stopped.", turn: "t" });
+  open(room({ dispatches: [refused] }), pageOf([msg(1, ME, "@pixel hello")], [refused]));
+  await waitFor(() => expect(document.querySelector('[data-dispatch="not_sent"]')).not.toBeNull());
+  expect(screen.queryByTestId("room-bot-turn")).toBeNull();
+});
+
+test("a hidden tab reads no bot's turn; it comes back when the room is looked at again", async () => {
+  const working = disp({ state: "sent", turn: "turn-1" });
+  open(room({ dispatches: [working] }), pageOf([msg(1, ME, "@pixel hello")], [working]));
+  await screen.findByTestId("room-bot-turn");
+  const hide = (hidden: boolean) =>
+    act(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  try {
+    hide(true);
+    expect(screen.queryByTestId("room-bot-turn")).toBeNull();
+    hide(false);
+    expect(await screen.findByTestId("room-bot-turn")).toBeInTheDocument();
+  } finally {
+    hide(false);
+  }
+});
+
+
+test("a bot's finished answer keeps the count of what it ran, with a way to its session", async () => {
+  const done = disp({ state: "answered", reply_seq: 2 });
+  open(
+    room(),
+    pageOf(
+      [msg(1, ME, "@pixel hello"), { ...msg(2, PIXEL, "Done.", "d_1"), tools: { count: 12, more: false } }],
+      [done],
+    ),
+  );
+  const line = await screen.findByTestId("room-tools");
+  expect(line).toHaveTextContent("12 commands & tools");
+  expect(within(line).getByRole("link", { name: "Open its session" })).toHaveAttribute(
+    "href",
+    "/s/claude/7c1e1a00-5b2d-4c8e-9f31-0a6d2e8b4001",
+  );
+  expect(screen.getAllByTestId("room-tools")).toHaveLength(1); // not on the operator's message
 });
 
 test("after archive and restore the bot still says what its session says about approvals", async () => {

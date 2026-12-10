@@ -66,6 +66,9 @@ export interface RoomMessage {
    *  from before the To row and on a bot's reply (#2547). */
   addressed?: string[] | null;
   attachments?: RoomFile[];
+  /** A bot's answer: the commands and tools its turn ran (`more`: the session listed only its
+   *  newest ones); null when there were none or it is not known. */
+  tools?: { count: number; more: boolean } | null;
 }
 
 export interface Room {

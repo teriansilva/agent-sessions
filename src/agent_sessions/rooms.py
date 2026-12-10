@@ -34,7 +34,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 BUSY_TIMEOUT_MS = 5000
 
 #: Bounds on the room's own storage and transport. Not a budget: a room limits no session.
@@ -109,6 +109,7 @@ CREATE TABLE messages (
   dispatch TEXT,
   addressed TEXT,
   attachments TEXT,
+  tools TEXT,
   PRIMARY KEY (room, seq)
 ) WITHOUT ROWID;
 CREATE TABLE dispatches (
@@ -224,6 +225,10 @@ def _ensure_schema(p: Path) -> None:
                 # The turn of the bot's session the message ended up in, when it is not the one
                 # it was submitted as (Send now steers it into the running turn).
                 con.execute("ALTER TABLE dispatches ADD COLUMN turn TEXT")
+            if v in (1, 2, 3):
+                # v4 (#2547): how many commands and tools the turn behind a bot's answer ran,
+                # kept with the answer so the room can say so after the turn is history.
+                con.execute("ALTER TABLE messages ADD COLUMN tools TEXT")
             con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             con.execute("COMMIT")
         except BaseException:
@@ -388,6 +393,9 @@ def _message(r: sqlite3.Row) -> dict:
             {"stored": a["stored"], "name": n}
             for a, n in zip(files, _file_names(files), strict=True)
         ],
+        # A bot's answer: the commands and tools its turn ran, `{count, more}` (`more`: the
+        # session listed only its newest ones); None when there were none or it is not known.
+        "tools": json.loads(r["tools"]) if r["tools"] else None,
     }
 
 
@@ -1170,7 +1178,13 @@ def _reply_text(turn: dict) -> str:
     return reply or "[The bot finished without a message.]"
 
 
-def record_reply(did: str, text: str) -> bool:
+def _tools_of(turn: dict) -> dict | None:
+    """How many commands and tools a settled turn ran, as the session lists them."""
+    count = len(turn.get("tools") or [])
+    return {"count": count, "more": bool(turn.get("tools_truncated"))} if count else None
+
+
+def record_reply(did: str, text: str, tools: dict | None = None) -> bool:
     """Post the bot's answer as its message, once: the dispatch's ``reply_seq`` is the claim."""
     now = time.time()
     with _tx() as con:
@@ -1181,9 +1195,9 @@ def record_reply(did: str, text: str) -> bool:
         seq = room["next_seq"]
         con.execute("UPDATE rooms SET next_seq = ? WHERE id = ?", (seq + 1, d["room"]))
         con.execute(
-            "INSERT INTO messages (room, seq, author, text, ts, dispatch)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (d["room"], seq, d["target"], text, now, did),
+            "INSERT INTO messages (room, seq, author, text, ts, dispatch, tools)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (d["room"], seq, d["target"], text, now, did, json.dumps(tools) if tools else None),
         )
         # The bot's own answer is held by the dispatch it answers: nothing hands it back.
         ranges = json.loads(d["ranges"]) + [[seq, seq]]
@@ -1406,7 +1420,7 @@ async def _observe(d: dict, *, expect: tuple[str, ...] = (SENT, QUEUED)) -> None
             await asyncio.to_thread(_settle, did, expect, state=moved, turn_state=state)
         return
     if state == "completed":
-        await asyncio.to_thread(record_reply, did, _reply_text(turn))
+        await asyncio.to_thread(record_reply, did, _reply_text(turn), _tools_of(turn))
     elif turn.get("not_sent"):
         await asyncio.to_thread(
             _settle, did, expect, state=NOT_SENT, recorded=1, turn_state=state,

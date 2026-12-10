@@ -1069,7 +1069,7 @@ def test_a_store_written_by_the_first_build_gains_the_skip_choice_and_keeps_its_
     con.execute("ALTER TABLE members DROP COLUMN skip")
     for table, col in (
         ("messages", "addressed"), ("messages", "attachments"), ("dispatches", "attachments"),
-        ("dispatches", "turn"),
+        ("dispatches", "turn"), ("messages", "tools"),
     ):  # fmt: skip
         con.execute(f"ALTER TABLE {table} DROP COLUMN {col}")
     con.execute("PRAGMA user_version=1")
@@ -1235,7 +1235,7 @@ def test_a_store_written_before_the_to_row_gains_its_columns_and_keeps_its_messa
     con = sqlite3.connect(rooms.db_path())
     for table, col in (
         ("messages", "addressed"), ("messages", "attachments"), ("dispatches", "attachments"),
-        ("dispatches", "turn"),
+        ("dispatches", "turn"), ("messages", "tools"),
     ):  # fmt: skip
         con.execute(f"ALTER TABLE {table} DROP COLUMN {col}")
     con.execute("PRAGMA user_version=2")
@@ -1597,6 +1597,51 @@ def test_send_again_names_the_new_attempt_as_the_turn(session):
     session.answer = "sent"
     again = _run(rooms.send_again(rid, did))
     assert again["turn"] == again["attempt"] != did
+
+
+def test_a_bots_answer_keeps_how_many_commands_and_tools_its_turn_ran(session):
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    rooms.post(rid, "go", to=[a["id"]])
+    _run(rooms.pass_once())
+    key, op, _ = session.submits[0]
+    session.turns[key][op].update(
+        tools=[{"id": "1"}, {"id": "2"}, {"id": "3"}], tools_truncated=True
+    )
+    session.finish(key, op, "done")
+    _run(rooms.pass_once())
+    mine, answer = rooms.page(rid)["messages"]
+    assert mine["tools"] is None
+    assert answer["text"] == "done" and answer["tools"] == {"count": 3, "more": True}
+
+
+def test_an_answer_from_a_turn_without_tools_says_nothing_about_tools(session):
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    rooms.post(rid, "go", to=[a["id"]])
+    _run(rooms.pass_once())
+    key, op, _ = session.submits[0]
+    session.finish(key, op, "done")
+    _run(rooms.pass_once())
+    assert rooms.page(rid)["messages"][-1]["tools"] is None
+
+
+def test_a_store_from_before_the_tools_count_gains_it_and_keeps_its_answers(session):
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    rooms.post(rid, "go", to=[a["id"]])
+    _run(rooms.pass_once())
+    key, op, _ = session.submits[0]
+    session.finish(key, op, "done")
+    _run(rooms.pass_once())
+    con = sqlite3.connect(rooms.db_path())
+    con.execute("ALTER TABLE messages DROP COLUMN tools")
+    con.execute("PRAGMA user_version=3")
+    con.commit()
+    con.close()
+    rooms.reset_schema_cache_for_test()
+    old = rooms.page(rid)["messages"][-1]
+    assert old["text"] == "done" and old["tools"] is None
 
 
 @pytest.mark.parametrize("how", ["skips", "unreadable"])

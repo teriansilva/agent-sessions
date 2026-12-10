@@ -246,6 +246,15 @@
 .fileRemove {
   min-width: 24px;
 }
+.did {
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.did a {
+  color: inherit;
+}
 .msgFiles {
   display: flex;
   flex-wrap: wrap;

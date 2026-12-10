@@ -13,6 +13,8 @@ import {
   sendLabel,
   addressedLine,
   botTone,
+  liveViews,
+  toolsLine,
   mentionAt,
   mergeDispatches,
   mergeMessages,
@@ -247,4 +249,45 @@ describe("who a message goes to (#2547)", () => {
     );
     expect(botTone(bot("pixel"), [d({ state: "sent", target: "m-quill" })])).toBe("ready");
   });
+});
+
+describe("which bots are shown live (#2547)", () => {
+  const members = new Map(
+    ["pixel", "quill", "ledger", "atlas"].map((n) => [`m-${n}`, bot(n)] as const),
+  );
+  test("one view per bot session: the turn it works on before one that waits", () => {
+    const out = liveViews(
+      [
+        d({ id: "q", seq: 1, state: "queued", turn: "t-queued" }),
+        d({ id: "s", seq: 2, state: "sent", turn: "t-sent" }),
+      ],
+      members,
+    );
+    expect([...out]).toEqual([["s", { key: "agent:pixel", turn: "t-sent" }]]);
+  });
+  test("at most three sessions, oldest message first; the rest keep their status line", () => {
+    const open = ["pixel", "quill", "ledger", "atlas"].map((n, i) =>
+      d({ id: `d${i}`, seq: 4 - i, target: `m-${n}`, state: "sent", turn: `t${i}` }),
+    );
+    expect([...liveViews(open, members).keys()]).toEqual(["d3", "d2", "d1"]);
+    expect(liveViews(open, members, 1).size).toBe(1);
+  });
+  test("nothing to show for a message still on its way, not sent, or with no turn named", () => {
+    const open = [
+      d({ id: "a", state: "pending", turn: "t" }),
+      d({ id: "b", state: "not_sent", turn: "t" }),
+      d({ id: "c", state: "uncertain", turn: "t" }),
+      d({ id: "e", state: "sent" }),
+      d({ id: "f", state: "sent", turn: "t", target: "m-nobody" }),
+    ];
+    expect(liveViews(open, members).size).toBe(0);
+  });
+});
+
+test("a bot's answer says how many commands and tools its turn ran", () => {
+  const m = { seq: 2, author: "m-pixel", text: "done", ts: 1, dispatch: "d1" };
+  expect(toolsLine({ ...m, tools: { count: 12, more: false } })).toBe("12 commands & tools");
+  expect(toolsLine({ ...m, tools: { count: 40, more: true } })).toBe("Latest 40 commands & tools");
+  expect(toolsLine({ ...m, tools: null })).toBeNull();
+  expect(toolsLine(m)).toBeNull();
 });

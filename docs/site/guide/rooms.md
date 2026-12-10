@@ -84,6 +84,19 @@ A bot gets the conversation since it last answered, then your message. Its answe
 room as its own message. If a bot writes `@quill` in its answer, nothing happens: only a person's
 message can address a bot.
 
+While a bot works on your message, the room shows its turn the way the bot's own session does:
+the commands and tools it runs (collapsed to a count, open it for the list), the working line, and
+its answer as it is written. If the bot asks before it uses a tool, the request appears there with
+the same **Approve** and **Reject** choices as in its session, and you can answer it in the room.
+**Interrupt** stops that turn, and a message waiting behind the bot's current turn offers **Send
+now**. The bot's background work is listed under it.
+
+When the bot has answered, its answer keeps a line saying how many commands and tools it ran,
+with a link to its session, where the full list is.
+
+A room shows up to three bots live at a time, and only while the room is on screen. Further bots
+that are working show one status line each; **Open its session** shows everything.
+
 Under your message you see what became of it for each bot you addressed:
 
 | Shown | Meaning | What you can do |
