@@ -89,6 +89,11 @@ for (const login of [
     await expect(panel).toContainText(login.says);
     await expect.poll(() => sockets).toEqual([`/ws/agent-accounts/${SOURCE.source}/${login.account}/signin`]);
     await expect(page).toHaveURL(new RegExp(`/s/${ENGINE}/${ID}$`));
+    // Simple: the link, its Copy, the code field. The vendor's raw output waits behind Details.
+    await expect(panel.getByRole("link", { name: /Sign in at claude\.ai/ })).toBeVisible();
+    await expect(panel.getByLabel("Code from the sign-in page")).toBeVisible();
+    await expect(panel.getByRole("log", { name: "Sign-in output" })).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "Details" })).toBeVisible();
     const panelBox = await panel.boundingBox();
     expect(panelBox!.x + panelBox!.width).toBeLessThanOrEqual((page.viewportSize()?.width ?? 0) + 1);
     await page.screenshot({ path: testInfo.outputPath(`signin-in-place-${login.account}.png`), fullPage: true });

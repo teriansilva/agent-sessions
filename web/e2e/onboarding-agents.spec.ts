@@ -316,8 +316,8 @@ test("a live inline sign-in is never closed silently: Close and closing setup as
   await flow.getByRole("button", { name: "Review installation" }).click();
   await flow.getByRole("button", { name: "Install", exact: true }).click();
   await flow.getByRole("button", { name: "Start sign-in" }).click();
-  // #2106: the sign-in shows as text; its terminal sits behind "Show as terminal".
-  const terminal = flow.getByRole("log", { name: "Sign-in output" });
+  // The live sign-in: its link up front (the raw output folds away behind Details).
+  const terminal = flow.getByRole("link", { name: /Sign in at example\.com/ });
   await expect(terminal).toBeVisible();
   await expect.poll(() => m.sockets.opened).toBe(1);
 

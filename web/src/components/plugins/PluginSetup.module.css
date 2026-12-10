@@ -42,6 +42,10 @@ textarea.input { min-height: 180px; resize: vertical; }
 .outputText p { margin: 0 0 4px; white-space: pre-wrap; }
 .outputText a { color: var(--accent-text); word-break: break-all; }
 .quiet { color: var(--text-2); }
+/* The details toggle sits at the start of its line, not stretched across the grid. */
+.output > .textButton { justify-self: start; padding: 0; }
+/* A device sign-in's one-time code: large and selectable, to read off and type on the vendor's page. */
+.info .code { display: inline; margin-left: 6px; font: 600 var(--fs-row) var(--font-mono); letter-spacing: .12em; user-select: all; }
 /* Kept laid out (xterm measures its cells) but off-screen and out of the accessibility tree. */
 .terminalHidden { position: absolute; left: -10000px; top: 0; width: 760px; height: 320px; overflow: hidden; visibility: hidden; }
 .info { margin: 0; padding: 12px 14px; border-left: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--bg-2)); line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }

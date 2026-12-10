@@ -83,10 +83,7 @@ export function SigninLink({ agent, label, sessionKey }: { agent: string; label:
   };
   return (
     <div data-testid="structured-signin-terminal">
-      <p className={chat.note}>
-        Signing in {who}. Approve it in the browser tab that opens. BattleLab then keeps this login
-        for its sessions for a year, so it no longer expires every day.
-      </p>
+      <p className={chat.note}>Signing in {who}.</p>
       {login && (
         <SignInTerminal target={accountSignIn(agent, login.account)} onEnded={() => void ended(login.account)} />
       )}

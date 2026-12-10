@@ -99,3 +99,17 @@ export function expectsLoopbackCallback(lines: readonly string[]): boolean {
   }
   return false;
 }
+
+/** A one-time code the vendor asks the operator to type on its sign-in page (Codex's
+ *  `login --device-auth`, GitHub's device flow): two groups of 4–5 capitals or digits joined by a
+ *  dash, outside any link. The last one printed wins (a retry prints a new code); none → null.
+ *  The sign-in panel shows it beside the link, so its raw output can stay folded away. */
+export function deviceCode(lines: readonly string[]): string | null {
+  let found: string | null = null;
+  for (const line of lines) {
+    for (const match of line.replace(URL_RE, " ").matchAll(/(?<![A-Za-z0-9-])[A-Z0-9]{4,5}-[A-Z0-9]{4,5}(?![A-Za-z0-9-])/g)) {
+      found = match[0];
+    }
+  }
+  return found;
+}

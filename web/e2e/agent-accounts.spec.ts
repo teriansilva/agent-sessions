@@ -241,10 +241,13 @@ test("adding an account opens the vendor's sign-in on that account's socket; clo
   expect(calls.find((c) => c.method === "POST" && c.path === `/api/agent-accounts/${CLAUDE.id}`)?.body).toEqual({ label: "Max 3" });
   const row = s.getByTestId("account-a-33333333");
   const output = row.getByRole("log", { name: "Sign-in output" });
-  await expect(output).toContainText("Paste code here if prompted");
   await expect.poll(() => sockets).toEqual([`/ws/agent-accounts/${CLAUDE.id}/a-33333333/signin`]);
-  await expect(row.getByRole("link", { name: /Open the sign-in link · claude\.ai/ })).toBeVisible();
+  await expect(row.getByRole("link", { name: /Sign in at claude\.ai/ })).toBeVisible();
   await expect(row.getByRole("button", { name: "Copy link" })).toBeVisible();
+  // The vendor's raw output is one tap away, not in the way.
+  await expect(output).toHaveCount(0);
+  await row.getByRole("button", { name: "Details" }).click();
+  await expect(output).toContainText("Paste code here if prompted");
   // #2106: a loopback address pasted here is delivered to THIS account's sign-in.
   const callback = "http://127.0.0.1:35067/callback?code=c&state=s";
   await row.getByLabel("Code from the sign-in page").fill(callback);

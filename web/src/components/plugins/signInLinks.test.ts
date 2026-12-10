@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectsLoopbackCallback, isLoopbackAddress, lastUrl, linkSegments, safeSignInUrl, screenLines } from "./signInLinks";
+import { deviceCode, expectsLoopbackCallback, isLoopbackAddress, lastUrl, linkSegments, safeSignInUrl, screenLines } from "./signInLinks";
 
 const buffer = (rows: [string, boolean][]) => ({
   length: rows.length,
@@ -71,5 +71,17 @@ describe("the sign-in output as text (#2106)", () => {
     expect(isLoopbackAddress("http://127.0.0.1/callback")).toBe(false);
     expect(isLoopbackAddress("http://127.0.0.1.evil.example:80/")).toBe(false);
     expect(isLoopbackAddress("abc123#state")).toBe(false);
+  });
+
+  it("finds a device sign-in's one-time code, never a piece of a link", () => {
+    expect(deviceCode([
+      "1. Open this link in your browser and sign in to your account",
+      "   https://auth.openai.com/codex/device",
+      "2. Enter this one-time code (expires in 15 minutes)",
+      "   7XQM-2K9PD",
+    ])).toBe("7XQM-2K9PD");
+    expect(deviceCode(["First copy your one-time code: ABCD-1234", "then ABCD-5678"])).toBe("ABCD-5678");
+    expect(deviceCode(["https://claude.ai/oauth/authorize?code=true&state=ABCD-1234"])).toBeNull();
+    expect(deviceCode(["Paste code here if prompted >", "UTF-8 ready", "abcd-1234", "X-ABCD-1234-Y"])).toBeNull();
   });
 });

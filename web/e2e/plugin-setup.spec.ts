@@ -273,7 +273,7 @@ test("a failed sign-in keeps the vendor's last screen, opens its link and sends 
   });
   await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
   await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
-  const open = page.getByRole("link", { name: /Open the sign-in link · claude\.com/ });
+  const open = page.getByRole("link", { name: /Sign in at claude\.com/ });
   await expect(open).toHaveAttribute("href", url);
   await expect(open).toHaveAttribute("rel", /noopener/);
   await page.getByLabel("Code from the sign-in page").fill("abc123#state");
@@ -281,7 +281,7 @@ test("a failed sign-in keeps the vendor's last screen, opens its link and sends 
   await expect.poll(() => received.join("")).toBe("abc123#state\r");
   // The vendor's own reason stays on screen after the command ends.
   const output = page.getByRole("log", { name: "Sign-in output" });
-  await expect(page.getByRole("status").filter({ hasText: "The sign-in command ended" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "The sign-in ended" })).toBeVisible();
   await expect(output).toContainText("Login failed: Request failed with status code 400");
   await expect(output).toContainText("— sign-in ended —");
   await expect(page.getByRole("button", { name: "Start sign-in", exact: true })).toBeEnabled();
@@ -313,7 +313,7 @@ test("a sign-in survives a lost connection: the terminal reattaches and keeps it
   // Same screen, no "ended": the first attempt's text is still there and the code field is live.
   await expect(terminal).toContainText("Open the link");
   await expect(terminal).not.toContainText("sign-in ended");
-  await expect(page.getByRole("status").filter({ hasText: "The sign-in command ended" })).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "The sign-in ended" })).toHaveCount(0);
   await expect(page.getByTestId("signin-reconnecting")).toHaveCount(0);
   await page.getByLabel("Code from the sign-in page").fill("code-after-return");
   await page.getByRole("button", { name: "Send to sign-in" }).click();
@@ -955,6 +955,10 @@ async function loopbackSignin(page: Page) {
 
 test("a loopback sign-in reads as text and finishes from the pasted address (#2106)", async ({ page }, testInfo) => {
   const { typed, callbacks, refuseNext } = await loopbackSignin(page);
+  // With a link to act on, the vendor's raw output is folded away behind Details.
+  await expect(page.getByRole("link", { name: /Sign in at github\.com/ })).toBeVisible();
+  await expect(page.getByRole("log", { name: "Sign-in output" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Details" }).click();
   const output = page.getByRole("log", { name: "Sign-in output" });
   await expect(output).toContainText("Signing in to GitHub.com...");
   await expect(output).toContainText("Waiting for authorization...");
@@ -967,7 +971,7 @@ test("a loopback sign-in reads as text and finishes from the pasted address (#21
   // The raw terminal is hidden, not gone.
   await expect(page.getByLabel("Temporary vendor sign-in terminal")).toBeHidden();
 
-  await expect(page.getByTestId("signin-loopback")).toContainText("finishes on your BattleLab machine");
+  await expect(page.getByTestId("signin-loopback")).toContainText("won’t load");
   const field = page.getByLabel("Address your browser ended on");
   const finish = page.getByRole("button", { name: "Finish sign-in" });
   for (const target of [field, finish]) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
@@ -989,7 +993,7 @@ test("a loopback sign-in reads as text and finishes from the pasted address (#21
 test("Copy link copies the sign-in link, and offers it selected where the clipboard is refused (#2106)", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await loopbackSignin(page);
-  const open = page.getByRole("link", { name: /Open the sign-in link · github\.com/ });
+  const open = page.getByRole("link", { name: /Sign in at github\.com/ });
   await expect(open).toHaveAttribute("href", LOOPBACK_URL);
   const copy = page.getByRole("button", { name: "Copy link" });
   expect((await copy.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
@@ -1038,4 +1042,27 @@ test("a code pasted into the code field still reaches the vendor; a pasted loopb
   await page.getByRole("button", { name: "Show as terminal" }).click();
   await expect(page.getByLabel("Temporary vendor sign-in terminal")).toBeVisible();
   await expect(page.getByRole("button", { name: "Show as text" })).toHaveAttribute("aria-pressed", "true");
+});
+
+// A device sign-in (Codex's `login --device-auth`) shows a one-time code to type on the vendor's
+// page. With the raw output folded away, the code is shown up front, beside the link, and the
+// paste-a-code field (which it never needs) folds into Details.
+test("a device sign-in shows its one-time code up front, the raw output folded", async ({ page }, testInfo) => {
+  const m = await fixture(page, true);
+  await page.routeWebSocket(/\/ws\/plugins\/signin\//, ws => {
+    m.data.operations.find(o => ws.url().endsWith(o.id))!.state = "running";
+    ws.send(Buffer.from("Follow these steps to sign in with ChatGPT:\r\n\r\n1. Open this link in your browser and sign in to your account\r\n   https://auth.openai.com/codex/device\r\n\r\n2. Enter this one-time code (expires in 15 minutes)\r\n   7XQM-2K9PD\r\n"));
+  });
+  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
+  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+  await expect(page.getByRole("link", { name: /Sign in at auth\.openai\.com/ })).toHaveAttribute("href", "https://auth.openai.com/codex/device");
+  await expect(page.getByTestId("signin-device-code")).toContainText("7XQM-2K9PD");
+  await expect(page.getByRole("log", { name: "Sign-in output" })).toHaveCount(0);
+  await expect(page.getByLabel("Code from the sign-in page")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("signin-device-code.png"), fullPage: true });
+  await page.getByRole("button", { name: "Details" }).click();
+  await expect(page.getByRole("log", { name: "Sign-in output" })).toContainText("Follow these steps");
+  await expect(page.getByLabel("Code from the sign-in page")).toBeVisible();
+  await page.getByRole("button", { name: "Hide details" }).click();
+  await expect(page.getByRole("log", { name: "Sign-in output" })).toHaveCount(0);
 });
