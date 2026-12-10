@@ -239,11 +239,18 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         _user: str = Depends(logged_in),
         _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
-        body = await _body(request, {"text"})
+        body = await _body(request, {"text", "to", "attachments"})
         if body is None:
             return _json({"detail": "{text} is required"}, 422)
         try:
-            out = await asyncio.to_thread(rooms.post, rid, body.get("text"))
+            out = await asyncio.to_thread(
+                lambda: rooms.post(
+                    rid,
+                    body.get("text", ""),
+                    to=body.get("to"),
+                    attachments=body.get("attachments"),
+                )
+            )
         except rooms.RoomError as e:
             return _fail(e)
         if out["dispatches"]:

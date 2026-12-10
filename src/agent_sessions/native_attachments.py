@@ -49,8 +49,13 @@ def _digest(stored: str) -> str:
     return digest.hexdigest()
 
 
-def admit(names, *, images: bool) -> list[dict]:
-    """Admit a mixed list; native pictures retain their existing format and size validation."""
+def admit(names, *, images: bool, expected: dict[str, str] | None = None) -> list[dict]:
+    """Admit a mixed list; native pictures retain their existing format and size validation.
+
+    ``expected`` (#2547): upload name → the sha256 the caller froze earlier (a room hashes a
+    file when its message is posted). A file whose bytes are not those any more is refused here,
+    so the identity the journal binds is the one the caller meant, never whatever is on disk
+    now. Every name must be in it."""
     if names is None:
         return []
     if not isinstance(names, list) or len(names) > MAX_ATTACHMENTS:
@@ -64,6 +69,10 @@ def admit(names, *, images: bool) -> list[dict]:
             out.extend(native_images.admit([stored]))
         else:
             out.append({"stored": stored, "sha256": _digest(stored), "mime": FILE_MIME})
+    if expected is not None:
+        for item in out:
+            if expected.get(item["stored"]) != item["sha256"]:
+                raise AttachmentError("an attached file changed since it was posted")
     return out
 
 

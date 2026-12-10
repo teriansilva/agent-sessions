@@ -6,7 +6,13 @@ import {
   approvalsLine,
   botStatus,
   dispatchLine,
-  insertMention,
+  dropMention,
+  fileName,
+  mentioned,
+  recipients,
+  sendLabel,
+  addressedLine,
+  botTone,
   mentionAt,
   mergeDispatches,
   mergeMessages,
@@ -136,16 +142,10 @@ describe("mention completion", () => {
     expect(mentionAt(text, caret)).toEqual(expected);
   });
 
-  test("completing the partial mention replaces it", () => {
-    expect(insertMention("hi @pi", 6, "pixel")).toEqual({ text: "hi @pixel ", caret: 10 });
-    expect(insertMention("hi @pi there", 6, "pixel")).toEqual({
-      text: "hi @pixel there",
-      caret: 10,
-    });
-  });
-  test("with no partial it is inserted at the caret, spaced", () => {
-    expect(insertMention("", 0, "pixel")).toEqual({ text: "@pixel ", caret: 7 });
-    expect(insertMention("look", 4, "pixel")).toEqual({ text: "look @pixel ", caret: 12 });
+  test("picking a bot for the partial mention takes the partial out of the text", () => {
+    expect(dropMention("hi @pi", 6)).toEqual({ text: "hi ", caret: 3 });
+    expect(dropMention("hi @pi there", 6)).toEqual({ text: "hi there", caret: 3 });
+    expect(dropMention("hello", 5)).toEqual({ text: "hello", caret: 5 });
   });
   test("suggestions are every bot, or those the partial starts", () => {
     const all = [bot("pixel"), bot("quill"), bot("Pilot")];
@@ -194,4 +194,57 @@ test("how a bot treats tool requests is what its session says, and unknown is sa
   expect(approvalsLine({ ...m, skip_approvals: false })).toBe("asks you before tools");
   expect(approvalsLine({ ...m, skip_approvals: null })).toBe("approvals unknown");
   expect(approvalsLine(m)).toBe("asks you before tools");
+});
+
+describe("who a message goes to (#2547)", () => {
+  const all = [bot("pixel"), bot("quill"), bot("Pilot")];
+  test("a typed @nick names a bot whatever its case, each once, in the order typed", () => {
+    expect(mentioned("@quill then @PIXEL and @quill again", all)).toEqual(["m-quill", "m-pixel"]);
+    expect(mentioned("mail@pixel.example and @@pixel and @nobody", all)).toEqual([]);
+  });
+  test("a letter of any script before the @ makes it no mention, as on the server", () => {
+    // Hermes on #2571: JavaScript's \w is ASCII only, Python's is not. "café@pixel" must not
+    // promise a recipient the server will not dispatch to.
+    expect(mentioned("café@pixel и@quill 名@Pilot", all)).toEqual([]);
+    expect(mentioned("café @pixel", all)).toEqual(["m-pixel"]);
+    expect(mentionAt("café@pi", 7)).toBeNull();
+    expect(mentionAt("café @pi", 8)).toEqual({ start: 5, query: "pi" });
+  });
+  test("an upload's name keeps everything after its timestamp, a leading number included", () => {
+    expect(fileName("20261208-101500-plan.pdf")).toBe("plan.pdf");
+    expect(fileName("20261208-101500-123-plan.pdf")).toBe("123-plan.pdf");
+  });
+  test("the picked bots come first, then the ones the text names, each once", () => {
+    expect(recipients(["m-quill"], "@pixel and @quill", all)).toEqual(["m-quill", "m-pixel"]);
+  });
+  test("a picked bot that can't be addressed any more is not counted", () => {
+    expect(recipients(["m-gone", "m-pixel"], "", all)).toEqual(["m-pixel"]);
+  });
+  test("the send button says what will happen", () => {
+    expect(sendLabel(0)).toBe("Post as a note");
+    expect(sendLabel(1)).toBe("Send to 1 bot");
+    expect(sendLabel(3)).toBe("Send to 3 bots");
+  });
+  test("a stored message says who it went to when its text does not", () => {
+    const names = new Map(all.map((m) => [m.id, m]));
+    const msg = { seq: 1, author: "me", ts: 1, dispatch: null };
+    expect(addressedLine({ ...msg, text: "go", addressed: ["m-pixel", "m-quill"] }, names)).toBe(
+      "to @pixel @quill",
+    );
+    expect(addressedLine({ ...msg, text: "@pixel go", addressed: ["m-pixel", "m-quill"] }, names)).toBe(
+      "to @quill",
+    );
+    expect(addressedLine({ ...msg, text: "@pixel go", addressed: ["m-pixel"] }, names)).toBeNull();
+    expect(addressedLine({ ...msg, text: "note", addressed: null }, names)).toBeNull();
+    expect(addressedLine({ ...msg, text: "old row" }, names)).toBeNull();
+  });
+  test("the dot says what a bot is doing for this room", () => {
+    expect(botTone(bot("pixel", { session_key: null }), [])).toBe("starting");
+    expect(botTone(bot("pixel"), [])).toBe("ready");
+    expect(botTone(bot("pixel"), [d({ state: "queued" })])).toBe("working");
+    expect(botTone(bot("pixel"), [d({ state: "sent", turn_state: "awaiting_approval" })])).toBe(
+      "needs",
+    );
+    expect(botTone(bot("pixel"), [d({ state: "sent", target: "m-quill" })])).toBe("ready");
+  });
 });

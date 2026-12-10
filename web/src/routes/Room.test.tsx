@@ -106,7 +106,8 @@ test("an empty room says so and offers to add a bot", async () => {
   open(room({ members: [room().members[0]] }), pageOf([]));
   expect(await screen.findByTestId("room-empty")).toHaveTextContent("Nobody else is here yet");
   expect(screen.getByTestId("room-add")).toBeInTheDocument();
-  expect(screen.queryByRole("group", { name: "Address a bot" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "To" })).toBeNull();
+  expect(screen.getByTestId("room-send")).toHaveTextContent("Post as a note");
 });
 
 test("a posted message is sent once and shows the bot working under it", async () => {
@@ -116,12 +117,14 @@ test("a posted message is sent once and shows the bot working under it", async (
     message: msg(1, ME, "@pixel what would you change?"),
     dispatches: [disp()],
   });
-  await userEvent.click(screen.getByRole("button", { name: "@pixel" }));
   const box = screen.getByTestId("room-box");
-  expect(box).toHaveValue("@pixel ");
-  await userEvent.type(box, "what would you change?{Enter}");
+  await userEvent.type(box, "@pixel what would you change?");
+  // Named in the text: the chip shows it, and the button says where the message goes.
+  expect(screen.getByRole("button", { name: "@pixel" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByTestId("room-send")).toHaveTextContent("Send to 1 bot");
+  await userEvent.type(box, "{Enter}");
   await waitFor(() => expect(mocked.postRoomMessage).toHaveBeenCalledTimes(1));
-  expect(mocked.postRoomMessage).toHaveBeenCalledWith(RID, "@pixel what would you change?");
+  expect(mocked.postRoomMessage).toHaveBeenCalledWith(RID, "@pixel what would you change?", [], []);
   const article = (await screen.findByText("@pixel what would you change?")).closest("article")!;
   expect(article.querySelector('[data-dispatch="sent"]')).not.toBeNull();
   expect(box).toHaveValue("");
@@ -180,8 +183,9 @@ test("an archived room is read-only: no composer, no Add a bot; Restore and Dele
 
 test("removing a bot asks first and says its session stays", async () => {
   open(room(), pageOf([]));
-  await userEvent.click(await screen.findByRole("button", { name: "Remove from room" }));
-  const dialog = await screen.findByRole("dialog");
+  await userEvent.click(await screen.findByRole("button", { name: "Options for @pixel" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Remove from room" }));
+  const dialog = await screen.findByRole("dialog", { name: /Remove @pixel/ });
   expect(dialog).toHaveTextContent("Its session stays in Sessions");
   expect(mocked.removeRoomBot).not.toHaveBeenCalled();
   mocked.removeRoomBot.mockResolvedValue(undefined as never);
@@ -338,13 +342,148 @@ test("a send that is acknowledged late clears what was sent, not what was typed 
   mocked.postRoomMessage.mockImplementation(() => new Promise((r) => (ack = r)));
   const box = screen.getByTestId("room-box");
   await userEvent.type(box, "first thought{Enter}");
-  await waitFor(() => expect(mocked.postRoomMessage).toHaveBeenCalledWith(RID, "first thought"));
+  await waitFor(() => expect(mocked.postRoomMessage).toHaveBeenCalledWith(RID, "first thought", [], []));
   await userEvent.type(box, " and a second one");
   await act(async () => ack({ message: msg(1, ME, "first thought"), dispatches: [] }));
   expect(box).toHaveValue("and a second one");
   expect(mocked.postRoomMessage).toHaveBeenCalledTimes(1);
 });
 
+
+// ── To, and the people list (#2547) ─────────────────────────────────────────────────────────
+
+const QUILL = "m_quill";
+const two = (over: Partial<Room> = {}): Room => {
+  const base = room();
+  return room({
+    members: [
+      ...base.members,
+      { ...base.members[1], id: QUILL, nickname: "quill", session_key: "claude:quill-session" },
+    ],
+    ...over,
+  });
+};
+
+test("a bot picked in To gets the message with no @ typed, and stays picked for the next", async () => {
+  open(two(), pageOf([]));
+  await screen.findByTestId("room-empty");
+  const chip = screen.getByRole("button", { name: "@quill" });
+  expect(chip).toHaveAttribute("aria-pressed", "false");
+  await userEvent.click(chip);
+  expect(chip).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByTestId("room-send")).toHaveTextContent("Send to 1 bot");
+  mocked.postRoomMessage.mockResolvedValue({
+    message: { ...msg(1, ME, "what do you think?"), addressed: [QUILL] },
+    dispatches: [disp({ target: QUILL })],
+  });
+  await userEvent.type(screen.getByTestId("room-box"), "what do you think?{Enter}");
+  await waitFor(() =>
+    expect(mocked.postRoomMessage).toHaveBeenCalledWith(RID, "what do you think?", [QUILL], []),
+  );
+  // The transcript says who it went to: the text names nobody.
+  const article = (await screen.findByText("what do you think?")).closest("article")!;
+  expect(article).toHaveTextContent("to @quill");
+  expect(screen.getByRole("button", { name: "@quill" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByTestId("room-send")).toHaveTextContent("Send to 1 bot");
+});
+
+test("picked and named bots are counted together, and a pick can be let go", async () => {
+  open(two(), pageOf([]));
+  await screen.findByTestId("room-empty");
+  await userEvent.click(screen.getByRole("button", { name: "@quill" }));
+  await userEvent.type(screen.getByTestId("room-box"), "@pixel too");
+  expect(screen.getByTestId("room-send")).toHaveTextContent("Send to 2 bots");
+  // Named in the text: the chip shows it, and only the text can take it back.
+  expect(screen.getByRole("button", { name: "@pixel" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "@quill" }));
+  expect(screen.getByTestId("room-send")).toHaveTextContent("Send to 1 bot");
+});
+
+test("typing @ and part of a nickname offers the matching bots; choosing one picks it", async () => {
+  open(two(), pageOf([]));
+  await screen.findByTestId("room-empty");
+  const box = screen.getByTestId("room-box");
+  await userEvent.type(box, "look @qu");
+  expect(screen.queryByRole("button", { name: "@pixel" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "@quill" }));
+  expect(box).toHaveValue("look ");
+  expect(screen.getByRole("button", { name: "@quill" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "@pixel" })).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a message with nobody picked and nobody named is posted as a note", async () => {
+  open(two(), pageOf([]));
+  await screen.findByTestId("room-empty");
+  expect(screen.getByTestId("room-send")).toHaveTextContent("Post as a note");
+  mocked.postRoomMessage.mockResolvedValue({ message: msg(1, ME, "remember this"), dispatches: [] });
+  await userEvent.type(screen.getByTestId("room-box"), "remember this{Enter}");
+  await waitFor(() =>
+    expect(mocked.postRoomMessage).toHaveBeenCalledWith(RID, "remember this", [], []),
+  );
+});
+
+test("a picked bot that left meanwhile: the refusal is shown and the room is read again", async () => {
+  open(two(), pageOf([]));
+  await screen.findByTestId("room-empty");
+  await userEvent.click(screen.getByRole("button", { name: "@quill" }));
+  mocked.postRoomMessage.mockRejectedValue(
+    new ApiError(409, "a bot picked in To is not in this room any more"),
+  );
+  mocked.room.mockResolvedValue(room()); // quill is gone
+  await userEvent.type(screen.getByTestId("room-box"), "hello{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("not in this room any more");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "@quill" })).toBeNull());
+  expect(screen.getByTestId("room-box")).toHaveValue("hello"); // nothing typed is lost
+  expect(screen.getByTestId("room-send")).toHaveTextContent("Post as a note");
+});
+
+test("people are slim rows; a bot's options are in its menu, which exists only while open", async () => {
+  open(two(), pageOf([]));
+  const list = await screen.findByTestId("room-people");
+  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+  expect(within(list).queryByRole("button", { name: "Remove from room" })).toBeNull();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Options for @quill" }));
+  const menu = await screen.findByRole("menu");
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((i) => i.textContent),
+  ).toEqual([
+    "Open its session",
+    expect.stringContaining("Answer only me"),
+    "Remove from room",
+  ]);
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
+  expect(screen.getByRole("button", { name: "Options for @quill" })).toHaveFocus();
+});
+
+test("who a bot answers is changed from its menu", async () => {
+  open(two(), pageOf([]));
+  await userEvent.click(await screen.findByRole("button", { name: "Options for @quill" }));
+  mocked.patchRoomBot.mockResolvedValue(undefined as never);
+  await userEvent.click(await screen.findByRole("menuitem", { name: /Answer only me/ }));
+  await waitFor(() =>
+    expect(mocked.patchRoomBot).toHaveBeenCalledWith(RID, QUILL, { answers_to: "only_me" }),
+  );
+});
+
+test("a right click on a bot's row opens the same menu", async () => {
+  open(two(), pageOf([]));
+  const row = (await screen.findByTestId("room-people")).querySelector('[data-bot="pixel"]')!;
+  await userEvent.pointer({ keys: "[MouseRight]", target: row });
+  expect(await screen.findByRole("menu", { name: "Options for @pixel" })).toBeInTheDocument();
+});
+
+test("in an archived room a bot's menu only opens its session", async () => {
+  open(two({ archived: 1_800_000_500 }), pageOf([msg(1, ME, "notes")]));
+  await userEvent.click(await screen.findByRole("button", { name: "Options for @pixel" }));
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+    "Open its session",
+  ]);
+});
 
 test("after archive and restore the bot still says what its session says about approvals", async () => {
   // Hermes on #2546: a mutation's response must never put "asks first" back on a bot that

@@ -57,6 +57,21 @@ def test_any_document_is_bound_and_delivered_by_server_owned_path(uploads, name)
     assert images == []
 
 
+def test_admission_against_frozen_hashes_refuses_bytes_that_are_not_those(uploads):
+    # #2547: a caller that froze a file's hash earlier gets that file or a refusal.
+    stored, path = uploads("plan.pdf")
+    frozen = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert (
+        native_attachments.admit([stored], images=True, expected={stored: frozen})[0]["sha256"]
+        == frozen
+    )
+    with pytest.raises(native_attachments.AttachmentError, match="changed since it was posted"):
+        native_attachments.admit([stored], images=True, expected={})  # a name nobody froze
+    path.write_bytes(b"something else")
+    with pytest.raises(native_attachments.AttachmentError, match="changed since it was posted"):
+        native_attachments.admit([stored], images=True, expected={stored: frozen})
+
+
 def test_mixed_images_and_documents_and_clients_without_native_images(uploads):
     picture, picture_path = uploads("shot.png", PNG)
     document, document_path = uploads("brief.pdf")

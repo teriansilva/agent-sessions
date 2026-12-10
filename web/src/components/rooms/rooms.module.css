@@ -147,8 +147,7 @@
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
-.dacts,
-.memActs {
+.dacts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -174,23 +173,95 @@
   padding: var(--sp-3) var(--sp-4) var(--sp-3) 0;
   border-top: 1px solid var(--line);
 }
-.mentions {
+/* To: who the next message goes to. Chips stay picked; the row scrolls when a room is full. */
+.toRow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
   min-width: 0;
+  max-height: 104px;
+  overflow-y: auto;
 }
-.mention {
+.toLabel {
+  font: 500 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.toChip {
   composes: ghost compact from "../ui/actionButton.module.css";
   text-transform: none;
   letter-spacing: 0;
 }
+.toChip[aria-pressed="true"] {
+  border-color: var(--hud);
+  background: color-mix(in srgb, var(--hud) 14%, transparent);
+  color: var(--text-1);
+}
+.toChip:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.sentTo {
+  font: 400 var(--fs-meta) / 1.2 var(--font-mono);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
 .composeRow {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--sp-2);
   min-width: 0;
+}
+/* The tools take what is left; the bar folds what does not fit behind its own "…" button. */
+.composeTools {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 0;
+}
+.composeNote {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--fs-meta);
+  line-height: 1.3;
+  color: var(--warn-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composeNote:empty {
+  display: none;
+}
+.composeRow > button.micBtn {
+  flex: none;
+  width: 36px;
+  min-width: 36px;
+  padding-inline: 0;
+}
+.sendBtn {
+  flex: none;
+}
+.fileRemove {
+  min-width: 24px;
+}
+.msgFiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+}
+.msgImageBox {
+  display: block;
+  flex: none;
+  max-width: min(240px, 100%);
+}
+.msgImage {
+  display: block;
+  max-width: min(240px, 100%);
+  max-height: 180px;
+  object-fit: contain;
 }
 .box {
   flex: 1 1 auto;
@@ -212,37 +283,100 @@
   border-left: 1px solid var(--line);
   overflow-y: auto;
 }
-.mem {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--sp-1) var(--sp-2);
-  min-width: 0;
-  padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--line);
-  background: var(--bg-1);
-}
-.memName {
-  min-width: 0;
-  font: 600 var(--fs-row) / 1.2 var(--font-mono);
-  color: var(--text-1);
-  overflow-wrap: anywhere;
-}
-.memFacts,
-.memActs {
-  grid-column: 1 / -1;
-}
-.memFacts {
-  font-size: var(--fs-meta);
-  line-height: 1.4;
+/* People: one slim row each, like a user list. Options live in the row's ⋯ menu. */
+.peopleHead {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin: 0;
+  font: 500 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
   color: var(--text-2);
 }
-.answers {
-  flex: 1 1 180px;
+.peopleHead span {
+  color: var(--text-3);
+}
+.peopleNote {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.people {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.person {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--sp-1) 0 var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line);
+}
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.dot[data-tone="ready"] {
+  background: var(--status-up);
+}
+.dot[data-tone="working"] {
+  background: var(--hud);
+}
+.dot[data-tone="needs"] {
+  background: var(--status-degraded);
+}
+.personText {
+  display: grid;
+  flex: 1 1 auto;
   min-width: 0;
 }
-.answers select {
-  width: 100%;
+.personText b {
+  font: 600 var(--fs-row) / 1.3 var(--font-mono);
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.personText span {
+  display: -webkit-box;
+  font-size: var(--fs-meta);
+  line-height: 1.3;
+  color: var(--text-2);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.more {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.more:hover,
+.more[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--hud) 12%, transparent);
+  color: var(--text-1);
+}
+.more:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
 }
 
 /* ── Add a bot ─────────────────────────────────────────────────────────── */
@@ -318,7 +452,28 @@
   }
   .rowBtn,
   .rowDanger,
-  .mention {
+  .toChip {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .more {
+    width: 44px;
+    height: 44px;
+  }
+  .composeRow > button.micBtn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+  }
+  .composeTools button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .sendBtn {
+    min-height: 44px;
+  }
+  .fileRemove {
+    min-width: 44px;
     min-height: 44px;
   }
 }

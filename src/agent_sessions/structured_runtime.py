@@ -844,8 +844,12 @@ async def submit_turn(
     reply_to: str | None = None,
     no_relaunch: bool = False,
     preamble: str | None = None,
+    attachment_digests: dict[str, str] | None = None,
 ) -> dict:
     """``attachments``: upload names (#1332 Phase 3), admitted here before anything durable.
+    ``attachment_digests`` (#2547): upload name → the sha256 the caller froze before this call.
+    Admission refuses a file whose bytes are not those any more, so what the journal binds (and
+    handoff verifies again) is what the caller checked, with no gap in between.
     ``preamble``: agent-only text a shared user's turn carries (#2518, `share_guardrails`). It is
     journaled with the turn and joined to the words only at handoff, never shown as its text. A
     client that can't carry one refuses the turn: a shared turn is never delivered unguarded.
@@ -878,6 +882,7 @@ async def submit_turn(
                 native_attachments.admit,
                 attachments,
                 images=describe(engine, check_ready=False).images,
+                expected=attachment_digests,
             )
         except native_attachments.AttachmentError as exc:
             raise StructuredError(422, str(exc)) from None

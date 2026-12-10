@@ -42,6 +42,17 @@ export interface RoomDispatch {
   reply_seq: number | null;
   created: number;
   updated: number;
+  /** The operation id in use: the turn this message is in the bot's session (#2547). */
+  attempt?: string;
+  /** The turn that carries the message NOW: the attempt, unless the session moved it into
+   *  another turn (Send now). What the room shows of the bot's work is this turn's. */
+  turn?: string;
+}
+
+/** A file a message carries: its upload name and the name people see. */
+export interface RoomFile {
+  stored: string;
+  name: string;
 }
 
 export interface RoomMessage {
@@ -51,6 +62,10 @@ export interface RoomMessage {
   ts: number;
   /** The dispatch this message answers (a bot's reply), else null. */
   dispatch: string | null;
+  /** The bots it was addressed to (member ids, To first, then mentions); null on a message
+   *  from before the To row and on a bot's reply (#2547). */
+  addressed?: string[] | null;
+  attachments?: RoomFile[];
 }
 
 export interface Room {

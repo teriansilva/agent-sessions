@@ -1,8 +1,8 @@
 # Rooms
 
 A room is one conversation that you and several agents share. You add agents as **bots**, give each
-a nickname, and address them by it. A bot answers only when someone addresses it; bots never give
-each other work.
+a nickname, and choose who a message goes to. A bot answers only when someone addresses it; bots
+never give each other work.
 
 Open **Sessions → Rooms**.
 
@@ -31,7 +31,8 @@ Each bot is an ordinary API session. It appears in **Sessions** with its full hi
 ## Tool approvals
 
 A bot asks you before it uses a tool, and you answer in its session. If you would rather not be
-asked, choose **Skips approvals** when you add the bot, or **Skip approvals…** on the bot later.
+asked, choose **Skips approvals** when you add the bot, or **Skip approvals…** in the bot's menu
+later.
 The bot then runs commands and changes files without asking first, with your login, in the folder
 it works in.
 
@@ -49,9 +50,35 @@ time. Searching for a bot's nickname or its room's title finds its session too.
 
 ## Talk to a bot
 
-Write `@` and the nickname anywhere in your message: `@pixel what would you change on this page?`
-The chips above the message box insert a nickname for you. You can address several bots in one
-message. A message without a nickname is for the people in the room, and no bot answers it.
+The **To** row above the message box lists the room's bots. Pick the ones your message is for;
+they stay picked for your next message until you let them go. The send button says what will
+happen: **Send to 2 bots**, or **Post as a note** when nobody is picked. A note is for the people
+in the room, and no bot answers it.
+
+You can also type `@` and a nickname anywhere in the message: `@pixel what would you change on
+this page?` A bot named this way gets that one message. While you type `@` and the start of a
+nickname, the To row shows the matching bots; choosing one picks it.
+
+Under a message that names nobody in its text, the room shows who it went to.
+
+### Files, templates, sent messages, voice
+
+The message box has the same tools as an API session's:
+
+- **Attach files** (the paperclip), or paste a file or a screenshot into the box. A message
+  carries up to 4 files of up to 25 MB each, and may consist of files alone. The files go to the
+  bots the message is addressed to. A bot that reads the message later as part of the
+  conversation gets the file names, not the files.
+- **Use a template** fills in one of your saved templates and inserts it into the box; you still
+  choose who it goes to and press send. A template with a secret field cannot be inserted here.
+- **Sent messages** appears once you have sent something from this device. It lists your recent
+  messages; **Restore** puts one back into the box with its files. Use it when a message went
+  missing.
+- **Hold to talk** (the microphone, where the browser supports it) dictates into the box. Send
+  waits until the last words have landed.
+
+If a file changes or is deleted after you posted the message and before a bot got it, that bot
+shows **Not sent** with the file's name; nothing else is handed over in its place.
 
 A bot gets the conversation since it last answered, then your message. Its answer appears in the
 room as its own message. If a bot writes `@quill` in its answer, nothing happens: only a person's
@@ -72,9 +99,20 @@ Under your message you see what became of it for each bot you addressed:
 BattleLab never sends a message a second time by itself. **Send again** is always your decision,
 and it is offered only where the bot did not get the message.
 
+## The people list
+
+Everyone in the room is listed beside the conversation (below it on a phone). The dot next to a
+bot shows what it is doing for this room: ready, working, or waiting for your answer to a tool
+request. The line under its name says the same in words, with its agent and how it treats tool
+requests.
+
+A bot's options are in its **⋯** menu, which a right click on the row opens too: **Open its
+session**, who it answers, **Skip approvals…**, and **Remove from room**.
+
 ## Remove a bot, archive, delete
 
-- **Remove from room** takes the bot out of the room. Its session and history stay in Sessions.
+- **Remove from room** (in the bot's menu) takes the bot out of the room. Its session and history
+  stay in Sessions.
 - **Archive** makes the room read-only; messages still waiting for a bot are not sent.
   **Restore** brings it back.
 - **Delete** is offered for an archived room and removes its messages for good. The bots'
@@ -84,7 +122,7 @@ Archiving a bot's session in Sessions also takes that bot out of its room.
 
 ## Limits
 
-A message can be up to 32 KB and address up to 20 bots. A room holds up to 50 bots. A bot that
+A message can be up to 32 KB, address up to 20 bots and carry up to 4 files. A room holds up to 50 bots. A bot that
 was away for a very long stretch gets the most recent 256 KB of the conversation, and is told
 that earlier messages were left out.
 

@@ -1,0 +1,42 @@
+@import url('base.css');
+/* Rooms: the room reads and writes like the API chat (composer, activity, people list). */
+.room2{display:grid;grid-template-columns:minmax(0,1fr) 208px;min-height:560px}
+.act{border:1px solid var(--line);background:var(--bg-2);margin-top:4px}
+.act summary,.act .sum{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 10px;font:11px "Liberation Mono",monospace;color:var(--text-2)}
+.act .row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;min-height:30px;padding:0 10px;border-top:1px solid var(--line);font:11px "Liberation Mono",monospace}
+.act .row .k{color:var(--accent-text)}
+.act .row .v{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-1)}
+.act .row .s{color:var(--text-2)}
+.bars{display:inline-flex;gap:2px;align-items:flex-end;height:10px}
+.bars i{width:2px;background:var(--accent);display:block}
+.bars i:nth-child(1){height:4px}.bars i:nth-child(2){height:10px}.bars i:nth-child(3){height:6px}
+.req{border:1px solid var(--warn,#d29922);background:var(--bg-2);padding:8px 10px;margin-top:4px;display:flex;flex-direction:column;gap:6px}
+.req .h{font:600 11px "Liberation Mono",monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--text-2)}
+.req code{font:12px "Liberation Mono",monospace;overflow-wrap:anywhere}
+.strip{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 12px;border-top:1px solid var(--line);font:11px "Liberation Mono",monospace;color:var(--text-2);background:var(--bg-1)}
+.to{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 12px 0;font:11px "Liberation Mono",monospace;color:var(--text-2);background:var(--bg-1);border-top:1px solid var(--line)}
+.pill{display:inline-flex;align-items:center;min-height:44px;padding:0 10px;border:1px solid var(--line-strong);font:600 12px "Liberation Mono",monospace;color:var(--text-2)}
+.pill.on{border-color:var(--accent);color:var(--accent-text);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.files{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 0;background:var(--bg-1)}
+.file{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 8px;border:1px solid var(--line);background:var(--bg-2);font:11px "Liberation Mono",monospace}
+.cbox{display:flex;flex-direction:column;gap:8px;padding:8px 12px 10px;background:var(--bg-1)}
+.cbox .area{min-height:64px;border:1px solid var(--line-strong);background:var(--bg-0,var(--bg-2));padding:8px 10px;font-size:13px;line-height:1.5}
+.keys{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.key{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 10px;border:1px solid var(--line);font:600 11px "Liberation Mono",monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--text-2)}
+.keys .sp{flex:1}
+.people{display:flex;flex-direction:column;padding:8px 0;min-width:0}
+.people .sh2{padding:0 10px}
+.u{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0 8px;align-items:center;min-height:44px;padding:0 4px 0 10px}
+.u.sel{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--line-strong)}
+.dot.work{background:var(--accent)}.dot.ok{background:var(--ok,#3fb950)}.dot.warn{background:var(--warn,#d29922)}
+.u .n{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.u .n small{display:block;font:400 10.5px "Liberation Mono",monospace;color:var(--text-2);overflow:hidden;text-overflow:ellipsis}
+.more{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;color:var(--text-2);font-size:16px}
+.menu{margin:0 6px 6px 10px}
+.menu .o.danger{color:var(--danger,#f85149)}
+.mobile .room2{grid-template-columns:minmax(0,1fr)}
+.mobile .people{border-top:1px solid var(--line)}
+.fold{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 12px;border-bottom:1px solid var(--line);font:600 11px "Liberation Mono",monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--text-2)}
+.notes{font-size:12.5px;line-height:1.55;color:var(--text-2);max-width:900px}
+.notes b{color:var(--text-1)}

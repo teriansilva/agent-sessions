@@ -1,0 +1,494 @@
+/** The room's message box (#2547): who the message goes to, and the API chat's own compose
+ *  options. Files (picker and paste), a saved template (Insert), the sent-messages list
+ *  (restore a recent message) and hold-to-talk are the API chat's pieces, reused, so the two
+ *  boxes cannot drift apart.
+ *
+ *  A pasted file, a template and dictated speech carry no typed `@`: the To row is what
+ *  addresses them. Nothing here is sent twice: one press is one request, and a send pressed
+ *  while dictation still owes the box words waits for them. */
+import { BookMarked, History, Mic, Paperclip } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent as ReactClipboardEvent,
+} from "react";
+
+import { ApiError, api } from "../../lib/api";
+import { filesFromData, imageFilesFromAsyncClipboard } from "../../lib/clipboardImages";
+import {
+  appendSent,
+  confirmSent,
+  readSent,
+  SENT_HISTORY_EVENT,
+  type SentMessage,
+} from "../../lib/sentHistory";
+import { substituteFields, uploadStoredName } from "../../lib/templateMessage";
+import type { Template } from "../../types/api";
+import type { RoomFile, RoomMember, RoomPosted } from "../../types/rooms";
+import { TemplatePickerModal } from "../templates/TemplatePickerModal";
+import compose from "../terminal/Compose.module.css";
+import { KeyBar, type KeyAction } from "../terminal/KeyBar";
+import { SentMessagesModal } from "../terminal/SentMessagesModal";
+import { useDictation } from "../terminal/useDictation";
+import page from "../artifacts/artifacts.module.css";
+import { dropMention, fileName, mentionAt, recipients, sendLabel, suggest } from "./roomModel";
+import styles from "./rooms.module.css";
+
+/** The server's cap (`native_attachments.MAX_ATTACHMENTS`), checked here to say so early. */
+export const MAX_FILES = 4;
+
+const problem = (e: unknown, fallback: string) =>
+  e instanceof ApiError || e instanceof Error ? e.message : fallback;
+
+export function RoomComposer({
+  roomId,
+  canAddress,
+  onPosted,
+  onFail,
+  onRefused,
+}: {
+  roomId: string;
+  /** The bots a message can address now. */
+  canAddress: readonly RoomMember[];
+  /** The message is stored: show it. */
+  onPosted: (out: RoomPosted) => void;
+  onFail: (e: unknown) => void;
+  /** The room no longer matches what this box showed (a picked bot left): read it again. */
+  onRefused: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [caret, setCaret] = useState(0);
+  /** The bots picked in the To row (member ids). They stay picked for the next message. */
+  const [picked, setPicked] = useState<string[]>([]);
+  const [files, setFiles] = useState<RoomFile[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const [sending, setSending] = useState(false);
+  const [note, setNote] = useState("");
+  const [history, setHistory] = useState<SentMessage[]>(() => readSent());
+  const [historyOpen, setHistoryOpen] = useState<HTMLElement | null>(null);
+  const [templatesOpen, setTemplatesOpen] = useState<HTMLElement | null>(null);
+
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  /** The draft as it is NOW, for a send that finishes after more was typed. */
+  const draft = useRef("");
+  /** Slots taken by files held and files on their way, counted before any await so two pastes
+   *  racing each other never exceed the cap. */
+  const slots = useRef({ held: 0, inFlight: 0 });
+  const alive = useRef(true);
+  useEffect(() => {
+    draft.current = text;
+  }, [text]);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    const refresh = () => setHistory(readSent());
+    window.addEventListener(SENT_HISTORY_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(SENT_HISTORY_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+
+  const say = useCallback((message: string) => {
+    setNote(message);
+    if (message) window.setTimeout(() => alive.current && setNote(""), 5000);
+  }, []);
+
+  // Hold to talk: the one recognizer the other composers use, writing into this box.
+  const dict = useDictation(
+    { readDraft: () => text, writeDraft: setText, note: say, globalSpace: false },
+    true,
+  );
+  const {
+    listening: dictListening,
+    finalizing: dictFinalizing,
+    supported: dictSupported,
+    micBtnRef,
+    micHandlers,
+  } = dict;
+  const dictating = dictListening || dictFinalizing;
+  const sendAfterDictation = useRef(false);
+
+  const at = mentionAt(text, caret);
+  const offered = suggest(canAddress, at ? at.query : null);
+  /** Who this message goes to: the picked bots that are still here, then the ones it names. */
+  const goesTo = recipients(picked, text, canAddress);
+  const busy = sending || uploading > 0;
+  const empty = !text.trim() && files.length === 0;
+
+  const send = async () => {
+    if (!dict.settled()) {
+      sendAfterDictation.current = true; // re-issued once the spoken tail has landed
+      return;
+    }
+    sendAfterDictation.current = false;
+    const submitted = text;
+    const body = submitted.trim();
+    const sent = files;
+    if ((!body && !sent.length) || sending || slots.current.inFlight > 0) return;
+    // Only the picked ones: a bot the text names is addressed by the server from the text.
+    const to = picked.filter((id) => canAddress.some((m) => m.id === id));
+    const names = sent.map((f) => f.stored);
+    // Recorded before it leaves, as typed, so a message that goes missing can be restored.
+    const record = appendSent({ text: submitted, attachments: names, session: `room:${roomId}` });
+    setHistory(readSent());
+    setSending(true);
+    try {
+      const out = await api.postRoomMessage(roomId, body, to, names);
+      if (record) confirmSent(record);
+      if (!alive.current) return;
+      setHistory(readSent());
+      onPosted(out);
+      // Clear only what was sent: text typed and files added while it was on its way stay.
+      const now = draft.current;
+      if (now === submitted) {
+        setText("");
+        setCaret(0);
+      } else if (now.startsWith(submitted)) {
+        setText(now.slice(submitted.length).trimStart());
+      }
+      setFiles((have) => {
+        const kept = have.filter((f) => !names.includes(f.stored));
+        slots.current.held = kept.length;
+        return kept;
+      });
+    } catch (e) {
+      if (!alive.current) return;
+      onFail(e);
+      if (e instanceof ApiError && e.status === 409) onRefused();
+    } finally {
+      if (alive.current) {
+        setSending(false);
+        boxRef.current?.focus();
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!sendAfterDictation.current || dictFinalizing || !dict.settled()) return;
+    void send();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-checked whenever dictation or the draft moves; `send` reads the latest state
+  }, [dictFinalizing, dictListening, text]);
+
+  /** A chip in the To row: pick the bot, or let it go. While an `@partial` is being typed the
+   *  chip completes it by picking the bot, and the partial leaves the text. */
+  const toggle = (member: RoomMember) => {
+    const on = picked.includes(member.id);
+    if (at) {
+      const next = dropMention(text, caret);
+      setText(next.text);
+      setCaret(next.caret);
+      if (!on) setPicked([...picked, member.id]);
+      const box = boxRef.current;
+      if (box) {
+        box.focus();
+        requestAnimationFrame(() => box.setSelectionRange(next.caret, next.caret));
+      }
+      return;
+    }
+    setPicked(on ? picked.filter((id) => id !== member.id) : [...picked, member.id]);
+  };
+
+  const attach = async (picked_: File[]) => {
+    if (sending) {
+      say("Wait until this message is sent before attaching another file.");
+      return;
+    }
+    // Reserve slots NOW, before any await: a second paste racing this one sees them taken.
+    const room = MAX_FILES - slots.current.held - slots.current.inFlight;
+    const taken = picked_.slice(0, Math.max(0, room));
+    if (taken.length < picked_.length) say(`A message carries at most ${MAX_FILES} files.`);
+    if (!taken.length) return;
+    slots.current.inFlight += taken.length;
+    setUploading(slots.current.inFlight);
+    let failure = "";
+    for (const file of taken) {
+      try {
+        const up = await api.upload(file);
+        const stored = up.stored ?? uploadStoredName(up.path);
+        if (!alive.current) return;
+        slots.current.held += 1;
+        setFiles((have) => [...have, { stored, name: up.name || fileName(stored) }]);
+      } catch (e) {
+        failure =
+          e instanceof ApiError && e.status === 413
+            ? `${file.name}: file too large (max 25 MB).`
+            : problem(e, "A file could not be uploaded.");
+      } finally {
+        slots.current.inFlight -= 1;
+        if (alive.current) setUploading(slots.current.inFlight);
+      }
+    }
+    if (!alive.current) return;
+    if (failure) say(failure);
+    if (fileRef.current) fileRef.current.value = "";
+  };
+
+  const remove = (stored: string) =>
+    setFiles((have) => {
+      const kept = have.filter((f) => f.stored !== stored);
+      slots.current.held = kept.length;
+      return kept;
+    });
+
+  // A pasted file becomes an attachment; plain text is left to the box. A deferred clipboard
+  // that delivers neither falls back to the async clipboard, as the other composers do.
+  const onPaste = (e: ReactClipboardEvent<HTMLTextAreaElement>) => {
+    if (sending) {
+      if (filesFromData(e.clipboardData).length) e.preventDefault();
+      return;
+    }
+    const pasted = filesFromData(e.clipboardData);
+    if (pasted.length) {
+      e.preventDefault();
+      void attach(pasted);
+      return;
+    }
+    if (e.clipboardData?.getData("text/plain")) return;
+    if (!Array.from(e.clipboardData?.items ?? []).some((i) => i.kind === "file")) return;
+    e.preventDefault();
+    void imageFilesFromAsyncClipboard().then(
+      (fallback) => {
+        if (fallback.length && alive.current) void attach(fallback);
+      },
+      () => undefined,
+    );
+  };
+
+  /** Put text and files into the box: a fresh draft when the box is empty, else added to it. */
+  const fill = (more: string, paths: readonly string[]) => {
+    setText((have) => (have.trim() ? `${have.replace(/\s+$/, "")}\n\n${more}` : more));
+    const next = [...files];
+    let over = false;
+    for (const p of paths) {
+      const stored = uploadStoredName(p);
+      if (next.some((f) => f.stored === stored)) continue;
+      if (next.length + slots.current.inFlight >= MAX_FILES) over = true;
+      else next.push({ stored, name: fileName(stored) });
+    }
+    slots.current.held = next.length;
+    setFiles(next);
+    if (over) say(`A message carries at most ${MAX_FILES} files.`);
+    requestAnimationFrame(() => boxRef.current?.focus());
+  };
+
+  const toolsBusy = busy || dictating;
+  const actions: KeyAction[] = [
+    {
+      id: "attach",
+      aria: "Attach files",
+      title: "Attach files",
+      icon: <Paperclip size={16} />,
+      disabled: sending || files.length + uploading >= MAX_FILES,
+      run: () => fileRef.current?.click(),
+    },
+    ...(history.length > 0
+      ? [
+          {
+            id: "history",
+            aria: "Sent messages",
+            title: `Sent messages (last ${history.length})`,
+            icon: <History size={16} />,
+            disabled: toolsBusy,
+            run: () => {
+              setHistory(readSent()); // another tab may have sent since we last looked
+              setHistoryOpen(document.activeElement as HTMLElement);
+            },
+          },
+        ]
+      : []),
+    {
+      id: "templates",
+      aria: "Use a template",
+      title: "Use a saved template: fill it in, then insert it here",
+      icon: <BookMarked size={16} />,
+      disabled: toolsBusy,
+      run: () => setTemplatesOpen(document.activeElement as HTMLElement),
+    },
+  ];
+
+  return (
+    <form
+      className={styles.compose}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send();
+      }}
+    >
+      {canAddress.length > 0 && (
+        <div className={styles.toRow} role="group" aria-label="To" data-testid="room-to">
+          <span className={styles.toLabel} aria-hidden="true">
+            To
+          </span>
+          {offered.length === 0 ? (
+            <span className={page.note}>No bot starts with “@{at?.query}”.</span>
+          ) : (
+            offered.map((m) => {
+              const on = goesTo.includes(m.id);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={styles.toChip}
+                  aria-pressed={on}
+                  // Named in the text: picked by what is typed, so the chip can't let go.
+                  disabled={on && !picked.includes(m.id)}
+                  onClick={() => toggle(m)}
+                >
+                  @{m.nickname}
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
+      {(files.length > 0 || uploading > 0) && (
+        <div className={compose.pills} aria-label="Attachments" role="list">
+          {files.map((f) => (
+            <span
+              key={f.stored}
+              className={compose.pill}
+              title={f.name}
+              role="listitem"
+              data-testid="room-attachment"
+            >
+              <span className={compose.pn}>{f.name}</span>
+              <button
+                type="button"
+                className={styles.fileRemove}
+                aria-label={`Remove ${f.name}`}
+                disabled={sending}
+                onClick={() => remove(f.stored)}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {uploading > 0 && (
+            <span className={compose.pill} role="listitem" data-testid="room-uploading">
+              <span className={compose.pn}>Uploading…</span>
+            </span>
+          )}
+        </div>
+      )}
+      <label className={styles.box}>
+        <span className={styles.srOnly}>Message</span>
+        <textarea
+          ref={boxRef}
+          className={page.optInput}
+          rows={2}
+          value={text}
+          placeholder={canAddress.length ? "Write a message…" : "Write a note…"}
+          onChange={(e) => {
+            setText(e.target.value);
+            setCaret(e.target.selectionStart ?? e.target.value.length);
+          }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
+          onPaste={onPaste}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+          data-testid="room-box"
+        />
+      </label>
+      <div className={styles.composeRow}>
+        <div className={styles.composeTools}>
+          <KeyBar actions={actions} />
+        </div>
+        <span className={styles.composeNote} role="status" data-testid="room-compose-note">
+          {note}
+        </span>
+        {dictSupported && (
+          <button
+            type="button"
+            ref={micBtnRef}
+            className={`${styles.micBtn} ${
+              dictListening
+                ? `${compose.mic} ${compose.micOn}`
+                : dictFinalizing
+                  ? `${compose.mic} ${compose.micFinalizing}`
+                  : compose.mic
+            }`}
+            aria-label={
+              dictListening
+                ? "Stop voice input — release to finish"
+                : dictFinalizing
+                  ? "Finishing voice input"
+                  : "Start voice input — hold to talk"
+            }
+            aria-pressed={dictListening}
+            aria-disabled={dictFinalizing || sending}
+            title={
+              dictListening
+                ? "Release to stop: the last phrase still lands"
+                : dictFinalizing
+                  ? "Finishing transcription…"
+                  : "Hold to talk"
+            }
+            disabled={sending}
+            data-testid="room-mic"
+            {...micHandlers}
+          >
+            <Mic size={16} aria-hidden />
+          </button>
+        )}
+        <button
+          type="submit"
+          className={`${page.primary} ${styles.sendBtn}`}
+          disabled={busy || empty}
+          data-testid="room-send"
+        >
+          {sending ? "Sending…" : sendLabel(goesTo.length)}
+        </button>
+      </div>
+      <input
+        ref={fileRef}
+        type="file"
+        multiple
+        hidden
+        data-testid="room-file-input"
+        onChange={(e) => void attach(Array.from(e.target.files ?? []))}
+      />
+      {historyOpen && (
+        <SentMessagesModal
+          entries={history}
+          currentSession={`room:${roomId}`}
+          onRestore={(entry) => {
+            setHistoryOpen(null);
+            fill(entry.text, entry.attachments);
+          }}
+          onClose={() => setHistoryOpen(null)}
+          returnFocusTo={historyOpen}
+        />
+      )}
+      {templatesOpen && (
+        // Insert only: a template with a secret field is delivered by the server into ONE
+        // session, so the picker keeps Insert off for it and no secret reaches this box.
+        <TemplatePickerModal
+          onInsert={(t: Template, values: Record<string, string>) => {
+            setTemplatesOpen(null);
+            fill(
+              substituteFields(t.body, t.fields, values),
+              t.images.map((i) => i.path),
+            );
+          }}
+          insertLabel="Insert into message"
+          insertTarget="message"
+          onClose={() => setTemplatesOpen(null)}
+          returnFocusTo={templatesOpen}
+        />
+      )}
+    </form>
+  );
+}

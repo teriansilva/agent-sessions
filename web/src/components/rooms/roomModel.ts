@@ -132,27 +132,90 @@ export function botStatus(member: RoomMember, open: readonly RoomDispatch[]): st
   return "Ready";
 }
 
+/** The name people see for an upload: its stored name without the timestamp it starts with
+ *  (the server's `rooms._STAMP`, the API chat's rule). A collision counter stays: nothing tells
+ *  it from a file whose own name starts with a number. */
+export function fileName(stored: string): string {
+  return stored.replace(/^\d{8}-\d{6}-/, "") || stored;
+}
+
+/** Whether a file is shown as a picture (what `GET /api/uploads/{stored}` serves). */
+export function isPicture(name: string): boolean {
+  return /\.(png|jpe?g|gif|webp)$/i.test(name);
+}
+
+/** The dot beside a bot's name: what it is doing for this room now. */
+export type BotTone = "starting" | "needs" | "working" | "ready";
+
+export function botTone(member: RoomMember, open: readonly RoomDispatch[]): BotTone {
+  if (!member.session_key) return "starting";
+  const mine = open.filter((d) => d.target === member.id);
+  if (mine.some((d) => d.state === "sent" && d.turn_state === "awaiting_approval")) return "needs";
+  if (mine.some((d) => d.state === "sent" || d.state === "pending" || d.state === "queued"))
+    return "working";
+  return "ready";
+}
+
+/** The bots the text addresses by a typed `@nick` (the server's rule, `rooms.mentions`: a whole
+ *  nickname, whatever its case), in the order typed, each once. Python's `\w` knows every
+ *  script's letters, so the boundary here does too: "für@pixel" addresses nobody on both sides. */
+export function mentioned(text: string, members: readonly RoomMember[]): string[] {
+  const by = new Map(members.map((m) => [m.nickname.toLowerCase(), m.id]));
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}_@])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})/gu)) {
+    const id = by.get(m[1].toLowerCase());
+    if (id && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** Who a message goes to: the bots picked in To, then the ones the text mentions, each once,
+ *  and only bots that can be addressed now. */
+export function recipients(
+  picked: readonly string[],
+  text: string,
+  members: readonly RoomMember[],
+): string[] {
+  const can = new Set(members.map((m) => m.id));
+  const out = picked.filter((id) => can.has(id));
+  for (const id of mentioned(text, members)) if (!out.includes(id)) out.push(id);
+  return out;
+}
+
+/** What the send button says will happen. */
+export function sendLabel(count: number): string {
+  if (count === 0) return "Post as a note";
+  return count === 1 ? "Send to 1 bot" : `Send to ${count} bots`;
+}
+
+/** The bots a stored message was addressed to that its own text does not name: "to @pixel". */
+export function addressedLine(
+  message: RoomMessage,
+  names: ReadonlyMap<string, RoomMember>,
+): string | null {
+  const ids = message.addressed ?? [];
+  if (!ids.length) return null;
+  const all = [...names.values()];
+  const typed = new Set(mentioned(message.text, all));
+  const silent = ids.filter((id) => !typed.has(id));
+  if (!silent.length) return null;
+  return `to ${silent.map((id) => `@${names.get(id)?.nickname ?? "a bot"}`).join(" ")}`;
+}
+
+/** Drop the `@partial` the caret is in (the bot was picked into To instead). */
+export function dropMention(text: string, caret: number): { text: string; caret: number } {
+  const at = mentionAt(text, caret);
+  if (!at) return { text, caret };
+  const next = text.slice(0, at.start) + text.slice(caret).replace(/^ /, "");
+  return { text: next, caret: at.start };
+}
+
 /** The `@partial` the caret is in, or null. `start` is the index of the `@`. */
 export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
   const before = text.slice(0, caret);
-  const m = /(^|[^\w@])@([A-Za-z0-9_-]*)$/.exec(before);
+  const m = /(^|[^\p{L}\p{N}_@])@([A-Za-z0-9_-]*)$/u.exec(before);
   if (!m) return null;
   return { start: before.length - m[2].length - 1, query: m[2].toLowerCase() };
-}
-
-/** Put `@nick ` where the caret's partial mention is, or at the caret. Returns the new text and
- *  where the caret goes. */
-export function insertMention(
-  text: string,
-  caret: number,
-  nick: string,
-): { text: string; caret: number } {
-  const at = mentionAt(text, caret);
-  const start = at ? at.start : caret;
-  const lead = !at && start > 0 && !/\s$/.test(text.slice(0, start)) ? " " : "";
-  const piece = `${lead}@${nick} `;
-  const next = text.slice(0, start) + piece + text.slice(caret).replace(/^ /, "");
-  return { text: next, caret: start + piece.length };
 }
 
 /** Which bots to offer for the mention being typed: all of them with no partial, else by prefix. */

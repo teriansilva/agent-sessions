@@ -16,28 +16,30 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError, api } from "../lib/api";
 import { ROOMS_PATH, ROOM_ID_RE } from "../lib/routes";
 import { sessionPathFromKey } from "../lib/format";
-import { engineInfo, engineLabel, useEngineRoster } from "../app/engineRoster";
+import { useEngineRoster } from "../app/engineRoster";
 import type { AnswersTo, Room, RoomDispatch, RoomMember, RoomMessage } from "../types/rooms";
 import { Loader } from "../components/hud/Loader";
 import { Stamp } from "../components/hud/Meters";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { AddBot } from "../components/rooms/AddBot";
+import { PeopleList } from "../components/rooms/PeopleList";
+import { RoomComposer } from "../components/rooms/RoomComposer";
+import { UploadImage } from "../components/templates/UploadImage";
+import compose from "../components/terminal/Compose.module.css";
+import { Paperclip } from "lucide-react";
 import { RoomTitleDialog } from "../components/rooms/RoomDialogs";
 import {
   addressable,
-  approvalsLine,
-  botStatus,
+  addressedLine,
   bots,
   clock,
   dispatchLine,
-  insertMention,
   isOpen,
-  mentionAt,
+  isPicture,
   mergeDispatches,
   mergeMessages,
   replaceAt,
   settled,
-  suggest,
 } from "../components/rooms/roomModel";
 import page from "../components/artifacts/artifacts.module.css";
 import styles from "../components/rooms/rooms.module.css";
@@ -103,21 +105,12 @@ function RoomBody({ roomId }: { roomId: string }) {
   const [moreBefore, setMoreBefore] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
-  const [text, setText] = useState("");
-  const [caret, setCaret] = useState(0);
-  const [sending, setSending] = useState(false);
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [busy, setBusy] = useState(false);
   const [acting, setActing] = useState<string | null>(null);
 
-  const boxRef = useRef<HTMLTextAreaElement>(null);
-  /** The draft as it is NOW, for a send that finishes after more was typed. */
-  const draft = useRef("");
-  useEffect(() => {
-    draft.current = text;
-  }, [text]);
   const endRef = useRef<HTMLDivElement>(null);
   /** The last message a poll (or the first read) handed over, in order: the poll's cursor. A
    *  message this page posted does not move it, or the ones in between would never be read. */
@@ -271,50 +264,18 @@ function RoomBody({ roomId }: { roomId: string }) {
 
   const archived = !!room?.archived;
   const canAddress = addressable(room);
-  const at = mentionAt(text, caret);
-  const offered = suggest(canAddress, at ? at.query : null);
 
-  const send = async () => {
-    const submitted = text;
-    const body = submitted.trim();
-    if (!body || sending || archived) return;
-    setSending(true);
-    setError("");
-    try {
-      const out = await api.postRoomMessage(roomId, body);
+  /** A message this page posted: shown at once. The poll's cursor stays where it is, so what
+   *  others wrote meanwhile is still read (and this message arrives again, merged by number). */
+  const posted = useCallback(
+    (out: { message: RoomMessage; dispatches: RoomDispatch[] }) => {
       if (!alive.current) return;
-      // Shown at once; the poll's cursor stays where it is, so what others wrote meanwhile is
-      // still read (and this message arrives again, merged by its number).
+      setError("");
       putMessages([out.message]);
       putDispatches((have) => mergeDispatches(have, out.dispatches));
-      // Clear only what was sent: text typed while it was on its way stays.
-      const now = draft.current;
-      if (now === submitted) {
-        setText("");
-        setCaret(0);
-      } else if (now.startsWith(submitted)) {
-        setText(now.slice(submitted.length).trimStart());
-      }
-    } catch (e) {
-      fail(e);
-    } finally {
-      if (alive.current) {
-        setSending(false);
-        boxRef.current?.focus();
-      }
-    }
-  };
-
-  const pick = (nick: string) => {
-    const next = insertMention(text, caret, nick);
-    setText(next.text);
-    setCaret(next.caret);
-    const box = boxRef.current;
-    if (box) {
-      box.focus();
-      requestAnimationFrame(() => box.setSelectionRange(next.caret, next.caret));
-    }
-  };
+    },
+    [putMessages, putDispatches],
+  );
 
   const act = async (d: RoomDispatch, what: "send-again" | "check") => {
     setActing(d.id);
@@ -487,13 +448,14 @@ function RoomBody({ roomId }: { roomId: string }) {
                   <span>
                     {bots(room).length === 0
                       ? "Add a bot, or just write: a room works for notes alone too."
-                      : "Address a bot with @ and its nickname."}
+                      : "Pick who it goes to above the box, or type @ and a nickname."}
                   </span>
                 </div>
               )}
               {messages.map((m) => {
                 const author = names.get(m.author);
                 const isBot = author?.kind === "bot";
+                const sentTo = addressedLine(m, names);
                 return (
                   <article
                     key={m.seq}
@@ -504,8 +466,31 @@ function RoomBody({ roomId }: { roomId: string }) {
                       <b>{author?.nickname ?? "Someone"}</b>
                       {isBot && <Stamp>{author?.left ? "Bot · left" : "Bot · yours"}</Stamp>}
                       <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
+                      {sentTo && <span className={styles.sentTo}>{sentTo}</span>}
                     </p>
-                    <p className={styles.txt}>{m.text}</p>
+                    {m.text && <p className={styles.txt}>{m.text}</p>}
+                    {!!m.attachments?.length && (
+                      <div className={styles.msgFiles} data-testid="room-files">
+                        {m.attachments.map((f) =>
+                          isPicture(f.name) ? (
+                            // UploadImage's slot fills its parent: this box bounds one thumbnail.
+                            <span key={f.stored} className={styles.msgImageBox}>
+                              <UploadImage
+                                path={f.stored}
+                                alt={f.name}
+                                className={styles.msgImage}
+                                fallback={<span className={page.note}>{f.name}</span>}
+                              />
+                            </span>
+                          ) : (
+                            <span key={f.stored} className={compose.pill} title={f.name}>
+                              <Paperclip size={14} aria-hidden />
+                              <span className={compose.pn}>{f.name}</span>
+                            </span>
+                          ),
+                        )}
+                      </div>
+                    )}
                     {(bySeq.get(m.seq) ?? []).map((d) => {
                       const target = names.get(d.target);
                       const nick = target?.nickname ?? "the bot";
@@ -561,135 +546,24 @@ function RoomBody({ roomId }: { roomId: string }) {
                 This room is archived. Restore it to write here again.
               </p>
             ) : (
-              <form
-                className={styles.compose}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void send();
-                }}
-              >
-                {canAddress.length > 0 && (
-                  <div className={styles.mentions} role="group" aria-label="Address a bot">
-                    {offered.length === 0 ? (
-                      <span className={page.note}>No bot starts with “@{at?.query}”.</span>
-                    ) : (
-                      offered.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          className={styles.mention}
-                          onClick={() => pick(m.nickname)}
-                        >
-                          @{m.nickname}
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
-                <div className={styles.composeRow}>
-                  <label className={styles.box}>
-                    <span className={styles.srOnly}>Message</span>
-                    <textarea
-                      ref={boxRef}
-                      className={page.optInput}
-                      rows={2}
-                      value={text}
-                      placeholder={
-                        canAddress.length ? "Write a message… @ to address a bot" : "Write a message…"
-                      }
-                      onChange={(e) => {
-                        setText(e.target.value);
-                        setCaret(e.target.selectionStart ?? e.target.value.length);
-                      }}
-                      onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                          e.preventDefault();
-                          void send();
-                        }
-                      }}
-                      data-testid="room-box"
-                    />
-                  </label>
-                  <button
-                    type="submit"
-                    className={page.primary}
-                    disabled={sending || !text.trim()}
-                    data-testid="room-send"
-                  >
-                    {sending ? "Sending…" : "Send"}
-                  </button>
-                </div>
-              </form>
+              <RoomComposer
+                roomId={roomId}
+                canAddress={canAddress}
+                onPosted={posted}
+                onFail={fail}
+                onRefused={() => void loadRoom()}
+              />
             )}
           </section>
           <aside className={styles.side} aria-label="In this room">
-            <h2 className={page.sh2}>People</h2>
-            <div className={styles.mem}>
-              <span className={styles.memName}>You</span>
-              <Stamp>Host</Stamp>
-              <span className={styles.memFacts}>Operator of this BattleLab</span>
-            </div>
-            <h2 className={page.sh2}>Bots</h2>
-            {bots(room).length === 0 && <p className={page.note}>No bots yet.</p>}
-            {bots(room).map((m) => {
-              const to = m.session_key ? sessionPathFromKey(m.session_key) : null;
-              return (
-                <div key={m.id} className={styles.mem} data-bot={m.nickname}>
-                  <span className={styles.memName}>@{m.nickname}</span>
-                  <Stamp tone={m.session_key ? undefined : "warn"}>{botStatus(m, open)}</Stamp>
-                  <span className={styles.memFacts}>
-                    {m.specialist ? `${m.specialist.title} · ` : ""}
-                    {engineLabel(m.engine ?? "")} · {approvalsLine(m)}
-                  </span>
-                  <div className={styles.memActs}>
-                    {to && (
-                      <Link className={styles.rowBtn} to={to}>
-                        Open its session
-                      </Link>
-                    )}
-                    {!archived && (
-                      <>
-                        <label className={styles.answers}>
-                          <span className={styles.srOnly}>@{m.nickname} answers to</span>
-                          <select
-                            className={page.optInput}
-                            value={m.answers_to ?? "everyone"}
-                            onChange={(e) => void setAnswers(m, e.target.value as AnswersTo)}
-                          >
-                            <option value="everyone">Answers everyone in the room</option>
-                            <option value="only_me">Answers only me</option>
-                          </select>
-                        </label>
-                        {m.session_key &&
-                          m.skip_approvals === false &&
-                          engineInfo(m.engine ?? "")?.api?.can_bypass === true && (
-                            <button
-                              type="button"
-                              className={styles.rowBtn}
-                              data-testid="bot-skip"
-                              onClick={(e) =>
-                                setConfirm({ kind: "skip", member: m, returnTo: e.currentTarget })
-                              }
-                            >
-                              Skip approvals…
-                            </button>
-                          )}
-                        <button
-                          type="button"
-                          className={styles.rowDanger}
-                          onClick={(e) =>
-                            setConfirm({ kind: "remove", member: m, returnTo: e.currentTarget })
-                          }
-                        >
-                          Remove from room
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+            <PeopleList
+              room={room}
+              open={open}
+              archived={archived}
+              onAnswers={(m, answers_to) => void setAnswers(m, answers_to)}
+              onSkip={(member, returnTo) => setConfirm({ kind: "skip", member, returnTo })}
+              onRemove={(member, returnTo) => setConfirm({ kind: "remove", member, returnTo })}
+            />
             {!archived &&
               (adding ? (
                 <AddBot
@@ -697,7 +571,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                   onCancel={() => setAdding(false)}
                   onAdded={(member) => {
                     setAdding(false);
-                    setStatus(`@${member.nickname} joined. Address it with @${member.nickname}.`);
+                    setStatus(`@${member.nickname} joined. Pick it in To to write to it.`);
                     void loadRoom();
                   }}
                 />

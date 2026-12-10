@@ -2333,8 +2333,18 @@ export const api = {
     const tail = qs.toString();
     return getJsonWithDetail<RoomPage>(`${roomApiPath(id)}/messages${tail ? `?${tail}` : ""}`);
   },
-  postRoomMessage: (id: string, text: string) =>
-    mutateJson<RoomPosted>("POST", `${roomApiPath(id)}/messages`, { text }),
+  /** `to`: the bots picked in the To row (member ids); a typed `@nick` still addresses too. */
+  postRoomMessage: (
+    id: string,
+    text: string,
+    to: readonly string[] = [],
+    attachments: readonly string[] = [],
+  ) =>
+    mutateJson<RoomPosted>("POST", `${roomApiPath(id)}/messages`, {
+      text,
+      ...(to.length ? { to } : {}),
+      ...(attachments.length ? { attachments } : {}),
+    }),
   addRoomBot: (id: string, body: AddBotBody) =>
     mutateJson<RoomMember>("POST", `${roomApiPath(id)}/bots`, body),
   patchRoomBot: (

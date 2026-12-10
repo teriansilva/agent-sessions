@@ -8,6 +8,8 @@ what the session answered. Contract: `docs/invariants/rooms.md`.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import sqlite3
 import stat
@@ -18,6 +20,9 @@ from fastapi.testclient import TestClient
 
 from agent_sessions import rooms, session_driver, structured_runtime
 from agent_sessions.main import create_app
+
+#: The real one: the `session` fixture replaces the module attribute with its fake.
+_REAL_SUBMIT = structured_runtime.submit_turn
 
 
 def _bot(rid: str, nick: str, key: str | None = None, **kw) -> dict:
@@ -40,12 +45,14 @@ class Session:
         self.budget: int | None = None  # one page's shared text budget; None = unlimited
         self.history_reads = 0
         self.guards: list = []
+        self.files: dict[str, list[str] | None] = {}  # operation id → the files handed over
         monkeypatch.setattr(structured_runtime, "submit_turn", self.submit_turn)
         monkeypatch.setattr(structured_runtime, "snapshot", self.snapshot)
         monkeypatch.setattr(structured_runtime, "history", self.history)
 
     async def submit_turn(self, key, *, operation_id, text, execution_admission=None, **_kw):
         self.guards.append(execution_admission)
+        self.files[operation_id] = _kw.get("attachments")
         held = self.turns.setdefault(key, {})
         if operation_id in held:  # a replay never delivers twice
             t = held[operation_id]
@@ -1060,6 +1067,11 @@ def test_a_store_written_by_the_first_build_gains_the_skip_choice_and_keeps_its_
     _bot(rid, "pixel")
     con = sqlite3.connect(rooms.db_path())
     con.execute("ALTER TABLE members DROP COLUMN skip")
+    for table, col in (
+        ("messages", "addressed"), ("messages", "attachments"), ("dispatches", "attachments"),
+        ("dispatches", "turn"),
+    ):  # fmt: skip
+        con.execute(f"ALTER TABLE {table} DROP COLUMN {col}")
     con.execute("PRAGMA user_version=1")
     con.commit()
     con.close()
@@ -1202,6 +1214,389 @@ def test_a_bot_that_left_or_whose_session_cannot_be_read_is_not_switched(skippin
     rooms.remove_bot(rid, mid)
     r = client.patch(f"/api/rooms/{rid}/bots/{mid}", json={"skip_approvals": True}, headers=h)
     assert r.status_code == 409 and seen["switched"] == []
+
+
+# ── To addressing and files (#2547) ────────────────────────────────────────────────────────────
+
+
+def _upload(name: str, data: bytes = b"hello") -> str:
+    from agent_sessions.routes.upload import uploads_dir
+
+    uploads_dir().mkdir(parents=True, exist_ok=True)
+    stored = f"20261208-101500-{name}"
+    (uploads_dir() / stored).write_bytes(data)
+    return stored
+
+
+def test_a_store_written_before_the_to_row_gains_its_columns_and_keeps_its_messages(session):
+    rid = rooms.create("r")["id"]
+    _bot(rid, "pixel")
+    rooms.post(rid, "@pixel hi")
+    con = sqlite3.connect(rooms.db_path())
+    for table, col in (
+        ("messages", "addressed"), ("messages", "attachments"), ("dispatches", "attachments"),
+        ("dispatches", "turn"),
+    ):  # fmt: skip
+        con.execute(f"ALTER TABLE {table} DROP COLUMN {col}")
+    con.execute("PRAGMA user_version=2")
+    con.commit()
+    con.close()
+    rooms.reset_schema_cache_for_test()
+    old = rooms.page(rid)["messages"][0]
+    assert old["text"] == "@pixel hi" and old["addressed"] is None and old["attachments"] == []
+    _run(rooms.pass_once())  # the dispatch stored by the older build is still sent as it was
+    assert [t for _k, _o, t in session.submits] and session.files[session.submits[0][1]] is None
+
+
+def test_a_bot_picked_in_to_is_addressed_without_a_typed_mention(session):
+    rid = rooms.create("r")["id"]
+    a, b = _bot(rid, "pixel"), _bot(rid, "quill")
+    out = rooms.post(rid, "what do you think?", to=[b["id"]])
+    assert [d["target"] for d in out["dispatches"]] == [b["id"]]
+    assert out["message"]["addressed"] == [b["id"]]
+    assert rooms.page(rid)["messages"][0]["addressed"] == [b["id"]]
+    _run(rooms.pass_once())
+    assert [k for k, _o, _t in session.submits] == [b["session_key"]]
+    assert a["session_key"] not in session.turns
+
+
+def test_to_and_a_mention_of_the_same_bot_start_one_turn_to_first_then_mentions(session):
+    rid = rooms.create("r")["id"]
+    a, b = _bot(rid, "pixel"), _bot(rid, "quill")
+    out = rooms.post(rid, "@quill and @pixel: go", to=[a["id"]])
+    assert [d["target"] for d in out["dispatches"]] == [a["id"], b["id"]]
+    assert out["message"]["addressed"] == [a["id"], b["id"]]
+
+
+def test_a_message_with_nobody_in_to_and_no_mention_is_a_note(session):
+    rid = rooms.create("r")["id"]
+    _bot(rid, "pixel")
+    out = rooms.post(rid, "note to self", to=[])
+    assert out["dispatches"] == [] and out["message"]["addressed"] is None
+
+
+@pytest.mark.parametrize("how", ["left", "no_session", "other_room", "unknown"])
+def test_a_to_entry_that_is_not_a_bot_with_a_session_here_refuses_the_whole_message(session, how):
+    rid = rooms.create("r")["id"]
+    ok = _bot(rid, "pixel")
+    if how == "left":
+        gone = _bot(rid, "quill")
+        rooms.remove_bot(rid, gone["id"])
+        bad = gone["id"]
+    elif how == "no_session":
+        bad = rooms.reserve_bot(
+            rid, op=str(uuid.uuid4()), nick="quill", engine="claude-api", cwd="/tmp",
+            answers_to=rooms.EVERYONE, specialist=None,
+        )["id"]  # fmt: skip
+    elif how == "other_room":
+        bad = _bot(rooms.create("other")["id"], "quill")["id"]
+    else:
+        bad = str(uuid.uuid4())
+    with pytest.raises(rooms.RoomError) as e:
+        rooms.post(rid, "hi", to=[ok["id"], bad])
+    assert e.value.status == 409
+    assert rooms.page(rid)["messages"] == [] and _states(rid) == []
+
+
+@pytest.mark.parametrize("bad", ["pixel", [1], [None], ["not-a-uuid"], {"a": 1}])
+def test_to_is_a_list_of_member_ids(bad):
+    rid = rooms.create("r")["id"]
+    with pytest.raises(rooms.RoomError):
+        rooms.post(rid, "hi", to=bad)
+
+
+def test_to_names_each_bot_once():
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    with pytest.raises(rooms.RoomError):
+        rooms.post(rid, "hi", to=[a["id"], a["id"]])
+
+
+def test_files_go_to_each_addressed_bot_with_the_turn_and_are_named_on_the_message(session):
+    rid = rooms.create("r")["id"]
+    a, b = _bot(rid, "pixel"), _bot(rid, "quill")
+    f1, f2 = _upload("plan.pdf", b"one"), _upload("shot.png", b"two")
+    out = rooms.post(rid, "look at these", to=[a["id"], b["id"]], attachments=[f1, f2])
+    assert out["message"]["attachments"] == [
+        {"stored": f1, "name": "plan.pdf"},
+        {"stored": f2, "name": "shot.png"},
+    ]
+    _run(rooms.pass_once())
+    assert len(session.submits) == 2
+    assert all(session.files[op] == [f1, f2] for _k, op, _t in session.submits)
+
+
+def test_a_message_without_files_submits_the_call_it_always_was(session):
+    rid = rooms.create("r")["id"]
+    _bot(rid, "pixel")
+    rooms.post(rid, "@pixel hi")
+    _run(rooms.pass_once())
+    assert session.files[session.submits[0][1]] is None
+
+
+def test_a_message_with_files_needs_no_text_and_one_without_either_is_refused(session):
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    out = rooms.post(rid, "", to=[a["id"]], attachments=[_upload("a.txt")])
+    assert out["message"]["text"] == "" and len(out["dispatches"]) == 1
+    with pytest.raises(rooms.RoomError):
+        rooms.post(rid, "  ", to=[a["id"]])
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "20261208-101500-a.txt",
+        ["../etc/passwd"],
+        ["/etc/passwd"],
+        ["20261208-101500-missing.txt"],
+        [7],
+        ["x"] * 5,
+    ],
+)
+def test_attachments_are_existing_uploads_by_stored_name_at_most_four(bad):
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    with pytest.raises(rooms.RoomError):
+        rooms.post(rid, "hi", to=[a["id"]], attachments=bad)
+    assert rooms.page(rid)["messages"] == []
+
+
+def test_a_files_name_keeps_a_leading_number_and_a_letter_of_any_script_blocks_a_mention():
+    # Hermes on #2571: the same two rules on the server as in `roomModel.ts`.
+    assert rooms._file_names([{"stored": "20261208-101500-123-plan.pdf"}]) == ["123-plan.pdf"]
+    assert rooms._file_names([{"stored": "20261208-101500-plan.pdf"}]) == ["plan.pdf"]
+    assert rooms.mentions("café@pixel и@quill") == []
+    assert rooms.mentions("café @pixel") == ["pixel"]
+
+
+def test_a_file_is_attached_once():
+    rid = rooms.create("r")["id"]
+    f = _upload("a.txt")
+    with pytest.raises(rooms.RoomError):
+        rooms.post(rid, "hi", attachments=[f, f])
+
+
+@pytest.mark.parametrize("how", ["changed", "gone"])
+def test_a_file_that_changed_since_it_was_posted_is_not_handed_over(session, how):
+    from agent_sessions.routes.upload import uploads_dir
+
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    f = _upload("plan.pdf", b"as posted")
+    rooms.post(rid, "read it", to=[a["id"]], attachments=[f])
+    if how == "changed":
+        (uploads_dir() / f).write_bytes(b"something else")
+    else:
+        (uploads_dir() / f).unlink()
+    _run(rooms.pass_once())
+    assert session.submits == []
+    d = rooms.page(rid)["dispatches"][0]
+    assert d["state"] == rooms.NOT_SENT and "plan.pdf" in d["reason"]
+
+
+def test_a_dispatch_whose_stored_file_list_was_altered_is_not_sent(session):
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    f, other = _upload("plan.pdf", b"one"), _upload("other.pdf", b"two")
+    rooms.post(rid, "read it", to=[a["id"]], attachments=[f])
+    con = sqlite3.connect(rooms.db_path())
+    row = json.loads(con.execute("SELECT attachments FROM dispatches").fetchone()[0])
+    row[0]["stored"] = other
+    con.execute("UPDATE dispatches SET attachments = ?", (json.dumps(row),))
+    con.commit()
+    con.close()
+    _run(rooms.pass_once())
+    assert session.submits == [] and [st for st, _r in _states(rid)] == [rooms.NOT_SENT]
+
+
+def test_files_reach_only_the_addressed_bot_and_are_named_in_the_context_of_the_next(session):
+    rid = rooms.create("r")["id"]
+    a, b = _bot(rid, "pixel"), _bot(rid, "quill")
+    f = _upload("plan.pdf")
+    rooms.post(rid, "read it", to=[a["id"]], attachments=[f])
+    out = rooms.post(rid, "and you?", to=[b["id"]])
+    _run(rooms.pass_once())
+    turn = next(t for k, _o, t in session.submits if k == b["session_key"])
+    assert "[attached: plan.pdf]" in turn
+    op = next(o for k, o, _t in session.submits if k == b["session_key"])
+    assert session.files[op] is None and out["message"]["attachments"] == []
+
+
+def test_a_dispatch_names_the_turn_it_is_in_the_bots_session(session):
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    rooms.post(rid, "hi", to=[a["id"]])
+    _run(rooms.pass_once())
+    d = rooms.page(rid)["dispatches"][0]
+    assert d["attempt"] == session.submits[0][1]
+
+
+def test_the_message_route_takes_to_and_attachments(client, auth_cfg, session):
+    _login(client, auth_cfg)
+    h = _csrf(client, auth_cfg)
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    f = _upload("a.txt")
+    r = client.post(
+        f"/api/rooms/{rid}/messages",
+        json={"text": "", "to": [a["id"]], "attachments": [f]},
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["message"]["addressed"] == [a["id"]]
+    r = client.post(f"/api/rooms/{rid}/messages", json={"text": "x", "to": "pixel"}, headers=h)
+    assert r.status_code == 422
+    r = client.post(f"/api/rooms/{rid}/messages", json={"text": "x", "other": 1}, headers=h)
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize("how", ["refuse", "not_sent"])
+def test_send_again_hands_over_the_same_files(session, how):
+    session.answer = how
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    f = _upload("plan.pdf")
+    rooms.post(rid, "read it", to=[a["id"]], attachments=[f])
+    _run(rooms.pass_once())
+    did = rooms.page(rid)["dispatches"][0]["id"]
+    session.answer = "sent"
+    _run(rooms.send_again(rid, did))
+    _run(rooms.pass_once())
+    (_, op1, text1), (_, op2, text2) = session.submits
+    assert text1 == text2 and session.files[op1] == session.files[op2] == [f]
+
+
+@pytest.mark.parametrize("change", [True, False])
+def test_a_file_changed_after_the_rooms_check_is_refused_by_the_sessions_own_admission(
+    session, monkeypatch, change
+):
+    # Hermes on #2571: the room's own hash check and the session's admission are two reads of
+    # the file. The frozen hashes cross that boundary, so a change in between is refused by the
+    # REAL `submit_turn` before the adapter is asked to submit anything.
+    import types
+
+    from agent_sessions import handoff
+    from agent_sessions.routes.upload import uploads_dir
+
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    f = _upload("plan.pdf", b"as posted")
+    rooms.post(rid, "read it", to=[a["id"]], attachments=[f])
+    frozen = hashlib.sha256(b"as posted").hexdigest()
+    handed = []
+
+    class Adapter(structured_runtime._NativeAdapter):
+        async def submit(self, engine, native, tid, text, **kw):
+            handed.append(kw.get("attachments"))
+            raise RuntimeError("stop here: the adapter was reached")
+
+    real_check = rooms._changed
+
+    def check_then_change(files):
+        why = real_check(files)
+        if change:
+            (uploads_dir() / f).write_bytes(b"something else")
+        return why
+
+    async def not_archived(_engine, _native):
+        return None
+
+    monkeypatch.setattr(rooms, "_changed", check_then_change)
+    monkeypatch.setattr(structured_runtime, "submit_turn", _REAL_SUBMIT)
+    monkeypatch.setattr(structured_runtime, "_key", lambda key: tuple(key.split(":", 1)))
+    monkeypatch.setattr(structured_runtime, "_adapter", lambda _e, _o: Adapter())
+    monkeypatch.setattr(structured_runtime, "_refuse_archived", not_archived)
+    monkeypatch.setattr(
+        structured_runtime, "describe", lambda *_a, **_k: types.SimpleNamespace(images=True)
+    )
+    monkeypatch.setattr(handoff, "api_blocks", lambda *_a: False)
+    _run(rooms.pass_once())
+    d = rooms.page(rid)["dispatches"][0]
+    if change:
+        assert handed == []
+        assert d["state"] == rooms.NOT_SENT and "changed since it was posted" in d["reason"]
+    else:
+        assert [[x["sha256"] for x in h] for h in handed] == [[frozen]]
+
+
+def test_a_file_that_changes_between_two_bots_reaches_only_the_bot_submitted_before(session):
+    from agent_sessions.routes.upload import uploads_dir
+
+    rid = rooms.create("r")["id"]
+    a, b = _bot(rid, "pixel"), _bot(rid, "quill")
+    f = _upload("plan.pdf", b"as posted")
+    rooms.post(rid, "read it", to=[a["id"], b["id"]], attachments=[f])
+    real = session.submit_turn
+
+    async def submit_then_change(key, **kw):
+        out = await real(key, **kw)
+        (uploads_dir() / f).write_bytes(b"something else")  # changed after the first handoff
+        return out
+
+    session.submit_turn = submit_then_change
+    structured_runtime.submit_turn = submit_then_change
+    _run(rooms.pass_once())
+    _run(rooms.pass_once())
+    assert len(session.submits) == 1
+    by = {d["target"]: d for d in rooms.page(rid)["dispatches"]}
+    first = session.submits[0][0]
+    got, missed = (a, b) if first == a["session_key"] else (b, a)
+    assert by[got["id"]]["state"] == rooms.SENT
+    assert by[missed["id"]]["state"] == rooms.NOT_SENT and "plan.pdf" in by[missed["id"]]["reason"]
+
+
+def test_send_again_does_not_hand_over_a_file_that_changed_since_it_was_posted(session):
+    from agent_sessions.routes.upload import uploads_dir
+
+    session.answer = "refuse"
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    f = _upload("plan.pdf", b"as posted")
+    rooms.post(rid, "read it", to=[a["id"]], attachments=[f])
+    _run(rooms.pass_once())
+    did = rooms.page(rid)["dispatches"][0]["id"]
+    (uploads_dir() / f).write_bytes(b"something else")
+    session.answer = "sent"
+    _run(rooms.send_again(rid, did))
+    _run(rooms.pass_once())
+    assert len(session.submits) == 1  # only the refused first try
+    d = rooms.page(rid)["dispatches"][0]
+    assert d["state"] == rooms.NOT_SENT and "plan.pdf" in d["reason"]
+
+
+def test_a_message_steered_into_the_running_turn_names_that_turn_and_takes_its_answer(session):
+    """Send now moves a queued message into the turn that is running (`delivery_turn_id`): the
+    dispatch says which turn carries it, so the room shows that turn and no other."""
+    session.answer = "queued"
+    rid = rooms.create("r")["id"]
+    _bot(rid, "pixel")
+    rooms.post(rid, "@pixel go")
+    _run(rooms.pass_once())
+    key, op, _ = session.submits[0]
+    assert rooms.page(rid)["dispatches"][0]["turn"] == op  # its own turn until it is moved
+    running = str(uuid.uuid4())
+    session.turns[key][running] = session._turn(running, "earlier work", "running")
+    session.turns[key][op].update(state="delivered", delivery_turn_id=running)
+    _run(rooms.pass_once())
+    d = rooms.page(rid)["dispatches"][0]
+    assert (d["state"], d["attempt"], d["turn"]) == ("sent", op, running)
+    session.finish(key, running, "done, both")
+    _run(rooms.pass_once())
+    assert _states(rid) == [("answered", False)]
+    assert rooms.page(rid)["messages"][-1]["text"] == "done, both"
+
+
+def test_send_again_names_the_new_attempt_as_the_turn(session):
+    session.answer = "not_sent"
+    rid = rooms.create("r")["id"]
+    _bot(rid, "pixel")
+    rooms.post(rid, "@pixel go")
+    _run(rooms.pass_once())
+    did = rooms.page(rid)["dispatches"][0]["id"]
+    session.answer = "sent"
+    again = _run(rooms.send_again(rid, did))
+    assert again["turn"] == again["attempt"] != did
 
 
 @pytest.mark.parametrize("how", ["skips", "unreadable"])

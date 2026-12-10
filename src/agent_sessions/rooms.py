@@ -34,7 +34,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 BUSY_TIMEOUT_MS = 5000
 
 #: Bounds on the room's own storage and transport. Not a budget: a room limits no session.
@@ -107,6 +107,8 @@ CREATE TABLE messages (
   text TEXT NOT NULL,
   ts REAL NOT NULL,
   dispatch TEXT,
+  addressed TEXT,
+  attachments TEXT,
   PRIMARY KEY (room, seq)
 ) WITHOUT ROWID;
 CREATE TABLE dispatches (
@@ -128,6 +130,8 @@ CREATE TABLE dispatches (
   reply_seq INTEGER,
   created REAL NOT NULL,
   updated REAL NOT NULL,
+  attachments TEXT,
+  turn TEXT,
   UNIQUE (room, seq, target)
 );
 CREATE INDEX dispatches_state ON dispatches(state);
@@ -207,10 +211,19 @@ def _ensure_schema(p: Path) -> None:
                 for stmt in re.split(r";\s*\n(?=CREATE)", _SCHEMA):
                     if stmt.strip():
                         con.execute(stmt)
-            elif v == 1:
+            if v == 1:
                 # v2 (#2527): the owner's "skip approvals" choice for a bot, recorded with the
                 # bot BEFORE its session exists so a repeated request completes the same choice.
                 con.execute("ALTER TABLE members ADD COLUMN skip INTEGER NOT NULL DEFAULT 0")
+            if v in (1, 2):
+                # v3 (#2547): who a message was addressed to (the To row needs no typed @), and
+                # the files it carries, frozen with each dispatch.
+                con.execute("ALTER TABLE messages ADD COLUMN addressed TEXT")
+                con.execute("ALTER TABLE messages ADD COLUMN attachments TEXT")
+                con.execute("ALTER TABLE dispatches ADD COLUMN attachments TEXT")
+                # The turn of the bot's session the message ended up in, when it is not the one
+                # it was submitted as (Send now steers it into the running turn).
+                con.execute("ALTER TABLE dispatches ADD COLUMN turn TEXT")
             con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             con.execute("COMMIT")
         except BaseException:
@@ -292,8 +305,8 @@ def _title(raw: object) -> str:
     return title
 
 
-def _text(raw: object) -> str:
-    if not isinstance(raw, str) or not raw.strip():
+def _text(raw: object, *, allow_empty: bool = False) -> str:
+    if not isinstance(raw, str) or not (raw.strip() or allow_empty):
         raise RoomError("a message needs text")
     if _CONTROL.search(raw):
         raise RoomError("a message can't hold control characters")
@@ -310,6 +323,72 @@ def check_nick(raw: object) -> str:
     if raw.casefold() in RESERVED_NICKS:
         raise RoomError(f"“{raw}” is reserved; pick another nickname")
     return raw
+
+
+#: The timestamp (and collision counter) an upload's stored name starts with.
+#: The API chat's rule (`native_attachments.public`): only the timestamp goes. A collision counter
+#: stays, because nothing tells it from a file whose own name starts with a number.
+_STAMP = re.compile(r"\A\d{8}-\d{6}-")
+
+
+def _attachments(raw: object) -> list[dict]:
+    """The files a message carries (#2547): upload basenames as the API chat's composer sends
+    them, at most ``native_attachments.MAX_ATTACHMENTS``, each once, each hashed NOW. The hash is
+    part of every dispatch's identity, so what a bot is handed later is what was posted.
+    Blocking (reads the files)."""
+    from . import native_attachments
+
+    if raw is None:
+        return []
+    cap = native_attachments.MAX_ATTACHMENTS
+    if not isinstance(raw, list) or len(raw) > cap:
+        raise RoomError(f"a message carries at most {cap} files")
+    out: list[dict] = []
+    for name in raw:
+        try:
+            stored = native_attachments._name(name)
+            if any(a["stored"] == stored for a in out):
+                raise RoomError("a file is attached once")
+            out.append({"stored": stored, "sha256": native_attachments._digest(stored)})
+        except native_attachments.AttachmentError as exc:
+            raise RoomError(str(exc)) from None
+    return out
+
+
+def _file_names(attachments: list[dict]) -> list[str]:
+    """The names people see: an upload's basename without its timestamp prefix."""
+    return [_STAMP.sub("", a["stored"], count=1) or a["stored"] for a in attachments]
+
+
+def _digest_of(turn: str, attachments: list[dict]) -> str:
+    """A dispatch's identity: its frozen text, and its files' hashes when it has any (a
+    dispatch without files keeps the digest it always had)."""
+    h = hashlib.sha256(turn.encode("utf-8"))
+    for a in attachments:
+        h.update(b"\0" + a["stored"].encode("utf-8") + b"\0" + a["sha256"].encode("ascii"))
+    return h.hexdigest()
+
+
+def _files(raw: str | None) -> list[dict]:
+    return json.loads(raw) if raw else []
+
+
+def _message(r: sqlite3.Row) -> dict:
+    files = _files(r["attachments"])
+    return {
+        "seq": r["seq"],
+        "author": r["author"],
+        "text": r["text"],
+        "ts": r["ts"],
+        "dispatch": r["dispatch"],
+        # The bots this message was addressed to (member ids, in order); None on a message
+        # stored before the To row existed and on a bot's reply.
+        "addressed": json.loads(r["addressed"]) if r["addressed"] else None,
+        "attachments": [
+            {"stored": a["stored"], "name": n}
+            for a, n in zip(files, _file_names(files), strict=True)
+        ],
+    }
 
 
 def mentions(text: str) -> list[str]:
@@ -359,6 +438,12 @@ def _dispatch(r: sqlite3.Row) -> dict:
         "reply_seq": r["reply_seq"],
         "created": r["created"],
         "updated": r["updated"],
+        # The operation id in use: the bot session's turn id, so the room can show that turn's
+        # activity as the session's own pane does (#2547).
+        "attempt": r["attempt"],
+        # The turn that carries the message NOW: the attempt, unless the session moved it into
+        # another turn. What the room shows and decides is this turn's, never another's.
+        "turn": r["turn"] or r["attempt"],
     }
 
 
@@ -792,18 +877,23 @@ def _context(
         if full:
             continue
         cur = con.execute(
-            "SELECT author, text, ts FROM messages WHERE room = ? AND seq BETWEEN ? AND ?"
-            " AND author != ? ORDER BY seq DESC",
+            "SELECT author, text, ts, attachments FROM messages WHERE room = ? AND seq BETWEEN ?"
+            " AND ? AND author != ? ORDER BY seq DESC",
             (rid, lo, hi, target),
         )
         for r in cur:
-            n = len(r["text"].encode("utf-8")) + 96
+            text = r["text"]
+            attached = _file_names(_files(r["attachments"]))
+            if attached:
+                # The files went to the bots that message addressed; here they are only named.
+                text = f"{text}\n[attached: {', '.join(attached)}]".lstrip("\n")
+            n = len(text.encode("utf-8")) + 96
             if kept and size + n > CONTEXT_MAX_BYTES:
                 full = True
                 break
             size += n
             name, kind = names.get(r["author"], ("someone", "person"))
-            kept.append({"name": name, "kind": kind, "ts": r["ts"], "text": r["text"]})
+            kept.append({"name": name, "kind": kind, "ts": r["ts"], "text": text})
             if size > CONTEXT_MAX_BYTES:
                 full = True
                 break
@@ -811,13 +901,28 @@ def _context(
     return kept, total - len(kept)
 
 
-def post(rid: str, text: object) -> dict:
+def post(rid: str, text: object, *, to: object = None, attachments: object = None) -> dict:
     """The operator posts a message. ONE transaction stores it and one dispatch per addressed
-    bot, each with its frozen turn text. Returns ``{message, dispatches}``; nothing is submitted
-    here (`poke` wakes the dispatcher)."""
-    text = _text(text)
+    bot, each with its frozen turn text and files. Returns ``{message, dispatches}``; nothing is
+    submitted here (`poke` wakes the dispatcher).
+
+    Addressed (#2547): the bots picked in ``to`` (member ids), then the ``@nick`` mentions in the
+    text, each bot once. A ``to`` entry that is not a bot of this room with a session is
+    REFUSED (the page named it; a typed nickname nobody has is just text). ``attachments``: upload
+    basenames; a message with files may have no text."""
+    files = _attachments(attachments)
+    text = _text(text, allow_empty=bool(files))
+    if to is None:
+        to = []
+    if (
+        not isinstance(to, list)
+        or len(to) > MENTIONS_MAX
+        or not all(isinstance(t, str) and _UUID.fullmatch(t) for t in to)
+        or len(set(to)) != len(to)
+    ):
+        raise RoomError(f"to is a list of at most {MENTIONS_MAX} bots, each once")
     asked = mentions(text)
-    preamble = _preamble() if asked else ""  # read before the transaction: it reads prefs
+    preamble = _preamble() if asked or to else ""  # read before the transaction: it reads prefs
     now = time.time()
     with _tx() as con:
         room = _room_row(con, rid)
@@ -836,15 +941,22 @@ def post(rid: str, text: object) -> dict:
                 (rid, BOT),
             )
         }
-        targets = [bots[k] for k in asked if k in bots]
+        by_id = {m["id"]: m for m in bots.values()}
+        if any(t not in by_id for t in to):
+            raise RoomError("a bot picked in To is not in this room any more", status=409)
+        targets = [by_id[t] for t in to]
+        targets += [bots[k] for k in asked if k in bots and bots[k]["id"] not in to]
         if len(targets) > MENTIONS_MAX:
             raise RoomError(f"a message addresses at most {MENTIONS_MAX} bots")
         seq = room["next_seq"]
         con.execute("UPDATE rooms SET next_seq = ? WHERE id = ?", (seq + 1, rid))
         con.execute(
-            "INSERT INTO messages (room, seq, author, text, ts) VALUES (?, ?, ?, ?, ?)",
-            (rid, seq, me["id"], text, now),
-        )
+            "INSERT INTO messages (room, seq, author, text, ts, addressed, attachments)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (rid, seq, me["id"], text, now,
+             json.dumps([t["id"] for t in targets]) if targets else None,
+             json.dumps(files) if files else None),
+        )  # fmt: skip
         made = []
         for bot_row in targets:
             first = (
@@ -869,21 +981,34 @@ def post(rid: str, text: object) -> dict:
             did = str(uuid.uuid4())
             con.execute(
                 "INSERT INTO dispatches (id, room, seq, target, ctx_from, ctx_to, ranges, text,"
-                " digest, state, attempt, attempts, created, updated)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " digest, state, attempt, attempts, created, updated, attachments)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (did, rid, seq, bot_row["id"], ranges[0][0], seq, json.dumps(ranges), turn,
-                 hashlib.sha256(turn.encode("utf-8")).hexdigest(), PENDING, did,
-                 json.dumps([did]), now, now),
+                 _digest_of(turn, files), PENDING, did,
+                 json.dumps([did]), now, now, json.dumps(files) if files else None),
             )  # fmt: skip
             made.append(did)
         rows = [
             _dispatch(con.execute("SELECT * FROM dispatches WHERE id = ?", (d,)).fetchone())
             for d in made
         ]
-        return {
-            "message": {"seq": seq, "author": me["id"], "text": text, "ts": now, "dispatch": None},
-            "dispatches": rows,
-        }
+        stored = con.execute(
+            "SELECT * FROM messages WHERE room = ? AND seq = ?", (rid, seq)
+        ).fetchone()
+        return {"message": _message(stored), "dispatches": rows}
+
+
+def _changed(files: list[dict]) -> str:
+    """Why these files can't be handed over as posted, or "". Blocking."""
+    from . import native_attachments
+
+    for a in files:
+        try:
+            if native_attachments._digest(a["stored"]) != a["sha256"]:
+                return f"an attached file changed since it was posted: {_file_names([a])[0]}"
+        except native_attachments.AttachmentError as exc:
+            return f"{exc}: {_file_names([a])[0]}"
+    return ""
 
 
 def page(rid: str, *, before: int | None = None, after: int | None = None, limit: int = 50) -> dict:
@@ -905,11 +1030,7 @@ def page(rid: str, *, before: int | None = None, after: int | None = None, limit
                 (rid, hi, limit),
             ).fetchall()
             rows.reverse()
-        messages = [
-            {"seq": r["seq"], "author": r["author"], "text": r["text"], "ts": r["ts"],
-             "dispatch": r["dispatch"]}
-            for r in rows
-        ]  # fmt: skip
+        messages = [_message(r) for r in rows]
         dispatches: list[dict] = []
         if rows:
             dispatches = [
@@ -986,7 +1107,7 @@ def _one(did: str) -> dict | None:
         return dict(r) if r else None
 
 
-_SETTLE_FIELDS = frozenset({"state", "recorded", "reason", "turn_state", "text"})
+_SETTLE_FIELDS = frozenset({"state", "recorded", "reason", "turn_state", "text", "turn"})
 
 
 def _settle(did: str, expect: tuple[str, ...], **fields) -> bool:
@@ -1188,7 +1309,8 @@ async def _submit(d: dict) -> None:
         )
         return
     text = d["text"] or ""
-    if hashlib.sha256(text.encode("utf-8")).hexdigest() != d["digest"]:
+    files = _files(d["attachments"])
+    if _digest_of(text, files) != d["digest"]:
         await asyncio.to_thread(
             _settle,
             did,
@@ -1198,10 +1320,33 @@ async def _submit(d: dict) -> None:
             reason="its stored text is damaged",
         )
         return
+    if files:
+        # What is handed over is what was posted: a file that changed or is gone since is not
+        # sent. This check gives the room its own reason; the fence is below, where the session
+        # admits the files against the SAME frozen hashes (`attachment_digests`) and verifies
+        # them once more at handoff, so a change after this line is refused there.
+        changed = await asyncio.to_thread(_changed, files)
+        if changed:
+            await asyncio.to_thread(
+                _settle, did, (PENDING,), state=NOT_SENT, recorded=0, reason=changed
+            )
+            return
     op = d["attempt"]
     try:
         sent = await structured_runtime.submit_turn(
-            key, operation_id=op, text=text, execution_admission=_guard(did, d["room"], key)
+            key,
+            operation_id=op,
+            text=text,
+            execution_admission=_guard(did, d["room"], key),
+            # Sent only when the message has files, so every other turn is the call it was.
+            **(
+                {
+                    "attachments": [a["stored"] for a in files],
+                    "attachment_digests": {a["stored"]: a["sha256"] for a in files},
+                }
+                if files
+                else {}
+            ),
         )
     except structured_runtime.StructuredError as exc:
         state, recorded = UNCERTAIN, 0
@@ -1250,6 +1395,8 @@ async def _observe(d: dict, *, expect: tuple[str, ...] = (SENT, QUEUED)) -> None
         readable, target = await _turn_of(d["session_key"], turn["delivery_turn_id"])
         if not readable or target is None:
             return
+        if d.get("turn") != turn["delivery_turn_id"]:
+            await asyncio.to_thread(_settle, d["id"], expect, turn=turn["delivery_turn_id"])
         turn = target
     state = turn.get("state")
     did = d["id"]
@@ -1357,7 +1504,8 @@ async def send_again(rid: str, did: str) -> dict:
                 if attempt not in chain:
                     chain.append(attempt)
                 con.execute(
-                    "UPDATE dispatches SET state = ?, recorded = 0, attempt = ?, attempts = ?,"
+                    "UPDATE dispatches SET state = ?, recorded = 0, turn = NULL, attempt = ?,"
+                    " attempts = ?,"
                     " reason = NULL, turn_state = NULL, updated = ? WHERE id = ?",
                     (PENDING, attempt, json.dumps(chain), time.time(), did),
                 )
@@ -1385,15 +1533,5 @@ async def check_again(rid: str, did: str) -> dict:
 
 
 def _public(d: dict) -> dict:
-    return {
-        "id": d["id"],
-        "seq": d["seq"],
-        "target": d["target"],
-        "state": d["state"],
-        "recorded": bool(d["recorded"]),
-        "turn_state": d["turn_state"],
-        "reason": d["reason"],
-        "reply_seq": d["reply_seq"],
-        "created": d["created"],
-        "updated": d["updated"],
-    }
+    """A dispatch row read as a dict, as the API shows it: the one projection (`_dispatch`)."""
+    return _dispatch(d)

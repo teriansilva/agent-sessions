@@ -1,0 +1,88 @@
+<!doctype html>
+<html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Rooms: chat parity</title>
+<link rel="stylesheet" href="parity.css">
+<body>
+<h1>A room reads and writes like the API chat</h1>
+<p class="sub">The compose box gets the API chat's options (attach and paste files, templates, sent messages, hold-to-talk). A bot's turn shows its activity the way its own session does. The people list is slim, with each bot's options in one menu. A message goes to the bots picked in <b>To</b>, so a pasted file, a template or dictated text needs no typed @.</p>
+<div class="board">
+
+<div><div class="label">1 · THE ROOM (P1 LIST + TO · P2 COMPOSER · P3 ACTIVITY)</div>
+<section class="frame">
+ <div class="mhead"><b>Checkout redesign</b><span class="mstate">HOSTED HERE</span></div>
+ <div class="room2">
+  <div class="talk">
+   <div class="msgs">
+    <div class="msg"><span class="who"><b>You</b>10:02 · to <span class="at">@pixel</span> <span class="at">@quill</span></span><span class="txt">The summary row overlaps on tablet. Fix it and update the docs page.</span>
+     <div class="files" style="padding:4px 0 0;background:none"><span class="file">▣ summary-tablet.png</span><span class="file">▤ checkout-spec.pdf</span></div></div>
+
+    <div class="msg bot"><span class="who"><b>pixel</b>Frontend reviewer · Claude API · 10:02</span>
+     <div class="act"><div class="sum"><span class="bars"><i></i><i></i><i></i></span>4 commands &amp; tools · Working · editing SummaryRow.tsx ▾</div>
+      <div class="row"><span class="k">Read</span><span class="v">web/src/checkout/SummaryRow.tsx</span><span class="s">done</span></div>
+      <div class="row"><span class="k">Bash</span><span class="v">npx vitest run src/checkout</span><span class="s">done · 12 s</span></div>
+      <div class="row"><span class="k">Edit</span><span class="v">web/src/checkout/SummaryRow.module.css</span><span class="s">done</span></div>
+      <div class="row"><span class="k">Edit</span><span class="v">web/src/checkout/SummaryRow.tsx</span><span class="s">running</span></div>
+     </div>
+     <span class="txt">The overlap comes from a fixed 320 px column. I am switching it to minmax(0, 1fr) and re-running the layout test▍</span>
+     <div class="ctl"><button class="nj-plate btn ghost">Stop</button><button class="nj-plate btn ghost">Open its session</button></div>
+    </div>
+
+    <div class="msg bot"><span class="who"><b>quill</b>Docs writer · opencode API · 10:02</span>
+     <div class="req"><span class="h">quill asks before a tool</span><code>Write docs/site/guide/checkout.md</code>
+      <div class="ctl"><button class="nj-plate btn primary">Allow</button><button class="nj-plate btn ghost">Deny</button><button class="nj-plate btn ghost">Open its session</button></div></div>
+    </div>
+
+    <div class="msg"><span class="who"><b>You</b>10:09 · to <span class="at">@pixel</span></span><span class="txt">Also check the phone width.</span></div>
+    <div class="msg bot"><span class="who"><b>pixel</b><span class="chip">QUEUED</span>10:09</span><span class="txt" style="color:var(--text-2)">Next, after its current turn.</span><div class="ctl"><button class="nj-plate btn ghost">Send now</button></div></div>
+
+    <div class="msg bot"><span class="who"><b>pixel</b>09:41</span>
+     <div class="act"><div class="sum">7 commands &amp; tools ▸</div></div>
+     <span class="txt">Done. The price row no longer wraps at 768 px; the test covers it.</span></div>
+   </div>
+   <div class="strip"><span class="bars"><i></i><i></i><i></i></span>@pixel · 1 background task: <b style="color:var(--text-1)">npm run dev</b> · 4 min <button class="nj-plate btn ghost">Stop</button></div>
+   <div class="to">To <span class="pill on">@pixel</span><span class="pill on">@quill</span><span class="pill">@scout</span><span style="margin-left:auto">stays for your next message</span></div>
+   <div class="files"><span class="file">▣ phone-320.png ✕</span></div>
+   <div class="cbox">
+    <div class="area">Here is the phone screenshot.</div>
+    <div class="keys"><span class="key">Attach</span><span class="key">Templates</span><span class="key">Sent</span><span class="key">Hold to talk</span><span class="sp"></span><button class="nj-plate btn primary">Send to 2 bots</button></div>
+   </div>
+  </div>
+  <div class="people">
+   <div class="fold" style="border:0;padding:0 10px;min-height:28px">In this room · 4</div>
+   <div class="u"><span class="dot ok"></span><span class="n">You<small>host</small></span><span></span></div>
+   <div class="u sel"><span class="dot work"></span><span class="n">pixel<small>working · asks first</small></span><span class="more">⋯</span></div>
+   <div class="fmenu menu">
+    <span class="o">Open its session</span>
+    <span class="o">Stop its current turn</span>
+    <span class="o">Answers to: everyone ▸</span>
+    <span class="o">Skip approvals…</span>
+    <span class="o danger">Remove from room</span>
+   </div>
+   <div class="u"><span class="dot warn"></span><span class="n">quill<small>asks you · skips: no</small></span><span class="more">⋯</span></div>
+   <div class="u"><span class="dot"></span><span class="n">scout<small>ready · skips approvals</small></span><span class="more">⋯</span></div>
+   <div class="ctl" style="padding:8px 10px"><button class="nj-plate btn ghost">Add a bot</button></div>
+  </div>
+ </div>
+</section></div>
+
+<div><div class="label">2 · NOBODY PICKED: A NOTE · AND WHAT EACH PIECE REUSES</div>
+<section class="frame">
+ <div class="talk" style="border:0">
+   <div class="to" style="border-top:0">To <span class="pill">@pixel</span><span class="pill">@quill</span><span class="pill">@scout</span><span style="margin-left:auto">no bot picked</span></div>
+   <div class="files"><span class="file">▤ meeting-notes.md ✕</span></div>
+   <div class="cbox">
+    <div class="area">Kickoff notes for later.</div>
+    <div class="keys"><span class="key">Attach</span><span class="key">Templates</span><span class="key">Sent</span><span class="key">Hold to talk</span><span class="sp"></span><button class="nj-plate btn primary">Post as a note</button></div>
+    <p class="notes">The button says what will happen: <b>Send to 2 bots</b>, or <b>Post as a note</b> when no bot is picked (a room works for people alone). Typing <b>@pixel</b> still works and picks pixel. A bot whose agent cannot take a file says so on its own status line; the others still get the message.</p>
+   </div>
+ </div>
+</section>
+<div class="label" style="margin-top:20px">3 · ONE IMPLEMENTATION, NOT A COPY</div>
+<section class="frame"><div class="sect2">
+ <p class="notes"><b>Compose box:</b> the API chat's own pieces: the chip row, the upload and paste helpers (same four-file cap, 25 MB), the template picker (Insert only; a template with a secret stays disabled), the sent-messages list, and the one hold-to-talk recognizer.</p>
+ <p class="notes"><b>Activity:</b> the tool list, the working line, the streamed reply and the approval card are lifted out of the API chat into shared components that both the session pane and the room render. The room reads each working bot's session the way the pane does.</p>
+ <p class="notes"><b>Background work:</b> the session pane's background strip, one line per bot that has any.</p>
+ <p class="notes"><b>Calls (last phase, sketched):</b> a call with the room: what you say becomes a room message to the bots picked in To; each bot's answer is read out in its own voice, one at a time.</p>
+</div></section></div>
+
+</div>
+<script src="head.js"></script>
