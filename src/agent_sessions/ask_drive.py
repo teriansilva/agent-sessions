@@ -216,6 +216,28 @@ def _binding(verb: str):
 
 def _send_route(key: str, f: dict, x: dict) -> tuple[str, str, dict | None]:
     body = {"operation_id": session_driver.send_operation_id(f["_pid"]), "text": f["message"]}
+    if f.get("_files"):
+        # Files travel with the send (#2572): copied now, off the loop (the catalog builds the
+        # request in a thread), after the claim and before the call. All or nothing; the copies
+        # are recorded on the card before the send, and named after the claim, so a replay of
+        # this send carries the same ones.
+        from . import ask_proposals, hq_handoff_files
+        from .ask_operations import NotRun
+
+        try:
+            copies = hq_handoff_files.copy_for_session(
+                f["_cid"], f["_files"], pid=f["_pid"], claimed_at=f["_claimed_at"]
+            )
+        except hq_handoff_files.Refused as e:
+            raise NotRun(str(e)) from None
+        try:
+            recorded = ask_proposals._update(f["_cid"], f["_pid"], copies=copies)
+        except Exception:  # noqa: BLE001 — unrecorded copies are never sent
+            recorded = None
+        if recorded is None:
+            hq_handoff_files.discard_copies(copies)
+            raise NotRun("the card could not record its files, so nothing was handed over")
+        body["attachments"] = copies
     return "POST", f"/api/structured/sessions/{key}/turns", body
 
 
@@ -252,6 +274,11 @@ def _send_outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
     why = _driver_refused(status, body)
     if why:
         return STALE, f"{why}; nothing was sent"
+    if status >= 500:
+        # Not a refusal (Hermes on PR #2576): a worker that took the request and lost the
+        # acknowledgement, or never answered, reaches here as a 503 that "may still be applied".
+        # Never "nothing was sent", and its files' copies stay where the turn may read them.
+        return UNCONFIRMED, "It may or may not have reached the agent. It is never sent twice."
     if not 200 <= status < 300 or not isinstance(body, dict):
         return FAILED, ""
     code = body.get("handoff")

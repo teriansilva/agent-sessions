@@ -253,9 +253,11 @@ async def _create_and_brief(
     bypass_actor: str | None = None,
     hold=None,
     close_when_done: bool = False,
+    attachments: list[str] | None = None,
 ) -> headless_dispatch.Dispatch:
     """The structured create and its ONE guarded first turn, shared by a mission's dispatch and an
     automation's start (#1901). Fills in ``out``'s facts; never raises for a refused effect.
+    ``attachments``: upload names the first turn carries (#2572, an HQ card's files).
 
     ``bypass_op`` (#2405, an automation the operator approved to skip permission prompts; #2351,
     an HQ card the operator confirmed with bypass on):
@@ -318,6 +320,7 @@ async def _create_and_brief(
             operation_id=brief_id,
             text=text,
             context=context,
+            **({"attachments": attachments} if attachments else {}),
             execution_admission=admission,
             # An automatic first brief never relaunches either (#1983) — except into the
             # generation a consented bypass switch just contained (#2405): that IS its start.
@@ -525,16 +528,19 @@ async def hq_start(
     effort: str | None = None,
     specialist: tuple[str, int] | None = None,
     bypass: bool = False,
+    attachments: list[str] | None = None,
 ) -> headless_dispatch.Dispatch:
     """The API session an HQ card starts (#2014): one structured create and one guarded first turn,
     the same facts `headless_dispatch.dispatch` returns, so `ask_proposals` settles both alike.
 
     ``check`` is the card's own fenced re-check (scope, project, folder, brief), run INSIDE the
     write fence at the create, before a bypass switch, AND at the first turn
-    (`session_input.admit_native`). ``bypass`` (#2351): what the operator confirmed on the card
-    or the call. The create is guarded and never a skip creation; the session is then switched
-    through the operator's own `enable_bypass` path (which contains the first worker) BEFORE the
-    brief, as a consented automation's is (#2405), and the brief's turn relaunches it.
+    (`session_input.admit_native`). ``attachments`` (#2572): upload names of the card's files,
+    copied for it; the first turn carries them. ``bypass`` (#2351): what the operator confirmed
+    on the card or the call. The create is guarded and never a skip creation; the session is
+    then switched through the operator's own `enable_bypass` path (which contains the first
+    worker) BEFORE the brief, as a consented automation's is (#2405), and the brief's turn
+    relaunches it.
 
     Raises `DispatchError` only when nothing was attempted. A worker left without its first turn
     (a create that never became ready, a first turn refused before any claim) is CONTAINED, as an
@@ -577,6 +583,7 @@ async def hq_start(
         specialist=specialist,
         bypass_op=bypass_op,
         bypass_actor=f"ask:{proposal_id}",
+        attachments=attachments,
     )
     if out.launched and not out.briefed and out.seed_outcome in ("not_attempted", "zero_write"):
         from . import runtime_cleanup  # at call time, like `automation_start`

@@ -455,6 +455,11 @@ class _Moved(Exception):
     """The target changed between the facts check and building the request: stale, nothing ran."""
 
 
+class NotRun(Exception):
+    """Building the request was refused before anything ran (#2572: a file to hand over was taken
+    back); the message is said as the card's failure."""
+
+
 def _folder_patch(pid: str, facts: dict, *, add: str = "", remove: str = "", default: str = ""):
     """The PATCH body for a folder change, read at the tap (the UI's chips send the whole list).
 
@@ -1036,14 +1041,24 @@ def lift_display(facts: dict | None) -> tuple[dict | None, dict | None]:
     return facts, display if isinstance(display, dict) else None
 
 
-def binding(op_id: str, target: str, fields: dict, facts: dict, draft: str = "") -> str:
+def binding(
+    op_id: str,
+    target: str,
+    fields: dict,
+    facts: dict,
+    draft: str = "",
+    files: list[dict] | None = None,
+) -> str:
     """The keyed digest that ties a card to its entry — and, for a library save, to the sha256 of
-    the draft it saves (#1611). Fails closed (StoreRefused)."""
+    the draft it saves (#1611), and for a send to the files it hands over (#2572). Fails closed
+    (StoreRefused)."""
     from . import template_secrets
 
     bound: dict = {"op": op_id, "target": target, "fields": fields, "facts": facts}
     if draft:
         bound["draft"] = draft
+    if files:
+        bound["files"] = [f["id"] for f in files]
     canon = json.dumps(bound, sort_keys=True, ensure_ascii=False)
     try:
         return template_secrets.keyed_digest("ask-operation", canon)
@@ -1287,6 +1302,11 @@ def view(row: dict) -> dict:
         out["reason"] = TEAM_HIDDEN  # why Confirm is gone, before anyone taps
     if row.get("decided_by") == "hq" and state != PENDING:
         out["decided_by"] = "hq"  # HQ ran it on the Commander's Authority setting (#2390)
+    if row.get("files"):
+        # The files a send hands to the session (#2572): names, kinds and sizes, never ids.
+        out["files"] = [
+            {"name": f["name"], "kind": f["kind"], "size": f["size"]} for f in row["files"]
+        ]
     if state == PENDING and row.get("op") in _PICK_FROM_PROJECT:
         out["choices"] = {"folder": _folder_choices(row)}
     op = CATALOG.get(row.get("op") or "")
@@ -1399,6 +1419,7 @@ async def stage(
     expected: dict | None = None,
     refused: str = "",
     display: dict | None = None,
+    files: list[dict] | None = None,
 ) -> dict:
     """Stage one operation: facts read as the operator, the draft (a library save, #1611) written
     through the store boundary, the card written FIRST, the entry SECOND (a card whose entry never
@@ -1482,7 +1503,9 @@ async def stage(
             ) from None
         except ask_store.StoreRefused as e:
             raise Refused(f"refused: {e}", "not_recorded") from None
-    bind = await asyncio.to_thread(binding, op.id, target, fields, facts, sha)
+    if files and op.id != "session.send":
+        raise Refused("refused: only a send carries files", "bad_arguments")
+    bind = await asyncio.to_thread(binding, op.id, target, fields, facts, sha, files)
     summary = op.describe(fields, facts)
     # What the card says goes back to the MODEL too (`ask_orchestrator._stage`): a sentence the
     # store boundary would change — a stored secret's value inside a fact such as a project name —
@@ -1540,6 +1563,8 @@ async def stage(
     }
     if display is not None:
         entry["display"] = display
+    if files:
+        entry["files"] = files
     try:
         await asyncio.to_thread(ask_proposals.add, cid, entry)
     except ask_store.Withheld:
@@ -1671,7 +1696,9 @@ async def _prepare(cid: str, row: dict, inputs: object = None):
         with contextlib.suppress(OSError, ValueError):
             content, sha = await asyncio.to_thread(ask_store.read_draft, cid, pid)
     expected = (
-        await asyncio.to_thread(binding, op.id, row["target"], row["fields"], row["facts"], sha)
+        await asyncio.to_thread(
+            binding, op.id, row["target"], row["fields"], row["facts"], sha, row.get("files")
+        )
         if op and (content is not None or not op.draft)
         else None
     )
@@ -1970,6 +1997,22 @@ async def _route_once(
         method, path, body = await asyncio.to_thread(op.route, row["target"], fields, basis or {})
     except _Moved as e:
         return {"state": STALE, "reason": f"{e} since this was proposed; nothing ran"}
+    except NotRun as e:
+        return {"state": FAILED, "outcome": op.failure(422, str(e), row["facts"])[:SUMMARY_MAX]}
+    copies = list(body.get("attachments") or []) if isinstance(body, dict) else []
+    out = await _route_call(op, row, now, app, operator, admit, method, path, body, fields)
+    if copies and out.get("state") not in (DONE, UNCONFIRMED):
+        # Nothing carried them (#2572): refused, stale, failed, or back to its card.
+        from . import hq_handoff_files
+
+        await asyncio.to_thread(hq_handoff_files.discard_copies, copies)
+    return out
+
+
+async def _route_call(
+    op: Operation, row: dict, now, app, operator, admit, method, path, body, fields
+) -> dict:
+    """`_route_once`'s admission, call and settlement, once the request is built."""
     carried = None
     if admit is not None:
         why = admit(now)  # the class of what runs now, from the facts just re-read (#2391)
@@ -2040,6 +2083,10 @@ async def _run(
                 outcome = {"state": STALE, "reason": said}
             else:
                 fields = {**row["fields"], **(extras or {})}
+                if row.get("files") and op.drive is not None:
+                    # A send's files (#2572): copied by the route builder, named after the claim.
+                    fields["_files"] = row["files"]
+                    fields["_claimed_at"] = row.get("decided_at") or time.time()
                 if op.run is not None:
                     # Its own ordered steps (#1786's move); it settles itself.
                     outcome = await op.run(cid, row["target"], fields, now or {}, app, operator)

@@ -377,6 +377,13 @@ def _adapter(engine_id: str, operation: str):
     return _ADAPTERS[(descriptor.runtime, descriptor.adapter)]
 
 
+def takes_attachments(engine_id: str) -> bool:
+    """Whether a turn into this client may carry attachments (#2572): what `submit_turn` admits
+    (the native adapters), asked from the manifest, never readiness. Blocking."""
+    d = describe(engine_id, check_ready=False)
+    return isinstance(_ADAPTERS.get((d.runtime, d.adapter)), _NativeAdapter)
+
+
 async def _refuse_archived(engine: str, native: str) -> None:
     """An archived session is frozen (#2064): nothing feeds or starts it until it is unarchived.
     The runtimes enforce this at every launch under the freeze fence; this is the facade's early,

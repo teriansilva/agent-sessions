@@ -1390,6 +1390,56 @@ def _admit_entry(e: dict, secrets: list[str], *, fresh: bool) -> dict:
     return out
 
 
+#: Files one card hands over (#2572): a message's files.
+CARD_FILES_MAX = 4
+_CARD_FILE_KINDS = frozenset({"image", "text", "other"})
+
+
+def _admit_files(raw: object, secrets: list[str]) -> list[dict]:
+    """The files a session card hands to the session it starts (#2572): ``[{id, name, kind,
+    size}]``, each id a blob of the card's own conversation (checked again when it is copied).
+    The name is metadata, guarded like a title. Optional: absent on every older card."""
+    if not isinstance(raw, list) or len(raw) > CARD_FILES_MAX:
+        raise ValueError("malformed files")
+    out: list[dict] = []
+    for f in raw:
+        if not (isinstance(f, dict) and set(f) == {"id", "name", "kind", "size"}):
+            raise ValueError("malformed files")
+        aid, kind, size = f["id"], f["kind"], f["size"]
+        if not (isinstance(aid, str) and _ACTION_ID_RE.match(aid)):
+            raise ValueError("malformed file id")
+        if kind not in _CARD_FILE_KINDS:
+            raise ValueError("malformed file kind")
+        if isinstance(size, bool) or not isinstance(size, int) or not 0 <= size < 10**12:
+            raise ValueError("malformed file size")
+        if any(o["id"] == aid for o in out):
+            raise ValueError("the same file is listed twice")
+        out.append(
+            {
+                "id": aid,
+                "name": guard_text(f["name"], TITLE_MAX, secrets=secrets) or "file",
+                "kind": kind,
+                "size": size,
+            }
+        )
+    return out
+
+
+#: An upload-store name (`routes.upload.STORED_RE`), as a handoff's copy is recorded.
+_COPY_NAME_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?-[A-Za-z0-9._-]{1,80}$")
+
+
+def _admit_copies(raw: object) -> list[str]:
+    """The upload-store copies a card's handoff made (#2572), recorded before the create or send."""
+    if (
+        not isinstance(raw, list)
+        or len(raw) > CARD_FILES_MAX
+        or not all(isinstance(c, str) and _COPY_NAME_RE.match(c) for c in raw)
+    ):
+        raise ValueError("malformed copies")
+    return list(raw)
+
+
 def _admit_kind(e: dict, secrets: list[str], *, fresh: bool) -> dict:
     pid, tid = e.get("id"), e.get("turn_id")
     if not (isinstance(pid, str) and _ACTION_ID_RE.match(pid)):
@@ -1495,6 +1545,14 @@ def _admit_kind(e: dict, secrets: list[str], *, fresh: bool) -> dict:
         ):
             raise ValueError("malformed subagent")
         out["subagent"] = {"handle": handle}
+    files = e.get("files")
+    if files is not None:
+        if out.get("runtime") != "api":
+            raise ValueError("files go to API sessions only")
+        out["files"] = _admit_files(files, secrets)
+    copies = e.get("copies")
+    if copies is not None:
+        out["copies"] = _admit_copies(copies)
     for k in ("ts", "decided_at", "settled_at"):
         v = e.get(k)
         if isinstance(v, int | float) and not isinstance(v, bool):
@@ -1864,6 +1922,12 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
         display = _admit_display(e["display"], secrets, fresh=fresh)
         if display is not None:
             out["display"] = display
+    # A drive send's files (#2572) and the copies its run made: on a send only.
+    for key, admit in (("files", lambda v: _admit_files(v, secrets)), ("copies", _admit_copies)):
+        if e.get(key) is not None:
+            if op != "session.send":
+                raise ValueError(f"only a send carries {key}")
+            out[key] = admit(e[key])
     for k in ("ts", "decided_at", "settled_at"):
         v = e.get(k)
         if isinstance(v, int | float) and not isinstance(v, bool):

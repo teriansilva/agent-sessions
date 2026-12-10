@@ -1164,6 +1164,8 @@ export interface AskSessionCard {
   title: string;
   agent: string;
   text: string;
+  /** The files the start hands to the session's first message (#2572). */
+  files?: AskHandoffFile[];
   state:
     | "pending"
     | "deciding"
@@ -1276,6 +1278,8 @@ export interface AskOperationCard {
   kind: "operation";
   /** The catalog id, e.g. `session.archive`. */
   op: string;
+  /** The files a send hands to the session with its message (#2572). */
+  files?: AskHandoffFile[];
   risk: "reversible" | "destructive" | "external";
   /** The card's Action row and its button. */
   label: string;
@@ -1722,6 +1726,14 @@ export interface AskAttachment {
   /** Shared as a secret (#1786): never shown to HQ, never served back; HQ can only propose
    *  moving it into the Library. */
   secret?: boolean;
+}
+
+/** A file of the Commander's message a card hands to the session (#2572): its cleaned name, the
+ *  kind the server classified from its bytes, and its size. Never an id. */
+export interface AskHandoffFile {
+  name: string;
+  kind: "image" | "text" | "other";
+  size: number;
 }
 
 /** One change against a replaced card (#2251): a field and its old and new value. A long text (a

@@ -1527,10 +1527,13 @@ def _own_drive_send(cid: str, key: str, turn_id: str) -> bool:
     return False
 
 
-async def _stage_drive(turn: _Turn, op, key: str, title: str, fields: dict) -> tuple[dict, dict]:
+async def _stage_drive(
+    turn: _Turn, op, key: str, title: str, fields: dict, files: list[dict] | None = None
+) -> tuple[dict, dict]:
     """Stage one of HQ's drive entries (#2397, `ask_drive`), refused at once where it could never
     run: a terminal session, a mission's, one the Commander took over or another conversation
-    drives, nothing to stop, a message that is not this conversation's queued one."""
+    drives, nothing to stop, a message that is not this conversation's queued one. ``files``
+    (#2572): a send's files of THIS message (`_drive_files`)."""
     from . import ask_drive, mission_structured
 
     operator, app = _operator(turn)
@@ -1547,8 +1550,39 @@ async def _stage_drive(turn: _Turn, op, key: str, title: str, fields: dict) -> t
     why, code = ask_drive.refusal(op.id, turn.cid, facts, fields, own_turn=own)
     if why:
         raise _ToolRefused(f"refused: {why}", code)
-    result, meta = await _stage(turn, op, key, title or str(facts.get("title") or ""), fields)
+    result, meta = await _stage(
+        turn, op, key, title or str(facts.get("title") or ""), fields, files=files or None
+    )
     return result, meta
+
+
+async def _drive_files(turn: _Turn, args: dict, key: str) -> list[dict]:
+    """The files of THIS message a drive send hands to API session ``key`` (#2572), by
+    ``attachment_indexes``; [] for none."""
+    from . import engines, hq_handoff_files, mission_structured
+    from . import structured_runtime as runtime
+
+    raw = args.get("attachment_indexes")
+    if raw is None or raw == []:
+        return []
+    if not await asyncio.to_thread(mission_structured.is_api_key, key):
+        raise _ToolRefused(
+            "refused: files go to API sessions only; that session runs in a terminal", "not_api"
+        )
+    try:
+        prov, _native = engines.parse_key(key)
+    except Exception:  # noqa: BLE001 — a key the roster can't place takes nothing
+        raise _ToolRefused("refused: that session is not available", "not_available") from None
+    if not await asyncio.to_thread(runtime.takes_attachments, prov.engine_id):
+        raise _ToolRefused(
+            "refused: that session's agent takes no files in a message — leave "
+            "attachment_indexes out",
+            "no_attachments",
+        )
+    try:
+        return hq_handoff_files.select(turn.attachments, raw)
+    except hq_handoff_files.Refused as e:
+        raise _ToolRefused(str(e), e.code) from None
 
 
 async def _structured_status(turn: _Turn, key: str) -> dict:
@@ -1792,9 +1826,12 @@ async def _spawn(turn: _Turn, args: dict) -> tuple[dict, dict]:
             raise _ToolRefused(
                 "refused: the spawn could not be recorded; nothing will start", "not_recorded"
             ) from None
-        return _handle_result(h), {"count": 1}
+        return _handle_result(h) | await _files_said(entry.get("files")), {"count": 1}
     await _launch_handle(turn, h, act_wait=H.SPAWN_ACT_WAIT_S)
-    return _handle_result(h), {"count": 1, **({"keys": [h.key]} if h.key else {})}
+    return _handle_result(h) | await _files_said(entry.get("files")), {
+        "count": 1,
+        **({"keys": [h.key]} if h.key else {}),
+    }
 
 
 async def _steer(turn: _Turn, args: dict) -> tuple[dict, dict]:
@@ -1812,7 +1849,8 @@ async def _steer(turn: _Turn, args: dict) -> tuple[dict, dict]:
     except ask_operations.Refused as e:
         raise _ToolRefused(f"refused: {e}", e.code) from None
     title = str((turn.matches.get(key) or {}).get("title") or (h.title if h else ""))
-    return await _stage_drive(turn, op, key, title, fields)
+    files = await _drive_files(turn, args, key)
+    return await _stage_drive(turn, op, key, title, fields, files)
 
 
 def _item_state(h: hq_subagents.Handle | None, key: str, snap: dict | None) -> dict:
@@ -2101,6 +2139,28 @@ _HANDLE_PROP = {
         "description": "a handle spawn returned (sp-1, sp-2) or a session key a tool returned",
     }
 }
+#: Files of THIS message handed to the session (#2572), by place.
+_ATTACHMENT_INDEXES_PROP = {
+    "type": "array",
+    "items": {"type": "integer"},
+    "description": "files the Commander shared with THIS message to hand to the session, by "
+    "place (0 is the first; at most 4). The session gets copies: pictures inline, other files "
+    "as paths to read. API sessions only; never a file shared as a secret",
+}
+
+
+async def _files_said(files: list[dict] | None) -> dict:
+    """The names of the files a card hands over, for HQ's tool result (#2572), passed through the
+    store boundary like every other value the model reads back. ``{}`` for none."""
+    if not files:
+        return {}
+    from . import hq_handoff_files
+
+    names = [
+        await asyncio.to_thread(ask_store.guard_text, n, max(len(n), 1))
+        for n in hq_handoff_files.names(files)
+    ]
+    return {"files": names}
 
 
 ARTIFACTS_FIND_MAX = 20
@@ -3743,6 +3803,32 @@ def _index_arg(args: dict, name: str, rows: list[dict] | None, listed_by: str) -
     return rows[v]
 
 
+async def _handoff_files(turn: _Turn, args: dict, agent: dict, api: bool) -> list[dict]:
+    """The files of THIS message the card hands over (#2572), by ``attachment_indexes``; [] for
+    none. Only an API session whose client takes attachments gets files."""
+    from . import hq_handoff_files
+    from . import structured_runtime as runtime
+
+    raw = args.get("attachment_indexes")
+    if raw is None or raw == []:
+        return []
+    if not api:
+        raise _ToolRefused(
+            f"refused: {agent['name']} runs in a terminal, and files go to API sessions only — "
+            "pick an API agent, or leave attachment_indexes out",
+            "not_api",
+        )
+    if not await asyncio.to_thread(runtime.takes_attachments, agent["id"]):
+        raise _ToolRefused(
+            f"refused: {agent['name']} takes no files in a message — leave attachment_indexes out",
+            "no_attachments",
+        )
+    try:
+        return hq_handoff_files.select(turn.attachments, raw)
+    except hq_handoff_files.Refused as e:
+        raise _ToolRefused(str(e), e.code) from None
+
+
 async def _session_entry(turn: _Turn, args: dict, *, subagent: bool = False) -> tuple[dict, dict]:
     """What a session card starts, validated from this turn's own lists (#1443 Phase 3a), shared
     by `propose_session` and `spawn` (#2398): ``(entry, card)`` without their ids. ``subagent``:
@@ -3841,6 +3927,9 @@ async def _session_entry(turn: _Turn, args: dict, *, subagent: bool = False) -> 
         "bypass": None,
         **({"runtime": "api"} if api else {}),
     }
+    files = await _handoff_files(turn, args, agent, api)
+    if files:
+        entry["files"] = files
     shown_agent = agent["name"]
     if specialist is not None:
         entry["specialist"] = {"id": specialist["id"], "version": specialist["version"]}
@@ -3895,15 +3984,19 @@ async def _propose_session(turn: _Turn, args: dict) -> tuple[dict, dict]:
     api = entry.get("runtime") == "api"
     project = {"name": entry["project"]}
     pid = await _write_session_card(turn, entry, card)
+    said = await _files_said(entry.get("files"))
     acted = await _maybe_act(turn, pid, "Start a session")
     if acted is not None:
-        return acted[0] | {"kind": "api" if api else "terminal", "project": project["name"]}, {
-            "count": 1
-        }
+        return acted[0] | {
+            "kind": "api" if api else "terminal",
+            "project": project["name"],
+            **said,
+        }, {"count": 1}
     return (
         {
             "proposed": True,
             "kind": "api" if api else "terminal",
+            **said,
             "note": "The operator now sees a card with this project, agent and brief"
             + (
                 " (an API session, which asks before it acts)"
@@ -4834,6 +4927,7 @@ async def _stage(
     expected: dict | None = None,
     refused: str = "",
     display: dict | None = None,
+    files: list[dict] | None = None,
 ) -> tuple[dict, dict]:
     from . import ask_operations
 
@@ -4853,6 +4947,7 @@ async def _stage(
             expected=expected,
             refused=refused,
             display=display,
+            **({"files": files} if files else {}),
         )
     except ask_operations.Refused as e:
         raise _ToolRefused(str(e), e.code) from None
@@ -4861,9 +4956,10 @@ async def _stage(
         await asyncio.to_thread(ask_store.guard_text, str(v), max(len(str(v)), 1))
         for v in (staged["target"], staged["summary"])
     ]
+    said = await _files_said(files)
     acted = await _maybe_act(turn, staged["id"], op.label) if not refused else None
     if acted is not None:
-        return acted[0] | {"target": target_said, "what_it_did": summary_said}, {
+        return acted[0] | {"target": target_said, "what_it_did": summary_said, **said}, {
             "count": 1,
             **({"keys": [target]} if op.target == "session" else {}),
         }
@@ -4873,6 +4969,7 @@ async def _stage(
             "action": op.label,
             "target": target_said,
             "what_happens": summary_said,
+            **said,
             "note": "The operator now sees a card and confirms it or not. Nothing has happened "
             "yet; never say it has. The card shows the outcome.",
         },
@@ -5341,7 +5438,12 @@ async def _propose_session_change(turn: _Turn, args: dict) -> tuple[dict, dict]:
     except ask_operations.Refused as e:
         raise _ToolRefused(f"refused: {e}", e.code) from None
     if op.drive is not None:  # driving an API session (#2397)
-        return await _stage_drive(turn, op, key, title, fields)
+        if args.get("attachment_indexes") and op.id != "session.send":
+            raise _ToolRefused("refused: only a send carries files", "bad_arguments")
+        files = await _drive_files(turn, args, key) if op.id == "session.send" else []
+        return await _stage_drive(turn, op, key, title, fields, files)
+    if args.get("attachment_indexes"):
+        raise _ToolRefused("refused: only a send to an API session carries files", "bad_arguments")
     if op.action == "move":
         raw = args.get("project_index")
         if raw is None:
@@ -6463,6 +6565,7 @@ TOOLS: dict[str, Tool] = {
                     "engine_index": {"type": "integer"},
                     "specialist_index": {"type": "integer"},
                     "brief": {"type": "string", "description": "the first message, in full"},
+                    "attachment_indexes": _ATTACHMENT_INDEXES_PROP,
                 },
                 ["project_index", "brief"],
             ),
@@ -6489,6 +6592,7 @@ TOOLS: dict[str, Tool] = {
                         "description": "the whole task for it: goal, inputs, what done means, "
                         "what to report",
                     },
+                    "attachment_indexes": _ATTACHMENT_INDEXES_PROP,
                 },
                 ["project_index", "brief"],
             ),
@@ -6504,6 +6608,7 @@ TOOLS: dict[str, Tool] = {
                 {
                     **_HANDLE_PROP,
                     "text": {"type": "string", "description": "one clear next step"},
+                    "attachment_indexes": _ATTACHMENT_INDEXES_PROP,
                 },
                 ["key", "text"],
             ),
@@ -6637,6 +6742,10 @@ TOOLS: dict[str, Tool] = {
                     "color": {"type": "string"},
                     "project_index": {"type": "integer"},
                     "days": {"type": "integer"},
+                    "attachment_indexes": {
+                        **_ATTACHMENT_INDEXES_PROP,
+                        "description": "send only: " + _ATTACHMENT_INDEXES_PROP["description"],
+                    },
                 },
                 ["action"],
             ),

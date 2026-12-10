@@ -22,6 +22,7 @@ import { type ReactNode, useCallback, useId, useRef, useState } from "react";
 
 import type { AskCardChange, AskCommandCard, AskMessageCard } from "../../types/api";
 import type {
+  AskHandoffFile,
   AskTeamRow,
   AskNudgeCard,
   AskOperationCard,
@@ -463,12 +464,16 @@ export function SessionCard({
               </dd>
             </>
           ) : null}
+          <FilesRow files={p.files} />
         </dl>
         <div className={c.blockLabel}>Brief, verbatim</div>
         <div className={c.verbatim} data-testid="ask-session-brief">
           {p.text}
         </div>
         {byHq ? <ByHqNote testId="ask-session-by-hq" /> : null}
+        {p.state === "pending" ? (
+          <FilesNote files={p.files} verb="with its first message" />
+        ) : null}
         {p.state === "pending" ? (
           <AsksFirst reason={p.reason} testId="ask-session-asks-first" />
         ) : null}
@@ -783,6 +788,46 @@ const UNATTENDED = new Set(["automation.enable", "automation.widen"]);
 /** The largest secret file the Library takes (`vault_files.MAX_BYTES`). */
 const SECRET_FILE_MAX = 256 * 1024;
 const formatBytes = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
+const fileSize = (n: number) =>
+  n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : formatBytes(n);
+const FILE_KIND: Record<AskHandoffFile["kind"], string> = {
+  image: "image",
+  text: "text",
+  other: "file",
+};
+
+/** The files a card hands to the session (#2572): one row in the card's facts, each file's whole
+ *  name (wrapped, never cut), its kind and size, shown before anything starts or is sent. */
+function FilesRow({ files }: { files?: AskHandoffFile[] }) {
+  if (!files?.length) return null;
+  return (
+    <>
+      <dt>Files</dt>
+      <dd>
+        <ul className={c.files} data-testid="ask-card-files">
+          {files.map((f, i) => (
+            <li key={i}>
+              <span className={c.fileName}>{f.name}</span>
+              <span className={c.fileMeta}>
+                {FILE_KIND[f.kind] ?? "file"} · {fileSize(f.size)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </dd>
+    </>
+  );
+}
+
+/** What a pending card with files says once (#2572): copies go along, the chat keeps its own. */
+function FilesNote({ files, verb }: { files?: AskHandoffFile[]; verb: string }) {
+  if (!files?.length) return null;
+  return (
+    <div className={c.note} data-testid="ask-card-files-note">
+      The files are copied to the session {verb}. They stay in this chat too.
+    </div>
+  );
+}
 
 /** Turning a secret's agent access on (#1786) widens what agents can read: said on the stamp. So
  * do letting projects use a shared secret and turning an MCP server on for projects (#2163). */
@@ -934,11 +979,15 @@ export function OperationCard({
               <dd data-testid="ask-operation-folder">{folder || "Choose below"}</dd>
             </>
           ) : null}
+          <FilesRow files={p.files} />
         </dl>
         <p className={c.lead} data-testid="ask-operation-text">
           {p.text}
         </p>
         {byHq ? <ByHqNote testId="ask-operation-by-hq" /> : null}
+        {p.state === "pending" ? (
+          <FilesNote files={p.files} verb="with this message" />
+        ) : null}
         {p.state === "pending" ? (
           <AsksFirst reason={p.reason} testId="ask-operation-asks-first" />
         ) : null}

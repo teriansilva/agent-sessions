@@ -497,6 +497,22 @@ from Word, Excel or a spreadsheet pastes as text, not as a picture of it.
   the same Delete. A file staged but never sent is cleaned up after **24 hours**. Nothing is ever
   uploaded anywhere else, except what the model is shown, which goes to your configured AI
   endpoint.
+- **Handing files to a session** (#2572). When HQ starts an API session or sends one a message,
+  it can pass along files from **the message you are sending now** ("file these in the rental
+  project"). The card lists every file it hands over (name, kind, size) before anything starts or
+  is sent. On Start or Confirm, the session gets its own **copies**: pictures arrive inline, as when
+  you attach them to an API session yourself, and other files arrive as paths the agent reads. The
+  originals stay in this chat. Files can't go along in these cases:
+  - **Secret files.** A file shared as a secret is never handed over. Store it in the Library
+    instead.
+  - **Terminal sessions.** Files go to API sessions only. A terminal start or message with files
+    is refused, not sent without them.
+  - **Earlier messages.** Only files from the current message can go along.
+
+  If a file is gone by the time you tap (the chat was deleted, say), the card fails, names that
+  file, and **nothing** is started or sent. A batch is never handed over half. A message that
+  carries files counts as untrusted input, so under your Authority setting HQ asks first. It acts
+  at once only where you let it act after untrusted input.
 
 ## HQ contacts
 

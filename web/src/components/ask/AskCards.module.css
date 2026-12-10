@@ -93,6 +93,29 @@
   color: var(--text-1);
 }
 
+/* The files a card hands to the session (#2572): whole names, wrapped, never cut. */
+.files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.files li {
+  min-width: 0;
+}
+.fileName {
+  overflow-wrap: anywhere;
+}
+.fileMeta {
+  margin-left: var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
 .blockLabel {
   margin: var(--sp-3) 0 var(--sp-1);
   font-family: var(--font-mono);

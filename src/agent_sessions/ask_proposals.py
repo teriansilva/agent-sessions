@@ -471,6 +471,16 @@ def view(row: dict) -> dict:
         **(
             {"subagent": row["subagent"]["handle"]} if isinstance(row.get("subagent"), dict) else {}
         ),
+        # The files it hands to the session (#2572): names, kinds and sizes, never ids.
+        **(
+            {
+                "files": [
+                    {"name": f["name"], "kind": f["kind"], "size": f["size"]} for f in row["files"]
+                ]
+            }
+            if row.get("files")
+            else {}
+        ),
     }
 
 
@@ -524,12 +534,16 @@ def changes(old: dict, new: dict) -> list[dict]:
         else:
             out.append({"field": name, "from": "", "to": ""})
 
+    def file_names(row: dict) -> str:
+        return ", ".join(str(f.get("name") or "") for f in row.get("files") or [])
+
     kind = new.get("kind")
     if kind == "session":
         add("project", old.get("project"), new.get("project"))
         add("folder", old.get("cwd"), new.get("cwd"))
         add("agent", old.get("agent"), new.get("agent"))
         add("brief", old.get("brief"), new.get("brief"), quote=False)
+        add("files", file_names(old), file_names(new))  # #2572
     elif kind == "message":
         add("recipient", (old.get("recipient") or {}).get("label"),
             (new.get("recipient") or {}).get("label"))  # fmt: skip
@@ -548,6 +562,7 @@ def changes(old: dict, new: dict) -> list[dict]:
             va, vb = a.get(k), b.get(k)
             if isinstance(va, str | int | bool | None) and isinstance(vb, str | int | bool | None):
                 add(k, "" if va is None else va, "" if vb is None else vb)
+        add("files", file_names(old), file_names(new))  # #2572: a send's files
         if not out and old.get("binding") != new.get("binding"):
             # Only what the card binds changed (a Library draft's files, say): named, not quoted.
             add("content", "x", "y", quote=False)
@@ -757,6 +772,9 @@ async def _start_locked(
     if row.get("specialist"):
         # The specialist version the card showed (#1910): part of what was approved.
         approved["specialist"] = dict(row["specialist"])
+    if row.get("files"):
+        # The files the card showed (#2572): part of what was approved.
+        approved["files"] = [dict(f) for f in row["files"]]
     approved["decided_at"] = decided_at = time.time()
     by_hq: dict = {}
     if act is not None:
@@ -819,6 +837,8 @@ def _back_to_pending(cid: str, pid: str, reason: str, notice: str = "") -> dict 
         decided_by=None,
         authority_rev=None,
         reason=reason,
+        # A card the Commander has again carries no copies: the next start makes its own.
+        copies=None,
     )
 
 
@@ -990,11 +1010,15 @@ async def _launch_api(cid: str, row: dict, fd: int, registry, act=None) -> None:
     (``pending``, with why). Refused at the first turn: the session was created and its first
     message is not sent; the worker is contained as for any refused first turn, both are said, and
     nothing is retried."""
-    from . import headless_dispatch, mission_structured
+    from . import headless_dispatch, hq_handoff_files, mission_structured
 
     pid = row["id"]
     recorded = {"key": ""}
     fenced = {"why": "", "grant": "", "admitted": False}
+    #: The upload-store copies of the card's files (#2572), once made, and whether a first turn
+    #: may have carried them (then they stay: the session may be reading them).
+    copies: list[str] = []
+    delivered = {"maybe": False}
 
     def on_key(key: str) -> None:
         if _update(cid, pid, session_key=key) is None:
@@ -1045,6 +1069,19 @@ async def _launch_api(cid: str, row: dict, fd: int, registry, act=None) -> None:
                 raise headless_dispatch.DispatchError(
                     "the specialist could not be read just now"
                 ) from None
+            if row.get("files"):
+                # Files travel with the handoff (#2572): copied now, after the claim and before
+                # the create, each re-checked (still in the chat, not taken back, not secret).
+                try:
+                    copies[:] = await asyncio.to_thread(
+                        lambda: hq_handoff_files.copy_for_session(
+                            cid, row["files"], pid=pid, claimed_at=row["decided_at"]
+                        )
+                    )
+                except hq_handoff_files.Refused as e:
+                    raise headless_dispatch.DispatchError(str(e)) from None
+                # Recorded on the claimed card before the create (#2572): what the turn carries.
+                await asyncio.to_thread(_update, cid, pid, copies=list(copies))
             out = await mission_structured.hq_start(
                 proposal_id=pid,
                 engine=row["engine"],
@@ -1053,11 +1090,15 @@ async def _launch_api(cid: str, row: dict, fd: int, registry, act=None) -> None:
                 on_key=on_key,
                 check=check,
                 bypass=bool(row["bypass"]),
+                attachments=list(copies) or None,
                 **extra,
             )
         except headless_dispatch.DispatchError as e:
             outcome = {"state": FAILED, "reason": f"{e} — nothing was started"}
         else:
+            delivered["maybe"] = bool(out.launched) and (
+                bool(out.briefed) or out.seed_outcome not in ("not_attempted", "zero_write")
+            )
             if not out.launched and fenced["why"] == DEFAULT_CHANGED:
                 outcome = {"reconfirm": True}  # the card shows the new starting value
             elif not out.launched and fenced["grant"]:
@@ -1093,6 +1134,8 @@ async def _launch_api(cid: str, row: dict, fd: int, registry, act=None) -> None:
         raise
     except Exception as e:  # noqa: BLE001 — a decision must always settle
         log.warning("ask api launch failed (%s)", type(e).__name__)
+        # A session that may exist may be reading its files: they stay.
+        delivered["maybe"] = bool(recorded["key"])
         outcome = (
             {
                 "state": UNCONFIRMED,
@@ -1102,6 +1145,9 @@ async def _launch_api(cid: str, row: dict, fd: int, registry, act=None) -> None:
             if recorded["key"]
             else {"state": FAILED, "reason": "the launch failed before anything was started"}
         )
+    if copies and not delivered["maybe"]:
+        # Nothing carried them (#2572): no create, or a first turn refused before any claim.
+        await asyncio.to_thread(hq_handoff_files.discard_copies, copies)
     try:
         outcome.pop("retry", None)
         notice = outcome.pop("notice", "") if outcome.get("state") == PENDING else ""
@@ -1119,6 +1165,7 @@ async def _launch_api(cid: str, row: dict, fd: int, registry, act=None) -> None:
                 session_key="",
                 bypass_default=current,
                 notice="default_changed",
+                copies=None,
             )
             return
         if outcome.get("state") == PENDING:

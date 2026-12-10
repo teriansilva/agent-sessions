@@ -291,11 +291,31 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
 
     async def _drive_send(key: str, body: dict, drive: dict, request: Request) -> JSONResponse:
         """HQ's ``session.send`` (#2397): one turn, its id derived from the card, admitted by the
-        card's binding inside the write fence and re-checked at the worker's claim."""
-        if any(body.get(k) is not None for k in ("attachments", "reply_to", "expected_revision")):
+        card's binding inside the write fence and re-checked at the worker's claim. Its words
+        only, plus (#2572) exactly the copies of the files its OWN card bound, as the card
+        recorded them before this call: never any other upload."""
+        if any(body.get(k) is not None for k in ("reply_to", "expected_revision")):
             raise HTTPException(status_code=422, detail="a drive send is its text only")
         if body["operation_id"] != session_driver.send_operation_id(drive["pid"]):
             raise HTTPException(status_code=422, detail="a drive send uses its card's turn id")
+        attachments = body.get("attachments")
+        if attachments is not None:
+            from .. import ask_proposals
+
+            try:
+                row = await asyncio.to_thread(ask_proposals._row, drive["cid"], drive["pid"])
+            except Exception:  # noqa: BLE001 — an unreadable card vouches for nothing
+                row = None
+            if not (
+                row
+                and row.get("op") == "session.send"
+                and row.get("files")
+                and isinstance(attachments, list)
+                and attachments == row.get("copies")
+            ):
+                raise HTTPException(
+                    status_code=422, detail="a drive send carries only the files its card copied"
+                )
         act_admit = request.scope.get(asgi_call.ACT_ADMIT)
         guard, refused = session_driver.guard(
             key, drive, act_admit=act_admit, attended=act_admit is None
@@ -306,6 +326,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 operation_id=body["operation_id"],
                 text=body["text"],
                 context={"reservation_id": drive["pid"]},
+                **({"attachments": attachments} if attachments else {}),
                 execution_admission=guard,
             )
         except structured_runtime.StructuredError as exc:
