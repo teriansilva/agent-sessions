@@ -36,6 +36,8 @@ vi.mock("../../lib/api", async () => {
       uploadBlob: vi.fn(() => new Promise(() => {})),
       // The session brief reads the lookup for the model it shows (#1511).
       session: vi.fn(() => new Promise(() => {})),
+      // Properties → Session names the login the session runs on (#2567).
+      agentSessionAccount: vi.fn(() => Promise.resolve({ account: "a-1", label: "Work" })),
     },
   };
 });
@@ -618,7 +620,7 @@ test("the head carries the terminal's actions that work for an API session, Shar
   expect(names).toEqual(
     expect.arrayContaining([
       "Browse session files",
-      "Open session brief",
+      "Show properties",
       "Hand off session to another engine",
       "Open this session as a window on the map",
       "Share this session",
@@ -630,8 +632,8 @@ test("the head carries the terminal's actions that work for an API session, Shar
   );
   expect(ids).toEqual([
     "Browse session files",
-    "Show plan and tools",
-    "Open session brief",
+    // #2567: Properties holds the session brief; there is no separate Recap action.
+    "Show properties",
     "Hand off session to another engine",
     "Open this session as a window on the map",
     // #2173: one chip; Public… and Peer… are its menu, not two more chips.
@@ -659,13 +661,22 @@ test("Files is a visible, disabled trigger until the session reports a folder; n
   renderPane();
   await screen.findByTestId("structured-worker");
   expect(screen.queryByRole("button", { name: "Browse session files" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Open session brief" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Show properties" })).toBeInTheDocument();
 });
 
-test("Recap opens the session brief for this session", async () => {
+test("Properties opens on the Session tab: the brief and what the session runs on (#2567)", async () => {
   renderHosted({});
-  await userEvent.click(await screen.findByRole("button", { name: "Open session brief" }));
-  expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole("button", { name: "Show properties" }));
+  const rail = await screen.findByTestId("api-rail");
+  expect(rail).toHaveAttribute("aria-label", "Properties");
+  expect(screen.getByRole("tab", { name: "Session" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByTestId("api-rail-session")).toBeInTheDocument();
+  expect(screen.getByTestId("api-rail-model")).toBeInTheDocument();
+  expect(screen.getByTestId("api-rail-worker")).toHaveTextContent("worker live");
+  expect(await screen.findByText("Work")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Review now" })).toBeInTheDocument();
+  // No brief modal any more: the brief is the tab (the only dialog is the rail's own sheet).
+  expect(screen.queryAllByRole("dialog").filter((d) => d !== rail)).toEqual([]);
 });
 
 test("at ≤800px every action lives in ONE Actions menu", async () => {
@@ -685,8 +696,7 @@ test("at ≤800px every action lives in ONE Actions menu", async () => {
     const items = screen.getAllByRole("menuitem").map((m) => m.textContent);
     expect(items).toEqual([
       "Files",
-      "Plan & tools",
-      "Recap",
+      "Properties",
       "Hand off",
       // #2173: the folded Share action is a group label, then its two items.
       "Public…",

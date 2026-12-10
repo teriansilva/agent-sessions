@@ -1,6 +1,8 @@
-/** The API pane's side rail (#1726): what the agent is working from — its plan (a live checklist
- *  and the plan document it proposed) and its tools (MCP servers with their status, skills,
- *  commands, and the calls this conversation made).
+/** The API pane's Properties rail (#1726, renamed from "Plan & tools" in #2567): the session
+ *  itself (its brief and what it runs on: driver, login, model, permissions — `PropertiesSession`,
+ *  passed in as `session`), what the agent is working from — its plan (a live checklist and the
+ *  plan document it proposed) — and its tools (MCP servers with their status, skills, commands,
+ *  and the calls this conversation made).
  *
  *  It reads the normalized snapshot only (`native.plan`, `native.environment`, `native.counts`)
  *  and never names a client. Where it goes is the host's measured-width rule (`filePanelLayout`):
@@ -26,7 +28,7 @@ import { Callsign } from "../hud/Panel";
 import { Markdown } from "./Markdown";
 import styles from "./ApiRail.module.css";
 
-export type RailTab = "plan" | "tools";
+export type RailTab = "session" | "plan" | "tools";
 
 const STATE_WORD: Record<StructuredPlanEntry["status"], string> = {
   completed: "Done",
@@ -361,6 +363,7 @@ export function ApiRail({
   tab,
   onTab,
   onClose,
+  session,
 }: {
   snap: StructuredSnapshot | null;
   mode: "dock" | "sheet";
@@ -368,6 +371,9 @@ export function ApiRail({
   tab: RailTab;
   onTab: (tab: RailTab) => void;
   onClose: () => void;
+  /** The Session tab's body: the pane renders it, since it reads the row and the pane's own
+   *  worker reading. */
+  session: ReactNode;
 }) {
   const native = snap?.native;
   const plan = native?.plan;
@@ -432,7 +438,7 @@ export function ApiRail({
       data-mode={mode}
       role={mode === "sheet" ? "dialog" : "complementary"}
       aria-modal={mode === "sheet" ? true : undefined}
-      aria-label="Plan and tools"
+      aria-label="Properties"
       style={mode === "dock" ? ({ "--rail-w": `${width}px` } as CSSProperties) : undefined}
       onKeyDown={onKey}
     >
@@ -440,10 +446,11 @@ export function ApiRail({
       <div className={styles.head}>
         <Tabs<RailTab>
           className={styles.tabs}
-          label="Plan and tools"
+          label="Properties"
           value={tab}
           onChange={onTab}
           tabs={[
+            { id: "session", label: "Session" },
             { id: "plan", label: total ? `Plan ${done}/${total}` : "Plan" },
             { id: "tools", label: toolCount ? `Tools ${toolCount}` : "Tools" },
           ]}
@@ -451,7 +458,7 @@ export function ApiRail({
         <button
           type="button"
           className={styles.close}
-          aria-label="Close plan and tools"
+          aria-label="Close properties"
           title="Close"
           onClick={onClose}
         >
@@ -462,17 +469,25 @@ export function ApiRail({
         className={styles.body}
         data-testid="api-rail-body"
         role="tabpanel"
-        aria-label={tab === "plan" ? "Plan" : "Tools"}
+        aria-label={tab === "session" ? "Session" : tab === "plan" ? "Plan" : "Tools"}
         tabIndex={0}
       >
-        {tab === "plan" ? (
+        {tab === "session" ? (
+          session
+        ) : tab === "plan" ? (
           <PlanTab plan={plan} />
         ) : (
           <ToolsTab environment={environment} counts={counts} live={!!native?.worker} />
         )}
       </div>
       <div className={styles.foot}>
-        {tab === "plan" ? (
+        {tab === "session" ? (
+          <>
+            {/* Neutral in every state (Hermes on #2567): an empty brief never reads as a live recap. */}
+            <span>Recap: from AI review</span>
+            <span>Updates as the session continues</span>
+          </>
+        ) : tab === "plan" ? (
           <>
             <span>{updated ? <When at={updated} prefix="Updated " /> : "No plan shared"}</span>
             <span data-testid="api-rail-plan-state">

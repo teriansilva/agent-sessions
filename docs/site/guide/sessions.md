@@ -69,12 +69,24 @@ the timestamp for seconds and timezone; screen readers receive the same detail. 
 conversations show their original times after updating. If the server has no usable timestamp,
 the message appears without one.
 
-## Plan, tools and background jobs in API sessions
+## Properties, plan, tools and background jobs in API sessions
 
-**Plan & tools** in the session header (in a map window, in its **⋯** menu) opens a side rail
-with two tabs. It docks beside the conversation when there is room and opens as a sheet over it
+An API session's header carries the same facts as a terminal session's: its status light, the
+agent, the project and when it last changed, then its actions. Two signals join them only when
+they apply: **Skip permissions** while the agent never asks before acting, and a count while
+someone else has the session open through a public link.
+
+**Properties** in the session header (in a map window, in its **⋯** menu) opens a side rail
+with three tabs. It docks beside the conversation when there is room and opens as a sheet over it
 otherwise, the same way the Files drawer does. Files and the rail share that place, so opening
 one closes the other.
+
+- **Session** is the session's brief and what it runs on: its title and summary, who is driving
+  it (you, HQ with a link to its conversation, or a mission), the login it uses, its model and
+  level, whether it asks before acting, its worker, who has it open, its client and folder, when
+  it last changed and was reviewed, and the chronological recap with **Review now**. It takes the
+  place of the **Recap** action in API sessions. A login BattleLab can't read says
+  **Unavailable** rather than guessing.
 
 - **Plan** shows the agent's current checklist: each step is done, in progress or pending, with
   the word beside its mark. When the agent proposes a plan document, it is under **Plan

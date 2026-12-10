@@ -48,6 +48,7 @@ function rail(native: Partial<Native>, tab: RailTab = "plan", extra: { mode?: "d
       tab={tab}
       onTab={() => {}}
       onClose={extra.onClose ?? (() => {})}
+      session={<p data-testid="session-body">session</p>}
     />,
   );
 }
@@ -135,7 +136,7 @@ test("with no live worker the tools are not running, and the conversation's coun
 test("a sheet is a modal dialog: focus moves in, Escape and the scrim close it", async () => {
   const onClose = vi.fn();
   rail({ plan: null }, "plan", { mode: "sheet", onClose });
-  const dialog = screen.getByRole("dialog", { name: "Plan and tools" });
+  const dialog = screen.getByRole("dialog", { name: "Properties" });
   expect(dialog).toHaveAttribute("aria-modal", "true");
   expect(screen.getByRole("tab", { name: "Plan" })).toHaveFocus();
   await userEvent.keyboard("{Escape}");
@@ -176,4 +177,12 @@ test("a replacement worker reporting other servers keeps the conversation's tota
   expect(earlier).toHaveTextContent("11");
   expect(screen.getByTestId("api-rail-mcp-extra")).toHaveTextContent("Other servers");
   expect(screen.getByTestId("api-rail-skills")).toHaveTextContent("2 uses of other skills");
+});
+
+test("#2567: Session is the first tab and renders the body the pane hands it", () => {
+  rail({ plan: null }, "session");
+  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Session", "Plan", "Tools"]);
+  expect(screen.getByRole("tab", { name: "Session" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByTestId("session-body")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Close properties" })).toBeInTheDocument();
 });

@@ -53,6 +53,12 @@
 // default pane). That is one inserted element per structured case: the composer form moved from
 // form[2] to form[3], every existing element computes exactly the recorded styles at its shifted
 // path in the same order (checked by mapping each old path), and the chat pane is byte-identical.
+// A thirteenth time for #2567: the desktop structured head's Plan & tools chip became Properties
+// (its ListChecks icon became Info: one circle and two paths for four paths) and the Recap chip
+// (button[2], its svg and label) went away, Properties holding the session brief. Every element
+// outside the head's actions is identical in order (89 per case), every remaining chip and label
+// computes exactly the recorded styles at its shifted path (button[n] → button[n-1] after Recap),
+// and the mobile cases (one Actions menu, closed) and the chat pane are byte-identical.
 // Re-record only on purpose:
 //   API_LOOK_BASELINE_WRITE=1 npx playwright test e2e/api-look-defaults.spec.ts --workers=1
 import { readFileSync, writeFileSync, existsSync } from "node:fs";

@@ -1,13 +1,15 @@
 import { expect, type Page, test } from "@playwright/test";
 import { open as openCard, shell } from "./askOperationShell";
+import { clickHeadAction } from "./headActions";
 import { mockRoster } from "./roster";
 import { TOUCH_FLOOR } from "./touchTarget";
 
 // Who drives an API session (#2397), in a real browser, desktop and phone, dark and light: the
-// header chip in its three states (HQ driving, you, a mission) and the empty state of a session HQ
-// never drove; typing in an HQ-driven session flips it to "You're driving"; Hand back to HQ (44px,
+// driver chip in its three states (HQ driving, you, a mission; in Properties → Session since #2567,
+// the bar above the composer carrying the same state as `data-who`) and the empty state of a
+// session HQ never drove; typing in an HQ-driven session flips it to "You're driving"; Hand back to HQ (44px,
 // focus ring) flips it back; a stale Hand back (409) reloads the state; HQ's turns say From HQ; the
-// phone reflows without sideways scroll. Red on main: the pane has no driver chip or bar at all.
+// phone reflows without sideways scroll. Red on main (#2397): the pane has no driver chip or bar at all.
 
 const ID = "5b0d2c1e-8f3a-4c7d-9e21-6a4b3c2d1e0f";
 const KEY = `codex-api:${ID}`;
@@ -181,6 +183,15 @@ async function open(page: Page, theme: "dark" | "light") {
   await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
 }
 
+/** Who drives it, as the bar above the composer says (always shown). */
+const driverBar = (page: Page) => page.getByTestId("structured-driver-bar");
+
+/** The driver chip: in Properties → Session (#2567), no longer in the head. */
+async function driverChip(page: Page) {
+  if (!(await page.getByTestId("api-rail").isVisible())) await clickHeadAction(page, /show properties/i);
+  return page.getByTestId("api-rail").getByTestId("structured-driver");
+}
+
 async function noSidewaysScroll(page: Page) {
   const { scroll, inner } = await page.evaluate(() => ({
     scroll: document.documentElement.scrollWidth,
@@ -194,11 +205,8 @@ for (const theme of ["dark", "light"] as const) {
     test("HQ driving: the chip names the conversation, the composer says typing takes over, HQ's turn says From HQ", async ({ page }) => {
       await mockApp(page, HQ);
       await open(page, theme);
-      const chip = page.getByTestId("structured-driver");
-      await expect(chip).toHaveAttribute("data-who", "hq");
-      await expect(chip).toContainText("HQ driving");
-      await expect(chip).toContainText("Polish rollout");
-      await expect(page.getByTestId("structured-driver-bar")).toContainText("Typing below takes it over");
+      await expect(driverBar(page)).toHaveAttribute("data-who", "hq");
+      await expect(driverBar(page)).toContainText("Typing below takes it over");
       await expect(page.getByRole("textbox", { name: /Message/ })).toHaveAttribute(
         "placeholder",
         /sending takes over from HQ/,
@@ -206,17 +214,22 @@ for (const theme of ["dark", "light"] as const) {
       await expect(page.getByTestId("structured-from-hq").first()).toHaveText("From HQ");
       await expect(page.getByTestId("structured-hand-back")).toHaveCount(0);
       await noSidewaysScroll(page);
+      // Properties → Session names the conversation.
+      const chip = await driverChip(page);
+      await expect(chip).toHaveAttribute("data-who", "hq");
+      await expect(chip).toContainText("HQ driving");
+      await expect(chip).toContainText("Polish rollout");
+      await noSidewaysScroll(page);
     });
 
     test("typing in an HQ-driven session flips the chip to You're driving, and Hand back flips it back", async ({ page }) => {
       const state = await mockApp(page, HQ);
       await open(page, theme);
-      await expect(page.getByTestId("structured-driver")).toHaveAttribute("data-who", "hq");
+      await expect(driverBar(page)).toHaveAttribute("data-who", "hq");
       const box = page.getByRole("textbox", { name: /Message/ });
       await box.fill("I'll take it from here.");
       await box.press("Enter");
-      await expect(page.getByTestId("structured-driver")).toHaveAttribute("data-who", "commander", { timeout: 15_000 });
-      await expect(page.getByTestId("structured-driver")).toContainText("You’re driving");
+      await expect(driverBar(page)).toHaveAttribute("data-who", "commander", { timeout: 15_000 });
       const back = page.getByTestId("structured-hand-back");
       await expect(back).toBeVisible();
       const rect = (await back.boundingBox())!;
@@ -228,7 +241,7 @@ for (const theme of ["dark", "light"] as const) {
       const ring = await back.evaluate((el) => getComputedStyle(el).outlineStyle);
       expect(ring).not.toBe("none");
       await page.keyboard.press("Enter");
-      await expect(page.getByTestId("structured-driver")).toHaveAttribute("data-who", "hq");
+      await expect(driverBar(page)).toHaveAttribute("data-who", "hq");
       expect(state.posted).toEqual([{ who: "hq", generation: 2 }]);
       await noSidewaysScroll(page);
     });
@@ -240,26 +253,26 @@ for (const theme of ["dark", "light"] as const) {
       await open(page, theme);
       await page.getByTestId("structured-hand-back").click();
       await expect(page.getByTestId("structured-hand-back-error")).toContainText("changed meanwhile");
-      await expect(page.getByTestId("structured-driver")).toHaveAttribute("data-who", "hq");
-      await expect(page.getByTestId("structured-driver")).toContainText("Release prep");
+      await expect(driverBar(page)).toHaveAttribute("data-who", "hq");
+      await expect(await driverChip(page)).toContainText("Release prep");
     });
 
     test("a mission holds it: the chip names the mission, and nothing is offered", async ({ page }) => {
       await mockApp(page, MISSION);
       await open(page, theme);
-      const chip = page.getByTestId("structured-driver");
+      await expect(driverBar(page)).toContainText("A mission holds this session");
+      await expect(page.getByTestId("structured-hand-back")).toHaveCount(0);
+      const chip = await driverChip(page);
       await expect(chip).toHaveAttribute("data-who", "mission");
       await expect(chip).toContainText("Mission · Release 0.21");
-      await expect(page.getByTestId("structured-driver-bar")).toContainText("A mission holds this session");
-      await expect(page.getByTestId("structured-hand-back")).toHaveCount(0);
       await noSidewaysScroll(page);
     });
 
     test("a session HQ never drove offers no Hand back: Ask HQ to take it over", async ({ page }) => {
       await mockApp(page, NEVER);
       await open(page, theme);
-      await expect(page.getByTestId("structured-driver")).toHaveAttribute("data-who", "commander");
-      await expect(page.getByTestId("structured-driver-bar")).toContainText("Ask HQ to take it over");
+      await expect(driverBar(page)).toHaveAttribute("data-who", "commander");
+      await expect(driverBar(page)).toContainText("Ask HQ to take it over");
       await expect(page.getByTestId("structured-hand-back")).toHaveCount(0);
       await noSidewaysScroll(page);
     });

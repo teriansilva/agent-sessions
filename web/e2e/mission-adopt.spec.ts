@@ -264,7 +264,8 @@ test("unknown membership offers neither adopt nor open", async ({ page }, testIn
   await page.keyboard.press("Escape");
   if (testInfo.project.name === "desktop") {
     await page.goto(`/s/${ENGINE}/${UUID}`);
-    await expect(page.getByRole("button", { name: "Session brief" }).or(page.getByRole("button", { name: "Open session brief" })).first()).toBeVisible();
+    // The head is up (#2567: an API pane's brief is its Properties action).
+    await expect(page.getByRole("button", { name: "Show properties" })).toBeVisible();
     await expect(page.getByRole("button", { name: /Adopt this session|Open mission/ })).toHaveCount(0);
   }
 });

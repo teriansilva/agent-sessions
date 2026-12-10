@@ -6,7 +6,7 @@ import { NEW_SESSION_PATH } from "../src/lib/routes";
 // What an "agent default" API session runs (#1511) — real-browser proof on desktop + mobile.
 // The session asked for no model; its client reported gpt-6-codex at "high". The pane's info card
 // names that model (not the literal "agent default"), and the session brief shows the same
-// "model · level" from every entry point: the pane head, the sidebar row's ⋯ menu and the Overview
+// "model · level" from every entry point: the pane's Properties (#2567), the sidebar row's ⋯ menu and the Overview
 // map chip's ⋯ menu. Red on origin/main: the card read "agent default" and the brief had no model.
 
 const ID = "5b0d2c1e-8f3a-4c7d-9e21-6a4b3c2d1e0f";
@@ -124,8 +124,10 @@ test("the pane names the model an agent-default session runs, and its brief says
   await mockApp(page);
   await page.goto(`/s/codex-api/${ID}`);
   await expect(page.getByTestId("structured-model")).toHaveText("gpt-6-codex · high · agent default");
-  await clickHeadAction(page, /open session brief/i);
-  await expectBriefModel(page);
+  // #2567: the API pane's brief is Properties → Session.
+  await clickHeadAction(page, /show properties/i);
+  const model = page.getByTestId("api-rail").getByTestId("api-rail-model").locator("dd");
+  await expect(model).toHaveText("gpt-6-codex · high · agent default");
 });
 
 test("the sidebar row's brief shows the same model and level", async ({ page }, testInfo) => {

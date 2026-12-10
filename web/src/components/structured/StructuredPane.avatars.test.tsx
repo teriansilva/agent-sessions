@@ -156,6 +156,15 @@ test("an unshared session nobody else has open shows no count", async () => {
   expect(screen.queryByTestId("structured-present")).toBeNull();
 });
 
+test("#2567: shared, but nobody else on it: no head chip (Properties says it is shared)", async () => {
+  vi.mocked(api.structuredSnapshot).mockResolvedValue(
+    snap({ presence: { count: 1, visitors: [], shared: true }, turns: [turn({ text: "shared solo" })] }),
+  );
+  renderPane();
+  await screen.findByText("shared solo");
+  expect(screen.queryByTestId("structured-present")).toBeNull();
+});
+
 test("a shared user's turn that carried the owner's guardrails is marked, and only that one (#2518)", async () => {
   vi.mocked(api.structuredSnapshot).mockResolvedValue(
     snap({

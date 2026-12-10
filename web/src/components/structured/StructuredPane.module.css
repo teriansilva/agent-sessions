@@ -259,6 +259,8 @@ button.callOn:hover {
 /* Skip-permissions (#1339) is a standing STATE of the session, so it takes the warning status
    colour (design §3: red is reserved for active failure). Text uses --warn-text for contrast. */
 .skipChip {
+  /* #2567: a safety signal never yields its width; the project chip before it ellipsizes. */
+  flex: none;
   border-color: var(--status-degraded);
   color: var(--warn-text);
   text-transform: uppercase;

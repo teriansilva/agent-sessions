@@ -335,13 +335,28 @@ test("the API head gives way: actions fold before they cover a fact or the conne
     const geo = await chip.evaluate((c) => {
       const run = c.parentElement!;
       const members = Array.from(run.children).filter((k) => getComputedStyle(k).display !== "none");
-      // Where each member's own CONTENT ends (a range, so text running out of a squeezed box
-      // counts) against where the next member begins.
-      const overlaps = members.slice(0, -1).map((k, i) => {
-        const range = document.createRange();
-        range.selectNodeContents(k);
-        return range.getBoundingClientRect().right - members[i + 1].getBoundingClientRect().left;
-      });
+      // Where each member's own CONTENT ends (text ranges, so text running out of a squeezed box
+      // counts) against where the next member begins. A box that clips its own content (the
+      // project name, the one elastic fact, ellipsises by design, #2055) ends at its box: its
+      // hidden text is not drawn under anything (#2567 made the fold keep one more chip, so the
+      // project now ellipsises at 820 px).
+      const contentRight = (node: Element): number => {
+        const box = node.getBoundingClientRect().right;
+        if (getComputedStyle(node).overflowX !== "visible") return box;
+        let right = box;
+        for (const child of Array.from(node.childNodes)) {
+          if (child instanceof Element) right = Math.max(right, contentRight(child));
+          else if (child.nodeType === Node.TEXT_NODE && child.textContent?.trim()) {
+            const range = document.createRange();
+            range.selectNodeContents(child);
+            right = Math.max(right, range.getBoundingClientRect().right);
+          }
+        }
+        return right;
+      };
+      const overlaps = members
+        .slice(0, -1)
+        .map((k, i) => contentRight(k) - members[i + 1].getBoundingClientRect().left);
       const actions = run.parentElement!.querySelector("[data-fit-width]")!.getBoundingClientRect();
       return {
         overlaps,
@@ -367,10 +382,12 @@ test("the API head gives way: actions fold before they cover a fact or the conne
       await page.keyboard.press("Escape");
     }
   }
-  // Not vacuous: with room (a 1100 px bar) every chip is on the bar, and at 1080 px Share is in
-  // the "…". (Until #2173 Share was two chips and the fold began at 1280 px; one chip fits there.)
+  // Not vacuous: with room every chip is on the bar, and at 980 px Share is in the "…". (Until
+  // #2173 Share was two chips and the fold began at 1280 px; until #2567 Recap was a chip of its
+  // own and it began at 1080 px.)
   expect(folded).not.toContain(1440);
-  expect(folded).toContain(1080);
+  expect(folded).not.toContain(1080);
+  expect(folded).toContain(980);
 });
 
 test("Settings › Profile: a chosen image is cropped square, scaled, uploaded, and shown", async ({ page }) => {

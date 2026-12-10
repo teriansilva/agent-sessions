@@ -7,11 +7,10 @@ import {
   Crosshair,
   Link2,
   History,
-  ListChecks,
+  Info,
   Mic,
   PanelRight,
   Paperclip,
-  ScrollText,
   Send,
   ShieldOff,
   Square,
@@ -72,7 +71,6 @@ import { PaneHeadActions } from "../sessions/PaneHeadActions";
 import { HeadFacts } from "../terminal/HeadFacts";
 import { KeyBar, type KeyAction } from "../terminal/KeyBar";
 import type { PaneHost } from "../terminal/paneHost";
-import { SessionRecapModal } from "../terminal/SessionRecapModal";
 import { OpeningPanel } from "../terminal/SessionOpening";
 import { resolveApiModel } from "../../lib/apiModel";
 import { shareHeadAction } from "../sessions/shareAction";
@@ -141,7 +139,8 @@ import { consumeStart, peekStart, type StartOutcome } from "./startHandoff";
 import { HistoryTop } from "./HistoryTop";
 import { useApiHistory } from "./useApiHistory";
 import styles from "./StructuredPane.module.css";
-import { DriverBar, DriverChip } from "./DriverBanner";
+import { DriverBar } from "./DriverBanner";
+import { PropertiesSession } from "./PropertiesSession";
 import {
   answerText,
   answerWire,
@@ -1683,7 +1682,7 @@ export function StructuredPane({
     open: false,
     trigger: null,
   });
-  const [railTab, setRailTab] = useState<RailTab>("plan");
+  const [railTab, setRailTab] = useState<RailTab>("session");
   const paneRef = useRef<HTMLDivElement>(null);
   const [paneBox, setPaneBox] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
@@ -1923,13 +1922,6 @@ export function StructuredPane({
   const [permissionError, setPermissionError] = useState<string | null>(null);
   const permissionOperation = useRef<string | null>(null);
   const permissionSending = useRef(false);
-  const [recap, setRecap] = useState<{
-    open: boolean;
-    trigger: HTMLElement | null;
-  }>({
-    open: false,
-    trigger: null,
-  });
   const [handoff, setHandoff] = useState<{
     open: boolean;
     trigger: HTMLElement | null;
@@ -3354,28 +3346,18 @@ export function StructuredPane({
           },
         ]
       : []),
-    // The plan & tools rail (#1726): pressed while open. In a map window it folds into the
-    // chrome's one ⋯ like every other pane action (#1109).
+    // The Properties rail (#1726, renamed from Plan & tools in #2567): pressed while open. It
+    // holds the session brief too, so it replaces the terminal's Recap action here. In a map
+    // window it folds into the chrome's one ⋯ like every other pane action (#1109).
     {
-      id: "plan-tools",
-      label: "Plan & tools",
-      aria: railOpen ? "Hide plan and tools" : "Show plan and tools",
-      title: "Plan & tools: the agent's plan, its tools and the calls this session made",
-      icon: <ListChecks size={13} aria-hidden="true" />,
+      id: "properties",
+      label: "Properties",
+      aria: railOpen ? "Hide properties" : "Show properties",
+      title:
+        "Properties: this session's recap and what it runs on (driver, login, model), its plan and its tools",
+      icon: <Info size={13} aria-hidden="true" />,
       active: railOpen,
       run: (trigger?: HTMLElement | null) => toggleRail(trigger),
-    },
-    {
-      id: "recap",
-      label: "Recap",
-      aria: "Open session brief",
-      title: "Session brief: full title, summary, and a chronological recap of this session",
-      icon: <ScrollText size={13} aria-hidden="true" />,
-      run: (trigger?: HTMLElement | null) =>
-        setRecap({
-          open: true,
-          trigger: trigger ?? (document.activeElement as HTMLElement | null),
-        }),
     },
     // Not while archived (#2064): Hand off, Stop and Skip permissions need a session that can run.
     ...(isAgent(engine) && !placeholder && !archived
@@ -3548,8 +3530,9 @@ export function StructuredPane({
           }
           row={row}
         />
-        {presence && (presence.shared || presence.visitors.length > 0) && (
-          // #1931: who has this session open — you, and anyone on one of its links.
+        {presence && presence.visitors.length > 0 && (
+          // #1931: who has this session open — you, and anyone on one of its links. #2567: only
+          // while someone ELSE is here; "shared, nobody on it" is a Properties fact, not a chip.
           <span
             className={`${chat.chip} ${styles.presentChip}`}
             data-testid="structured-present"
@@ -3562,8 +3545,8 @@ export function StructuredPane({
             <span className="sr-only">{presentLabel(presence.count)}</span>
           </span>
         )}
-        {/* Who drives this session (#2397): HQ, you, or a mission. */}
-        <DriverChip driver={snap?.driver} />
+        {/* #2567: who drives it lives in Properties → Session and in the bar above the
+            composer (DriverBar), not in this bar: the head carries the terminal's facts. */}
         {/* Show the effective mode, including an explicit change after starting. */}
         {snap?.bypass && (
           <span
@@ -3623,24 +3606,6 @@ export function StructuredPane({
           />,
           host.headActionsSlot,
         )}
-      {recap.open && (
-        <SessionRecapModal
-          sessionId={actionKey}
-          engine={engine}
-          title={row?.title ?? agent}
-          project={row?.project}
-          lastMtime={row?.last_mtime}
-          statusRow={row}
-          summary={row?.ai_summary}
-          recap={row?.ai_recap}
-          interventionRequired={row?.intervention_required}
-          interventionReason={row?.intervention_reason}
-          reviewedAt={row?.reviewed_at}
-          reviewExcluded={row?.review_excluded}
-          onClose={() => setRecap({ open: false, trigger: null })}
-          returnFocusTo={recap.trigger}
-        />
-      )}
       {replyShare && (
         <ReplyShareModal
           sessionKey={actionKey}
@@ -4535,7 +4500,7 @@ export function StructuredPane({
           returnFocusTo={templatesOpen}
         />
       )}
-      {/* The plan & tools rail (#1726), after the composer in the tab order. */}
+      {/* The Properties rail (#1726, #2567), after the composer in the tab order. */}
       {railOpen && (
         <ApiRail
           snap={snap}
@@ -4544,6 +4509,19 @@ export function StructuredPane({
           tab={railTab}
           onTab={setRailTab}
           onClose={closeRail}
+          session={
+            <PropertiesSession
+              sessionKey={actionKey}
+              engine={engine}
+              agent={agent}
+              loginAgent={signinAgent}
+              title={row?.title ?? agent}
+              row={row}
+              snap={snap}
+              running={running}
+              worker={workerChip}
+            />
+          }
         />
       )}
     </div>

@@ -10,6 +10,8 @@ import type { HeadAction } from "../terminal/HeadActions";
  *  named twice: it is a chip when the bar had room, the Pane group when it did not. */
 const PANE_TO_SESSION_KEYS: Record<string, string[]> = {
   recap: ["brief"],
+  // #2567: an API pane's Properties holds the session brief (its Session tab).
+  properties: ["brief"],
   handoff: ["handoff"],
   mission: ["adopt-mission", "open-mission"],
   // #2173: the pane's one Share action carries both choices, as a chip menu or a folded group.
@@ -43,7 +45,7 @@ export function paneMenuEntries(
     ariaLabel: a.aria,
     icon: a.icon,
     disabled: a.disabled,
-    // A pressed pane toggle (Files, Plan & tools) says so in the menu too (#1726); an item
+    // A pressed pane toggle (Files, Properties) says so in the menu too (#1726); an item
     // that is off says why (#2173).
     hint: a.active ? "Shown" : a.hint,
     data: { "data-head-menu-item": a.id },

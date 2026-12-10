@@ -890,8 +890,7 @@ test("the API pane carries the terminal's head actions, and Files opens the draw
     // the merged menu's Pane group (P2), after the Session group.
     await expect(page.locator('[role="menuitem"][data-head-menu-item]')).toHaveText([
       "Files",
-      "Plan & tools",
-      "Recap",
+      "Properties",
       "Hand off",
       "Public…",
       "Peer…",
@@ -903,10 +902,10 @@ test("the API pane carries the terminal's head actions, and Files opens the draw
     const labels = await pane.locator("[data-head-action]").evaluateAll((els) =>
       els.map((e) => e.getAttribute("aria-label")),
     );
-    expect(labels.slice(0, 4)).toEqual([
+    // #2567: Properties holds the session brief; no separate Recap action.
+    expect(labels.slice(0, 3)).toEqual([
       "Browse session files",
-      "Show plan and tools",
-      "Open session brief",
+      "Show properties",
       "Hand off session to another engine",
     ]);
   }
@@ -955,7 +954,8 @@ test("in a map window the API pane has no bar of its own: chips in the chrome, O
   await expect(win.locator("[data-window-menu]")).toHaveCount(1);
   await expect(win.getByRole("button", { name: "More session actions" })).toHaveCount(0);
   const slot = win.locator("[data-window-actions-slot]");
-  // ONE action, ONE name (#1329): Recap and Hand off appear once across the chips and the ⋯ —
+  // ONE action, ONE name (#1329): the brief (Properties, #2567) and Hand off appear once across
+  // the chips and the ⋯ —
   // with chips inline at the opening width, and again with everything folded at the floor.
   const named = async () => {
     const chips = await slot
@@ -970,7 +970,7 @@ test("in a map window the API pane has no bar of its own: chips in the chrome, O
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
     const all = [...chips, ...items];
-    expect(all.filter((n) => /brief|recap/i.test(n))).toHaveLength(1);
+    expect(all.filter((n) => /brief|recap|properties/i.test(n))).toHaveLength(1);
     expect(all.filter((n) => /hand off/i.test(n))).toHaveLength(1);
     return chips.length;
   };

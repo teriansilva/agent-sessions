@@ -4,7 +4,7 @@ import { animationsSettled, storeMotionChoice } from "./nightjarShell";
 import { ID, mockStructuredGuidance } from "./structuredGuidanceFixture";
 import { TOUCH_FLOOR } from "./touchTarget";
 
-// #1726: the API pane's plan & tools rail. It docks beside the transcript when the MEASURED pane
+// #1726: the API pane's plan & tools rail (Properties since #2567: Session, Plan, Tools). It docks beside the transcript when the MEASURED pane
 // can spare the column (filePanelLayout), else it is a sheet over the pane; it shares the dock
 // slot with Files; its body scrolls on its own; in a map window its toggle is part of the one
 // chrome (#1109). Desktop + mobile, both themes, Full / Reduced / Off.
@@ -80,15 +80,20 @@ async function toggleFiles(page: Page) {
 
 /** The rail's toggle is a head action: a chip when it fits, else in the head's one menu. */
 async function toggleRail(page: Page, scope: Page | Locator = page) {
-  const chip = scope.locator("[data-head-action='plan-tools']");
+  const chip = scope.locator("[data-head-action='properties']");
   if (await chip.isVisible()) {
     await chip.click();
     return chip;
   }
   const menu = page.getByRole("button", { name: /^(Actions for this session|More session actions)$/ });
   await menu.first().click();
-  await page.getByRole("menuitem", { name: /plan and tools/i }).click();
+  await page.getByRole("menuitem", { name: /show properties/i }).click();
   return menu.first();
+}
+
+/** #2567: the rail opens on its Session tab; Plan is the second. */
+async function showPlan(scope: Page | Locator) {
+  await scope.getByRole("tab", { name: /^Plan/ }).click();
 }
 
 for (const theme of ["dark", "light"] as const) {
@@ -114,16 +119,18 @@ for (const theme of ["dark", "light"] as const) {
       expect(form.x + form.width).toBeLessThanOrEqual(railBox.x + 1);
       await expect(page.getByRole("textbox", { name: /^Message / })).toBeVisible();
     } else {
-      await expect(page.getByRole("dialog", { name: "Plan and tools" })).toBeVisible();
-      await expect(page.getByRole("tab", { name: /^Plan/ })).toBeFocused();
+      await expect(page.getByRole("dialog", { name: "Properties" })).toBeVisible();
+      // #2567: the sheet opens on Session, the first tab, focused.
+      await expect(page.getByRole("tab", { name: "Session" })).toBeFocused();
     }
+    await showPlan(page);
     // Plan: every row has its word; the document is a closed disclosure.
     const rows = rail(page).getByTestId("api-rail-plan-entry");
     await expect(rows).toHaveCount(5);
     await expect(rows.nth(2)).toContainText("In progress");
     await expect(rows.nth(0)).toContainText("Done");
     await expect(page.getByRole("tab", { name: "Plan 2/5" })).toBeVisible();
-    for (const target of [page.getByRole("tab", { name: "Plan 2/5" }), rail(page).getByRole("button", { name: /close plan and tools/i })]) {
+    for (const target of [page.getByRole("tab", { name: "Plan 2/5" }), rail(page).getByRole("button", { name: /close properties/i })]) {
       expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
     }
     await page.screenshot({ path: testInfo.outputPath(`rail-plan-${expected}-${theme}.png`) });
@@ -147,7 +154,7 @@ test("#1726: a sheet is modal over its pane — Escape closes it and focus goes 
   await page.goto(`/s/claude-api/${ID}`);
   await expect(page.getByTestId("structured-pane")).toBeVisible();
   const opener = await toggleRail(page);
-  const sheet = page.getByRole("dialog", { name: "Plan and tools" });
+  const sheet = page.getByRole("dialog", { name: "Properties" });
   await expect(sheet).toBeVisible();
   await animationsSettled(page);
   // Inside the pane, below the app bar; it never runs off the screen.
@@ -192,6 +199,7 @@ test("#1726: empty and unavailable states are said, not shown as zeros", async (
   await page.goto(`/s/claude-api/${ID}`);
   await expect(page.getByTestId("structured-pane")).toBeVisible();
   await toggleRail(page);
+  await showPlan(page);
   await expect(rail(page).getByTestId("api-rail-empty")).toContainText("No plan yet");
   await page.getByRole("tab", { name: /^Tools/ }).click();
   await expect(rail(page).getByTestId("api-rail-empty")).toContainText("Not running");
@@ -210,6 +218,7 @@ test("#1726: a long plan and 256 skills scroll inside the rail; the composer sta
   await page.goto(`/s/claude-api/${ID}`);
   await expect(page.getByTestId("structured-pane")).toBeVisible();
   await toggleRail(page);
+  await showPlan(page);
   const body = rail(page).getByTestId("api-rail-body");
   await expect(rail(page).getByTestId("api-rail-plan-entry")).toHaveCount(100);
   await animationsSettled(page);
@@ -294,10 +303,10 @@ async function openWindow(page: Page, theme = "dark", native: Native = {}) {
 }
 
 async function toggleInWindow(page: Page, win: Locator) {
-  const chip = win.locator("[data-head-action='plan-tools']");
+  const chip = win.locator("[data-head-action='properties']");
   if (await chip.isVisible()) return chip.click();
   await win.locator("[data-window-menu]").click();
-  const item = page.getByRole("menuitem", { name: /plan and tools/i });
+  const item = page.getByRole("menuitem", { name: /show properties/i });
   await expect(item).toHaveCount(1); // named once, in the one merged menu
   await item.click();
 }
@@ -308,6 +317,7 @@ for (const theme of ["dark", "light"] as const) {
     const win = await openWindow(page, theme);
     await expect(win.locator("[data-panel-head]")).toHaveCount(0); // the chrome is the only bar
     await toggleInWindow(page, win);
+    await showPlan(win);
     const pane = (await win.getByTestId("structured-pane").boundingBox())!;
     const mode = pane.width - 360 >= 260 ? "dock" : "sheet";
     await expect(rail(win)).toHaveAttribute("data-mode", mode);
@@ -321,7 +331,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.screenshot({ path: info.outputPath(`rail-window-${mode}-${theme}.png`) });
     // The merged menu marks it shown.
     await win.locator("[data-window-menu]").click();
-    const item = page.getByRole("menuitem", { name: /plan and tools/i });
+    const item = page.getByRole("menuitem", { name: /hide properties/i });
     if (await item.count()) await expect(item).toContainText("Shown");
     await page.keyboard.press("Escape");
   });
@@ -351,6 +361,7 @@ test("#1726: a short map window keeps the composer, the strip and the rail reach
   // The rail fits the short window and scrolls its long plan by keyboard.
   await toggleInWindow(page, win);
   await expect(rail(win)).toBeVisible();
+  await showPlan(win);
   const box = (await rail(win).boundingBox())!;
   expect(box.y + box.height).toBeLessThanOrEqual(winBox.y + winBox.height + 1);
   const body = rail(win).getByTestId("api-rail-body");
@@ -366,9 +377,11 @@ test("#1726: Shift+Tab from the selected Tools tab stays inside the sheet; the p
   await page.goto(`/s/claude-api/${ID}`);
   await expect(page.getByTestId("structured-pane")).toBeVisible();
   await toggleRail(page);
-  const sheet = page.getByRole("dialog", { name: "Plan and tools" });
+  const sheet = page.getByRole("dialog", { name: "Properties" });
   await expect(sheet).toBeVisible();
-  await page.getByRole("tab", { name: /^Plan/ }).focus();
+  // #2567: Session is the first, selected tab; Tools is two steps right.
+  await page.getByRole("tab", { name: "Session" }).focus();
+  await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
   const tools = page.getByRole("tab", { name: /^Tools/ });
   await expect(tools).toBeFocused();

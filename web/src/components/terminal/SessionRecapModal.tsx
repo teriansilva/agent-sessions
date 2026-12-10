@@ -1,7 +1,7 @@
 import { AlertTriangle, RefreshCw, X } from "lucide-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, ApiError } from "../../lib/api";
+import { api } from "../../lib/api";
 import {
   engineBadge,
   engineName,
@@ -16,6 +16,7 @@ import styles from "./SessionRecapModal.module.css";
 import { useFocusContainment } from "../pulse/useModalDrawer";
 import { engineInfo, useEngineRoster } from "../../app/engineRoster";
 import { type ApiModel, resolveApiModel } from "../../lib/apiModel";
+import { recapSteps, useSessionBrief } from "./useSessionBrief";
 
 /** Session-brief modal (#481): the recap icon in the terminal header opens this. Re-entering a
  *  session, this is where you find out what it IS and what happened in it without scrolling the
@@ -82,20 +83,14 @@ export function SessionRecapModal({
   // Re-render when the engine roster lands or changes (#853 P4): this renders agent names,
   // badges or colours, which come from the roster, not from a client-side list.
   useEngineRoster();
-  // Local copy so "Review now" refreshes the modal in place; seeded from the row the header
-  // already has. The store/sidebar reconverge on their own poll.
-  const [state, setState] = useState<{
-    summary: string;
-    recap: string;
-    interventionRequired: boolean;
-    interventionReason: string;
-    reviewedAt: number | null;
-  }>({
-    summary: summary ?? "",
-    recap: recap ?? "",
-    interventionRequired: !!interventionRequired,
-    interventionReason: interventionReason ?? "",
-    reviewedAt: reviewedAt ?? null,
+  // "Review now" refreshes the brief in place; seeded from (and reconciled with) the row the
+  // header already has until a local review owns it (`useSessionBrief`).
+  const { state, reviewing, error, reviewNow } = useSessionBrief(sessionId, {
+    summary,
+    recap,
+    interventionRequired,
+    interventionReason,
+    reviewedAt,
   });
   // What an API session runs (#1511): read from the one-session lookup on open, so every entry
   // point (pane, sidebar, Overview map) shows the same answer whatever row it holds. Terminal
@@ -118,35 +113,8 @@ export function SessionRecapModal({
       live = false;
     };
   }, [sessionId, isApi]);
-  const [reviewing, setReviewing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  // Has a local "Review now" produced a result? Once it has, THIS modal owns the state and
-  // incoming props must not overwrite it — the review is newer than the row the header holds.
-  // State, not a ref: it is read during render to decide whether to reconcile, and refs are not
-  // readable there.
-  const [owned, setOwned] = useState(false);
-
-  // Until then, keep reconciling from the props (#867 review round 4). Seeding at mount alone
-  // was fine when the row could only come from the sidebar's already-loaded page; now the pane
-  // may still be FETCHING it when the brief is opened, and the row arrives moments later. The
-  // header updated, this modal did not — it sat on "No summary yet" / "not reviewed yet" until
-  // closed and reopened. Derived-state reconciliation during render, the same pattern
-  // SessionView uses, so there is no extra commit.
-  const incoming = {
-    summary: summary ?? "",
-    recap: recap ?? "",
-    interventionRequired: !!interventionRequired,
-    interventionReason: interventionReason ?? "",
-    reviewedAt: reviewedAt ?? null,
-  };
-  const [seen, setSeen] = useState(() => JSON.stringify(incoming));
-  const incomingKey = JSON.stringify(incoming);
-  if (!owned && incomingKey !== seen) {
-    setSeen(incomingKey);
-    setState(incoming);
-  }
 
   /** TAB STAYS IN HERE (#940 review 2). This surface declares `aria-modal`, moves focus in and
    *  restores it on close — the one part of that promise it never kept was containment, which was
@@ -172,36 +140,6 @@ export function SessionRecapModal({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
-
-  const reviewNow = async () => {
-    if (reviewing) return;
-    setReviewing(true);
-    setError(null);
-    try {
-      const r = await api.reviewNow(sessionId);
-      setOwned(true); // this result is newer than any row the header can hand us
-      setState({
-        summary: r.ai_summary,
-        recap: r.ai_recap,
-        interventionRequired: r.intervention_required,
-        interventionReason: r.intervention_reason,
-        reviewedAt: r.reviewed_at,
-      });
-    } catch (e) {
-      // 409 = unconfigured; 422 = the model found no work to describe yet; anything else = the
-      // review failed. In every case the last good result stays.
-      const status = e instanceof ApiError ? e.status : 0;
-      setError(
-        status === 409
-          ? "AI review isn't configured — set it up in Settings → AI → Endpoint & model."
-          : status === 422
-            ? "Nothing to review yet — the session hasn't done any work."
-            : "Review failed — showing the last result.",
-      );
-    } finally {
-      setReviewing(false);
-    }
-  };
 
   // Re-resolve the dot through THE resolver, but from this modal's intervention pair rather than
   // the row's: "Review now" can clear (or raise) intervention, and the store only catches up on
@@ -239,13 +177,7 @@ export function SessionRecapModal({
   const subtitle = reviewExcluded
     ? "Excluded from AI review"
     : state.summary || "No summary yet.";
-  // The recap is a newline-separated timeline by contract (review.py `_recap_shape_guard`), so
-  // one non-empty line is one step. Blank lines are already dropped server-side; trimming here
-  // keeps a hand-seeded or legacy value rendering the same way.
-  const steps = state.recap
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
+  const steps = recapSteps(state.recap);
 
   // Portal to <body>: the terminal pane is a backdrop-filter containing block, which would
   // otherwise clip a position:fixed overlay to the pane instead of the full viewport.

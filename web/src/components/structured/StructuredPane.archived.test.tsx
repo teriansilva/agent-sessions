@@ -124,7 +124,7 @@ test("an archived row: history stays, the strip replaces the composer, and nothi
   // The running-only head actions are gone; the read-side ones stay.
   expect(screen.queryByRole("button", { name: "Stop the worker" })).toBeNull();
   expect(screen.queryByRole("button", { name: /Hand off/ })).toBeNull();
-  expect(screen.getByRole("button", { name: /plan and tools/i })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /show properties/i })).toBeInTheDocument();
   expect(api.structuredStart).not.toHaveBeenCalled();
   expect(api.structuredSubmit).not.toHaveBeenCalled();
 });
