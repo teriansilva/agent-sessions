@@ -97,7 +97,7 @@ MEANING: dict[str, str] = {
     "store_unavailable": "BattleLab cannot store artifacts right now; try again later",
     # Shared repositories (#2347 P1).
     "unknown_repository": (
-        "there is no repository with that name or id on this BattleLab; nothing was published. "
+        "there is no repository with that name or id on this BattleLab, so nothing was done. "
         "Ask the operator for the repository's name (Library → Artifacts → Repositories)"
     ),
     "peer_repository_needs_host": (
@@ -444,8 +444,9 @@ class Server:
             raise ToolError(MEANING["unavailable"]) from None
         if reply.get("ok") is not True:
             raise _refusal(reply)
-        body = {k: reply.get(k) for k in ("repositories", "more_repositories", "offers")}
-        if not body["repositories"] and not body["offers"]:
+        # Only what the reply holds: a single repository's page has no ``more_repositories``.
+        body = {k: reply[k] for k in ("repositories", "more_repositories", "offers") if k in reply}
+        if not body.get("repositories") and not body.get("offers"):
             return (
                 "No shared repositories: the operator has made none here and no paired "
                 "instance gives this BattleLab one."
@@ -454,7 +455,7 @@ class Server:
             "More repositories exist than this list holds (it shows at most 50 and pages only one "
             "repository's items): ask the operator for the name of one not listed, then pass it "
             "as repository.\n"
-            if body["more_repositories"]
+            if body.get("more_repositories")
             else ""
         )
         return (

@@ -677,8 +677,19 @@ def test_the_tool_answers_in_words_and_marks_peer_data(monkeypatch):
     words, err = text("repo_list", {})
     assert words.startswith("Shared repositories (JSON). Fields named untrusted_*")
     assert json.loads(words.split("\n", 1)[1])["repositories"][0]["untrusted_name"]
+    # one repository's page carries no more_repositories: the key is left out, never null
+    assert "more_repositories" not in json.loads(words.split("\n", 1)[1])
+    replies["repo_list"]["more_repositories"] = True
+    words, _ = text("repo_list", {})
+    assert "More repositories exist" in words
+    assert json.loads(words.split("\n", 2)[2])["more_repositories"] is True
     replies["repo_list"] = {"ok": True, "repositories": [], "offers": []}
     assert text("repo_list", {})[0].startswith("No shared repositories")
+    # an unknown repository reads right for a listing and a fetch, not only for a publish
+    replies["repo_list"] = {"ok": False, "error": "unknown_repository"}
+    words, err = text("repo_list", {"repository": "nope"})
+    assert err and words.startswith(artifacts_mcp.MEANING["unknown_repository"])
+    assert "published" not in words and "nothing was done" in words
     replies["publish"] = {
         "ok": True,
         "artifact": {"id": "a", "title": "t", "kind": "file", "revision": 1, "url": "u"},
