@@ -2337,8 +2337,11 @@ export const api = {
     mutateJson<RoomPosted>("POST", `${roomApiPath(id)}/messages`, { text }),
   addRoomBot: (id: string, body: AddBotBody) =>
     mutateJson<RoomMember>("POST", `${roomApiPath(id)}/bots`, body),
-  patchRoomBot: (id: string, member: string, answers_to: AnswersTo) =>
-    mutateJson<RoomMember>("PATCH", `${roomApiPath(id)}/bots/${enc(member)}`, { answers_to }),
+  patchRoomBot: (
+    id: string,
+    member: string,
+    change: { answers_to: AnswersTo } | { skip_approvals: true },
+  ) => mutateJson<RoomMember>("PATCH", `${roomApiPath(id)}/bots/${enc(member)}`, change),
   removeRoomBot: (id: string, member: string) =>
     mutateJson<RoomMember>("DELETE", `${roomApiPath(id)}/bots/${enc(member)}`),
   roomSendAgain: (id: string, dispatch: string) =>

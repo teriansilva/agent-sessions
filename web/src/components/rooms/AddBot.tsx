@@ -2,11 +2,13 @@
  *  pool or on any API agent, gets a nickname, and starts in a folder. Shown in the page, not as a
  *  dialog, so the folder picker is the only modal on screen.
  *
- *  Permission prompts stay on: there is no "skip approvals" choice here (`rooms.md`, "A bot"). */
+ *  Tool requests: a bot asks first unless its owner chooses "Skips approvals" here (off by
+ *  default; `rooms.md`, "A bot"). A project picks the folder: the project's default folder. */
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 
 import { ApiError, api } from "../../lib/api";
 import { useConfig } from "../../app/config";
+import { useProjectPicker } from "../../app/useProjectPicker";
 import { clientChoices, engineLabel, useEngineRoster } from "../../app/engineRoster";
 import { specialistOptions } from "../../lib/specialistLaunch";
 import type { SpecialistList } from "../../types/specialists";
@@ -69,6 +71,23 @@ export function AddBot({
   const [runsOn, setRunsOn] = useState("");
   const [nick, setNick] = useState("");
   const [cwd, setCwd] = useState(config?.default_project ?? "");
+  // Works in (#2527): a project (its default folder) or a folder. A project is the default
+  // when there is one; the choice is the operator's from then on.
+  const picker = useProjectPicker();
+  const projects = useMemo(
+    () => (picker.projects ?? []).filter((p) => !!p.default_folder),
+    [picker.projects],
+  );
+  const [whereChoice, setWhereChoice] = useState<"project" | "folder" | null>(null);
+  const where = whereChoice ?? (projects.length > 0 ? "project" : "folder");
+  const [projectChoice, setProjectChoice] = useState("");
+  const project =
+    projects.find((p) => p.id === projectChoice) ??
+    projects.find((p) => p.id === config?.default_project_id) ??
+    projects[0];
+  const folder = where === "project" ? (project?.default_folder ?? "") : cwd.trim();
+  // Tool requests (#2527): the owner may let this bot skip approvals, where its agent can.
+  const [skip, setSkip] = useState(false);
   const [answersTo, setAnswersTo] = useState<AnswersTo>("everyone");
   const [picking, setPicking] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -82,21 +101,25 @@ export function AddBot({
 
   const chosen = runsOn || (choices.api[0] ? `${AGENT}${choices.api[0]}` : "");
   const problem = nickProblem(nick, room);
-  const ready = !busy && (held !== null || (!!chosen && !!nick && !problem && !!cwd.trim()));
+  const ready = !busy && (held !== null || (!!chosen && !!nick && !problem && !!folder));
+  const chosenSpec = chosen.startsWith(SPEC)
+    ? specialists.find((o) => o.id === chosen.slice(SPEC.length))
+    : undefined;
+  const engine = chosenSpec ? chosenSpec.spec.current.engine : chosen.slice(AGENT.length);
+  const canSkip = roster.engines.find((e) => e.id === engine)?.api?.can_bypass === true;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!ready) return;
     setBusy(true);
     setError("");
-    const spec = chosen.startsWith(SPEC)
-      ? specialists.find((o) => o.id === chosen.slice(SPEC.length))
-      : undefined;
+    const spec = chosenSpec;
     const body: AddBotBody = held ?? {
       operation_id: operationId,
       nickname: nick,
-      cwd: cwd.trim(),
+      cwd: folder,
       answers_to: answersTo,
+      ...(skip && canSkip ? { skip_approvals: true as const } : {}),
       ...(spec
         ? { specialist: { id: spec.spec.id, version: spec.spec.current.version } }
         : { engine: chosen.slice(AGENT.length) }),
@@ -191,30 +214,71 @@ export function AddBot({
         <p id={nickHint} className={problem ? page.error : page.note}>
           {problem ?? `You address it as @${nick || "nickname"}. Unique in the room.`}
         </p>
-        <div className={styles.folder}>
-          <label className={page.fieldLbl}>
-            Works in
-            <input
-              className={page.optInput}
-              value={cwd}
-              spellCheck={false}
-              autoComplete="off"
-              onChange={(e) => setCwd(e.target.value)}
-              placeholder="/home/you/projects/shop-web"
-              data-testid="bot-folder"
-            />
-          </label>
-          <button
-            type="button"
-            className={page.ghost}
-            onClick={(e) => setPicking({ returnTo: e.currentTarget })}
-          >
-            Choose folder…
-          </button>
+        <div className={styles.segRow}>
+          <span className={styles.segLabel}>Works in</span>
+          <Seg
+            label="Works in"
+            value={where}
+            onChange={setWhereChoice}
+            testId="bot-where"
+            options={[
+              { value: "project", label: "A project" },
+              { value: "folder", label: "A folder" },
+            ]}
+          />
         </div>
+        {where === "project" ? (
+          <>
+            <label className={page.fieldLbl}>
+              Project
+              <select
+                className={page.optInput}
+                value={project?.id ?? ""}
+                onChange={(e) => setProjectChoice(e.target.value)}
+                disabled={projects.length === 0}
+                data-testid="bot-project"
+              >
+                {projects.length === 0 && <option value="">No project with a folder</option>}
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className={page.note} data-testid="bot-project-folder">
+              {project
+                ? `Its session starts in the project's default folder, ${project.default_folder}, and is listed under this project.`
+                : picker.projects === null && !picker.failed
+                  ? "Loading your projects…"
+                  : "No project has a folder yet. Pick a folder instead."}
+            </p>
+          </>
+        ) : (
+          <div className={styles.folder}>
+            <label className={page.fieldLbl}>
+              Folder
+              <input
+                className={page.optInput}
+                value={cwd}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => setCwd(e.target.value)}
+                placeholder="/home/you/projects/shop-web"
+                data-testid="bot-folder"
+              />
+            </label>
+            <button
+              type="button"
+              className={page.ghost}
+              onClick={(e) => setPicking({ returnTo: e.currentTarget })}
+            >
+              Choose folder…
+            </button>
+          </div>
+        )}
         <p className={page.note}>
-          The folder its session starts in. This is not a sandbox: the bot can reach what your
-          account can.
+          This is not a sandbox: the bot can reach what your account can.
         </p>
         <div className={styles.segRow}>
           <span className={styles.segLabel} id={`${formId}-answers`}>
@@ -232,7 +296,27 @@ export function AddBot({
         </div>
         <p className={page.note}>
           Who may address it. Today that is you either way; it matters once other people join a
-          room. It asks you before it uses a tool, in its own session.
+          room.
+        </p>
+        <div className={styles.segRow}>
+          <span className={styles.segLabel}>Tool requests</span>
+          <Seg
+            label="Tool requests"
+            value={skip && canSkip ? "skip" : "ask"}
+            onChange={(v) => setSkip(v === "skip")}
+            testId="bot-approvals"
+            options={[
+              { value: "ask", label: "Asks me first" },
+              ...(canSkip ? [{ value: "skip" as const, label: "Skips approvals" }] : []),
+            ]}
+          />
+        </div>
+        <p className={skip && canSkip ? page.error : page.note} data-testid="bot-approvals-note">
+          {skip && canSkip
+            ? "It will run commands and change files without asking you first, with your login. This cannot be turned off again for this bot: to make it ask, remove it and add it again."
+            : canSkip
+              ? "It asks you before it uses a tool, in its own session. You can let it skip approvals later too."
+              : "It asks you before it uses a tool, in its own session. This agent cannot skip approvals."}
         </p>
         </fieldset>
         {error && (

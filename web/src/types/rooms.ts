@@ -14,6 +14,9 @@ export interface RoomMember {
   session_key?: string | null;
   answers_to?: AnswersTo;
   specialist?: { id: string; version: number; title: string } | null;
+  /** Whether the bot's session runs tools without asking (#2527): what the session says now;
+   *  `null` when it could not be read; the owner's recorded choice while it has no session. */
+  skip_approvals?: boolean | null;
 }
 
 export type DispatchState =
@@ -86,4 +89,6 @@ export interface AddBotBody {
   answers_to: AnswersTo;
   engine?: string;
   specialist?: { id: string; version: number };
+  /** The owner's choice (#2527); sent only when chosen. */
+  skip_approvals?: true;
 }

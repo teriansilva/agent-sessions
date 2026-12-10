@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import type { Room, RoomDispatch, RoomMember } from "../../types/rooms";
 import {
   addressable,
+  approvalsLine,
   botStatus,
   dispatchLine,
   insertMention,
@@ -185,4 +186,12 @@ test("one message's dispatches read again: ended rows replace ours, vanished row
   expect(out.d3.state).toBe("sent"); // another message's dispatch is not touched
   // A Send again that returned after this read was started is not undone by it.
   expect(replaceAt({ d1: d({ state: "pending", updated: 9 }) }, 1, [d({ state: "failed", updated: 6 })]).d1.state).toBe("pending");
+});
+
+test("how a bot treats tool requests is what its session says, and unknown is said", () => {
+  const m = { id: "m", kind: "bot", nickname: "pixel", joined: 1, left: null } as const;
+  expect(approvalsLine({ ...m, skip_approvals: true })).toBe("skips approvals");
+  expect(approvalsLine({ ...m, skip_approvals: false })).toBe("asks you before tools");
+  expect(approvalsLine({ ...m, skip_approvals: null })).toBe("approvals unknown");
+  expect(approvalsLine(m)).toBe("asks you before tools");
 });

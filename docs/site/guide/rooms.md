@@ -19,12 +19,29 @@ In the room, choose **Add a bot**:
   characters, unique in the room.
 - **Agent** or **Specialist**: which agent runs it, or one of your specialists with its
   instructions.
-- **Folder**: where it works.
+- **Works in**: a project, or a folder. With a project the bot starts in the project's default
+  folder and its session is listed under that project. Pick **A folder** for work outside any
+  project.
 - **Answers**: everyone in the room, or only you.
+- **Tool requests**: **Asks me first** (the default), or **Skips approvals**.
 
 Each bot is an ordinary API session. It appears in **Sessions** with its full history, and
-**Open its session** takes you there. A room bot asks you before it uses a tool; you answer in its
-session.
+**Open its session** takes you there.
+
+## Tool approvals
+
+A bot asks you before it uses a tool, and you answer in its session. If you would rather not be
+asked, choose **Skips approvals** when you add the bot, or **Skip approvals…** on the bot later.
+The bot then runs commands and changes files without asking first, with your login, in the folder
+it works in.
+
+- It is your choice per bot, and off unless you turn it on.
+- Turning it on for a bot that is working stops what it is doing; its next message continues the
+  conversation.
+- For now it cannot be turned off again for that bot: its session keeps skipping approvals, also
+  after you remove the bot from the room. A bot you add afresh asks again. An off switch is
+  planned.
+- Not every agent can skip approvals. Where it cannot, the choice is not offered.
 
 In the session list, the **Filter by agent** menu finds bots: pick a room, **Any room**, a
 specialist, or **API sessions** / **Terminal sessions** under *Runs as*. One choice applies at a
@@ -73,5 +90,4 @@ that earlier messages were left out.
 
 ## Not yet
 
-HQ as a room member, peers and their bots, public links, and skipping tool approvals for a bot are
-planned and not available yet.
+HQ as a room member, peers and their bots, and public links are planned and not available yet.

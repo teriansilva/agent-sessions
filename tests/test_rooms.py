@@ -1050,3 +1050,192 @@ def test_a_bots_folder_and_agent_are_checked_before_anything_is_stored(client, a
 def test_the_dispatcher_does_not_run_when_switched_off(monkeypatch):
     monkeypatch.setenv("AGENT_SESSIONS_ROOMS_LOOP", "0")
     _run(asyncio.wait_for(rooms.run(), timeout=1))  # returns at once
+
+
+# ── Skip approvals (#2527; the operator's approval: issue 2527 comment 153259) ──────────────
+
+
+def test_a_store_written_by_the_first_build_gains_the_skip_choice_and_keeps_its_rows():
+    rid = rooms.create("r")["id"]
+    _bot(rid, "pixel")
+    con = sqlite3.connect(rooms.db_path())
+    con.execute("ALTER TABLE members DROP COLUMN skip")
+    con.execute("PRAGMA user_version=1")
+    con.commit()
+    con.close()
+    rooms.reset_schema_cache_for_test()
+    old = next(m for m in rooms.get(rid)["members"] if m["kind"] == "bot")
+    assert old["nickname"] == "pixel" and old["skip_approvals"] is False
+    new = rooms.reserve_bot(
+        rid, op=str(uuid.uuid4()), nick="quill", engine="claude-api", cwd="/tmp",
+        answers_to=rooms.EVERYONE, specialist=None, skip=True,
+    )  # fmt: skip
+    assert new["skip_approvals"] is True
+
+
+def test_the_skip_choice_is_part_of_the_operation_a_repeat_must_match():
+    rid = rooms.create("r")["id"]
+    op = str(uuid.uuid4())
+    kw = dict(op=op, nick="pixel", engine="claude-api", cwd="/tmp", specialist=None)
+    first = rooms.reserve_bot(rid, answers_to=rooms.EVERYONE, skip=True, **kw)
+    assert rooms.reserve_bot(rid, answers_to=rooms.EVERYONE, skip=True, **kw)["id"] == first["id"]
+    with pytest.raises(rooms.RoomError) as e:
+        rooms.reserve_bot(rid, answers_to=rooms.EVERYONE, skip=False, **kw)
+    assert e.value.status == 409
+    with pytest.raises(rooms.RoomError):
+        rooms.reserve_bot(
+            rid, answers_to=rooms.EVERYONE, skip="yes", **{**kw, "op": str(uuid.uuid4())}
+        )
+
+
+@pytest.fixture
+def skipping(client, auth_cfg, monkeypatch, tmp_path):
+    """The bot routes over a recorded runtime: what was created, what was switched, and which
+    sessions skip prompts now."""
+    from agent_sessions.routes import rooms as routes
+
+    seen = {"created": [], "switched": [], "bypass": set(), "fail_switch": 0, "can": True}
+
+    async def create_session(engine, cwd, *, operation_id, bypass=False, **kw):
+        seen["created"].append((operation_id, bypass))
+        return {"session_key": f"{engine}:{operation_id}"}
+
+    async def enable_bypass(key, *, operation_id, user):
+        if seen["fail_switch"]:
+            seen["fail_switch"] -= 1
+            raise structured_runtime.StructuredError(503, "session tools may still be running")
+        seen["switched"].append((key, operation_id, user))
+        seen["bypass"].add(key)
+        return {}
+
+    monkeypatch.setattr(structured_runtime, "create_session", create_session)
+    monkeypatch.setattr(structured_runtime, "enable_bypass", enable_bypass)
+    monkeypatch.setattr(session_driver, "bypass_now", lambda key: key in seen["bypass"])
+    monkeypatch.setattr(routes, "_folder", lambda cwd: cwd)
+    monkeypatch.setattr(routes, "_launch_of", lambda body: (body["engine"], None, None, None, None))
+    monkeypatch.setattr(routes, "_can_skip", lambda engine: seen["can"])
+    _login(client, auth_cfg)
+    h = _csrf(client, auth_cfg)
+    rid = client.post("/api/rooms", json={"title": "r"}, headers=h).json()["id"]
+    body = {"nickname": "pixel", "engine": "claude-api", "cwd": str(tmp_path)}
+    return client, h, rid, body, seen
+
+
+def test_a_bot_added_with_skip_approvals_is_created_guarded_then_switched_once(skipping):
+    client, h, rid, body, seen = skipping
+    op = str(uuid.uuid4())
+    req = {**body, "operation_id": op, "skip_approvals": True}
+    r = client.post(f"/api/rooms/{rid}/bots", json=req, headers=h)
+    assert r.status_code == 201 and r.json()["skip_approvals"] is True
+    mid, key = r.json()["id"], r.json()["session_key"]
+    assert seen["created"] == [(mid, False)]  # never a bypass creation
+    assert [(k, u) for k, _op, u in seen["switched"]] == [(key, "marcus")]
+    r = client.post(f"/api/rooms/{rid}/bots", json=req, headers=h)  # the same request again
+    assert r.status_code == 201 and len(seen["created"]) == 1 and len(seen["switched"]) == 1
+    bot = next(m for m in client.get(f"/api/rooms/{rid}").json()["members"] if m["kind"] == "bot")
+    assert bot["skip_approvals"] is True
+
+
+def test_a_bot_added_without_the_choice_asks_and_nothing_is_switched(skipping):
+    client, h, rid, body, seen = skipping
+    r = client.post(f"/api/rooms/{rid}/bots", json=body, headers=h)
+    assert r.status_code == 201 and r.json()["skip_approvals"] is False
+    assert seen["switched"] == []
+
+
+@pytest.mark.parametrize("bad", ["true", 1, None, "yes"])
+def test_skip_approvals_is_a_real_boolean_or_nothing_is_stored(skipping, bad):
+    client, h, rid, body, seen = skipping
+    r = client.post(f"/api/rooms/{rid}/bots", json={**body, "skip_approvals": bad}, headers=h)
+    assert r.status_code == 422 and seen["created"] == []
+    assert len(client.get(f"/api/rooms/{rid}").json()["members"]) == 1
+
+
+def test_an_agent_that_cannot_skip_is_refused_before_anything_is_stored(skipping):
+    client, h, rid, body, seen = skipping
+    seen["can"] = False
+    r = client.post(f"/api/rooms/{rid}/bots", json={**body, "skip_approvals": True}, headers=h)
+    assert r.status_code == 422 and seen["created"] == []
+    assert len(client.get(f"/api/rooms/{rid}").json()["members"]) == 1
+
+
+def test_a_switch_that_fails_leaves_a_bot_that_asks_and_the_same_request_finishes_it(skipping):
+    client, h, rid, body, seen = skipping
+    seen["fail_switch"] = 1
+    req = {**body, "operation_id": str(uuid.uuid4()), "skip_approvals": True}
+    r = client.post(f"/api/rooms/{rid}/bots", json=req, headers=h)
+    assert r.status_code == 503
+    assert r.json()["member"]["session_key"] and r.json()["member"]["skip_approvals"] is False
+    r = client.post(f"/api/rooms/{rid}/bots", json=req, headers=h)
+    assert r.status_code == 201 and r.json()["skip_approvals"] is True
+    assert len(seen["created"]) == 1 and len(seen["switched"]) == 1
+
+
+def test_the_owner_turns_skip_approvals_on_later_and_it_cannot_be_turned_off_here(skipping):
+    client, h, rid, body, seen = skipping
+    mid = client.post(f"/api/rooms/{rid}/bots", json=body, headers=h).json()["id"]
+    url = f"/api/rooms/{rid}/bots/{mid}"
+    for bad in (False, "true", 1, None):
+        assert client.patch(url, json={"skip_approvals": bad}, headers=h).status_code == 422
+    assert seen["switched"] == []
+    r = client.patch(url, json={"skip_approvals": True}, headers=h)
+    assert r.status_code == 200 and r.json()["skip_approvals"] is True
+    assert len(seen["switched"]) == 1
+    r = client.patch(url, json={"skip_approvals": True}, headers=h)  # already on: nothing more
+    assert r.status_code == 200 and len(seen["switched"]) == 1
+    # Answers-to still changes alone, and reports what the session says now.
+    r = client.patch(url, json={"answers_to": "only_me"}, headers=h)
+    assert r.json()["answers_to"] == "only_me" and r.json()["skip_approvals"] is True
+
+
+def test_a_bot_that_left_or_whose_session_cannot_be_read_is_not_switched(skipping, monkeypatch):
+    client, h, rid, body, seen = skipping
+    mid = client.post(f"/api/rooms/{rid}/bots", json=body, headers=h).json()["id"]
+
+    def unreadable(key):
+        raise OSError("no record")
+
+    monkeypatch.setattr(session_driver, "bypass_now", unreadable)
+    bot = next(m for m in client.get(f"/api/rooms/{rid}").json()["members"] if m["kind"] == "bot")
+    assert bot["skip_approvals"] is None  # unknown is said, never "asks first"
+    monkeypatch.setattr(session_driver, "bypass_now", lambda key: False)
+    rooms.remove_bot(rid, mid)
+    r = client.patch(f"/api/rooms/{rid}/bots/{mid}", json={"skip_approvals": True}, headers=h)
+    assert r.status_code == 409 and seen["switched"] == []
+
+
+@pytest.mark.parametrize("how", ["skips", "unreadable"])
+def test_every_room_response_shows_what_the_session_says_never_the_add_time_choice(
+    skipping, monkeypatch, how
+):
+    """Ask → skip → rename / archive / restore / list: each response the page can install as
+    the room says what the bot's session says now (Hermes on #2546)."""
+    client, h, rid, body, seen = skipping
+    r = client.post(
+        f"/api/rooms/{rid}/bots", json={**body, "operation_id": str(uuid.uuid4())}, headers=h
+    )
+    mid = r.json()["id"]
+    assert r.json()["skip_approvals"] is False
+    r = client.patch(f"/api/rooms/{rid}/bots/{mid}", json={"skip_approvals": True}, headers=h)
+    assert r.status_code == 200 and r.json()["skip_approvals"] is True
+    want = True
+    if how == "unreadable":
+
+        def cannot(key):
+            raise RuntimeError("state unreadable")
+
+        monkeypatch.setattr(session_driver, "bypass_now", cannot)
+        want = None  # unknown is said; never "asks first"
+
+    def bot_of(room):
+        return next(m for m in room["members"] if m["id"] == mid)["skip_approvals"]
+
+    assert bot_of(client.get(f"/api/rooms/{rid}").json()) is want
+    renamed = client.patch(f"/api/rooms/{rid}", json={"title": "renamed"}, headers=h)
+    assert renamed.status_code == 200 and bot_of(renamed.json()) is want
+    archived = client.patch(f"/api/rooms/{rid}", json={"archived": True}, headers=h)
+    assert archived.status_code == 200 and bot_of(archived.json()) is want
+    listed = client.get("/api/rooms?archived=1").json()["rooms"]
+    assert bot_of(next(x for x in listed if x["id"] == rid)) is want
+    restored = client.patch(f"/api/rooms/{rid}", json={"archived": False}, headers=h)
+    assert restored.status_code == 200 and bot_of(restored.json()) is want

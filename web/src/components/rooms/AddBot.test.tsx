@@ -12,11 +12,19 @@ vi.mock("../../lib/api", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../lib/api")>();
   return { ...real, api: { addRoomBot: vi.fn(), specialists: vi.fn(() => new Promise(() => {})) } };
 });
+const picker = vi.hoisted(() => ({ projects: [] as unknown[] }));
+vi.mock("../../app/useProjectPicker", () => ({
+  useProjectPicker: () => ({ projects: picker.projects, fresh: true, failed: false }),
+}));
+const roster = vi.hoisted(() => ({ canBypass: true }));
 vi.mock("../../app/config", () => ({
   useConfig: () => ({ default_project: "/w/shop", new_session_engines: ["claude-api"] }),
 }));
 vi.mock("../../app/engineRoster", () => ({
-  useEngineRoster: () => ({ engines: [], loaded: true }),
+  useEngineRoster: () => ({
+    engines: [{ id: "claude-api", api: { can_bypass: roster.canBypass } }],
+    loaded: true,
+  }),
   clientChoices: () => ({ api: ["claude-api"], terminal: [], unready: [], preselect: "claude-api" }),
   engineLabel: (id: string) => id,
 }));
@@ -35,7 +43,11 @@ const ROOM = {
 } as unknown as Room;
 const PIXEL = { id: "m_pixel", kind: "bot", nickname: "pixel" } as unknown as RoomMember;
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  picker.projects = [];
+  roster.canBypass = true;
+});
 
 async function fill(onAdded = vi.fn()) {
   render(<AddBot room={ROOM} onAdded={onAdded} onCancel={() => undefined} />);
@@ -93,4 +105,72 @@ test("Start over is the operator's explicit new operation", async () => {
   await userEvent.click(screen.getByTestId("bot-add"));
   await waitFor(() => expect(mocked.addRoomBot).toHaveBeenCalledTimes(2));
   expect(sent(1).operation_id).not.toBe(sent(0).operation_id);
+});
+
+// ── Works in, and tool requests (#2527) ─────────────────────────────────────────────────────
+const project = (id: string, name: string, default_folder: string) => ({
+  id,
+  name,
+  color: "#38bdf8",
+  folders: default_folder ? [default_folder] : [],
+  default_folder,
+  archived: false,
+  created_at: 0,
+});
+
+test("with a project, the bot starts in the project's default folder", async () => {
+  picker.projects = [project("p1", "Shop web", "/w/shop-web"), project("p2", "Docs", "/w/docs")];
+  await fill();
+  expect(screen.getByTestId("bot-project-folder")).toHaveTextContent("/w/shop-web");
+  await userEvent.selectOptions(screen.getByTestId("bot-project"), "p2");
+  mocked.addRoomBot.mockResolvedValueOnce(PIXEL);
+  await userEvent.click(screen.getByTestId("bot-add"));
+  await waitFor(() => expect(mocked.addRoomBot).toHaveBeenCalled());
+  expect(sent(0).cwd).toBe("/w/docs");
+});
+
+test("a project without a folder is not offered; with none, the form asks for a folder", async () => {
+  picker.projects = [project("p1", "Legacy", "")];
+  await fill();
+  expect(screen.queryByTestId("bot-project")).toBeNull();
+  expect(screen.getByTestId("bot-folder")).toHaveValue("/w/shop");
+});
+
+test("A folder is the other choice, and it wins over the project", async () => {
+  picker.projects = [project("p1", "Shop web", "/w/shop-web")];
+  await fill();
+  await userEvent.click(screen.getByRole("radio", { name: "A folder" }));
+  const folder = screen.getByTestId("bot-folder");
+  await userEvent.clear(folder);
+  await userEvent.type(folder, "/w/notes");
+  mocked.addRoomBot.mockResolvedValueOnce(PIXEL);
+  await userEvent.click(screen.getByTestId("bot-add"));
+  await waitFor(() => expect(mocked.addRoomBot).toHaveBeenCalled());
+  expect(sent(0).cwd).toBe("/w/notes");
+});
+
+test("asking first is the default: the request carries no skip field", async () => {
+  await fill();
+  expect(screen.getByRole("radio", { name: "Asks me first" })).toBeChecked();
+  mocked.addRoomBot.mockResolvedValueOnce(PIXEL);
+  await userEvent.click(screen.getByTestId("bot-add"));
+  await waitFor(() => expect(mocked.addRoomBot).toHaveBeenCalled());
+  expect("skip_approvals" in sent(0)).toBe(false);
+});
+
+test("Skips approvals is the owner's explicit pick, says what it means, and is sent as true", async () => {
+  await fill();
+  await userEvent.click(screen.getByRole("radio", { name: "Skips approvals" }));
+  expect(screen.getByTestId("bot-approvals-note")).toHaveTextContent("without asking you first");
+  mocked.addRoomBot.mockResolvedValueOnce(PIXEL);
+  await userEvent.click(screen.getByTestId("bot-add"));
+  await waitFor(() => expect(mocked.addRoomBot).toHaveBeenCalled());
+  expect(sent(0).skip_approvals).toBe(true);
+});
+
+test("an agent that cannot skip approvals offers only asking", async () => {
+  roster.canBypass = false;
+  await fill();
+  expect(screen.queryByRole("radio", { name: "Skips approvals" })).toBeNull();
+  expect(screen.getByTestId("bot-approvals-note")).toHaveTextContent("cannot skip approvals");
 });

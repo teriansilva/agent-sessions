@@ -34,7 +34,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 BUSY_TIMEOUT_MS = 5000
 
 #: Bounds on the room's own storage and transport. Not a budget: a room limits no session.
@@ -90,6 +90,7 @@ CREATE TABLE members (
   specialist TEXT,
   session_key TEXT,
   answers_to TEXT NOT NULL DEFAULT 'everyone',
+  skip INTEGER NOT NULL DEFAULT 0,
   read_from INTEGER NOT NULL DEFAULT 1,
   floor INTEGER NOT NULL DEFAULT 0,
   joined REAL NOT NULL,
@@ -206,7 +207,11 @@ def _ensure_schema(p: Path) -> None:
                 for stmt in re.split(r";\s*\n(?=CREATE)", _SCHEMA):
                     if stmt.strip():
                         con.execute(stmt)
-                con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            elif v == 1:
+                # v2 (#2527): the owner's "skip approvals" choice for a bot, recorded with the
+                # bot BEFORE its session exists so a repeated request completes the same choice.
+                con.execute("ALTER TABLE members ADD COLUMN skip INTEGER NOT NULL DEFAULT 0")
+            con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             con.execute("COMMIT")
         except BaseException:
             con.execute("ROLLBACK")
@@ -335,6 +340,9 @@ def _member(r: sqlite3.Row) -> dict:
             session_key=r["session_key"],
             answers_to=r["answers_to"],
             specialist=json.loads(r["specialist"]) if r["specialist"] else None,
+            # What the owner CHOSE when adding the bot. Whether its session skips permission
+            # prompts NOW is the session's own fact; the routes report that one where they can.
+            skip_approvals=bool(r["skip"]),
         )
     return out
 
@@ -466,6 +474,7 @@ def reserve_bot(
     cwd: str,
     answers_to: object,
     specialist: dict | None,
+    skip: bool = False,
 ) -> dict:
     """Record a bot BEFORE its session is created. ``op`` is the caller's UUID: a repeated
     request finds this row and completes the same bot; a repeat with other values conflicts. The
@@ -476,6 +485,8 @@ def reserve_bot(
         raise RoomError("answers_to is “everyone” or “only_me”")
     if not isinstance(op, str) or not _UUID.fullmatch(op):
         raise RoomError("operation_id must be a UUID")
+    if not isinstance(skip, bool):
+        raise RoomError("skip_approvals must be true or false")
     member_id = str(uuid.uuid4())
     spec = json.dumps(specialist, sort_keys=True) if specialist else None
     with _tx() as con:
@@ -490,6 +501,7 @@ def reserve_bot(
                 and cur["cwd"] == cwd
                 and cur["answers_to"] == answers_to
                 and cur["specialist"] == spec
+                and bool(cur["skip"]) == skip
             )
             if not same or cur["left"] is not None:
                 raise RoomError("that operation id was used for another bot", status=409)
@@ -508,9 +520,9 @@ def reserve_bot(
             raise RoomError(f"@{nick} is already in this room", status=409)
         con.execute(
             "INSERT INTO members (id, room, kind, nick, nick_key, op, engine, cwd, specialist,"
-            " answers_to, read_from, joined) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " answers_to, skip, read_from, joined) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (member_id, rid, BOT, nick, nick.casefold(), op, engine, cwd, spec, answers_to,
-             r["next_seq"], time.time()),
+             int(skip), r["next_seq"], time.time()),
         )  # fmt: skip
         return _member(con.execute("SELECT * FROM members WHERE id = ?", (member_id,)).fetchone())
 

@@ -16,7 +16,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError, api } from "../lib/api";
 import { ROOMS_PATH, ROOM_ID_RE } from "../lib/routes";
 import { sessionPathFromKey } from "../lib/format";
-import { engineLabel } from "../app/engineRoster";
+import { engineInfo, engineLabel, useEngineRoster } from "../app/engineRoster";
 import type { AnswersTo, Room, RoomDispatch, RoomMember, RoomMessage } from "../types/rooms";
 import { Loader } from "../components/hud/Loader";
 import { Stamp } from "../components/hud/Meters";
@@ -25,6 +25,7 @@ import { AddBot } from "../components/rooms/AddBot";
 import { RoomTitleDialog } from "../components/rooms/RoomDialogs";
 import {
   addressable,
+  approvalsLine,
   botStatus,
   bots,
   clock,
@@ -48,8 +49,39 @@ const POLL_MS = 3000;
 /** Pages one poll drains before it lets the next poll go on (50 messages each). */
 const DRAIN_MAX = 20;
 
+const CONFIRM: Record<
+  Confirm["kind"],
+  { tag: string; title: (nick: string) => string; label: string; note: string }
+> = {
+  remove: {
+    tag: "Remove bot",
+    title: (nick) => `Remove @${nick} from this room?`,
+    label: "Remove",
+    note: "Its session stays in Sessions with its history. A message it is working on finishes; one it has not started is not sent.",
+  },
+  skip: {
+    tag: "Skip approvals",
+    title: (nick) => `Let @${nick} use tools without asking?`,
+    label: "Skip approvals",
+    note: "It will run commands and change files in its folder without asking you first, with your login. What it is doing now is stopped; its next message continues the conversation. This cannot be turned off again: to make it ask, remove the bot and add it again.",
+  },
+  archive: {
+    tag: "Archive room",
+    title: () => "Archive this room?",
+    label: "Archive",
+    note: "The room becomes read-only and messages waiting for a bot are not sent. You can restore it.",
+  },
+  delete: {
+    tag: "Delete room",
+    title: () => "Delete this room and its messages?",
+    label: "Delete",
+    note: "The messages are gone for good. The bots' sessions are not touched.",
+  },
+};
+
 type Confirm =
   | { kind: "remove"; member: RoomMember; returnTo: HTMLElement | null }
+  | { kind: "skip"; member: RoomMember; returnTo: HTMLElement | null }
   | { kind: "archive"; returnTo: HTMLElement | null }
   | { kind: "delete"; returnTo: HTMLElement | null };
 
@@ -62,6 +94,7 @@ export default function RoomView() {
 function RoomBody({ roomId }: { roomId: string }) {
   const navigate = useNavigate();
   const valid = ROOM_ID_RE.test(roomId);
+  useEngineRoster(); // re-render when the roster loads: it says which agents can skip approvals
 
   const [room, setRoom] = useState<Room | null>(null);
   const [missing, setMissing] = useState(false);
@@ -318,7 +351,7 @@ function RoomBody({ roomId }: { roomId: string }) {
 
   const setAnswers = async (member: RoomMember, answers_to: AnswersTo) => {
     try {
-      await api.patchRoomBot(roomId, member.id, answers_to);
+      await api.patchRoomBot(roomId, member.id, { answers_to });
       await loadRoom();
     } catch (e) {
       fail(e);
@@ -334,9 +367,14 @@ function RoomBody({ roomId }: { roomId: string }) {
         setStatus(`@${confirm.member.nickname} left the room. Its session is still in Sessions.`);
         await loadRoom();
         await loadNewest();
+      } else if (confirm.kind === "skip") {
+        await api.patchRoomBot(roomId, confirm.member.id, { skip_approvals: true });
+        setStatus(`@${confirm.member.nickname} skips approvals now.`);
+        await loadRoom();
       } else if (confirm.kind === "archive") {
         setRoom(await api.patchRoom(roomId, { archived: true }));
         setStatus("Archived. The room is read-only now.");
+        void loadRoom(); // the room as GET says it: what each bot's session says about approvals
       } else {
         await api.deleteRoom(roomId);
         if (alive.current) navigate(ROOMS_PATH);
@@ -398,6 +436,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                     void api.patchRoom(roomId, { archived: false }).then((r) => {
                       setRoom(r);
                       setStatus("Restored.");
+                      void loadRoom();
                     }, fail)
                   }
                 >
@@ -601,7 +640,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                   <Stamp tone={m.session_key ? undefined : "warn"}>{botStatus(m, open)}</Stamp>
                   <span className={styles.memFacts}>
                     {m.specialist ? `${m.specialist.title} · ` : ""}
-                    {engineLabel(m.engine ?? "")} · asks you before tools
+                    {engineLabel(m.engine ?? "")} · {approvalsLine(m)}
                   </span>
                   <div className={styles.memActs}>
                     {to && (
@@ -622,6 +661,20 @@ function RoomBody({ roomId }: { roomId: string }) {
                             <option value="only_me">Answers only me</option>
                           </select>
                         </label>
+                        {m.session_key &&
+                          m.skip_approvals === false &&
+                          engineInfo(m.engine ?? "")?.api?.can_bypass === true && (
+                            <button
+                              type="button"
+                              className={styles.rowBtn}
+                              data-testid="bot-skip"
+                              onClick={(e) =>
+                                setConfirm({ kind: "skip", member: m, returnTo: e.currentTarget })
+                              }
+                            >
+                              Skip approvals…
+                            </button>
+                          )}
                         <button
                           type="button"
                           className={styles.rowDanger}
@@ -671,41 +724,22 @@ function RoomBody({ roomId }: { roomId: string }) {
           onSaved={(next) => {
             setRenaming(null);
             setRoom(next);
+            void loadRoom();
           }}
         />
       )}
       {confirm && (
         <ConfirmDialog
-          tag={
-            confirm.kind === "remove"
-              ? "Remove bot"
-              : confirm.kind === "archive"
-                ? "Archive room"
-                : "Delete room"
-          }
-          title={
-            confirm.kind === "remove"
-              ? `Remove @${confirm.member.nickname} from this room?`
-              : confirm.kind === "archive"
-                ? "Archive this room?"
-                : "Delete this room and its messages?"
-          }
-          confirmLabel={
-            confirm.kind === "remove" ? "Remove" : confirm.kind === "archive" ? "Archive" : "Delete"
-          }
+          tag={CONFIRM[confirm.kind].tag}
+          title={CONFIRM[confirm.kind].title("member" in confirm ? confirm.member.nickname : "")}
+          confirmLabel={CONFIRM[confirm.kind].label}
           danger={confirm.kind !== "archive"}
           busy={busy}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void confirmed()}
           returnFocusTo={confirm.returnTo}
         >
-          <p className={page.note}>
-            {confirm.kind === "remove"
-              ? "Its session stays in Sessions with its history. A message it is working on finishes; one it has not started is not sent."
-              : confirm.kind === "archive"
-                ? "The room becomes read-only and messages waiting for a bot are not sent. You can restore it."
-                : "The messages are gone for good. The bots' sessions are not touched."}
-          </p>
+          <p className={page.note}>{CONFIRM[confirm.kind].note}</p>
         </ConfirmDialog>
       )}
     </div>

@@ -114,6 +114,13 @@ export function dispatchLine(d: RoomDispatch, nick: string): DispatchLine | null
   }
 }
 
+/** How a bot treats tool requests, as its session says it (#2527). */
+export function approvalsLine(member: RoomMember): string {
+  if (member.skip_approvals === true) return "skips approvals";
+  if (member.skip_approvals === null) return "approvals unknown";
+  return "asks you before tools";
+}
+
 /** A bot's line in the members panel, from its newest unfinished dispatch. */
 export function botStatus(member: RoomMember, open: readonly RoomDispatch[]): string {
   if (!member.session_key) return "Starting…";

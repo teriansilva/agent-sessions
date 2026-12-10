@@ -344,3 +344,47 @@ test("a send that is acknowledged late clears what was sent, not what was typed 
   expect(box).toHaveValue("and a second one");
   expect(mocked.postRoomMessage).toHaveBeenCalledTimes(1);
 });
+
+
+test("after archive and restore the bot still says what its session says about approvals", async () => {
+  // Hermes on #2546: a mutation's response must never put "asks first" back on a bot that
+  // skips. Whatever that response carries, the room is read again and GET is what is shown.
+  const skipping = (over: Partial<Room> = {}) => {
+    const r = room(over);
+    return { ...r, members: r.members.map((m) => (m.kind === "bot" ? { ...m, skip_approvals: true } : m)) };
+  };
+  const stale = (over: Partial<Room> = {}) => {
+    const r = room(over);
+    return { ...r, members: r.members.map((m) => (m.kind === "bot" ? { ...m, skip_approvals: false } : m)) };
+  };
+  open(skipping(), pageOf([]));
+  const row = () => document.querySelector('[data-bot="pixel"]') as HTMLElement;
+  await waitFor(() => expect(row()).toHaveTextContent("skips approvals"));
+  mocked.patchRoom.mockResolvedValue(stale({ archived: 1_800_000_500 }));
+  mocked.room.mockResolvedValue(skipping({ archived: 1_800_000_500 }));
+  await userEvent.click(screen.getByRole("button", { name: "Archive" }));
+  await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Archive" }));
+  await screen.findByText(/This room is archived/);
+  await waitFor(() => expect(row()).toHaveTextContent("skips approvals"));
+  expect(row()).not.toHaveTextContent("asks you before tools");
+  mocked.patchRoom.mockResolvedValue(stale());
+  mocked.room.mockResolvedValue(skipping());
+  await userEvent.click(screen.getByRole("button", { name: "Restore" }));
+  await screen.findByTestId("room-box");
+  await waitFor(() => expect(row()).toHaveTextContent("skips approvals"));
+});
+
+test("a bot whose session can't be read says approvals unknown, never asks first", async () => {
+  const r = room();
+  open(
+    { ...r, members: r.members.map((m) => (m.kind === "bot" ? { ...m, skip_approvals: null } : m)) },
+    pageOf([]),
+  );
+  const row = await waitFor(() => {
+    const el = document.querySelector('[data-bot="pixel"]');
+    expect(el).not.toBeNull();
+    return el as HTMLElement;
+  });
+  expect(row).toHaveTextContent("approvals unknown");
+  expect(row).not.toHaveTextContent("asks you before tools");
+});

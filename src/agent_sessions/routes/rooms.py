@@ -93,6 +93,61 @@ def _launch_of(
     return engine, model, effort, parsed, label
 
 
+def _can_skip(engine: str) -> bool:
+    """Whether ``engine``'s adapter maps "skip permission prompts" at all (asked of the manifest,
+    as every other consented bypass is)."""
+    from .. import engines
+    from ..plugins import kinds
+
+    m = engines.manifest_of(engine)
+    return m is not None and m.api is not None and m.api.kind in kinds.API_BYPASS_KINDS
+
+
+def _skip_op(member_id: str) -> str:
+    """The permission change's id, derived from the bot: a repeated request is the same change."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"agent-sessions:room-bot-skip:{member_id}"))
+
+
+def _skips_now(member: dict) -> dict:
+    """``member`` with ``skip_approvals`` as its SESSION says it now: true, false, or None when
+    the session can't be read. A bot without a session yet keeps the owner's recorded choice.
+    Blocking."""
+    from .. import session_driver
+
+    key = member.get("session_key")
+    if member.get("kind") != rooms.BOT or not key or member.get("left") is not None:
+        return member
+    try:
+        member["skip_approvals"] = session_driver.bypass_now(key)
+    except Exception:  # noqa: BLE001 — unknown is said, never shown as "asks first"
+        member["skip_approvals"] = None
+    return member
+
+
+async def _as_shown(room: dict) -> dict:
+    """A room as EVERY response shows it: each bot's ``skip_approvals`` is what its session says
+    now, never the choice recorded when it was added. A response the page installs as the room
+    (rename, archive, restore) must not put "asks first" back on a bot that skips (#2546)."""
+    await asyncio.to_thread(lambda: [_skips_now(m) for m in room.get("members", [])])
+    return room
+
+
+async def _switch_to_skip(member: dict, user: str) -> None:
+    """Turn "skip approvals" on for this bot's session through the operator's own path
+    (`structured_runtime.enable_bypass`: it contains the running worker; the bot's next turn
+    resumes the conversation). A session that already skips is left as it is.
+
+    The grant (#2527): the operator's own approving comments, issue 2527 comment 153259 (per
+    bot, the owner's choice, off unless chosen) and comment 154537 (one-way for now; the off
+    switch is #2570)."""
+    from .. import session_driver, structured_runtime
+
+    key = member["session_key"]
+    if await asyncio.to_thread(session_driver.bypass_now, key):
+        return
+    await structured_runtime.enable_bypass(key, operation_id=_skip_op(member["id"]), user=user)
+
+
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     @app.get(PREFIX)
     async def rooms_list(request: Request, _user: str = Depends(logged_in)) -> JSONResponse:
@@ -102,6 +157,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             out = await asyncio.to_thread(rooms.list_rooms, archived=archived, q=q)
         except rooms.RoomError as e:
             return _fail(e)
+        for room in out:
+            await _as_shown(room)
         return _json({"rooms": out})
 
     @app.post(PREFIX)
@@ -112,7 +169,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         if body is None:
             return _json({"detail": "{title} is required"}, 422)
         try:
-            return _json(await asyncio.to_thread(rooms.create, body.get("title")), 201)
+            return _json(
+                await _as_shown(await asyncio.to_thread(rooms.create, body.get("title"))), 201
+            )
         except rooms.RoomError as e:
             return _fail(e)
 
@@ -123,7 +182,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             room["dispatches"] = await asyncio.to_thread(rooms.open_dispatches, rid)
         except rooms.RoomError as e:
             return _fail(e)
-        return _json(room)
+        return _json(await _as_shown(room))
 
     @app.patch(ROOM)
     async def rooms_patch(
@@ -145,7 +204,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 out = await asyncio.to_thread(rooms.set_archived, rid, body["archived"])
         except rooms.RoomError as e:
             return _fail(e)
-        return _json(out)
+        return _json(await _as_shown(out))
 
     @app.delete(ROOM)
     async def rooms_delete(
@@ -195,29 +254,41 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     async def rooms_add_bot(
         rid: str,
         request: Request,
-        _user: str = Depends(logged_in),
+        user: str = Depends(logged_in),
         _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
         """Add a bot: record it, create its API session, bind the two. ``operation_id`` (the
         caller's UUID) finds the same bot on a repeated request; the member's id is the server's
         and is the session's creation id, so no caller picks which session becomes a bot.
-        Permission prompts are on (#2527: `ask` only until approved)."""
+
+        ``skip_approvals`` (#2527, a real boolean, absent = false): the owner's choice that this
+        bot runs its tools without asking. The session is created guarded like every other and
+        then switched through the operator's own path, so a bot whose switch fails is a bot that
+        asks; the same request tries the switch again."""
         from .. import structured_runtime
 
         body = await _body(
-            request, {"operation_id", "nickname", "engine", "specialist", "cwd", "answers_to"}
-        )
+            request,
+            {"operation_id", "nickname", "engine", "specialist", "cwd", "answers_to",
+             "skip_approvals"},
+        )  # fmt: skip
         if body is None:
             return _json({"detail": "{nickname, cwd, engine | specialist} is required"}, 422)
         op = body.get("operation_id") or str(uuid.uuid4())
+        skip = body.get("skip_approvals", False)
+        if not isinstance(skip, bool):
+            return _json({"detail": "skip_approvals must be true or false"}, 422)
         try:
             nick = rooms.check_nick(body.get("nickname"))
             cwd = await asyncio.to_thread(_folder, body.get("cwd"))
             engine, model, effort, specialist, label = await asyncio.to_thread(_launch_of, body)
+            if skip and not await asyncio.to_thread(_can_skip, engine):
+                raise rooms.RoomError("that agent can't skip approvals; add it asking first")
             member = await asyncio.to_thread(
                 lambda: rooms.reserve_bot(
                     rid, op=op, nick=nick, engine=engine, cwd=cwd,
                     answers_to=body.get("answers_to") or rooms.EVERYONE, specialist=label,
+                    skip=skip,
                 )
             )  # fmt: skip
         except rooms.RoomError as e:
@@ -243,24 +314,63 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 )
             except rooms.RoomError as e:
                 return _fail(e)
-        return _json(member, 201)
+        if skip:
+            try:
+                await _switch_to_skip(member, user)
+            except structured_runtime.StructuredError as exc:
+                # The bot is in the room and ASKS: the same request tries the switch again.
+                return _json(
+                    {
+                        "detail": f"The bot was added, but skip approvals is not on: {exc.detail}",
+                        "member": await asyncio.to_thread(_skips_now, member),
+                    },
+                    exc.status,
+                )
+        return _json(await asyncio.to_thread(_skips_now, member), 201)
 
     @app.patch(BOT)
     async def rooms_patch_bot(
         rid: str,
         mid: str,
         request: Request,
-        _user: str = Depends(logged_in),
+        user: str = Depends(logged_in),
         _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
-        body = await _body(request, {"answers_to"})
+        """``answers_to``, and/or ``skip_approvals: true`` (#2527): the owner turns "skip
+        approvals" on for a bot already in the room. It is the session's own one-way switch, so
+        ``false`` is refused: a bot that should ask again is removed and added again."""
+        from .. import structured_runtime
+
+        body = await _body(request, {"answers_to", "skip_approvals"})
         if not body:
-            return _json({"detail": "{answers_to} is required"}, 422)
+            return _json({"detail": "{answers_to | skip_approvals} is required"}, 422)
+        if "skip_approvals" in body and body["skip_approvals"] is not True:
+            return _json(
+                {
+                    "detail": "skip approvals can only be turned on; to make a bot ask again,"
+                    " remove it and add it again"
+                },
+                422,
+            )
         try:
-            out = await asyncio.to_thread(rooms.set_answers_to, rid, mid, body["answers_to"])
+            if "answers_to" in body:
+                out = await asyncio.to_thread(rooms.set_answers_to, rid, mid, body["answers_to"])
+            else:
+                out = await asyncio.to_thread(rooms.bot, rid, mid)
+            if body.get("skip_approvals"):
+                if out.get("left") is not None:
+                    raise rooms.RoomError("this bot left the room", status=409)
+                if not out.get("session_key"):
+                    raise rooms.RoomError("this bot has no session yet", status=409)
+                if not await asyncio.to_thread(_can_skip, out["engine"]):
+                    raise rooms.RoomError("that agent can't skip approvals")
+                try:
+                    await _switch_to_skip(out, user)
+                except structured_runtime.StructuredError as exc:
+                    return _json({"detail": str(exc.detail)}, exc.status)
         except rooms.RoomError as e:
             return _fail(e)
-        return _json(out)
+        return _json(await asyncio.to_thread(_skips_now, out))
 
     @app.delete(BOT)
     async def rooms_remove_bot(
@@ -270,7 +380,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             out = await asyncio.to_thread(rooms.remove_bot, rid, mid)
         except rooms.RoomError as e:
             return _fail(e)
-        return _json(out)
+        return _json(await asyncio.to_thread(_skips_now, out))
 
     @app.post(DISPATCH + "/send-again")
     async def rooms_send_again(

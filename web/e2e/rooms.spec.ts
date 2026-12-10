@@ -27,8 +27,19 @@ interface State {
 const open = (st: State) =>
   st.dispatches.filter((d) => !["answered", "failed", "interrupted"].includes(d.state as string));
 
-async function mock(page: Page): Promise<State> {
+const PROJECT = {
+  id: "p-shop",
+  name: "Shop web",
+  color: "#38bdf8",
+  folders: ["/home/u/shop-web"],
+  default_folder: "/home/u/shop-web",
+  archived: false,
+  created_at: 0,
+};
+
+async function mock(page: Page, projects: Json[] = []): Promise<State> {
   await commonMocks(page);
+  await page.route("**/api/projects**", (r) => r.fulfill({ json: { projects } }));
   // One API agent that can start: a bot is always an API session.
   await mockRoster(page, {
     overrides: {
@@ -82,8 +93,14 @@ async function mock(page: Page): Promise<State> {
         session_key: SESSION,
         answers_to: body.answers_to,
         specialist: null,
+        skip_approvals: body.skip_approvals === true,
       };
       (room.members as Json[]).push(member);
+      return route.fulfill({ json: member });
+    }
+    if (path === `/api/rooms/${RID}/bots/${BOT}` && method === "PATCH") {
+      const member = (room.members as Json[]).find((m) => m.id === BOT)!;
+      Object.assign(member, body);
       return route.fulfill({ json: member });
     }
     if (path === `/api/rooms/${RID}/messages`) {
@@ -174,7 +191,8 @@ test("a room from empty to a bot's answer", async ({ page }) => {
   await expect(botRow).toBeVisible();
   const added = st.calls.find((c) => c.path.endsWith("/bots"))!.body as Json;
   expect(added).toMatchObject({ engine: "claude-api", nickname: "pixel", cwd: "/home/u/shop-web", answers_to: "everyone" });
-  // Approvals are not a choice in this form (#2527 D3): the request carries none.
+  // Asking first is the default: a request that was not asked to skip carries no such field.
+  await expect(botRow).toContainText("asks you before tools");
   expect(Object.keys(added).sort()).toEqual(
     ["answers_to", "cwd", "engine", "nickname", "operation_id"].sort(),
   );
@@ -213,6 +231,77 @@ test("a room from empty to a bot's answer", async ({ page }) => {
       expect(box!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
     }
   }
+});
+
+async function emptyRoom(page: Page, projects: Json[]) {
+  const st = await mock(page, projects);
+  await page.goto(ROOMS_PATH);
+  await page.getByTestId("room-new").first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("Landing page");
+  await dialog.getByRole("button", { name: /create/i }).click();
+  await expect(page.getByTestId("room-empty")).toBeVisible();
+  await page.getByTestId("room-add").click();
+  await page.getByTestId("bot-nickname").fill("pixel");
+  return st;
+}
+
+test("a bot works in a project's default folder and skips approvals when its owner says so", async ({
+  page,
+}) => {
+  const st = await emptyRoom(page, [PROJECT]);
+  // With a project, "A project" is the choice and its default folder is where the bot starts.
+  await expect(page.getByTestId("bot-project")).toHaveValue("p-shop");
+  await expect(page.getByTestId("bot-project-folder")).toContainText("/home/u/shop-web");
+  await expect(page.getByTestId("bot-folder")).toHaveCount(0);
+  // Asking first is preselected; skipping is the owner's explicit pick, with its warning.
+  const approvals = page.getByTestId("bot-approvals");
+  await expect(approvals.getByRole("radio", { name: "Asks me first" })).toBeChecked();
+  await approvals.getByRole("radio", { name: "Skips approvals" }).click();
+  await expect(page.getByTestId("bot-approvals-note")).toContainText("without asking you first");
+  if ((page.viewportSize()?.width ?? 1280) <= 800) {
+    for (const target of [
+      approvals.getByRole("radio", { name: "Skips approvals" }),
+      page.getByTestId("bot-where").getByRole("radio", { name: "A folder" }),
+      page.getByTestId("bot-project"),
+    ]) {
+      expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(0);
+  }
+  await page.getByTestId("bot-add").click();
+  const botRow = page.locator('[data-bot="pixel"]');
+  await expect(botRow).toContainText("skips approvals");
+  const added = st.calls.find((c) => c.path.endsWith("/bots"))!.body as Json;
+  expect(added).toMatchObject({ cwd: "/home/u/shop-web", skip_approvals: true });
+  // It is on: nothing offers to turn it on again.
+  await expect(page.getByTestId("bot-skip")).toHaveCount(0);
+});
+
+test("a bot that asks can be switched to skip approvals later, behind a confirm", async ({
+  page,
+}) => {
+  const st = await emptyRoom(page, [PROJECT]);
+  // "A folder" is still there for a bot that works outside any project.
+  await page.getByTestId("bot-where").getByRole("radio", { name: "A folder" }).click();
+  await page.getByTestId("bot-folder").fill("/home/u/notes");
+  await page.getByTestId("bot-add").click();
+  const botRow = page.locator('[data-bot="pixel"]');
+  await expect(botRow).toContainText("asks you before tools");
+  expect((st.calls.find((c) => c.path.endsWith("/bots"))!.body as Json).cwd).toBe("/home/u/notes");
+
+  await page.getByTestId("bot-skip").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("without asking you first");
+  expect(st.calls.filter((c) => c.method === "PATCH")).toHaveLength(0); // nothing before the confirm
+  await dialog.getByRole("button", { name: "Skip approvals" }).click();
+  await expect(botRow).toContainText("skips approvals");
+  expect(st.calls.filter((c) => c.method === "PATCH").map((c) => c.body)).toEqual([
+    { skip_approvals: true },
+  ]);
+  await expect(page.getByTestId("bot-skip")).toHaveCount(0);
 });
 
 test("Rooms has no session sidebar", async ({ page }) => {
