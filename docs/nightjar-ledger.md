@@ -154,6 +154,7 @@ the same list.
 | `components/structured/BackgroundWork.module.css` | css | 6 | todo |  |  |
 | `components/structured/ApiRail.module.css` | css | 6 | todo |  |  |
 | `components/structured/PropertiesSession.module.css` | css | 6 | todo | `e2e/structured-properties.spec.ts` drives the Properties → Session tab desktop + mobile, both themes (#2567) | none of its own: the Review now spinner stops in Reduced / Off |
+| `components/structured/SessionSwitch.module.css` | css | 6 | todo | `e2e/structured-switch.spec.ts` drives Properties → Session → Run on desktop + mobile, both themes (#2588) | none: only the selects' border-colour transition, which the theme's motion tokens time |
 | `components/structured/BackgroundStrip.module.css` | css | 6 | todo |  |  |
 | `components/structured/DriverBanner.module.css` | css | 6 | todo |  |  |
 | `components/structured/Markdown.module.css` | css | 6 | todo |  |  |

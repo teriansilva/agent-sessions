@@ -38,6 +38,9 @@ vi.mock("../../lib/api", async () => {
       session: vi.fn(() => new Promise(() => {})),
       // Properties → Session names the login the session runs on (#2567).
       agentSessionAccount: vi.fn(() => Promise.resolve({ account: "a-1", label: "Work" })),
+      // …and offers its account and model switch (#2588; covered by e2e/structured-switch).
+      structuredSwitchView: vi.fn(() => new Promise(() => {})),
+      structuredSwitch: vi.fn(),
     },
   };
 });

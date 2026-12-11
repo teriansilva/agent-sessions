@@ -32,6 +32,13 @@ mission correlation is ever read from a browser (mission callers use the facade 
 * ``POST /api/structured/sessions/{key}/withdraw {operation_id, queued_turn_id}`` — remove one
   still-queued message before it is sent (#1447).
 * ``POST /api/structured/sessions/{key}/stop`` — close the worker; reports proved containment.
+* ``GET  /api/structured/sessions/{key}/switch?account=`` — what the session runs on and may
+  switch to (#2588): per half whether its client offers it, the pool, and the model list of the
+  session's account (or of ``account``). Labels, ids and model ids only.
+* ``POST /api/structured/sessions/{key}/switch {operation_id, expected_revision, model, effort,
+  account?}`` — switch an idle session's account and/or model + effort (#2588), decided on the
+  view's ``revision``; refused (409) while anything runs or if it was switched since. Its next
+  message starts it again on the new choice, with its history.
 * ``POST /api/sessions/{key}/driver {who: "hq", generation}`` — the Commander hands an API session
   back to HQ (#2397): a compare-and-set on the driver's generation, refused in-process.
 * ``POST /api/sessions/{key}/driver/adopt {generation}`` — HQ's ``session.adopt`` (#2397):
@@ -631,6 +638,47 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         return JSONResponse(
             await _run(
                 structured_runtime.enable_bypass(key, operation_id=body["operation_id"], user=user)
+            )
+        )
+
+    @app.get("/api/structured/sessions/{key}/switch")
+    async def structured_switch_view(
+        key: str, account: str | None = None, _user: str = Depends(logged_in)
+    ) -> JSONResponse:
+        if account is not None and not (0 < len(account) <= 64):
+            raise HTTPException(status_code=422, detail="account must be an account id")
+        return JSONResponse(await _run(structured_runtime.switch_view(key, account=account)))
+
+    @app.post("/api/structured/sessions/{key}/switch")
+    async def structured_switch(
+        key: str,
+        request: Request,
+        user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        body = await _json(
+            request,
+            {"operation_id", "model", "effort", "account", "expected_revision"},
+            {"operation_id", "model", "effort", "expected_revision"},
+        )
+        rev = body["expected_revision"]
+        if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
+            raise HTTPException(
+                status_code=422, detail="expected_revision must be the view's revision"
+            )
+        for field in ("model", "effort"):
+            if body[field] is not None and not isinstance(body[field], str):
+                raise HTTPException(status_code=422, detail=f"{field} must be a string or null")
+        if "account" in body and not isinstance(body["account"], str):
+            raise HTTPException(status_code=422, detail="account must be an account id")
+        change = {"model": body["model"], "effort": body["effort"], "expected_revision": rev}
+        if "account" in body:
+            change["account"] = body["account"]
+        return JSONResponse(
+            await _run(
+                structured_runtime.switch(
+                    key, operation_id=body["operation_id"], user=user, **change
+                )
             )
         )
 

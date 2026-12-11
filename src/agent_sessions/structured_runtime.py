@@ -155,6 +155,9 @@ class _NativeAdapter:
             "withdraw",
             "stop",
             "probe",
+            # An idle session's account and model + effort (#2588). Which half a client offers
+            # is its switch view's (`kinds.API_SWITCH_MODEL`, `kinds.ACCOUNT_SWITCH`).
+            "switch",
         )
         return operations + (
             ("enable_bypass",) if prov.manifest.api.kind in kinds.API_BYPASS_KINDS else ()
@@ -238,6 +241,12 @@ class _NativeAdapter:
 
     async def probe(self, engine, native):
         return await _native(native_runtime.probe, engine, native)
+
+    async def switch_view(self, engine, native, account=None):
+        return await _native(native_runtime.switch_view, engine, native, account)
+
+    async def switch(self, engine, native, **kwargs):
+        return await _native(native_runtime.switch, engine, native, **kwargs)
 
 
 async def _native(fn, *args, **kwargs):
@@ -1290,6 +1299,22 @@ async def enable_bypass(session_key: str, *, operation_id: str, user: str) -> di
         engine, native, operation_id=_operation_id(operation_id), user=user
     )
     return await snapshot(f"{engine}:{native}")
+
+
+async def switch_view(session_key: str, *, account: str | None = None) -> dict:
+    """What an API session runs on and may switch to (#2588)."""
+    engine, native = _key(session_key)
+    return await _adapter(engine, "switch").switch_view(engine, native, account)
+
+
+async def switch(session_key: str, *, operation_id: str, user: str, **change) -> dict:
+    """Switch an idle API session's account and/or model + effort (#2588). The next message
+    starts it again on the new choice, with its history. Answers the switch view."""
+    engine, native = _key(session_key)
+    await _refuse_archived(engine, native)
+    return await _adapter(engine, "switch").switch(
+        engine, native, operation_id=_operation_id(operation_id), actor=user, **change
+    )
 
 
 def _stop_all(value) -> dict | None:

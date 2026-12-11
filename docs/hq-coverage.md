@@ -59,6 +59,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | API session: approve / reject a tool request | POST …/decisions | **never** (permission prompts are operator-only, `permission-prompts.md`) |
 | API session: approve always (standing grant) | POST …/decisions (always + grant) | **never** (grants permission) |
 | API session: skip permissions | POST …/skip-permissions | **never** (grants permission) |
+| API session: what it runs on and may switch to; switch its account or model + effort (#2588) | GET /api/structured/sessions/{key}/switch, POST …/switch | read: P7 R; switch: **never** (moves a session to another login, which bills it; the operator's own) |
 | Chat-runtime session: send / retry | POST /api/chat/{sid}/messages, …/retry | P7 W |
 | Chat-runtime: approve or reject a proposed file edit | POST /api/chat/…/proposals/{p}/decide | P7 W (diff on the card) |
 | Take over a session from another tab; repaint; scroll; copy; text size −/+ | WS / client | device |
@@ -764,6 +765,8 @@ POST   /api/structured/sessions/{key}/send-now                                  
 POST   /api/structured/sessions/{key}/skip-permissions                            never  # widens permission
 POST   /api/structured/sessions/{key}/start                                       P7
 POST   /api/structured/sessions/{key}/stop                                        P1  # close
+GET    /api/structured/sessions/{key}/switch                                      P7  # account + model view (#2588)
+POST   /api/structured/sessions/{key}/switch                                      never  # moves the session to another login (#2588)
 POST   /api/structured/sessions/{key}/turns                                       have  # session.send into a session HQ drives (#2397)
 POST   /api/structured/sessions/{key}/withdraw                                    have  # session.withdraw (#2397)
 GET    /api/telemetry                                                             P2  # read: CPU, RAM, HQ tokens (footer)

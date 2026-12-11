@@ -428,6 +428,9 @@ def _params(action, value, *, immutable=False):
         # The close of a finished automation session (#2479): stop only if nothing but processes
         # is left. Decided by the worker and never stored, so a stop's identity is unchanged.
         | ({"only_finished"} if action == "stop" and not immutable else set())
+        # The idle stop of an account/model switch (#2588): `only_finished`, and also refused while
+        # any process the agent started is left. Never stored, like `only_finished`.
+        | ({"only_idle"} if action == "stop" and not immutable else set())
     )
     _object(value, required, optional)
     if action == "send_now" and (value.get("mode") == "stop_all") != (
@@ -445,6 +448,8 @@ def _params(action, value, *, immutable=False):
             value
         ):
             raise IPCError("a stop of a finished session confirms nothing else")
+    if action == "stop" and "only_idle" in value and value.get("only_finished") is not True:
+        raise IPCError("an idle stop is a stop of a finished session")
     if action == "stop" and value.get("confirm_everything", True) is not True:
         raise IPCError("Stop everything is confirmed only explicitly")
     if action == "decide" and (value.get("decision") == "always") != ("grant" in value):
@@ -487,7 +492,9 @@ def _params(action, value, *, immutable=False):
                 out[key] = normalize_context(item)
             except ValueError:
                 raise IPCError("invalid private IPC correlation") from None
-        elif key in {"confirm_everything", "only_finished"}:
+        elif key in {"confirm_everything", "only_finished", "only_idle"}:
+            if item is not True:
+                raise IPCError(f"{key} is confirmed only explicitly")
             out[key] = True
         elif key in {"payload_digest", "confirm_tasks", "confirm_digest"}:
             out[key] = _digest(item)
@@ -571,7 +578,14 @@ def immutable_request(request: dict) -> dict:
         "params": {
             key: item
             for key, item in value["params"].items()
-            if key not in {"operation_id", "expected_revision", "only_finished", *_AUTHORITY_TOKENS}
+            if key
+            not in {
+                "operation_id",
+                "expected_revision",
+                "only_finished",
+                "only_idle",
+                *_AUTHORITY_TOKENS,
+            }
         },
     }
 

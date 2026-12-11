@@ -4602,6 +4602,7 @@ export function StructuredPane({
               snap={snap}
               running={running}
               worker={workerChip}
+              onSwitched={() => void load()}
             />
           }
         />

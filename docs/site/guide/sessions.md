@@ -88,6 +88,16 @@ one closes the other.
   place of the **Recap** action in API sessions. A login BattleLab can't read says
   **Unavailable** rather than guessing.
 
+  Its **Run on** part switches the session to another **account** and another **model** and
+  **reasoning effort**. The model list is the one the chosen account is offered, and the effort
+  choices follow the model. Pick, press **Switch…**, then confirm. The session's worker stops,
+  and your next message starts it again on the new choice with its whole history. While anything
+  runs (a turn, a queued message, a question, background work, a process the agent started) the
+  controls stay visible but disabled, with the reason. Not every client offers both: an account
+  switch is offered only where moving a conversation between logins has been proved, which is
+  Claude for now, and Copilot has no model to choose. Where a client doesn't offer a switch, the
+  part says why.
+
 - **Plan** shows the agent's current checklist: each step is done, in progress or pending, with
   the word beside its mark. When the agent proposes a plan document, it is under **Plan
   document**. The plan stays after the turn ends, after a reload and after the session's worker is

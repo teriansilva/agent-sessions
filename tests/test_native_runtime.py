@@ -162,6 +162,7 @@ async def test_create_submit_replay_and_reconnect_observe_one_native_write(host,
         "withdraw",  # remove a still-queued message (#1447)
         "stop",
         "probe",
+        "switch",  # account / model + effort of a running session (#2588); per half in its view
     ) + (("enable_bypass",) if KINDS[source] in plugin_kinds.API_BYPASS_KINDS else ())
     # #1900 proved Claude's stream-json end to end; every other kind stays off.
     assert described.mission_ready is plugin_kinds.API_MISSION_READY[KINDS[source]]

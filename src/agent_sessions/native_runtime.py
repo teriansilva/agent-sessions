@@ -518,6 +518,36 @@ def _permission_change(record: dict) -> dict:
     return change
 
 
+def _selection(record: dict) -> dict:
+    """The operator's model switch (#2588), or ``{}``: ``{model, effort, operation_id, actor, at}``
+    written by `switch` once the session was proved idle. Separate from the Create request, which
+    native ownership and create replay bind and nothing rewrites. Unreadable refuses (503)."""
+    sel = record.get("selection")
+    if sel is None:
+        return {}
+    if (
+        not isinstance(sel, dict)
+        or not (sel.get("model") is None or isinstance(sel.get("model"), str))
+        or not (sel.get("effort") is None or isinstance(sel.get("effort"), str))
+        or not isinstance(sel.get("actor"), str)
+    ):
+        raise NativeError(503, "the session's model switch is unreadable")
+    try:
+        native_state._uuid(sel.get("operation_id"), "switch operation")
+    except native_state.StateError:
+        raise NativeError(503, "the session's model switch is unreadable") from None
+    return sel
+
+
+def _effective_model(record: dict) -> tuple[str | None, str | None]:
+    """What the NEXT generation runs (#2588): the switched model and level when the operator
+    switched, else the Create-time request. Every generation and the snapshot read this."""
+    sel = _selection(record)
+    if sel:
+        return sel.get("model"), sel.get("effort")
+    return record["request"]["model"], record["request"].get("effort")
+
+
 def _effective_bypass(record: dict) -> bool:
     change = _permission_change(record)
     return record["request"].get("bypass") is True or change.get("state") == "enabled"
@@ -738,6 +768,9 @@ def _launch_generation(
     # The account (#2169), before the specialist slot, the grant set or anything is written.
     account = held["account"]
     if account is _UNRESOLVED:
+        # An account switch recorded and not yet applied (#2588: interrupted between its two
+        # writes) is applied first, so no generation runs the new model on the old account.
+        _settle_switch(session_id, record, binding)
         account = _account(binding, record["session_key"], new=False)
 
     policy = resource_limits.values()
@@ -760,10 +793,10 @@ def _launch_generation(
         "binary": binary,
         "entrypoint": selection,
         "cwd": record["request"]["cwd"],
-        "model": record["request"]["model"],
-        # The requested level (#1407), read from the recorded request on EVERY generation, like
-        # the model: a resume or a relaunch sends the level the session was created with.
-        "effort": record["request"].get("effort"),
+        # The model and level (#1313, #1407), read on EVERY generation: the Create-time request,
+        # or the operator's later switch (#2588), so a resume or relaunch sends what was chosen.
+        "model": _effective_model(record)[0],
+        "effort": _effective_model(record)[1],
         # Persisted mode on every generation; only the operator's explicit transition changes it.
         "bypass": _effective_bypass(record),
         "mode": mode,
@@ -3249,6 +3282,10 @@ def project(
         if max_turns is None
         else journal.events.for_operations(selected | selected_agents)
     )
+    # What generations before an operator's model switch (#2588) observed or reported is not what
+    # runs now: their model facts are ignored, so the switched request shows until the new
+    # generation reports. Everything else they journaled stays.
+    switched_at = _selection(record).get("cursor")
     for item in observations:
         kind, data = item["event"]["kind"], item["event"]["data"]
         # Attribution is by FIELD: an agent turn's output never lands on an operator turn.
@@ -3257,7 +3294,10 @@ def project(
             if "agent_turn" in data
             else turns.get(data.get("operation_id") or "")
         )
-        if kind == "session":
+        before_switch = isinstance(switched_at, int) and item["cursor"] <= switched_at
+        if kind == "model" and before_switch:
+            continue
+        if kind == "session" and not before_switch:
             # A report of a DIFFERENT model retires the earlier observation (#1511): it was made
             # under the previous model and must not outrank what the client now says it runs.
             # The same model reported again (claude's `system/init` opens every turn) keeps it.
@@ -3647,8 +3687,8 @@ def project(
         "revision": journal.revision,
         "cwd": journal.header["cwd"],
         "in_flight": in_flight,
-        "model": record["request"]["model"],
-        "effort": record["request"].get("effort"),
+        "model": _effective_model(record)[0],
+        "effort": _effective_model(record)[1],
         "bypass": _effective_bypass(record),
         "can_enable_bypass": (
             record.get("adapter") in kinds.API_BYPASS_KINDS
@@ -4274,8 +4314,11 @@ def model_facts(engine_id: str, session_id: str) -> dict:
         events = list(_journal(prov, session_id).events.for_operations(set()))
     except (NativeError, native_journal.JournalError, OSError):
         events = []  # not written yet (a starting session) or unreadable: the request still holds
+    switched_at = _selection(record).get("cursor")
     for item in events:
         kind, data = item["event"]["kind"], item["event"]["data"]
+        if isinstance(switched_at, int) and item["cursor"] <= switched_at:
+            continue  # observed before the operator's model switch (#2588), as `project`
         if kind == "session":
             # The same rule as `project`: only a different reported model retires the observation.
             if data.get("model_configured") != facts["model_configured"]:
@@ -4285,8 +4328,8 @@ def model_facts(engine_id: str, session_id: str) -> dict:
         elif kind == "model" and data.get("model_effective"):
             facts["model_effective"] = data["model_effective"]
     return {
-        "model_requested": record["request"]["model"],
-        "effort_requested": record["request"].get("effort"),
+        "model_requested": _effective_model(record)[0],
+        "effort_requested": _effective_model(record)[1],
         **facts,
     }
 
@@ -5556,6 +5599,451 @@ async def stop_finished(engine_id: str, session_id: str, *, expected_revision: i
             return "stopped"  # accepted; only its answer was lost
         return "unreachable" if exc.transport else "refused"
     return "stopped"
+
+
+# --- switching a session's account and model (#2588) -----------------------------------------
+
+#: Why a switch was refused because the session is not idle. Nothing was stopped or changed.
+SWITCH_BUSY = "this session is running something; switch once it is idle"
+_KEEP = object()
+
+
+async def stop_idle(engine_id: str, session_id: str, *, expected_revision: int) -> str:
+    """Ask the live worker to stop ONLY if the session is idle (#2588): the conditional stop of
+    #2479 (`stop_finished`), which also refuses while any process the agent started is left. The
+    worker decides it under its effect lock at exactly ``expected_revision``, so a message, a
+    request or a turn that came first wins and nothing is stopped. Answers like `stop_finished`;
+    ``unsupported`` is a worker of an older release, which is never stopped unconfirmed."""
+    gen = await asyncio.to_thread(_generation, session_id)
+    if gen is None or await asyncio.to_thread(_live_worker, session_id) is None:
+        return "gone"
+    life = await asyncio.to_thread(native_state.read_lifecycle, gen.worker_id)
+    if life.get("stop_accepted_at"):
+        return "stopped"
+    if life.get("phase") != "ready":
+        return "refused"  # still starting (or ending): busy, never stopped unconfirmed
+    if life.get("stop_idle") is not True:
+        return "unsupported"
+    try:
+        await _call(
+            gen,
+            "stop",
+            {
+                "operation_id": str(uuid.uuid4()),
+                "expected_revision": expected_revision,
+                "target_worker_id": gen.worker_id,
+                "only_finished": True,
+                "only_idle": True,
+            },
+            timeout=STOP_FINISHED_TIMEOUT,
+        )
+    except _Unreachable:
+        return "unreachable"
+    except NativeError as exc:
+        if await asyncio.to_thread(_stop_under_way, gen.worker_id):
+            return "stopped"
+        return "unreachable" if exc.transport else "refused"
+    return "stopped"
+
+
+def _switch_caps(prov, binding) -> dict:
+    """Whether this client switches a session's model and its account, and why not (#2588)."""
+    from . import agent_account_store
+
+    kind = prov.manifest.api.kind
+    model_ok = bool(kinds.API_SWITCH_MODEL.get(kind, False))
+    account_ok, account_why = agent_account_store.switchable(binding.source)
+    return {
+        "model": (
+            model_ok,
+            None if model_ok else kinds.API_SWITCH_MODEL_REFUSAL.get(kind, "not offered"),
+        ),
+        "account": (account_ok, account_why),
+    }
+
+
+def switch_view_sync(engine_id: str, session_id: str, account: str | None = None) -> dict:
+    """What a session runs on and may switch to (#2588): per half, whether its client offers the
+    switch (and why not), the current account and the pool, the model + level the next
+    generation runs, and the model list of the session's account — or of ``account``, a pool
+    account it may move to. Labels, ids and model ids only. Blocking (a model list may be asked
+    of the CLI on a true cache miss)."""
+    from . import agent_account_store, native_models
+
+    # The view shows what the next launch runs on: an interrupted move is finished first, if the
+    # session lock is free now (a launch or a switch finishes it otherwise).
+    unsettled = _settle_before_switch(engine_id, session_id, wait=0)
+    prov, record = _session(engine_id, session_id)
+    try:
+        binding = api_source.resolve(prov)
+    except api_source.SourceError as exc:
+        raise NativeError(409, str(exc)) from None
+    caps = _switch_caps(prov, binding)
+    key = record["session_key"]
+    source = binding.source
+    accounts: dict = {"supported": False, "reason": caps["account"][1], "current": None}
+    options: list[dict] = []
+    if agent_account_store.agent_accounts.recipe(getattr(source.manifest, "accounts_kind", "none")):
+        try:
+            pool = agent_account_store.switch_view(source, [key], base_env={})
+        except agent_account_store.StoreError as exc:
+            accounts["reason"] = str(exc)
+        else:
+            # A move that cannot be finished: the session runs on no account until moved again.
+            accounts["current"] = None if unsettled is not None else pool["current"]
+            options = pool["options"]
+            if caps["account"][0]:
+                accounts.update(supported=True, reason=None)
+    accounts["options"] = options if accounts["supported"] else []
+    model, effort = _effective_model(record)
+    view_model: dict = {
+        "supported": caps["model"][0],
+        "reason": caps["model"][1],
+        "current": {"model": model, "effort": effort},
+        "list": None,
+        "for_account": None,
+    }
+    if caps["model"][0]:
+        try:
+            if account and accounts["supported"]:
+                launch = agent_account_store.target(source, account, base_env={})
+            elif unsettled is not None:
+                raise agent_account_store.StoreError(unsettled)
+            else:
+                launch = agent_account_store.for_launch(source, [key], new=False, base_env={})
+        except agent_account_store.AccountRefused as exc:
+            detail = exc.detail
+            view_model["list"] = native_models.ModelList("unavailable", reason=detail).as_dict()
+        except agent_account_store.StoreError as exc:
+            detail = str(exc)
+            view_model["list"] = native_models.ModelList("unavailable", reason=detail).as_dict()
+        else:
+            view_model["list"] = native_models.models(prov, account=launch).as_dict()
+            view_model["for_account"] = (
+                launch.account_id if launch is not None else agent_account_store.DEFAULT
+            )
+    return {"revision": _switch_revision(record), "account": accounts, "model": view_model}
+
+
+async def switch_view(engine_id: str, session_id: str, account: str | None = None) -> dict:
+    return await asyncio.to_thread(switch_view_sync, engine_id, session_id, account)
+
+
+def _switch_prepare(
+    engine_id: str, session_id: str, account: object, model: object, effort: object
+) -> dict:
+    """Validate a switch before anything stops (#2588): what changes, on which account, and the
+    model + level checked against THAT account's own list. Raises `NativeError` (labels only)."""
+    from . import agent_account_store, model_choice
+
+    # An interrupted move is finished first: the account read below, and every model check made
+    # against it, must be the one the next launch runs on (Hermes on #2589).
+    unsettled = _settle_before_switch(engine_id, session_id, wait=STOP_TIMEOUT)
+    prov, record = _session(engine_id, session_id)
+    try:
+        binding = api_source.resolve(prov)
+    except api_source.SourceError as exc:
+        raise NativeError(409, str(exc)) from None
+    if _start_state(record) not in (None, STARTED):
+        raise NativeError(409, "start this session before switching it")
+    if unsettled is not None and account is _KEEP:
+        raise NativeError(409, f"{unsettled}; switch this session to another account")
+    if _permission_change(record).get("state") == "stopping":
+        raise NativeError(409, "finish enabling Skip permissions first")
+    caps = _switch_caps(prov, binding)
+    source = binding.source
+    key = record["session_key"]
+    try:
+        if unsettled is not None:
+            raise agent_account_store.AccountRefused(unsettled)
+        current = agent_account_store.for_launch(source, [key], new=False, base_env={})
+        expect: object = current.account_id if current is not None else None
+    except agent_account_store.AccountRefused:
+        current, expect = _UNRESOLVED, agent_account_store._ANY  # e.g. its account was removed
+    target = current
+    moving = False
+    if account is not _KEEP:
+        if not caps["account"][0]:
+            raise NativeError(422, caps["account"][1] or "this client switches no account")
+        try:
+            target = agent_account_store.target(source, account, base_env={})
+        except agent_account_store.StoreError as exc:
+            raise NativeError(409, str(exc)) from None
+        moving = _account_id(current) != target.account_id
+    if target is _UNRESOLVED:
+        raise NativeError(409, "this session's account cannot be used; switch it to another")
+    was = _effective_model(record)
+    wanted = (model, effort)
+    remodel = wanted != was
+    if remodel and not caps["model"][0]:
+        raise NativeError(422, caps["model"][1] or "this client switches no model")
+    if (remodel or moving) and caps["model"][0]:
+        # The level belongs to the model, and both to the login that will run them: checked
+        # against ONE snapshot of the target account's own list, as a create is (#1503, #2382).
+        try:
+            wanted = model_choice.select_api_choice(
+                prov, model, effort, account=target, pinned=True
+            )
+        except model_choice.ModelRefused as exc:
+            raise NativeError(422, exc.detail) from None
+        remodel = wanted != was
+    return {
+        "moving": moving,
+        "target": target.account_id if (moving and target is not None) else None,
+        "expect": expect,
+        "was": was,
+        "remodel": remodel,
+        "model": wanted[0],
+        "effort": wanted[1],
+    }
+
+
+def _last_cursor(prov, session_id: str) -> int:
+    try:
+        events = _journal(prov, session_id).events
+    except (NativeError, native_journal.JournalError, OSError):
+        return 0
+    return events[len(events) - 1]["cursor"] if len(events) else 0
+
+
+#: How many switches a session remembers (#2588): an operation id seen here is a replay, answered
+#: with the view and never applied again, and reused for another change refuses. An id older than
+#: this is not recognised, and its retry refuses on its stale `expected_revision` instead.
+SWITCH_LOG = 32
+SWITCH_REUSED = "this switch's id was already used for another change"
+SWITCH_STALE = "this session was switched meanwhile; look again"
+
+
+def _switch_revision(record: dict) -> int:
+    """How many switches this session has committed (#2588). A switch names the one it was
+    decided on (`expected_revision`, from the view): any other refuses, so a retry of a switch
+    whose id this session no longer remembers can never revert a newer one."""
+    rev = record.get("switch_revision", 0)
+    if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
+        raise NativeError(503, "the session's switch record is unreadable")
+    return rev
+
+
+def _switch_digest(account: object, model: object, effort: object) -> str:
+    """What one switch request asked for, as its replay identity (#2588)."""
+    import hashlib
+
+    asked = {"account": None if account is _KEEP else account, "model": model, "effort": effort}
+    return hashlib.sha256(json.dumps(asked, sort_keys=True).encode()).hexdigest()
+
+
+def _switch_log(record: dict) -> list[dict]:
+    """The session's recent switches (#2588), oldest first: ``{operation_id, digest, account,
+    pending, at}``. ``account`` is the account it moved the session to (None: model only);
+    ``pending`` until that move is written to the account store. Unreadable refuses (503)."""
+    log = record.get("switches")
+    if log is None:
+        return []
+    if not isinstance(log, list) or not all(
+        isinstance(e, dict)
+        and isinstance(e.get("operation_id"), str)
+        and isinstance(e.get("digest"), str)
+        and (e.get("account") is None or isinstance(e.get("account"), str))
+        and isinstance(e.get("pending"), bool)
+        for e in log
+    ):
+        raise NativeError(503, "the session's switch record is unreadable")
+    return log
+
+
+def _logged(record: dict, operation_id: str, digest: str) -> bool:
+    """Was this switch already made? Refuses (409) the same id reused for another change."""
+    for entry in _switch_log(record):
+        if entry["operation_id"] == operation_id:
+            if entry["digest"] != digest:
+                raise NativeError(409, SWITCH_REUSED)
+            return True
+    return False
+
+
+def _settle_switch(session_id: str, record: dict, binding) -> None:
+    """Apply an account move a switch recorded and did not finish writing (#2588), before a
+    generation resolves its account. Caller holds the session lock. The newest move wins; a
+    target that can no longer be used refuses the launch (doubt refuses, never falls back).
+    ``record`` is updated in place, so the caller's later write keeps it."""
+    from . import agent_account_store
+
+    log = _switch_log(record)
+    moves = [e for e in log if e["account"] is not None]
+    if not moves or not any(e["pending"] for e in moves):
+        return
+    if moves[-1]["pending"]:
+        try:
+            agent_account_store.switch_session(
+                binding.source, [record["session_key"]], moves[-1]["account"], base_env={}
+            )
+        except agent_account_store.StoreError as exc:
+            raise NativeError(409, str(exc)) from None
+    for entry in log:
+        entry["pending"] = False
+    native_state.write_session(session_id, record)
+
+
+def _pending_move(record: dict) -> bool:
+    """Does the record hold an account move not yet written to the account store (#2588)?"""
+    moves = [e for e in _switch_log(record) if e["account"] is not None]
+    return bool(moves) and moves[-1]["pending"]
+
+
+def _settle_before_switch(engine_id: str, session_id: str, *, wait: float) -> str | None:
+    """Finish an interrupted account move before a switch is shown or decided (#2588), so the
+    account it reads, and checks a model against, is the one the next launch will run on.
+    Under the session lock, like a launch. Answers None when settled (or nothing was pending),
+    else why the pending move cannot be applied (its target was removed or broken): the session
+    can then only be moved to another account. A busy lock leaves it for the caller's own
+    fence (a launch settles it; `_switch_locked` checks the revision)."""
+    prov, record = _session(engine_id, session_id)
+    if not _pending_move(record):
+        return None
+    try:
+        binding = api_source.resolve(prov)
+    except api_source.SourceError as exc:
+        return str(exc)
+    try:
+        with native_state.session_lock(session_id, wait=wait):
+            _prov, record = _session(engine_id, session_id)
+            _settle_switch(session_id, record, binding)
+    except native_state.LockBusy:
+        return None
+    except NativeError as exc:
+        return exc.detail
+    return None
+
+
+def _switch_locked(
+    engine_id: str,
+    session_id: str,
+    plan: dict,
+    operation_id: str,
+    digest: str,
+    actor: str,
+    expected_revision: int,
+) -> None:
+    """Commit a switch under the session lifecycle lock, which every launch takes (#2588): the
+    stopped generation is proved gone, a generation that started meanwhile refuses it, and a
+    switch committed meanwhile (the same id: a replay; another: the session changed) refuses
+    or answers it. Then ONE session-record write records the whole switch — the model selection
+    and the account move, pending — and the move is written to the account store. If that write
+    is refused the record is put back; if the process dies between the two, the next launch
+    applies the move first (`_settle_switch`). No generation runs half of a switch."""
+    from . import agent_account_store
+
+    with native_state.session_lock(session_id, wait=STOP_TIMEOUT):
+        prov, record = _session(engine_id, session_id)
+        if _logged(record, operation_id, digest):
+            return
+        if _switch_revision(record) != expected_revision or _effective_model(record) != plan["was"]:
+            raise NativeError(409, SWITCH_STALE)
+        if _pending_move(record) and not plan["moving"]:
+            # Decided on an account a pending move would replace: never commit it over that.
+            raise NativeError(409, SWITCH_STALE)
+        live = _live_worker(session_id)
+        if live is not None and not _stop_under_way(live):
+            raise NativeError(409, SWITCH_BUSY)
+        if record.get("workers") and _stop_locked(engine_id, session_id, record, False) != "gone":
+            raise NativeError(503, "the session's worker has not ended yet; try again")
+        before = native_state.read_session(session_id) or record
+        record = json.loads(json.dumps(before))
+        now = time.time()
+        if plan["remodel"]:
+            record["selection"] = {
+                "model": plan["model"],
+                "effort": plan["effort"],
+                "operation_id": operation_id,
+                "actor": actor,
+                "at": now,
+                # Model facts journaled up to here were another model's (`project`).
+                "cursor": _last_cursor(prov, session_id),
+            }
+        entry = {
+            "operation_id": operation_id,
+            "digest": digest,
+            "account": plan["target"] if plan["moving"] else None,
+            "pending": bool(plan["moving"]),
+            "actor": actor,
+            "at": now,
+        }
+        record["switches"] = [*_switch_log(record), entry][-SWITCH_LOG:]
+        record["switch_revision"] = expected_revision + 1
+        native_state.write_session(session_id, record)
+        if not plan["moving"]:
+            return
+        try:
+            binding = api_source.resolve(prov)
+            agent_account_store.switch_session(
+                binding.source,
+                [record["session_key"]],
+                plan["target"],
+                expect=plan["expect"],
+                base_env={},
+            )
+        except (api_source.SourceError, agent_account_store.StoreError) as exc:
+            native_state.write_session(session_id, before)  # nothing of it is left
+            raise NativeError(409, str(exc)) from None
+        entry["pending"] = False
+        native_state.write_session(session_id, record)
+
+
+async def switch(
+    engine_id: str,
+    session_id: str,
+    *,
+    operation_id: str,
+    actor: str,
+    model: object,
+    effort: object,
+    expected_revision: object,
+    account: object = _KEEP,
+) -> dict:
+    """Switch a session's account and/or its model + reasoning level (#2588). Never mid-turn: a
+    live worker is asked to stop only if idle (`stop_idle`), and the change is committed under
+    the lifecycle lock only once that generation is proved gone. Nothing is launched: the next
+    message starts the session again on the new choice, with its history. Answers the view."""
+    try:
+        native_state._uuid(operation_id, "switch operation")
+    except native_state.StateError as exc:
+        raise NativeError(422, str(exc)) from None
+    if not isinstance(actor, str) or not actor or len(actor) > 128:
+        raise NativeError(422, "a switch needs its authenticated operator")
+    if not isinstance(expected_revision, int) or isinstance(expected_revision, bool):
+        raise NativeError(422, "a switch names the switch revision it was decided on")
+    digest = _switch_digest(account, model, effort)
+    _prov, record = await asyncio.to_thread(_session, engine_id, session_id)
+    if _logged(record, operation_id, digest):
+        return await switch_view(engine_id, session_id)  # a replay: never applied again
+    if _switch_revision(record) != expected_revision:
+        raise NativeError(409, SWITCH_STALE)  # decided on an older view: nothing stops
+    plan = await asyncio.to_thread(_switch_prepare, engine_id, session_id, account, model, effort)
+    if not (plan["moving"] or plan["remodel"]):
+        return await switch_view(engine_id, session_id)  # nothing to change
+    if await asyncio.to_thread(_live_worker, session_id) is not None:
+        prov = _api_provider(engine_id)
+        revision = (await asyncio.to_thread(_journal, prov, session_id)).revision
+        said = await stop_idle(engine_id, session_id, expected_revision=revision)
+        if said == "refused":
+            raise NativeError(409, SWITCH_BUSY)
+        if said == "unsupported":
+            raise NativeError(
+                409, "this session's worker is from an earlier release: Stop it, then switch"
+            )
+        if said == "unreachable":
+            raise NativeError(503, "the session's worker did not answer; nothing was switched")
+    await asyncio.to_thread(
+        _switch_locked,
+        engine_id,
+        session_id,
+        plan,
+        operation_id,
+        digest,
+        actor,
+        expected_revision,
+    )
+    return await switch_view(engine_id, session_id)
 
 
 #: Journal records that report a state, never activity (#2479): what `quiet_since` looks past.

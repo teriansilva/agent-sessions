@@ -3,6 +3,7 @@
 
     scripts/agent-accounts-p0 signin claude     # once: sign the SECOND account in, vendor's flow
     scripts/agent-accounts-p0 run claude        # the checks; prints a markdown table
+    scripts/agent-accounts-p0 switch claude --from default --to a-1   # cross-account resume
 
 It needs two real logins of one agent on this machine: the default login the CLI already has, and
 a second account signed in to an overlay home that `agent_accounts.build` makes, the same code a
@@ -375,9 +376,159 @@ def _print(engine, adapter, rec, account, rows, made):
     print(f"Sessions this run left in the store: {', '.join(made) or 'none'}")
 
 
+def _account_env(rec, engine, account_id):
+    """A minimal environment (never this process's) on one login, as a BattleLab launch on it
+    sees it: a pool account's home and its stored long-lived token (#2515) when there is one, or,
+    for ``default``, the vendor's own home."""
+    from agent_sessions import agent_tokens
+
+    base = {
+        "HOME": os.environ["HOME"],
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "LANG": "C.UTF-8",
+    }
+    if account_id == "default":
+        return base
+    home = agent_accounts.home(engine, account_id)
+    found = agent_accounts.problems(rec, home, agent_accounts.default_home(rec))
+    if found:
+        sys.exit(f"account {account_id} is not usable: {'; '.join(found)}")
+    return agent_accounts.launch_env(rec, home, base, agent_tokens.load(engine, account_id))
+
+
+def _claude_json_turn(exe, env, cwd, prompt, *, session_id=None, resume=None):
+    """One print-mode turn. ``(answer, refusal)``: the reply text, or the vendor's own refusal
+    (a usage limit, a login error) with ``answer`` None."""
+    how = ["--resume", resume] if resume else ["--session-id", session_id]
+    argv = [exe, "-p", prompt, *how, "--output-format", "json", "--allowedTools", "Read"]
+    code, out, err = _run(argv, env, cwd)
+    try:
+        doc = json.loads(out)
+    except ValueError:
+        return None, None, f"exit {code}: {(err or out).strip()[-160:]}"
+    text = str(doc.get("result") or "")
+    if code != 0 or doc.get("is_error"):
+        return None, doc.get("session_id"), text[:160] or f"exit {code}"
+    return text, doc.get("session_id"), ""
+
+
+def _who(adapter, env, cwd):
+    signed, who, _ = adapter.identity(env, cwd)
+    return signed, (who[0] if who and who[0] else None)
+
+
+def switch(args):
+    """Change a session's account (#2588), as BattleLab's switch relaunches it: for each ``--to``
+    login, a fresh session on ``--from`` (codeword + a Read tool result) is resumed on it, then
+    back on ``--from``. Shows the session id is kept (no fork), the store holds one transcript for
+    it, the history reaches the other login, and the resumed turn runs on the other login's
+    credentials: a login at its usage limit refuses the turn with its own limit, although the
+    first login answered the turn before. Prints whether logins differ, never who they are."""
+    if args.engine != "claude":
+        sys.exit("switch: only claude has two pool logins on this host; see the issue")
+    rec, shared, _account, adapter = _setup(args)
+    env_a = _account_env(rec, args.engine, args.from_account)
+    rows: list[tuple[str, str, str]] = []
+    made: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="bl-accounts-switch-") as cwd:
+        a_in, a_email = _who(adapter, env_a, cwd)
+        if not a_in:
+            sys.exit("the --from login is not signed in")
+        for target in args.to:
+            env_b = _account_env(rec, args.engine, target)
+            b_in, b_email = _who(adapter, env_b, cwd)
+            if a_email and b_email:
+                differ = "different accounts" if a_email != b_email else "THE SAME ACCOUNT"
+            else:
+                differ = "a token login: its status names no account"
+            leaked = bool(
+                rec.token_env
+                and env_a.get(rec.token_env)
+                and env_b.get(rec.token_env) == env_a.get(rec.token_env)
+            )
+            word = "WORD" + uuid.uuid4().hex[:6].upper()
+            code = "CODE" + uuid.uuid4().hex[:6].upper()
+            with open(os.path.join(cwd, "note.txt"), "w", encoding="utf-8") as fh:
+                fh.write(f"{word} is the first word of this note.\n")
+            native = str(uuid.uuid4())
+            made.append(native)
+            first, _, why = _claude_json_turn(
+                adapter.exe,
+                env_a,
+                cwd,
+                f"Remember the codeword {code}. Then use the Read tool on note.txt in the current "
+                "folder. Reply with exactly: ready",
+                session_id=native,
+            )
+            files = adapter.transcripts(shared, native)
+            project = files[0].parent if files else None
+            before = sorted(p.name for p in project.glob("*.jsonl")) if project else []
+            n0 = len(files[0].read_text(encoding="utf-8").splitlines()) if files else 0
+            if first is None or not files:
+                rows.append((f"→ {target}: session on --from", FAIL, why or "no transcript"))
+                continue
+            second, sid2, why2 = _claude_json_turn(
+                adapter.exe,
+                env_b,
+                cwd,
+                "Without using any tool: what codeword did I ask you to remember, and what was "
+                "the first word of note.txt when you read it? Reply as: CODEWORD FIRSTWORD",
+                resume=native,
+            )
+            n1 = len(files[0].read_text(encoding="utf-8").splitlines())
+            mid = sorted(p.name for p in project.glob("*.jsonl"))
+            if second is not None:
+                recalled = code in second and word in second
+                outcome = (
+                    (PASS if recalled else FAIL),
+                    (
+                        "answered on the other login with the codeword and the tool result"
+                        if recalled
+                        else "answered WITHOUT the history"
+                    ),
+                )
+            else:
+                outcome = (
+                    (PASS, f"the other login's own refusal: “{why2}”")
+                    if ("limit" in why2.lower())
+                    else (FAIL, why2)
+                )
+            rows.append(
+                (
+                    f"→ {target}: resumed on the other login ({differ}"
+                    f"{'; signed in' if b_in else '; NOT signed in'})",
+                    outcome[0] if not leaked else FAIL,
+                    outcome[1] + ("; THE FIRST LOGIN'S TOKEN LEAKED" if leaked else ""),
+                )
+            )
+            third, sid3, why3 = _claude_json_turn(
+                adapter.exe,
+                env_a,
+                cwd,
+                "Without using any tool: repeat the codeword and the first word of note.txt. "
+                "Reply as: CODEWORD FIRSTWORD",
+                resume=native,
+            )
+            after = sorted(p.name for p in project.glob("*.jsonl"))
+            n2 = len(files[0].read_text(encoding="utf-8").splitlines())
+            kept = (sid2 in (None, native)) and sid3 == native
+            ok = third is not None and code in third and word in third
+            rows.append(
+                (
+                    f"→ {target}: same id, one transcript, history intact back on --from",
+                    PASS if kept and ok and before == mid == after else FAIL,
+                    f"id kept: {kept}; transcripts in the folder {len(before)}/{len(mid)}/"
+                    f"{len(after)}; records {n0} → {n1} → {n2}; "
+                    + ("recalled" if ok else f"NOT recalled ({why3})"),
+                )
+            )
+    _print(args.engine, adapter, rec, agent_accounts.home(args.engine, args.to[0]), rows, made)
+    return 1 if any(r[1] == FAIL for r in rows) else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("command", choices=("signin", "run"))
+    ap.add_argument("command", choices=("signin", "run", "switch"))
     ap.add_argument("engine", choices=sorted(CANDIDATES))
     ap.add_argument("--bin", help="the agent's binary, when BattleLab cannot find it")
     ap.add_argument(
@@ -391,8 +542,16 @@ def main():
         default=os.getcwd(),
         help="a folder the default login already starts in without a prompt (default: here)",
     )
+    ap.add_argument(
+        "--from", dest="from_account", help="switch: the login it starts on (an id, or default)"
+    )
+    ap.add_argument("--to", action="append", help="switch: a login it is resumed on (repeatable)")
     args = ap.parse_args()
+    if args.command == "switch" and not (args.from_account and args.to):
+        ap.error("switch needs --from and --to (two pool account ids)")
     try:
+        if args.command == "switch":
+            return switch(args)
         return signin(args) if args.command == "signin" else run(args)
     except agent_accounts.AccountError as exc:
         sys.exit(str(exc))

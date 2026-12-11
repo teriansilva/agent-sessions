@@ -154,6 +154,7 @@ import type {
   StructuredEventPage,
   StructuredHistoryPage,
   StructuredModelList,
+  SessionSwitchView,
   StructuredDriver,
   StructuredSnapshot,
   ChatTurn,
@@ -1966,6 +1967,26 @@ export const api = {
     mutateJson<StructuredSnapshot>("POST", `${structuredPath(key)}/start`),
   structuredEnableBypass: (key: string, operation_id: string) =>
     mutateJson<StructuredSnapshot>("POST", `${structuredPath(key)}/skip-permissions`, { operation_id }),
+  /** What this session runs on and may switch to (#2588); `account` reads the model list of that
+   *  account instead of the session's own. */
+  structuredSwitchView: (key: string, account?: string) =>
+    getJsonWithDetail<SessionSwitchView>(
+      `${structuredPath(key)}/switch${account ? `?account=${encodeURIComponent(account)}` : ""}`,
+    ),
+  /** Switch this session's account and/or model + effort (#2588), decided on the view's
+   *  `revision` (`expected_revision`): refused (409) while anything runs or if it was switched
+   *  since; otherwise its worker stops and its next message relaunches it on the new choice, with
+   *  its history. `model: null` = the agent's default, `effort: null` = the model's default. */
+  structuredSwitch: (
+    key: string,
+    body: {
+      operation_id: string;
+      expected_revision: number;
+      account?: string;
+      model: string | null;
+      effort: string | null;
+    },
+  ) => mutateJson<SessionSwitchView>("POST", `${structuredPath(key)}/switch`, body),
   /** `confirm` (#1724): the `native.stop_inventory` the operator was shown. The worker rechecks
    *  it against a fresh scan; a changed set answers 409 `reason: "inventory_changed"` with the
    *  current `inventory`, and nothing is stopped. Without it, Stop confirms that nothing runs.

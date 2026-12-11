@@ -2228,6 +2228,50 @@ def test_a_finished_session_with_only_stray_processes_is_stopped_and_settled(
     assert set(claimed.request["params"]) == {"target_worker_id"}
 
 
+# --- the idle stop of an account/model switch (#2588) -------------------------------------------
+
+
+def _idle_stop(worker, binding, root, sid):
+    request = journal_tests.request(
+        binding,
+        action="stop",
+        revision=native_journal.read(root, sid).revision,
+        only_finished=True,
+        only_idle=True,
+    )
+    return asyncio.run(worker.effect(native_ipc.validate_request(request)))
+
+
+@pytest.mark.parametrize("floor", ["stray", "unknown"])
+def test_an_idle_stop_ends_nothing_the_agent_started(conversation, monkeypatch, floor):
+    """A finished session's close stops a stray process; a switch never does, and a scan that
+    cannot say refuses it too. Nothing is claimed, stopped or settled."""
+    from agent_sessions import native_worker
+
+    root, sid, binding = conversation
+    found = _scan(Process(900, 41, "node"), observed=9000) if floor == "stray" else Scan("unknown")
+    monkeypatch.setattr(native_processes, "observe", lambda *a, **k: found)
+    worker = _worker(conversation, ClaudeCodec(SESSION))
+    worker.baseline = frozenset({(10, 100)})
+    response = _idle_stop(worker, binding, root, sid)
+    assert response["error"] == {"code": "conflict", "message": native_worker.NOT_IDLE}
+    assert not worker.terminated and not worker.stop_accepted and not worker.closing
+    assert not native_journal.read(root, sid).operations
+    assert not _events(root, sid, "background_settled")
+
+
+def test_an_idle_session_takes_the_idle_stop(conversation, monkeypatch):
+    root, sid, binding = conversation
+    monkeypatch.setattr(native_processes, "observe", lambda *a, **k: _scan(observed=9000))
+    worker = _worker(conversation, ClaudeCodec(SESSION))
+    worker.baseline = frozenset({(10, 100)})
+    assert "result" in _idle_stop(worker, binding, root, sid)
+    assert worker.terminated and worker.stop_accepted
+    # A plain stop's identity: an older release still reads this journal.
+    (claimed,) = native_journal.read(root, sid).operations.values()
+    assert set(claimed.request["params"]) == {"target_worker_id"}
+
+
 def test_the_finish_goes_with_no_confirmation(conversation):
     _root, _sid, binding = conversation
     for extra in ({"confirm_everything": True}, {"confirm_digest": "a" * 64}):

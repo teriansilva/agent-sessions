@@ -81,6 +81,8 @@ STOP_CHANGED = (
 )
 #: A conditional stop refused (#2479): something besides stray processes is still going on.
 NOT_FINISHED = "this session is not finished; nothing was stopped"
+#: An account/model switch's idle stop refused (#2588): something runs. Nothing was stopped.
+NOT_IDLE = "something is still running in this session; nothing was stopped"
 #: A send refused while a full connection can't retire yet (#1725): nothing was claimed.
 CONVERSATION_FULL = (
     "this conversation's connection is full and can't start another turn until what's running "
@@ -1153,6 +1155,11 @@ class Worker:
         grace for the turn it starts. Liveness only, never dispatch, never a Stop's inventory."""
         due = getattr(self.codec, "wake_due", None)
         return due is not None and native_protocol._monotonic() < due + native_protocol.WAKE_GRACE
+
+    def floor_busy(self) -> bool:
+        """Does the process floor hold anything the agent started, or can it not be read (#2588)?
+        The floor's own rule (`Floor.busy`), as the idle exit reads it."""
+        return self.floor.busy
 
     def unfinished(self) -> bool:
         """Is anything going on here besides processes (#2479)? A turn, a message waiting, a
@@ -2818,14 +2825,18 @@ class Worker:
         yet is journaled before the claim, so it moves the revision the claim is made at. From the
         last look to the stop of the child nothing is awaited, so nothing lands in between. Work
         found after the claim settles that claim `not_sent` and stops nothing."""
-        refused = self.error(request, "conflict", NOT_FINISHED)
+        idle = params.get("only_idle") is True
+        refused = self.error(request, "conflict", NOT_IDLE if idle else NOT_FINISHED)
         if self.stop_accepted:
             return self.error(request, "conflict", "this session is being stopped")
         if not self.ready.is_set() or self.done.is_set() or self.unfinished():
             return refused
         with contextlib.suppress(OSError):
             await asyncio.to_thread(self.observe_floor)
-        if self.unfinished():
+        if self.unfinished() or (idle and self.floor_busy()):
+            # An account/model switch (#2588) ends nothing the agent started: a process it left
+            # running (or a scan that cannot be read) refuses it, where a finished session's
+            # close would stop it.
             return refused
         self.flush()
         if self.terminated:
@@ -2836,7 +2847,7 @@ class Worker:
             return self.journal_error(request, exc)
         if not fresh:
             return self.receipt(request, receipt)
-        if self.unfinished() or self.closing or self.terminated:
+        if self.unfinished() or (idle and self.floor_busy()) or self.closing or self.terminated:
             return await self.refuse_stop(request, params, "changed", refused)
         self.stop_accepted = self.closing = True
         self.report(stop_accepted_at=time.time())
@@ -3478,6 +3489,9 @@ class Worker:
                 # Takes the close of a finished automation session (#2479); absent on older
                 # workers, which are never asked for it.
                 stop_finished=True,
+                # Takes the idle stop of an account/model switch (#2588); absent on older workers,
+                # which then refuse the switch rather than being stopped unconfirmed.
+                stop_idle=True,
                 # Reads a segmented journal and the `journal_unwritable` reason code (#1733).
                 journal_segments=True,
             )

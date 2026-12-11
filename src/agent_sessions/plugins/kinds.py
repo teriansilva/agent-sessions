@@ -115,6 +115,38 @@ API_HANDOFF_READY = {
     "opencode2-acp": True,
     "copilot-acp": True,
 }
+#: Which API kinds may switch a running session's model + reasoning effort (#2588): a fact about
+#: how each adapter applies a selection on its NEXT generation, never a value a manifest chooses.
+#: A switch is written to the session record (`native_runtime.switch`) and every later generation
+#: sends it as it sends the Create-time choice (claude `--model/--effort` on resume, codex
+#: `thread/resume.model` + per-turn effort, ACP `set_model`/`set_effort` after `session/load`).
+#: A test pins the keys to `API_KINDS`, so a new adapter cannot ship without saying. Setting one
+#: false is the rollback: the Properties control says why, and the route refuses.
+API_SWITCH_MODEL = {
+    "codex-app-server": True,
+    "claude-stream-json": True,
+    "opencode-acp": True,
+    "opencode2-acp": True,
+    "copilot-acp": False,
+}
+#: Why each kind whose switch bit is false stays false (#2588). Shown to the operator.
+API_SWITCH_MODEL_REFUSAL = {
+    "copilot-acp": "this client runs its own default model: its CLI neither lists nor confirms one",
+}
+#: Which account kinds may move a running session to another account of the same agent (#2588):
+#: a cross-account resume, declared only with a real-CLI proof table on the issue (two logins: the
+#: session id kept, nothing forked, history and tool results recalled on the other login, the
+#: turn billed to it). `scripts/agent-accounts-p0 switch` runs it. A test pins the keys to
+#: `ACCOUNT_RECIPES`; flipping one needs its table.
+ACCOUNT_SWITCH = {
+    "claude-config-dir": True,  # proof table on #2588 (2026-12-11, claude 2.1.337)
+    "codex-home": False,
+}
+#: Why each account kind whose switch bit is false stays false (#2588). Shown to the operator.
+ACCOUNT_SWITCH_REFUSAL = {
+    "codex-home": "moving a session to another Codex account is not proved yet (it needs a second "
+    "Codex login on this machine)",
+}
 #: The BattleLab conversation store owns UUIDs independently of a native agent's session id.
 API_SESSION_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 #: `endpoint.kind` — the wire format a `chat` plugin speaks. The endpoint's URL, key and model are

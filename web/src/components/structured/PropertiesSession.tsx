@@ -19,12 +19,34 @@ import type { Session, StructuredSnapshot } from "../../types/api";
 import { Callsign } from "../hud/Panel";
 import { recapSteps, useSessionBrief } from "../terminal/useSessionBrief";
 import { DriverChip } from "./DriverBanner";
+import { SessionSwitch } from "./SessionSwitch";
 import styles from "./PropertiesSession.module.css";
 
 /** The login answer: an account (or the default login, `account: "default"`); `single` when the
  *  agent holds no accounts at all (the endpoint's documented 404), so the session runs on the
  *  agent's one login; `unavailable` for anything else (refused, network): never a guess. */
 type Login = { account: string; label: string } | "single" | "unavailable";
+
+/** Why this session's account or model cannot be switched right now (#2588), or null: anything
+ *  running or waiting in it. A display hint only: the server refuses on its own, under the
+ *  session's lock, whatever this says. */
+function switchBusy(snap: StructuredSnapshot | null): string | null {
+  if (!snap) return "the session is loading";
+  if (snap.read_only) return "this session takes no new work";
+  if (snap.pending_start || snap.start_in_flight || snap.start_incomplete) return "it has not started yet";
+  if (snap.permission_change?.state === "stopping") return "its permissions are being changed";
+  if (snap.active_turn || snap.state === "running" || snap.state === "awaiting_approval") {
+    return "a turn is running";
+  }
+  if (snap.pending_requests?.length) return "a request is waiting for you";
+  const native = snap.native;
+  if (native?.background_active || (native?.background_tasks ?? []).some((t) => t.state === "running")) {
+    return "background work is running";
+  }
+  if ((native?.stop_inventory?.processes ?? []).length > 0) return "processes it started are still running";
+  if (native?.wakeup) return "it has a wake-up scheduled";
+  return null;
+}
 
 function Row({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
   return (
@@ -36,9 +58,10 @@ function Row({ label, children, testId }: { label: string; children: ReactNode; 
 }
 
 /** The login this session runs on, asked once per session while the Session tab is shown (the tab
- *  mounts only then), never on snapshot or stream updates. `null` while asking; keyed to the
- *  session, so a late answer for another session never shows here. */
-function useSessionLogin(agent: string | null, sessionKey: string) {
+ *  mounts only then), never on snapshot or stream updates — and again after a switch moved it
+ *  (`moved`, #2588). `null` while asking; keyed to the session, so a late answer for another
+ *  session never shows here. */
+function useSessionLogin(agent: string | null, sessionKey: string, moved: number) {
   const [login, setLogin] = useState<{ key: string; value: Login } | null>(null);
   useEffect(() => {
     if (!agent || !sessionKey) return;
@@ -52,7 +75,7 @@ function useSessionLogin(agent: string | null, sessionKey: string) {
     return () => {
       alive = false;
     };
-  }, [agent, sessionKey]);
+  }, [agent, sessionKey, moved]);
   return login?.key === sessionKey ? login.value : null;
 }
 
@@ -66,6 +89,7 @@ export function PropertiesSession({
   snap,
   running,
   worker,
+  onSwitched,
 }: {
   /** The engine-qualified key actions use (the review endpoint, the login lookup). */
   sessionKey: string;
@@ -80,6 +104,8 @@ export function PropertiesSession({
   running: ApiModel;
   /** The pane's own worker reading (LED class + word), so the two never disagree. */
   worker: { cls: string; text: string };
+  /** A switch landed (#2588): the pane reads the session again (its worker stopped, its model). */
+  onSwitched?: () => void;
 }) {
   const brief = useSessionBrief(sessionKey, {
     summary: row?.ai_summary,
@@ -89,7 +115,8 @@ export function PropertiesSession({
     reviewedAt: row?.reviewed_at,
   });
   const { state } = brief;
-  const login = useSessionLogin(loginAgent, sessionKey);
+  const [moved, setMoved] = useState(0);
+  const login = useSessionLogin(loginAgent, sessionKey, moved);
   const excluded = !!row?.review_excluded;
   const steps = recapSteps(state.recap);
   const presence = snap?.presence;
@@ -194,6 +221,16 @@ export function PropertiesSession({
           </Row>
         </dl>
       </section>
+
+      <SessionSwitch
+        sessionKey={sessionKey}
+        agent={agent}
+        busy={switchBusy(snap)}
+        onSwitched={() => {
+          setMoved((n) => n + 1);
+          onSwitched?.();
+        }}
+      />
 
       <section aria-label="Recap" data-testid="api-rail-recap">
         <Callsign as="h3" className={styles.sectionHead} title="Recap" value="chronological" />

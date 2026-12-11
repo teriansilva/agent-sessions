@@ -19,8 +19,9 @@ The rules (docs/invariants/agent-accounts.md):
   resume uses its assignment; a session recorded as ``default`` (before #2499) or with none
   predates accounts and ran on the default login: it stays there until that login is adopted, and
   then resolves to the adopted account through the legacy binding (the same login file, moved).
-  Changing an existing session's account is a cross-account resume, which only the real-CLI
-  proof can show is safe, so it is not offered here.
+  Changing an existing session's account is a cross-account resume (#2588): offered only for an
+  account kind whose real-CLI proof passed (`kinds.ACCOUNT_SWITCH`), by `switch_session`, and only
+  by a caller that has proved the session idle (`native_runtime.switch`).
 * **Doubt refuses, never falls back.** An assignment to an account that was removed, a home that
   `agent_accounts.problems` rejects, or a store that cannot be read refuses the launch. Starting
   such a session on another login would bill the wrong account and could lose its history.
@@ -491,6 +492,146 @@ def session_account(prov, key: str) -> dict:
     if acc is None:
         raise StoreError("this session's account was removed")
     return {"account": acc["id"], "label": acc["label"]}
+
+
+# --- moving a session to another account (#2588) -------------------------------------------------
+
+
+def switchable(prov) -> tuple[bool, str | None]:
+    """Can a session of this agent move to another of its accounts? ``(True, None)`` only for an
+    account kind whose cross-account resume was proved on the real CLI (`kinds.ACCOUNT_SWITCH`),
+    else ``(False, reason)``. Reads nothing."""
+    from .plugins import kinds
+
+    kind = getattr(prov.manifest, "accounts_kind", "none")
+    if agent_accounts.recipe(kind) is None:
+        return False, "this agent holds one login"
+    if not kinds.ACCOUNT_SWITCH.get(kind, False):
+        return False, kinds.ACCOUNT_SWITCH_REFUSAL.get(kind, "not offered for this agent")
+    return True, None
+
+
+def _email(engine: str, account_id: str) -> str | None:
+    """The email the usage sweep last heard the account's CLI report (#2331), or None. Read only."""
+    try:
+        from . import agent_usage
+
+        rep = agent_usage.load()["reports"].get(agent_usage.account_key(engine, account_id))
+        return agent_usage.clean_email(rep.get("email")) if isinstance(rep, dict) else None
+    except Exception:  # noqa: BLE001 — a missing or unreadable usage store names no email
+        return None
+
+
+def switch_view(prov, keys: list[str], *, base_env: Mapping[str, str] | None = None) -> dict:
+    """What a session runs on and which accounts it may move to (#2588): ``current`` (id, label,
+    email; ``default`` for a legacy session still on the default login; None for a removed
+    account) and ``options`` (every pool account, with ``usable`` and its first problem). Raises
+    `StoreError` for an unreadable store or an unfinished adoption. Labels and ids only."""
+    rec = _recipe_for(prov)
+    engine = prov.engine_id
+    try:
+        doc = _read()
+    except AccountRefused as exc:
+        raise StoreError(exc.detail) from None
+    keys = [k for k in dict.fromkeys(keys) if k]
+    try:
+        account_id = _resolve(doc, engine, _held(doc, keys))
+    except AccountRefused as exc:
+        raise StoreError(exc.detail) from None
+    pool = doc["engines"].get(engine) or {"accounts": []}
+    shared = agent_accounts.default_home(rec, base_env)
+    options = []
+    for acc in pool["accounts"]:
+        found = agent_accounts.problems(rec, agent_accounts.home(engine, acc["id"]), shared)
+        options.append(
+            {
+                "id": acc["id"],
+                "label": acc["label"],
+                "email": _email(engine, acc["id"]),
+                "usable": not found,
+                "problem": found[0] if found else None,
+            }
+        )
+    if account_id is None:
+        current = {"id": DEFAULT, "label": "default login", "email": _email(engine, DEFAULT)}
+    else:
+        current = next(
+            ({k: o[k] for k in ("id", "label", "email")} for o in options if o["id"] == account_id),
+            None,
+        )
+    return {"current": current, "options": options}
+
+
+def target(prov, account_id: object, *, base_env: Mapping[str, str] | None = None) -> Launch:
+    """The account a session would be moved to, as a launch would use it: in the pool, its home
+    sound. Raises `StoreError` (labels only). Records nothing; synchronous file I/O."""
+    rec = _recipe_for(prov)
+    if not isinstance(account_id, str) or account_id == DEFAULT:
+        raise StoreError("name an account")
+    try:
+        doc = _read()
+    except AccountRefused as exc:
+        raise StoreError(exc.detail) from None
+    try:
+        return _usable(
+            rec, prov.engine_id, account_id, doc, base_env, removed="that account was removed"
+        )
+    except AccountRefused as exc:
+        raise StoreError(exc.detail) from None
+
+
+_ANY = object()
+
+
+def switch_session(
+    prov,
+    keys: list[str],
+    account_id: str,
+    *,
+    expect: object = _ANY,
+    base_env: Mapping[str, str] | None = None,
+) -> dict:
+    """Move a session to ``account_id`` (#2588): its assignment rewritten under EVERY key in
+    ``keys`` (the session's identities, logical first), in one write under the store's lock, so
+    every later launch of it, under any of its keys, resolves the new account. ``expect`` is the
+    account the caller checked the session against (an id, or None for the default login): if the
+    session's record moved meanwhile, nothing is written. Refused (`StoreError`, labels only) for
+    an agent whose kind has no cross-account proof, an account not in the pool or whose home
+    `problems()` rejects, an unfinished adoption, or an unwritable store. The caller must have
+    proved the session idle: this only changes the record. The row keeps where it came from."""
+    ok, why = switchable(prov)
+    if not ok:
+        raise StoreError(why or "not offered for this agent")
+    rec = _recipe_for(prov)
+    engine = prov.engine_id
+    keys = [k for k in dict.fromkeys(keys) if k]
+    if not keys:
+        raise StoreError("name the session")
+
+    def change(doc):
+        acc = _find(_pool(doc, engine), account_id) if account_id != DEFAULT else None
+        if acc is None:
+            raise StoreError("name an account")
+        home = agent_accounts.home(engine, account_id)
+        found = agent_accounts.problems(rec, home, agent_accounts.default_home(rec, base_env))
+        if found:
+            raise StoreError(f"account {acc['label']!r} cannot be used: {found[0]}")
+        try:
+            now_on = _resolve(doc, engine, _held(doc, keys))
+        except AccountRefused as exc:
+            raise StoreError(exc.detail) from None
+        if expect is not _ANY and now_on != expect:
+            raise StoreError("this session's account changed meanwhile; look again")
+        at = round(time.time())
+        for key in keys:
+            doc["assignments"][key] = {
+                "account": account_id,
+                "at": at,
+                "from": now_on if now_on is not None else DEFAULT,
+            }
+        return {"id": acc["id"], "label": acc["label"]}
+
+    return _mutate(change)
 
 
 # --- the launch ----------------------------------------------------------------------------------

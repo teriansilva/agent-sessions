@@ -2684,6 +2684,38 @@ export interface StructuredModelList {
   refresh_error?: string;
 }
 
+/** `GET /api/structured/sessions/{key}/switch` (#2588): what this session runs on and what it may
+ *  be switched to. Each half says whether its client offers the switch at all (`supported`) and
+ *  why not; the model list is the one the session's account (or `?account=`) is offered. Labels,
+ *  ids and model ids only, never a path or anything read from a login. */
+export interface SessionSwitchAccount {
+  id: string;
+  label: string;
+  /** The email the account's CLI reported, when the usage sweep knows it. */
+  email: string | null;
+}
+export interface SessionSwitchView {
+  /** How many switches the session has committed: a switch names the one it was decided on. */
+  revision: number;
+  account: {
+    supported: boolean;
+    reason: string | null;
+    /** The login the session runs on now: an account, or `{id: "default"}` for a legacy session
+     *  still on the default login; null when it cannot be told (a removed account). */
+    current: SessionSwitchAccount | null;
+    options: (SessionSwitchAccount & { usable: boolean; problem: string | null })[];
+  };
+  model: {
+    supported: boolean;
+    reason: string | null;
+    /** What the next generation runs: null = the agent's default model / the model's default level. */
+    current: { model: string | null; effort: string | null };
+    /** The list of the account it was read for (`for_account`); null when none could be read. */
+    list: StructuredModelList | null;
+    for_account: string | null;
+  };
+}
+
 /** A live worker's reported background task (#1461). Times are journal observations, never
  *  native start/end authority or evidence of continuous work. Optional strings are bounded. */
 export interface StructuredBackgroundTask {
