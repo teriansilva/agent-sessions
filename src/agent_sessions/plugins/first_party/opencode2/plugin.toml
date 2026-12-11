@@ -77,3 +77,9 @@ name = "opencode2"
 badge = "ot"  # letters only (`_BADGE_RE`); "oc" is 1.x
 accent = "teal"
 id_prefix = "ses_"
+
+# #2591: Settings → Agents shows a Providers section driven by the agent's own local server
+# (`agent_providers`). No `[signin]`: verification runs on OpenCode's free built-in models, and
+# providers are connected afterwards on the settings page.
+[providers]
+kind = "opencode2-serve"

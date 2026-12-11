@@ -6,6 +6,8 @@ export interface PluginManifest {
   api?: { kind: string; source: string };
   install?: { kind: string; authority?: string; package?: string; version?: string; entrypoint?: string };
   signin?: { kind: string; subcommand?: string };
+  /** #2591: the agent's own provider settings live on its Settings → Agents page. */
+  providers?: { kind: string };
 }
 export interface PluginEntry {
   manifest: PluginManifest;

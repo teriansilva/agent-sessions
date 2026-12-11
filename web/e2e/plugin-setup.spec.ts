@@ -234,6 +234,33 @@ test(`temporary ${signinKind} sign-in opens once and closing it never reconnects
 });
 }
 
+test("an agent whose providers live on its settings page has no Sign in step (#2591)", async ({ page }) => {
+  const m = await fixture(page, true);
+  delete m.gen.review.entry.manifest.signin;
+  m.gen.review.entry.manifest.providers = { kind: "opencode2-serve" };
+  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
+  await expect(page.getByRole("heading", { name: "Verify the installation" })).toBeVisible();
+  await expect(page.getByTestId("setup-providers-later")).toContainText("connect providers on its page in Settings → Agents");
+  await expect(page.getByRole("button", { name: "Start sign-in", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Back to account setup" })).toHaveCount(0);
+  // Four steps, Verify the third: the rail (desktop) and the progress line (phone) both lack Sign in.
+  await expect(page.getByText("Step 3 / 4 // Verify")).toHaveCount(1);
+  await page.getByRole("button", { name: "Verify installation" }).click();
+  await expect.poll(() => posts(m, "/verify").length).toBe(1);
+  expect(posts(m, "/signin")).toHaveLength(0);
+  await noOverflow(page);
+});
+
+test("an agent with no sign-in command but no providers keeps its Sign in step (#2591)", async ({ page }) => {
+  const m = await fixture(page, true);
+  delete m.gen.review.entry.manifest.signin;
+  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
+  await expect(page.getByRole("heading", { name: "Connect your account" })).toBeVisible();
+  await expect(page.getByText("This manifest has no separate sign-in command.")).toBeVisible();
+  await expect(page.getByText("Step 3 / 5 // Sign in")).toHaveCount(1);
+  await expect(page.getByTestId("setup-providers-later")).toHaveCount(0);
+});
+
 test("the sign-in terminal forwards a pasted vendor code as terminal input", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const m = await fixture(page, true);

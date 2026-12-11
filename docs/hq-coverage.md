@@ -383,6 +383,16 @@ DELETE /api/agent-accounts/{engine}/{account}                                   
 POST   /api/agent-accounts/{engine}/{account}/status                               P2  # external: the vendor's status command
 POST   /api/agent-accounts/{engine}/{account}/signin/cancel                        never  # ends an interactive vendor login
 POST   /api/agent-accounts/{engine}/{account}/signin/callback                      never  # carries a one-use OAuth code from the operator's browser (#2106)
+POST   /api/agent-providers/{engine}                                               P2  # read (a POST: it starts the agent's local server): connected providers, offered models, default model; never a key (#2591)
+POST   /api/agent-providers/{engine}/integrations/{integration}                    P2  # read: how the agent connects that provider
+POST   /api/agent-providers/{engine}/integrations/{integration}/key                never  # carries an API key into the agent's store
+POST   /api/agent-providers/{engine}/integrations/{integration}/signin             never  # starts an interactive vendor login
+POST   /api/agent-providers/{engine}/signin/status                                 never  # part of an interactive vendor login
+POST   /api/agent-providers/{engine}/signin/complete                               never  # carries a one-use vendor code
+POST   /api/agent-providers/{engine}/signin/cancel                                 never  # ends an interactive vendor login
+POST   /api/agent-providers/{engine}/credentials/{credential}/activate             P2
+DELETE /api/agent-providers/{engine}/credentials/{credential}                      never  # deletes a credential from the agent's store
+PUT    /api/agent-providers/{engine}/default-model                                 P2
 GET    /api/agents/catalog                                                        P6
 PATCH  /api/agents/catalog/preferences                                            P6
 POST   /api/agents/catalog/refresh                                                P6

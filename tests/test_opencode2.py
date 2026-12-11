@@ -207,6 +207,8 @@ APPLIES = {
     "native_runtime.py",
     "native_models.py",
     "plugins/manager.py",
+    # #2591: the Providers page's private `serve` child; only the server password is laid over it.
+    "agent_providers.py",
 }
 #: `forced_env` itself, or the API path's one wrapper of it (`native_runtime.source_environment`,
 #: which also refuses an isolated adapter whose source reports no tree).

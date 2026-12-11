@@ -19,6 +19,7 @@ import s from "./PluginSetup.module.css";
 type Current = <T>(promise: Promise<T>) => Promise<T>;
 
 const STEPS = ["Select", "Review", "Sign in", "Verify", "Enable"].map(label => ({ id: label, label }));
+const STEPS_NO_SIGNIN = STEPS.filter(st => st.id !== "Sign in");
 const HEADINGS = ["Choose an agent", "Review this installation", "Connect your account", "Verify the installation", "Ready to enable"];
 
 /** What a host draws around the flow: the route draws `WizardShell` with its leave guard; the setup
@@ -97,7 +98,7 @@ export function AgentSetupFlow({
   const [generation, setGeneration] = useState<string | null>(null);
   const [operation, setOperation] = useState<PluginOperation | null>(null);
   const [unknownOperation, setUnknownOperation] = useState<string | null>(() => new URLSearchParams(search).get("operation"));
-  const [step, setStep] = useState(0);
+  const [rawStep, setStep] = useState(0);
   const [localConfirmed, setLocalConfirmed] = useState(false);
   const [adoptConfirmed, setAdoptConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -149,6 +150,13 @@ export function AgentSetupFlow({
   // or run of its own, and its one check is the adapter's readiness against that agent.
   const apiSource = review?.entry.manifest.runtime?.kind === "api" ? review.entry.manifest.api?.source ?? "its console agent" : null;
   const hasSignin = ["cli-subcommand", "auth-login", "interactive"].includes(review?.entry.manifest.signin?.kind ?? "none");
+  // #2591: an agent whose providers are set on its settings page and that has no sign-in command
+  // (OpenCode 2: it verifies on its free built-in models) has no Sign in step at all. Every other
+  // agent keeps the step, its "no separate sign-in command" note, a chat runtime's endpoint and an
+  // API client's note included.
+  const skipSignin = !!review?.entry.manifest.providers && !hasSignin && !isChat && !apiSource;
+  // Every route into step 2 (a sign-in link, a restored operation) lands on verification instead.
+  const step = skipSignin && rawStep === 2 ? 3 : rawStep;
   // A copy installed from a catalog recipe that is no longer the catalog's (#1852): marked, with
   // the catalog's version offered first; enabling it stays an informed, secondary choice.
   const staleEntry = !isEnabled && !auto ? staleAgainst(review, generation, catalog) : null;
@@ -580,8 +588,10 @@ export function AgentSetupFlow({
           <p className={s.note}>{isChat ? "Verification sends a fixed test message to the saved endpoint and can consume API quota."
             : apiSource ? `Verification checks that ${apiSource} is installed, supports native mode and can be contained. It starts nothing and sends nothing to a model.`
             : "Verification runs the agent in a separate workspace, starts and resumes a test conversation, reads its transcript and checks usage where supported. It can access host files, create vendor history, contact the vendor and consume quota."}</p>
+          {skipSignin && <p className={s.note} data-testid="setup-providers-later">
+            {review.entry.manifest.identity.label} needs no sign-in here: verification uses its free built-in models. After you enable it, connect providers on its page in Settings → Agents.</p>}
           <div className={s.row}>
-            <button className={button.ghost} disabled={busy || unresolved} onClick={() => setStep(2)}>Back to account setup</button>
+            {!skipSignin && <button className={button.ghost} disabled={busy || unresolved} onClick={() => setStep(2)}>Back to account setup</button>}
             <button className={button.primary} disabled={busy || unresolved || !pinned} onClick={() => void start("verify")}>{pinned?.verification ? "Run verification again" : "Verify installation"}</button>
           </div>
           {verifiedGeneration(pinned) && <><p className={s.ok}>All required checks passed for this exact installation. {review.source === "local" && "Its source remains local and untrusted."}</p>
@@ -616,7 +626,7 @@ export function AgentSetupFlow({
       </>}
     </div>;
 
-  return <Frame steps={STEPS} at={step} heading={showUpdate || auto ? `Update ${entryShown?.manifest.identity.label ?? selected}` : HEADINGS[step]}
+  return <Frame steps={skipSignin ? STEPS_NO_SIGNIN : STEPS} at={skipSignin && step > 2 ? step - 1 : step} heading={showUpdate || auto ? `Update ${entryShown?.manifest.identity.label ?? selected}` : HEADINGS[step]}
     onBack={step === 1 && !operation && !unknownOperation ? () => { setStep(0); setReview(null); setLocalConfirmed(false); setAdoptConfirmed(false); } : undefined}
     onNext={showUpdate ? update : updateStep ? undefined : step === 0 ? prepare : step === 1 && !operation && !unknownOperation ? install : undefined}
     nextLabel={showUpdate ? (setupOnly ? "Apply setup update" : `Update to ${versionNext ?? "the new version"}`) : step === 0 ? "Review installation" : "Install"}

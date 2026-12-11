@@ -3149,6 +3149,8 @@ export interface EngineDetail {
   binary: { name: string; env_var: string | null; search_paths: string[] } | null;
   /** The wire format of a `chat` engine's endpoint (#1209); null for `pty`. Never a URL. */
   endpoint?: { kind: string } | null;
+  /** #2591: the agent's own provider configuration has a Providers section (its driver kind). */
+  providers?: { kind: string } | null;
   /** How the binary was found (or why not): `state` is e.g. `adopted`, `absent`, `refused`. */
   provenance: {
     state: string;

@@ -498,6 +498,11 @@ ACCOUNT_RECIPES = {
 }
 #: What a manifest's `accounts.kind` may say: exactly the recipes above.
 ACCOUNT_KINDS = frozenset(ACCOUNT_RECIPES)
+#: `providers.kind` (#2591): how BattleLab reads and writes an agent's OWN provider configuration
+#: (integrations, credentials, default model) in the vendor's store, through the vendor's local
+#: server. `opencode2-serve`: `opencode serve --stdio --port 0` under the agent's isolation env,
+#: loopback only, behind a per-process password. Driver: `agent_providers`.
+PROVIDER_KINDS = frozenset({"opencode2-serve"})
 #: First release cut is measured only on Linux x64. Other targets need reviewed recipes.
 INSTALL_PLATFORMS = frozenset({"linux-x64"})
 #: Fixed print/exec forms, verified against vendor CLIs in #1266. Never arbitrary flags.

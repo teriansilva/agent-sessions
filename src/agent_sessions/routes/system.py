@@ -444,6 +444,13 @@ def register(
                 ),
                 "endpoint": {"kind": m.endpoint.kind} if m.endpoint is not None else None,
                 "provenance": prov_state,
+                # #2591: the agent's own provider configuration has a Providers section (its driver
+                # kind, or None). A retiring engine gets none: it takes no new configuration.
+                "providers": (
+                    {"kind": m.providers_kind}
+                    if m.providers_kind != "none" and not engines.is_retiring(prov)
+                    else None
+                ),
                 "store": (
                     {
                         "root": store.root,

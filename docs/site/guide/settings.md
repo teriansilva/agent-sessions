@@ -261,6 +261,21 @@ login is stored encrypted on this machine, never shown again and never sent anyw
 session's turn fails because its login ran out, the **Sign in** button under that turn signs in
 exactly the account the session uses, right there.
 
+**Providers (OpenCode 2).** OpenCode 2 works with its free built-in models as soon as it is
+added, so **Add agent** has no sign-in step for it. To use your own models and plans, open its page
+and press **Connect a provider**: pick one from the list OpenCode 2 itself offers (Anthropic,
+OpenRouter, GitHub Copilot, …), answer the provider's own questions, then either paste an API key
+or press **Start sign-in**. For a sign-in, open the link, enter the code shown, and approve; the
+page notices on its own when you're done, on any device. Keys go into OpenCode 2's own store;
+BattleLab doesn't keep, log or show them, and OpenCode 2 doesn't check a key when you save it.
+A provider can hold several keys. **Make active** picks the one OpenCode 2 uses, and **Remove**
+deletes one after you confirm. **Default model** sets the model new sessions start on, picked
+from the connected providers' models and the free ones. If OpenCode 2's configuration file has
+comments, or there are two of them, BattleLab leaves the file alone and tells you to set `model`
+there yourself. Terminal and API sessions of OpenCode 2 both use these settings. When an OpenCode 2 — API
+turn fails because a provider's login is missing, the button under that turn, **Connect a
+provider for OpenCode 2**, opens this section.
+
 **Agents › Defaults** holds the default agent, the permission-bypass default, and **Usage
 alerts**: the **Alert at** threshold and whether you are notified.
 

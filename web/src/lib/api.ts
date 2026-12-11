@@ -330,6 +330,60 @@ export interface AgentAccount {
   /** #2499: this account is the agent's former default login, adopted (its login file moved). */
   adopted?: boolean;
 }
+/** #2591: an agent's own provider configuration (Settings → Agents → Providers). Never a key. */
+export interface ProviderCredential {
+  id: string;
+  label: string | null;
+  active: boolean;
+  method: "key" | "oauth" | null;
+}
+export interface ConnectedProvider {
+  id: string;
+  name: string;
+  credentials: ProviderCredential[];
+}
+export interface ProviderModel {
+  /** `provider/model` — the model part may itself contain slashes. */
+  id: string;
+  name: string;
+  provider: string;
+  free: boolean;
+}
+export interface ProvidersOverview {
+  providers: ConnectedProvider[];
+  integrations: { id: string; name: string }[];
+  models: ProviderModel[];
+  /** null: none set; the agent picks one itself. */
+  default_model: string | null;
+  /** false: the agent's config file can't be rewritten without loss (comments, two files). */
+  default_model_editable: boolean;
+}
+export interface ProviderField {
+  key: string;
+  title: string;
+  required: boolean;
+  placeholder: string | null;
+  options: { value: string; label: string; description: string | null }[];
+  /** Shown (and required) only while every condition holds. */
+  when: { key: string; value: string }[];
+}
+export type ProviderMethod =
+  | { type: "key"; label: string | null; fields: ProviderField[] }
+  | { type: "oauth"; id: string; label: string; fields: ProviderField[] };
+export interface ProviderIntegration {
+  id: string;
+  name: string;
+  methods: ProviderMethod[];
+}
+export interface ProviderSignin {
+  attempt: string;
+  url: string;
+  instructions: string | null;
+  /** auto: the agent finishes it on its own (a device code); code: paste the code it shows. */
+  mode: "auto" | "code";
+  /** Unix seconds. */
+  expires_at: number;
+}
 export interface AgentAccountPool {
   engine: string;
   /** The account NEW sessions start on; null when nothing is picked (#2499: new sessions are
@@ -2100,6 +2154,69 @@ export const api = {
     getJson<{ account: string; label: string }>(
       `/api/agent-accounts/${enc(engine)}/session-account?key=${encodeURIComponent(key)}`,
     ),
+  /** #2591 provider settings. Every call is a POST/PUT/DELETE: even a read starts the agent's own
+   *  server process on the host. */
+  // A mount-time POST: a deep link can render the section before ConfigProvider's first read
+  // lands, so wait for the CSRF token as the gallery does (#1440).
+  agentProviders: async (engine: string, signal?: AbortSignal) => {
+    await csrfReady();
+    return mutateJson<ProvidersOverview>("POST", `/api/agent-providers/${enc(engine)}`, undefined, signal);
+  },
+  agentProviderIntegration: (engine: string, integration: string) =>
+    mutateJson<ProviderIntegration>(
+      "POST",
+      `/api/agent-providers/${enc(engine)}/integrations/${enc(integration)}`,
+    ),
+  agentProviderConnectKey: (
+    engine: string,
+    integration: string,
+    body: { key: string; label?: string; answers?: Record<string, string> },
+  ) =>
+    mutateJson<ProvidersOverview>(
+      "POST",
+      `/api/agent-providers/${enc(engine)}/integrations/${enc(integration)}/key`,
+      body,
+    ),
+  agentProviderSignin: (
+    engine: string,
+    integration: string,
+    body: { method: string; label?: string; answers?: Record<string, string> },
+  ) =>
+    mutateJson<ProviderSignin>(
+      "POST",
+      `/api/agent-providers/${enc(engine)}/integrations/${enc(integration)}/signin`,
+      body,
+    ),
+  agentProviderSigninStatus: (engine: string, attempt: string) =>
+    mutateJson<{ status: "pending" | "complete" | "failed" }>(
+      "POST",
+      `/api/agent-providers/${enc(engine)}/signin/status`,
+      { attempt },
+    ),
+  agentProviderSigninComplete: (engine: string, attempt: string, code: string) =>
+    mutateJson<{ status: "pending" | "complete" | "failed" }>(
+      "POST",
+      `/api/agent-providers/${enc(engine)}/signin/complete`,
+      { attempt, code },
+    ),
+  agentProviderSigninCancel: (engine: string, attempt: string) =>
+    mutateJson<{ ok: boolean }>("POST", `/api/agent-providers/${enc(engine)}/signin/cancel`, {
+      attempt,
+    }),
+  agentProviderActivate: (engine: string, credential: string) =>
+    mutateJson<ProvidersOverview>(
+      "POST",
+      `/api/agent-providers/${enc(engine)}/credentials/${enc(credential)}/activate`,
+    ),
+  agentProviderRemove: (engine: string, credential: string) =>
+    mutateJson<ProvidersOverview>(
+      "DELETE",
+      `/api/agent-providers/${enc(engine)}/credentials/${enc(credential)}`,
+    ),
+  agentProviderDefaultModel: (engine: string, model: string) =>
+    mutateJson<ProvidersOverview>("PUT", `/api/agent-providers/${enc(engine)}/default-model`, {
+      model,
+    }),
   cancelAgentAccountSignin: (engine: string, account: string) =>
     mutateJson<{ closed: boolean }>("POST", `/api/agent-accounts/${enc(engine)}/${enc(account)}/signin/cancel`),
   agentAccountSigninCallback: (engine: string, account: string, url: string) =>

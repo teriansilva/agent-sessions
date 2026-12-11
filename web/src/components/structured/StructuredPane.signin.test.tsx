@@ -7,6 +7,7 @@ import fixture from "../../test/roster.fixture.json";
 import type { EngineInfo, StructuredSnapshot, StructuredTurn } from "../../types/api";
 import type { PluginCatalog, PluginGeneration, PluginInstallation } from "../../types/plugins";
 import { setupPath } from "../plugins/model";
+import { agentPath } from "../../routes/settingsTabs";
 import { StructuredPane } from "./StructuredPane";
 
 /** A turn that failed on the agent's login (`remedy: "signin"`) offers Sign in to the console
@@ -25,6 +26,7 @@ vi.mock("../../lib/api", async () => {
       templateVariables: vi.fn(() => Promise.resolve({ variables: [], limits: {} })),
       plugins: vi.fn(),
       agentSessionAccount: vi.fn(),
+      engineDetail: vi.fn(() => Promise.resolve({ providers: null })),
       session: vi.fn(() => new Promise(() => {})),
     },
   };
@@ -120,6 +122,16 @@ test("an agent that holds no accounts still offers its setup", async () => {
   renderPane();
   const link = await screen.findByRole("link", { name: `Sign in to ${SOURCE.label}` });
   expect(link).toHaveAttribute("href", setupPath({ plugin: SOURCE.id }));
+});
+
+test("an agent whose providers live on its settings page links there (#2591)", async () => {
+  vi.mocked(api.structuredSnapshot).mockResolvedValue(snap([turn({ remedy: "signin" })]));
+  vi.mocked(api.agentSessionAccount).mockRejectedValue(new Error("404"));
+  vi.mocked(api.engineDetail).mockResolvedValueOnce({ providers: { kind: "opencode2-serve" } } as never);
+  renderPane();
+  const link = await screen.findByRole("link", { name: `Connect a provider for ${SOURCE.label}` });
+  expect(link).toHaveAttribute("href", `${agentPath(SOURCE.id)}#providers`);
+  expect(api.engineDetail).toHaveBeenCalledWith(SOURCE.id);
 });
 
 test.each([

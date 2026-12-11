@@ -57,6 +57,12 @@ def test_recipe_probe_and_signin_are_fixed_and_resume_validates_identity(path, t
         process._argv(prov, "resume", tmp_path, "--arbitrary-option", op)
     with pytest.raises((ValueError, process.ProcessError)):
         process._argv(prov, "new", tmp_path, native, "not-a-server-uuid")
+    if m.signin_kind == "none":
+        # #2591: an agent whose providers are set on its page has no sign-in command at all.
+        assert m.providers_kind != "none"
+        with pytest.raises(process.ProcessError, match="no sign-in command"):
+            process._argv(prov, "signin", tmp_path, None)
+        return
     signin = process._argv(prov, "signin", tmp_path, None)
     assert signin[1:] in ([], ["login"], ["auth", "login"])
 

@@ -706,6 +706,11 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
             # or launch-admission lock can be released.
             await _app.state.opencode_compaction.shutdown()
             await _app.state.plugin_jobs.shutdown()
+            # #2591: an agent's provider sign-in owns a vendor server; end it with the app.
+            from . import agent_providers
+
+            with contextlib.suppress(Exception):
+                await agent_providers.shutdown()
             for task in (
                 reaper_task,
                 secrets_task,
@@ -1045,6 +1050,10 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     agent_account_routes.register(
         app, logged_in=_logged_in, csrf_guard=_csrf_guard, cfg=cfg, must_change=_must_change
     )
+
+    from .routes import agent_providers as agent_provider_routes
+
+    agent_provider_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
 
     # Web-terminal websocket (``/ws/term/{sid}``). ``_must_change`` gates new sessions;
     # ``_reconcile_new_session`` is passed in (it + its tunables stay module-level for tests).

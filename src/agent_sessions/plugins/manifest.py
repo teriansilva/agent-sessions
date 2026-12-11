@@ -384,6 +384,9 @@ class Manifest:
     #: (it is not a value a manifest can write). How this agent's CLI
     #: keeps several logins apart; `agent_accounts` builds and checks the per-account homes.
     accounts_kind: str = "none"
+    #: `providers.kind` (#2591): a reviewed driver for the agent's own provider configuration, or
+    #: "none". Settings shows a Providers section exactly when it is not "none".
+    providers_kind: str = "none"
 
     @property
     def id(self) -> str:
@@ -877,6 +880,12 @@ def parse(doc: Any, *, source: str = "", digest: str | None = None) -> Manifest:
         accounts_kind = r.str("kind", one_of=kinds.ACCOUNT_KINDS)
         r.done()
 
+    providers_kind = "none"
+    r = top.table("providers", required=False)
+    if r is not None:
+        providers_kind = r.str("kind", one_of=kinds.PROVIDER_KINDS)
+        r.done()
+
     verify = top.strs("verify", one_of=kinds.VERIFY_CHECKS, max_items=len(kinds.VERIFY_CHECKS))
     top.done()
 
@@ -925,6 +934,7 @@ def parse(doc: Any, *, source: str = "", digest: str | None = None) -> Manifest:
         memory_kind=memory_kind,
         tools_mcp=tools_mcp,
         accounts_kind=accounts_kind,
+        providers_kind=providers_kind,
     )
     _cross_check(m)
     return m
@@ -993,6 +1003,16 @@ def _cross_check(m: Manifest) -> None:
         # A login belongs to an agent CLI BattleLab starts itself. An API client uses its source
         # agent's installation and login (`api.source`), and a chat runtime has an endpoint key.
         raise ManifestError("accounts.kind", "only a terminal agent's own CLI holds logins")
+    if m.providers_kind != "none" and (
+        m.runtime != "pty" or m.identity.kind != "agent" or m.store is None
+    ):
+        # The driver runs the agent's own CLI against its own store. An API client configures
+        # through its source agent's page; a chat runtime has an endpoint instead.
+        raise ManifestError("providers.kind", "only a terminal agent with a store has providers")
+    if m.providers_kind != "none" and m.launch is not None and m.launch.admission != "none":
+        # The driver's `serve` child opens the store outside any admission; a store compaction
+        # coordinates through (opencode_compact.py) would need it held. None does today.
+        raise ManifestError("providers.kind", "a store with a launch admission has no providers")
     if m.tools_mcp is not None:
         # The memory tool is started BY the agent CLI: a chat runtime runs no process and a
         # terminal plugin has no agent, and an API protocol carries only its own slot's shape.

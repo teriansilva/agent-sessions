@@ -1,0 +1,48 @@
+@import url('../shared-secrets-2500/base.css');
+/* OpenCode providers on the agent's settings page (agent-sessions issue). Tokens only; 44px
+   targets; chamfered plates, no radius. */
+.hero{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.hero .bdg{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border:1px solid var(--engine-teal);color:var(--engine-teal);font:600 12px "Liberation Mono",monospace}
+.hero .nm{display:flex;flex-direction:column}
+.hero .nm b{font-size:16px}
+.hero .nm span{font:11px "Liberation Mono",monospace;color:var(--text-2)}
+.hero .meta{margin-left:auto;font:11px "Liberation Mono",monospace;color:var(--text-2)}
+.sech{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.sech h2{margin:0;font:600 12px "Liberation Mono",monospace;letter-spacing:.16em;text-transform:uppercase}
+.hintp{margin:0;font-size:12px;color:var(--text-2)}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:8px 10px;border:1px solid var(--line);background:var(--bg-1)}
+.prow .who{font-weight:600;font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.prow .acts{display:flex;gap:6px}
+.creds{grid-column:1/-1;list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.creds li{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:44px;padding:0 0 0 8px;border-top:1px dashed var(--line);font-size:12px}
+.creds .dot{width:6px;height:6px;background:var(--accent)}
+.creds .dot.off{background:transparent;border:1px solid var(--text-3)}
+.creds .l{display:flex;flex-direction:column}
+.creds .l small{font:11px "Liberation Mono",monospace;color:var(--text-2)}
+.defm{display:grid;grid-template-columns:160px minmax(0,1fr);gap:4px 12px;align-items:center;padding:10px 12px;border:1px solid var(--line);background:var(--bg-2)}
+.defm .k{font:600 10px "Liberation Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--text-2)}
+.defm .d{grid-column:2;margin:0;font-size:12px;color:var(--text-2)}
+.select{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 12px;border:1px solid var(--border);background:var(--bg-0);font:12px "Liberation Mono",monospace}
+.plist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;border:1px solid var(--line)}
+.plist li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;min-height:44px;padding:6px 12px;border-bottom:1px solid var(--line);font-size:13px}
+.plist li:last-child{border-bottom:0}
+.plist li.sel{background:color-mix(in srgb,var(--accent) 8%,transparent);box-shadow:inset 2px 0 0 var(--accent)}
+.plist li small{grid-column:1;font:11px "Liberation Mono",monospace;color:var(--text-2)}
+.plist .chip{grid-row:1/3;grid-column:2}
+.wait{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);background:var(--bg-2);font-size:13px}
+.wait .led{width:8px;height:8px;border-radius:50%;background:var(--status-degraded)}
+.err{margin:0;padding:8px 10px;border-left:3px solid var(--status-down);background:color-mix(in srgb,var(--status-down) 8%,transparent);font-size:12px;color:var(--danger-text)}
+.wsteps{display:flex;flex-direction:column;gap:0;width:150px;flex:none}
+.wsteps span{display:flex;align-items:center;min-height:36px;padding:0 10px;border-left:2px solid var(--line);font:600 11px "Liberation Mono",monospace;letter-spacing:.12em;color:var(--text-3);text-transform:uppercase}
+.wsteps span.sel{border-left-color:var(--accent);color:var(--accent-text);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.wiz{display:flex;gap:16px;padding:12px 16px}
+.wiz .body{display:flex;flex-direction:column;gap:8px;min-width:0;flex:1}
+.mobile .defm{grid-template-columns:minmax(0,1fr)}
+.mobile .defm .d{grid-column:1}
+.mobile .prow{grid-template-columns:minmax(0,1fr)}
+.mobile .prow .acts .btn{flex:1 1 auto}
+.mobile .hero .meta{display:none}
+.mobile .wiz{flex-direction:column}
+.mobile .wsteps{flex-direction:row;width:auto;overflow-x:auto}
+.mobile .wsteps span{border-left:0;border-bottom:2px solid var(--line);white-space:nowrap}
+.mobile .wsteps span.sel{border-bottom-color:var(--accent)}

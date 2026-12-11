@@ -641,6 +641,11 @@ def test_launch_site_inventory_requires_review_when_another_route_can_spawn():
         # #2499: the adoption fence resolves the binary only to recognise this user's running
         # processes of it under /proc (a count); it executes nothing.
         ("agent_account_adopt.py", "entrypoint_path"): 1,
+        # #2591: the Providers page runs the agent's own `serve --stdio` per request. Only a
+        # manifest with `[providers]` reaches it (OpenCode 2, `opencode2-serve`), and that store
+        # declares no admission: compaction is the 1.x `sqlite-store-shared` store's alone. A
+        # providers kind for a store WITH an admission would need its shared admission here.
+        ("agent_providers.py", "entrypoint_path"): 1,
     }
     # The native worker creates two processes (#1312): the `opencode acp` child, and before it
     # the `opencode debug config` probe whose MCP overrides that child needs (#1336). Both run

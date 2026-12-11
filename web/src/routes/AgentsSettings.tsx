@@ -21,6 +21,7 @@ import rr from "../components/agents/Roster.module.css";
 import { AgentEndpointCard } from "../components/settings/AgentEndpointCard";
 import { SessionDefaults } from "../components/agents/SessionDefaults";
 import { AgentAccounts } from "../components/agents/AgentAccounts";
+import { AgentProviders } from "../components/agents/AgentProviders";
 import { UsageAccountHead, UsageWindows } from "../components/agents/UsageWindows";
 import { ModelGrades } from "../components/specialists/ModelGrades";
 import {
@@ -907,7 +908,9 @@ export function AgentDetail({ id }: { id: string }) {
       {d.runtime === "api"
         ? `${d.label} offers the models its source agent lists; pick the default under New sessions.`
         : d.model_select?.configured_elsewhere
-          ? `${d.label} takes its model from its own configuration, so a new session offers “default” only.`
+          ? d.providers
+            ? `${d.label} takes its model from its own configuration, so a new session offers “default” only. Pick that default under Providers.`
+            : `${d.label} takes its model from its own configuration, so a new session offers “default” only.`
           : `This manifest lists no models, so no model picker is shown. ${d.label} picks its own.`}
     </div>
   );
@@ -1021,6 +1024,13 @@ export function AgentDetail({ id }: { id: string }) {
         )}
         <BudgetError b={b} />
       </section>
+
+      {d.kind === "agent" && d.runtime === "pty" && d.providers && (
+        // #2591: the agent's own provider configuration — keys, sign-ins and its default model.
+        <section className={`${styles.section} ${a.wide}`} aria-labelledby="agent-providers-h" id="providers">
+          <AgentProviders key={d.id} engine={d.id} label={d.label} />
+        </section>
+      )}
 
       {d.kind === "agent" && d.runtime === "pty" && (
         // Several logins of this agent (#1820). Renders nothing until the agent is proven to hold

@@ -1,0 +1,59 @@
+/* Settings → Agents → agent → Providers (#2591). Status colour means state only (design §3): the
+   active key's square is the accent bullet, not a status LED. Buttons keep the shared 44px. */
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.head h2 { margin: 0; }
+.chip {
+  font: 600 var(--fs-micro) var(--font-mono);
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+}
+.creds { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 0; min-width: 0; }
+.cred {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 8px 10px;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 0 4px 6px;
+  border-top: 1px dashed var(--line);
+  min-width: 0;
+}
+.bullet { width: 6px; height: 6px; background: var(--accent); }
+.bulletOff { width: 6px; height: 6px; border: 1px solid var(--text-3); }
+.credName { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.picker { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); max-height: 360px; overflow-y: auto; }
+.pick {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-row);
+  text-align: left;
+  cursor: pointer;
+}
+.pick:hover, .pick:focus-visible { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.pick:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.pick small { font: var(--fs-micro) var(--font-mono); color: var(--text-2); }
+.code {
+  font: 600 var(--fs-readout-sm) var(--font-mono);
+  letter-spacing: .08em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.mono { font: var(--fs-micro) var(--font-mono); color: var(--text-2); overflow-wrap: anywhere; }
+
+@media (max-width: 800px) {
+  .cred { grid-template-columns: 14px minmax(0, 1fr); }
+  .cred > :last-child { grid-column: 1 / -1; }
+}

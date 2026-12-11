@@ -152,6 +152,9 @@ HTTP_MODULES = frozenset(
         "hooklink",
         # #2248 P2 "Call a webhook": one signed POST to the destination the operator saved.
         "call_webhook",
+        # #2591 an agent's own provider settings: its vendor server, which the module started on
+        # loopback behind a per-process password (`agent_providers._send`).
+        "agent_providers",
     }
 )
 
@@ -256,6 +259,11 @@ POST_SITES = {
     # in the sign-in's OWN systemd unit is listening on (cgroup -> fds -> /proc/net/tcp). No prompt,
     # no redirects, body discarded. One site: a second request beside it is a mismatch.
     ("signin_callback", "_get"): 1,
+    # AGENT PROVIDER SETTINGS (#2591): every request to the agent's own `serve --stdio` server that
+    # `agent_providers` started on loopback with a password only it holds (basic auth, never argv).
+    # It carries an operator-entered key or OAuth code to the vendor's own store, never a prompt.
+    # No redirects, no ambient proxy. One site: a second call beside it is a mismatch.
+    ("agent_providers", "_send"): 1,
     # CALLING HQ (#1397): the operator-configured, OpenAI-compatible STT/TTS endpoints. One
     # streamed send per call through `_request`: transcription, synthesis and the model/voice
     # lists all pass it, so the destination check (no link-local/metadata, no redirects, no

@@ -67,12 +67,12 @@
     "probe": {
       "kind": "opencode2-run"
     },
+    "providers": {
+      "kind": "opencode2-serve"
+    },
     "session_id": {
       "mint": "adopt",
       "pattern": "^ses_[A-Za-z0-9]+$"
-    },
-    "signin": {
-      "kind": "auth-login"
     },
     "store": {
       "env_override": "AGENT_SESSIONS_OPENCODE2_DIR",

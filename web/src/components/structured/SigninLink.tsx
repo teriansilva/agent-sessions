@@ -3,11 +3,14 @@ import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
 import { accountSignIn } from "../agents/accountSignIn";
 import { setupPath } from "../plugins/model";
+import { agentPath } from "../../routes/settingsTabs";
 import { SignInTerminal } from "../plugins/SignInTerminal";
 import chat from "../chat/ChatPane.module.css";
 import button from "../ui/actionButton.module.css";
 
 type Login = { account: string; label: string };
+/** Where an agent without accounts is signed in: its setup page, or its Providers section. */
+type Elsewhere = "none" | "providers";
 /** What happened once the vendor's sign-in ended: still asking, signed in and the session's worker
  *  ended (its next message starts a new one on the new login), signed in but the worker still
  *  runs something, or not signed in. */
@@ -24,7 +27,7 @@ type After = "checking" | "restarted" | "busy" | "failed";
  *  worker refuses if something does, and nothing else is touched. Its next message starts a new
  *  generation on the new login, history kept. */
 export function SigninLink({ agent, label, sessionKey }: { agent: string; label: string; sessionKey: string }) {
-  const [login, setLogin] = useState<Login | "none" | null>(null);
+  const [login, setLogin] = useState<Login | Elsewhere | null>(null);
   const [open, setOpen] = useState(false);
   const [after, setAfter] = useState<After | null>(null);
   useEffect(() => {
@@ -32,12 +35,26 @@ export function SigninLink({ agent, label, sessionKey }: { agent: string; label:
     api
       .agentSessionAccount(agent, sessionKey)
       .then((value) => alive && setLogin(value))
-      .catch(() => alive && setLogin("none"));
+      // No accounts: an agent whose providers live on its settings page (#2591) is set up there;
+      // any other has its setup page, the only sign-in it has.
+      .catch(() =>
+        api
+          .engineDetail(agent)
+          .then((d) => alive && setLogin(d.providers ? "providers" : "none"))
+          .catch(() => alive && setLogin("none")),
+      );
     return () => {
       alive = false;
     };
   }, [agent, sessionKey]);
 
+  if (login === "providers") {
+    return (
+      <Link className={chat.send} to={`${agentPath(agent)}#providers`} data-testid="structured-signin">
+        Connect a provider for {label}
+      </Link>
+    );
+  }
   if (login === "none") {
     return (
       <Link className={chat.send} to={setupPath({ plugin: agent })} data-testid="structured-signin">

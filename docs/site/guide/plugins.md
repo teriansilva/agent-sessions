@@ -42,7 +42,7 @@ host access, pinned artifact URLs and digests. Local entries require a fresh con
 adopting an existing executable requires a separate path-and-digest confirmation.
 
 **Install** creates a disabled candidate. The following steps offer a temporary sign-in terminal
-(or API endpoint configuration), explain verification's effects, show each check, then offer
+(or API endpoint configuration; none for OpenCode 2, whose providers are set on its page), explain verification's effects, show each check, then offer
 **Enable agent** only after every required check passes. A local publisher remains untrusted
 after verification. Enabling refreshes the roster; it does not change your saved default.
 
@@ -129,6 +129,7 @@ be a restriction, and a reader that skipped it would grant what the author meant
 | `[install]` | no | `kind`, `authority`, `package`, `version`, `digest` (`sha256:…`), `entrypoint`, and optional `platform`. A declared platform must match this host. The installer consumes only a pinned reviewed recipe matching these coordinates. Scoped npm entrypoints admit `@scope` only immediately below `node_modules`. |
 | `[signin]` | no | `kind`: `cli-subcommand` takes a closed login `subcommand`; `auth-login` runs fixed `auth login`; `interactive` starts the CLI; `none` offers no sign-in. Executed only by the explicit temporary sign-in operation. |
 | `[accounts]` | no | `kind`: selects a built-in recipe for keeping several logins of this agent apart, each in a home of its own that only the agent's CLI writes. The recipe (the home variable, which entries are private or shared, the sign-in command) is BattleLab's; a manifest only names it. Only for an agent in a terminal. No built-in agent declares one yet. |
+| `[providers]` | no | `kind`: selects a built-in driver that reads and writes the agent's own provider credentials and default model on its page in Settings → Agents (today only `opencode2-serve`, OpenCode 2). Only for an agent in a terminal with a store. An agent with providers and no `[signin]` has no Sign in step in Add agent. |
 | `[probe]` | no | `kind`, selecting a built-in fixed conversation mode. Absent means `terminal`. No argv, prompt or permission flags may be supplied. Forbidden for `chat`. |
 | `verify` | no | The fixed required checks performed by an explicit verification operation before enable. |
 
@@ -228,6 +229,7 @@ Every value a manifest may choose, generated from the kinds this build ships:
 | `install.kind` → `authority` | `npm-prefix` → `registry.npmjs.org`; `tarball` → `github.com` |
 | `signin.kind` → `subcommand` | `auth-login` → none; `cli-subcommand` → `auth`, `login`; `interactive` → none; `none` → none |
 | `accounts.kind` (how the CLI keeps several logins apart) | `claude-config-dir`, `codex-home` |
+| `providers.kind` (how its own providers are set, on its settings page) | `opencode2-serve` |
 | `install.platform` | `linux-x64` |
 | `probe.kind` | `copilot-prompt-pinned`, `exec-readonly`, `opencode2-run`, `print-conversation`, `print-pinned`, `prompt-pinned`, `prompt-session`, `run-session`, `terminal` |
 | `verify` | `binary`, `new`, `resume`, `store`, `transcript`, `usage`, `version` |
