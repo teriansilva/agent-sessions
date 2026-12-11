@@ -14,8 +14,10 @@ import s from "./AgentAccounts.module.css";
  *  a label and asks the CLI whether it is signed in. For an agent whose sign-in mints a long-lived
  *  token (#2515, Claude), BattleLab keeps that token encrypted. A NEW session starts on the account
  *  picked here and keeps it; a running or older session never changes account from this page.
- *  There is no "default login" choice (#2499): the login the CLI already has is offered for
- *  adoption (its login file moves into a new account), and with nothing picked new sessions refuse.
+ *  There is no "default login" choice (#2499), and with nothing picked new sessions refuse. The
+ *  login the CLI already has is a card: "Add as account" adds an account and opens BattleLab's own
+ *  sign-in for it, which mints a credential of its own (#2515), so nothing moves and nothing has to
+ *  stop. Only an unfinished adoption from before is still finished here (#2499's journal).
  *
  *  Renders nothing for an agent the server does not list (its manifest names no account kind), so
  *  the section appears only once an agent is proven to hold several logins. */
@@ -50,7 +52,8 @@ export function AgentAccounts({
   const [signingIn, setSigningIn] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState<string | null>(null);
-  const [adopting, setAdopting] = useState(false);
+  // The identity an account added from the own-login card should sign in as: shown in its sign-in.
+  const [signInAs, setSignInAs] = useState<Record<string, string>>({});
   const [adopted, setAdopted] = useState<{ label: string; signed: boolean | null } | null>(null);
 
   const [nonce, setNonce] = useState(0);
@@ -116,8 +119,31 @@ export function AgentAccounts({
   const max = pool.max_accounts ?? 5;
   const full = pool.accounts.length >= max;
   const empty = pool.accounts.length === 0;
-  const canAdopt = !!pool.adopt?.available && !pool.adopting && !pool.legacy;
-  const adopt = async (name: string) => {
+  // The login the CLI already has, while it is not bound to an account: `adopt.available` says it
+  // is signed in, not adopted and the pool has room. Shown as a card, never as a pick option.
+  const ownLogin = !!pool.adopt?.available && !pool.adopting && !pool.legacy;
+  const ownEmail = emailOf(DEFAULT);
+  // An account that already reports the same identity: the card then offers no second one.
+  const twin = ownEmail
+    ? pool.accounts.find((a) => emailOf(a.id)?.toLowerCase() === ownEmail.toLowerCase())
+    : undefined;
+  // One added from the card on this page whose sign-in is still settling: open here, or ended
+  // signed in while usage has not yet said who it is. Then the card offers no second add. It
+  // retires once usage reports an identity (the same one: `twin`; another: the add is offered
+  // again) or the attempt ended without a login (closed, cancelled, failed). Hermes on #2581.
+  const settling = (id: string) =>
+    signingIn === id || signed[id] === true || signed[id] === "checking";
+  const pending = twin
+    ? undefined
+    : pool.accounts.find((a) => a.id in signInAs && !emailOf(a.id) && settling(a.id));
+  const add = (name: string, as: string | null = null) =>
+    run(async () => {
+      const added = await api.addAgentAccount(engine, name);
+      if (as) setSignInAs((m) => ({ ...m, [added.id]: as }));
+      setSigningIn(added.id); // the next step is always the vendor's sign-in
+    });
+  // Only an adoption that did not finish (#2499's journal) is run from here: Finish adopting.
+  const finish = async (name: string) => {
     setBusy(true);
     setError(null);
     setAdopted(null);
@@ -125,7 +151,6 @@ export function AgentAccounts({
       const r = await api.adoptAgentAccount(engine, name);
       setPool(r);
       setAdopted({ label: r.adopted.label, signed: r.signed_in });
-      setAdopting(false);
       onChanged?.();
     } catch (e) {
       setError(message(e));
@@ -171,7 +196,7 @@ export function AgentAccounts({
               className={button.primary}
               type="button"
               disabled={busy}
-              onClick={() => void adopt(pool.adopting!.label)}
+              onClick={() => void finish(pool.adopting!.label)}
             >
               Finish adopting
             </button>
@@ -184,25 +209,23 @@ export function AgentAccounts({
           <span className={s.name}>No {label} account yet</span>
           <p className={s.meta}>
             New {label} sessions are refused until there is one.{" "}
-            {canAdopt
-              ? `Adopt the login ${label} already has, or add an account and sign in.`
+            {ownLogin
+              ? `Add ${label}'s own login below as an account, or add another and sign in.`
               : "Add an account and sign in."}
           </p>
-          <div className={s.actions}>
-            {canAdopt && (
-              <button className={button.primary} type="button" disabled={busy} onClick={() => setAdopting(true)}>
-                Adopt current login
+          {/* With the own-login card below, its "Add as account" is the one primary action. */}
+          {!ownLogin && (
+            <div className={s.actions}>
+              <button
+                className={button.primary}
+                type="button"
+                disabled={busy || full}
+                onClick={() => document.getElementById(`new-account-${engine}`)?.focus()}
+              >
+                Add account
               </button>
-            )}
-            <button
-              className={canAdopt ? button.ghost : button.primary}
-              type="button"
-              disabled={busy || full}
-              onClick={() => document.getElementById(`new-account-${engine}`)?.focus()}
-            >
-              Add account
-            </button>
-          </div>
+            </div>
+          )}
         </div>
       ) : (
         <fieldset className={s.pick} disabled={busy}>
@@ -246,11 +269,13 @@ export function AgentAccounts({
               signed={signed[a.id]}
               busy={busy}
               signingIn={signingIn === a.id}
+              signInAs={signInAs[a.id] ?? null}
               onCheck={() => void check(a.id)}
               onSignIn={() => setSigningIn(a.id)}
               onSignInEnded={() => {
                 void check(a.id);
                 setNonce((n) => n + 1);
+                onChanged?.(); // a login may now be stored: re-read usage, so its identity shows
               }}
               onCloseSignIn={() => setSigningIn(null)}
               onRename={(next) => run(() => api.renameAgentAccount(engine, a.id, next))}
@@ -260,137 +285,114 @@ export function AgentAccounts({
         </ul>
       )}
 
-      {canAdopt && (
-        <AdoptCard
+      {ownLogin && (
+        <OwnLoginCard
           engine={engine}
           label={label}
-          email={emailOf(DEFAULT)}
+          email={ownEmail}
           usage={usageOf(DEFAULT)}
           threshold={threshold}
-          busy={busy}
-          open={adopting}
-          // The empty state above already offers "Adopt current login"; one button, not two.
-          offer={!empty}
-          onOpen={() => setAdopting(true)}
-          onCancel={() => setAdopting(false)}
-          onAdopt={adopt}
+          twin={twin?.label ?? null}
+          pending={pending ? { label: pending.label, open: signingIn === pending.id } : null}
+          disabled={busy || full}
+          onAdd={(name) => add(name, ownEmail)}
         />
       )}
 
-      <AddAccount
-        engine={engine}
-        disabled={busy || full}
-        full={full}
-        max={max}
-        onAdd={(name) =>
-          run(async () => {
-            const added = await api.addAgentAccount(engine, name);
-            setSigningIn(added.id); // the next step is always the vendor's sign-in
-          })
-        }
-      />
+      <AddAccount engine={engine} disabled={busy || full} full={full} max={max} onAdd={(name) => add(name)} />
     </div>
   );
 }
 
-/** #2499: the login the CLI already has, before it is adopted. It is no choice for a new session;
- *  it is shown so it can become an account in one step, with no new sign-in. Adopting MOVES its
- *  login file, so the confirm says what that does to the plain CLI outside BattleLab. */
-function AdoptCard({
+/** The login the CLI already has, while no account holds it (#2499). It is no choice for a new
+ *  session. "Add as account" adds an account (named after the login's email, editable) and opens
+ *  BattleLab's own sign-in for it: that sign-in mints a long-lived credential of its own (#2515),
+ *  so the plain CLI keeps its login, nothing moves and nothing has to stop. Sessions from before
+ *  accounts stay on this login. */
+function OwnLoginCard({
   engine,
   label,
   email,
   usage,
   threshold,
-  busy,
-  open,
-  offer,
-  onOpen,
-  onCancel,
-  onAdopt,
+  twin,
+  pending,
+  disabled,
+  onAdd,
 }: {
   engine: string;
   label: string;
   email: string | null;
   usage?: AgentUsageRow;
   threshold: number;
-  busy: boolean;
-  open: boolean;
-  offer: boolean;
-  onOpen: () => void;
-  onCancel: () => void;
-  onAdopt: (label: string) => Promise<void>;
+  /** The account that already reports this login's email, if one does. */
+  twin: string | null;
+  /** The account just added from this card while its sign-in settles; `open`: its sign-in shows. */
+  pending: { label: string; open: boolean } | null;
+  disabled: boolean;
+  onAdd: (label: string) => Promise<void>;
 }) {
-  const [name, setName] = useState("");
-  const suggested = (email ?? "").slice(0, 40) || "Main";
-  const value = name || suggested;
+  const [name, setName] = useState<string | null>(null);
+  const value = name ?? ((email ?? "").slice(0, 40) || "Main");
   return (
-    <div className={s.card} data-testid="adopt-current">
+    <div className={s.card} data-testid="own-login">
       <div className={s.who}>
-        <span className={s.name}>Current login · not an account yet</span>
+        <span className={s.name}>{label}&apos;s own login</span>
         <span className={s.email}>
-          {email ? `Signed in as ${email}` : `Signed in to ${label}`}
+          {email ?? `Signed in to ${label}`}
           {usage?.plan ? ` · ${usage.plan}` : ""}
         </span>
         <span className={s.meta}>
-          Sessions from before accounts still run on it. Adopt it to make it an account you can
-          pick, with no new sign-in.
+          Older sessions and the <code>{engine}</code> command in a terminal run on it. It isn&apos;t one
+          of BattleLab&apos;s accounts, so new sessions can&apos;t start on it.
         </span>
+        {twin ? (
+          <span className={s.meta} data-testid="own-login-twin">
+            Also an account here as “{twin}”, with a sign-in of its own.
+          </span>
+        ) : pending ? (
+          <span className={s.meta} data-testid="own-login-pending">
+            {pending.open
+              ? `Added as “${pending.label}”: finish its sign-in above.`
+              : `Added as “${pending.label}”: signed in, waiting for it to report who it is.`}
+          </span>
+        ) : null}
       </div>
       {usage ? (
         <div className={s.usage}>
           <UsageWindows row={usage} threshold={threshold} compact />
         </div>
       ) : null}
-      {open ? (
+      {twin || pending ? null : (
         <form
           className={s.confirm}
-          aria-label="Adopt the current login"
+          aria-label={`Add ${label}'s own login as an account`}
           onSubmit={(e) => {
             e.preventDefault();
-            void onAdopt(value.trim());
+            void onAdd(value.trim());
           }}
         >
-          <label className={p.field}>
-            <span>Account name</span>
-            <input
-              className={p.input}
-              value={value}
-              maxLength={40}
-              onChange={(e) => setName(e.target.value)}
-              autoFocus
-            />
-          </label>
-          <div className={p.note} role="note">
-            <p className={s.warnHead}>This moves the sign-in into BattleLab.</p>
-            <ul className={s.points}>
-              <li>
-                The plain <code>{engine}</code> command in a terminal is signed out until you sign in
-                there again.
-              </li>
-              <li>Sessions that ran on this login open on the new account.</li>
-              <li>
-                Stop every {label} running outside BattleLab first: adopting refuses while one runs
-                on this login.
-              </li>
-            </ul>
-          </div>
-          <div className={s.actions}>
-            <button className={button.primary} type="submit" disabled={busy || !value.trim()}>
-              Adopt and move sign-in
-            </button>
-            <button className={button.ghost} type="button" disabled={busy} onClick={onCancel}>
-              Cancel
+          <div className={p.row}>
+            <label className={p.field}>
+              <span>Account name</span>
+              <input className={p.input} value={value} maxLength={40} onChange={(e) => setName(e.target.value)} />
+            </label>
+            <button className={button.primary} type="submit" disabled={disabled || !value.trim()}>
+              Add as account
             </button>
           </div>
+          <p className={s.meta}>
+            Opens the sign-in for the new account
+            {email ? (
+              <>
+                : sign in as <strong>{email}</strong>
+              </>
+            ) : null}
+            . Nothing moves and nothing has to stop: the <code>{engine}</code> command stays signed
+            in, and older sessions keep running on this login.
+          </p>
         </form>
-      ) : offer ? (
-        <div className={s.actions}>
-          <button className={button.primary} type="button" disabled={busy} onClick={onOpen}>
-            Adopt current login
-          </button>
-        </div>
-      ) : null}
+      )}
     </div>
   );
 }
@@ -405,6 +407,7 @@ function AccountRow({
   signed,
   busy,
   signingIn,
+  signInAs,
   onCheck,
   onSignIn,
   onSignInEnded,
@@ -421,6 +424,8 @@ function AccountRow({
   signed: Signed | undefined;
   busy: boolean;
   signingIn: boolean;
+  /** The identity to sign in as, for an account added from the own-login card. */
+  signInAs: string | null;
   onCheck: () => void;
   onSignIn: () => void;
   onSignInEnded: () => void;
@@ -534,8 +539,16 @@ function AccountRow({
       {signingIn && (
         <div className={s.signin}>
           <p className={s.meta}>
-            The vendor&apos;s own sign-in, for this account only. Choose the account you want here, not
-            the one {agentLabel} already uses. Nothing in this terminal is kept or shown to HQ
+            The vendor&apos;s own sign-in, for this account only.{" "}
+            {signInAs ? (
+              <>
+                Sign in as <strong>{signInAs}</strong>: this account gets a login of its own, and{" "}
+                {agentLabel}&apos;s own login stays as it is.
+              </>
+            ) : (
+              <>Choose the identity this account should use; it may be the one {agentLabel} already uses.</>
+            )}{" "}
+            Nothing in this terminal is kept or shown to HQ
             {tokenSignin ? ", except the login itself, which BattleLab keeps encrypted." : "."}
           </p>
           <SignInTerminal target={accountSignIn(engine, account.id)} onEnded={onSignInEnded} />

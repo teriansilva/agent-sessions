@@ -5,8 +5,8 @@ import { agentPath } from "../src/routes/settingsTabs";
 
 // Every quota of every account (#2331), in a real browser: an agent's Usage section shows every
 // window of the account its NEW sessions start on, with that account's name and email; the
-// Accounts section shows each account's email and windows, and the current login's on its Adopt
-// card (#2499: before adoption it is no pick option, but still the login legacy sessions run on); and
+// Accounts section shows each account's email and windows, and the CLI's own login's on its card
+// (#2499: it is no pick option, but still the login legacy sessions run on); and
 // picking another account switches the Usage section with no probe. The network is mocked; the
 // mock answers `/api/agents/usage` from the pick the page saved, as the server does.
 
@@ -154,11 +154,11 @@ test("Usage lists every window of the account new sessions start on, and follows
   await expect(usage.locator('[data-window="week (all models)"]')).toHaveAttribute("data-first", "true");
   await expect(usage.locator('[data-window="week (Fable)"]')).toContainText("58%");
 
-  // Accounts: the current login's email and windows on its Adopt card, never as a pick option;
+  // Accounts: the CLI's own login's email and windows on its card, never as a pick option;
   // every account's, compactly.
   const accounts = accountsSection(page);
-  const current = accounts.getByTestId("adopt-current");
-  await expect(current).toContainText("Signed in as op@work.example");
+  const current = accounts.getByTestId("own-login");
+  await expect(current).toContainText("op@work.example · max_5x");
   await expect(current.locator("[data-window]")).toHaveCount(3);
   await expect(accounts.getByRole("radio", { name: /Default login/ })).toHaveCount(0);
   await expect(accounts.getByTestId("no-pick")).toBeVisible();

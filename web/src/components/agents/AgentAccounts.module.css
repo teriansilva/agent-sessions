@@ -36,12 +36,9 @@
   .row { grid-template-columns: minmax(0, 1fr); }
   .actions { justify-content: flex-start; }
 }
-/* #2499: the Adopt card, the empty pool and an unfinished adoption. A small NIGHTJAR frame like a
-   setup panel; the adopt confirm's warning is the shared note (degraded edge, not danger). */
+/* #2499: the own-login card, the empty pool and an unfinished adoption. A small NIGHTJAR frame
+   like a setup panel. */
 .card { composes: nj-frame-sm from global; position: relative; display: grid; gap: 10px; padding: var(--sp-4); min-width: 0; overflow-wrap: anywhere; }
 .card > .actions { justify-content: flex-start; }
 .confirm { display: grid; gap: 12px; min-width: 0; }
 .confirm .actions { justify-content: flex-start; }
-.warnHead { margin: 0 0 6px; font-weight: 600; }
-.points { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
-.points code { font: var(--fs-micro) var(--font-mono); }

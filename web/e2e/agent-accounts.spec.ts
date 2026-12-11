@@ -68,7 +68,40 @@ interface Calls {
   body: unknown;
 }
 
-async function mock(page: Page, listed: boolean, over: Partial<Pool> = {}) {
+const NOW = Math.floor(Date.now() / 1000);
+
+/** A usage row as `/api/agents/usage` answers it per account (#2331): who is signed in, and meters. */
+function usageRow(id: string, email: string, plan: string) {
+  return {
+    engine: CLAUDE.id,
+    account: { id, label: id, email },
+    source: "plan",
+    windows: [
+      { label: "session", used_pct: 7, resets_at: NOW + 3 * 3600 },
+      { label: "week (all models)", used_pct: 64, resets_at: NOW + 2 * 86400 },
+    ],
+    plan,
+    at: NOW - 240,
+    checked_at: NOW - 240,
+    stale: false,
+    error: null,
+    limit_tokens: 0,
+    manual_used: 0,
+    used_pct: 64,
+    forecast: null,
+  };
+}
+
+/** The login the CLI already has, as the usage sweep reports it while no account holds it. */
+const OWN = "op@work.example";
+
+async function mock(
+  page: Page,
+  listed: boolean,
+  over: Partial<Pool> = {},
+  emails: Record<string, string> = {},
+  status: { signed_in: boolean } = { signed_in: false },
+) {
   const state = { ...pool(), ...over };
   const calls: Calls[] = [];
   await page.route("**/api/**", (r) => r.fulfill({ json: {} }));
@@ -88,7 +121,13 @@ async function mock(page: Page, listed: boolean, over: Partial<Pool> = {}) {
   await page.route(/\/api\/engines\/[^/]+$/, (r) => r.fulfill({ json: DETAIL }));
   // The app shell's own reads, as `settings-agents.spec.ts` mocks them.
   await page.route("**/api/agents/usage", (r) =>
-    r.fulfill({ json: { budgets: { threshold_pct: 90, notify: true, engines: {} }, agents: [] } }),
+    r.fulfill({
+      json: {
+        budgets: { threshold_pct: 90, notify: true, engines: {} },
+        agents: [],
+        accounts: { [CLAUDE.id]: Object.entries(emails).map(([id, email]) => usageRow(id, email, "max_20x")) },
+      },
+    }),
   );
   await page.route(/\/api\/folders(\?.*)?$/, (r) => r.fulfill({ json: { folders: [] } }));
   await page.route(/\/api\/projects($|\?)/, (r) => r.fulfill({ json: { projects: [] } }));
@@ -112,7 +151,7 @@ async function mock(page: Page, listed: boolean, over: Partial<Pool> = {}) {
       state.new_sessions = (body as { account: string }).account;
       return r.fulfill({ json: state });
     }
-    if (path.endsWith("/status")) return r.fulfill({ json: { signed_in: false } });
+    if (path.endsWith("/status")) return r.fulfill({ json: status });
     if (path.endsWith("/signin/cancel")) return r.fulfill({ json: { closed: true } });
     if (path.endsWith("/signin/callback")) return r.fulfill({ json: { delivered: true, status: 200 } });
     if (path.endsWith("/adopt")) {
@@ -189,11 +228,11 @@ test("the pool: accounts only, nothing picked says so, a broken account cannot b
       await page.goto(agentPath(CLAUDE.id));
       const s = section(page);
       // #2499: no "Default login" choice; with nothing picked, new sessions are refused, and the
-      // login the CLI already has is offered for adoption instead.
+      // login the CLI already has is a card that can be added as an account.
       await expect(s.getByRole("radio", { name: /Default login/ })).toHaveCount(0);
       await expect(s.getByTestId("account-default")).toHaveCount(0);
       await expect(s.getByTestId("no-pick")).toContainText("refused until you choose an account");
-      await expect(s.getByTestId("adopt-current")).toBeVisible();
+      await expect(s.getByTestId("own-login")).toBeVisible();
       await expect(s.getByRole("radio", { name: "Max 2" })).toBeEnabled();
       await expect(s.getByRole("radio", { name: "Max 2" })).not.toBeChecked();
       await expect(s.getByRole("radio", { name: LONG })).toBeDisabled();
@@ -260,47 +299,113 @@ test("adding an account opens the vendor's sign-in on that account's socket; clo
   await assertNoHorizontalOverflow(s, "after sign-in");
 });
 
-// #2499: the login the CLI already has becomes an account in one step. The confirm says what the
-// move does to the plain CLI before anything is sent. Red on origin/main: there was no Adopt card,
-// only a "Default login" radio and row.
-test("adopting the current login asks first, then moves it into a named, picked account", async ({ page }) => {
-  const calls = await mock(page, true);
+// The login the CLI already has becomes an account through BattleLab's own sign-in, which mints a
+// credential of its own (#2515): nothing moves, nothing has to stop, and nothing is adopted. Red on
+// origin/main: the card offered only "Adopt current login", whose confirm asked to stop every CLI.
+test("adding the CLI's own login as an account opens the sign-in for it; nothing is adopted or asked to stop", async ({ page }) => {
+  const calls = await mock(page, true, {}, { default: OWN });
+  const sockets: string[] = [];
+  await page.routeWebSocket(/\/ws\/agent-accounts\//, (ws) => {
+    sockets.push(new URL(ws.url()).pathname);
+    ws.send(Buffer.from("Visit https://claude.ai/oauth/authorize?code=demo to sign in\r\nPaste code here if prompted > "));
+  });
   await page.goto(agentPath(CLAUDE.id));
   const s = section(page);
-  const card = s.getByTestId("adopt-current");
-  await card.getByRole("button", { name: "Adopt current login" }).click();
-  await expect(card.getByText("The plain")).toContainText("signed out until you sign in there again");
-  await expect(card.getByText(/Stop every .* running outside BattleLab first/)).toBeVisible();
-  expect(calls.some((c) => c.path.endsWith("/adopt"))).toBe(false); // nothing sent before the confirm
-  await assertNoHorizontalOverflow(s, "adopt confirm");
+  const card = s.getByTestId("own-login");
+  await expect(card).toContainText(`${CLAUDE.label}'s own login`);
+  await expect(card).toContainText(`${OWN} · max_20x`);
+  await expect(card).toContainText("new sessions can't start on it");
+  await expect(card.locator("[data-window]")).toHaveCount(2);
+  await expect(s).not.toContainText(/not an account yet|Stop every|adopt again/);
+  await expect(s.getByRole("button", { name: /Adopt/ })).toHaveCount(0);
+  // The account is named after the login, and the name can be changed before it is added.
+  const name = card.getByLabel("Account name");
+  await expect(name).toHaveValue(OWN);
+  await assertNoHorizontalOverflow(s, "own login");
   await assertTargets(card.getByRole("button"));
-  await card.getByLabel("Account name").fill("Main");
-  await card.getByRole("button", { name: "Adopt and move sign-in" }).click();
-  await expect.poll(() => calls.find((c) => c.path.endsWith("/adopt"))).toEqual({
-    method: "POST",
-    path: `/api/agent-accounts/${CLAUDE.id}/adopt`,
-    body: { label: "Main" },
-  });
-  await expect(s.getByTestId("adopted")).toContainText("Adopted as “Main”. Signed in");
-  await expect(s.getByRole("radio", { name: "Main" })).toBeChecked();
-  await expect(s.getByTestId("account-a-44444444")).toContainText("former default login, adopted");
-  await expect(s.getByTestId("adopt-current")).toHaveCount(0);
-  await expect(s.getByTestId("no-pick")).toHaveCount(0);
+  await name.fill("Work");
+  await card.getByRole("button", { name: "Add as account" }).click();
+  await expect.poll(() => calls.find((c) => c.method === "POST" && c.path === `/api/agent-accounts/${CLAUDE.id}`)?.body).toEqual({ label: "Work" });
+  const row = s.getByTestId("account-a-33333333");
+  await expect.poll(() => sockets).toEqual([`/ws/agent-accounts/${CLAUDE.id}/a-33333333/signin`]);
+  await expect(row.getByRole("link", { name: /Sign in at claude\.ai/ })).toBeVisible();
+  await expect(row).toContainText(`Sign in as ${OWN}`);
+  // Until that sign-in reports who it is, the card offers no second add.
+  await expect(card.getByTestId("own-login-pending")).toContainText("Added as “Work”");
+  await expect(card.getByRole("button", { name: "Add as account" })).toHaveCount(0);
+  expect(calls.some((c) => c.path.endsWith("/adopt"))).toBe(false);
+  await assertNoHorizontalOverflow(s, "own login added");
 });
 
-test("an empty pool says new sessions are refused and offers adopt or add", async ({ page }) => {
-  await mock(page, true, { accounts: [] });
+// Hermes on #2581: "pending" is the attempt settling, not a mark that outlives it. Closing the
+// sign-in retires it; a sign-in that ends on ANOTHER identity offers the add again.
+test("a pending add retires when its sign-in is closed, or ends on another identity", async ({ page }) => {
+  const emails: Record<string, string> = { default: OWN };
+  const status = { signed_in: false };
+  await mock(page, true, {}, emails, status);
+  let server: { close: (o?: { code?: number; reason?: string }) => Promise<void> } | null = null;
+  await page.routeWebSocket(/\/ws\/agent-accounts\//, (ws) => {
+    server = ws;
+    ws.send(Buffer.from("Visit https://claude.ai/oauth/authorize?code=demo to sign in\r\nPaste code here if prompted > "));
+  });
+  await page.goto(agentPath(CLAUDE.id));
+  const s = section(page);
+  const card = s.getByTestId("own-login");
+  const add = card.getByRole("button", { name: "Add as account" });
+  await add.click();
+  const row = s.getByTestId("account-a-33333333");
+  await expect(row.getByRole("link", { name: /Sign in at claude\.ai/ })).toBeVisible();
+  await expect(card.getByTestId("own-login-pending")).toContainText("finish its sign-in above");
+  await expect(add).toHaveCount(0);
+  // Cancelled: closing the sign-in, with no login, offers the add again.
+  await row.getByRole("button", { name: "Close sign-in" }).click();
+  await expect(card.getByTestId("own-login-pending")).toHaveCount(0);
+  await expect(add).toBeVisible();
+  // Again from the row: suppressed while it runs; it ends signed in as someone else.
+  await row.getByRole("button", { name: "Sign in" }).click();
+  await expect(row.getByRole("link", { name: /Sign in at claude\.ai/ })).toBeVisible();
+  await expect(add).toHaveCount(0);
+  status.signed_in = true;
+  emails["a-33333333"] = "someone@else.example";
+  await server!.close({ code: 1000 });
+  await expect(row.getByTestId("account-email")).toContainText("someone@else.example");
+  await expect(card.getByTestId("own-login-pending")).toHaveCount(0);
+  await expect(card.getByTestId("own-login-twin")).toHaveCount(0);
+  await expect(add).toBeVisible();
+});
+
+test("once an account reports the same identity, the own-login card offers no second one", async ({ page }) => {
+  await mock(page, true, {}, { default: OWN, "a-11111111": OWN });
+  await page.goto(agentPath(CLAUDE.id));
+  const card = section(page).getByTestId("own-login");
+  await expect(card.getByTestId("own-login-twin")).toContainText("Also an account here as “Max 2”");
+  await expect(card.getByRole("button", { name: "Add as account" })).toHaveCount(0);
+});
+
+test("an empty pool says new sessions are refused, and Add as account is its one primary action", async ({ page }) => {
+  const calls = await mock(page, true, { accounts: [] }, { default: OWN });
   await page.goto(agentPath(CLAUDE.id));
   const s = section(page);
   const empty = s.getByTestId("accounts-empty");
   await expect(empty).toContainText("refused until there is one");
-  await expect(s.getByRole("button", { name: "Adopt current login" })).toHaveCount(1); // one, not two
+  await expect(empty).toContainText("own login below as an account");
+  await expect(s.getByRole("button", { name: "Add as account" })).toHaveCount(1); // one, not two
+  await expect(empty.getByRole("button")).toHaveCount(0);
+  await assertNoHorizontalOverflow(s, "empty pool");
+  await s.getByTestId("own-login").getByRole("button", { name: "Add as account" }).click();
+  await expect.poll(() => calls.find((c) => c.method === "POST")?.body).toEqual({ label: OWN });
+});
+
+test("an empty pool with no login to add points at Add account", async ({ page }) => {
+  await mock(page, true, { accounts: [], adopt: { available: false, reason: "the default login is not signed in" } });
+  await page.goto(agentPath(CLAUDE.id));
+  const s = section(page);
+  const empty = s.getByTestId("accounts-empty");
+  await expect(empty).toContainText("Add an account and sign in.");
+  await expect(s.getByTestId("own-login")).toHaveCount(0);
   await assertTargets(empty.getByRole("button"));
   await empty.getByRole("button", { name: "Add account" }).click();
   await expect(s.getByLabel("New account name")).toBeFocused();
-  await empty.getByRole("button", { name: "Adopt current login" }).click();
-  await expect(s.getByTestId("adopt-current").getByRole("button", { name: "Adopt and move sign-in" })).toBeVisible();
-  await assertNoHorizontalOverflow(s, "empty pool");
 });
 
 test("an unfinished adoption offers Finish, which re-runs it under its own name", async ({ page }) => {
@@ -309,7 +414,7 @@ test("an unfinished adoption offers Finish, which re-runs it under its own name"
   const s = section(page);
   const card = s.getByTestId("adopt-unfinished");
   await expect(card).toContainText("Adopting “Main” did not finish");
-  await expect(s.getByTestId("adopt-current")).toHaveCount(0);
+  await expect(s.getByTestId("own-login")).toHaveCount(0);
   await card.getByRole("button", { name: "Finish adopting" }).click();
   await expect.poll(() => calls.find((c) => c.path.endsWith("/adopt"))?.body).toEqual({ label: "Main" });
   await expect(s.getByTestId("adopt-unfinished")).toHaveCount(0);

@@ -5,7 +5,7 @@
 * **the pool** — per agent, an ordered list of accounts the operator added (id, label, when);
 * **the new-session pick** — which account a NEW session of that agent starts on. There is no
   ``default`` pick (#2499): with no pick, a new session is refused until the operator picks or
-  adds an account, or adopts the login the CLI already has (`agent_account_adopt`);
+  adds an account;
 * **assignments** — which account each session was started on, so its every relaunch uses the
   same login;
 * **the legacy binding** (#2499) — the account the default login was adopted into. Sessions
@@ -62,8 +62,8 @@ LABEL_MAX = 40
 DEFAULT = "default"
 #: Why a new session of an agent with no pick does not start (#2499). Labels only.
 NO_PICK = (
-    "no account is picked for new sessions of this agent: pick or add one, or adopt its current "
-    "login, in Settings → Agents → Accounts"
+    "no account is picked for new sessions of this agent: pick or add one in Settings → Agents → "
+    "Accounts"
 )
 #: Why a legacy session (recorded as ``default`` or never assigned) does not start while an
 #: adoption of the default login is unfinished.
