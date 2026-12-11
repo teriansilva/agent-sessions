@@ -35,10 +35,13 @@
     <div class="msg bot"><span class="who"><b>pixel</b><span class="chip">QUEUED</span>10:09</span><span class="txt" style="color:var(--text-2)">Next, after its current turn.</span><div class="ctl"><button class="nj-plate btn ghost">Send now</button></div></div>
 
     <div class="msg bot"><span class="who"><b>pixel</b>09:41</span>
-     <div class="act"><div class="sum">7 commands &amp; tools ▸</div></div>
-     <span class="txt">Done. The price row no longer wraps at 768 px; the test covers it.</span></div>
+     <div class="act"><div class="sum">7 commands &amp; tools · <u>Open its session</u></div></div>
+     <span class="txt">Done. The price row no longer wraps at 768 px; the test covers it.</span>
+     <div class="strip inmsg"><span class="bars"><i></i><i></i><i></i></span>1 background task: <b style="color:var(--text-1)">npm run dev</b> · 4 min · <u>Open its session</u> to stop it</div></div>
+    <div class="msg bot"><span class="who"><b>scout</b>09:30</span>
+     <span class="txt">The crawl is started.</span>
+     <div class="act"><div class="sum">Background work may still be running · <u>Open its session</u></div></div></div>
    </div>
-   <div class="strip"><span class="bars"><i></i><i></i><i></i></span>@pixel · 1 background task: <b style="color:var(--text-1)">npm run dev</b> · 4 min <button class="nj-plate btn ghost">Stop</button></div>
    <div class="to">To <span class="pill on">@pixel</span><span class="pill on">@quill</span><span class="pill">@scout</span><span style="margin-left:auto">stays for your next message</span></div>
    <div class="files"><span class="file">▣ phone-320.png ✕</span></div>
    <div class="cbox">
@@ -52,8 +55,7 @@
    <div class="u sel"><span class="dot work"></span><span class="n">pixel<small>working · asks first</small></span><span class="more">⋯</span></div>
    <div class="fmenu menu">
     <span class="o">Open its session</span>
-    <span class="o">Stop its current turn</span>
-    <span class="o">Answers to: everyone ▸</span>
+    <span class="o">Answer only me</span>
     <span class="o">Skip approvals…</span>
     <span class="o danger">Remove from room</span>
    </div>
@@ -79,8 +81,9 @@
 <div class="label" style="margin-top:20px">3 · ONE IMPLEMENTATION, NOT A COPY</div>
 <section class="frame"><div class="sect2">
  <p class="notes"><b>Compose box:</b> the API chat's own pieces: the chip row, the upload and paste helpers (same four-file cap, 25 MB), the template picker (Insert only; a template with a secret stays disabled), the sent-messages list, and the one hold-to-talk recognizer.</p>
- <p class="notes"><b>Activity:</b> the tool list, the working line, the streamed reply and the approval card are lifted out of the API chat into shared components that both the session pane and the room render. The room reads each working bot's session the way the pane does.</p>
- <p class="notes"><b>Background work:</b> the session pane's background strip, one line per bot that has any.</p>
+ <p class="notes"><b>Activity:</b> the room mounts the API chat's own pane in a one-turn mode: that turn's tool list, working line, streamed reply and approval card, with the pane's own Allow / Deny, Interrupt and Send now. Nothing else of the session is drawn. At most three bots are shown live at a time, none while the room is hidden. A finished answer keeps the count of what it ran and a link to the session; the list is not expanded here.</p>
+ <p class="notes"><b>Background work:</b> the session pane's background strip under the bot's newest answer, read every 15 s until the session reports none. It shares the three slots with live turns; a bot without a slot says "may still be running" with a link. Stopping is done in the bot's session.</p>
+ <p class="notes"><b>Menu:</b> the shared menu: a popover under the ⋯ on desktop, the shared bottom sheet on the phone.</p>
  <p class="notes"><b>Calls (last phase, sketched):</b> a call with the room: what you say becomes a room message to the bots picked in To; each bot's answer is read out in its own voice, one at a time.</p>
 </div></section></div>
 

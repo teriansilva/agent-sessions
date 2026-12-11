@@ -13,6 +13,8 @@ import {
   sendLabel,
   addressedLine,
   botTone,
+  backgroundCandidates,
+  backgroundViews,
   liveViews,
   toolsLine,
   mentionAt,
@@ -281,6 +283,74 @@ describe("which bots are shown live (#2547)", () => {
       d({ id: "f", state: "sent", turn: "t", target: "m-nobody" }),
     ];
     expect(liveViews(open, members).size).toBe(0);
+  });
+});
+
+describe("background work after an answer (#2547)", () => {
+  const members = new Map(
+    ["pixel", "quill", "ledger", "atlas", "gone"].map(
+      (n) => [`m-${n}`, bot(n, n === "gone" ? { left: 5 } : {})] as const,
+    ),
+  );
+  const answer = (seq: number, nick: string, background = true) => ({
+    seq,
+    author: `m-${nick}`,
+    text: "done",
+    ts: seq,
+    dispatch: `d${seq}`,
+    tools: { count: 1, more: false, ...(background ? { background } : {}) },
+  });
+  const none = new Set<number>();
+  test("only a bot's newest answer counts, never one per historical answer", () => {
+    const messages = [answer(2, "pixel"), answer(4, "pixel", false), answer(6, "quill")];
+    // pixel's newest answer left nothing running: its older one is history.
+    expect(backgroundCandidates(messages, members, [], none)).toEqual([
+      { seq: 6, key: "agent:quill" },
+    ]);
+  });
+  test("released, working on a new message, gone or without a session: not watched", () => {
+    const messages = [answer(2, "pixel"), answer(3, "quill"), answer(4, "gone"), answer(5, "atlas")];
+    const open = [d({ target: "m-quill", state: "sent" })];
+    expect(backgroundCandidates(messages, members, open, new Set([2]))).toEqual([
+      { seq: 5, key: "agent:atlas" },
+    ]);
+    const noSession = new Map([["m-atlas", bot("atlas", { session_key: null })]]);
+    expect(backgroundCandidates([answer(5, "atlas")], noSession, [], none)).toEqual([]);
+  });
+  test("a later message that was refused or is not delivered yet does not end the watching", () => {
+    // Hermes on #2577: a refused message stays open for Send again. No turn of it runs in the
+    // session, so nothing else would show the watcher that is still running.
+    const messages = [answer(2, "pixel")];
+    for (const state of ["not_sent", "uncertain", "pending"] as const)
+      expect(
+        backgroundCandidates(messages, members, [d({ target: "m-pixel", state })], none),
+      ).toEqual([{ seq: 2, key: "agent:pixel" }]);
+    for (const state of ["sent", "queued"] as const)
+      expect(
+        backgroundCandidates(messages, members, [d({ target: "m-pixel", state })], none),
+      ).toEqual([]);
+  });
+  test("live turns win the slots; the rest wait, oldest answer first", () => {
+    const cands = backgroundCandidates(
+      [answer(2, "pixel"), answer(3, "quill"), answer(4, "ledger"), answer(5, "atlas")],
+      members,
+      [],
+      none,
+    );
+    const free = backgroundViews(cands, new Map());
+    expect([...free.watched.keys()]).toEqual([2, 3, 4]);
+    expect([...free.waiting]).toEqual([5]);
+    const live = new Map([
+      ["dA", { key: "agent:other-1", turn: "t" }],
+      ["dB", { key: "agent:other-2", turn: "t" }],
+    ]);
+    const shared = backgroundViews(cands, live);
+    expect([...shared.watched.keys()]).toEqual([2]);
+    expect([...shared.waiting]).toEqual([3, 4, 5]);
+    // A session a live turn already reads needs no second reader and takes no extra slot.
+    const own = backgroundViews(cands, new Map([["dA", { key: "agent:pixel", turn: "t" }]]));
+    expect([...own.watched.keys()]).toEqual([3, 4]);
+    expect([...own.waiting]).toEqual([5]);
   });
 });
 

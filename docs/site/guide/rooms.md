@@ -94,6 +94,11 @@ now**. The bot's background work is listed under it.
 When the bot has answered, its answer keeps a line saying how many commands and tools it ran,
 with a link to its session, where the full list is.
 
+If the bot left something running in the background (a dev server, a watcher), its newest answer
+keeps listing that work until it has ended. To stop it, open the bot's session. Background work
+shares the three live places described below; a bot that has to wait its turn says "Background
+work may still be running" with a link to its session.
+
 A room shows up to three bots live at a time, and only while the room is on screen. Further bots
 that are working show one status line each; **Open its session** shows everything.
 

@@ -46,6 +46,7 @@ class Session:
         self.history_reads = 0
         self.guards: list = []
         self.files: dict[str, list[str] | None] = {}  # operation id → the files handed over
+        self.native: dict[str, dict] = {}  # session key → the snapshot's `native` block
         monkeypatch.setattr(structured_runtime, "submit_turn", self.submit_turn)
         monkeypatch.setattr(structured_runtime, "snapshot", self.snapshot)
         monkeypatch.setattr(structured_runtime, "history", self.history)
@@ -89,13 +90,15 @@ class Session:
         if self.unreadable:
             raise structured_runtime.StructuredError(503, "journal unavailable")
         turns = list(self.turns.get(key, {}).values())
+        native = {"native": self.native[key]} if key in self.native else {}
         if self.window is None or len(turns) <= self.window:
-            return {"session_key": key, "turns": self._projected(turns)}
+            return {"session_key": key, "turns": self._projected(turns), **native}
         shown = turns[-self.window :]
         return {
             "session_key": key,
             "turns": self._projected(shown),
             "history_before": shown[0]["turn_id"],
+            **native,
         }
 
     def _projected(self, turns):
@@ -1613,6 +1616,35 @@ def test_a_bots_answer_keeps_how_many_commands_and_tools_its_turn_ran(session):
     mine, answer = rooms.page(rid)["messages"]
     assert mine["tools"] is None
     assert answer["text"] == "done" and answer["tools"] == {"count": 3, "more": True}
+
+
+_BG = {"background": True}
+
+
+@pytest.mark.parametrize(
+    ("native", "tools", "want"),
+    [
+        ({"worker": "w1", "background_tasks": [{"task_id": "t"}]}, 2, {"count": 2, **_BG}),
+        ({"worker": "w1", "background_active": True}, 0, {"count": 0, **_BG}),
+        # No live worker: its last word about background work is history, not work.
+        ({"worker": None, "background_active": True}, 0, None),
+        ({"worker": "w1", "background_tasks": [], "background_active": False}, 1, {"count": 1}),
+    ],
+)
+def test_an_answer_says_whether_its_session_still_had_background_work(session, native, tools, want):
+    # #2547: the room page watches a bot's session after its answer only when the session said
+    # background work was running as the answer was read.
+    rid = rooms.create("r")["id"]
+    a = _bot(rid, "pixel")
+    rooms.post(rid, "go", to=[a["id"]])
+    _run(rooms.pass_once())
+    key, op, _ = session.submits[0]
+    session.turns[key][op].update(tools=[{"id": str(i)} for i in range(tools)])
+    session.native[key] = native
+    session.finish(key, op, "done")
+    _run(rooms.pass_once())
+    got = rooms.page(rid)["messages"][-1]["tools"]
+    assert got == (want and {"more": False, **want})
 
 
 def test_an_answer_from_a_turn_without_tools_says_nothing_about_tools(session):

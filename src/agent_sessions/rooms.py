@@ -1179,9 +1179,31 @@ def _reply_text(turn: dict) -> str:
 
 
 def _tools_of(turn: dict) -> dict | None:
-    """How many commands and tools a settled turn ran, as the session lists them."""
+    """How many commands and tools a settled turn ran, as the session lists them, and whether
+    the session reported background work still running when the answer was read
+    (``background``, only when it did: the room page then watches that session until a read
+    reports none)."""
     count = len(turn.get("tools") or [])
-    return {"count": count, "more": bool(turn.get("tools_truncated"))} if count else None
+    left = bool(turn.get(_LEFT_BACKGROUND))
+    if not count and not left:
+        return None
+    out = {"count": count, "more": bool(turn.get("tools_truncated"))}
+    if left:
+        out["background"] = True
+    return out
+
+
+#: Set by `_turn_of` on the turn it returns; never a field of the session's own turn.
+_LEFT_BACKGROUND = "_room_left_background"
+
+
+def _background_now(snap: dict) -> bool:
+    """Whether a session's snapshot reports background work (a live worker with an engine task
+    or a process it started). The page's `hasBackgroundJobs` is the same question."""
+    native = snap.get("native") or {}
+    return bool(
+        native.get("worker") and (native.get("background_tasks") or native.get("background_active"))
+    )
 
 
 def record_reply(did: str, text: str, tools: dict | None = None) -> bool:
@@ -1291,6 +1313,8 @@ async def _turn_of(key: str, op: str) -> tuple[bool, dict | None]:
                 return False, None  # it was there a moment ago: unknown, not absent
     except Exception:  # noqa: BLE001
         return False, None
+    if turn is not None and _background_now(snap):
+        turn = {**turn, _LEFT_BACKGROUND: True}
     return True, turn
 
 

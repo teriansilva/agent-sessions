@@ -67,8 +67,9 @@ export interface RoomMessage {
   addressed?: string[] | null;
   attachments?: RoomFile[];
   /** A bot's answer: the commands and tools its turn ran (`more`: the session listed only its
-   *  newest ones); null when there were none or it is not known. */
-  tools?: { count: number; more: boolean } | null;
+   *  newest ones); null when there were none or it is not known. `background`: the session
+   *  reported background work still running when the answer was read. */
+  tools?: { count: number; more: boolean; background?: boolean } | null;
 }
 
 export interface Room {

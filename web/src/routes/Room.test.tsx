@@ -35,6 +35,15 @@ vi.mock("../components/rooms/BotTurn", () => ({
   ),
 }));
 import { api } from "../lib/api";
+vi.mock("../components/rooms/BotBackground", () => ({
+  BotBackground: ({ sessionKey, onNone }: { sessionKey: string; onNone: () => void }) => (
+    <div data-testid="room-bot-background" data-session={sessionKey}>
+      <button type="button" onClick={onNone}>
+        reports none
+      </button>
+    </div>
+  ),
+}));
 const mocked = vi.mocked(api);
 
 const RID = "0123456789abcdef0123456789abcdef";
@@ -546,6 +555,89 @@ test("a bot's finished answer keeps the count of what it ran, with a way to its 
     "/s/claude/7c1e1a00-5b2d-4c8e-9f31-0a6d2e8b4001",
   );
   expect(screen.getAllByTestId("room-tools")).toHaveLength(1); // not on the operator's message
+});
+
+// ── Background work after an answer (#2547) ─────────────────────────────────────────────────
+
+const leftRunning = (seq: number, dispatch: string): RoomMessage => ({
+  ...msg(seq, PIXEL, "Started the watcher.", dispatch),
+  tools: { count: 1, more: false, background: true },
+});
+
+test("an answer that left background work running is watched until a read reports none", async () => {
+  const done = disp({ state: "answered", reply_seq: 2 });
+  open(room(), pageOf([msg(1, ME, "@pixel hello"), leftRunning(2, "d_1")], [done]));
+  const strip = await screen.findByTestId("room-bot-background");
+  expect(strip).toHaveAttribute("data-session", "claude:7c1e1a00-5b2d-4c8e-9f31-0a6d2e8b4001");
+  expect(strip.closest("[data-seq]")).toHaveAttribute("data-seq", "2");
+  await userEvent.click(within(strip).getByRole("button", { name: "reports none" }));
+  expect(screen.queryByTestId("room-bot-background")).toBeNull();
+  await poll(); // a later poll of the same answer does not bring it back
+  expect(screen.queryByTestId("room-bot-background")).toBeNull();
+});
+
+test("only the bot's newest answer is watched, and not while it works on a new message", async () => {
+  const first = disp({ id: "d_1", state: "answered", reply_seq: 2 });
+  const second = disp({ id: "d_2", seq: 3, state: "sent", turn: "turn-2" });
+  open(
+    room({ dispatches: [second] }),
+    pageOf([msg(1, ME, "@pixel hello"), leftRunning(2, "d_1"), msg(3, ME, "@pixel more")], [first, second]),
+  );
+  expect(await screen.findByTestId("room-bot-turn")).toBeInTheDocument(); // the live view owns it
+  expect(screen.queryByTestId("room-bot-background")).toBeNull();
+});
+
+test("a later message the bot refused does not hide background work that still runs", async () => {
+  // Hermes on #2577: answer → watcher running → the next message is refused (and stays open
+  // for Send again). The watcher is still shown, through later polls, until a read reports none.
+  const first = disp({ id: "d_1", state: "answered", reply_seq: 2 });
+  const refused = disp({ id: "d_2", seq: 3, state: "not_sent", reason: "The session is stopped." });
+  open(
+    room({ dispatches: [refused] }),
+    pageOf([msg(1, ME, "@pixel hello"), leftRunning(2, "d_1"), msg(3, ME, "@pixel more")], [first, refused]),
+  );
+  await waitFor(() => expect(document.querySelector('[data-dispatch="not_sent"]')).not.toBeNull());
+  const strip = await screen.findByTestId("room-bot-background");
+  expect(strip.closest("[data-seq]")).toHaveAttribute("data-seq", "2");
+  expect(screen.queryByTestId("room-bot-turn")).toBeNull();
+  await poll();
+  await poll();
+  expect(screen.getByTestId("room-bot-background")).toBeInTheDocument();
+  await userEvent.click(within(screen.getByTestId("room-bot-background")).getByRole("button", { name: "reports none" }));
+  expect(screen.queryByTestId("room-bot-background")).toBeNull();
+  expect(document.querySelector('[data-dispatch="not_sent"]')).not.toBeNull(); // Send again stays
+});
+
+test("a hidden tab watches no background work; it is read again when the room is looked at", async () => {
+  const done = disp({ state: "answered", reply_seq: 2 });
+  open(room(), pageOf([msg(1, ME, "@pixel hello"), leftRunning(2, "d_1")], [done]));
+  await screen.findByTestId("room-bot-background");
+  const hide = (hidden: boolean) =>
+    act(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  try {
+    hide(true);
+    expect(screen.queryByTestId("room-bot-background")).toBeNull();
+    hide(false);
+    expect(await screen.findByTestId("room-bot-background")).toBeInTheDocument();
+  } finally {
+    hide(false);
+  }
+});
+
+test("an answer that left nothing running is not watched", async () => {
+  const done = disp({ state: "answered", reply_seq: 2 });
+  open(
+    room(),
+    pageOf(
+      [msg(1, ME, "@pixel hello"), { ...msg(2, PIXEL, "Done.", "d_1"), tools: { count: 3, more: false } }],
+      [done],
+    ),
+  );
+  await screen.findByTestId("room-tools");
+  expect(screen.queryByTestId("room-bot-background")).toBeNull();
 });
 
 test("after archive and restore the bot still says what its session says about approvals", async () => {

@@ -1940,8 +1940,8 @@ export const api = {
       // Started from a specialist (#1693): re-validated and reserved by the server.
       ...(specialist ? { specialist: { id: specialist.id, version: specialist.version } } : {}),
     }),
-  structuredSnapshot: (key: string) =>
-    getJsonWithDetail<StructuredSnapshot>(structuredPath(key)),
+  structuredSnapshot: (key: string, signal?: AbortSignal) =>
+    getJsonWithDetail<StructuredSnapshot>(structuredPath(key), signal),
   /** Hand an API session back to HQ (#2397): compare-and-set on the driver's generation, so a
    *  stale view gets a 409 and reloads. Answers the new driver. */
   handBackDriver: (key: string, generation: number) =>

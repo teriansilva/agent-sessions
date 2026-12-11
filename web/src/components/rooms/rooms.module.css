@@ -255,6 +255,11 @@
 .did a {
   color: inherit;
 }
+/* Background work a bot's session still runs after its answer: the API chat's own strip. */
+.background {
+  margin-top: var(--sp-2);
+  min-width: 0;
+}
 .msgFiles {
   display: flex;
   flex-wrap: wrap;

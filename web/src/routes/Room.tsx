@@ -22,6 +22,7 @@ import { Loader } from "../components/hud/Loader";
 import { Stamp } from "../components/hud/Meters";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { AddBot } from "../components/rooms/AddBot";
+import { BotBackground } from "../components/rooms/BotBackground";
 import { BotTurn } from "../components/rooms/BotTurn";
 import { PeopleList } from "../components/rooms/PeopleList";
 import { RoomComposer } from "../components/rooms/RoomComposer";
@@ -37,6 +38,8 @@ import {
   dispatchLine,
   isOpen,
   isPicture,
+  backgroundCandidates,
+  backgroundViews,
   liveViews,
   mergeDispatches,
   mergeMessages,
@@ -277,6 +280,21 @@ function RoomBody({ roomId }: { roomId: string }) {
     [hidden, open, names],
   );
 
+  // Background work that outlived an answer (#2547): watched per bot (its newest answer only),
+  // in the session slots live turns leave free, until a read reports none. Nothing while hidden.
+  const [released, setReleased] = useState<ReadonlySet<number>>(() => new Set());
+  const release = useCallback(
+    (seq: number) => setReleased((have) => (have.has(seq) ? have : new Set(have).add(seq))),
+    [],
+  );
+  const background = useMemo(
+    () =>
+      hidden || room?.archived
+        ? { watched: new Map<number, string>(), waiting: new Set<number>() }
+        : backgroundViews(backgroundCandidates(messages, names, open, released), live),
+    [hidden, room?.archived, messages, names, open, released, live],
+  );
+
   const archived = !!room?.archived;
   const canAddress = addressable(room);
 
@@ -499,6 +517,23 @@ function RoomBody({ roomId }: { roomId: string }) {
                       </p>
                     )}
                     {m.text && <p className={styles.txt}>{m.text}</p>}
+                    {background.watched.has(m.seq) && (
+                      <BotBackground
+                        sessionKey={background.watched.get(m.seq)!}
+                        onNone={() => release(m.seq)}
+                      />
+                    )}
+                    {background.waiting.has(m.seq) && (
+                      <p className={styles.did} data-testid="room-background-waiting">
+                        Background work may still be running
+                        {session && (
+                          <>
+                            {" · "}
+                            <Link to={session}>Open its session</Link>
+                          </>
+                        )}
+                      </p>
+                    )}
                     {!!m.attachments?.length && (
                       <div className={styles.msgFiles} data-testid="room-files">
                         {m.attachments.map((f) =>

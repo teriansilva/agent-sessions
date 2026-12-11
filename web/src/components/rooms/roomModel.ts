@@ -169,6 +169,68 @@ export function liveViews(
   return out;
 }
 
+/** How often a bot's session is read for background work that outlived its answer (#2547). */
+export const BACKGROUND_READ_MS = 15_000;
+
+/** A bot's answer whose session may still have background work running. */
+export interface BackgroundCandidate {
+  /** The answer's sequence number: what a release is remembered by. */
+  seq: number;
+  key: string;
+}
+
+/** The sessions to watch for background work after their answer (#2547): a bot's NEWEST answer
+ *  among the loaded messages, when it says the session still had background work and no later
+ *  read has said "none" (`released`). Never one per historical answer. A bot that left, has no
+ *  session, or whose session took a new message (sent or queued) is not a candidate: its live
+ *  turn owns the session.
+ *  Oldest answer first. */
+export function backgroundCandidates(
+  messages: readonly RoomMessage[],
+  members: ReadonlyMap<string, RoomMember>,
+  open: readonly RoomDispatch[],
+  released: ReadonlySet<number>,
+): BackgroundCandidate[] {
+  const newest = new Map<string, RoomMessage>();
+  for (const m of messages)
+    if (m.dispatch && (newest.get(m.author)?.seq ?? -1) < m.seq) newest.set(m.author, m);
+  // Only a message the session ADMITTED hands the session to a live turn. One that was refused
+  // (it stays open for Send again), is uncertain or has not been delivered yet runs nothing
+  // there, so the work the last answer left is still shown.
+  const busy = new Set(
+    open.filter((d) => d.state === "sent" || d.state === "queued").map((d) => d.target),
+  );
+  const out: BackgroundCandidate[] = [];
+  for (const [author, m] of newest) {
+    const member = members.get(author);
+    if (!m.tools?.background || released.has(m.seq) || busy.has(author)) continue;
+    if (!member || member.kind !== "bot" || member.left || !member.session_key) continue;
+    out.push({ seq: m.seq, key: member.session_key });
+  }
+  return out.sort((a, b) => a.seq - b.seq);
+}
+
+/** Who gets the session slots live turns left free (#2547): live turns always win; the
+ *  background-only sessions take what is left of `max`, oldest answer first. `watched`: answer
+ *  → session read now. `waiting`: answers whose session is read when a slot frees. */
+export function backgroundViews(
+  candidates: readonly BackgroundCandidate[],
+  live: ReadonlyMap<string, { key: string; turn: string }>,
+  max: number = LIVE_VIEWS_MAX,
+): { watched: Map<number, string>; waiting: Set<number> } {
+  const taken = new Set([...live.values()].map((v) => v.key));
+  const watched = new Map<number, string>();
+  const waiting = new Set<number>();
+  for (const c of candidates) {
+    if (taken.has(c.key)) continue; // its live view shows the strip already
+    if (taken.size < max) {
+      taken.add(c.key);
+      watched.set(c.seq, c.key);
+    } else waiting.add(c.seq);
+  }
+  return { watched, waiting };
+}
+
 /** "12 commands & tools" under a bot's answer, in the API chat's own words; null for none. */
 export function toolsLine(message: RoomMessage): string | null {
   const t = message.tools;
