@@ -232,6 +232,19 @@
   text-transform: uppercase;
   color: var(--text-1);
 }
+/* A section heading with its one action (Usage → Refresh): the action sits at the right end and
+   wraps under the heading rather than squeezing it at 320 px. */
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-2);
+}
+.sectionHead h2 {
+  margin: 0;
+}
 .section h2::before {
   content: "";
   flex: none;

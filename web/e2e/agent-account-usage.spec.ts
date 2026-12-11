@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { agentPath } from "../src/routes/settingsTabs";
+import { TOUCH_FLOOR } from "./touchTarget";
 
 // Every quota of every account (#2331), in a real browser: an agent's Usage section shows every
 // window of the account its NEW sessions start on, with that account's name and email; the
@@ -216,4 +217,99 @@ test("at 320px every window still fits: label, bar and figure, nothing pushed si
   expect(bad).toEqual([]);
   const meter = usage.locator('[data-window="session"] [role=meter]');
   expect((await meter.boundingBox())!.width).toBeGreaterThan(100);
+});
+
+// Refresh in the Usage section (red on origin/main: there was no button, though "Not asked yet"
+// already pointed at one). One press asks the server's sweep; the answer re-reads the Usage
+// section AND the Accounts rows, which come from the same snapshot. A 409 (a sweep is already
+// running) waits for that sweep and shows what it stored, never an error.
+for (const busy of [false, true]) {
+  test(`Refresh asks every account and both sections follow${busy ? " (a sweep was already running: 409)" : ""}`, async ({ page }) => {
+    await mock(page);
+    let after = false;
+    let posts = 0;
+    let reads = 0;
+    const answer = (refreshing: boolean) => {
+      const def = after ? row("default", "Default login", "op@work.example", [4, 100, 60], "max_5x") : ROWS.default;
+      const personal = after ? row("a-11111111", "Personal", "op@personal.example", [20, 95, 44], "max_20x") : ROWS["a-11111111"];
+      return {
+        budgets: { threshold_pct: 90, notify: true, engines: {} },
+        agents: [def],
+        accounts: { [CLAUDE.id]: [{ ...def, active: true }, { ...personal, active: false }] },
+        refreshing,
+      };
+    };
+    await page.route("**/api/agents/usage**", async (r) => {
+      if (r.request().method() === "POST") {
+        posts++;
+        if (busy) {
+          // The running sweep stores its figures while the page waits.
+          setTimeout(() => (after = true), 300);
+          return r.fulfill({ status: 409, json: { detail: "a usage refresh is already running" } });
+        }
+        await new Promise((res) => setTimeout(res, 400)); // long enough to see "Refreshing…"
+        after = true;
+        return r.fulfill({ json: answer(false) });
+      }
+      reads++;
+      return r.fulfill({ json: answer(busy && !after) });
+    });
+    await page.goto(agentPath(CLAUDE.id));
+    const usage = usageSection(page);
+    const personal = accountsSection(page).getByTestId("account-a-11111111");
+    await expect(usage.locator('[data-window="session"]')).toContainText("3%");
+    await expect(personal.locator('[data-window="week (all models)"]')).toContainText("91%");
+    const button = usage.getByRole("button", { name: "Refresh", exact: true });
+    const box = (await button.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+    const readsBefore = reads;
+    await button.click();
+    await expect(usage.getByRole("button", { name: "Refreshing…" })).toBeDisabled();
+    await expect(usage.locator('[data-window="session"]')).toContainText("4%");
+    await expect(usage.locator('[data-window="week (Fable)"]')).toContainText("60%");
+    await expect(personal.locator('[data-window="week (all models)"]')).toContainText("95%");
+    await expect(usage.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
+    await expect(usage.getByRole("alert")).toHaveCount(0);
+    expect(posts).toBe(1);
+    if (busy) expect(reads).toBeGreaterThan(readsBefore);
+    const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(sideways).toBeLessThanOrEqual(1);
+  });
+}
+
+// Hermes on #2579: a read that fails while Refresh waits for a running sweep (a phone changing
+// networks) is shown like any refresh error, and Refresh is usable again: never stuck on
+// "Refreshing…" until a reload. The retry then succeeds.
+test("a failed read while waiting for a running sweep says so and leaves Refresh usable", async ({ page }) => {
+  await mock(page);
+  let failNextRead = false;
+  let posts = 0;
+  await page.route("**/api/agents/usage**", (r) => {
+    if (r.request().method() === "POST") posts++;
+    // The second Refresh's sweep stores new figures.
+    const def = posts > 1 ? row("default", "Default login", "op@work.example", [9, 100, 60], "max_5x") : ROWS.default;
+    const snap = { budgets: { threshold_pct: 90, notify: true, engines: {} }, agents: [def], accounts: { [CLAUDE.id]: [{ ...def, active: true }] } };
+    if (r.request().method() === "POST") {
+      if (posts === 1) {
+        failNextRead = true;
+        return r.fulfill({ status: 409, json: { detail: "a usage refresh is already running" } });
+      }
+      return r.fulfill({ json: snap });
+    }
+    if (failNextRead) {
+      failNextRead = false;
+      return r.fulfill({ status: 503, json: { detail: "the usage read failed" } });
+    }
+    return r.fulfill({ json: { ...snap, refreshing: false } });
+  });
+  await page.goto(agentPath(CLAUDE.id));
+  const usage = usageSection(page);
+  await expect(usage.locator('[data-window="session"]')).toContainText("3%");
+  await usage.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(usage.getByRole("alert")).toContainText("503");
+  await expect(usage.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
+  await usage.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(usage.locator('[data-window="session"]')).toContainText("9%");
+  await expect(usage.getByRole("alert")).toHaveCount(0);
+  expect(posts).toBe(2);
 });

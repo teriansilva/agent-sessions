@@ -43,6 +43,13 @@ const CLOSED_BY_OPERATOR = 4000; // this terminal closed it: end now, no grace
 const ENDED = new Set([SERVER_ENDED, CLOSED, REFUSED, 1005]);
 /** The server keeps a lost sign-in this long (`GRACE_SECONDS`); past it, reconnecting is moot. */
 const GRACE_MS = 300_000;
+/** "Send to sign-in" writes the code, waits this long, then writes Enter on its own. Claude's
+ *  `setup-token` is an Ink prompt: a code and its `\r` arriving in one PTY read are taken as one
+ *  paste and the Enter is swallowed, so the operator had to press Enter again. The composer's
+ *  Enter waits 60 ms (120 ms after an attachment) for the same reason (#180/#226, `Compose.tsx`);
+ *  this frame also crosses the sign-in relay and its PTY write on a phone link, so it takes the
+ *  longer 120 ms. Still well under anything a person notices after pressing a button. */
+const ENTER_AFTER_CODE_MS = 120;
 
 export function SignInTerminal({ target, onEnded }: { target: SignInTarget; onEnded: () => void }) {
   const { socketPath } = target;
@@ -53,6 +60,7 @@ export function SignInTerminal({ target, onEnded }: { target: SignInTarget; onEn
   const node = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
   const sendLine = useRef<(text: string) => boolean>(() => false);
+  const enterTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const refitSoon = useRef<() => void>(() => {});
   const close = useRef(onEnded);
   const [link, setLink] = useState<string | null>(null);
@@ -190,7 +198,15 @@ export function SignInTerminal({ target, onEnded }: { target: SignInTarget; onEn
         socket.send(new TextEncoder().encode(data));
         return true;
       };
-      sendLine.current = text => send(text + "\r");
+      // The code, then Enter as a separate, later write (see ENTER_AFTER_CODE_MS). The Enter goes
+      // only to the socket that took the code: after a reconnect it would submit an empty line.
+      sendLine.current = text => {
+        const took = socket;
+        if (!send(text)) return false;
+        clearTimeout(enterTimer.current);
+        enterTimer.current = setTimeout(() => { if (alive && socket === took) send("\r"); }, ENTER_AFTER_CODE_MS);
+        return true;
+      };
       sendRaw.current = send;
       term.onData(data => { send(data); });
       observer = new ResizeObserver(resize);
@@ -201,7 +217,7 @@ export function SignInTerminal({ target, onEnded }: { target: SignInTarget; onEn
       alive = false;
       sendLine.current = () => false;
       sendRaw.current = () => false;
-      clearTimeout(start); clearTimeout(fitTimer); clearTimeout(retryTimer);
+      clearTimeout(start); clearTimeout(fitTimer); clearTimeout(retryTimer); clearTimeout(enterTimer.current);
       document.removeEventListener("visibilitychange", reconnect);
       window.removeEventListener("online", reconnect);
       // An explicit close ends the sign-in at once, with no grace window. A 4000 close only

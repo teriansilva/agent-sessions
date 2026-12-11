@@ -171,20 +171,24 @@ class Report:
 
 
 _PROBE_PROVIDER = contextvars.ContextVar("usage_probe_provider", default=None)
-#: The account a probe asks about (#2331): ``(recipe, home)``, or None for the default login.
+#: The account a probe asks about (#2331): ``(recipe, home, token)``, or None for the default
+#: login. ``token`` is the account's stored long-lived token (#2515) or None.
 _PROBE_ACCOUNT = contextvars.ContextVar("usage_probe_account", default=None)
 
 
 @contextlib.contextmanager
-def _account_scope(recipe, home: Path):
+def _account_scope(recipe, home: Path, login_token: str | None = None):
     """Run the probes inside this block on one account's login. The environment is the one every
-    launch on that account gets (`agent_accounts.launch_env`): its home variable set, and the
-    credential variables that would outrank the login removed."""
-    token = _PROBE_ACCOUNT.set((recipe, home))
+    launch on that account gets (`agent_accounts.launch_env`): its home variable set, the
+    credential variables that would outrank the login removed, and the account's stored long-lived
+    token (#2515) set. An account BattleLab signed in holds ONLY that token (its home has no
+    vendor login), so a probe without it asks a signed-out home. The token lives in this context
+    and the child's environment only: never in a report, an error or a log."""
+    scope = _PROBE_ACCOUNT.set((recipe, home, login_token))
     try:
         yield
     finally:
-        _PROBE_ACCOUNT.reset(token)
+        _PROBE_ACCOUNT.reset(scope)
 
 
 def account_key(engine: str, account_id: str) -> str:
@@ -260,7 +264,15 @@ def _run(
             if account is not None:
                 from . import agent_accounts
 
-                env = agent_accounts.launch_env(account[0], account[1], env)
+                env = agent_accounts.launch_env(account[0], account[1], env, account[2])
+            elif prov is not None:
+                # The default login, as its sessions run on it (#2515): a stored long-lived token
+                # set and what would outrank it cleared; with no token, nothing changes.
+                from . import agent_accounts, agent_tokens
+
+                found = agent_tokens.default_token(prov)
+                if found is not None:
+                    env = agent_accounts.default_token_env(found[0], env, found[1])
             proc = subprocess.Popen(  # noqa: S603 — literal argv, no shell, bounded
                 argv,
                 env=env,
@@ -571,7 +583,120 @@ def probe_claude(binary: str | None = None, *, engine: str | None = None) -> Rep
         # A signed-out home prints a cost summary for `/usage`, not a quota: say what is wrong
         # rather than "no quota lines". The last good figures are kept as for any failed read.
         report.error = f"{_binary_name(engine)} is not signed in"
+    elif not report.windows and code == 0 and claude_token_login(out):
+        # A long-lived token login (#2515) is inference-scoped: `/usage` prints a cost summary and
+        # no quota lines. The vendor still states the quota on every model reply, so one tiny
+        # Haiku turn reads it from its `rate_limit_event`. This costs a few tokens per sweep.
+        _, turn = _run([exe, *CLAUDE_RATE_LIMIT_ARGS])
+        windows = parse_claude_rate_limit_event(turn)
+        if windows:
+            report.windows = windows
+            report.error = None
+        else:
+            report.error = "no quota lines in output, and no rate-limit figures in a one-turn read"
     return report
+
+
+def claude_token_login(text: str) -> bool:
+    """Whether ``claude auth status`` says this login is a long-lived token (``authMethod:
+    oauth_token``, measured on 2.1.337 with ``CLAUDE_CODE_OAUTH_TOKEN`` set). Anything
+    unparseable: False."""
+    start = text.find("{")
+    if start < 0:
+        return False
+    try:
+        doc = json.loads(text[start:])
+    except ValueError:
+        return False
+    return (
+        isinstance(doc, dict)
+        and doc.get("loggedIn") is True
+        and doc.get("authMethod") == "oauth_token"
+    )
+
+
+#: The token login's quota read (#2515): one Haiku turn of one fixed sentence, as small as the CLI
+#: allows. No transcript (`--no-session-persistence`), no tools (`--tools ""`), no MCP server
+#: (`--strict-mcp-config` with none named), no settings files (so no hooks) and no skills or
+#: commands. Measured on 2.1.337: about $0.0007 of Haiku per run. Only the `rate_limit_event`
+#: line of its `stream-json` output is read; the reply itself is never looked at.
+CLAUDE_RATE_LIMIT_PROMPT = "Reply with the single word ok."
+CLAUDE_RATE_LIMIT_ARGS = (
+    "--no-session-persistence",
+    "-p",
+    CLAUDE_RATE_LIMIT_PROMPT,
+    "--model",
+    "haiku",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--max-turns",
+    "1",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "",
+    "--disable-slash-commands",
+)
+
+#: ``unifiedWindows`` key → the label `/usage` gives the same window, so a token login's rows
+#: read like a vendor login's ("Current session", "Current week (all models)"). Keys the vendor
+#: adds later are skipped until they are named here.
+_CLAUDE_UNIFIED_WINDOWS = (
+    ("five_hour", "session"),
+    ("seven_day", "week (all models)"),
+    ("seven_day_opus", "week (Opus)"),
+    ("seven_day_sonnet", "week (Sonnet)"),
+)
+
+
+def parse_claude_rate_limit_event(text: str) -> list[Window]:
+    """The quota windows of the LAST ``rate_limit_event`` in ``claude -p --output-format
+    stream-json --verbose`` output.
+
+    Measured 2026-12-11 on 2.1.337: ``{"type": "rate_limit_event", "rate_limit_info": {...,
+    "unifiedWindows": {"seven_day": {"utilization": 1, "resetsAt": 1797170400, ...}}}}``.
+    ``utilization`` is a FRACTION: the same login read 100% on `/usage` and ``utilization: 1``
+    (and ``status: rejected``) here. A record without ``unifiedWindows`` gives its top-level
+    ``rateLimitType`` / ``utilization`` as one window. Vendor output is untrusted: every value
+    goes through `_pct` / `_epoch`, and a line that is not a JSON object is skipped."""
+    info = None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("{") or "rate_limit_event" not in line:
+            continue
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(doc, dict) and doc.get("type") == "rate_limit_event":
+            candidate = doc.get("rate_limit_info")
+            if isinstance(candidate, dict):
+                info = candidate
+    if info is None:
+        return []
+
+    def window(label: str, entry: object) -> Window | None:
+        if not isinstance(entry, dict):
+            return None
+        util = entry.get("utilization")
+        if not isinstance(util, int | float):
+            return None
+        fraction = _pct(util)  # bools, NaN, ±inf, negatives and huge ints refused here
+        pct = None if fraction is None else _pct(fraction * 100.0)
+        if pct is None:
+            return None
+        return Window(label=label, used_pct=pct, resets_at=_epoch(entry.get("resetsAt")))
+
+    unified = info.get("unifiedWindows")
+    if isinstance(unified, dict):
+        found = [window(label, unified.get(key)) for key, label in _CLAUDE_UNIFIED_WINDOWS]
+    else:
+        names = dict(_CLAUDE_UNIFIED_WINDOWS)
+        kind = info.get("rateLimitType")
+        found = [window(names[kind], info)] if isinstance(kind, str) and kind in names else []
+    return [w for w in found if w is not None]
 
 
 def claude_signed_out(text: str) -> bool:
@@ -1691,7 +1816,9 @@ def _ask_account(engine: str, reporter, pool: dict, account: dict) -> Report:
         found = [str(exc)]
     if found:
         return Report(engine=engine, source=SOURCE_PLAN, at=time.time(), error=found[0][:200])
-    with _probe_scope(engine), _account_scope(rec, home):
+    from . import agent_tokens
+
+    with _probe_scope(engine), _account_scope(rec, home, agent_tokens.load(engine, account["id"])):
         return reporter()  # type: ignore[operator]
 
 

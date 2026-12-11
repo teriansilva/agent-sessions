@@ -238,7 +238,15 @@ function useAgentBudgets() {
     const run = chain.current.then(
       async () => {
         try {
-          setUsage(await api.agentUsageRefresh());
+          try {
+            setUsage(await api.agentUsageRefresh());
+          } catch (e) {
+            if (!(e instanceof ApiError && e.status === 409)) throw e;
+            // A sweep is already running (the background loop, or another tab): its answer is the
+            // one asked for. Wait for it, then read what it stored. A failed read while waiting
+            // is this refresh's error like any other (Hermes on #2579).
+            setUsage(await settledUsage());
+          }
         } catch (e) {
           setErr(e instanceof Error ? e.message : "could not refresh");
         }
@@ -246,8 +254,11 @@ function useAgentBudgets() {
       () => undefined,
     );
     chain.current = run;
-    await run;
-    setBusy(false);
+    try {
+      await run;
+    } finally {
+      setBusy(false);
+    }
   }
 
   return {
@@ -273,6 +284,23 @@ function useAgentBudgets() {
 }
 
 type Budgets = ReturnType<typeof useAgentBudgets>;
+
+/** How often, and for how long, a Refresh that found a sweep already running re-reads the
+ *  snapshot. A sweep asks every agent and account, each probe bounded at 90 s server-side; past
+ *  the cap the last read is shown and the next Refresh asks again. */
+const SWEEP_POLL_MS = 2_000;
+const SWEEP_WAIT_MS = 300_000;
+
+/** The usage snapshot once the running sweep has finished (`refreshing` false), or the last read
+ *  when it runs longer than `SWEEP_WAIT_MS`. Reads only; never starts a probe. */
+async function settledUsage(): Promise<AgentUsageResponse> {
+  const until = Date.now() + SWEEP_WAIT_MS;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, SWEEP_POLL_MS));
+    const snap = await api.agentUsage();
+    if (!snap.refreshing || Date.now() >= until) return snap;
+  }
+}
 
 /** The alert threshold, the notify switch and "Ask the agents" — global, so on Agents › Defaults
  *  (#1408), not repeated on every agent. */
@@ -952,7 +980,21 @@ export function AgentDetail({ id }: { id: string }) {
       )}
 
       <section className={`${styles.section} ${a.wide}`} aria-labelledby="agent-usage-h">
-        <h2 id="agent-usage-h">Usage</h2>
+        <div className={styles.sectionHead}>
+          <h2 id="agent-usage-h">Usage</h2>
+          {d.kind === "agent" && (
+            // Asks every agent and every account now (the background sweep's 15 min otherwise);
+            // the Accounts rows below are from the same snapshot, so they follow.
+            <button
+              type="button"
+              className={button.ghost}
+              onClick={() => void b.refresh()}
+              disabled={b.busy}
+            >
+              {b.busy ? "Refreshing…" : "Refresh"}
+            </button>
+          )}
+        </div>
         {usage && info ? (
           <>
             {/* Whose quota (#2331): the account new sessions start on, every window it has. */}

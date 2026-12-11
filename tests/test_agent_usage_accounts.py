@@ -547,3 +547,258 @@ def test_an_unreadable_status_is_not_a_sign_out_verdict():
     assert au.claude_signed_out("garbage {not json") is False
     assert au.claude_signed_out(json.dumps({"loggedIn": True})) is False
     assert au.claude_signed_out(json.dumps({"loggedIn": False})) is True
+
+
+# --- a login BattleLab signed in holds only a long-lived token (#2515) ---------------------------
+
+TOKEN_RECIPE = agent_accounts.Recipe(
+    kind="fixture-token-home",
+    home_env="AGENT_HOME",
+    default_home="~/.agent",
+    private=("login.json",),
+    shared_dirs=("sessions",),
+    shared_files=(),
+    clear_env=("AGENT_PLAIN_CLEARED", "AGENT_TOKEN"),
+    login=("login",),
+    status=("login", "status"),
+    token_login=("mint-token",),
+    token_env="AGENT_TOKEN",
+)
+TOKEN = "sk-ant-oat01-" + "A1b2_C3-" * 12
+
+
+def test_an_account_probe_carries_the_accounts_stored_token(tmp_path, monkeypatch):
+    """Measured 2026-12-11: an account signed in through BattleLab has no vendor login in its home,
+    only the sealed token. Without the token in the probe's environment `auth status` said
+    `loggedIn: false` and the row read "claude is not signed in"."""
+    monkeypatch.setenv("AGENT_TOKEN", "an-inherited-one-that-would-outrank-it")
+    seen = _capture_env(monkeypatch)
+    home = tmp_path / "a-1"
+    with au._account_scope(TOKEN_RECIPE, home, TOKEN):
+        au._run(["/bin/true"])
+    assert seen[0]["AGENT_HOME"] == str(home)
+    assert seen[0]["AGENT_TOKEN"] == TOKEN
+
+
+def test_the_sweep_hands_each_account_its_own_token_and_never_reports_it(tmp_path, monkeypatch):
+    from agent_sessions import agent_tokens
+
+    monkeypatch.setenv("AGENT_SESSIONS_TEMPLATE_SECRETS_KEY", str(tmp_path / "keys" / "k.key"))
+    agent_tokens.save("claude", "a-1", TOKEN)  # a-2 holds none
+    monkeypatch.setattr(agent_accounts, "problems", lambda rec, home, shared: [])
+    pool = {**_pool(), "recipe": TOKEN_RECIPE}
+    monkeypatch.setattr(au, "account_pools", lambda engines=None: {"claude": pool})
+    handed = {}
+
+    def reporter():
+        acc = au._PROBE_ACCOUNT.get()
+        if acc is not None:
+            handed[acc[1].name] = acc[2]
+        return _plan(5.0)
+
+    monkeypatch.setitem(au.REPORTERS, "claude", reporter)
+    store = tmp_path / "usage.json"
+    au.refresh(path=store, engines=["claude"], budgets=BUDGETS)
+    assert handed == {"a-1": TOKEN, "a-2": None}
+    assert TOKEN not in store.read_text()
+
+
+def test_the_default_logins_probe_carries_its_stored_token(tmp_path, monkeypatch):
+    """The default login, as its sessions run on it (`default_token_env`): the token set, what
+    would outrank it cleared, the home variable never introduced."""
+    from agent_sessions import agent_tokens
+    from agent_sessions.plugins import kinds
+
+    monkeypatch.setitem(
+        kinds.ACCOUNT_RECIPES,
+        "fixture-token-home",
+        {
+            "home_env": "AGENT_HOME",
+            "default_home": "~/.agent",
+            "private": ("login.json",),
+            "shared_dirs": ("sessions",),
+            "shared_files": (),
+            "clear_env": ("AGENT_PLAIN_CLEARED", "AGENT_TOKEN"),
+            "login": ("login",),
+            "status": ("login", "status"),
+            "token_login": ("mint-token",),
+            "token_env": "AGENT_TOKEN",
+        },
+    )
+    monkeypatch.setenv("AGENT_SESSIONS_TEMPLATE_SECRETS_KEY", str(tmp_path / "keys" / "k.key"))
+    monkeypatch.setenv("AGENT_PLAIN_CLEARED", "would-outrank-the-token")
+    monkeypatch.delenv("AGENT_HOME", raising=False)
+    prov = SimpleNamespace(
+        engine_id="claude", manifest=SimpleNamespace(accounts_kind="fixture-token-home")
+    )
+    monkeypatch.setattr(au.admission, "acquire_sessionless", lambda p: _NoGuard())
+    monkeypatch.setattr(au, "self_update_off", lambda p: {})
+    seen = _capture_env(monkeypatch)
+
+    scope = au._PROBE_PROVIDER.set(prov)
+    try:
+        au._run(["/bin/true"])  # no token stored yet: unchanged
+        agent_tokens.save("claude", "default", TOKEN)
+        au._run(["/bin/true"])
+    finally:
+        au._PROBE_PROVIDER.reset(scope)
+    assert (
+        "AGENT_TOKEN" not in seen[0] and seen[0]["AGENT_PLAIN_CLEARED"] == "would-outrank-the-token"
+    )
+    assert seen[1]["AGENT_TOKEN"] == TOKEN
+    assert "AGENT_PLAIN_CLEARED" not in seen[1]
+    assert "AGENT_HOME" not in seen[1]
+
+
+class _NoGuard:
+    reason = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+TOKEN_STATUS = json.dumps(
+    {
+        "loggedIn": True,
+        "authMethod": "oauth_token",
+        "apiProvider": "firstParty",
+        "loginExpiresAt": None,
+    }
+)
+COST_SUMMARY = "Estimated cost:        $0.0000\nUsage:                 0 input, 0 output\n"
+
+
+def _token_login_run(turn: str, calls: list):
+    def fake_run(argv, **kw):
+        calls.append(list(argv))
+        if "/usage" in argv:
+            return 0, COST_SUMMARY
+        if "auth" in argv:
+            return 0, TOKEN_STATUS
+        return 0, turn
+
+    return fake_run
+
+
+def test_a_token_login_reads_its_quota_from_one_haiku_turn(monkeypatch):
+    """Measured on 2.1.337: a token login's `/usage` is a cost summary, but a one-turn reply's
+    `rate_limit_event` states the quota. `utilization` is a fraction (1 ↔ 100% on `/usage`)."""
+    calls: list = []
+    turn = (FIXTURES / "claude-token-rate-limit.jsonl").read_text()
+    monkeypatch.setattr(au, "_run", _token_login_run(turn, calls))
+    rep = au.probe_claude(binary="/opt/claude", engine="claude")
+    assert [(w.label, w.used_pct, w.resets_at) for w in rep.windows] == [
+        ("week (all models)", 42.0, 1797462000.0)
+    ]
+    assert rep.error is None
+    assert rep.email is None  # a token login reports none; the UI shows the account's label
+    # Literal argv, the bounded one-turn read last; nothing but the fixed sentence is sent.
+    assert calls[-1] == ["/opt/claude", *au.CLAUDE_RATE_LIMIT_ARGS]
+    assert calls[-1][calls[-1].index("-p") + 1] == au.CLAUDE_RATE_LIMIT_PROMPT
+    for flag in ("--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands"):
+        assert flag in calls[-1]
+    assert calls[-1][calls[-1].index("--tools") + 1] == ""
+    assert calls[-1][calls[-1].index("--max-turns") + 1] == "1"
+    assert calls[-1][calls[-1].index("--model") + 1] == "haiku"
+
+
+def test_a_token_login_without_rate_limit_figures_says_so(monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(au, "_run", _token_login_run('{"type":"result","is_error":true}\n', calls))
+    rep = au.probe_claude(binary="/opt/claude", engine="claude")
+    assert rep.windows == []
+    assert "no rate-limit figures" in rep.error
+    assert "not signed in" not in rep.error
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        (FIXTURES / "claude-auth-status.json").read_text(),  # a vendor login: /usage is its answer
+        json.dumps({"loggedIn": False, "authMethod": "none"}),  # signed out: say so, no turn
+    ],
+)
+def test_only_a_token_login_spends_a_turn(monkeypatch, status):
+    calls: list = []
+
+    def fake_run(argv, **kw):
+        calls.append(list(argv))
+        return (0, COST_SUMMARY) if "/usage" in argv else (0, status)
+
+    monkeypatch.setattr(au, "_run", fake_run)
+    au.probe_claude(binary="/opt/claude", engine="claude")
+    assert len(calls) == 2
+
+
+def test_a_vendor_login_with_quota_lines_never_spends_a_turn(monkeypatch):
+    calls: list = []
+
+    def fake_run(argv, **kw):
+        calls.append(list(argv))
+        return (
+            (0, "Current week (all models): 12% used\n") if "/usage" in argv else (0, TOKEN_STATUS)
+        )
+
+    monkeypatch.setattr(au, "_run", fake_run)
+    rep = au.probe_claude(binary="/opt/claude", engine="claude")
+    assert len(calls) == 2
+    assert [w.used_pct for w in rep.windows] == [12.0]
+
+
+def _event(info: dict) -> str:
+    return json.dumps({"type": "rate_limit_event", "rate_limit_info": info})
+
+
+def test_the_rate_limit_event_maps_every_named_window_and_the_last_event_wins():
+    first = _event({"unifiedWindows": {"seven_day": {"utilization": 0.1, "resetsAt": 1797462000}}})
+    last = _event(
+        {
+            "unifiedWindows": {
+                "five_hour": {"utilization": 0.035, "resetsAt": 1797000000},
+                "seven_day": {"utilization": 1, "resetsAt": 1797462000, "status": "rejected"},
+                "seven_day_overage_included": {"utilization": 0.5, "resetsAt": 1797462000},
+            }
+        }
+    )
+    windows = au.parse_claude_rate_limit_event("noise\n" + first + "\nnot json {\n" + last + "\n")
+    assert [(w.label, round(w.used_pct, 6), w.resets_at) for w in windows] == [
+        ("session", 3.5, 1797000000.0),
+        ("week (all models)", 100.0, 1797462000.0),
+    ]
+
+
+def test_a_rate_limit_event_without_unified_windows_gives_its_own_type():
+    text = _event({"rateLimitType": "five_hour", "utilization": 0.25, "resetsAt": 1797000000})
+    assert [(w.label, w.used_pct) for w in au.parse_claude_rate_limit_event(text)] == [
+        ("session", 25.0)
+    ]
+    assert (
+        au.parse_claude_rate_limit_event(_event({"rateLimitType": "overage", "utilization": 1}))
+        == []
+    )
+
+
+@pytest.mark.parametrize("bad", [True, "0.5", None, float("nan"), -0.1, 10**400, [0.5]])
+def test_a_malformed_utilization_drops_that_window_only(bad):
+    raw = (
+        '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{'
+        '"five_hour":{"utilization":%s,"resetsAt":1},'
+        '"seven_day":{"utilization":0.2,"resetsAt":"soon"}}}}'
+    )
+    value = "NaN" if isinstance(bad, float) and bad != bad else json.dumps(bad)
+    windows = au.parse_claude_rate_limit_event(raw % value)
+    assert [(w.label, w.used_pct, w.resets_at) for w in windows] == [
+        ("week (all models)", 20.0, None)
+    ]
+
+
+def test_a_token_login_is_read_from_auth_status_only():
+    assert au.claude_token_login(TOKEN_STATUS) is True
+    assert au.claude_token_login((FIXTURES / "claude-auth-status.json").read_text()) is False
+    assert (
+        au.claude_token_login(json.dumps({"loggedIn": False, "authMethod": "oauth_token"})) is False
+    )
+    assert au.claude_token_login("garbage {") is False

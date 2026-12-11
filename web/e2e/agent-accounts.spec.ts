@@ -419,3 +419,45 @@ test("an unfinished adoption offers Finish, which re-runs it under its own name"
   await expect.poll(() => calls.find((c) => c.path.endsWith("/adopt"))?.body).toEqual({ label: "Main" });
   await expect(s.getByTestId("adopt-unfinished")).toHaveCount(0);
 });
+
+// The pasted code needs no second Enter. Claude's `setup-token` is an Ink prompt: a code and its
+// `\r` arriving in one read are taken as one paste and the Enter is swallowed. The fake below reads
+// like that (one frame = one read): a frame of several characters is a paste, only a frame that is
+// a lone `\r` submits. Red on origin/main: "Send to sign-in" sent `code\r` in ONE frame, the
+// sign-in never finished, and the operator had to open Details and press the Enter key.
+test("Send to sign-in alone submits the pasted code: the code and the Enter are separate writes", async ({ page }) => {
+  const calls = await mock(page, true);
+  const frames: string[] = [];
+  let submitted: string | null = null;
+  await page.routeWebSocket(/\/ws\/agent-accounts\//, (ws) => {
+    ws.send(Buffer.from("Visit https://claude.ai/oauth/authorize?code=demo to sign in\r\nPaste code here if prompted > "));
+    let typed = "";
+    ws.onMessage((msg) => {
+      if (typeof msg === "string") return; // a resize
+      const frame = new TextDecoder().decode(msg as ArrayBuffer);
+      frames.push(frame);
+      if (frame === "\r") {
+        if (!typed) return;
+        submitted = typed;
+        ws.send(Buffer.from("\r\n✓ Signed in. BattleLab keeps this login for its sessions\r\n"));
+        setTimeout(() => ws.close({ code: 1000 }), 100);
+        return;
+      }
+      typed += frame.replace(/\r/g, ""); // a paste: an Enter inside it is not a keypress
+    });
+  });
+  await page.goto(agentPath(CLAUDE.id));
+  const s = section(page);
+  await s.getByLabel("New account name").fill("Max 3");
+  await s.getByRole("button", { name: "Add account" }).click();
+  expect(calls.some((c) => c.method === "POST")).toBe(true);
+  const row = s.getByTestId("account-a-33333333");
+  await expect(row.getByRole("link", { name: /Sign in at claude\.ai/ })).toBeVisible();
+  // The code field is up front (no Details needed), and one press of the button is the whole step.
+  await row.getByLabel("Code from the sign-in page").fill("abc123#state456");
+  await row.getByRole("button", { name: "Send to sign-in" }).click();
+  await expect.poll(() => submitted).toBe("abc123#state456");
+  expect(frames).toEqual(["abc123#state456", "\r"]);
+  await expect(row.getByText("The sign-in ended.")).toBeVisible();
+  await expect(row.getByRole("button", { name: "Enter", exact: true })).toHaveCount(0);
+});
