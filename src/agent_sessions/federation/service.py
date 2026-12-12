@@ -569,6 +569,9 @@ class Federation:
         self._rooms_again: set[str] = set()
         self._rooms_refreshed_at: dict[str, float] = {}
         self.rooms_unsupported: set[str] = set()
+        # Hosts whose build refused a room-bot verb (#2597) on this connection: an unknown verb
+        # counts against the channel's violation budget, so none is sent again until a reconnect.
+        self.room_bots_unsupported: set[str] = set()
         self.room_reads = room_remote.Coalescer()
         # The list of rooms peers host for this instance: a leave moves its peer's epoch, and a
         # refresh that read the list before it never writes it back (`room_remote.refresh`).
@@ -1375,6 +1378,7 @@ class Federation:
         self.library_hint(peer_id)  # and its shared Library items (#2128: catch-up)
         self.refresh_remote_repos(peer_id)
         self.rooms_unsupported.discard(peer_id)  # a new channel: maybe a newer build now
+        self.room_bots_unsupported.discard(peer_id)
         self.refresh_remote_rooms(peer_id)
         self._retracted.discard(peer_id)
         # Hints it may have missed while it was away (#2059): its `send` grants are compared

@@ -4355,7 +4355,12 @@ export function StructuredPane({
       {!readOnly && <PeerSuggestions sessionKey={actionKey} sharesOpen={sharePeer.open} />}
       {/* Who drives it (#2397): what typing does, and Hand back to HQ. */}
       {!readOnly && !archived && (
-        <DriverBar sessionKey={actionKey} driver={snap?.driver} onChanged={() => void load()} />
+        <DriverBar
+          sessionKey={actionKey}
+          driver={snap?.driver}
+          room={row?.room}
+          onChanged={() => void load()}
+        />
       )}
       {/* The terminal session's composer (#1348): Compose.module.css itself, so the two cannot
           drift — pills, the text box, then ONE row of chips, the push-to-talk chip and Send.

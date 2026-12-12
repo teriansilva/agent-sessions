@@ -7,6 +7,7 @@ function driverTitle(d: SessionDriver): string {
     return `HQ drives this session${d.task_label ? ` (${d.task_label})` : ""}. Typing in it takes it over.`;
   }
   if (d.who === "mission") return "A mission drives this session.";
+  if (d.who === "room") return "It is a bot in a room: its turns come from the room.";
   return "You drive this session.";
 }
 

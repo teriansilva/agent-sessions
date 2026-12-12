@@ -58,3 +58,10 @@
   flex-basis: 100%;
   color: var(--warn-text);
 }
+/* A room's bot (#2527): the room it sits in, one tap away. */
+.roomLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent-text);
+}

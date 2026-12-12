@@ -11,14 +11,23 @@
  *
  *  It polls every 3 s while visible, after the last message a read handed over; dispatch
  *  changes ride on their own counter (`since`). Access ended (`no_grant`) shows the ended
- *  board and forgets the outbox. */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+ *  board and forgets the outbox.
+ *
+ *  My bots (#2597, mockup boards 1–3 and 7): this operator's own bots in the room. They run
+ *  HERE, as API sessions on this BattleLab, always asking before a tool; the host decides how
+ *  many it takes. They are read from this instance (`…/bots`, which asks the host how many it
+ *  allows) every 10 s while visible and after every change. */
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Paperclip } from "lucide-react";
+import { ExternalLink, MessageSquare, MoreHorizontal, Paperclip, UserMinus } from "lucide-react";
 
 import { ApiError, api } from "../lib/api";
 import { ROOMS_PATH, ROOM_ID_RE } from "../lib/routes";
+import { sessionPathFromKey } from "../lib/format";
 import type {
+  AnswersTo,
+  PeerBot,
+  PeerBotsRead,
   RemoteRoomDispatch,
   RemoteRoomEvents,
   RemoteRoomMember,
@@ -29,9 +38,15 @@ import { Loader } from "../components/hud/Loader";
 import { Stamp } from "../components/hud/Meters";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { clock } from "../components/rooms/roomModel";
+import { AddBot } from "../components/rooms/AddBot";
+import { MenuPopover, type MenuAnchor, type RowMenuEntry } from "../components/sidebar/RowMenu";
 import {
   type OutboxEntry,
+  addMyBot,
   addressableBots,
+  currentBots,
+  myBotLine,
+  myBotTurnLine,
   errorCode,
   certainlyNotStored,
   mergeRemoteDispatches,
@@ -50,6 +65,8 @@ import page from "../components/artifacts/artifacts.module.css";
 import styles from "../components/rooms/rooms.module.css";
 
 const POLL_MS = 3000;
+/** How often My bots is read: each read also asks the host how many bots it allows. */
+const BOTS_POLL_MS = 10_000;
 /** Pages one poll drains before the next poll goes on. */
 const DRAIN_MAX = 10;
 const PEER_ID_RE = /^[0-9a-f]{32}$/;
@@ -88,6 +105,17 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
   const [to, setTo] = useState<string[]>([]);
   const [leaving, setLeaving] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [myBots, setMyBots] = useState<PeerBotsRead | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [botMenu, setBotMenu] = useState<{
+    id: string;
+    anchor: MenuAnchor;
+    trigger: HTMLElement | null;
+  } | null>(null);
+  const menuOwner = useRef<HTMLButtonElement | null>(null);
+  const [removing, setRemoving] = useState<{ bot: PeerBot; returnTo: HTMLElement | null } | null>(
+    null,
+  );
 
   const cursor = useRef<{ after: number; since: number } | null>(null);
   /** Where the next older page starts: the host's own `next_before`, which moves past a page
@@ -197,6 +225,63 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
     }
   }, [peerId, roomId, gone, take, end]);
 
+  /** This operator's own bots in the room, and how many the host allows. */
+  const loadBots = useCallback(async () => {
+    try {
+      const read = await api.remoteRoomBots(peerId, roomId);
+      if (alive.current) setMyBots(read);
+    } catch (e) {
+      if (ended(e)) end();
+      // Otherwise the next read asks again; what was shown stays.
+    }
+  }, [peerId, roomId, end]);
+
+  useEffect(() => {
+    if (!valid || gone) return;
+    const first = window.setTimeout(() => void loadBots(), 0);
+    const tick = () => {
+      if (!document.hidden) void loadBots();
+    };
+    const timer = window.setInterval(tick, BOTS_POLL_MS);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(timer);
+    };
+  }, [valid, gone, loadBots]);
+
+  const setAnswers = async (bot: PeerBot, answers_to: AnswersTo) => {
+    setError("");
+    try {
+      await api.patchRemoteRoomBot(peerId, roomId, bot.id, { answers_to });
+      setStatus(
+        answers_to === "everyone"
+          ? `@${bot.nickname} answers everyone in the room now.`
+          : `@${bot.nickname} answers only you now.`,
+      );
+    } catch (e) {
+      fail(e);
+    }
+    await loadBots();
+  };
+
+  const removeBot = async () => {
+    if (!removing) return;
+    setBusy(true);
+    try {
+      await api.removeRemoteRoomBot(peerId, roomId, removing.bot.id);
+      if (alive.current)
+        setStatus(`@${removing.bot.nickname} left the room. Its session is still here, in Sessions.`);
+      setRemoving(null);
+      await loadBots();
+      void poll();
+    } catch (e) {
+      setRemoving(null);
+      fail(e);
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  };
+
   // The first read, then every unconfirmed message the tab kept is asked about once.
   useEffect(() => {
     if (!valid) return;
@@ -225,12 +310,17 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
 
   const bots = useMemo(() => members.filter((m) => m.kind === "bot"), [members]);
   const pickable = useMemo(() => addressableBots(members), [members]);
+  const pickableSet = useMemo(() => new Set(pickable.map((b) => b.handle)), [pickable]);
+  const mine = useMemo(() => currentBots(myBots), [myBots]);
+  /** My bots by their name in the room: a message they wrote links to their session here. */
+  const mineByName = useMemo(() => new Map(mine.map((b) => [b.nickname, b])), [mine]);
+  const workingHandles = useMemo(
+    () => new Set(members.filter((m) => m.kind === "bot" && m.working).map((m) => m.handle)),
+    [members],
+  );
   const names = useMemo(() => new Map(members.map((m) => [m.handle, m.name ?? ""])), [members]);
   // A bot that stopped answering everyone drops out of To.
-  const goesTo = useMemo(() => {
-    const ok = new Set(pickable.map((b) => b.handle));
-    return to.filter((h) => ok.has(h));
-  }, [to, pickable]);
+  const goesTo = useMemo(() => to.filter((h) => pickableSet.has(h)), [to, pickableSet]);
   const bySeq = useMemo(() => {
     const by = new Map<number, RemoteRoomDispatch[]>();
     for (const d of Object.values(dispatches)) by.set(d.seq, [...(by.get(d.seq) ?? []), d]);
@@ -340,7 +430,10 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
   }
 
   const offline = entry?.connected === false;
-  const me = members.find((m) => m.mine);
+  // This operator's own bots are `mine` too (#2597): the person is the `peer` one.
+  const me = members.find((m) => m.mine && m.kind === "peer");
+  const add = addMyBot(myBots, hostName);
+  const menuBot = botMenu ? mine.find((b) => b.id === botMenu.id) : undefined;
   return (
     <div className={styles.roomPage} data-testid="peer-room-page">
       <header className={styles.head}>
@@ -404,6 +497,11 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
               )}
               {messages.map((m) => {
                 const sentTo = m.to.map((h) => names.get(h)).filter(Boolean);
+                const myBot =
+                  m.author.mine && m.author.kind === "bot"
+                    ? mineByName.get(m.author.name ?? "")
+                    : undefined;
+                const mySession = myBot?.session_key ? sessionPathFromKey(myBot.session_key) : null;
                 return (
                   <article
                     key={m.seq}
@@ -413,12 +511,28 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                     <p className={styles.who}>
                       <b>{remoteAuthor(m, hostName)}</b>
                       {m.author.kind === "host" && <Stamp>Host</Stamp>}
-                      {m.author.kind === "bot" && <Stamp>Bot of {hostName}</Stamp>}
+                      {m.author.kind === "bot" &&
+                        (m.author.mine ? (
+                          <Stamp tone="ok">Your bot</Stamp>
+                        ) : (
+                          <Stamp>Bot of {hostName}</Stamp>
+                        ))}
                       <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
                       {sentTo.length > 0 && (
                         <span className={styles.sentTo}>to {sentTo.map((n) => `@${n}`).join(" ")}</span>
                       )}
                     </p>
+                    {m.author.mine && m.author.kind === "bot" && (
+                      <p className={styles.did} data-testid="my-bot-answer">
+                        Runs here
+                        {mySession && (
+                          <>
+                            {" · "}
+                            <Link to={mySession}>Open its session</Link>
+                          </>
+                        )}
+                      </p>
+                    )}
                     {m.text && <p className={styles.txt}>{m.text}</p>}
                     {m.files.length > 0 && (
                       <div className={styles.msgFiles} data-testid="room-files">
@@ -518,7 +632,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                     To
                   </span>
                   {bots.map((b) =>
-                    b.answers_everyone ? (
+                    pickableSet.has(b.handle) ? (
                       <button
                         key={b.handle}
                         type="button"
@@ -573,7 +687,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
               In this room <span>{members.length}</span>
             </h2>
             <ul className={styles.people} data-testid="room-people">
-              {members.map((m) => (
+              {members.filter((m) => !(m.kind === "bot" && m.mine)).map((m) => (
                 <li
                   key={m.handle}
                   className={styles.person}
@@ -588,7 +702,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                     <b>
                       {m.kind === "host"
                         ? hostName
-                        : m.mine
+                        : m.mine && m.kind === "peer"
                           ? "You"
                           : m.kind === "bot"
                             ? `@${m.name}`
@@ -602,6 +716,112 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                 </li>
               ))}
             </ul>
+            <h2 className={styles.peopleHead}>
+              My bots <span>{mine.length}</span>
+            </h2>
+            {mine.length > 0 && (
+              <ul className={styles.people} data-testid="my-bots">
+                {mine.map((b) => {
+                  const turn = myBotTurnLine(myBots?.turns ?? [], b);
+                  const working = b.handle !== null && workingHandles.has(b.handle);
+                  const tone = working ? "working" : b.handle === null ? "starting" : "ready";
+                  const label = `Options for @${b.nickname}`;
+                  return (
+                    <li
+                      key={b.id}
+                      className={styles.person}
+                      data-my-bot={b.nickname}
+                      data-tone={tone}
+                      onContextMenu={(ev) => {
+                        ev.preventDefault();
+                        const trigger = ev.currentTarget.querySelector("button");
+                        menuOwner.current = trigger;
+                        setBotMenu({
+                          id: b.id,
+                          anchor: { point: { x: ev.clientX, y: ev.clientY } },
+                          trigger,
+                        });
+                      }}
+                    >
+                      <span className={styles.dot} data-tone={tone} aria-hidden="true" />
+                      <span className={styles.personText}>
+                        <b>@{b.nickname}</b>
+                        <span>
+                          {working ? "working · " : ""}your bot · {myBotLine(b)}
+                        </span>
+                        {turn && (
+                          <span data-testid="my-bot-turn" data-turn={turn.label}>
+                            <Stamp tone={turn.tone}>{turn.label}</Stamp> {turn.text}
+                          </span>
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.more}
+                        aria-label={label}
+                        title={label}
+                        aria-haspopup="menu"
+                        aria-expanded={botMenu?.id === b.id}
+                        data-testid="my-bot-menu"
+                        onClick={(ev) => {
+                          const trigger = ev.currentTarget;
+                          menuOwner.current = trigger;
+                          setBotMenu(
+                            botMenu?.id === b.id
+                              ? null
+                              : { id: b.id, anchor: { element: trigger }, trigger },
+                          );
+                        }}
+                      >
+                        <MoreHorizontal size={16} aria-hidden="true" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {add.note && (
+              <p className={page.note} data-testid="my-bots-note">
+                {add.note}
+              </p>
+            )}
+            {adding ? (
+              <AddBot
+                room={null}
+                peer={{
+                  hostName,
+                  roomTitle: title,
+                  nicknames: bots.map((b) => b.name ?? "").filter(Boolean),
+                  add: (body) => api.addRemoteRoomBot(peerId, roomId, body),
+                }}
+                onCancel={() => setAdding(false)}
+                onAdded={(b) => {
+                  setAdding(false);
+                  setStatus(
+                    `@${b.nickname} joined. It runs here and asks before every tool, in its session.`,
+                  );
+                  void loadBots();
+                  void poll();
+                }}
+              />
+            ) : (
+              <div className={page.btnRow}>
+                <button
+                  type="button"
+                  className={page.ghost}
+                  onClick={() => setAdding(true)}
+                  disabled={!add.can || !me}
+                  data-testid="my-bot-add"
+                >
+                  Add my bot
+                </button>
+                {add.hint && (
+                  <span className={page.note} data-testid="my-bots-allowed">
+                    {add.hint}
+                  </span>
+                )}
+              </div>
+            )}
             <div className={page.btnRow}>
               <button
                 type="button"
@@ -616,9 +836,41 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
             <p className={page.note}>
               The room, its bots and their sessions stay on {hostName}. You see that a bot is
               working, queued, answered or not sent; its tools and approvals stay with its owner.
+              Your own bots run here: {hostName} sees only their answers and that they work.
             </p>
           </aside>
         </div>
+      )}
+      {botMenu && menuBot && (
+        <MyBotMenu
+          bot={menuBot}
+          anchor={botMenu.anchor}
+          ownerRef={menuOwner}
+          onOpen={(to) => navigate(to)}
+          onAnswers={(answers_to) => void setAnswers(menuBot, answers_to)}
+          onRemove={() => setRemoving({ bot: menuBot, returnTo: botMenu.trigger })}
+          onClose={(refocus) => {
+            if (refocus) botMenu.trigger?.focus();
+            setBotMenu(null);
+          }}
+        />
+      )}
+      {removing && (
+        <ConfirmDialog
+          tag="Remove bot"
+          title={`Take @${removing.bot.nickname} out of “${title}”?`}
+          confirmLabel="Take out"
+          danger
+          busy={busy}
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => void removeBot()}
+          returnFocusTo={removing.returnTo}
+        >
+          <p className={page.note}>
+            It stops taking messages from the room. Its session stays here, in Sessions, with its
+            history. What it already posted stays in the room.
+          </p>
+        </ConfirmDialog>
       )}
       {leaving && (
         <ConfirmDialog
@@ -638,5 +890,66 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
         </ConfirmDialog>
       )}
     </div>
+  );
+}
+
+/** One of my bots' ⋯ menu (#2597, mockup board 1): open its session here, who it answers, take
+ *  it out. Mounted only while open. */
+function MyBotMenu({
+  bot,
+  anchor,
+  ownerRef,
+  onOpen,
+  onAnswers,
+  onRemove,
+  onClose,
+}: {
+  bot: PeerBot;
+  anchor: MenuAnchor;
+  ownerRef: RefObject<HTMLElement | null>;
+  onOpen: (to: string) => void;
+  onAnswers: (answers_to: AnswersTo) => void;
+  onRemove: () => void;
+  onClose: (refocus: boolean) => void;
+}) {
+  const items: RowMenuEntry[] = [];
+  const session = bot.session_key ? sessionPathFromKey(bot.session_key) : null;
+  if (session)
+    items.push({
+      key: "open",
+      label: "Open its session",
+      icon: <ExternalLink size={14} />,
+      onSelect: () => onOpen(session),
+    });
+  const only = bot.answers_to === "only_me";
+  items.push(
+    {
+      key: "answers",
+      label: only ? "Answer everyone in the room" : "Answer only me",
+      hint: only ? "Now: answers only you" : "Now: answers everyone in the room",
+      icon: <MessageSquare size={14} />,
+      data: { "data-testid": "my-bot-answers" },
+      onSelect: () => onAnswers(only ? "everyone" : "only_me"),
+    },
+    "separator",
+    {
+      key: "remove",
+      label: "Take out of the room…",
+      icon: <UserMinus size={14} />,
+      danger: true,
+      data: { "data-testid": "my-bot-remove" },
+      onSelect: onRemove,
+    },
+  );
+  return (
+    <MenuPopover
+      items={items}
+      anchor={anchor}
+      title={`@${bot.nickname}`}
+      sheetTitle="Bot options"
+      label={`Options for @${bot.nickname}`}
+      ownerRef={ownerRef}
+      onClose={onClose}
+    />
   );
 }

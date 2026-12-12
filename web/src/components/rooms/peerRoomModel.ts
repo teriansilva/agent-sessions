@@ -6,6 +6,9 @@
  *  entry keeps the key the browser made for it, so Send again is the same message on the host
  *  (a message that did arrive is never stored twice). */
 import type {
+  PeerBot,
+  PeerBotTurn,
+  PeerBotsRead,
   RemoteDispatchState,
   RemoteRoomDispatch,
   RemoteRoomMember,
@@ -128,20 +131,25 @@ export function remoteDispatchLine(
   }
 }
 
-/** Who wrote a message, as this instance shows it. */
+/** Who wrote a message, as this instance shows it. This operator's own bot (#2597) is `mine`
+ *  too, and is named. */
 export function remoteAuthor(m: RemoteRoomMessage, hostName: string): string {
+  if (m.author.mine && m.author.kind === "bot") return m.author.name ?? "Your bot";
   if (m.author.mine) return "You";
   if (m.author.kind === "host") return hostName;
   return m.author.name ?? (m.author.kind === "bot" ? "A bot" : "Someone");
 }
 
-/** The bots a person here may address: the ones that answer everyone in the room. */
+/** The bots a person here may address: the ones that answer everyone in the room, and this
+ *  operator's own (#2597), which answer their owner either way. */
 export const addressableBots = (members: readonly RemoteRoomMember[]) =>
-  members.filter((m) => m.kind === "bot" && m.answers_everyone);
+  members.filter((m) => m.kind === "bot" && (m.answers_everyone || m.mine));
 
 /** One member's line in the people list. */
 export function remoteMemberLine(m: RemoteRoomMember): string {
   if (m.kind === "host") return m.here ? "host · here now" : "host";
+  if (m.kind === "bot" && m.mine)
+    return `your bot · runs here · ${m.answers_everyone ? "answers everyone" : "answers only you"}`;
   if (m.kind === "peer") return m.mine ? "member" : m.here ? "member · here now" : "member";
   const doing = m.working ? "working" : m.ready === false ? "not ready" : "ready";
   return m.answers_everyone ? `${doing} · answers everyone` : "answers only its owner";
@@ -180,4 +188,92 @@ export function errorCode(record: unknown): string {
 export function certainlyNotStored(status: number | null): boolean {
   if (status === null) return false; // no answer from this instance at all
   return (status >= 400 && status < 500) || status === 503;
+}
+
+// ── This operator's own bots in the room (#2597): they run HERE ──
+
+/** The bots still in the room, oldest first. */
+export const currentBots = (read: PeerBotsRead | null): PeerBot[] =>
+  (read?.bots ?? []).filter((b) => b.left === null).sort((a, b) => a.joined - b.joined);
+
+/** Whether "Add my bot" can go on, and the line beside it: the host decides how many. */
+export function addMyBot(
+  read: PeerBotsRead | null,
+  hostName: string,
+): { can: boolean; hint: string; note: string } {
+  if (read === null) return { can: false, hint: "", note: "" };
+  if (read.host_needs_update)
+    return {
+      can: false,
+      hint: "",
+      note: `${hostName} needs an update before it takes bots from paired instances. You can still read, write and address its bots.`,
+    };
+  if (read.allowed === null)
+    return {
+      can: false,
+      hint: "",
+      note: `${hostName} can't be asked right now how many of your bots it allows. It is asked again in a moment.`,
+    };
+  if (read.allowed === 0)
+    return {
+      can: false,
+      hint: "",
+      note: `${hostName} hasn't allowed bots from paired instances in this room. You can still read, write and address its bots.`,
+    };
+  const n = currentBots(read).length;
+  return { can: n < read.allowed, hint: `${n} of ${read.allowed} allowed`, note: "" };
+}
+
+/** What became of the newest message the host handed one of these bots, in a word and a
+ *  sentence; null when it has had none. `reported: "refused"`: the answer was NOT posted in the
+ *  room; it stays in the bot's session here. */
+export function myBotTurnLine(
+  turns: readonly PeerBotTurn[],
+  bot: PeerBot,
+): { label: string; tone: "ok" | "hud" | "warn" | "down"; text: string } | null {
+  const t = turns
+    .filter((x) => x.bot === bot.id)
+    .reduce<PeerBotTurn | null>((a, x) => (a === null || x.updated >= a.updated ? x : a), null);
+  if (t === null) return null;
+  const why = t.reason ? `: ${t.reason}` : ".";
+  if (t.reported === "refused")
+    return {
+      label: "Not posted",
+      tone: "warn",
+      text: `Its answer stays in @${bot.nickname}'s session here; nothing was posted${why}`,
+    };
+  switch (t.state) {
+    case "pending":
+      return { label: "Starting", tone: "hud", text: "A message from the room is on its way into its session." };
+    case "sent":
+      return { label: "Working", tone: "ok", text: "Working on a message from the room." };
+    case "queued":
+      return { label: "Queued", tone: "hud", text: "Waits until its current turn finishes." };
+    case "uncertain":
+      return { label: "Uncertain", tone: "warn", text: "A message may or may not have reached its session. Open it to look." };
+    case "answered":
+      // Finished HERE; posted only once the host confirmed it (`reported`).
+      if (t.reported === "answered")
+        return { label: "Answered", tone: "ok", text: "Its answer was posted to the room." };
+      if (t.reason)
+        return { label: "Not posted yet", tone: "warn", text: `Its answer waits in its session here: ${t.reason}` };
+      return { label: "Posting", tone: "hud", text: "Its answer is on its way to the room." };
+    case "not_sent":
+      return { label: "Not sent", tone: "warn", text: `A message from the room started no turn${why}` };
+    case "failed":
+      return { label: "Failed", tone: "down", text: `Its turn ended without an answer${why}` };
+    case "interrupted":
+      return { label: "Stopped", tone: "down", text: "Its turn was stopped." };
+  }
+}
+
+/** Its line in My bots, in full: where it runs and who it answers. */
+export function myBotLine(bot: PeerBot): string {
+  return [
+    bot.handle === null ? "joining the room" : null,
+    "runs here",
+    bot.answers_to === "everyone" ? "answers everyone" : "answers only you",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }

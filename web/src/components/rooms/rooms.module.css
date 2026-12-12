@@ -360,16 +360,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.personText span {
-  display: -webkit-box;
+/* The member line says where a bot runs and who it answers IN FULL (#2597): it wraps, never
+   clips. */
+.personText > span {
   font-size: var(--fs-meta);
   line-height: 1.3;
   color: var(--text-2);
-  overflow: hidden;
   overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
 }
 .more {
   display: grid;

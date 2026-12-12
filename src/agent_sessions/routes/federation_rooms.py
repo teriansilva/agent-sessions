@@ -1,5 +1,6 @@
 """Rooms a paired instance invited this one into (#2594, #2527 P3): the RECEIVING side's
-operator routes. The host's side (invite, end access) is in `routes/rooms.py`.
+operator routes. The host's side (invite, end access) is in `routes/rooms.py`. This operator's
+own bots in such a room (#2597, P4) run HERE (`room_bots`): ``…/bots``.
 
 Every route needs an operator session; every write also CSRF (which carries the Origin check).
 Reads are re-resolved once on a refusal; writes are sent exactly once, and a lost answer is
@@ -26,6 +27,9 @@ HISTORY = ROOM + "/history"
 MESSAGES = ROOM + "/messages"
 MESSAGE = MESSAGES + "/{client_key}"
 LEAVE = ROOM + "/leave"
+#: This operator's own bots in the room (#2597): they run on this instance.
+BOTS = ROOM + "/bots"
+BOT = BOTS + "/{bot_id}"
 
 _KEY_RE = re.compile(r"\A[A-Za-z0-9_-]{8,64}\Z")
 _HANDLE_RE = re.compile(r"\A[0-9a-f]{16}\Z")
@@ -37,6 +41,11 @@ _ROOM_DETAIL = {
     "conflict": "a bot you picked can't be addressed from here any more — pick again",
     "key_reused": "that message key was already used for another message",
     "too_large": "that message is too long to send to the host — split it",
+}
+_BOT_DETAIL = {
+    "conflict": "the host refused: it allows no more of your bots here, or that name is taken",
+    "key_reused": "that operation id was used for another bot",
+    "refused": "the instance that hosts this room needs an update before it takes your bots",
 }
 
 
@@ -170,3 +179,140 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             return await room_remote.leave(federation, peer_id, room_id)
 
         return await guarded(run)()
+
+    def bot_error(exc: Exception) -> JSONResponse:
+        from .. import rooms
+
+        if isinstance(exc, rooms.RoomError):
+            return _json({"detail": str(exc)}, exc.status)
+        if isinstance(exc, remote.ReadError) and exc.code in _BOT_DETAIL:
+            status = 409 if exc.code != "refused" else 501
+            return _json({"detail": _BOT_DETAIL[exc.code], "code": exc.code}, status)
+        if isinstance(exc, remote.ReadError):
+            return _read_error(exc)
+        raise exc
+
+    @app.get(BOTS, dependencies=[Depends(logged_in)])
+    async def remote_room_bots(peer_id: str, room_id: str) -> JSONResponse:
+        """This operator's bots in the room (they run here), what became of the messages their
+        host handed them, and how many the host allows (``None`` when it can't be asked now;
+        ``host_needs_update`` when its build doesn't take bots)."""
+        from .. import room_bots
+
+        try:
+            room_remote.check_ids(peer_id, room_id)
+            mine = await asyncio.to_thread(room_bots.bots_of, peer_id, room_id)
+            turns = await asyncio.to_thread(room_bots.recent, peer_id, room_id)
+        except Exception as exc:  # noqa: BLE001
+            return bot_error(exc)
+        allowed, needs_update = None, peer_id in federation.room_bots_unsupported
+        if not needs_update:
+            try:
+                work = await room_remote.read(federation, peer_id, room_id, "room.bot_work", {})
+                if isinstance(work.get("allowed"), int) and 0 <= work["allowed"] <= 3:
+                    allowed = work["allowed"]
+            except remote.ReadError as exc:
+                if exc.code == "refused":  # an older build: not asked again on this connection
+                    federation.room_bots_unsupported.add(peer_id)
+                    needs_update = True
+        return _json(
+            {"allowed": allowed, "host_needs_update": needs_update, "bots": mine, "turns": turns}
+        )
+
+    @app.post(BOTS, dependencies=[Depends(logged_in), Depends(csrf_guard)])
+    async def remote_room_add_bot(peer_id: str, room_id: str, request: Request) -> JSONResponse:
+        """Add one of this operator's bots to the room: record it, join it on the host (a WRITE,
+        sent once), create its API session HERE (always asking before a tool), bind the two.
+        ``operation_id`` (a UUID) finds the same bot on a repeat, which completes what is left."""
+        import uuid as _uuid
+
+        from .. import room_bots, rooms, structured_runtime
+        from . import rooms as room_routes
+
+        try:
+            room_remote.check_ids(peer_id, room_id)
+            body = await fed_routes._body(request)
+            allowed_keys = {"operation_id", "nickname", "engine", "specialist", "cwd", "answers_to"}
+            if set(body) - allowed_keys:
+                raise rooms.RoomError("unknown field")
+            if await asyncio.to_thread(federation.store.get_remote_room, peer_id, room_id) is None:
+                raise remote.ReadError("no_grant")
+            op = body.get("operation_id") or str(_uuid.uuid4())
+            nick = rooms.check_nick(body.get("nickname"))
+            cwd = await asyncio.to_thread(room_routes._folder, body.get("cwd"))
+            engine, model, effort, specialist, label = await asyncio.to_thread(
+                room_routes._launch_of, body
+            )
+            bot = await asyncio.to_thread(
+                lambda: room_bots.reserve(
+                    peer_id, room_id, op=op, nick=nick, engine=engine, cwd=cwd,
+                    answers_to=body.get("answers_to") or rooms.ONLY_ME, specialist=label,
+                )
+            )  # fmt: skip
+            if bot["handle"] is None:
+                if peer_id in federation.room_bots_unsupported:
+                    await asyncio.to_thread(room_bots.forget, bot["id"])
+                    raise remote.ReadError("refused")
+                try:
+                    out = await room_remote.write(
+                        federation, peer_id, room_id, "room.bot_join",
+                        {"client_key": room_bots.key_of(op), "nickname": nick,
+                         "answers_to": bot["answers_to"]},
+                    )  # fmt: skip
+                except remote.ReadError as exc:
+                    if exc.code == "refused":
+                        federation.room_bots_unsupported.add(peer_id)
+                    if exc.code in ("no_grant", "conflict", "key_reused", "refused"):
+                        await asyncio.to_thread(room_bots.forget, bot["id"])
+                    raise  # a lost answer keeps the bot: the same request (or the loop) finishes
+                bot = await asyncio.to_thread(room_bots.joined, bot["id"], out.get("bot"))
+            if bot["session_key"] is None:
+                try:
+                    snap = await structured_runtime.create_session(
+                        engine, cwd, operation_id=bot["id"], model=model, effort=effort,
+                        bypass=False, specialist=specialist,
+                    )  # fmt: skip
+                except structured_runtime.StructuredError as exc:
+                    return _json({"detail": str(exc.detail), "bot": bot}, exc.status)
+                bot = await asyncio.to_thread(room_bots.bind, bot["id"], snap["session_key"])
+        except Exception as exc:  # noqa: BLE001
+            return bot_error(exc)
+        room_bots.poke(peer_id)
+        return _json(bot, 201)
+
+    @app.patch(BOT, dependencies=[Depends(logged_in), Depends(csrf_guard)])
+    async def remote_room_patch_bot(
+        peer_id: str, room_id: str, bot_id: str, request: Request
+    ) -> JSONResponse:
+        """``{answers_to}``: who may start this bot's turns. Decided HERE, inside its session's
+        write fence; the host's copy follows with the next pass."""
+        from .. import room_bots, rooms
+
+        try:
+            body = await fed_routes._body(request)
+            if set(body) != {"answers_to"}:
+                raise rooms.RoomError("{answers_to} is required")
+            cur = await asyncio.to_thread(room_bots.get, bot_id)
+            if (cur["peer_id"], cur["room_id"]) != (peer_id, room_id):
+                raise rooms.NotFound("bot")
+            out = await asyncio.to_thread(room_bots.set_answers, bot_id, body["answers_to"])
+        except Exception as exc:  # noqa: BLE001
+            return bot_error(exc)
+        room_bots.poke(peer_id)
+        return _json(out)
+
+    @app.delete(BOT, dependencies=[Depends(logged_in), Depends(csrf_guard)])
+    async def remote_room_remove_bot(peer_id: str, room_id: str, bot_id: str) -> JSONResponse:
+        """Take this operator's bot out of the room. Its session stays here, with its history;
+        the host is told with the next pass."""
+        from .. import room_bots, rooms
+
+        try:
+            cur = await asyncio.to_thread(room_bots.get, bot_id)
+            if (cur["peer_id"], cur["room_id"]) != (peer_id, room_id):
+                raise rooms.NotFound("bot")
+            out = await asyncio.to_thread(room_bots.remove, bot_id)
+        except Exception as exc:  # noqa: BLE001
+            return bot_error(exc)
+        room_bots.poke(peer_id)
+        return _json(out)

@@ -514,6 +514,11 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
         from . import rooms
 
         rooms_task = asyncio.create_task(rooms.run())
+        # This instance's own bots in rooms on paired instances (#2597): pulls what their hosts
+        # hand them, runs the turns here, and reports back. Idles with no such bot.
+        from . import room_bots
+
+        room_bots_task = asyncio.create_task(room_bots.run(_app.state.federation))
         # Buffer-cap sweeper (#678): enforces the scrollback ring cap OFF the event loop
         # (periodic + kick-coalesced), so the byte pump never probes dtach sockets.
         cap_sweep_task = asyncio.create_task(scrollback.run_cap_sweeper())
@@ -732,6 +737,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
                 feed_alerts_task,
                 voice_callbacks_task,
                 rooms_task,
+                room_bots_task,
                 cap_sweep_task,
                 mission_task,
                 usage_task,

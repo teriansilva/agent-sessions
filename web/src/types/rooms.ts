@@ -10,11 +10,15 @@ export interface RoomAccess {
   expires_at?: number;
   ended_at?: number | null;
   end_reason?: string | null;
+  /** How many of its own bots the member may bring (#2597): 0, 1 or 3. */
+  bots?: number;
 }
 
 export interface RoomMember {
   id: string;
-  kind: "operator" | "bot" | "peer";
+  /** `peer_bot` (#2597): a paired instance's own bot. It runs on its owner's instance; here
+   *  it has no session, engine or folder, only its nickname, who it answers and `owner`. */
+  kind: "operator" | "bot" | "peer" | "peer_bot";
   nickname: string;
   joined: number;
   left: number | null;
@@ -36,6 +40,8 @@ export interface RoomMember {
   access?: RoomAccess;
   peer_name?: string | null;
   here?: boolean;
+  /** `peer_bot` only: the `peer` member whose bot it is. */
+  owner?: string;
 }
 
 export type DispatchState =
@@ -138,6 +144,8 @@ export interface RoomPeerCandidates {
   earlier_messages: number;
   expires_in_choices: number[];
   default_expires_in: number;
+  /** How many of their own bots an invite may let them bring (#2597); absent on older builds. */
+  bots_choices?: number[];
 }
 
 // ── Rooms a paired instance invited this one into (#2594): `/api/federation/remote-rooms` ──
@@ -211,4 +219,67 @@ export interface RemoteRoomEvents extends RemoteRoomRead {
 export interface RemoteRoomHistory extends RemoteRoomRead {
   next_before: number;
   more_before: boolean;
+}
+
+// ── This operator's own bots in a room a paired instance hosts (#2597): they run HERE ──
+
+export type PeerBotTurnState =
+  | "pending"
+  | "sent"
+  | "queued"
+  | "uncertain"
+  | "answered"
+  | "not_sent"
+  | "failed"
+  | "interrupted";
+
+export interface PeerBot {
+  id: string;
+  peer_id: string;
+  room_id: string;
+  nickname: string;
+  engine: string;
+  cwd: string;
+  specialist: { id: string; version: number; title: string } | null;
+  answers_to: AnswersTo;
+  /** The bot's member handle in the host's room; null until the host took it. */
+  handle: string | null;
+  /** Its session on this instance; null until it exists. */
+  session_key: string | null;
+  joined: number;
+  left: number | null;
+  /** Whether the host has the bot as this instance has it now. */
+  synced: boolean;
+}
+
+/** What became of one message the host handed one of these bots. */
+export interface PeerBotTurn {
+  dispatch: string;
+  bot: string;
+  state: PeerBotTurnState;
+  reason: string | null;
+  /** What this instance reported to the host; `refused`: the answer was NOT posted in the room
+   *  (it stays in the bot's session). */
+  reported: string | null;
+  turn: string | null;
+  created: number;
+  updated: number;
+}
+
+export interface PeerBotsRead {
+  /** How many bots the host lets this operator bring; null when it could not be asked now. */
+  allowed: 0 | 1 | 3 | null;
+  /** The host's build doesn't take bots yet. */
+  host_needs_update: boolean;
+  bots: PeerBot[];
+  turns: PeerBotTurn[];
+}
+
+export interface AddPeerBotBody {
+  operation_id: string;
+  nickname: string;
+  cwd: string;
+  answers_to: AnswersTo;
+  engine?: string;
+  specialist?: { id: string; version: number };
 }

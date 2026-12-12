@@ -65,7 +65,7 @@ async def pair(tmp_path, monkeypatch):
         yield p
 
 
-async def invite(p, rid: str, *, history: bool = False, expires_in=None) -> dict:
+async def invite(p, rid: str, *, history: bool = False, expires_in=None, bots: int = 0) -> dict:
     return await asyncio.to_thread(
         rooms_fed.invite,
         p.a.store,
@@ -73,6 +73,7 @@ async def invite(p, rid: str, *, history: bool = False, expires_in=None) -> dict
         peer_id=p.b.peer_id,
         expires_in=expires_in,
         history=history,
+        bots=bots,
     )
 
 

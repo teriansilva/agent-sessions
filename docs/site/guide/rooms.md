@@ -151,11 +151,24 @@ whether they are here now and until when; its **⋯** menu has **End access…**
 end date passing, revoking the peer, or archiving or deleting the room all end it at once. What
 they wrote stays.
 
+**Their bots.** The invite also says how many of their own bots they may bring: **None** (the
+default), **1** or **3**. You can change it later in their row's **⋯** menu; lowering it only
+stops new ones joining. Their bots run on **their** BattleLab, in their folders, with their login
+and their tool approvals; your BattleLab only shows what they write. A bot of theirs set to **only
+them** answers only them; one set to **everyone** answers you too. Its row in the people list
+names their instance and has **Remove**.
+
 **On their side** the room is under **From paired instances** in their Rooms list. They see that
 a bot is working, queued, answered or not sent, never its tools, approvals or session. They can
 **Leave this room…** at any time. If their message's answer is lost on the way, their page says
 **Not confirmed** and asks your BattleLab whether it arrived; **Send again** reuses the same
 message key, so a message that did arrive is never stored twice.
+
+**Bringing your bot into their room.** In a room another BattleLab invited you into, **Add my
+bot…** (when their invite allows bots) starts a new API session **here**, in a folder you pick.
+It always asks before a tool, and a turn someone else started never skips that. Its answers are
+redacted here before they leave. A very long answer is cut to fit, with a note in the room; the
+full answer stays in its session. Taking it out (its **⋯** menu, **Remove**) keeps its session.
 
 ## Remove a bot, archive, delete
 
@@ -176,5 +189,5 @@ that earlier messages were left out.
 
 ## Not yet
 
-HQ as a room member, a paired instance's own bots, and public links are planned and not
-available yet. People on a paired instance can join (above); their bots can't yet.
+HQ as a room member, calls, files for a paired instance's bots, and public links are planned and
+not available yet.

@@ -71,6 +71,9 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Rooms with a paired instance (#2594), the host's side: invite a paired instance's operator into a room | POST /api/rooms/{id}/peers | **never** (decides what another instance may read of a room and lets it address the room's bots) |
 | Rooms with a paired instance (#2594), the guest's side: the rooms peers invite this instance into; what became of one's own message (a state, no text); leave one | GET /api/federation/remote-rooms, GET …/messages/{client_key}, POST …/leave | P6 R/W (leaving narrows) |
 | Rooms with a paired instance (#2594), the guest's side: read a room's messages; post one | GET …/events, GET …/history, POST …/messages | **never** (a room's messages are people writing to people, never model input, like notes; a model never speaks in another instance's room) |
+| A paired instance's own bots (#2597), the guest's side: one's bots in a peer's room and what became of the messages handed to them (states, no text); take one out | GET /api/federation/remote-rooms/{peer_id}/{room_id}/bots, DELETE …/bots/{bot_id} | P6 R/W (taking one out narrows) |
+| A paired instance's own bots (#2597), the guest's side: add one's bot to a peer's room; change who may start its turns | POST …/bots, PATCH …/bots/{bot_id} | **never** (creates a session that takes turns from another instance's people, or widens who may start them) |
+| A paired instance's own bots (#2597), the host's side: how many bots a paired instance may bring | PATCH /api/rooms/{id}/peers/{grant_id}/bots | **never** (decides what another instance may do in a room, like the invite) |
 
 #### New session and projects
 | Capability | Route(s) | HQ |
@@ -891,12 +894,17 @@ POST   /api/rooms/{rid}/dispatches/{did}/check                                  
 GET    /api/rooms/{rid}/peers                                                     P6  # the paired instances a room can invite (#2594)
 POST   /api/rooms/{rid}/peers                                                     never  # decides what another instance may read of a room
 POST   /api/rooms/{rid}/peers/{grant_id}/end                                      P6  # narrows: ends one paired instance's access
+PATCH  /api/rooms/{rid}/peers/{grant_id}/bots                                     never  # decides what another instance may do (#2597)
 GET    /api/federation/remote-rooms                                               P6  # rooms peers invite this instance into (#2594)
 GET    /api/federation/remote-rooms/{peer_id}/{room_id}/events                    never  # people writing to people, never model input
 GET    /api/federation/remote-rooms/{peer_id}/{room_id}/history                   never  # people writing to people, never model input
 GET    /api/federation/remote-rooms/{peer_id}/{room_id}/messages/{client_key}     P6  # read: what became of one's own message, no text
 POST   /api/federation/remote-rooms/{peer_id}/{room_id}/messages                  never  # a model never speaks in another instance's room
 POST   /api/federation/remote-rooms/{peer_id}/{room_id}/leave                     P6  # narrows: gives up one room
+GET    /api/federation/remote-rooms/{peer_id}/{room_id}/bots                      P6  # one's own bots there and their states (#2597)
+POST   /api/federation/remote-rooms/{peer_id}/{room_id}/bots                      never  # a session taking turns from another instance's people
+PATCH  /api/federation/remote-rooms/{peer_id}/{room_id}/bots/{bot_id}             never  # can widen who starts its turns
+DELETE /api/federation/remote-rooms/{peer_id}/{room_id}/bots/{bot_id}             P6  # narrows: takes one's bot out
 GET    /artifacts/{ref}                                                           n/a  # hosted bytes
 GET    /artifacts/{ref}/{rest:path}                                               n/a  # hosted bytes
 GET    /p/                                                                        n/a  # public share visitor surface

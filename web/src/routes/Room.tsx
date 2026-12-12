@@ -37,6 +37,7 @@ import {
   bots,
   clock,
   dispatchLine,
+  instanceOf,
   isOpen,
   isPicture,
   backgroundCandidates,
@@ -69,6 +70,12 @@ const CONFIRM: Record<
     label: "Remove",
     note: "Its session stays in Sessions with its history. A message it is working on finishes; one it has not started is not sent.",
   },
+  removePeerBot: {
+    tag: "Remove bot",
+    title: (nick) => `Remove @${nick} from this room?`,
+    label: "Remove",
+    note: "It runs on its owner's BattleLab: its session stays there, with its history. A message it has not answered yet gets no answer here.",
+  },
   skip: {
     tag: "Skip approvals",
     title: (nick) => `Let @${nick} use tools without asking?`,
@@ -97,6 +104,7 @@ const CONFIRM: Record<
 
 type Confirm =
   | { kind: "remove"; member: RoomMember; returnTo: HTMLElement | null }
+  | { kind: "removePeerBot"; member: RoomMember; returnTo: HTMLElement | null }
   | { kind: "skip"; member: RoomMember; returnTo: HTMLElement | null }
   | { kind: "end"; member: RoomMember; returnTo: HTMLElement | null }
   | { kind: "archive"; returnTo: HTMLElement | null }
@@ -362,11 +370,33 @@ function RoomBody({ roomId }: { roomId: string }) {
     }
   };
 
+  const setPeerBots = async (member: RoomMember, n: number) => {
+    try {
+      await api.setRoomPeerBots(roomId, member.grant_id ?? "", n);
+      const here = (room?.members ?? []).filter(
+        (m) => m.kind === "peer_bot" && m.left === null && m.owner === member.id,
+      ).length;
+      setStatus(
+        n === 0
+          ? `${member.nickname} may bring no bots now.${here ? " Bots already here stay; new ones are refused." : ""}`
+          : `${member.nickname} may bring up to ${n} ${n === 1 ? "bot" : "bots"} now.${here > n ? " Bots already here stay; new ones are refused." : ""}`,
+      );
+      await loadRoom();
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   const confirmed = async () => {
     if (!confirm) return;
     setBusy(true);
     try {
-      if (confirm.kind === "remove") {
+      if (confirm.kind === "removePeerBot") {
+        await api.removeRoomBot(roomId, confirm.member.id);
+        setStatus(`@${confirm.member.nickname} left the room.`);
+        await loadRoom();
+        await loadNewest();
+      } else if (confirm.kind === "remove") {
         await api.removeRoomBot(roomId, confirm.member.id);
         setStatus(`@${confirm.member.nickname} left the room. Its session is still in Sessions.`);
         await loadRoom();
@@ -506,10 +536,15 @@ function RoomBody({ roomId }: { roomId: string }) {
               )}
               {messages.map((m) => {
                 const author = names.get(m.author);
-                const isBot = author?.kind === "bot";
+                const isVisitor = author?.kind === "peer_bot";
+                const isBot = author?.kind === "bot" || isVisitor;
                 const isPeer = author?.kind === "peer";
                 const sentTo = addressedLine(m, names);
-                const did = toolsLine(m);
+                const ran = toolsLine(m);
+                // A paired instance's bot answered on its owner's instance (#2597).
+                const did = isVisitor
+                  ? `Answered on ${instanceOf(author, room)}${ran ? ` · ${ran}` : ""}`
+                  : ran;
                 const session = author?.session_key ? sessionPathFromKey(author.session_key) : null;
                 return (
                   <article
@@ -519,7 +554,11 @@ function RoomBody({ roomId }: { roomId: string }) {
                   >
                     <p className={styles.who}>
                       <b>{author?.nickname ?? "Someone"}</b>
-                      {isBot && <Stamp>{author?.left ? "Bot · left" : "Bot · yours"}</Stamp>}
+                      {isVisitor ? (
+                        <Stamp>{author?.left ? "Bot · left" : instanceOf(author, room)}</Stamp>
+                      ) : (
+                        isBot && <Stamp>{author?.left ? "Bot · left" : "Bot · yours"}</Stamp>
+                      )}
                       {isPeer && <Stamp>{author?.left ? "Peer · left" : "Peer"}</Stamp>}
                       <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
                       {sentTo && <span className={styles.sentTo}>{sentTo}</span>}
@@ -580,7 +619,12 @@ function RoomBody({ roomId }: { roomId: string }) {
                     {(bySeq.get(m.seq) ?? []).map((d) => {
                       const target = names.get(d.target);
                       const nick = target?.nickname ?? "the bot";
-                      const line = dispatchLine(d, nick);
+                      // A paired instance's bot (#2597): its turn runs there; no Send again.
+                      const line = dispatchLine(
+                        d,
+                        nick,
+                        target?.kind === "peer_bot" ? instanceOf(target, room) : undefined,
+                      );
                       if (!line) return null;
                       const to = target?.session_key
                         ? sessionPathFromKey(target.session_key)
@@ -652,8 +696,15 @@ function RoomBody({ roomId }: { roomId: string }) {
               archived={archived}
               onAnswers={(m, answers_to) => void setAnswers(m, answers_to)}
               onSkip={(member, returnTo) => setConfirm({ kind: "skip", member, returnTo })}
-              onRemove={(member, returnTo) => setConfirm({ kind: "remove", member, returnTo })}
+              onRemove={(member, returnTo) =>
+                setConfirm({
+                  kind: member.kind === "peer_bot" ? "removePeerBot" : "remove",
+                  member,
+                  returnTo,
+                })
+              }
               onEndPeer={(member, returnTo) => setConfirm({ kind: "end", member, returnTo })}
+              onPeerBots={(member, n) => void setPeerBots(member, n)}
             />
             {!archived &&
               (adding ? (

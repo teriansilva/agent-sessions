@@ -55,7 +55,9 @@ CONTRIBUTOR only for its own open offer to that host.
 Rooms (#2594, #2527 P3, handlers in :mod:`rooms_fed`): ``room.list``, ``room.events``,
 ``room.history``, ``room.post``, ``room.post_status`` and ``room.leave`` are answered by the
 room's HOST, each behind its own room grant (never a session grant); ``room.changed`` is the
-host's hint to the receiver: no arguments, no data.
+host's hint to the receiver: no arguments, no data. A paired instance's own bots (#2597, P4):
+``room.bot_join``, ``room.bot_set``, ``room.bot_leave``, ``room.bot_work``, ``room.bot_turn``,
+``room.bot_state`` and ``room.bot_answer``, answered by the host behind the same room grant.
 """
 
 from __future__ import annotations
@@ -752,5 +754,16 @@ PEER = _table(
     ("room.post", rooms_fed.post_args, rooms_fed.room_post),
     ("room.post_status", rooms_fed.status_args, rooms_fed.room_post_status),
     ("room.leave", rooms_fed.leave_args, rooms_fed.room_leave),
+    # A paired instance's own bots in a room hosted here (#2597, #2527 P4). Answered by the
+    # HOST behind the caller's room grant: its bots as members (at most the grant's `bots`),
+    # the dispatches to them it has not taken, what one holds (the export projection), and
+    # what became of it. The bots run on the caller's instance; nothing here runs them.
+    ("room.bot_join", rooms_fed.bot_join_args, rooms_fed.room_bot_join),
+    ("room.bot_set", rooms_fed.bot_set_args, rooms_fed.room_bot_set),
+    ("room.bot_leave", rooms_fed.bot_leave_args, rooms_fed.room_bot_leave),
+    ("room.bot_work", rooms_fed.bot_work_args, rooms_fed.room_bot_work),
+    ("room.bot_turn", rooms_fed.bot_turn_args, rooms_fed.room_bot_turn),
+    ("room.bot_state", rooms_fed.bot_state_args, rooms_fed.room_bot_state),
+    ("room.bot_answer", rooms_fed.bot_answer_args, rooms_fed.room_bot_answer),
     ("room.changed", _no_args, rooms_fed.room_changed),
 )

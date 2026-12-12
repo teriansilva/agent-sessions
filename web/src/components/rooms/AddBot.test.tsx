@@ -174,3 +174,57 @@ test("an agent that cannot skip approvals offers only asking", async () => {
   expect(screen.queryByRole("radio", { name: "Skips approvals" })).toBeNull();
   expect(screen.getByTestId("bot-approvals-note")).toHaveTextContent("cannot skip approvals");
 });
+
+// ── A paired instance's room (#2597): my own bot, which runs here ──────────────────────────
+test("my bot in a peer's room: answers only me by default, never skips approvals, says so", async () => {
+  const add = vi.fn().mockResolvedValue({ id: "b1", nickname: "scout" });
+  const onAdded = vi.fn();
+  render(
+    <AddBot
+      room={null}
+      peer={{ hostName: "Marcus' BattleLab", roomTitle: "Checkout", nicknames: ["pixel"], add }}
+      onAdded={onAdded}
+      onCancel={() => undefined}
+    />,
+  );
+  expect(screen.queryByRole("radio", { name: "Skips approvals" })).toBeNull();
+  expect(screen.getByRole("radio", { name: "Only me" })).toBeChecked();
+  expect(screen.getByTestId("peer-bot-warning")).toHaveTextContent(
+    "it always asks before a tool, in its session here",
+  );
+  await userEvent.type(screen.getByTestId("bot-nickname"), "pixel");
+  expect(screen.getByText("@pixel is already in this room.")).toBeInTheDocument();
+  await userEvent.clear(screen.getByTestId("bot-nickname"));
+  await userEvent.type(screen.getByTestId("bot-nickname"), "scout");
+  await userEvent.click(screen.getByTestId("bot-add"));
+  await waitFor(() => expect(onAdded).toHaveBeenCalledWith({ id: "b1", nickname: "scout" }));
+  expect(add.mock.calls[0][0]).toEqual({
+    operation_id: expect.any(String),
+    nickname: "scout",
+    cwd: "/w/shop",
+    answers_to: "only_me",
+    engine: "claude-api",
+  });
+  expect(mocked.addRoomBot).not.toHaveBeenCalled();
+});
+
+test("a peer's bot recorded whose session did not start keeps its operation", async () => {
+  const add = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(502, "the session did not start", { detail: "x", bot: {} }))
+    .mockResolvedValueOnce({ id: "b1", nickname: "scout" });
+  render(
+    <AddBot
+      room={null}
+      peer={{ hostName: "H", roomTitle: "Checkout", nicknames: [], add }}
+      onAdded={() => undefined}
+      onCancel={() => undefined}
+    />,
+  );
+  await userEvent.type(screen.getByTestId("bot-nickname"), "scout");
+  await userEvent.click(screen.getByTestId("bot-add"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Try again finishes this same bot");
+  await userEvent.click(screen.getByTestId("bot-add"));
+  await waitFor(() => expect(add).toHaveBeenCalledTimes(2));
+  expect(add.mock.calls[1][0]).toEqual(add.mock.calls[0][0]);
+});

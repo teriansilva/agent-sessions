@@ -1208,7 +1208,8 @@ export interface AskSessionCard {
 /** Who drives a session, as a `GET /api/sessions` row carries it (#2398): HQ (and which task),
  *  the Commander ("You") or a mission. Absent when the driver store could not be read. */
 export interface SessionDriver {
-  who: "hq" | "commander" | "mission";
+  /** `room` (#2527): the session is a bot in a room; its turns come from the room. */
+  who: "hq" | "commander" | "mission" | "room";
   task_label?: string;
   cid?: string | null;
 }
@@ -2953,7 +2954,8 @@ export interface StructuredSnapshot {
 /** Who drives an API session (#2397): HQ (from one of its conversations), the Commander, or a
  *  mission (derived, never stored). `generation` is what Hand back compares. */
 export interface StructuredDriver {
-  who: "hq" | "commander" | "mission" | "unknown";
+  /** `room` (#2527): a bot in a room; which room is the session row's `room` stamp. */
+  who: "hq" | "commander" | "mission" | "room" | "unknown";
   generation: number | null;
   since?: number | null;
   /** The HQ conversation that drives it (or last drove it). */

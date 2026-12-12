@@ -2,7 +2,11 @@
  *  here. Its operator reads the room from now on (or from the first message, when the earlier
  *  ones are shared too), writes in it, and can address the bots that answer everyone. Only
  *  trusted instances from Settings → Peers are offered. A refusal shows the server's own words
- *  and keeps the dialog open. */
+ *  and keeps the dialog open.
+ *
+ *  Their bots (#2597, mockup board 5): how many of their own bots they may bring (None by
+ *  default). Those run on their BattleLab, not here; it is changed later in their ⋯ menu. An
+ *  older server that offers no choices gets no `bots` field. */
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { TriangleAlert } from "lucide-react";
@@ -34,11 +38,13 @@ export function InvitePeerDialog({
 }) {
   const peerId = useId();
   const untilId = useId();
+  const botsId = useId();
   const [offer, setOffer] = useState<RoomPeerCandidates | null>(null);
   const [loadError, setLoadError] = useState("");
   const [peer, setPeer] = useState("");
   const [until, setUntil] = useState<number | null>(null);
   const [history, setHistory] = useState(false);
+  const [theirBots, setTheirBots] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [openedAt] = useState(nowSeconds);
@@ -70,7 +76,14 @@ export function InvitePeerDialog({
     setBusy(true);
     setError("");
     try {
-      onInvited(await api.inviteRoomPeer(room.id, { peer_id: peer, expires_in: seconds, history }));
+      onInvited(
+        await api.inviteRoomPeer(room.id, {
+          peer_id: peer,
+          expires_in: seconds,
+          history,
+          ...(theirBots > 0 ? { bots: theirBots } : {}),
+        }),
+      );
     } catch (e) {
       setError(message(e));
       setBusy(false);
@@ -165,6 +178,35 @@ export function InvitePeerDialog({
               Ends {dayLabel(openedAt + seconds)}. You can end it sooner from the people list.
               They can also leave.
             </p>
+
+            {!!offer.bots_choices?.length && (
+              <>
+                <span className={styles.optLbl} id={botsId}>
+                  Their bots
+                </span>
+                <div
+                  className={styles.presets}
+                  role="group"
+                  aria-labelledby={botsId}
+                  data-testid="room-invite-bots"
+                >
+                  {offer.bots_choices.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className={styles.preset}
+                      aria-pressed={theirBots === n}
+                      onClick={() => setTheirBots(n)}
+                    >
+                      {n === 0 ? "None" : `Up to ${n}`}
+                    </button>
+                  ))}
+                </div>
+                <p className={styles.note}>
+                  Their bots run on their BattleLab, not here. Change it later in their ⋯ menu.
+                </p>
+              </>
+            )}
 
             {offer.earlier_messages > 0 && (
               <>

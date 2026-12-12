@@ -34,7 +34,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 BUSY_TIMEOUT_MS = 5000
 
 #: Bounds on the room's own storage and transport. Not a budget: a room limits no session.
@@ -47,6 +47,9 @@ ROOMS_MAX = 500
 BOTS_MAX = 50
 
 OPERATOR, BOT, PEER = "operator", "bot", "peer"
+#: A paired instance's OWN bot in a room hosted here (#2597): its session and turns are on that
+#: instance; here it is a member whose ``owner`` is that instance's person (a ``peer`` member).
+PEER_BOT = "peer_bot"
 #: A person on a paired instance (#2594): at most this many in one room.
 PEERS_MAX = 20
 #: A peer person's name in the room: the host's label for that peer, cleaned.
@@ -101,7 +104,8 @@ CREATE TABLE members (
   joined REAL NOT NULL,
   left REAL,
   peer TEXT,
-  grant_id TEXT
+  grant_id TEXT,
+  owner TEXT
 );
 CREATE UNIQUE INDEX members_nick ON members(room, nick_key) WHERE left IS NULL;
 CREATE UNIQUE INDEX members_op ON members(room, op) WHERE op IS NOT NULL;
@@ -150,6 +154,51 @@ CREATE TABLE dispatches (
 );
 CREATE INDEX dispatches_state ON dispatches(state);
 CREATE INDEX dispatches_target ON dispatches(target, ctx_to);
+CREATE TABLE remote_bots (
+  id TEXT PRIMARY KEY,
+  peer TEXT NOT NULL,
+  room TEXT NOT NULL,
+  op TEXT NOT NULL UNIQUE,
+  nick TEXT NOT NULL,
+  nick_key TEXT NOT NULL,
+  engine TEXT NOT NULL,
+  cwd TEXT NOT NULL,
+  specialist TEXT,
+  answers_to TEXT NOT NULL,
+  handle TEXT,
+  session_key TEXT,
+  joined REAL NOT NULL,
+  left REAL,
+  synced INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX remote_bots_session ON remote_bots(session_key)
+  WHERE session_key IS NOT NULL AND left IS NULL;
+CREATE UNIQUE INDEX remote_bots_nick ON remote_bots(peer, room, nick_key) WHERE left IS NULL;
+CREATE TABLE remote_dispatches (
+  peer TEXT NOT NULL,
+  room TEXT NOT NULL,
+  dispatch TEXT NOT NULL,
+  bot TEXT NOT NULL REFERENCES remote_bots(id),
+  mark INTEGER NOT NULL,
+  mine INTEGER NOT NULL,
+  text TEXT,
+  digest TEXT NOT NULL,
+  state TEXT NOT NULL,
+  recorded INTEGER NOT NULL DEFAULT 0,
+  attempt TEXT NOT NULL,
+  turn TEXT,
+  turn_state TEXT,
+  reason TEXT,
+  reply TEXT,
+  tools TEXT,
+  reply_key TEXT,
+  posted TEXT,
+  reported TEXT,
+  created REAL NOT NULL,
+  updated REAL NOT NULL,
+  PRIMARY KEY (peer, room, dispatch)
+) WITHOUT ROWID;
+CREATE INDEX remote_dispatches_state ON remote_dispatches(state);
 CREATE TABLE change_seq (n INTEGER NOT NULL);
 INSERT INTO change_seq (n) VALUES (0);
 CREATE INDEX dispatches_mark ON dispatches(room, mark);
@@ -169,6 +218,17 @@ _MARK_SQL = [
     stmt.strip()
     for stmt in re.split(
         r";\s*\n(?=CREATE|INSERT)", _SCHEMA[_SCHEMA.index("CREATE TABLE change_seq") :]
+    )
+    if stmt.strip()
+]
+
+
+#: The owner side's tables (#2597), also applied by the v6 migration.
+_REMOTE_SQL = [
+    stmt.strip()
+    for stmt in re.split(
+        r";\s*\n(?=CREATE|INSERT)",
+        _SCHEMA[_SCHEMA.index("CREATE TABLE remote_bots") : _SCHEMA.index("CREATE TABLE change_")],
     )
     if stmt.strip()
 ]
@@ -290,6 +350,14 @@ def _ensure_schema(p: Path) -> None:
                 # cursor a peer reads changes by, which, unlike a clock, never goes back.
                 con.execute("ALTER TABLE dispatches ADD COLUMN mark INTEGER NOT NULL DEFAULT 0")
                 for stmt in _MARK_SQL:
+                    con.execute(stmt)
+            if v in (1, 2, 3, 4, 5):
+                # v6 (#2597, #2527 P4): a paired instance's own bot in a room hosted here is a
+                # member (`peer_bot`) whose `owner` is that instance's person; and, on the
+                # instance that RUNS such a bot, its bots in rooms hosted elsewhere and the turns
+                # their hosts handed them.
+                con.execute("ALTER TABLE members ADD COLUMN owner TEXT")
+                for stmt in _REMOTE_SQL:
                     con.execute(stmt)
             con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             con.execute("COMMIT")
@@ -511,6 +579,9 @@ def _member(r: sqlite3.Row) -> dict:
         # A person on a paired instance (#2594). Whether its access is live NOW is the grant's
         # fact (the federation store); the routes add it.
         out.update(peer_id=r["peer"], grant_id=r["grant_id"], read_from=r["read_from"])
+    elif r["kind"] == PEER_BOT:
+        # Its session, engine and folder are its owner's facts, on its owner's instance.
+        out.update(owner=r["owner"], answers_to=r["answers_to"])
     return out
 
 
@@ -679,9 +750,9 @@ def reserve_bot(
             if not same or cur["left"] is not None:
                 raise RoomError("that operation id was used for another bot", status=409)
             return _member(cur)
-        live = con.execute(
-            "SELECT COUNT(*) FROM members WHERE room = ? AND kind = ? AND left IS NULL",
-            (rid, BOT),
+        live = con.execute(  # a paired instance's bots count too (#2597)
+            "SELECT COUNT(*) FROM members WHERE room = ? AND kind IN (?, ?) AND left IS NULL",
+            (rid, BOT, PEER_BOT),
         ).fetchone()[0]
         if live >= BOTS_MAX:
             raise RoomError(f"a room holds at most {BOTS_MAX} bots", status=409)
@@ -736,9 +807,14 @@ def bind_session(member_id: str, session_key: str) -> dict:
             return _member(cur)
         if cur["session_key"] is not None:
             raise RoomError("this bot already has another session", status=409)
-        other = con.execute(
-            "SELECT 1 FROM members WHERE session_key = ? AND left IS NULL", (session_key,)
-        ).fetchone()
+        other = (
+            con.execute(
+                "SELECT 1 FROM members WHERE session_key = ? AND left IS NULL", (session_key,)
+            ).fetchone()
+            or con.execute(
+                "SELECT 1 FROM remote_bots WHERE session_key = ? AND left IS NULL", (session_key,)
+            ).fetchone()
+        )  # one room per session, here or on a paired instance (#2597)
         if other:
             raise RoomError("this session is already a bot in a room", status=409)
         _free_for_a_room(session_key)
@@ -791,6 +867,13 @@ def _leave(con: sqlite3.Connection, mid: str) -> None:
         "UPDATE dispatches SET state = ?, recorded = 0, reason = ?, text = NULL, updated = ?"
         " WHERE target = ? AND state = ?",
         (NOT_SENT, "left", now, mid, PENDING),
+    )
+    # A paired instance's bot (#2597): its host takes no answer from a bot that left, so a turn
+    # its owner already admitted ends here (the answer stays in its session over there).
+    con.execute(
+        "UPDATE dispatches SET state = ?, reason = ?, updated = ? WHERE target = ? AND state IN"
+        " (?, ?, ?) AND target IN (SELECT id FROM members WHERE id = ? AND kind = ?)",
+        (FAILED, "the bot left the room", now, mid, SENT, QUEUED, UNCERTAIN, mid, PEER_BOT),
     )
 
 
@@ -913,6 +996,15 @@ def peers_left(grant_ids: list[str]) -> int:
         ).fetchall()
         for r in rows:
             con.execute("UPDATE members SET left = ? WHERE id = ? AND left IS NULL", (now, r["id"]))
+            # What it asked of a paired instance's bot and was never taken is withdrawn (#2597):
+            # that bot's owner would otherwise still be handed it.
+            _withdraw_peer_bot_work(con, author=r["id"], reason="the person who wrote it left")
+            # Its own bots (#2597) leave with it, in the same transaction.
+            for b in con.execute(
+                "SELECT id FROM members WHERE owner = ? AND kind = ? AND left IS NULL",
+                (r["id"], PEER_BOT),
+            ).fetchall():
+                _leave(con, b["id"])
         return len(rows)
 
 
@@ -928,6 +1020,304 @@ def live_peer_grants() -> list[str]:
                 "SELECT grant_id FROM members WHERE kind = ? AND left IS NULL", (PEER,)
             )
         ]
+
+
+# ---- a paired instance's own bots, the HOST side (#2597) ---------------------------------------
+
+#: What an owner may report of a turn it runs, and the states they are here.
+PEER_REPORTS = {"sent": SENT, "queued": QUEUED, "not_sent": NOT_SENT, "failed": FAILED,
+                "interrupted": INTERRUPTED}  # fmt: skip
+#: Pending dispatches one ``room.bot_work`` lists at most.
+WORK_MAX = 50
+REASON_MAX = 300
+
+
+def _owner_row(con: sqlite3.Connection, rid: str, owner: str) -> sqlite3.Row:
+    r = con.execute(
+        "SELECT * FROM members WHERE id = ? AND room = ? AND kind = ? AND left IS NULL",
+        (owner, rid, PEER),
+    ).fetchone()
+    if r is None:
+        raise RoomError("that member is not in this room", status=409)
+    return r
+
+
+def _peer_bot_row(
+    con: sqlite3.Connection, rid: str, mid: str, *, owner: str | None = None
+) -> sqlite3.Row:
+    _room_row(con, rid)
+    r = con.execute(
+        "SELECT * FROM members WHERE id = ? AND room = ? AND kind = ?", (mid, rid, PEER_BOT)
+    ).fetchone()
+    if r is None or (owner is not None and r["owner"] != owner):
+        raise NotFound("bot")
+    return r
+
+
+def add_peer_bot(
+    rid: str, owner: str, *, key: str, nick: object, answers_to: object, allowed: int
+) -> dict:
+    """The person ``owner`` (a current peer member) brings one of its own bots in: a member of
+    kind `peer_bot`. ``allowed``: how many its room grant lets it bring. ``key``: the owner's
+    operation key; a repeat with the same values finds the same bot, other values conflict."""
+    nick = check_nick(nick)
+    if answers_to not in ANSWERS_TO:
+        raise RoomError("answers_to is “everyone” or “only_me”")
+    if not isinstance(key, str) or not _CLIENT_KEY.fullmatch(key):
+        raise RoomError("the key is 8 to 64 letters, digits, - or _")
+    op = f"peer-bot:{owner}:{key}"
+    now = time.time()
+    with _tx() as con:
+        room = _room_row(con, rid)
+        if room["archived"] is not None:
+            raise RoomError("this room is archived", status=409)
+        _owner_row(con, rid, owner)
+        cur = con.execute("SELECT * FROM members WHERE room = ? AND op = ?", (rid, op)).fetchone()
+        if cur is not None:
+            if cur["nick"] != nick or cur["answers_to"] != answers_to or cur["left"] is not None:
+                raise KeyReused()
+            return _member(cur)
+        mine = con.execute(
+            "SELECT COUNT(*) FROM members WHERE owner = ? AND kind = ? AND left IS NULL",
+            (owner, PEER_BOT),
+        ).fetchone()[0]
+        if mine >= allowed:
+            raise RoomError(
+                "the host allows no bots of yours in this room"
+                if allowed == 0
+                else f"the host allows {allowed} of your bots in this room",
+                status=409,
+            )
+        live = con.execute(
+            "SELECT COUNT(*) FROM members WHERE room = ? AND kind IN (?, ?) AND left IS NULL",
+            (rid, BOT, PEER_BOT),
+        ).fetchone()[0]
+        if live >= BOTS_MAX:
+            raise RoomError(f"a room holds at most {BOTS_MAX} bots", status=409)
+        if con.execute(
+            "SELECT 1 FROM members WHERE room = ? AND nick_key = ? AND left IS NULL",
+            (rid, nick.casefold()),
+        ).fetchone():
+            raise RoomError(f"@{nick} is already in this room", status=409)
+        mid = str(uuid.uuid4())
+        con.execute(
+            "INSERT INTO members (id, room, kind, nick, nick_key, op, answers_to, read_from,"
+            " joined, owner) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (mid, rid, PEER_BOT, nick, nick.casefold(), op, answers_to, room["next_seq"], now,
+             owner),
+        )  # fmt: skip
+        return _member(con.execute("SELECT * FROM members WHERE id = ?", (mid,)).fetchone())
+
+
+def peer_bots_of(rid: str, owner: str) -> list[dict]:
+    """The owner's current bots in ``rid``."""
+    with _read() as con:
+        _room_row(con, rid)
+        return [
+            _member(r)
+            for r in con.execute(
+                "SELECT * FROM members WHERE room = ? AND owner = ? AND kind = ? AND left IS NULL"
+                " ORDER BY joined, id",
+                (rid, owner, PEER_BOT),
+            )
+        ]
+
+
+def set_peer_bot_answers(rid: str, owner: str, mid: str, answers_to: object) -> dict:
+    """The owner changes who its bot answers. This side's copy only decides what a post may
+    address; the owner's own fence decides whether a turn runs."""
+    if answers_to not in ANSWERS_TO:
+        raise RoomError("answers_to is “everyone” or “only_me”")
+    with _tx() as con:
+        r = _peer_bot_row(con, rid, mid, owner=owner)
+        if r["left"] is not None:
+            raise RoomError("this bot left the room", status=409)
+        con.execute("UPDATE members SET answers_to = ? WHERE id = ?", (answers_to, mid))
+        if answers_to == ONLY_ME:  # narrowing: what others asked and it never took is withdrawn
+            _withdraw_peer_bot_work(
+                con, target=mid, not_author=owner, reason="this bot answers only its owner now"
+            )
+        return _member(_peer_bot_row(con, rid, mid))
+
+
+def _withdraw_peer_bot_work(
+    con: sqlite3.Connection,
+    *,
+    reason: str,
+    author: str | None = None,
+    target: str | None = None,
+    not_author: str | None = None,
+) -> None:
+    """Pending dispatches to a paired instance's bots that may no longer be handed out end
+    `not_sent` (#2597): by ``author`` (it left), or to ``target`` from anyone but ``not_author``
+    (the bot now answers only its owner). What the owner already took is its own to finish; the
+    host refuses its answer once the dispatch is no longer open."""
+    sql = (
+        "UPDATE dispatches SET state = ?, recorded = 0, reason = ?, text = NULL, updated = ?"
+        " WHERE state = ? AND target IN (SELECT id FROM members WHERE kind = ?)"
+    )
+    params: list = [NOT_SENT, reason, time.time(), PENDING, PEER_BOT]
+    if target is not None:
+        sql += " AND target = ?"
+        params.append(target)
+    by = (
+        " AND EXISTS (SELECT 1 FROM messages msg WHERE msg.room = dispatches.room"
+        " AND msg.seq = dispatches.seq AND msg.author {} ?)"
+    )
+    if author is not None:
+        sql += by.replace("{}", "=")
+        params.append(author)
+    elif not_author is not None:
+        sql += by.replace("{}", "!=")
+        params.append(not_author)
+    con.execute(sql, params)
+
+
+def remove_peer_bot(rid: str, mid: str, *, owner: str | None = None) -> dict:
+    """A paired instance's bot leaves: its owner takes it out, or this instance's operator
+    removes it (``owner`` None). Idempotent. Its turns still open here end (`_leave`)."""
+    with _tx() as con:
+        _peer_bot_row(con, rid, mid, owner=owner)
+        _leave(con, mid)
+        return _member(_peer_bot_row(con, rid, mid))
+
+
+def peer_bot_work(rid: str, owner: str, *, after: int = 0) -> tuple[list[dict], bool]:
+    """The dispatches to ``owner``'s current bots that its instance has not taken yet (still
+    `pending` here) whose change mark is above ``after``, by mark, at most :data:`WORK_MAX`; and
+    whether there are more. A pending dispatch keeps the mark it was stored with, so the owner
+    reads a backlog page by page without a gap."""
+    with _read() as con:
+        _room_row(con, rid)
+        # Handed out only while its author is still in the room and the bot still answers
+        # them (the receiving bot's owner always). A peer author's grant is checked by the caller
+        # (`rooms_fed._work`): it lives in the federation store.
+        rows = [
+            dict(r)
+            for r in con.execute(
+                "SELECT d.id, d.target, d.seq, d.mark, a.kind AS author_kind, a.peer AS"
+                " author_peer, a.grant_id AS author_grant FROM dispatches d"
+                " JOIN members m ON m.id = d.target"
+                " JOIN messages msg ON msg.room = d.room AND msg.seq = d.seq"
+                " JOIN members a ON a.id = msg.author"
+                " WHERE d.room = ? AND d.state = ? AND d.mark > ? AND m.kind = ? AND m.owner = ?"
+                " AND m.left IS NULL AND a.left IS NULL AND (m.answers_to = ? OR a.id = m.owner)"
+                " ORDER BY d.mark LIMIT ?",
+                (rid, PENDING, int(after), PEER_BOT, owner, EVERYONE, WORK_MAX + 1),
+            )
+        ]
+    return rows[:WORK_MAX], len(rows) > WORK_MAX
+
+
+def peer_bot_turn(rid: str, owner: str, did: str, *, cap: int) -> dict:
+    """What one dispatch to ``owner``'s bot holds, as RAW rows for `rooms_fed.project_turn`: the
+    message that addresses the bot, the context messages (the newest that fit ``cap`` bytes,
+    and how many were left out), the room's members and title. One read."""
+    with _snapshot() as con:
+        room = _room_row(con, rid)
+        d = _dispatch_row(con, rid, did)
+        bot_row = _peer_bot_row(con, rid, d["target"], owner=owner)
+        if bot_row["left"] is not None or d["state"] not in (PENDING, SENT, QUEUED):
+            raise RoomError("that message is not waiting for your bot", status=409)
+        author = con.execute(
+            "SELECT a.* FROM messages msg JOIN members a ON a.id = msg.author"
+            " WHERE msg.room = ? AND msg.seq = ?",
+            (rid, d["seq"]),
+        ).fetchone()
+        if author is None or author["left"] is not None:
+            raise RoomError("the person who wrote it left the room", status=409)
+        if bot_row["answers_to"] != EVERYONE and author["id"] != owner:
+            raise RoomError("this bot answers only its owner now", status=409)
+        ranges = [tuple(x) for x in json.loads(d["ranges"]) if tuple(x) != (d["seq"], d["seq"])]
+        context, omitted = _context_rows(con, rid, d["target"], ranges, cap=cap)
+        msg = con.execute(
+            "SELECT * FROM messages WHERE room = ? AND seq = ?", (rid, d["seq"])
+        ).fetchone()
+        members = con.execute("SELECT * FROM members WHERE room = ?", (rid,)).fetchall()
+        return {
+            "title": room["title"],
+            "dispatch": dict(d),
+            "bot": dict(bot_row),
+            "message": dict(msg),
+            "context": context,
+            "omitted": omitted,
+            "members": [dict(m) for m in members],
+        }
+
+
+def _reason(raw: object) -> str | None:
+    if raw is None:
+        return None
+    text = " ".join(_CONTROL.sub("", str(raw)).split())[:REASON_MAX]
+    return text or None
+
+
+def peer_bot_report(rid: str, owner: str, did: str, state: str, reason: object = None) -> str:
+    """The owner reports what became of a dispatch to its bot. Only forward: from `pending`
+    to any reported state, from `sent` / `queued` to another of those or to an end; an
+    ended dispatch stays as it is. Returns the state it is in now."""
+    to = PEER_REPORTS.get(state)
+    if to is None:
+        raise RoomError("not a state a paired instance reports")
+    with _tx() as con:
+        d = _dispatch_row(con, rid, did)
+        _peer_bot_row(con, rid, d["target"], owner=owner)
+        if d["state"] == PENDING or (d["state"] in LIVE and to != PENDING):
+            con.execute(
+                "UPDATE dispatches SET state = ?, recorded = ?, reason = ?, updated = ?"
+                " WHERE id = ?",
+                (to, 1 if (to == NOT_SENT and d["state"] in LIVE) else 0,
+                 None if to in LIVE else _reason(reason), time.time(), did),
+            )  # fmt: skip
+        return con.execute("SELECT state FROM dispatches WHERE id = ?", (did,)).fetchone()[0]
+
+
+def peer_bot_answer(
+    rid: str, owner: str, did: str, *, key: str, text: object, tools: dict | None
+) -> int:
+    """The owner's bot answered: its message is posted once (the dispatch's ``reply_seq``),
+    authored by the bot. ``key``: the owner's answer key; a repeat with the same text returns
+    the same message, another text is `KeyReused`. Refused once the bot left. Returns the
+    message's sequence number."""
+    if not isinstance(key, str) or not _CLIENT_KEY.fullmatch(key):
+        raise RoomError("the key is 8 to 64 letters, digits, - or _")
+    text = _text(text)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    now = time.time()
+    with _tx() as con:
+        d = _dispatch_row(con, rid, did)
+        bot_row = _peer_bot_row(con, rid, d["target"], owner=owner)
+        again = con.execute(
+            "SELECT seq, client_digest FROM messages WHERE room = ? AND author = ?"
+            " AND client_key = ?",
+            (rid, bot_row["id"], key),
+        ).fetchone()
+        if again is not None:
+            if again["client_digest"] != digest:
+                raise KeyReused()
+            return again["seq"]
+        if bot_row["left"] is not None:
+            raise RoomError("the bot left the room", status=409)
+        if d["reply_seq"] is not None or d["state"] not in (PENDING, SENT, QUEUED):
+            raise RoomError("that message is not waiting for your bot", status=409)
+        room = con.execute("SELECT * FROM rooms WHERE id = ?", (rid,)).fetchone()
+        if room["archived"] is not None:
+            raise RoomError("this room is archived", status=409)
+        seq = room["next_seq"]
+        con.execute("UPDATE rooms SET next_seq = ? WHERE id = ?", (seq + 1, rid))
+        con.execute(
+            "INSERT INTO messages (room, seq, author, text, ts, dispatch, tools, client_key,"
+            " client_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (rid, seq, bot_row["id"], text, now, did, json.dumps(tools) if tools else None, key,
+             digest),
+        )  # fmt: skip
+        ranges = json.loads(d["ranges"]) + [[seq, seq]]
+        con.execute(
+            "UPDATE dispatches SET state = ?, reply_seq = ?, turn_state = ?, reason = NULL,"
+            " ranges = ?, ctx_to = ?, updated = ? WHERE id = ?",
+            (ANSWERED, seq, "completed", json.dumps(ranges), seq, now, did),
+        )
+        return seq
 
 
 #: A dispatch's state as a peer sees it (#2594, P3-D6): coarse, never the receipt's details.
@@ -1017,13 +1407,14 @@ def peer_read(
 
 
 def current_bots(rid: str) -> list[str]:
-    """The member ids of the room's current bots, one read."""
+    """The member ids of the room's current bots, a paired instance's own ones too, one read."""
     with _read() as con:
         _room_row(con, rid)
         return [
             r["id"]
             for r in con.execute(
-                "SELECT id FROM members WHERE room = ? AND kind = ? AND left IS NULL", (rid, BOT)
+                "SELECT id FROM members WHERE room = ? AND kind IN (?, ?) AND left IS NULL",
+                (rid, BOT, PEER_BOT),
             )
         ]
 
@@ -1049,7 +1440,9 @@ def session_archived(key: str) -> int:
         ).fetchall()
         for r in rows:
             _leave(con, r["id"])
-        return len(rows)
+    from . import room_bots
+
+    return len(rows) + room_bots.session_archived(key)  # its rooms on paired instances (#2597)
 
 
 def bot_room(key: str) -> str | None:
@@ -1066,7 +1459,13 @@ def bot_room(key: str) -> str | None:
             " WHERE m.session_key = ? AND m.left IS NULL LIMIT 1",
             (key,),
         ).fetchone()
-        return r["room"] if r else None
+        if r:
+            return r["room"]
+        # Our bot in a room on a paired instance (#2597): the room's to drive as well.
+        r = con.execute(
+            "SELECT peer, room FROM remote_bots WHERE session_key = ? AND left IS NULL", (key,)
+        ).fetchone()
+        return remote_room_id(r["peer"], r["room"]) if r else None
 
 
 def bot_rooms() -> dict[str, dict]:
@@ -1082,7 +1481,11 @@ def bot_rooms() -> dict[str, dict]:
             " FROM members m JOIN rooms r"
             " ON r.id = m.room WHERE m.session_key IS NOT NULL AND m.left IS NULL"
         ).fetchall()
-    return {
+        remote = con.execute(
+            "SELECT session_key, nick, specialist, peer, room FROM remote_bots"
+            " WHERE session_key IS NOT NULL AND left IS NULL"
+        ).fetchall()
+    out = {
         r["session_key"]: {
             "id": r["id"],
             "title": r["title"],
@@ -1092,6 +1495,21 @@ def bot_rooms() -> dict[str, dict]:
         }
         for r in rows
     }
+    for r in remote:  # our bots in rooms on paired instances (#2597)
+        out[r["session_key"]] = {
+            "id": remote_room_id(r["peer"], r["room"]),
+            "title": "A room on a paired instance",
+            "nickname": r["nick"],
+            "archived": False,
+            "specialist": json.loads(r["specialist"]) if r["specialist"] else None,
+        }
+    return out
+
+
+def remote_room_id(peer: str, room: str) -> str:
+    """How a room on a paired instance is named where a local room's id would be: the path of
+    its page under Rooms (``peer/<peer>/<room>``), never a local room id."""
+    return f"peer/{peer}/{room}"
 
 
 # ---- messages and dispatches --------------------------------------------------------------------
@@ -1186,18 +1604,32 @@ def _context(
     con: sqlite3.Connection, rid: str, target: str, ranges: list[tuple[int, int]]
 ) -> tuple[list[dict], int]:
     """The messages of ``ranges`` that ``target`` did not write itself, newest that fit the cap,
-    oldest first; and how many older ones were left out. Reads each range by the primary key,
-    newest first, and stops at the cap: it never scans the transcript."""
-    if not ranges:
-        return [], 0
+    oldest first, named for a bot of THIS instance; and how many older ones were left out."""
+    rows, omitted = _context_rows(con, rid, target, ranges, cap=CONTEXT_MAX_BYTES)
     names = {
         m["id"]: (
             m["nick"],
-            "bot" if m["kind"] == BOT else "person",
-            "a paired instance" if m["kind"] == PEER else "this instance",
+            "bot" if m["kind"] in (BOT, PEER_BOT) else "person",
+            "a paired instance" if m["kind"] in (PEER, PEER_BOT) else "this instance",
         )
         for m in con.execute("SELECT id, nick, kind FROM members WHERE room = ?", (rid,))
     }
+    kept = []
+    for r in rows:
+        name, kind, where = names.get(r["author"], ("someone", "person", "this instance"))
+        kept.append({"name": name, "kind": kind, "where": where, "ts": r["ts"], "text": r["text"]})
+    return kept, omitted
+
+
+def _context_rows(
+    con: sqlite3.Connection, rid: str, target: str, ranges: list[tuple[int, int]], *, cap: int
+) -> tuple[list[dict], int]:
+    """The raw messages of ``ranges`` that ``target`` did not write itself (``author``, ``ts``,
+    ``text`` with attached files named), the newest that fit ``cap`` bytes, oldest first; and
+    how many older ones were left out. Reads each range by the primary key, newest first, and
+    stops at the cap: it never scans the transcript."""
+    if not ranges:
+        return [], 0
     total = 0
     kept: list[dict] = []
     size = 0
@@ -1221,13 +1653,12 @@ def _context(
                 # The files went to the bots that message addressed; here they are only named.
                 text = f"{text}\n[attached: {', '.join(attached)}]".lstrip("\n")
             n = len(text.encode("utf-8")) + 96
-            if kept and size + n > CONTEXT_MAX_BYTES:
+            if kept and size + n > cap:
                 full = True
                 break
             size += n
-            name, kind, where = names.get(r["author"], ("someone", "person", "this instance"))
-            kept.append({"name": name, "kind": kind, "where": where, "ts": r["ts"], "text": text})
-            if size > CONTEXT_MAX_BYTES:
+            kept.append({"author": r["author"], "ts": r["ts"], "text": text})
+            if size > cap:
                 full = True
                 break
     kept.reverse()
@@ -1317,22 +1748,25 @@ def post(
                             (rid, again["seq"]),
                         )
                     ],
+                    "peers": [],
                 }
         on_peer = me["kind"] == PEER
         bots = {
             m["nick_key"]: m
             for m in con.execute(
-                "SELECT * FROM members WHERE room = ? AND kind = ? AND left IS NULL"
-                " AND session_key IS NOT NULL",
-                (rid, BOT),
+                "SELECT * FROM members WHERE room = ? AND left IS NULL AND ((kind = ?"
+                " AND session_key IS NOT NULL) OR kind = ?)",
+                (rid, BOT, PEER_BOT),
             )
         }
-        if on_peer:
-            # A peer addresses only the bots whose owner lets everyone in the room do so.
-            owners_only = {m["id"] for m in bots.values() if m["answers_to"] != EVERYONE}
-            if owners_only.intersection(to):
-                raise RoomError("a bot picked in To answers only its owner", status=409)
-            bots = {k: m for k, m in bots.items() if m["id"] not in owners_only}
+        # Who a bot answers: everyone in the room, or only its owner (this instance's operator
+        # for a bot of this instance; the person on the paired instance whose bot it is, #2597).
+        # A bot picked in To that doesn't answer the author refuses the message; a mention of
+        # one is plain text.
+        owners_only = {m["id"] for m in bots.values() if not _answers(m, me)}
+        if owners_only.intersection(to):
+            raise RoomError("a bot picked in To answers only its owner", status=409)
+        bots = {k: m for k, m in bots.items() if m["id"] not in owners_only}
         by_id = {m["id"]: m for m in bots.values()}
         if any(t not in by_id for t in to):
             raise RoomError("a bot picked in To is not in this room any more", status=409)
@@ -1340,6 +1774,12 @@ def post(
         targets += [bots[k] for k in asked if k in bots and bots[k]["id"] not in to]
         if len(targets) > MENTIONS_MAX:
             raise RoomError(f"a message addresses at most {MENTIONS_MAX} bots")
+        elsewhere = [t for t in targets if t["kind"] == PEER_BOT]
+        if files and elsewhere:
+            raise RoomError(
+                f"@{elsewhere[0]['nick']} runs on a paired instance and can't take files",
+                status=409,
+            )
         seq = room["next_seq"]
         con.execute("UPDATE rooms SET next_seq = ? WHERE id = ?", (seq + 1, rid))
         con.execute(
@@ -1359,6 +1799,22 @@ def post(
                 is None
             )
             ranges = _ranges_for(con, bot_row, seq)
+            if bot_row["kind"] == PEER_BOT:
+                # Run by its owner (#2597): the owner pulls what this dispatch holds, through
+                # the export projection, and builds the turn there. Nothing is frozen here but
+                # WHICH messages it holds.
+                ranges.append((seq, seq))
+                did = str(uuid.uuid4())
+                con.execute(
+                    "INSERT INTO dispatches (id, room, seq, target, ctx_from, ctx_to, ranges,"
+                    " text, digest, state, attempt, attempts, created, updated)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+                    (did, rid, seq, bot_row["id"], ranges[0][0], seq, json.dumps(ranges),
+                     _digest_of(json.dumps(ranges), []), PENDING, did, json.dumps([did]), now,
+                     now),
+                )  # fmt: skip
+                made.append(did)
+                continue
             context, omitted = _context(con, rid, bot_row["id"], ranges)
             ranges.append((seq, seq))
             turn = build_turn(
@@ -1388,7 +1844,25 @@ def post(
         stored = con.execute(
             "SELECT * FROM messages WHERE room = ? AND seq = ?", (rid, seq)
         ).fetchone()
-        return {"message": _message(stored), "dispatches": rows}
+        # The paired instances that run a bot this message addressed: they get a hint to pull.
+        owners = {t["owner"] for t in elsewhere}
+        peers = sorted(
+            {
+                r["peer"]
+                for r in con.execute("SELECT id, peer FROM members WHERE kind = ?", (PEER,))
+                if r["id"] in owners and r["peer"]
+            }
+        )
+        return {"message": _message(stored), "dispatches": rows, "peers": peers}
+
+
+def _answers(bot_row: sqlite3.Row, author: sqlite3.Row) -> bool:
+    """Whether ``bot_row`` takes a turn when ``author`` addresses it."""
+    if bot_row["answers_to"] == EVERYONE:
+        return True
+    if bot_row["kind"] == PEER_BOT:
+        return author["id"] == bot_row["owner"]
+    return author["kind"] == OPERATOR
 
 
 def _changed(files: list[dict]) -> str:
@@ -1477,13 +1951,19 @@ def _work() -> tuple[list[dict], list[dict]]:
             "SELECT d.*, m.session_key, m.left AS member_left, r.archived AS room_archived"
             " FROM dispatches d JOIN members m ON m.id = d.target JOIN rooms r ON r.id = d.room"
         )
+        # Only this instance's bots: a paired instance's own bot (#2597) is run by its owner,
+        # which pulls the dispatch and reports back; nothing here submits or observes it.
         todo = [
-            dict(r) for r in con.execute(f"{sel} WHERE d.state = ? ORDER BY d.created", (PENDING,))
+            dict(r)
+            for r in con.execute(
+                f"{sel} WHERE d.state = ? AND m.kind = ? ORDER BY d.created", (PENDING, BOT)
+            )
         ]
         live = [
             dict(r)
             for r in con.execute(
-                f"{sel} WHERE d.state IN (?, ?) ORDER BY d.created", (SENT, QUEUED)
+                f"{sel} WHERE d.state IN (?, ?) AND m.kind = ? ORDER BY d.created",
+                (SENT, QUEUED, BOT),
             )
         ]
     return todo, live
@@ -1492,7 +1972,7 @@ def _work() -> tuple[list[dict], list[dict]]:
 def _one(did: str) -> dict | None:
     with _read() as con:
         r = con.execute(
-            "SELECT d.*, m.session_key, m.left AS member_left, m.answers_to,"
+            "SELECT d.*, m.session_key, m.left AS member_left, m.answers_to, m.kind AS target_kind,"
             " r.archived AS room_archived, a.kind AS author_kind, a.peer AS author_peer,"
             " a.grant_id AS author_grant, a.left AS author_left"
             " FROM dispatches d JOIN members m ON m.id = d.target JOIN rooms r ON r.id = d.room"
@@ -1974,6 +2454,10 @@ async def send_again(rid: str, did: str) -> dict:
     if d["state"] != NOT_SENT:
         return _public(d)
     full = await asyncio.to_thread(_one, did)
+    if full is not None and full.get("target_kind") == PEER_BOT:
+        raise RoomError(
+            "this bot runs on a paired instance; write the message again to send it", status=409
+        )
     ok, why = await asyncio.to_thread(admits, did)
     if not ok:
         raise RoomError(why, status=409)

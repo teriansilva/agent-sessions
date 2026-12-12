@@ -1,0 +1,43 @@
+/** A room's bot (#2527): the session says it is in a room and links to it; a room a paired
+ *  instance hosts (#2597) opens as that host's room, never as a local one. */
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { expect, test } from "vitest";
+
+import type { StructuredDriver } from "../../types/api";
+import { DriverBar, DriverChip } from "./DriverBanner";
+
+const RID = "0123456789abcdef0123456789abcdef";
+const PEER = "a".repeat(32);
+const driver = { who: "room", generation: 1, can_hand_back: false } as StructuredDriver;
+
+test("a bot in a room hosted here links to /rooms/<id>", () => {
+  render(
+    <MemoryRouter>
+      <DriverChip driver={driver} room={{ id: RID, title: "Checkout", nickname: "pixel" }} />
+    </MemoryRouter>,
+  );
+  const chip = screen.getByTestId("structured-driver");
+  expect(chip).toHaveTextContent("In a room · Checkout");
+  expect(chip).toHaveAttribute("href", `/rooms/${RID}`);
+});
+
+test("a bot in a paired instance's room links to that host's room", () => {
+  render(
+    <MemoryRouter>
+      <DriverBar
+        sessionKey="claude-api:1"
+        driver={driver}
+        room={{ id: `peer/${PEER}/${RID}`, title: "A room on a paired instance", nickname: "scout" }}
+        onChanged={() => undefined}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByTestId("structured-driver-bar")).toHaveTextContent(
+    "hosted by a paired instance; this session runs here and asks before every tool",
+  );
+  expect(screen.getByTestId("structured-room-link")).toHaveAttribute(
+    "href",
+    `/rooms/peer/${PEER}/${RID}`,
+  );
+});

@@ -273,7 +273,7 @@ def test_an_older_store_migrates_in_place_and_a_backup_is_taken_first(tmp_path, 
     assert st.by_key(key).name == "old box"
     con = sqlite3.connect(path)
     # (schema 5, #2059, in the same step: `test_federation_together.py` pins 2, 3, 4 → 5)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 14
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 15
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"suggestions", "peer_turns", "grants", "peers"} <= tables
     assert "kind" in {r[1] for r in con.execute("PRAGMA table_info(grants)")}
@@ -731,6 +731,15 @@ async def test_no_verb_extends_raises_or_recreates_a_grant(owner, submits):
         "room.post",
         "room.post_status",
         "room.leave",
+        # #2597: a paired instance's own bots. They read ROOM grants (never write one) and
+        # write the room's members, dispatches and messages (`test_rooms_federation_bots.py`).
+        "room.bot_join",
+        "room.bot_set",
+        "room.bot_leave",
+        "room.bot_work",
+        "room.bot_turn",
+        "room.bot_state",
+        "room.bot_answer",
         "room.changed",
     }
     made = owner.grant("send")

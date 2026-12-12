@@ -14,6 +14,12 @@ verb passes, the ONE export projection every read goes through, and the verbs a 
 * ``room.post_status``: what became of one of the caller's message keys;
 * ``room.leave``: the caller ends its own grant.
 
+And for the caller's OWN bots (#2597, #2527 P4), run on the caller's instance: ``room.bot_join``,
+``room.bot_set`` and ``room.bot_leave`` (its bots as members, at most as many as the grant's
+``bots``), ``room.bot_work`` (the dispatches to them it has not taken), ``room.bot_turn`` (what one
+of them holds, through the same projection), ``room.bot_state`` and ``room.bot_answer`` (what
+became of it; the answer is posted once).
+
 ``room.changed`` is the host's hint to the RECEIVER (no data; the receiver reads the host).
 
 **One refusal code.** Whatever fails (no grant, another peer's, a stale revision, expired or
@@ -129,7 +135,13 @@ def _code(exc: store.StoreError) -> str:
 
 
 def invite(
-    st: store.Store, *, room_id: str, peer_id: object, expires_in: object, history: object
+    st: store.Store,
+    *,
+    room_id: str,
+    peer_id: object,
+    expires_in: object,
+    history: object,
+    bots: object = 0,
 ) -> dict:
     """Invite ``peer_id`` into one room hosted here. Blocking. The grant first, then the member
     row; when the member step fails the grant ends in the same request (``room_ended``), and a
@@ -138,6 +150,7 @@ def invite(
         raise grants.GrantError("not_found", "unknown peer", status=404)
     if not isinstance(history, bool):
         raise grants.GrantError("invalid", "history must be true or false")
+    allowed = _bots(bots)
     seconds = _expiry(expires_in)
     room = rooms.get(room_id)  # RoomError for an unknown room
     if room["archived"] is not None:
@@ -148,7 +161,7 @@ def invite(
     now = _clock()
     try:
         grant = st.create_room_grant(
-            room_id=room_id, peer_id=peer_id, expires_at=now + seconds, now=now
+            room_id=room_id, peer_id=peer_id, expires_at=now + seconds, now=now, bots=allowed
         )
     except store.StoreError as exc:
         raise grants.GrantError(_code(exc), str(exc), status=exc.status) from exc
@@ -161,6 +174,31 @@ def invite(
             st.revoke_room_grant(grant.grant_id, reason="room_ended")
         raise
     return {**member, "access": public(grant)}
+
+
+#: What the host may let a member bring of its own bots (#2597): none, one, or three.
+BOTS_CHOICES = (0, 1, store.ROOM_BOTS_MAX)
+
+
+def _bots(raw: object) -> int:
+    if type(raw) is not int or raw not in BOTS_CHOICES:
+        raise grants.GrantError("invalid", "bots is 0, 1 or 3")
+    return raw
+
+
+def set_bots(st: store.Store, room_id: str, grant_id: object, bots: object) -> dict:
+    """The host operator changes how many of its own bots a member may bring. Lowering it takes
+    no bot out (remove one from the people list); it refuses new ones. Blocking."""
+    allowed = _bots(bots)
+    if not grants.valid_grant_id(grant_id):
+        raise grants.GrantError("not_found", "unknown access", status=404)
+    current = st.get_room_grant(grant_id)
+    if current is None or current.room_id != room_id or not current.live(_clock()):
+        raise grants.GrantError("not_found", "unknown access", status=404)
+    try:
+        return public(st.set_room_grant_bots(grant_id, allowed))
+    except store.StoreError as exc:
+        raise grants.GrantError(_code(exc), str(exc), status=exc.status) from exc
 
 
 def end(st: store.Store, room_id: str, grant_id: object) -> dict:
@@ -203,6 +241,7 @@ def public(grant: store.RoomGrant) -> dict:
         "state": grant.state if grant.live(_clock()) or grant.state != "live" else "expired",
         "ended_at": grant.ended_at,
         "end_reason": grant.end_reason,
+        "bots": grant.bots,
     }
 
 
@@ -338,6 +377,10 @@ def _author(room_id: str, row: dict | None, me: dict) -> dict:
         return {"kind": "host", "name": None, "mine": False}
     if row["kind"] == rooms.BOT:
         return {"kind": "bot", "name": row["nick"], "mine": False}
+    if row["kind"] == rooms.PEER_BOT:
+        # A paired instance's own bot (#2597): a bot to everyone, ``mine`` to its owner. No
+        # field a P3 receiver doesn't know, so an older member can still read the room.
+        return {"kind": "bot", "name": row["nick"], "mine": row["owner"] == me["id"]}
     return {"kind": "peer", "name": row["nick"], "mine": row["id"] == me["id"]}
 
 
@@ -395,6 +438,14 @@ def project(room_id: str, raw: dict, me: dict) -> dict:
             entry["here"] = here(room_id, m["id"])
         elif m["kind"] == rooms.PEER:
             entry.update(name=m["nick"], mine=m["id"] == me["id"], here=here(room_id, m["id"]))
+        elif m["kind"] == rooms.PEER_BOT:
+            entry.update(
+                name=m["nick"],
+                mine=m["owner"] == me["id"],
+                answers_everyone=m["answers_to"] == rooms.EVERYONE,
+                ready=True,
+                working=m["id"] in raw["working"],
+            )
         else:
             spec = json.loads(m["specialist"]) if m["specialist"] else None
             entry.update(
@@ -696,7 +747,11 @@ def _post_held(st: store.Store, peer_id: str, args: dict, grant_id: str) -> dict
             raise
         log.info("federation: a peer's room post was refused (%s)", exc)
         raise ch.VerbError(CONFLICT) from None
-    return {"seq": out["message"]["seq"], "dispatched": len(out["dispatches"])}
+    return {
+        "seq": out["message"]["seq"],
+        "dispatched": len(out["dispatches"]),
+        "peers": out.get("peers", []),
+    }
 
 
 async def room_post(channel: ch.Channel, args: dict) -> dict:
@@ -708,6 +763,8 @@ async def room_post(channel: ch.Channel, args: dict) -> dict:
         raise _unavailable(exc) from None
     if result["dispatched"]:
         rooms.poke()
+        for other in result["peers"]:
+            fed.notify_room_changed(other)  # a bot it runs was addressed (#2597)
     # No second check here: the post committed under the fence, after the check inside it. A
     # refusal now would only hide a stored message from its author (`room.post_status` finds it).
     return {"seq": result["seq"]}
@@ -744,10 +801,358 @@ async def room_leave(channel: ch.Channel, args: dict) -> dict:
     return {"left": True}
 
 
+# ── the caller's own bots (#2597) ─────────────────────────────────────
+#: Context bytes one ``room.bot_turn`` carries before the answer budget is applied: the newest
+#: messages that fit; how many older ones were left out is said.
+TURN_CONTEXT_MAX = 150 * 1024
+#: An answer travels in a REQUEST, and a request's whole encoded OPEN is at most
+#: ``ch.OPEN_INFO_MAX`` bytes (ASCII-escaped): the owner cuts its answer to fit
+#: (`room_bots.fit_answer`), so no text longer than that can arrive here.
+ANSWER_TEXT_MAX = ch.OPEN_INFO_MAX
+TOOLS_COUNT_MAX = 10_000
+_UUID_RE = re.compile(r"\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+
+
+def project_turn(room_id: str, raw: dict, me: dict) -> dict:
+    """What one dispatch to the caller's bot holds, from `rooms.peer_bot_turn`'s raw rows,
+    through the same rules as :func:`project`: text redacted, authors named, files as names,
+    the bot as its handle. Raises ``RedactionUnavailable`` / ``SecretKeyUnavailable``. Blocking."""
+    redact = share_api.redactor()
+    members = {m["id"]: m for m in raw["members"]}
+    msg = raw["message"]
+    files = rooms._file_names(rooms._files(msg["attachments"]))
+    text = redact(msg["text"])
+    if files:
+        text = f"{text}\n[attached: {', '.join(redact(n) for n in files)}]".lstrip("\n")
+    return {
+        "dispatch": raw["dispatch"]["id"],
+        "bot": handle(room_id, raw["bot"]["id"]),
+        "title": redact(raw["title"]),
+        "message": {
+            "seq": int(msg["seq"]),
+            "ts": float(msg["ts"]),
+            "author": _author(room_id, members.get(msg["author"]), me),
+            "text": text,
+            "cut": 0,
+        },
+        "context": [
+            {
+                "ts": float(c["ts"]),
+                "author": _author(room_id, members.get(c["author"]), me),
+                "text": redact(c["text"]),
+            }
+            for c in raw["context"]
+        ],
+        "omitted": int(raw["omitted"]),
+    }
+
+
+def _bot_ref(args: dict, *, need_bot: bool = False, need_dispatch: bool = False) -> dict:
+    out = _ref(args)
+    if need_bot:
+        if not isinstance(args.get("bot"), str) or not _HANDLE_RE.fullmatch(args["bot"]):
+            raise ch.BadArgs("bot")
+        out["bot"] = args["bot"]
+    if need_dispatch:
+        if not isinstance(args.get("dispatch"), str) or not _UUID_RE.fullmatch(args["dispatch"]):
+            raise ch.BadArgs("dispatch")
+        out["dispatch"] = args["dispatch"]
+    return out
+
+
+def _answers_to(raw: object) -> str:
+    if raw not in rooms.ANSWERS_TO:
+        raise ch.BadArgs("answers_to")
+    return raw
+
+
+def bot_join_args(args: dict) -> dict:
+    _only(args, "room_id", "revision", "client_key", "nickname", "answers_to")
+    key, nick = args.get("client_key"), args.get("nickname")
+    if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
+        raise ch.BadArgs("client_key")
+    if not isinstance(nick, str) or not rooms.NICK_RE.fullmatch(nick):
+        raise ch.BadArgs("nickname")
+    return {**_ref(args), "client_key": key, "nickname": nick,
+            "answers_to": _answers_to(args.get("answers_to"))}  # fmt: skip
+
+
+def bot_set_args(args: dict) -> dict:
+    _only(args, "room_id", "revision", "bot", "answers_to")
+    return {**_bot_ref(args, need_bot=True), "answers_to": _answers_to(args.get("answers_to"))}
+
+
+def bot_leave_args(args: dict) -> dict:
+    _only(args, "room_id", "revision", "bot")
+    return _bot_ref(args, need_bot=True)
+
+
+def bot_work_args(args: dict) -> dict:
+    _only(args, "room_id", "revision", "after")
+    return {**_ref(args), "after": _seq(args.get("after"), "after") or 0}
+
+
+def bot_turn_args(args: dict) -> dict:
+    _only(args, "room_id", "revision", "dispatch")
+    return _bot_ref(args, need_dispatch=True)
+
+
+def bot_state_args(args: dict) -> dict:
+    _only(args, "room_id", "revision", "dispatch", "state", "reason")
+    state, reason = args.get("state"), args.get("reason")
+    if state not in rooms.PEER_REPORTS:
+        raise ch.BadArgs("state")
+    if reason is not None and (not isinstance(reason, str) or len(reason) > rooms.REASON_MAX):
+        raise ch.BadArgs("reason")
+    return {**_bot_ref(args, need_dispatch=True), "state": state, "reason": reason}
+
+
+def bot_answer_args(args: dict) -> dict:
+    _only(args, "room_id", "revision", "dispatch", "client_key", "text", "tools")
+    key, text, tools = args.get("client_key"), args.get("text"), args.get("tools")
+    if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
+        raise ch.BadArgs("client_key")
+    if (
+        not isinstance(text, str)
+        or not 1 <= len(text) <= ANSWER_TEXT_MAX
+        or len(text.encode("utf-8")) > rooms.MESSAGE_MAX_BYTES
+    ):
+        raise ch.BadArgs("text")
+    if tools is not None:
+        if (
+            not isinstance(tools, dict)
+            or set(tools) != {"count", "more"}
+            or type(tools["count"]) is not int
+            or not 0 <= tools["count"] <= TOOLS_COUNT_MAX
+            or not isinstance(tools["more"], bool)
+        ):
+            raise ch.BadArgs("tools")
+    return {**_bot_ref(args, need_dispatch=True), "client_key": key, "text": text,
+            "tools": tools}  # fmt: skip
+
+
+def _held(st: store.Store, peer_id: str, args: dict, write):
+    """A write for the caller's bots under its grant's fence (as ``room.post``): the check and
+    the ``rooms.db`` transaction land wholly before an end of the grant or are refused after.
+    ``write(grant, me)`` runs inside. Blocking."""
+    first = _granted(st, args["room_id"], peer_id, args["revision"])
+    if first is None:
+        raise ch.VerbError(NO_GRANT)
+    try:
+        with fence.hold(st.directory, [first.grant_id], timeout=fence.DELIVERY_WAIT_S):
+            found = authorize(st, args["room_id"], peer_id, args["revision"])
+            if found is None or found[0].grant_id != first.grant_id:
+                raise ch.VerbError(NO_GRANT)
+            try:
+                return write(*found)
+            except rooms.KeyReused:
+                raise ch.VerbError("key_reused") from None
+            except rooms.RoomError as exc:
+                if exc.status >= 500:
+                    raise
+                log.info("federation: a peer's bot request was refused (%s)", exc)
+                raise ch.VerbError(CONFLICT) from None
+    except fence.FenceBusy:
+        raise ch.VerbError(BUSY) from None
+
+
+def _my_bot(room_id: str, me: dict, bot: str) -> str:
+    """The member id of the caller's own current bot named by handle ``bot``; refuses otherwise."""
+    for m in rooms.peer_bots_of(room_id, me["id"]):
+        if handle(room_id, m["id"]) == bot:
+            return m["id"]
+    raise ch.VerbError(CONFLICT)
+
+
+async def room_bot_join(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+
+    def write(grant: store.RoomGrant, me: dict) -> dict:
+        m = rooms.add_peer_bot(
+            grant.room_id, me["id"], key=args["client_key"], nick=args["nickname"],
+            answers_to=args["answers_to"], allowed=grant.bots,
+        )  # fmt: skip
+        return {"bot": handle(grant.room_id, m["id"]), "nickname": m["nickname"]}
+
+    try:
+        return await asyncio.to_thread(_held, fed.store, peer_id, args, write)
+    except _FAIL_CLOSED as exc:
+        raise _unavailable(exc) from None
+
+
+async def room_bot_set(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+
+    def write(grant: store.RoomGrant, me: dict) -> dict:
+        mid = _my_bot(grant.room_id, me, args["bot"])
+        m = rooms.set_peer_bot_answers(grant.room_id, me["id"], mid, args["answers_to"])
+        return {"answers_to": m["answers_to"]}
+
+    try:
+        return await asyncio.to_thread(_held, fed.store, peer_id, args, write)
+    except _FAIL_CLOSED as exc:
+        raise _unavailable(exc) from None
+
+
+async def room_bot_leave(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+
+    def write(grant: store.RoomGrant, me: dict) -> dict:
+        for m in rooms.peer_bots_of(grant.room_id, me["id"]):
+            if handle(grant.room_id, m["id"]) == args["bot"]:
+                rooms.remove_peer_bot(grant.room_id, m["id"], owner=me["id"])
+        return {"left": True}  # already gone is the same answer
+
+    try:
+        return await asyncio.to_thread(_held, fed.store, peer_id, args, write)
+    except _FAIL_CLOSED as exc:
+        raise _unavailable(exc) from None
+
+
+def _work(room_id: str, me: dict, grant: store.RoomGrant, after: int) -> dict:
+    bots = rooms.peer_bots_of(room_id, me["id"])
+    handles = {m["id"]: handle(room_id, m["id"]) for m in bots}
+    rows, more = rooms.peer_bot_work(room_id, me["id"], after=after)
+    # A person on a paired instance asked: only while that instance's access is live (#2597).
+    # Read per author, once; an unreadable store raises (nothing is handed out).
+    live: dict[tuple[str, str], bool] = {}
+    for d in rows:
+        if d["author_kind"] == rooms.PEER:
+            k = (d["author_peer"], d["author_grant"])
+            if k not in live:
+                live[k] = grant_live(room_id, *k)
+    allowed_rows = [
+        d
+        for d in rows
+        if d["author_kind"] != rooms.PEER or live[(d["author_peer"], d["author_grant"])]
+    ]
+    return {
+        "allowed": grant.bots,
+        "bots": [
+            {
+                "bot": handles[m["id"]],
+                "nickname": m["nickname"],
+                "answers_everyone": m["answers_to"] == rooms.EVERYONE,
+            }
+            for m in bots
+        ],
+        "work": [
+            {"dispatch": d["id"], "bot": handles[d["target"]], "seq": d["seq"], "mark": d["mark"]}
+            for d in allowed_rows
+            if d["target"] in handles
+        ],
+        "next_after": max([after] + [int(d["mark"]) for d in rows]),
+        "more": more,
+    }
+
+
+async def room_bot_work(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+    grant, me = await _authorize(fed, peer_id, args)
+    try:
+        result = await asyncio.to_thread(_work, grant.room_id, me, grant, args["after"])
+    except _FAIL_CLOSED as exc:
+        raise _unavailable(exc) from None
+    if wire_size(result) > BUDGET:
+        raise ch.VerbError(UNAVAILABLE)
+    await _authorize(fed, peer_id, args, same=(grant, me))
+    return result
+
+
+def _turn(room_id: str, me: dict, did: str) -> dict:
+    try:
+        raw = rooms.peer_bot_turn(room_id, me["id"], did, cap=TURN_CONTEXT_MAX)
+    except rooms.NotFound:
+        raise ch.VerbError(CONFLICT) from None
+    except rooms.RoomError as exc:
+        if exc.status >= 500:
+            raise
+        raise ch.VerbError(CONFLICT) from None
+    author = next((m for m in raw["members"] if m["id"] == raw["message"]["author"]), None)
+    if author is not None and author["kind"] == rooms.PEER:
+        if not grant_live(room_id, author["peer"], author["grant_id"]):
+            raise ch.VerbError(CONFLICT)  # that person's access ended: not handed out (#2597)
+    result = project_turn(room_id, raw, me)
+    while result["context"] and wire_size(result) > BUDGET:
+        result["context"].pop(0)  # the oldest first: the newest context is what matters most
+        result["omitted"] += 1
+    if wire_size(result) > BUDGET:
+        _cut_to_fit(result["message"], lambda: wire_size(result) <= BUDGET)
+    if wire_size(result) > BUDGET:
+        raise ch.VerbError(UNAVAILABLE)
+    return result
+
+
+def _cut_to_fit(msg: dict, fits) -> None:
+    """The addressing message alone is over the budget (measured as encoded: a non-BMP character
+    costs 12 bytes): keep the longest start of its text that fits, and say how much was cut."""
+    full = msg["text"]
+    lo, hi = 0, len(full)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        msg["text"], msg["cut"] = full[:mid], len(full) - mid
+        if fits():
+            lo = mid
+        else:
+            hi = mid - 1
+    msg["text"], msg["cut"] = full[:lo], len(full) - lo
+
+
+async def room_bot_turn(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+    grant, me = await _authorize(fed, peer_id, args)
+    try:
+        result = await asyncio.to_thread(_turn, grant.room_id, me, args["dispatch"])
+    except _FAIL_CLOSED as exc:
+        raise _unavailable(exc) from None
+    await _authorize(fed, peer_id, args, same=(grant, me))
+    return result
+
+
+async def room_bot_state(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+
+    def write(grant: store.RoomGrant, me: dict) -> dict:
+        try:
+            now = rooms.peer_bot_report(
+                grant.room_id, me["id"], args["dispatch"], args["state"], args["reason"]
+            )
+        except rooms.NotFound:
+            raise ch.VerbError(CONFLICT) from None
+        return {"state": rooms.COARSE.get(now, "working")}
+
+    try:
+        return await asyncio.to_thread(_held, fed.store, peer_id, args, write)
+    except _FAIL_CLOSED as exc:
+        raise _unavailable(exc) from None
+
+
+async def room_bot_answer(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+
+    def write(grant: store.RoomGrant, me: dict) -> dict:
+        try:
+            seq = rooms.peer_bot_answer(
+                grant.room_id, me["id"], args["dispatch"], key=args["client_key"],
+                text=args["text"], tools=args["tools"],
+            )  # fmt: skip
+        except rooms.NotFound:
+            raise ch.VerbError(CONFLICT) from None
+        return {"seq": seq}
+
+    try:
+        return await asyncio.to_thread(_held, fed.store, peer_id, args, write)
+    except _FAIL_CLOSED as exc:
+        raise _unavailable(exc) from None
+
+
 # ── the receiver's hint ───────────────────────────────────────────────
 async def room_changed(channel: ch.Channel, args: dict) -> dict:
     """The host's hint that the rooms it gives this instance changed. No data: this side reads
     the host again, in the background."""
     fed, peer_id = channel.context
     fed.refresh_remote_rooms(peer_id)
+    from .. import room_bots
+
+    room_bots.poke(peer_id)  # our bots there may have work (#2597)
     return {}

@@ -1,0 +1,17 @@
+@import url('peers.css');
+/* Rooms: a peer's own bots (#2527 P4) */
+.link{color:var(--accent-text);text-decoration:underline;text-underline-offset:2px}
+.hint{font:11px "Liberation Mono",monospace;color:var(--text-2);align-self:center}
+.msg.bot.peerbot{border-left:2px dashed var(--line-strong)}
+.act .sum.wait{color:var(--warn,#d29922)}
+.shead{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:36px}
+.shead .m{font:11px "Liberation Mono",monospace;color:var(--text-2)}
+.appr{display:flex;flex-direction:column;gap:6px;margin-top:10px;padding:10px;border:1px solid var(--line-strong);background:var(--bg-2)}
+.appr code{font:12px "Liberation Mono",monospace;overflow-wrap:anywhere}
+.appr .ctl{display:flex;flex-wrap:wrap;gap:6px}
+.orow .input{display:flex;align-items:center;min-height:44px;padding:0 10px;border:1px solid var(--line);font-size:13px}
+button[disabled]{opacity:.5}
+/* Hermes (recovered advisory on #2597): a member row's where-it-runs and who-it-answers facts wrap, never truncate */
+.u .n{white-space:normal;overflow:visible}
+.u .n small{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.warnbox ul{margin:6px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:4px}

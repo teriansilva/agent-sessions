@@ -9,20 +9,31 @@ export const NICK_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 const RESERVED = new Set(["hq", "you", "me", "all", "everyone", "here", "room", "operator"]);
 
 export function nickProblem(nick: string, room: Room | null): string | null {
+  // A paired instance's own bots (#2597) share the room's nicknames.
+  const taken = (room?.members ?? [])
+    .filter((m) => (m.kind === "bot" || m.kind === "peer_bot") && m.left === null)
+    .map((m) => m.nickname);
+  return nickProblemAmong(nick, taken);
+}
+
+/** The same rule against the nicknames of the bots in the room now. */
+export function nickProblemAmong(nick: string, taken: readonly string[]): string | null {
   if (!nick) return null;
   if (!NICK_RE.test(nick))
     return "1 to 32 letters, digits, - or _, starting with a letter or digit.";
   if (RESERVED.has(nick.toLowerCase())) return `“${nick}” is reserved. Pick another nickname.`;
-  const taken = (room?.members ?? []).some(
-    (m) => m.kind === "bot" && m.left === null && m.nickname.toLowerCase() === nick.toLowerCase(),
-  );
-  return taken ? `@${nick} is already in this room.` : null;
+  const lower = nick.toLowerCase();
+  return taken.some((t) => t.toLowerCase() === lower) ? `@${nick} is already in this room.` : null;
 }
 
-/** The bots a message can address now: in the room, with a session. */
+/** The bots a message can address now: in the room, with a session; and a paired instance's
+ *  own bots that answer everyone (#2597: one that answers only its owner refuses this side). */
 export function addressable(room: Room | null): RoomMember[] {
   return (room?.members ?? []).filter(
-    (m) => m.kind === "bot" && m.left === null && !!m.session_key,
+    (m) =>
+      m.left === null &&
+      ((m.kind === "bot" && !!m.session_key) ||
+        (m.kind === "peer_bot" && m.answers_to === "everyone")),
   );
 }
 
@@ -35,14 +46,61 @@ export function peers(room: Room | null): RoomMember[] {
   return (room?.members ?? []).filter((m) => m.kind === "peer" && m.left === null);
 }
 
+/** A paired instance's own bots in the room now (#2597). They run on their owner's instance. */
+export function peerBots(room: Room | null): RoomMember[] {
+  return (room?.members ?? []).filter((m) => m.kind === "peer_bot" && m.left === null);
+}
+
+/** The instance a paired instance's bot runs on: its owner's name here. */
+export function instanceOf(member: RoomMember | undefined, room: Room | null): string {
+  const owner = (room?.members ?? []).find((m) => m.id === member?.owner);
+  return owner?.peer_name || owner?.nickname || "a paired instance";
+}
+
+/** A paired instance's bot in the host's people list, in full: what it is doing for this room,
+ *  whose it is, where it runs and who it answers. */
+export function peerBotLine(
+  member: RoomMember,
+  instance: string,
+  open: readonly RoomDispatch[],
+): string {
+  const mine = open.filter((d) => d.target === member.id);
+  const doing = mine.some((d) => d.state === "sent" || d.state === "queued")
+    ? "working"
+    : mine.some((d) => d.state === "pending")
+      ? `waiting for ${instance}`
+      : null;
+  return [
+    doing,
+    `bot of ${instance}`,
+    "runs there",
+    member.answers_to === "everyone" ? "answers everyone" : "answers only its owner",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+export function peerBotTone(member: RoomMember, open: readonly RoomDispatch[]): BotTone {
+  const mine = open.filter((d) => d.target === member.id);
+  if (mine.some((d) => d.state === "sent" || d.state === "queued")) return "working";
+  return "ready";
+}
+
 /** A person on a paired instance, in the host's people list: "peer · here now · until Jan 11";
- *  an access that is no longer live says so. */
-export function peerLine(m: RoomMember, day: (epochS: number) => string): string {
+ *  an access that is no longer live says so. `botsHere`: how many of its own bots are in the
+ *  room (#2597), said against what it may bring when it may bring any. */
+export function peerLine(
+  m: RoomMember,
+  day: (epochS: number) => string,
+  botsHere = 0,
+): string {
   const parts = ["peer"];
   const state = m.access?.state;
   if (state === "live") {
     if (m.here) parts.push("here now");
     if (m.access?.expires_at) parts.push(`until ${day(m.access.expires_at)}`);
+    const allowed = m.access?.bots ?? 0;
+    if (allowed > 0 || botsHere > 0) parts.push(`${botsHere} of ${allowed} bots`);
   } else if (state === "expired") parts.push("access expired");
   else if (state === "unknown") parts.push("access can't be read now");
   else if (state) parts.push("access ended");
@@ -81,8 +139,52 @@ export interface DispatchLine {
 }
 
 /** What one message-to-a-bot says about itself. `null` once it is answered: the answer is the
- *  bot's own message below. */
-export function dispatchLine(d: RoomDispatch, nick: string): DispatchLine | null {
+ *  bot's own message below. `elsewhere` (#2597): the paired instance the bot runs on. Its owner
+ *  runs the turn there, so nothing here can send it again (write the message again instead) and
+ *  its approvals are answered over there. */
+export function dispatchLine(d: RoomDispatch, nick: string, elsewhere?: string): DispatchLine | null {
+  if (elsewhere !== undefined) {
+    switch (d.state) {
+      case "answered":
+        return null;
+      case "pending":
+        return {
+          tone: "hud",
+          label: "Waiting",
+          text: `Waiting for ${elsewhere} to take it · ${nick} runs there.`,
+          action: null,
+        };
+      case "queued":
+        return {
+          tone: "hud",
+          label: "Queued",
+          text: `Waits on ${elsewhere} until ${nick} finishes its current turn.`,
+          action: null,
+        };
+      case "sent":
+      case "uncertain":
+        return { tone: "ok", label: "Working", text: `${nick} is working on ${elsewhere}.`, action: null };
+      case "not_sent":
+        return {
+          tone: "warn",
+          label: "Not sent",
+          text:
+            d.reason === "left"
+              ? `${nick} left the room before it got this message.`
+              : `${nick} did not take this message${d.reason ? `: ${d.reason}` : "."} Write it again to send it.`,
+          action: null,
+        };
+      case "interrupted":
+        return { tone: "down", label: "Stopped", text: `${nick}'s turn was stopped on ${elsewhere}.`, action: null };
+      case "failed":
+        return {
+          tone: "down",
+          label: "Failed",
+          text: `${nick}'s turn ended without an answer${d.reason ? `: ${d.reason}` : "."}`,
+          action: null,
+        };
+    }
+  }
   switch (d.state) {
     case "answered":
       return null;

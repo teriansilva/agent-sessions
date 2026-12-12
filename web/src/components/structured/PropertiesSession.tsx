@@ -153,7 +153,7 @@ export function PropertiesSession({
           <Row label="Driving" testId="api-rail-driver">
             {driver && driver.who !== "unknown" ? (
               <span className={styles.driver}>
-                <DriverChip driver={driver} />
+                <DriverChip driver={driver} room={row?.room} />
               </span>
             ) : (
               <span className={styles.quiet}>Not reported</span>

@@ -19,10 +19,18 @@ export const ROOMS_API = "/api/rooms";
 export const roomApiPath = (id: string) => `${ROOMS_API}/${encodeURIComponent(id)}`;
 /** Invite a paired instance into a room, and end its access (#2594). */
 export const roomPeersPath = (id: string) => `${roomApiPath(id)}/peers`;
+/** How many of its own bots a peer member may bring (#2597). */
+export const roomPeerBotsPath = (id: string, grantId: string) =>
+  `${roomPeersPath(id)}/${encodeURIComponent(grantId)}/bots`;
 /** Rooms paired instances invited this one into (#2594): the list, and one room by host + id. */
 export const REMOTE_ROOMS_API = "/api/federation/remote-rooms";
 export const remoteRoomApiPath = (peerId: string, roomId: string) =>
   `${REMOTE_ROOMS_API}/${encodeURIComponent(peerId)}/${encodeURIComponent(roomId)}`;
+/** This operator's own bots in such a room (#2597): they run on this instance. */
+export const remoteRoomBotsPath = (peerId: string, roomId: string) =>
+  `${remoteRoomApiPath(peerId, roomId)}/bots`;
+export const remoteRoomBotPath = (peerId: string, roomId: string, botId: string) =>
+  `${remoteRoomBotsPath(peerId, roomId)}/${encodeURIComponent(botId)}`;
 
 /** Library → Webhooks (#2221): list/create at the root, one webhook at `webhookApiPath(id)`. */
 export const WEBHOOKS_API = "/api/webhooks";

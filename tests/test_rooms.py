@@ -1065,9 +1065,21 @@ def test_the_dispatcher_does_not_run_when_switched_off(monkeypatch):
 # ── Skip approvals (#2527; the operator's approval: issue 2527 comment 153259) ──────────────
 
 
+def _before_v6(con: sqlite3.Connection) -> None:
+    """Strip the v6 shape (#2597: a paired instance's bots here, and this instance's bots in
+    rooms hosted elsewhere) off a fresh store, so a test can write an older one."""
+    for stmt in (
+        "DROP TABLE remote_dispatches",
+        "DROP TABLE remote_bots",
+        "ALTER TABLE members DROP COLUMN owner",
+    ):
+        con.execute(stmt)
+
+
 def _before_v5(con: sqlite3.Connection) -> None:
     """Strip the v5 shape (#2594: peer members, message keys, the dispatch change counter) off a
     fresh store, so a test can write an older one."""
+    _before_v6(con)
     for stmt in (
         "DROP TRIGGER dispatches_mark_new",
         "DROP TRIGGER dispatches_mark_moved",

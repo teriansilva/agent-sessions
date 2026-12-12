@@ -117,12 +117,18 @@ import {
   REMOTE_ROOMS_API,
   ROOMS_API,
   remoteRoomApiPath,
+  remoteRoomBotPath,
+  remoteRoomBotsPath,
   roomApiPath,
+  roomPeerBotsPath,
   roomPeersPath,
 } from "./apiPaths";
 import type {
   AddBotBody,
+  AddPeerBotBody,
   AnswersTo,
+  PeerBot,
+  PeerBotsRead,
   RemoteRoomEvents,
   RemoteRoomHistory,
   RemoteRoomRow,
@@ -2506,10 +2512,16 @@ export const api = {
     mutateJson<RoomDispatch>("POST", `${roomApiPath(id)}/dispatches/${enc(dispatch)}/check`),
   /** People on paired instances (#2594), the host's side. */
   roomPeers: (id: string) => getJsonWithDetail<RoomPeerCandidates>(roomPeersPath(id)),
-  inviteRoomPeer: (id: string, body: { peer_id: string; expires_in: number; history: boolean }) =>
-    mutateJson<RoomMember>("POST", roomPeersPath(id), body),
+  /** `bots` (#2597): how many of their own bots they may bring; sent only when not 0. */
+  inviteRoomPeer: (
+    id: string,
+    body: { peer_id: string; expires_in: number; history: boolean; bots?: number },
+  ) => mutateJson<RoomMember>("POST", roomPeersPath(id), body),
   endRoomPeer: (id: string, grantId: string) =>
     mutateJson<RoomAccess>("POST", `${roomPeersPath(id)}/${enc(grantId)}/end`),
+  /** Lowering it takes no bot out; it refuses new ones (#2597). */
+  setRoomPeerBots: (id: string, grantId: string, bots: number) =>
+    mutateJson<RoomAccess>("PATCH", roomPeerBotsPath(id, grantId), { bots }),
   /** Rooms paired instances invited this one into (#2594), read live from their hosts. A
    *  refusal carries `{detail, code}` on `ApiError.record`: `no_grant` (404) = access ended. */
   remoteRooms: () =>
@@ -2545,6 +2557,18 @@ export const api = {
     ),
   leaveRemoteRoom: (peer: string, room: string) =>
     mutateJson<{ left: boolean }>("POST", `${remoteRoomApiPath(peer, room)}/leave`),
+  /** This operator's own bots in that room (#2597): they run here. `allowed` is null when the
+   *  host could not be asked now. */
+  remoteRoomBots: (peer: string, room: string) =>
+    getJsonWithDetail<PeerBotsRead>(remoteRoomBotsPath(peer, room)),
+  /** `operation_id` finds the same bot on a repeat: a retry completes it, never a second one. */
+  addRemoteRoomBot: (peer: string, room: string, body: AddPeerBotBody) =>
+    mutateJson<PeerBot>("POST", remoteRoomBotsPath(peer, room), body),
+  patchRemoteRoomBot: (peer: string, room: string, bot: string, change: { answers_to: AnswersTo }) =>
+    mutateJson<PeerBot>("PATCH", remoteRoomBotPath(peer, room, bot), change),
+  /** It leaves the room; its session stays here. */
+  removeRemoteRoomBot: (peer: string, room: string, bot: string) =>
+    mutateJson<PeerBot>("DELETE", remoteRoomBotPath(peer, room, bot)),
   artifactRepos: () => getJsonWithDetail<ArtifactRepoList>("/api/repos"),
   artifactRepo: (id: string) => getJsonWithDetail<ArtifactRepo>(`/api/repos/${enc(id)}`),
   createArtifactRepo: (name: string, description: string) =>

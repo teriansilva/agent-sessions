@@ -1,18 +1,50 @@
-/** Who drives an API session (#2397): HQ (from one of its conversations), you, or a mission.
- *  The chip sits in the session's header; the bar above the composer says what typing does and
- *  offers Hand back to HQ. Server facts only (`snapshot.driver`); the words are authored here. */
+/** Who drives an API session (#2397): HQ (from one of its conversations), you, a mission, or a
+ *  room the session is a bot in (#2527). The chip sits in the session's header; the bar above the
+ *  composer says what typing does and offers Hand back to HQ. Server facts only
+ *  (`snapshot.driver`, and the session row's `room` stamp for which room); the words are authored
+ *  here. A room on a paired instance (#2597) opens as that host's room. */
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
 import { missionLink } from "../../lib/missionLink";
 import { hqConversationPath } from "../../lib/routes";
-import type { StructuredDriver } from "../../types/api";
+import type { Session, StructuredDriver } from "../../types/api";
+import { isPeerRoomId, roomLink } from "../rooms/roomLink";
 import s from "./DriverBanner.module.css";
 
 const short = (t: string, n = 28) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
-export function DriverChip({ driver }: { driver?: StructuredDriver }) {
+type RoomStamp = Session["room"];
+
+/** "Checkout redesign", or for a room a paired instance hosts, what the stamp says of it. */
+const roomName = (room: RoomStamp) => room?.title || "a room";
+
+export function DriverChip({ driver, room }: { driver?: StructuredDriver; room?: RoomStamp }) {
   if (!driver || driver.who === "unknown") return null;
+  if (driver.who === "room") {
+    const to = roomLink(room?.id);
+    const body = (
+      <>
+        <span className={s.led} aria-hidden="true" />
+        In a room{room ? ` · ${short(roomName(room))}` : ""}
+      </>
+    );
+    return to ? (
+      <Link
+        to={to}
+        className={s.chip}
+        data-testid="structured-driver"
+        data-who="room"
+        title={`It is @${room?.nickname ?? "a bot"} in “${roomName(room)}”. Open the room.`}
+      >
+        {body}
+      </Link>
+    ) : (
+      <span className={s.chip} data-testid="structured-driver" data-who="room">
+        {body}
+      </span>
+    );
+  }
   if (driver.who === "hq") {
     const title = driver.conversation?.title || "an HQ conversation";
     const label = `HQ driving · “${short(title)}”`;
@@ -74,10 +106,13 @@ const clock = (ts?: number | null) =>
 export function DriverBar({
   sessionKey,
   driver,
+  room,
   onChanged,
 }: {
   sessionKey: string;
   driver?: StructuredDriver;
+  /** The session row's room stamp: which room, when `driver.who` is `room`. */
+  room?: RoomStamp;
   onChanged: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -101,6 +136,26 @@ export function DriverBar({
       onChanged();
     }
   };
+  if (driver.who === "room") {
+    const to = roomLink(room?.id);
+    return (
+      <div className={s.bar} data-testid="structured-driver-bar" data-who="room" role="note">
+        <span>
+          {room ? `In a room: @${room.nickname} in “${roomName(room)}”. ` : "In a room. "}
+          Turns come from the room.{" "}
+          {isPeerRoomId(room?.id)
+            ? "The room is hosted by a paired instance; this session runs here and asks before every tool, so answer here. "
+            : ""}
+          Typing here is your own message and is not posted to the room.
+        </span>
+        {to ? (
+          <Link to={to} className={s.roomLink} data-testid="structured-room-link">
+            Open the room
+          </Link>
+        ) : null}
+      </div>
+    );
+  }
   let text: string;
   if (driver.who === "hq") {
     text = "HQ is steering this session. Typing below takes it over; HQ stops sending.";

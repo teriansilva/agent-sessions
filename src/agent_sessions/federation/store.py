@@ -85,7 +85,7 @@ from . import fence, identity
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 BUSY_TIMEOUT_MS = 5000
 #: How long the pre-migration backup (`_backup`) keeps retrying a source it cannot lock (#2240).
 #: Without it SQLite's backup retries a busy source with no end of its own, so with no request
@@ -944,6 +944,10 @@ _SCHEMA_V14 = (
     "INSERT INTO meta (key, value) VALUES ('room_generation', 0)",
 )
 
+# Schema 15 (#2597, #2527 P4): how many of their OWN bots the member a room grant names may
+# bring into the room (0, the default, is none). The host operator sets it; no verb does.
+_SCHEMA_V15 = ("ALTER TABLE room_grants ADD COLUMN bots INTEGER NOT NULL DEFAULT 0",)
+
 
 class StoreError(RuntimeError):
     def __init__(self, message: str, status: int = 500) -> None:
@@ -1427,6 +1431,8 @@ class RoomGrant:
     created_at: float
     ended_at: float | None
     end_reason: str | None
+    #: How many of its own bots the member may bring (#2597); 0 is none.
+    bots: int = 0
 
     @property
     def peer_id(self) -> str:
@@ -1904,6 +1910,16 @@ def _repo_grant(row: sqlite3.Row) -> RepoGrant:
     )
 
 
+#: The most bots of its own one member on a paired instance may bring into a room (#2597).
+ROOM_BOTS_MAX = 3
+
+
+def _room_bots(raw: object) -> int:
+    if type(raw) is not int or not 0 <= raw <= ROOM_BOTS_MAX:
+        raise ValueError(f"bots is a whole number from 0 to {ROOM_BOTS_MAX}")
+    return raw
+
+
 def _room_grant(row: sqlite3.Row) -> RoomGrant:
     return RoomGrant(
         grant_id=row["grant_id"],
@@ -1915,6 +1931,7 @@ def _room_grant(row: sqlite3.Row) -> RoomGrant:
         created_at=row["created_at"],
         ended_at=row["ended_at"],
         end_reason=row["end_reason"],
+        bots=row["bots"],
     )
 
 
@@ -2050,6 +2067,7 @@ class Store:
                     (12, _SCHEMA_V12),
                     (13, _SCHEMA_V13),
                     (14, _SCHEMA_V14),
+                    (15, _SCHEMA_V15),
                 ):
                     if v < step:
                         for stmt in statements:
@@ -5931,7 +5949,13 @@ class Store:
         return int(row[0]) if row else 0
 
     def create_room_grant(
-        self, *, room_id: str, peer_id: str, expires_at: float, now: float | None = None
+        self,
+        *,
+        room_id: str,
+        peer_id: str,
+        expires_at: float,
+        now: float | None = None,
+        bots: int = 0,
     ) -> RoomGrant:
         """Insert a live room grant. ONE transaction that re-reads the peer's state: a grant is
         never created for a peer whose revoke already committed, and a revoke that commits later
@@ -5967,11 +5991,26 @@ class Store:
             grant_id = new_grant_id()
             con.execute(
                 "INSERT INTO room_grants (grant_id, room_id, principal, expires_at, revision,"
-                " state, created_at) VALUES (?, ?, ?, ?, 1, 'live', ?)",
-                (grant_id, room_id, principal, expires_at, now),
+                " state, created_at, bots) VALUES (?, ?, ?, ?, 1, 'live', ?, ?)",
+                (grant_id, room_id, principal, expires_at, now, _room_bots(bots)),
             )
             self._room_event(con, grant_id, "granted", "operator", now)
             con.execute("UPDATE meta SET value = value + 1 WHERE key = 'room_generation'")
+            row = con.execute("SELECT * FROM room_grants WHERE grant_id = ?", (grant_id,))
+            return _room_grant(row.fetchone())
+
+    def set_room_grant_bots(self, grant_id: str, bots: int) -> RoomGrant:
+        """How many of its own bots the member a LIVE room grant names may bring (#2597). Only
+        the host operator's route calls it. Lowering it takes no bot out: it refuses new ones.
+        Raises ``NotFound`` for a grant that is not live."""
+        n = _room_bots(bots)
+        with self._write() as con:
+            cur = con.execute(
+                "UPDATE room_grants SET bots = ? WHERE grant_id = ? AND state = 'live'",
+                (n, grant_id),
+            )
+            if cur.rowcount != 1:
+                raise NotFound()
             row = con.execute("SELECT * FROM room_grants WHERE grant_id = ?", (grant_id,))
             return _room_grant(row.fetchone())
 

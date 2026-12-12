@@ -3,8 +3,14 @@
  *  dialog, so the folder picker is the only modal on screen.
  *
  *  Tool requests: a bot asks first unless its owner chooses "Skips approvals" here (off by
- *  default; `rooms.md`, "A bot"). A project picks the folder: the project's default folder. */
+ *  default; `rooms.md`, "A bot"). A project picks the folder: the project's default folder.
+ *
+ *  `peer` (#2597, mockup board 2): this operator's own bot in a room a paired instance hosts. The
+ *  same agent and folder pickers; it runs HERE, always asks before a tool (no "skip approvals"),
+ *  answers only its owner unless chosen otherwise, and the four facts of what that means are
+ *  stated before it is added. */
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { TriangleAlert } from "lucide-react";
 
 import { ApiError, api } from "../../lib/api";
 import { useConfig } from "../../app/config";
@@ -12,10 +18,10 @@ import { useProjectPicker } from "../../app/useProjectPicker";
 import { clientChoices, engineLabel, useEngineRoster } from "../../app/engineRoster";
 import { specialistOptions } from "../../lib/specialistLaunch";
 import type { SpecialistList } from "../../types/specialists";
-import type { AddBotBody, AnswersTo, Room, RoomMember } from "../../types/rooms";
+import type { AddBotBody, AnswersTo, PeerBot, Room, RoomMember } from "../../types/rooms";
 import { FolderPickerModal } from "../FolderPickerModal";
 import { Seg } from "../hud/Controls";
-import { nickProblem } from "./roomModel";
+import { nickProblem, nickProblemAmong } from "./roomModel";
 import page from "../artifacts/artifacts.module.css";
 import styles from "./rooms.module.css";
 
@@ -25,14 +31,40 @@ const message = (e: unknown) =>
 const SPEC = "specialist:";
 const AGENT = "agent:";
 
+/** Adding this operator's own bot to a room a paired instance hosts (#2597). */
+export interface PeerAddTarget {
+  hostName: string;
+  roomTitle: string;
+  /** The nicknames of the bots in the room now: a hint only, the host decides. */
+  nicknames: readonly string[];
+  add: (body: Omit<AddBotBody, "skip_approvals">) => Promise<PeerBot>;
+}
+
+/** Whether a failed add certainly stored nothing: a refusal (4xx) that names no recorded bot
+ *  (`member` on the host's own route, `bot` on a paired instance's). */
+function refusedBeforeRecorded(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    err.status >= 400 &&
+    err.status < 500 &&
+    !(
+      typeof err.record === "object" &&
+      err.record !== null &&
+      ("member" in err.record || "bot" in err.record)
+    )
+  );
+}
+
 export function AddBot({
   room,
   onAdded,
   onCancel,
+  peer,
 }: {
-  room: Room;
-  onAdded: (member: RoomMember) => void;
+  room: Room | null;
+  onAdded: (member: RoomMember | PeerBot) => void;
   onCancel: () => void;
+  peer?: PeerAddTarget;
 }) {
   const formId = useId();
   const nickHint = useId();
@@ -88,7 +120,8 @@ export function AddBot({
   const folder = where === "project" ? (project?.default_folder ?? "") : cwd.trim();
   // Tool requests (#2527): the owner may let this bot skip approvals, where its agent can.
   const [skip, setSkip] = useState(false);
-  const [answersTo, setAnswersTo] = useState<AnswersTo>("everyone");
+  // A peer's bot answers only its owner unless the owner says otherwise (the server's default).
+  const [answersTo, setAnswersTo] = useState<AnswersTo>(peer ? "only_me" : "everyone");
   const [picking, setPicking] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -100,13 +133,14 @@ export function AddBot({
   const [held, setHeld] = useState<AddBotBody | null>(null);
 
   const chosen = runsOn || (choices.api[0] ? `${AGENT}${choices.api[0]}` : "");
-  const problem = nickProblem(nick, room);
+  const problem = peer ? nickProblemAmong(nick, peer.nicknames) : nickProblem(nick, room);
   const ready = !busy && (held !== null || (!!chosen && !!nick && !problem && !!folder));
   const chosenSpec = chosen.startsWith(SPEC)
     ? specialists.find((o) => o.id === chosen.slice(SPEC.length))
     : undefined;
   const engine = chosenSpec ? chosenSpec.spec.current.engine : chosen.slice(AGENT.length);
-  const canSkip = roster.engines.find((e) => e.id === engine)?.api?.can_bypass === true;
+  // A peer's bot always asks before a tool (#2597): a room can't switch that off.
+  const canSkip = !peer && roster.engines.find((e) => e.id === engine)?.api?.can_bypass === true;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -125,18 +159,14 @@ export function AddBot({
         : { engine: chosen.slice(AGENT.length) }),
     };
     try {
-      onAdded(await api.addRoomBot(room.id, body));
+      if (peer) onAdded(await peer.add(body));
+      else if (room) onAdded(await api.addRoomBot(room.id, body));
     } catch (err) {
       setBusy(false);
       // Only a refusal the server made BEFORE recording the bot (a 4xx that names no member) is
       // proof that nothing was stored. Everything else keeps the request: a lost answer, a
       // server error, or a bot recorded whose session did not start.
-      const refused =
-        err instanceof ApiError &&
-        err.status >= 400 &&
-        err.status < 500 &&
-        !(typeof err.record === "object" && err.record !== null && "member" in err.record);
-      if (refused) {
+      if (refusedBeforeRecorded(err)) {
         setHeld(null);
         setOperationId(crypto.randomUUID());
         setError(message(err));
@@ -159,8 +189,19 @@ export function AddBot({
 
   const none = roster.loaded && choices.api.length === 0;
   return (
-    <section className={styles.addBot} aria-label="Add a bot" data-testid="room-add-bot">
-      <h2 className={page.sh2}>Add a bot to this room</h2>
+    <section
+      className={styles.addBot}
+      aria-label={peer ? "Add my bot" : "Add a bot"}
+      data-testid={peer ? "peer-add-bot" : "room-add-bot"}
+    >
+      {peer && (
+        <p className={page.kicker}>
+          Room <span aria-hidden="true">//</span> {peer.roomTitle} · hosted by {peer.hostName}
+        </p>
+      )}
+      <h2 className={page.sh2}>
+        {peer ? `Add your bot to “${peer.roomTitle}”` : "Add a bot to this room"}
+      </h2>
       <form id={formId} className={styles.form} onSubmit={(e) => void submit(e)}>
         <fieldset className={styles.fields} disabled={held !== null} data-testid="bot-fields">
         <label className={page.fieldLbl}>
@@ -193,7 +234,9 @@ export function AddBot({
         <p className={page.note}>
           {none
             ? "No API agent can start right now. Set one up in Settings → Agents; a terminal agent can’t be a bot."
-            : "A specialist from your pool, or any API agent. It is a session of its own on this BattleLab, with your login."}
+            : peer
+              ? "An API session on this BattleLab. Specialists work too."
+              : "A specialist from your pool, or any API agent. It is a session of its own on this BattleLab, with your login."}
         </p>
         <label className={page.fieldLbl}>
           Nickname
@@ -212,7 +255,10 @@ export function AddBot({
           />
         </label>
         <p id={nickHint} className={problem ? page.error : page.note}>
-          {problem ?? `You address it as @${nick || "nickname"}. Unique in the room.`}
+          {problem ??
+            (peer
+              ? `How the room addresses it: @${nick || "nickname"}.`
+              : `You address it as @${nick || "nickname"}. Unique in the room.`)}
         </p>
         <div className={styles.segRow}>
           <span className={styles.segLabel}>Works in</span>
@@ -278,7 +324,9 @@ export function AddBot({
           </div>
         )}
         <p className={page.note}>
-          This is not a sandbox: the bot can reach what your account can.
+          {peer
+            ? `One of this BattleLab's folders. Where @${nick || "it"} starts; not a sandbox.`
+            : "This is not a sandbox: the bot can reach what your account can."}
         </p>
         <div className={styles.segRow}>
           <span className={styles.segLabel} id={`${formId}-answers`}>
@@ -288,16 +336,64 @@ export function AddBot({
             label="Answers to"
             value={answersTo}
             onChange={setAnswersTo}
-            options={[
-              { value: "everyone", label: "Everyone in the room" },
-              { value: "only_me", label: "Only me" },
-            ]}
+            testId="bot-answers"
+            options={
+              peer
+                ? [
+                    { value: "only_me", label: "Only me" },
+                    { value: "everyone", label: "Everyone in the room" },
+                  ]
+                : [
+                    { value: "everyone", label: "Everyone in the room" },
+                    { value: "only_me", label: "Only me" },
+                  ]
+            }
           />
         </div>
         <p className={page.note}>
-          Who may address it. Today that is you either way; it matters once other people join a
-          room.
+          {peer
+            ? "Who can start its turns, not who reads its answers: everyone in the room reads those. You can change it later."
+            : "Who may address it. Today that is you either way; it matters once other people join a room."}
         </p>
+        {peer ? (
+          <div className={page.warn} data-testid="peer-bot-warning">
+            <TriangleAlert size={16} aria-hidden="true" />
+            <p>
+              <b>Before you add {nick ? `@${nick}` : "it"}</b>
+            </p>
+            <ul className={page.bullets}>
+              <li>
+                <span className={page.sq} aria-hidden="true" />
+                <span>
+                  <b>Where it runs:</b> here, on this BattleLab, in the folder you pick, with your
+                  login.
+                </span>
+              </li>
+              <li>
+                <span className={page.sq} aria-hidden="true" />
+                <span>
+                  <b>Who starts its turns:</b> only you, or with <b>Everyone in the room</b> also{" "}
+                  {peer.hostName}&rsquo;s operator and other members.
+                </span>
+              </li>
+              <li>
+                <span className={page.sq} aria-hidden="true" />
+                <span>
+                  <b>Approvals:</b> it always asks before a tool, in its session here. A room
+                  can&rsquo;t switch that off.
+                </span>
+              </li>
+              <li>
+                <span className={page.sq} aria-hidden="true" />
+                <span>
+                  <b>What leaves:</b> its answers, posted to the room on {peer.hostName}, which
+                  everyone in the room reads. Text that looks like a secret is redacted first.
+                </span>
+              </li>
+            </ul>
+          </div>
+        ) : (
+        <>
         <div className={styles.segRow}>
           <span className={styles.segLabel}>Tool requests</span>
           <Seg
@@ -318,6 +414,8 @@ export function AddBot({
               ? "It asks you before it uses a tool, in its own session. You can let it skip approvals later too."
               : "It asks you before it uses a tool, in its own session. This agent cannot skip approvals."}
         </p>
+        </>
+        )}
         </fieldset>
         {error && (
           <p className={page.error} role="alert">
@@ -334,7 +432,13 @@ export function AddBot({
             </button>
           )}
           <button type="submit" className={page.primary} disabled={!ready} data-testid="bot-add">
-            {busy ? "Starting its session…" : held ? "Try again" : "Add bot"}
+            {busy
+              ? "Starting its session…"
+              : held
+                ? "Try again"
+                : peer
+                  ? `Add ${nick ? `@${nick}` : "my bot"}`
+                  : "Add bot"}
           </button>
         </div>
       </form>
