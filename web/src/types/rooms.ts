@@ -2,9 +2,19 @@
 
 export type AnswersTo = "everyone" | "only_me";
 
+/** A paired instance's access to a room hosted here (#2594), as `rooms_fed.public` says it NOW;
+ *  `{state: "unknown"}` when the federation store could not be read. */
+export interface RoomAccess {
+  state: "live" | "revoked" | "expired" | "left" | "unknown";
+  grant_id?: string;
+  expires_at?: number;
+  ended_at?: number | null;
+  end_reason?: string | null;
+}
+
 export interface RoomMember {
   id: string;
-  kind: "operator" | "bot";
+  kind: "operator" | "bot" | "peer";
   nickname: string;
   joined: number;
   left: number | null;
@@ -17,6 +27,15 @@ export interface RoomMember {
   /** Whether the bot's session runs tools without asking (#2527): what the session says now;
    *  `null` when it could not be read; the owner's recorded choice while it has no session. */
   skip_approvals?: boolean | null;
+  /** People on paired instances (#2594): which instance, the grant that decides what it may do,
+   *  the first message it reads, its access now, the name this instance gave it, and whether it
+   *  read the room within the last minute. */
+  peer_id?: string;
+  grant_id?: string;
+  read_from?: number;
+  access?: RoomAccess;
+  peer_name?: string | null;
+  here?: boolean;
 }
 
 export type DispatchState =
@@ -110,4 +129,86 @@ export interface AddBotBody {
   specialist?: { id: string; version: number };
   /** The owner's choice (#2527); sent only when chosen. */
   skip_approvals?: true;
+}
+
+/** `GET /api/rooms/{id}/peers`: who Invite a peer offers. */
+export interface RoomPeerCandidates {
+  peers: { peer_id: string; name: string; in_room: boolean }[];
+  /** The room's messages so far: what "also share the earlier messages" would show. */
+  earlier_messages: number;
+  expires_in_choices: number[];
+  default_expires_in: number;
+}
+
+// ── Rooms a paired instance invited this one into (#2594): `/api/federation/remote-rooms` ──
+
+export interface RemoteRoomRow {
+  peer_id: string;
+  peer_name: string;
+  room_id: string;
+  title: string;
+  /** This operator's name in that room. */
+  nick: string;
+  expires_at: number;
+  seen_at: number;
+  /** Whether the host is connected now; null when federation is off here. */
+  connected: boolean | null;
+}
+
+export type RemoteDispatchState = "working" | "queued" | "answered" | "not_sent" | "failed";
+
+export interface RemoteRoomMessage {
+  seq: number;
+  ts: number;
+  author: { kind: "host" | "peer" | "bot"; name: string | null; mine: boolean };
+  text: string;
+  /** Bot handles it was addressed to. */
+  to: string[];
+  /** File names only: the bytes stay on the host. */
+  files: string[];
+  reply: boolean;
+}
+
+export interface RemoteRoomDispatch {
+  seq: number;
+  bot: string;
+  state: RemoteDispatchState;
+  reply_seq: number | null;
+  mark: number;
+}
+
+export interface RemoteRoomMember {
+  handle: string;
+  kind: "host" | "peer" | "bot";
+  name?: string;
+  mine?: boolean;
+  here?: boolean;
+  answers_everyone?: boolean;
+  ready?: boolean;
+  working?: boolean;
+  specialist?: string;
+}
+
+interface RemoteRoomRead {
+  title: string;
+  read_from: number;
+  last_seq: number;
+  messages: RemoteRoomMessage[];
+  /** Messages the host could not show (a page it withheld); the cursor moved past them. */
+  withheld: number;
+  dispatches: RemoteRoomDispatch[];
+  members: RemoteRoomMember[];
+}
+
+export interface RemoteRoomEvents extends RemoteRoomRead {
+  next_after: number;
+  more: boolean;
+  next_since: number;
+  more_dispatches: boolean;
+  expires_at?: number;
+}
+
+export interface RemoteRoomHistory extends RemoteRoomRead {
+  next_before: number;
+  more_before: boolean;
 }

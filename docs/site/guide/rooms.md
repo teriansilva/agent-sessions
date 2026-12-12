@@ -127,6 +127,34 @@ requests.
 A bot's options are in its **⋯** menu, which a right click on the row opens too: **Open its
 session**, who it answers, **Skip approvals…**, and **Remove from room**.
 
+## People on a paired instance
+
+You can invite the operator of another BattleLab you paired in **Settings → Peers** into a room
+([Working with another BattleLab](/guide/federation)). The room, its bots and their sessions stay
+on your BattleLab; they read it live from yours.
+
+**Invite.** In the room, **Invite a peer…** below the people list. Pick the instance, how long
+the access lasts (7, 30 or 90 days), and whether they also read the messages written before they
+joined (off: they read from the moment they join). The dialog says what it means before you
+invite:
+
+- Their operator reads every message in the room and can write in it.
+- A bot set to **answer everyone** takes a turn when they address it, in your project folders,
+  with your login. A bot set to **only you** never does, and they can't pick it.
+- Files are shown to them by name only. They can't attach files.
+- Text that looks like a secret is redacted before it leaves your BattleLab.
+
+They show in the room under the name you gave their instance. Their row in the people list says
+whether they are here now and until when; its **⋯** menu has **End access…**. Ending access, the
+end date passing, revoking the peer, or archiving or deleting the room all end it at once. What
+they wrote stays.
+
+**On their side** the room is under **From paired instances** in their Rooms list. They see that
+a bot is working, queued, answered or not sent, never its tools, approvals or session. They can
+**Leave this room…** at any time. If their message's answer is lost on the way, their page says
+**Not confirmed** and asks your BattleLab whether it arrived; **Send again** reuses the same
+message key, so a message that did arrive is never stored twice.
+
 ## Remove a bot, archive, delete
 
 - **Remove from room** (in the bot's menu) takes the bot out of the room. Its session and history
@@ -146,4 +174,5 @@ that earlier messages were left out.
 
 ## Not yet
 
-HQ as a room member, peers and their bots, and public links are planned and not available yet.
+HQ as a room member, a paired instance's own bots, and public links are planned and not
+available yet. People on a paired instance can join (above); their bots can't yet.

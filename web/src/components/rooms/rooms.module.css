@@ -496,3 +496,35 @@
 .headText a {
   color: inherit;
 }
+
+/* People on paired instances (#2594). */
+/* A bot a person on a paired instance can't address: named, never pickable. */
+.toOff {
+  font: 400 var(--fs-meta) / 1.2 var(--font-mono);
+  color: var(--text-3);
+}
+/* "You joined · earlier messages were not shared": where this member's reading starts. */
+.joined {
+  margin: 0;
+  padding: var(--sp-2) 0;
+  font: 500 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--text-2);
+}
+.peerInput {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  font: inherit;
+  font-size: var(--fs-row);
+  line-height: 1.4;
+}
+/* A person on a paired instance, in the host's people list and on their messages. */
+.peerTag {
+  font: 500 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}

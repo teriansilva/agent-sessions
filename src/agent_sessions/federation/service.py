@@ -73,6 +73,7 @@ from . import (
     repo_outbox,
     repo_remote,
     repos,
+    room_remote,
     secret_delivery,
     store,
     terminal,
@@ -557,6 +558,23 @@ class Federation:
         self.boot = secrets.token_hex(8)
         self._offers_asked_at = 0.0
         self._offers_task: asyncio.Task | None = None
+        # Rooms (#2594). Host side: the newest room grant event seen per principal (what
+        # `room.changed` hints are sent for). Receiving side: the list's refresh bookkeeping, the
+        # one `room.events` call in flight per (peer, room), and the peers that refused
+        # `room.list` on their current channel (an older build: an unknown verb is a violation
+        # there, so it is asked once per connection, never every minute).
+        self._room_generation: int | None = None
+        self._room_marks: dict[str, int] = {}
+        self._rooms_refreshing: set[str] = set()
+        self._rooms_again: set[str] = set()
+        self._rooms_refreshed_at: dict[str, float] = {}
+        self.rooms_unsupported: set[str] = set()
+        self.room_reads = room_remote.Coalescer()
+        # The list of rooms peers host for this instance: a leave moves its peer's epoch, and a
+        # refresh that read the list before it never writes it back (`room_remote.refresh`).
+        self.room_list_epochs: dict[str, int] = {}
+        self.room_list_lock = asyncio.Lock()
+        self._rooms_synced_at = 0.0
 
     # ── addresses and dialing ─────────────────────────────────────────
     def reachable(self) -> list[dict]:
@@ -1356,6 +1374,8 @@ class Federation:
         self.secrets.connected(peer_id)
         self.library_hint(peer_id)  # and its shared Library items (#2128: catch-up)
         self.refresh_remote_repos(peer_id)
+        self.rooms_unsupported.discard(peer_id)  # a new channel: maybe a newer build now
+        self.refresh_remote_rooms(peer_id)
         self._retracted.discard(peer_id)
         # Hints it may have missed while it was away (#2059): its `send` grants are compared
         # again on the next round, and threads holding a note it has not read are named now.
@@ -1725,6 +1745,102 @@ class Federation:
         except Exception:
             log.exception("federation: the shared-repositories round failed")
 
+    # ── rooms (#2594) ─────────────────────────────────────────────────
+    def notify_room_changed(self, peer_id: str) -> None:
+        """Tell ``peer_id`` that the rooms this instance gives it changed. A hint with no data,
+        best effort: the peer reads ``room.list`` again, and its own periodic refresh covers a
+        hint that was lost."""
+        channel = self.channel_for(peer_id)
+        if channel is None or self._stopped:
+            return
+
+        async def hint() -> None:
+            with contextlib.suppress(ch.CallError):
+                await channel.call("room.changed", timeout=5)
+
+        self._spawn(hint())
+
+    def refresh_remote_rooms(self, peer_id: str) -> None:
+        """Refresh the list of rooms ``peer_id`` invited this instance into, in the background.
+        One refresh per peer at a time; a request during one runs another."""
+        if self._stopped or peer_id in self.rooms_unsupported:
+            return
+        if peer_id in self._rooms_refreshing:
+            self._rooms_again.add(peer_id)
+            return
+        self._rooms_refreshing.add(peer_id)
+        self._spawn(self._refresh_remote_rooms(peer_id))
+
+    def refresh_remote_rooms_if_older(self, peer_id: str, age: float) -> None:
+        last = self._rooms_refreshed_at.get(peer_id)
+        if last is None or time.monotonic() - last >= age:
+            self.refresh_remote_rooms(peer_id)
+
+    async def _refresh_remote_rooms(self, peer_id: str) -> None:
+        try:
+            while True:
+                self._rooms_again.discard(peer_id)
+                self._rooms_refreshed_at[peer_id] = time.monotonic()
+                await room_remote.refresh(self, peer_id)
+                if peer_id not in self._rooms_again:
+                    return
+                await asyncio.sleep(remote.REFRESH_MIN_GAP_S)
+        except Exception:
+            log.exception("federation: refreshing a peer's rooms failed")
+        finally:
+            self._rooms_refreshing.discard(peer_id)
+            self._rooms_again.discard(peer_id)
+
+    async def _rooms_round(self) -> None:
+        """The dialer round's share of the room work: expire what ran out, let the members of
+        ended grants leave their rooms (written by any process: a peer revoke ends them in
+        federation.db only), hint the peers whose room grants changed, and refresh each
+        connected peer's room list once a minute. Never raises."""
+        from .. import rooms
+
+        try:
+            await asyncio.to_thread(self.store.expire_room_grants)
+            generation = await asyncio.to_thread(self.store.room_generation)
+            if generation != self._room_generation:
+                marks = await asyncio.to_thread(self.store.room_marks)
+                first = self._room_generation is None
+                changed = [p for p, mark in marks.items() if self._room_marks.get(p) != mark]
+                self._room_generation, self._room_marks = generation, marks
+                self._rooms_synced_at = 0.0  # sync now
+                for principal in () if first else changed:
+                    if principal.startswith(store.PRINCIPAL_PEER):
+                        self.notify_room_changed(principal[len(store.PRINCIPAL_PEER) :])
+            now = time.monotonic()
+            if now - self._rooms_synced_at >= room_remote.REFRESH_EVERY_S:
+                self._rooms_synced_at = now
+                await asyncio.to_thread(self._sync_room_members, rooms)
+            for peer_id in list(self._channels):
+                if self.channel_for(peer_id) is None:
+                    continue
+                if now - self._rooms_refreshed_at.get(peer_id, -room_remote.REFRESH_EVERY_S) >= (
+                    room_remote.REFRESH_EVERY_S
+                ):
+                    self.refresh_remote_rooms(peer_id)
+        except Exception:
+            log.exception("federation: the rooms round failed")
+
+    def _sync_room_members(self, rooms) -> None:
+        """The members whose grant is no longer live leave their rooms; a live grant without a
+        member (a crash between an invite's two steps) ends. Blocking."""
+        current = rooms.live_peer_grants()
+        live = {g.grant_id for g in self.store.live_room_grants()}
+        gone = [g for g in current if g not in live]
+        if gone:
+            rooms.peers_left(gone)
+        orphans = live - set(current)
+        if orphans:
+            # Only grants older than a minute: an invite between its two steps is not an orphan.
+            cutoff = time.time() - 60
+            for grant in self.store.live_room_grants():
+                if grant.grant_id in orphans and grant.created_at < cutoff:
+                    with contextlib.suppress(store.StoreError, OSError):
+                        self.store.revoke_room_grant(grant.grant_id, reason="room_ended")
+
     async def _shares_round(self) -> None:
         """The dialer round's share of the work. Never raises: sharing must not stop dialing."""
         await self._library_round()
@@ -1848,6 +1964,7 @@ class Federation:
                 self._retracted.add(peer.peer_id)
         await self._shares_round()
         await self._repos_round()
+        await self._rooms_round()
         for peer in peers:
             pid = peer.peer_id
             if not peer.trusted or not peer.endpoints or pid in self._dialing:

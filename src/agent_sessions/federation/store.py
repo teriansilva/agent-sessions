@@ -85,7 +85,7 @@ from . import fence, identity
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 BUSY_TIMEOUT_MS = 5000
 #: How long the pre-migration backup (`_backup`) keeps retrying a source it cannot lock (#2240).
 #: Without it SQLite's backup retries a busy source with no end of its own, so with no request
@@ -196,6 +196,9 @@ REPO_GRANTS_PER_PEER_MAX = 100
 REPO_GRANT_EVENTS = ("granted", "changed", "revoked", "expired", "peer_revoked", "repo_deleted")
 #: The receiver keeps at most this many items of one peer's repository in its mirror.
 REMOTE_REPO_ITEMS_MAX = 5000
+#: Room grants (#2594, #2527 P3): a paired instance's operator as a member of one room here.
+ROOM_GRANTS_PER_PEER_MAX = 200
+ROOM_GRANT_EVENTS = ("granted", "revoked", "expired", "peer_revoked", "room_ended", "left")
 
 _SCHEMA_V1 = (
     """
@@ -886,6 +889,61 @@ _SCHEMA_V13 = (
     "CREATE INDEX peer_uploads_state ON peer_uploads (state, updated_at)",
 )
 
+# Schema 14 (#2594, #2527 P3): room grants on the host (a paired instance's operator as a member
+# of one room hosted here), and the receiver's list of the rooms peers invited it into. Who wrote
+# what lives in `rooms.db` (the member row names its grant); the grant decides who may read and
+# write NOW. Nothing of a room's messages is ever stored on the receiver.
+_SCHEMA_V14 = (
+    """
+    CREATE TABLE room_grants (
+        grant_id TEXT PRIMARY KEY,
+        room_id TEXT NOT NULL,
+        principal TEXT NOT NULL,
+        expires_at REAL NOT NULL,
+        revision INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('live', 'revoked', 'expired', 'left')),
+        created_at REAL NOT NULL,
+        ended_at REAL,
+        end_reason TEXT
+    )
+    """,
+    "CREATE UNIQUE INDEX room_grants_one_live ON room_grants (room_id, principal)"
+    " WHERE state = 'live'",
+    "CREATE INDEX room_grants_by_principal ON room_grants (principal, state, room_id)",
+    """
+    CREATE TABLE room_grant_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        grant_id TEXT NOT NULL,
+        at REAL NOT NULL,
+        event TEXT NOT NULL CHECK (event IN
+            ('granted', 'revoked', 'expired', 'peer_revoked', 'room_ended', 'left')),
+        actor TEXT NOT NULL CHECK (actor IN ('operator', 'system', 'peer'))
+    )
+    """,
+    "CREATE INDEX room_grant_events_by_grant ON room_grant_events (grant_id, id)",
+    """
+    CREATE TRIGGER room_grant_events_no_update BEFORE UPDATE ON room_grant_events
+    BEGIN SELECT RAISE(ABORT, 'room_grant_events is append-only'); END
+    """,
+    """
+    CREATE TRIGGER room_grant_events_no_delete BEFORE DELETE ON room_grant_events
+    BEGIN SELECT RAISE(ABORT, 'room_grant_events is append-only'); END
+    """,
+    """
+    CREATE TABLE remote_rooms (
+        peer_id TEXT NOT NULL,
+        room_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        nick TEXT NOT NULL,
+        expires_at REAL NOT NULL,
+        revision INTEGER NOT NULL,
+        seen_at REAL NOT NULL,
+        PRIMARY KEY (peer_id, room_id)
+    )
+    """,
+    "INSERT INTO meta (key, value) VALUES ('room_generation', 0)",
+)
+
 
 class StoreError(RuntimeError):
     def __init__(self, message: str, status: int = 500) -> None:
@@ -1354,6 +1412,44 @@ class RemoteRepo:
     items_seen_at: float | None
 
 
+@dataclass(frozen=True)
+class RoomGrant:
+    """One host-side room grant (#2594): a peer's operator as a member of one room here.
+    ``principal`` is ``peer:<peer_id>``. One level: member (read, write, address the bots that
+    answer everyone)."""
+
+    grant_id: str
+    room_id: str
+    principal: str
+    expires_at: float
+    revision: int
+    state: str
+    created_at: float
+    ended_at: float | None
+    end_reason: str | None
+
+    @property
+    def peer_id(self) -> str:
+        return self.principal[len(PRINCIPAL_PEER) :]
+
+    def live(self, now: float) -> bool:
+        return self.state == "live" and self.expires_at > now
+
+
+@dataclass(frozen=True)
+class RemoteRoom:
+    """One row of the receiver's room list: a room a peer invited this instance into. A list
+    entry only; the room itself is read from its host on every view."""
+
+    peer_id: str
+    room_id: str
+    title: str
+    nick: str
+    expires_at: float
+    revision: int
+    seen_at: float
+
+
 def principal_of(peer_id: str) -> str:
     return PRINCIPAL_PEER + peer_id
 
@@ -1808,6 +1904,32 @@ def _repo_grant(row: sqlite3.Row) -> RepoGrant:
     )
 
 
+def _room_grant(row: sqlite3.Row) -> RoomGrant:
+    return RoomGrant(
+        grant_id=row["grant_id"],
+        room_id=row["room_id"],
+        principal=row["principal"],
+        expires_at=row["expires_at"],
+        revision=row["revision"],
+        state=row["state"],
+        created_at=row["created_at"],
+        ended_at=row["ended_at"],
+        end_reason=row["end_reason"],
+    )
+
+
+def _remote_room(row: sqlite3.Row) -> RemoteRoom:
+    return RemoteRoom(
+        peer_id=row["peer_id"],
+        room_id=row["room_id"],
+        title=row["title"],
+        nick=row["nick"],
+        expires_at=row["expires_at"],
+        revision=row["revision"],
+        seen_at=row["seen_at"],
+    )
+
+
 def _items_seen(before: tuple | None, row: dict) -> float | None:
     """The items' read time a re-listed repository keeps: the old one while the repository is
     unchanged, else ``None`` (read the items again)."""
@@ -1927,6 +2049,7 @@ class Store:
                     (11, _SCHEMA_V11),
                     (12, _SCHEMA_V12),
                     (13, _SCHEMA_V13),
+                    (14, _SCHEMA_V14),
                 ):
                     if v < step:
                         for stmt in statements:
@@ -2233,6 +2356,12 @@ class Store:
             con.execute("DELETE FROM remote_repo_items WHERE peer_id = ?", (peer_id,))
             # …and the offers this instance made to it (#2347 P3): it pulls nothing more.
             con.execute("DELETE FROM repo_outbox WHERE peer_id = ?", (peer_id,))
+            # The same transaction (#2594): it is no longer a member of any room here, and the
+            # rooms it invited this instance into leave the list.
+            self._end_room_grants(
+                con, "principal = ?", (principal,), reason="peer_revoked", actor="system", now=now
+            )
+            con.execute("DELETE FROM remote_rooms WHERE peer_id = ?", (peer_id,))
             return con.execute("SELECT * FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
 
         return _peer(
@@ -2240,7 +2369,10 @@ class Store:
                 lambda con: self._input_grant_ids(con, "principal = ?", (principal,))
                 # …and its repository grants' (#2347 P3): a contribution commits wholly before
                 # this revoke or not at all.
-                + self._repo_grant_ids(con, "principal = ?", (principal,)),
+                + self._repo_grant_ids(con, "principal = ?", (principal,))
+                # …and its room grants' (#2594): a post or a bot turn it wrote lands wholly
+                # before this revoke or is refused after it.
+                + self._room_grant_ids(con, "principal = ?", (principal,)),
                 work,
                 wait=wait,
                 inner=inner,
@@ -5732,6 +5864,354 @@ class Store:
                 " JOIN repo_grants g ON g.grant_id = e.grant_id GROUP BY g.principal"
             ).fetchall()
         return {r["principal"]: int(r["mark"]) for r in rows}
+
+    # ── room grants (host side, #2594) ────────────────────────────────
+    # Every write that ENDS a room grant holds its fence (`fence.py`) around its transaction, as
+    # a peer's post (`rooms_fed`) and a bot turn's admission (`rooms._guard`) do around theirs:
+    # either lands wholly before an end or is refused after it. Ending never takes the session
+    # lock, so the order grant fence → session lock cannot deadlock.
+    @staticmethod
+    def _room_grant_ids(con: sqlite3.Connection, where: str, params: tuple) -> list[str]:
+        """The LIVE room grants matching ``where``: the fences a write that ends them holds.
+        ``where`` is a fixed fragment written in this module, never input."""
+        rows = con.execute(
+            f"SELECT grant_id FROM room_grants WHERE state = 'live' AND {where}",  # noqa: S608
+            params,
+        ).fetchall()
+        return [r["grant_id"] for r in rows]
+
+    @staticmethod
+    def _room_event(
+        con: sqlite3.Connection, grant_id: str, event: str, actor: str, now: float
+    ) -> None:
+        con.execute(
+            "INSERT INTO room_grant_events (grant_id, at, event, actor) VALUES (?, ?, ?, ?)",
+            (grant_id, now, event, actor),
+        )
+
+    def _end_room_grants(
+        self,
+        con: sqlite3.Connection,
+        where: str,
+        params: tuple,
+        *,
+        reason: str,
+        actor: str,
+        now: float,
+    ) -> list[RoomGrant]:
+        """End every LIVE room grant matching ``where`` inside the caller's transaction: the row,
+        its event and the room generation move together. ``where`` is a fixed fragment written
+        in this module, never input."""
+        rows = con.execute(
+            f"SELECT * FROM room_grants WHERE state = 'live' AND {where}",  # noqa: S608
+            params,
+        ).fetchall()
+        state = {"expired": "expired", "left": "left"}.get(reason, "revoked")
+        for row in rows:
+            con.execute(
+                "UPDATE room_grants SET state = ?, ended_at = ?, end_reason = ?"
+                " WHERE grant_id = ? AND state = 'live'",
+                (state, now, reason, row["grant_id"]),
+            )
+            self._room_event(con, row["grant_id"], reason, actor, now)
+        if rows:
+            con.execute("UPDATE meta SET value = value + 1 WHERE key = 'room_generation'")
+        return [
+            _room_grant(con.execute(
+                "SELECT * FROM room_grants WHERE grant_id = ?", (r["grant_id"],)
+            ).fetchone())
+            for r in rows
+        ]  # fmt: skip
+
+    def room_generation(self) -> int:
+        if not self.db_path.exists():
+            return 0  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute("SELECT value FROM meta WHERE key = 'room_generation'").fetchone()
+        return int(row[0]) if row else 0
+
+    def create_room_grant(
+        self, *, room_id: str, peer_id: str, expires_at: float, now: float | None = None
+    ) -> RoomGrant:
+        """Insert a live room grant. ONE transaction that re-reads the peer's state: a grant is
+        never created for a peer whose revoke already committed, and a revoke that commits later
+        ends it. Whether the room exists is the caller's (``rooms_fed.invite``); the per-call
+        check asks again at every use."""
+        now = time.time() if now is None else now
+        principal = principal_of(peer_id)
+        with self._write() as con:
+            peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
+            if peer is None:
+                raise NotFound()
+            if peer["state"] != "trusted":
+                raise Conflict("this peer is no longer trusted")
+            self._end_room_grants(
+                con,
+                "principal = ? AND expires_at <= ?",
+                (principal, now),
+                reason="expired",
+                actor="system",
+                now=now,
+            )
+            if con.execute(
+                "SELECT 1 FROM room_grants WHERE room_id = ? AND principal = ? AND state = 'live'",
+                (room_id, principal),
+            ).fetchone():
+                raise Conflict("this instance is already in this room")
+            count = con.execute(
+                "SELECT COUNT(*) FROM room_grants WHERE principal = ? AND state = 'live'",
+                (principal,),
+            ).fetchone()[0]
+            if count >= ROOM_GRANTS_PER_PEER_MAX:
+                raise Conflict(f"one peer can be in at most {ROOM_GRANTS_PER_PEER_MAX} rooms")
+            grant_id = new_grant_id()
+            con.execute(
+                "INSERT INTO room_grants (grant_id, room_id, principal, expires_at, revision,"
+                " state, created_at) VALUES (?, ?, ?, ?, 1, 'live', ?)",
+                (grant_id, room_id, principal, expires_at, now),
+            )
+            self._room_event(con, grant_id, "granted", "operator", now)
+            con.execute("UPDATE meta SET value = value + 1 WHERE key = 'room_generation'")
+            row = con.execute("SELECT * FROM room_grants WHERE grant_id = ?", (grant_id,))
+            return _room_grant(row.fetchone())
+
+    def revoke_room_grant(
+        self,
+        grant_id: str,
+        *,
+        reason: str = "revoked",
+        now: float | None = None,
+        wait: float | None = None,
+    ) -> RoomGrant:
+        """End one room grant now, under its fence: the operator's End access (``revoked``), or
+        an invite whose member step failed (``room_ended``). Idempotent for one that ended."""
+        if reason not in ("revoked", "room_ended"):
+            raise Invalid("unknown end reason")
+        now = time.time() if now is None else now
+
+        def work(con: sqlite3.Connection) -> RoomGrant:
+            if not con.execute(
+                "SELECT 1 FROM room_grants WHERE grant_id = ?", (grant_id,)
+            ).fetchone():
+                raise NotFound("unknown grant")
+            self._end_room_grants(
+                con,
+                "grant_id = ?",
+                (grant_id,),
+                reason=reason,
+                actor="operator" if reason == "revoked" else "system",
+                now=now,
+            )
+            row = con.execute("SELECT * FROM room_grants WHERE grant_id = ?", (grant_id,))
+            return _room_grant(row.fetchone())
+
+        return self._with_fences(
+            lambda con: self._room_grant_ids(con, "grant_id = ?", (grant_id,)), work, wait=wait
+        )
+
+    def leave_room_grant(
+        self, room_id: str, peer_id: str, revision: int, *, now: float | None = None
+    ) -> RoomGrant | None:
+        """The peer gives up its OWN live grant of ``room_id`` at ``revision`` (``room.leave``),
+        under its fence. ``None`` when there is no such grant (the verb's one refusal)."""
+        now = time.time() if now is None else now
+        principal = principal_of(peer_id)
+        where = "room_id = ? AND principal = ? AND revision = ? AND expires_at > ?"
+        params = (room_id, principal, revision, now)
+
+        def work(con: sqlite3.Connection) -> RoomGrant | None:
+            ended = self._end_room_grants(con, where, params, reason="left", actor="peer", now=now)
+            return ended[0] if ended else None
+
+        return self._with_fences(
+            lambda con: self._room_grant_ids(con, where, params), work, wait=fence.DELIVERY_WAIT_S
+        )
+
+    def end_room_grants_for_room(
+        self, room_id: str, *, now: float | None = None
+    ) -> list[RoomGrant]:
+        """End every live grant of a room the host operator archived or deleted."""
+        if not self.db_path.exists():
+            return []  # never used: an archive creates nothing here
+        now = time.time() if now is None else now
+        return self._with_fences(
+            lambda con: self._room_grant_ids(con, "room_id = ?", (room_id,)),
+            lambda con: self._end_room_grants(
+                con, "room_id = ?", (room_id,), reason="room_ended", actor="system", now=now
+            ),
+        )
+
+    def expire_room_grants(self, *, now: float | None = None) -> list[RoomGrant]:
+        """The sweep: end live room grants whose expiry passed, each under its own fence. It
+        never waits: a grant whose fence is held (a post committing) ends on a later round. The
+        per-call check never depends on it (expiry is checked at use, on this clock)."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        now = time.time() if now is None else now
+        with self._connect() as con:
+            due = [
+                r["grant_id"]
+                for r in con.execute(
+                    "SELECT grant_id FROM room_grants WHERE state = 'live' AND expires_at <= ?"
+                    " ORDER BY grant_id",
+                    (now,),
+                ).fetchall()
+            ]
+        ended: list[RoomGrant] = []
+        for grant_id in due:  # the common round: none, so no fence and no write lock taken
+            where, params = "grant_id = ? AND expires_at <= ?", (grant_id, now)
+            try:
+                ended += self._with_fences(
+                    lambda con, w=where, p=params: self._room_grant_ids(con, w, p),
+                    lambda con, w=where, p=params: self._end_room_grants(
+                        con, w, p, reason="expired", actor="system", now=now
+                    ),
+                    wait=fence.SWEEP_WAIT_S,
+                )
+            except Busy:
+                continue
+        return ended
+
+    def get_room_grant(self, grant_id: str) -> RoomGrant | None:
+        if not self.db_path.exists():
+            return None  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT * FROM room_grants WHERE grant_id = ?", (grant_id,)
+            ).fetchone()
+        return _room_grant(row) if row else None
+
+    def room_grants_by_id(self, grant_ids: Collection[str]) -> dict[str, RoomGrant]:
+        """The room grants named, live or ended, in one read: what the room view shows for each
+        peer member."""
+        ids = sorted(set(grant_ids))
+        if not ids or not self.db_path.exists():
+            return {}
+        with self._connect() as con:
+            marks = ",".join("?" * len(ids))
+            rows = con.execute(
+                f"SELECT * FROM room_grants WHERE grant_id IN ({marks})",  # noqa: S608
+                ids,
+            ).fetchall()
+        return {r["grant_id"]: _room_grant(r) for r in rows}
+
+    def room_grant_and_peer_state(
+        self, room_id: str, peer_id: str
+    ) -> tuple[RoomGrant | None, str | None]:
+        """What the room per-call check reads, in ONE statement: the LIVE grant of ``room_id``
+        to ``peer_id`` (``None`` when there is none) and the peer's state."""
+        if not self.db_path.exists():
+            return None, None  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT g.*, (SELECT state FROM peers WHERE peer_id = ?) AS peer_state"
+                " FROM (SELECT 1) LEFT JOIN room_grants g"
+                " ON g.room_id = ? AND g.principal = ? AND g.state = 'live'",
+                (peer_id, room_id, principal_of(peer_id)),
+            ).fetchone()
+        if row is None:
+            return None, None
+        return (_room_grant(row) if row["grant_id"] is not None else None), row["peer_state"]
+
+    def live_room_grants_of(
+        self, peer_id: str, *, now: float | None = None
+    ) -> tuple[str | None, list[RoomGrant]]:
+        """``(the peer's state, its live unexpired room grants)``, one read."""
+        if not self.db_path.exists():
+            return None, []  # never used: reading creates nothing
+        now = time.time() if now is None else now
+        with self._read() as con:
+            peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
+            rows = con.execute(
+                "SELECT * FROM room_grants WHERE principal = ? AND state = 'live'"
+                " AND expires_at > ? ORDER BY room_id",
+                (principal_of(peer_id), now),
+            ).fetchall()
+        return (peer["state"] if peer else None), [_room_grant(r) for r in rows]
+
+    def live_room_grants(self, *, now: float | None = None) -> list[RoomGrant]:
+        """Every live unexpired room grant, oldest first."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        now = time.time() if now is None else now
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT * FROM room_grants WHERE state = 'live' AND expires_at > ?"
+                " ORDER BY created_at, grant_id",
+                (now,),
+            ).fetchall()
+        return [_room_grant(r) for r in rows]
+
+    def room_grant_events(self, grant_id: str) -> list[dict]:
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT at, event, actor FROM room_grant_events WHERE grant_id = ? ORDER BY id",
+                (grant_id,),
+            ).fetchall()
+        return [{"at": r["at"], "event": r["event"], "actor": r["actor"]} for r in rows]
+
+    def room_marks(self) -> dict[str, int]:
+        """``{principal: id of its newest room grant event}``: how the owner process notices a
+        room grant change another process wrote, per peer."""
+        if not self.db_path.exists():
+            return {}  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT g.principal AS principal, MAX(e.id) AS mark FROM room_grant_events e"
+                " JOIN room_grants g ON g.grant_id = e.grant_id GROUP BY g.principal"
+            ).fetchall()
+        return {r["principal"]: int(r["mark"]) for r in rows}
+
+    # ── the room list (receiving side, #2594) ─────────────────────────
+    def swap_remote_rooms(
+        self, peer_id: str, rows: list[dict], *, now: float | None = None
+    ) -> bool:
+        """Replace the rooms ``peer_id`` invited this instance into, in ONE transaction, from a
+        complete ``room.list``. ``False`` (nothing changed) for a peer that is not trusted any
+        more."""
+        now = time.time() if now is None else now
+        with self._write() as con:
+            peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
+            if peer is None or peer["state"] != "trusted":
+                return False
+            con.execute("DELETE FROM remote_rooms WHERE peer_id = ?", (peer_id,))
+            for r in rows:
+                con.execute(
+                    "INSERT INTO remote_rooms (peer_id, room_id, title, nick, expires_at,"
+                    " revision, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (peer_id, r["room_id"], r["title"], r["nick"], r["expires_at"],
+                     r["revision"], now),
+                )  # fmt: skip
+            return True
+
+    def list_remote_rooms(self) -> list[RemoteRoom]:
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT r.* FROM remote_rooms r JOIN peers p ON p.peer_id = r.peer_id"
+                " WHERE p.state = 'trusted' ORDER BY r.title, r.room_id"
+            ).fetchall()
+        return [_remote_room(r) for r in rows]
+
+    def get_remote_room(self, peer_id: str, room_id: str) -> RemoteRoom | None:
+        if not self.db_path.exists():
+            return None  # never used: reading creates nothing
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT r.* FROM remote_rooms r JOIN peers p ON p.peer_id = r.peer_id"
+                " WHERE r.peer_id = ? AND r.room_id = ? AND p.state = 'trusted'",
+                (peer_id, room_id),
+            ).fetchone()
+        return _remote_room(row) if row else None
+
+    def drop_remote_room(self, peer_id: str, room_id: str) -> None:
+        with self._write() as con:
+            con.execute(
+                "DELETE FROM remote_rooms WHERE peer_id = ? AND room_id = ?", (peer_id, room_id)
+            )
 
     # ── the repository mirror (receiving side, #2347 P2) ──────────────
     def swap_remote_repos(

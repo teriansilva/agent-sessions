@@ -22,6 +22,7 @@ import { Loader } from "../components/hud/Loader";
 import { Stamp } from "../components/hud/Meters";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { AddBot } from "../components/rooms/AddBot";
+import { InvitePeerDialog } from "../components/rooms/InvitePeer";
 import { BotBackground } from "../components/rooms/BotBackground";
 import { BotTurn } from "../components/rooms/BotTurn";
 import { PeopleList } from "../components/rooms/PeopleList";
@@ -42,6 +43,7 @@ import {
   backgroundViews,
   liveViews,
   mergeDispatches,
+  peers,
   mergeMessages,
   replaceAt,
   settled,
@@ -79,6 +81,12 @@ const CONFIRM: Record<
     label: "Archive",
     note: "The room becomes read-only and messages waiting for a bot are not sent. You can restore it.",
   },
+  end: {
+    tag: "End access",
+    title: (nick) => `End ${nick}'s access to this room?`,
+    label: "End access",
+    note: "They stop reading the room at once and can't write in it. What they wrote stays. A message of theirs a bot has not started is not sent.",
+  },
   delete: {
     tag: "Delete room",
     title: () => "Delete this room and its messages?",
@@ -90,6 +98,7 @@ const CONFIRM: Record<
 type Confirm =
   | { kind: "remove"; member: RoomMember; returnTo: HTMLElement | null }
   | { kind: "skip"; member: RoomMember; returnTo: HTMLElement | null }
+  | { kind: "end"; member: RoomMember; returnTo: HTMLElement | null }
   | { kind: "archive"; returnTo: HTMLElement | null }
   | { kind: "delete"; returnTo: HTMLElement | null };
 
@@ -112,6 +121,7 @@ function RoomBody({ roomId }: { roomId: string }) {
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [adding, setAdding] = useState(false);
+  const [inviting, setInviting] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [renaming, setRenaming] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [busy, setBusy] = useState(false);
@@ -365,6 +375,10 @@ function RoomBody({ roomId }: { roomId: string }) {
         await api.patchRoomBot(roomId, confirm.member.id, { skip_approvals: true });
         setStatus(`@${confirm.member.nickname} skips approvals now.`);
         await loadRoom();
+      } else if (confirm.kind === "end") {
+        await api.endRoomPeer(roomId, confirm.member.grant_id ?? "");
+        setStatus(`${confirm.member.nickname}'s access ended. What they wrote stays.`);
+        await loadRoom();
       } else if (confirm.kind === "archive") {
         setRoom(await api.patchRoom(roomId, { archived: true }));
         setStatus("Archived. The room is read-only now.");
@@ -406,7 +420,12 @@ function RoomBody({ roomId }: { roomId: string }) {
           <p className={page.kicker}>
             <span className="nj-notch" aria-hidden="true" />
             <Link to={ROOMS_PATH}>Rooms</Link> <span aria-hidden="true">//</span>{" "}
-            <b>{archived ? "Archived" : "Hosted here"}</b>
+            <b>
+              {archived ? "Archived" : "Hosted here"}
+              {!archived && room && peers(room).length > 0
+                ? ` · shared with ${peers(room).length === 1 ? "1 instance" : `${peers(room).length} instances`}`
+                : ""}
+            </b>
           </p>
           <h1 className={page.h1}>{room?.title ?? "Room"}</h1>
         </div>
@@ -488,6 +507,7 @@ function RoomBody({ roomId }: { roomId: string }) {
               {messages.map((m) => {
                 const author = names.get(m.author);
                 const isBot = author?.kind === "bot";
+                const isPeer = author?.kind === "peer";
                 const sentTo = addressedLine(m, names);
                 const did = toolsLine(m);
                 const session = author?.session_key ? sessionPathFromKey(author.session_key) : null;
@@ -500,6 +520,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                     <p className={styles.who}>
                       <b>{author?.nickname ?? "Someone"}</b>
                       {isBot && <Stamp>{author?.left ? "Bot · left" : "Bot · yours"}</Stamp>}
+                      {isPeer && <Stamp>{author?.left ? "Peer · left" : "Peer"}</Stamp>}
                       <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
                       {sentTo && <span className={styles.sentTo}>{sentTo}</span>}
                     </p>
@@ -632,6 +653,7 @@ function RoomBody({ roomId }: { roomId: string }) {
               onAnswers={(m, answers_to) => void setAnswers(m, answers_to)}
               onSkip={(member, returnTo) => setConfirm({ kind: "skip", member, returnTo })}
               onRemove={(member, returnTo) => setConfirm({ kind: "remove", member, returnTo })}
+              onEndPeer={(member, returnTo) => setConfirm({ kind: "end", member, returnTo })}
             />
             {!archived &&
               (adding ? (
@@ -654,6 +676,14 @@ function RoomBody({ roomId }: { roomId: string }) {
                   >
                     Add a bot
                   </button>
+                  <button
+                    type="button"
+                    className={page.ghost}
+                    onClick={(e) => setInviting({ returnTo: e.currentTarget })}
+                    data-testid="room-invite"
+                  >
+                    Invite a peer…
+                  </button>
                 </div>
               ))}
           </aside>
@@ -667,6 +697,20 @@ function RoomBody({ roomId }: { roomId: string }) {
           onSaved={(next) => {
             setRenaming(null);
             setRoom(next);
+            void loadRoom();
+          }}
+        />
+      )}
+      {inviting && room && (
+        <InvitePeerDialog
+          room={room}
+          returnFocusTo={inviting.returnTo}
+          onClose={() => setInviting(null)}
+          onInvited={(member) => {
+            setInviting(null);
+            setStatus(
+              `${member.nickname} joined. They read the room from ${member.read_from && member.read_from > 1 ? "here on" : "its first message"}.`,
+            );
             void loadRoom();
           }}
         />

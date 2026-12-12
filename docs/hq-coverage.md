@@ -67,6 +67,10 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Window cap, cluster layout, group-by | client | device (HQ answers carry Open / Open in map links) |
 | Compose box state, sent-message history, dictation, always-send-now | localStorage | device |
 | Rooms (#2527 P1): list, open, page messages; create, rename, archive, delete; post a message; add, change, remove a bot; send a refused message again; check an uncertain one | GET/POST /api/rooms, GET/PATCH/DELETE /api/rooms/{id}, GET/POST …/messages, POST …/bots, PATCH/DELETE …/bots/{mid}, POST …/dispatches/{did}/send-again, …/check | → #2527 (HQ joins a room as a member in P2; until then a room is the operator's own surface) |
+| Rooms with a paired instance (#2594), the host's side: the paired instances a room can invite; end one's access | GET /api/rooms/{id}/peers, POST …/peers/{grant_id}/end | P6 R/W (ending narrows) |
+| Rooms with a paired instance (#2594), the host's side: invite a paired instance's operator into a room | POST /api/rooms/{id}/peers | **never** (decides what another instance may read of a room and lets it address the room's bots) |
+| Rooms with a paired instance (#2594), the guest's side: the rooms peers invite this instance into; what became of one's own message (a state, no text); leave one | GET /api/federation/remote-rooms, GET …/messages/{client_key}, POST …/leave | P6 R/W (leaving narrows) |
+| Rooms with a paired instance (#2594), the guest's side: read a room's messages; post one | GET …/events, GET …/history, POST …/messages | **never** (a room's messages are people writing to people, never model input, like notes; a model never speaks in another instance's room) |
 
 #### New session and projects
 | Capability | Route(s) | HQ |
@@ -884,6 +888,15 @@ PATCH  /api/rooms/{rid}/bots/{mid}                                              
 DELETE /api/rooms/{rid}/bots/{mid}                                               #2527
 POST   /api/rooms/{rid}/dispatches/{did}/send-again                              #2527
 POST   /api/rooms/{rid}/dispatches/{did}/check                                   #2527
+GET    /api/rooms/{rid}/peers                                                     P6  # the paired instances a room can invite (#2594)
+POST   /api/rooms/{rid}/peers                                                     never  # decides what another instance may read of a room
+POST   /api/rooms/{rid}/peers/{grant_id}/end                                      P6  # narrows: ends one paired instance's access
+GET    /api/federation/remote-rooms                                               P6  # rooms peers invite this instance into (#2594)
+GET    /api/federation/remote-rooms/{peer_id}/{room_id}/events                    never  # people writing to people, never model input
+GET    /api/federation/remote-rooms/{peer_id}/{room_id}/history                   never  # people writing to people, never model input
+GET    /api/federation/remote-rooms/{peer_id}/{room_id}/messages/{client_key}     P6  # read: what became of one's own message, no text
+POST   /api/federation/remote-rooms/{peer_id}/{room_id}/messages                  never  # a model never speaks in another instance's room
+POST   /api/federation/remote-rooms/{peer_id}/{room_id}/leave                     P6  # narrows: gives up one room
 GET    /artifacts/{ref}                                                           n/a  # hosted bytes
 GET    /artifacts/{ref}/{rest:path}                                               n/a  # hosted bytes
 GET    /p/                                                                        n/a  # public share visitor surface

@@ -1,0 +1,209 @@
+/** Invite a peer (#2594, mockup boards 2 and 7): invite one paired instance into a room hosted
+ *  here. Its operator reads the room from now on (or from the first message, when the earlier
+ *  ones are shared too), writes in it, and can address the bots that answer everyone. Only
+ *  trusted instances from Settings → Peers are offered. A refusal shows the server's own words
+ *  and keeps the dialog open. */
+import { useEffect, useId, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { TriangleAlert } from "lucide-react";
+
+import { ApiError, api } from "../../lib/api";
+import { nowSeconds } from "../../lib/shareFormat";
+import { settingsPath } from "../../routes/settingsTabs";
+import type { Room, RoomMember, RoomPeerCandidates } from "../../types/rooms";
+import { ArtifactDialog } from "../artifacts/ArtifactDialog";
+import { dayLabel } from "../artifacts/remoteRepoModel";
+import { bots } from "./roomModel";
+import styles from "../artifacts/artifacts.module.css";
+
+const message = (e: unknown) =>
+  e instanceof ApiError || e instanceof Error ? e.message : "The request failed. Try again.";
+
+const DAY = 86400;
+
+export function InvitePeerDialog({
+  room,
+  onClose,
+  onInvited,
+  returnFocusTo,
+}: {
+  room: Room;
+  onClose: () => void;
+  onInvited: (member: RoomMember) => void;
+  returnFocusTo?: HTMLElement | null;
+}) {
+  const peerId = useId();
+  const untilId = useId();
+  const [offer, setOffer] = useState<RoomPeerCandidates | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [peer, setPeer] = useState("");
+  const [until, setUntil] = useState<number | null>(null);
+  const [history, setHistory] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [openedAt] = useState(nowSeconds);
+
+  useEffect(() => {
+    let live = true;
+    api.roomPeers(room.id).then(
+      (next) => {
+        if (!live) return;
+        setOffer(next);
+        const first = next.peers.find((p) => !p.in_room);
+        if (first) setPeer((cur) => cur || first.peer_id);
+      },
+      (e: unknown) => live && setLoadError(message(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [room.id]);
+
+  const seconds = until ?? offer?.default_expires_in ?? 30 * DAY;
+  const chosen = offer?.peers.find((p) => p.peer_id === peer);
+  const everyone = useMemo(() => bots(room).filter((b) => b.answers_to === "everyone"), [room]);
+  const onlyMe = useMemo(() => bots(room).filter((b) => b.answers_to === "only_me"), [room]);
+  const none = offer !== null && offer.peers.length === 0;
+
+  const invite = async () => {
+    if (!peer || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      onInvited(await api.inviteRoomPeer(room.id, { peer_id: peer, expires_in: seconds, history }));
+    } catch (e) {
+      setError(message(e));
+      setBusy(false);
+    }
+  };
+
+  const nicks = (list: RoomMember[]) => list.map((b) => b.nickname).join(", ");
+  return (
+    <ArtifactDialog
+      tag="Room"
+      value={room.title}
+      title={`Invite a paired instance into “${room.title}”`}
+      onClose={onClose}
+      returnFocusTo={returnFocusTo}
+      testId="room-invite-dialog"
+      actions={
+        none ? (
+          <>
+            <button type="button" className={styles.ghost} onClick={onClose}>
+              Close
+            </button>
+            <Link className={styles.primary} to={settingsPath("peers")}>
+              Open Settings → Peers
+            </Link>
+          </>
+        ) : (
+          <>
+            <button type="button" className={styles.ghost} onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className={styles.primary}
+              disabled={!peer || busy || !!chosen?.in_room}
+              onClick={() => void invite()}
+              data-testid="room-invite-submit"
+            >
+              {busy ? "Inviting…" : "Invite"}
+            </button>
+          </>
+        )
+      }
+    >
+      <div className={styles.repoForm}>
+        {offer === null && !loadError ? (
+          <p className={styles.note}>Reading your paired instances…</p>
+        ) : none ? (
+          <p className={styles.note} data-testid="room-invite-no-peers">
+            No paired instances yet. Pair another BattleLab first; then you can invite it here.
+          </p>
+        ) : offer ? (
+          <>
+            <label className={styles.fieldLbl} htmlFor={peerId}>
+              Instance
+            </label>
+            <select
+              id={peerId}
+              className={`nj-field ${styles.select} ${styles.optInput}`}
+              value={peer}
+              onChange={(e) => setPeer(e.target.value)}
+            >
+              {!peer && <option value="">Choose an instance</option>}
+              {offer.peers.map((p) => (
+                <option key={p.peer_id} value={p.peer_id} disabled={p.in_room}>
+                  {p.name}
+                  {p.in_room ? " (in this room)" : ""}
+                </option>
+              ))}
+            </select>
+            <p className={styles.note}>
+              Only instances you paired in Settings → Peers.
+              {chosen ? ` It shows in the room as “${chosen.name}”, the name you gave it.` : ""}
+            </p>
+
+            <span className={styles.optLbl} id={untilId}>
+              Until
+            </span>
+            <div className={styles.presets} role="group" aria-labelledby={untilId}>
+              {offer.expires_in_choices.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className={styles.preset}
+                  aria-pressed={seconds === s}
+                  onClick={() => setUntil(s)}
+                >
+                  {Math.round(s / DAY)} days
+                </button>
+              ))}
+            </div>
+            <p className={styles.note} data-testid="room-invite-ends">
+              Ends {dayLabel(openedAt + seconds)}. You can end it sooner from the people list.
+              They can also leave.
+            </p>
+
+            {offer.earlier_messages > 0 && (
+              <>
+                <label className={styles.fieldLbl}>
+                  <input
+                    type="checkbox"
+                    checked={history}
+                    onChange={(e) => setHistory(e.target.checked)}
+                    data-testid="room-invite-history"
+                  />{" "}
+                  Also share the {offer.earlier_messages === 1 ? "earlier message" : `${offer.earlier_messages} earlier messages`}
+                </label>
+                <p className={styles.note}>
+                  {history
+                    ? "On: they read the room from its first message."
+                    : "Off: they read the room from the moment they join."}
+                </p>
+              </>
+            )}
+
+            <div className={styles.warn} data-testid="room-invite-warning">
+              <TriangleAlert size={16} aria-hidden="true" />
+              <p>
+                <b>Their operator will read every message in this room and can write in it.</b>{" "}
+                {everyone.length > 0
+                  ? `Bots set to answer everyone (here: ${nicks(everyone)}) take turns when they address them, in your project folders. `
+                  : "No bot here answers everyone yet, so they can't start a bot's turn. "}
+                {onlyMe.length > 0 ? `Bots set to only you (${nicks(onlyMe)}) don't. ` : ""}
+                Files are shown to them by name only.
+              </p>
+            </div>
+          </>
+        ) : null}
+        {(loadError || error) && (
+          <p className={styles.error} role="alert">
+            {loadError || error}
+          </p>
+        )}
+      </div>
+    </ArtifactDialog>
+  );
+}

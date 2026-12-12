@@ -109,6 +109,7 @@ from .routes import chat as chat_routes
 from .routes import clusters as clusters_routes
 from .routes import federation as federation_routes
 from .routes import federation_library as federation_library_routes
+from .routes import federation_rooms as federation_rooms_routes
 from .routes import federation_secrets as federation_secrets_routes
 from .routes import files as files_routes
 from .routes import handoff as handoff_routes
@@ -1032,6 +1033,10 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     )
     # Library items shared with a peer (#2128): the operator's side of library grants and mirrors.
     federation_library_routes.register(
+        app, federation=app.state.federation, logged_in=_logged_in, csrf_guard=_csrf_guard
+    )
+    # Rooms a paired instance invited this one into (#2594): the receiving side.
+    federation_rooms_routes.register(
         app, federation=app.state.federation, logged_in=_logged_in, csrf_guard=_csrf_guard
     )
     mission_plans_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)

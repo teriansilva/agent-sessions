@@ -30,6 +30,25 @@ export function bots(room: Room | null): RoomMember[] {
   return (room?.members ?? []).filter((m) => m.kind === "bot" && m.left === null);
 }
 
+/** The people on paired instances in the room now (#2594). */
+export function peers(room: Room | null): RoomMember[] {
+  return (room?.members ?? []).filter((m) => m.kind === "peer" && m.left === null);
+}
+
+/** A person on a paired instance, in the host's people list: "peer · here now · until Jan 11";
+ *  an access that is no longer live says so. */
+export function peerLine(m: RoomMember, day: (epochS: number) => string): string {
+  const parts = ["peer"];
+  const state = m.access?.state;
+  if (state === "live") {
+    if (m.here) parts.push("here now");
+    if (m.access?.expires_at) parts.push(`until ${day(m.access.expires_at)}`);
+  } else if (state === "expired") parts.push("access expired");
+  else if (state === "unknown") parts.push("access can't be read now");
+  else if (state) parts.push("access ended");
+  return parts.join(" · ");
+}
+
 /** "Only you" / "You · 2 bots", then when the last message was. */
 export function roomFacts(room: Room, now: number = Date.now() / 1000): string {
   const n = bots(room).length;

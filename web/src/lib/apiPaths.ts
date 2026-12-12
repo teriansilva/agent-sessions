@@ -17,6 +17,12 @@ export const AUTOMATION_ORIGINS_API = `${AUTOMATIONS_API}/origins`;
 /** Sessions → Rooms (#2527): list/create at the root, one room at `roomApiPath(id)`. */
 export const ROOMS_API = "/api/rooms";
 export const roomApiPath = (id: string) => `${ROOMS_API}/${encodeURIComponent(id)}`;
+/** Invite a paired instance into a room, and end its access (#2594). */
+export const roomPeersPath = (id: string) => `${roomApiPath(id)}/peers`;
+/** Rooms paired instances invited this one into (#2594): the list, and one room by host + id. */
+export const REMOTE_ROOMS_API = "/api/federation/remote-rooms";
+export const remoteRoomApiPath = (peerId: string, roomId: string) =>
+  `${REMOTE_ROOMS_API}/${encodeURIComponent(peerId)}/${encodeURIComponent(roomId)}`;
 
 /** Library → Webhooks (#2221): list/create at the root, one webhook at `webhookApiPath(id)`. */
 export const WEBHOOKS_API = "/api/webhooks";

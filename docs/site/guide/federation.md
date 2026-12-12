@@ -442,6 +442,20 @@ separate: sharing a definition never delivers a value.
 In every case the receiver's copy **stays**, marked *no longer shared*, as an ordinary item they
 can edit. Nothing is deleted on either side. A waiting proposal is withdrawn.
 
+## Rooms with a paired instance
+
+A room's host can invite your BattleLab's operator into a room
+([Rooms → People on a paired instance](/guide/rooms#people-on-a-paired-instance)). It is listed
+under **From paired instances** in your Rooms list, with its host and until when. You read the
+room live from its host, from the moment you joined (or from its first message, if the host
+shared the earlier ones), write text in it, and can address the host's bots that answer
+everyone. A host that is offline shows **Host offline**, and its room opens when it is back.
+Nothing of the room is copied to your BattleLab. Only the room list is kept, so it can be shown.
+
+A message whose answer was lost stays in that browser tab, marked **Not confirmed**, until the
+host confirms it. It is never kept in Sent. **Leave this room…** ends your access; the host can
+invite you again.
+
 ## Ending a share
 
 - **The owner revokes.** In the session's **Share → Peer…** dialog, or under the peer in
@@ -523,6 +537,8 @@ happened.
   secret file's VALUE is shared only under its own grant ([Sharing a secret](#sharing-a-secret)).
 - **Editing a peer's specialist, template or variable.** They are shared to use only; Edit is
   for skills and playbooks.
+- **A paired instance's bots in a room.** People on a paired instance can join a room; their
+  own bots can't yet, and nobody can send files into or out of a shared room.
 - **Repository tools for agents.** A paired instance can give you access to **read** a
   repository and copy its items, or to **contribute** to it and add items and revisions, from the
   Repositories tab ([Artifact repositories](/guide/artifact-repositories)); an agent can't do

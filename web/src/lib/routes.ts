@@ -58,6 +58,10 @@ export const MAP_PATH = "/overview";
 export const ROOMS_PATH = "/rooms";
 export const ROOM_ROUTE = `${ROOMS_PATH}/:roomId`;
 export const roomPath = (id: string) => `${ROOMS_PATH}/${encodeURIComponent(id)}`;
+/** A room a paired instance hosts (#2594): read live from that instance, never copied here. */
+export const PEER_ROOM_ROUTE = `${ROOMS_PATH}/peer/:peerId/:roomId`;
+export const peerRoomPath = (peerId: string, roomId: string) =>
+  `${ROOMS_PATH}/peer/${encodeURIComponent(peerId)}/${encodeURIComponent(roomId)}`;
 export const ROOM_ID_RE = /^[0-9a-f]{32}$/;
 
 /** The instruction-template gallery (#905). */

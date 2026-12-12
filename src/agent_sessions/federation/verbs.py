@@ -51,6 +51,11 @@ host's hint to the receiver: no arguments, no data. Contributions (#2347 P3, han
 :mod:`repo_contrib` and :mod:`repo_outbox`): ``repo.offer`` and ``repo.offer_status`` are answered
 by the HOST; ``offer.manifest`` and ``offer.blob`` are the host's pulls, answered by the
 CONTRIBUTOR only for its own open offer to that host.
+
+Rooms (#2594, #2527 P3, handlers in :mod:`rooms_fed`): ``room.list``, ``room.events``,
+``room.history``, ``room.post``, ``room.post_status`` and ``room.leave`` are answered by the
+room's HOST, each behind its own room grant (never a session grant); ``room.changed`` is the
+host's hint to the receiver: no arguments, no data.
 """
 
 from __future__ import annotations
@@ -75,6 +80,7 @@ from . import (
     repo_contrib,
     repo_outbox,
     repos,
+    rooms_fed,
     secret_delivery,
     sharing,
     store,
@@ -737,4 +743,14 @@ PEER = _table(
     ("repo.offer_status", repo_contrib.status_args, repo_contrib.repo_offer_status),
     ("offer.manifest", repo_outbox.manifest_args, repo_outbox.offer_manifest),
     ("offer.blob", repo_outbox.blob_args, repo_outbox.offer_blob),
+    # Rooms (#2594, #2527 P3). Answered by the room's HOST, each behind a room grant: a paired
+    # instance's operator reads the room through the one export projection, posts as its member
+    # under the grant's fence, and leaves. `room.changed` is the host's data-free hint.
+    ("room.list", rooms_fed.list_args, rooms_fed.room_list),
+    ("room.events", rooms_fed.events_args, rooms_fed.room_events),
+    ("room.history", rooms_fed.history_args, rooms_fed.room_history),
+    ("room.post", rooms_fed.post_args, rooms_fed.room_post),
+    ("room.post_status", rooms_fed.status_args, rooms_fed.room_post_status),
+    ("room.leave", rooms_fed.leave_args, rooms_fed.room_leave),
+    ("room.changed", _no_args, rooms_fed.room_changed),
 )

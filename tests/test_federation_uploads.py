@@ -550,7 +550,7 @@ def test_every_new_code_has_a_status_and_words():
         err = routes._read_error(remote.ReadError(code))
         assert (err.code, err.status) == (code, status) and err.detail
     assert sharing.NO_GRANT in routes._READ_STATUS
-    assert inputs.uploads is uploads and store.SCHEMA_VERSION == 13
+    assert inputs.uploads is uploads and store.SCHEMA_VERSION == 14
 
 
 # ── two real app instances ────────────────────────────────────────────
@@ -874,13 +874,16 @@ def test_a_federation_store_at_schema_12_gains_peer_uploads(tmp_path):
     st._ensure_schema(st.db_path)
     con = sqlite3.connect(st.db_path)
     con.execute("DROP TABLE peer_uploads")
+    for table in ("room_grant_events", "room_grants", "remote_rooms"):  # 14 (#2594) re-adds them
+        con.execute(f"DROP TABLE {table}")
+    con.execute("DELETE FROM meta WHERE key = 'room_generation'")
     con.execute("PRAGMA user_version = 12")
     con.commit()
     con.close()
     st2 = store.Store(tmp_path / "fed")
     st2._ensure_schema(st2.db_path)
     con = sqlite3.connect(st2.db_path)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 13
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 14
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert "peer_uploads" in tables
     con.close()

@@ -4,15 +4,24 @@
  *
  *  The menu is mounted only while it is open: a hidden menu on the page would switch off HQ's
  *  Esc-to-stop. */
-import { ExternalLink, MessageSquare, MoreHorizontal, ShieldOff, UserMinus } from "lucide-react";
+import {
+  ExternalLink,
+  MessageSquare,
+  MoreHorizontal,
+  Settings2,
+  ShieldOff,
+  UserMinus,
+} from "lucide-react";
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { engineInfo, engineLabel } from "../../app/engineRoster";
 import { sessionPathFromKey } from "../../lib/format";
+import { settingsPath } from "../../routes/settingsTabs";
 import type { AnswersTo, Room, RoomDispatch, RoomMember } from "../../types/rooms";
 import { MenuPopover, type MenuAnchor, type RowMenuEntry } from "../sidebar/RowMenu";
-import { approvalsLine, botStatus, botTone, bots } from "./roomModel";
+import { dayLabel } from "../artifacts/remoteRepoModel";
+import { approvalsLine, botStatus, botTone, bots, peerLine, peers } from "./roomModel";
 import styles from "./rooms.module.css";
 
 export function PeopleList({
@@ -22,6 +31,7 @@ export function PeopleList({
   onAnswers,
   onSkip,
   onRemove,
+  onEndPeer,
 }: {
   room: Room;
   /** The room's unfinished dispatches. */
@@ -31,6 +41,8 @@ export function PeopleList({
   /** `returnTo`: where focus goes back to when the confirm closes. */
   onSkip: (member: RoomMember, returnTo: HTMLElement | null) => void;
   onRemove: (member: RoomMember, returnTo: HTMLElement | null) => void;
+  /** A person on a paired instance (#2594): end its access to this room. */
+  onEndPeer: (member: RoomMember, returnTo: HTMLElement | null) => void;
 }) {
   const navigate = useNavigate();
   const [menu, setMenu] = useState<{
@@ -42,9 +54,32 @@ export function PeopleList({
   /** The ⋯ button of the row whose menu is open: a press on it is not a press outside. */
   const owner = useRef<HTMLButtonElement | null>(null);
   const list = bots(room);
-  const of = menu ? list.find((m) => m.id === menu.id) : undefined;
+  const people = peers(room);
+  const of = menu ? [...list, ...people].find((m) => m.id === menu.id) : undefined;
+
+  const peerItems = (m: RoomMember, returnTo: HTMLElement | null = null): RowMenuEntry[] => {
+    const out: RowMenuEntry[] = [
+      {
+        key: "peers",
+        label: "Open in Settings → Peers",
+        icon: <Settings2 size={14} />,
+        onSelect: () => navigate(settingsPath("peers")),
+      },
+    ];
+    if (!archived && m.access?.state === "live")
+      out.push("separator", {
+        key: "end",
+        label: "End access…",
+        icon: <UserMinus size={14} />,
+        danger: true,
+        data: { "data-testid": "peer-end" },
+        onSelect: () => onEndPeer(m, returnTo),
+      });
+    return out;
+  };
 
   const items = (m: RoomMember, returnTo: HTMLElement | null = null): RowMenuEntry[] => {
+    if (m.kind === "peer") return peerItems(m, returnTo);
     const out: RowMenuEntry[] = [];
     const to = m.session_key ? sessionPathFromKey(m.session_key) : null;
     if (to)
@@ -88,7 +123,7 @@ export function PeopleList({
   return (
     <>
       <h2 className={styles.peopleHead}>
-        In this room <span>{list.length + 1}</span>
+        In this room <span>{list.length + people.length + 1}</span>
       </h2>
       <ul className={styles.people} data-testid="room-people">
         <li className={styles.person}>
@@ -98,6 +133,49 @@ export function PeopleList({
             <span>Host</span>
           </span>
         </li>
+        {people.map((m) => {
+          const tone = m.here ? "ready" : undefined;
+          const line = peerLine(m, dayLabel);
+          const label = `Options for ${m.nickname}`;
+          return (
+            <li
+              key={m.id}
+              className={styles.person}
+              data-peer={m.peer_id}
+              data-tone={tone}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                const trigger = e.currentTarget.querySelector("button");
+                owner.current = trigger;
+                setMenu({ id: m.id, anchor: { point: { x: e.clientX, y: e.clientY } }, trigger });
+              }}
+            >
+              <span className={styles.dot} data-tone={tone} aria-hidden="true" />
+              <span className={styles.personText}>
+                <b>{m.nickname}</b>
+                <span title={line}>{line}</span>
+              </span>
+              <button
+                type="button"
+                className={styles.more}
+                aria-label={label}
+                title={label}
+                aria-haspopup="menu"
+                aria-expanded={menu?.id === m.id}
+                data-testid="peer-menu"
+                onClick={(e) => {
+                  const trigger = e.currentTarget;
+                  owner.current = trigger;
+                  setMenu(
+                    menu?.id === m.id ? null : { id: m.id, anchor: { element: trigger }, trigger },
+                  );
+                }}
+              >
+                <MoreHorizontal size={16} aria-hidden="true" />
+              </button>
+            </li>
+          );
+        })}
         {list.map((m) => {
           const tone = botTone(m, open);
           const facts = [
@@ -162,9 +240,9 @@ export function PeopleList({
         <MenuPopover
           items={items(of, menu.trigger)}
           anchor={menu.anchor}
-          title={`@${of.nickname}`}
-          sheetTitle="Bot options"
-          label={`Options for @${of.nickname}`}
+          title={of.kind === "peer" ? of.nickname : `@${of.nickname}`}
+          sheetTitle={of.kind === "peer" ? "Peer options" : "Bot options"}
+          label={of.kind === "peer" ? `Options for ${of.nickname}` : `Options for @${of.nickname}`}
           ownerRef={owner}
           onClose={(refocus) => {
             if (refocus) menu.trigger?.focus();

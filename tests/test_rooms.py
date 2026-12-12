@@ -1065,6 +1065,25 @@ def test_the_dispatcher_does_not_run_when_switched_off(monkeypatch):
 # ── Skip approvals (#2527; the operator's approval: issue 2527 comment 153259) ──────────────
 
 
+def _before_v5(con: sqlite3.Connection) -> None:
+    """Strip the v5 shape (#2594: peer members, message keys, the dispatch change counter) off a
+    fresh store, so a test can write an older one."""
+    for stmt in (
+        "DROP TRIGGER dispatches_mark_new",
+        "DROP TRIGGER dispatches_mark_moved",
+        "DROP INDEX dispatches_mark",
+        "DROP TABLE change_seq",
+        "DROP INDEX messages_client_key",
+        "DROP INDEX members_grant",
+        "ALTER TABLE dispatches DROP COLUMN mark",
+        "ALTER TABLE messages DROP COLUMN client_key",
+        "ALTER TABLE messages DROP COLUMN client_digest",
+        "ALTER TABLE members DROP COLUMN peer",
+        "ALTER TABLE members DROP COLUMN grant_id",
+    ):
+        con.execute(stmt)
+
+
 def test_a_store_written_by_the_first_build_gains_the_skip_choice_and_keeps_its_rows():
     rid = rooms.create("r")["id"]
     _bot(rid, "pixel")
@@ -1075,6 +1094,7 @@ def test_a_store_written_by_the_first_build_gains_the_skip_choice_and_keeps_its_
         ("dispatches", "turn"), ("messages", "tools"),
     ):  # fmt: skip
         con.execute(f"ALTER TABLE {table} DROP COLUMN {col}")
+    _before_v5(con)
     con.execute("PRAGMA user_version=1")
     con.commit()
     con.close()
@@ -1241,6 +1261,7 @@ def test_a_store_written_before_the_to_row_gains_its_columns_and_keeps_its_messa
         ("dispatches", "turn"), ("messages", "tools"),
     ):  # fmt: skip
         con.execute(f"ALTER TABLE {table} DROP COLUMN {col}")
+    _before_v5(con)
     con.execute("PRAGMA user_version=2")
     con.commit()
     con.close()
@@ -1668,6 +1689,7 @@ def test_a_store_from_before_the_tools_count_gains_it_and_keeps_its_answers(sess
     _run(rooms.pass_once())
     con = sqlite3.connect(rooms.db_path())
     con.execute("ALTER TABLE messages DROP COLUMN tools")
+    _before_v5(con)
     con.execute("PRAGMA user_version=3")
     con.commit()
     con.close()

@@ -1,18 +1,20 @@
 /** Sessions → Rooms (#2527 P1, mockup boards 1 and 2): the rooms hosted on this BattleLab, a
  *  search over their titles and their bots' nicknames, and New room. A room starts with only the
- *  operator in it; rooms on paired instances are a later phase. */
+ *  operator in it. Below them, the rooms paired instances invited this one into (#2594, mockup
+ *  board 3), read live from their hosts: one that is offline does not open. */
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Plus } from "lucide-react";
 
 import { ApiError, api } from "../lib/api";
-import { roomPath } from "../lib/routes";
-import type { RoomList } from "../types/rooms";
+import { peerRoomPath, roomPath } from "../lib/routes";
+import type { RemoteRoomRow, RoomList } from "../types/rooms";
 import { Callsign, Panel } from "../components/hud/Panel";
 import { Loader } from "../components/hud/Loader";
 import { Seg } from "../components/hud/Controls";
 import { RoomTitleDialog } from "../components/rooms/RoomDialogs";
 import { roomFacts } from "../components/rooms/roomModel";
+import { dayLabel, seenLabel } from "../components/artifacts/remoteRepoModel";
 import page from "../components/artifacts/artifacts.module.css";
 import styles from "../components/rooms/rooms.module.css";
 
@@ -28,6 +30,30 @@ export default function Rooms() {
   const [q, setQ] = useState("");
   const [scope, setScope] = useState<Scope>("open");
   const [creating, setCreating] = useState<{ returnTo: HTMLElement | null } | null>(null);
+  const [remote, setRemote] = useState<RemoteRoomRow[]>([]);
+  const [oldPeers, setOldPeers] = useState<string[]>([]);
+
+  // Rooms on paired instances: the list as last refreshed (opening it asks the hosts again in
+  // the background). A failed read shows nothing: the hosted rooms don't depend on it.
+  useEffect(() => {
+    let live = true;
+    void api.remoteRooms().then(
+      (next) => {
+        if (!live) return;
+        setRemote(next.rooms);
+        setOldPeers((next.unsupported ?? []).map((p) => p.peer_name));
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const needle = q.trim().toLowerCase();
+  const fromPeers =
+    scope === "open"
+      ? remote.filter((r) => !needle || r.title.toLowerCase().includes(needle))
+      : [];
 
   const load = useCallback(
     (query: string, which: Scope) =>
@@ -122,7 +148,7 @@ export default function Rooms() {
         )}
         {list === null && !error ? (
           <Loader kind="acquire" label="Acquiring rooms" testId="rooms-loading" />
-        ) : list && rooms.length === 0 ? (
+        ) : list && rooms.length === 0 && fromPeers.length === 0 ? (
           <Panel
             faceClassName={page.face}
             tone="quiet"
@@ -143,8 +169,8 @@ export default function Rooms() {
           </Panel>
         ) : list ? (
           <>
-            <h2 className={page.sh2}>Hosted on this BattleLab</h2>
-            <ul className={page.repoList} aria-label="Rooms hosted here">
+            {rooms.length > 0 && <h2 className={page.sh2}>Hosted on this BattleLab</h2>}
+            <ul className={page.repoList} aria-label="Rooms hosted here" hidden={!rooms.length}>
               {rooms.map((r) => (
                 <li key={r.id} className={page.repoRow} data-room={r.id}>
                   <Link className={page.repoName} to={roomPath(r.id)}>
@@ -155,6 +181,41 @@ export default function Rooms() {
                 </li>
               ))}
             </ul>
+            {fromPeers.length > 0 && (
+              <>
+                <h2 className={page.sh2}>From paired instances</h2>
+                <ul className={page.repoList} aria-label="Rooms on paired instances">
+                  {fromPeers.map((r) => {
+                    const offline = r.connected === false;
+                    return (
+                      <li
+                        key={`${r.peer_id}/${r.room_id}`}
+                        className={page.repoRow}
+                        data-peer-room={r.room_id}
+                      >
+                        <Link className={page.repoName} to={peerRoomPath(r.peer_id, r.room_id)}>
+                          {r.title}
+                        </Link>
+                        <span className={page.vis}>Member</span>
+                        {offline && <span className={page.vis}>Host offline</span>}
+                        <span className={page.repoFacts}>
+                          {offline
+                            ? `hosted by ${r.peer_name} · last seen ${seenLabel(r.seen_at)} · the room opens when it is back`
+                            : `hosted by ${r.peer_name}${r.connected ? " · connected" : ""} · until ${dayLabel(r.expires_at)}`}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+            {oldPeers.length > 0 && scope === "open" && (
+              <p className={page.note} data-testid="rooms-peers-unsupported">
+                {oldPeers.join(", ")} {oldPeers.length === 1 ? "does" : "do"} not support shared
+                rooms yet: {oldPeers.length === 1 ? "its" : "their"} BattleLab needs an update
+                before it can invite you into a room.
+              </p>
+            )}
           </>
         ) : null}
       </div>

@@ -114,17 +114,25 @@ import {
   MCP_RESOLVE_LINK_API,
   mcpReviewPath,
   mcpUpdatesCheckPath,
+  REMOTE_ROOMS_API,
   ROOMS_API,
+  remoteRoomApiPath,
   roomApiPath,
+  roomPeersPath,
 } from "./apiPaths";
 import type {
   AddBotBody,
   AnswersTo,
+  RemoteRoomEvents,
+  RemoteRoomHistory,
+  RemoteRoomRow,
   Room,
+  RoomAccess,
   RoomDispatch,
   RoomList,
   RoomMember,
   RoomPage,
+  RoomPeerCandidates,
   RoomPosted,
 } from "../types/rooms";
 import type {
@@ -2496,6 +2504,47 @@ export const api = {
     mutateJson<RoomDispatch>("POST", `${roomApiPath(id)}/dispatches/${enc(dispatch)}/send-again`),
   roomCheckAgain: (id: string, dispatch: string) =>
     mutateJson<RoomDispatch>("POST", `${roomApiPath(id)}/dispatches/${enc(dispatch)}/check`),
+  /** People on paired instances (#2594), the host's side. */
+  roomPeers: (id: string) => getJsonWithDetail<RoomPeerCandidates>(roomPeersPath(id)),
+  inviteRoomPeer: (id: string, body: { peer_id: string; expires_in: number; history: boolean }) =>
+    mutateJson<RoomMember>("POST", roomPeersPath(id), body),
+  endRoomPeer: (id: string, grantId: string) =>
+    mutateJson<RoomAccess>("POST", `${roomPeersPath(id)}/${enc(grantId)}/end`),
+  /** Rooms paired instances invited this one into (#2594), read live from their hosts. A
+   *  refusal carries `{detail, code}` on `ApiError.record`: `no_grant` (404) = access ended. */
+  remoteRooms: () =>
+    getJsonWithDetail<{
+      rooms: RemoteRoomRow[];
+      /** Connected instances whose build has no shared rooms yet. */
+      unsupported?: { peer_id: string; peer_name: string }[];
+    }>(REMOTE_ROOMS_API),
+  remoteRoomEvents: (peer: string, room: string, at: { after?: number; since?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (at.after !== undefined) qs.set("after", String(at.after));
+    if (at.since !== undefined) qs.set("since", String(at.since));
+    const tail = qs.toString();
+    return getJsonWithDetail<RemoteRoomEvents>(
+      `${remoteRoomApiPath(peer, room)}/events${tail ? `?${tail}` : ""}`,
+    );
+  },
+  remoteRoomHistory: (peer: string, room: string, before: number) =>
+    getJsonWithDetail<RemoteRoomHistory>(
+      `${remoteRoomApiPath(peer, room)}/history?before=${before}`,
+    ),
+  /** Sent once; the browser made `client_key`, and a retry with the same key and text is the
+   *  same message on the host. A 504 means it may have arrived: ask `remoteRoomPostStatus`. */
+  remoteRoomPost: (peer: string, room: string, body: { client_key: string; text: string; to: string[] }) =>
+    mutateJson<{ seq: number; dispatched: number }>(
+      "POST",
+      `${remoteRoomApiPath(peer, room)}/messages`,
+      body,
+    ),
+  remoteRoomPostStatus: (peer: string, room: string, key: string) =>
+    getJsonWithDetail<{ known: boolean; seq: number | null }>(
+      `${remoteRoomApiPath(peer, room)}/messages/${enc(key)}`,
+    ),
+  leaveRemoteRoom: (peer: string, room: string) =>
+    mutateJson<{ left: boolean }>("POST", `${remoteRoomApiPath(peer, room)}/leave`),
   artifactRepos: () => getJsonWithDetail<ArtifactRepoList>("/api/repos"),
   artifactRepo: (id: string) => getJsonWithDetail<ArtifactRepo>(`/api/repos/${enc(id)}`),
   createArtifactRepo: (name: string, description: string) =>

@@ -134,12 +134,15 @@ def test_only_the_federation_store_reads_the_mirror():
                     importing.append(rel)
     # the store holds the table; `remote.py` documents it; nothing outside `federation/` names it
     assert sorted(naming_table) == ["federation/remote.py", "federation/store.py"]
-    # (#2059: the receiving side's bell, the hint verbs and Continue here read through it too)
+    # (#2059: the receiving side's bell, the hint verbs and Continue here read through it too;
+    # #2594: a paired instance's rooms reuse its read errors and transport, not the mirror)
     assert sorted(importing) == [
         "federation/continue_here.py",
         "federation/inbox.py",
+        "federation/room_remote.py",
         "federation/service.py",
         "routes/federation.py",
+        "routes/federation_rooms.py",
     ]
 
 

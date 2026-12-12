@@ -9,6 +9,9 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import rooms
+from ..federation import grants as fed_grants
+from ..federation import rooms_fed
+from ..federation import store as fed_store
 
 PREFIX = "/api/rooms"
 ROOM = PREFIX + "/{rid}"
@@ -16,6 +19,9 @@ MESSAGES = ROOM + "/messages"
 BOTS = ROOM + "/bots"
 BOT = BOTS + "/{mid}"
 DISPATCH = ROOM + "/dispatches/{did}"
+#: People on paired instances (#2594): who can be invited, invite, end one's access.
+PEERS = ROOM + "/peers"
+PEER_END = PEERS + "/{grant_id}/end"
 
 _NO_STORE = {"Cache-Control": "no-store"}
 
@@ -129,7 +135,21 @@ async def _as_shown(room: dict) -> dict:
     now, never the choice recorded when it was added. A response the page installs as the room
     (rename, archive, restore) must not put "asks first" back on a bot that skips (#2546)."""
     await asyncio.to_thread(lambda: [_skips_now(m) for m in room.get("members", [])])
+    # People on paired instances (#2594): each one's access as federation.db says NOW.
+    await asyncio.to_thread(rooms_fed.shown, fed_store.Store(), room)
     return room
+
+
+def _operator_here(rid: str, room: dict | None = None) -> None:
+    """The host operator is looking at the room: peers see them as here (display only)."""
+    members = room["members"] if room else rooms.get(rid)["members"]
+    me = next((m for m in members if m["kind"] == rooms.OPERATOR and m["left"] is None), None)
+    if me is not None:
+        rooms_fed.touch(rid, me["id"])
+
+
+def _grant_fail(e: fed_grants.GrantError) -> JSONResponse:
+    return _json({"detail": e.detail, "code": e.code}, e.status)
 
 
 async def _switch_to_skip(member: dict, user: str) -> None:
@@ -182,6 +202,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             room["dispatches"] = await asyncio.to_thread(rooms.open_dispatches, rid)
         except rooms.RoomError as e:
             return _fail(e)
+        _operator_here(rid, room)
         return _json(await _as_shown(room))
 
     @app.patch(ROOM)
@@ -202,6 +223,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 if not isinstance(body["archived"], bool):
                     return _json({"detail": "archived is true or false"}, 422)
                 out = await asyncio.to_thread(rooms.set_archived, rid, body["archived"])
+                if body["archived"]:
+                    # Every peer's access to it ends (#2594): an archived room is read-only for
+                    # its host and closed to everyone else.
+                    await asyncio.to_thread(rooms_fed.end_for_room, fed_store.Store(), rid)
+                    out = await asyncio.to_thread(rooms.get, rid)
         except rooms.RoomError as e:
             return _fail(e)
         return _json(await _as_shown(out))
@@ -214,6 +240,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             await asyncio.to_thread(rooms.delete, rid)
         except rooms.RoomError as e:
             return _fail(e)
+        await asyncio.to_thread(rooms_fed.end_for_room, fed_store.Store(), rid)
         return _json({"deleted": True})
 
     @app.get(MESSAGES)
@@ -228,6 +255,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 limit=limit,
             )  # fmt: skip
             out["open"] = await asyncio.to_thread(rooms.open_dispatches, rid)
+            await asyncio.to_thread(_operator_here, rid)
         except rooms.RoomError as e:
             return _fail(e)
         return _json(out)
@@ -388,6 +416,79 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except rooms.RoomError as e:
             return _fail(e)
         return _json(await asyncio.to_thread(_skips_now, out))
+
+    @app.get(PEERS)
+    async def rooms_peer_candidates(rid: str, _user: str = Depends(logged_in)) -> JSONResponse:
+        """Who Invite a peer offers: the trusted paired instances, each with whether it is in
+        this room now, and the end dates the dialog may offer."""
+
+        def load() -> dict:
+            room = rooms.get(rid)
+            inside = {
+                m.get("peer_id")
+                for m in room["members"]
+                if m["kind"] == rooms.PEER and m["left"] is None
+            }
+            peers = [p for p in fed_store.Store().list_peers() if p.trusted]
+            return {
+                "peers": [
+                    {"peer_id": p.peer_id, "name": p.name, "in_room": p.peer_id in inside}
+                    for p in sorted(peers, key=lambda p: p.name.casefold())
+                ],
+                "earlier_messages": room["last_seq"],
+                "expires_in_choices": list(rooms_fed.EXPIRY_CHOICES_S),
+                "default_expires_in": rooms_fed.DEFAULT_EXPIRY_S,
+            }
+
+        try:
+            return _json(await asyncio.to_thread(load))
+        except rooms.RoomError as e:
+            return _fail(e)
+        except fed_store.StoreError as e:
+            return _json({"detail": str(e)}, e.status)
+
+    @app.post(PEERS)
+    async def rooms_invite_peer(
+        rid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        """Invite a paired instance into the room (#2594): ``{peer_id, expires_in?, history?}``.
+        ``history`` (a real boolean, absent = false): it also reads the earlier messages."""
+        body = await _body(request, {"peer_id", "expires_in", "history"})
+        if body is None:
+            return _json({"detail": "{peer_id} is required"}, 422)
+        try:
+            member = await asyncio.to_thread(
+                lambda: rooms_fed.invite(
+                    fed_store.Store(),
+                    room_id=rid,
+                    peer_id=body.get("peer_id"),
+                    expires_in=body.get("expires_in"),
+                    history=body.get("history", False),
+                )
+            )
+        except rooms.RoomError as e:
+            return _fail(e)
+        except fed_grants.GrantError as e:
+            return _grant_fail(e)
+        return _json(member, 201)
+
+    @app.post(PEER_END)
+    async def rooms_end_peer(
+        rid: str,
+        grant_id: str,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        """End one paired instance's access to the room now. What it wrote stays."""
+        try:
+            return _json(await asyncio.to_thread(rooms_fed.end, fed_store.Store(), rid, grant_id))
+        except rooms.RoomError as e:
+            return _fail(e)
+        except fed_grants.GrantError as e:
+            return _grant_fail(e)
 
     @app.post(DISPATCH + "/send-again")
     async def rooms_send_again(

@@ -25,6 +25,9 @@ vi.mock("../lib/api", async (importOriginal) => {
       removeRoomBot: vi.fn(),
       roomSendAgain: vi.fn(),
       roomCheckAgain: vi.fn(),
+      roomPeers: vi.fn(),
+      inviteRoomPeer: vi.fn(),
+      endRoomPeer: vi.fn(),
     },
   };
 });
@@ -681,4 +684,83 @@ test("a bot whose session can't be read says approvals unknown, never asks first
   });
   expect(row).toHaveTextContent("approvals unknown");
   expect(row).not.toHaveTextContent("asks you before tools");
+});
+
+
+// ── People on paired instances (#2594, mockup boards 1, 2 and 7) ──────────────────────────────
+
+const PEER = "a".repeat(32);
+const GRANT = "g".repeat(32);
+const peerMember = {
+  id: "m_peer",
+  kind: "peer" as const,
+  nickname: "Stephan's lab",
+  joined: 3,
+  left: null,
+  peer_id: PEER,
+  grant_id: GRANT,
+  read_from: 4,
+  access: { state: "live" as const, grant_id: GRANT, expires_at: 1_900_000_000 },
+  peer_name: "Stephan's lab",
+  here: true,
+};
+
+test("Invite a peer offers the paired instances and sends what was chosen", async () => {
+  mocked.roomPeers.mockResolvedValue({
+    peers: [{ peer_id: PEER, name: "Stephan's lab", in_room: false }],
+    earlier_messages: 142,
+    expires_in_choices: [7 * 86400, 30 * 86400, 90 * 86400],
+    default_expires_in: 30 * 86400,
+  });
+  mocked.inviteRoomPeer.mockResolvedValue(peerMember);
+  open(room(), pageOf([]));
+  await userEvent.click(await screen.findByTestId("room-invite"));
+  const dialog = await screen.findByTestId("room-invite-dialog");
+  expect(dialog).toHaveTextContent("Invite a paired instance into “Landing page”");
+  expect(await within(dialog).findByRole("option", { name: "Stephan's lab" })).toBeInTheDocument();
+  // What it means, before anything is sent: pixel answers everyone, so it takes their turns.
+  expect(within(dialog).getByTestId("room-invite-warning")).toHaveTextContent("here: pixel");
+  await userEvent.click(within(dialog).getByRole("button", { name: "7 days" }));
+  await userEvent.click(within(dialog).getByTestId("room-invite-history"));
+  await userEvent.click(within(dialog).getByTestId("room-invite-submit"));
+  await waitFor(() =>
+    expect(mocked.inviteRoomPeer).toHaveBeenCalledWith(RID, {
+      peer_id: PEER,
+      expires_in: 7 * 86400,
+      history: true,
+    }),
+  );
+});
+
+test("Invite with no paired instance points to Settings → Peers", async () => {
+  mocked.roomPeers.mockResolvedValue({
+    peers: [],
+    earlier_messages: 0,
+    expires_in_choices: [7 * 86400],
+    default_expires_in: 7 * 86400,
+  });
+  open(room(), pageOf([]));
+  await userEvent.click(await screen.findByTestId("room-invite"));
+  expect(await screen.findByTestId("room-invite-no-peers")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open Settings → Peers" })).toHaveAttribute(
+    "href",
+    "/settings/peers",
+  );
+  expect(mocked.inviteRoomPeer).not.toHaveBeenCalled();
+});
+
+test("a peer is a row of its own; End access asks first and ends its grant", async () => {
+  const r = room({ members: [...room().members, peerMember] });
+  open(r, pageOf([msg(4, "m_peer", "Can you check the tablet width?")]));
+  const list = await screen.findByTestId("room-people");
+  expect(within(list).getByText(/peer · here now · until/)).toBeInTheDocument();
+  expect(screen.getByText(/shared with 1 instance/)).toBeInTheDocument();
+  const said = screen.getByText("Can you check the tablet width?").closest("article")!;
+  expect(within(said).getByText("Peer")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Options for Stephan's lab" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "End access…" }));
+  const dialog = await screen.findByRole("dialog", { name: /End Stephan's lab's access/ });
+  mocked.endRoomPeer.mockResolvedValue({ state: "revoked" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "End access" }));
+  await waitFor(() => expect(mocked.endRoomPeer).toHaveBeenCalledWith(RID, GRANT));
 });

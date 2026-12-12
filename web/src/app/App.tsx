@@ -124,6 +124,7 @@ import {
   PEER_REPO_ROUTE,
   ROOMS_PATH,
   ROOM_ROUTE,
+  PEER_ROOM_ROUTE,
   NIGHTJAR_GALLERY_PATH,
   POPOUT_PATH,
 } from "../lib/routes";
@@ -200,6 +201,7 @@ const Artifacts = lazyWithReload(() => import("../routes/Artifacts"), "artifacts
 const ArtifactDetail = lazyWithReload(() => import("../routes/ArtifactDetail"), "artifact-detail");
 const Rooms = lazyWithReload(() => import("../routes/Rooms"), "rooms");
 const RoomView = lazyWithReload(() => import("../routes/Room"), "room");
+const PeerRoom = lazyWithReload(() => import("../routes/PeerRoom"), "peer-room");
 const ArtifactRepos = lazyWithReload(() => import("../routes/ArtifactRepos"), "artifact-repos");
 const ArtifactRepo = lazyWithReload(() => import("../routes/ArtifactRepo"), "artifact-repo");
 const PeerArtifactRepo = lazyWithReload(
@@ -1000,6 +1002,7 @@ function Layout() {
                   {/* Shared repositories (#2347 P1): static segments, ranked above `:artifactId`. */}
                   <Route path={ROOMS_PATH} element={<Rooms />} />
                   <Route path={ROOM_ROUTE} element={<RoomView />} />
+                  <Route path={PEER_ROOM_ROUTE} element={<PeerRoom />} />
                   <Route path={ARTIFACT_REPOS_PATH} element={<ArtifactRepos />} />
                   <Route path={ARTIFACT_REPO_ROUTE} element={<ArtifactRepo />} />
                   <Route path={PEER_REPO_ROUTE} element={<PeerArtifactRepo />} />
