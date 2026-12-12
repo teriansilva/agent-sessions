@@ -211,6 +211,31 @@ async def test_a_peer_addresses_only_the_bots_that_answer_everyone(tmp_path, mon
 
 
 @pytest.mark.anyio
+async def test_a_turn_a_peer_asked_for_is_unattended_so_a_skipping_session_refuses_it(
+    tmp_path, monkeypatch, session
+):
+    # `attended` lets a turn into a session that skips permission prompts, as the operator's
+    # typed message may go there. A person on a paired instance is not the operator.
+    rid = rooms.create("r")["id"]
+    _bot(rid, "pixel")
+    async with pair(tmp_path, monkeypatch) as p:
+        me = await invite(p, rid)
+        await p.call("room.post", ref(rid, me, client_key=key(), text="@pixel from the peer"))
+        rooms.post(rid, "@pixel from the operator")
+        await rooms.pass_once()
+        attended = {
+            ("peer" if "from the peer" in text else "operator"): guard.attended
+            for (_key, _op, text), guard in zip(session.submits, session.guards, strict=True)
+        }
+        assert attended == {"peer": False, "operator": True}
+        # A row that isn't there, or a store that can't be read, is not the operator's.
+        assert rooms._operator_wrote("no-such-dispatch") is False
+        did = next(d["id"] for d in rooms.page(rid)["dispatches"])
+        monkeypatch.setattr(rooms, "_read", lambda: (_ for _ in ()).throw(rooms.RoomError("x")))
+        assert rooms._operator_wrote(did) is False
+
+
+@pytest.mark.anyio
 async def test_a_message_key_stores_once_and_is_bound_to_its_text(tmp_path, monkeypatch):
     rid = rooms.create("r")["id"]
     async with pair(tmp_path, monkeypatch) as p:

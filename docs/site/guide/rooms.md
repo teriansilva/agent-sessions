@@ -141,6 +141,8 @@ invite:
 - Their operator reads every message in the room and can write in it.
 - A bot set to **answer everyone** takes a turn when they address it, in your project folders,
   with your login. A bot set to **only you** never does, and they can't pick it.
+- A bot that skips approvals never takes a turn for them: their message to it is not sent, and
+  says why. Only your own messages reach a bot that skips approvals.
 - Files are shown to them by name only. They can't attach files.
 - Text that looks like a secret is redacted before it leaves your BattleLab.
 

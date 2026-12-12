@@ -1661,8 +1661,11 @@ def poke() -> None:
 
 def _guard(did: str, room: str, key: str):
     """The turn's authority: `admits` runs inside the session's write fence, where a removal
-    commits, and the worker re-checks the tokens at its claim. ``attended``: in P1 the operator
-    wrote the message that addresses the bot, so it may go where their typed message may."""
+    commits, and the worker re-checks the tokens at its claim. ``attended`` only when the
+    operator wrote the message that addresses the bot: it may go where their typed message may.
+    A message a person on a paired instance wrote (#2594) is not the operator's, so its turn is
+    unattended and a session that skips permission prompts refuses it. An author that can't be
+    read is not the operator either."""
     from . import session_input
     from .structured_types import ExecutionGuard
 
@@ -1690,7 +1693,25 @@ def _guard(did: str, room: str, key: str):
                 "the paired instance's access was changing; send it again"
             ) from None
 
-    return ExecutionGuard(f"room:{room}", _in_process_only, admit=admit, attended=True)
+    return ExecutionGuard(
+        f"room:{room}", _in_process_only, admit=admit, attended=_operator_wrote(did)
+    )
+
+
+def _operator_wrote(did: str) -> bool:
+    """Whether the operator wrote the message dispatch ``did`` answers. Anything else (a person
+    on a paired instance, a missing row, an unreadable store) is False."""
+    try:
+        with _read() as con:
+            r = con.execute(
+                "SELECT a.kind FROM dispatches d"
+                " JOIN messages m ON m.room = d.room AND m.seq = d.seq"
+                " JOIN members a ON a.id = m.author WHERE d.id = ?",
+                (did,),
+            ).fetchone()
+    except RoomError:
+        return False
+    return r is not None and r["kind"] == OPERATOR
 
 
 def _author_grant(did: str) -> str | None:

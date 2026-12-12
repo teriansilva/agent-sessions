@@ -113,7 +113,13 @@ class Pair:
         monkeypatch.setattr(self.b, "_dial_round", nothing)
         idle = 0
         for _ in range(1000):
-            busy = self.b._refreshing or self.b._checking or self.b._library_syncing
+            busy = (
+                self.b._refreshing
+                or self.b._checking
+                or self.b._library_syncing
+                or self.b._repos_refreshing
+                or self.b._rooms_refreshing
+            )
             idle = 0 if busy else idle + 1
             if idle >= 3 * 5:  # three round ticks (DIAL_TICK_S = 0.05) with nothing in flight
                 return
@@ -130,9 +136,16 @@ async def paired(tmp_path, monkeypatch):
     b.start()
     await _trusted_pair(net, a, b)
     await _same_channel(a, b)
-    # The connect starts each side's Library catch-up (#2128: a `library.list` call). Let it
-    # finish first, so a test that records the wire sees only its own calls.
-    await until(lambda: not a._library_syncing and not b._library_syncing, timeout=20)
+    # The connect starts each side's Library catch-up (#2128: a `library.list` call) and its
+    # repository and room list reads (`repo.list`, `room.list`, #2594). Let them finish first,
+    # so a test that records the wire sees only its own calls: a `room.list` still in flight
+    # when a test revokes the peer is answered `no_grant`, a second refusal on the wire.
+    await until(
+        lambda: not any(
+            s._library_syncing or s._repos_refreshing or s._rooms_refreshing for s in (a, b)
+        ),
+        timeout=20,
+    )
     try:
         yield Pair(net, a, b)
     finally:

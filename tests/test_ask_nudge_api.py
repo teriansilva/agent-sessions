@@ -401,9 +401,9 @@ def test_a_session_that_asks_first_says_nothing_about_skipping(app, ai, api_sess
 def test_only_hq_s_send_and_the_operator_s_tap_are_attended():
     """Every other caller of `actuator.deliver` leaves `attended` unset: found by reading the
     source, so a new caller that sets it shows up here. `mission_structured.hq_start` (#2014) is
-    the operator's own tap on an HQ session card: its first turn is attended. `rooms.py` (#2527):
-    a room turn is the operator's own message addressing a bot (in P1 only the operator posts;
-    a later phase that lets anyone else post must derive this from the author)."""
+    the operator's own tap on an HQ session card: its first turn is attended. `rooms.py` (#2527)
+    DERIVES it from the message's author: only the operator's own message is attended, never a
+    person's on a paired instance (#2594), so it sets no literal ``True``."""
     import pathlib
     import re
 
@@ -413,7 +413,9 @@ def test_only_hq_s_send_and_the_operator_s_tap_are_attended():
         for p in src.rglob("*.py")
         if re.search(r"attended\s*=\s*True", p.read_text(encoding="utf-8"))
     )
-    assert setters == ["ask_orchestrator.py", "mission_structured.py", "rooms.py"]
+    assert setters == ["ask_orchestrator.py", "mission_structured.py"]
+    rooms_src = (src / "rooms.py").read_text(encoding="utf-8")
+    assert re.search(r"attended=_operator_wrote\(did\)", rooms_src)
 
 
 def test_a_turn_replaced_before_the_stop_is_not_stopped_and_gets_no_text(
