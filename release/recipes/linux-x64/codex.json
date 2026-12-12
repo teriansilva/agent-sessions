@@ -33,16 +33,16 @@
       "id": "codex",
       "label": "Codex",
       "publisher": "battlelab",
-      "version": "0.174.0"
+      "version": "0.175.0"
     },
     "install": {
       "authority": "registry.npmjs.org",
-      "digest": "sha256:8e5c8e15326c377a93e4fc713120dfe3c3bb0f29582ec89d053ac8c36fb29052",
+      "digest": "sha256:ed34e2289ae637f7bf2bb7a128d6598ff8e14f1ee2b6949256bedd57d16fcce7",
       "entrypoint": "node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex",
       "kind": "npm-prefix",
       "package": "@openai/codex",
       "platform": "linux-x64",
-      "version": "0.174.0-linux-x64"
+      "version": "0.175.0-linux-x64"
     },
     "instructions": {
       "files": [
@@ -121,8 +121,8 @@
     "artifacts": [
       {
         "destination": "node_modules/@openai/codex",
-        "sha256": "8e5c8e15326c377a93e4fc713120dfe3c3bb0f29582ec89d053ac8c36fb29052",
-        "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-linux-x64.tgz"
+        "sha256": "ed34e2289ae637f7bf2bb7a128d6598ff8e14f1ee2b6949256bedd57d16fcce7",
+        "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.175.0-linux-x64.tgz"
       }
     ]
   }
