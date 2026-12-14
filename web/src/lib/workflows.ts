@@ -1,0 +1,143 @@
+/** Workflows (#2604): the pure half of the Workflows page. Every word is built from the server's
+ *  public view. A schedule answer is one of three plain strings the server reads:
+ *  `hourly`, `daily HH:MM` or `weekly <day> HH:MM`. */
+import type { Tone } from "./automations";
+import { cadenceWords, whenWords } from "./automations";
+import type {
+  Workflow,
+  WorkflowAnswers,
+  WorkflowDefinition,
+  WorkflowQuestion,
+  WorkflowStatus,
+} from "../types/workflows";
+
+export const DAYS = [
+  ["mon", "Monday"],
+  ["tue", "Tuesday"],
+  ["wed", "Wednesday"],
+  ["thu", "Thursday"],
+  ["fri", "Friday"],
+  ["sat", "Saturday"],
+  ["sun", "Sunday"],
+] as const;
+
+export interface ScheduleParts {
+  every: "hourly" | "daily" | "weekly";
+  day: string;
+  time: string;
+}
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** A schedule answer as the three controls show it. Anything unreadable is "daily 08:00". */
+export function parseSchedule(raw: string | undefined): ScheduleParts {
+  const parts = (raw ?? "").trim().split(/\s+/);
+  if (parts[0] === "hourly") return { every: "hourly", day: "mon", time: "08:00" };
+  if (parts[0] === "weekly" && DAYS.some(([d]) => d === parts[1]) && TIME_RE.test(parts[2] ?? ""))
+    return { every: "weekly", day: parts[1], time: parts[2] };
+  if (parts[0] === "daily" && TIME_RE.test(parts[1] ?? ""))
+    return { every: "daily", day: "mon", time: parts[1] };
+  return { every: "daily", day: "mon", time: "08:00" };
+}
+
+export function formatSchedule(p: ScheduleParts): string {
+  const time = TIME_RE.test(p.time) ? p.time : "08:00";
+  if (p.every === "hourly") return "hourly";
+  if (p.every === "weekly") return `weekly ${p.day} ${time}`;
+  return `daily ${time}`;
+}
+
+/** The form's first values: each question's default, a list as its lines. */
+export function initialAnswers(
+  defn: Pick<WorkflowDefinition, "questions">,
+  from?: WorkflowAnswers,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const q of defn.questions) {
+    const have = from?.[q.name];
+    if (Array.isArray(have)) out[q.name] = have.join("\n");
+    else if (typeof have === "string") out[q.name] = have;
+    else if (q.type === "schedule") out[q.name] = formatSchedule(parseSchedule(q.default));
+    else out[q.name] = q.default ?? "";
+  }
+  return out;
+}
+
+/** What the form sends: empty optional answers are left out, lines are a list. */
+export function answersBody(
+  defn: Pick<WorkflowDefinition, "questions">,
+  values: Record<string, string>,
+): WorkflowAnswers {
+  const out: WorkflowAnswers = {};
+  for (const q of defn.questions) {
+    const v = (values[q.name] ?? "").trim();
+    if (!v) continue;
+    out[q.name] =
+      q.type === "lines"
+        ? v
+            .split("\n")
+            .map((l) => l.trim())
+            .filter(Boolean)
+        : v;
+  }
+  return out;
+}
+
+/** The required questions still without an answer, by label. */
+export function missingAnswers(
+  defn: Pick<WorkflowDefinition, "questions">,
+  values: Record<string, string>,
+): WorkflowQuestion[] {
+  return defn.questions.filter((q) => q.required && !(values[q.name] ?? "").trim());
+}
+
+/** A new install's id: made once per open form, so a second click is the same workflow. */
+export function newRequestId(): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return `wf-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+const STATUS: Record<WorkflowStatus, { word: string; tone: Tone }> = {
+  on: { word: "On", tone: "up" },
+  off: { word: "Off", tone: "idle" },
+  paused: { word: "Paused", tone: "degraded" },
+  failing: { word: "Failing", tone: "down" },
+  changed: { word: "Changed elsewhere", tone: "degraded" },
+  needs_confirm: { word: "Needs your confirmation", tone: "degraded" },
+  missing: { word: "Automation missing", tone: "down" },
+  setup_unfinished: { word: "Setup not finished", tone: "degraded" },
+};
+
+export function statusWord(status: string): { word: string; tone: Tone } {
+  return STATUS[status as WorkflowStatus] ?? { word: status || "Unknown", tone: "idle" };
+}
+
+/** "Every day at 08:00 · last run 10:42 today · next 08:00 tomorrow". */
+export function scheduleLine(w: Workflow, nowS: number): string {
+  const parts: string[] = [];
+  const t = w.trigger;
+  if (t && t.kind === "schedule" && t.cadence) parts.push(cadenceWords(t.cadence));
+  if (w.latest) parts.push(`last run ${whenWords(w.latest.at, nowS)}`);
+  else if (w.first_run === "started") parts.push("first run started");
+  if (w.next_run_at != null) parts.push(`next ${whenWords(w.next_run_at, nowS)}`);
+  return parts.join(" · ");
+}
+
+/** The result line of a row: what the last run produced, or what it is waiting on. */
+export function resultLine(w: Workflow): string {
+  if (w.state !== "ready") return w.error || "Setup stopped before it finished.";
+  if (w.drift?.confirm) return "New runs are paused until you confirm what it does now.";
+  if (w.drift) return w.drift.detail;
+  const l = w.latest;
+  if (!l) {
+    if (w.first_run === "uncertain")
+      return "The first run may have started. It was not started a second time.";
+    return w.status === "on" ? "No run yet." : "";
+  }
+  if (l.result) return l.result.text;
+  if (l.result_class === "pending") return "A run is in progress.";
+  if (l.result_class === "failed") return `The last run failed: ${l.reason || "no reason given"}`;
+  if (l.result_class === "skipped") return `The last run was skipped: ${l.reason || "no reason given"}`;
+  return "The last run finished without a report.";
+}

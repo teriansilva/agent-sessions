@@ -159,6 +159,7 @@ export default defineConfig({
           { text: "Projects", link: "/guide/projects" },
           { text: "Playbooks", link: "/guide/playbooks" },
           { text: "Specialists", link: "/guide/specialists" },
+          { text: "Workflows", link: "/guide/workflows" },
           { text: "Automations", link: "/guide/automations" },
           { text: "Actions", link: "/guide/actions" },
           { text: "Webhooks", link: "/guide/webhooks" },

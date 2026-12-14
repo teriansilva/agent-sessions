@@ -102,6 +102,10 @@ import {
   AUTOMATIONS_API,
   DIRECTION_PREVIEW_PATH,
   WEBHOOKS_API,
+  WORKFLOWS_API,
+  WORKFLOW_DEFINITIONS_API,
+  WORKFLOW_PREVIEW_API,
+  workflowApiPath,
   webhookApiPath,
   askStopTurnPath,
   askWithdrawTurnPath,
@@ -158,6 +162,15 @@ import type {
   WebhookList,
   WebhookRotated,
 } from "../types/webhooks";
+import type {
+  Workflow,
+  WorkflowAnswers,
+  WorkflowChangePreview,
+  WorkflowDefinitions,
+  WorkflowPreview,
+  WorkflowRemoved,
+  WorkflowSetupBody,
+} from "../types/workflows";
 import { uploadStoredName } from "./templateMessage";
 import { projectPickerStore, type ProjectPickerEntity } from "./projectPickerStore";
 import type {
@@ -4351,6 +4364,27 @@ export const api = {
   /** A 409 while an automation uses it. */
   deleteWebhook: (id: string) =>
     mutateJson<{ deleted: string }>("DELETE", webhookApiPath(id)),
+  // ---- workflows (#2604) -------------------------------------------------------------------------
+  workflowDefinitions: () => getJsonWithDetail<WorkflowDefinitions>(WORKFLOW_DEFINITIONS_API),
+  /** What a setup would create and do. Writes nothing. */
+  previewWorkflow: (body: WorkflowSetupBody, signal?: AbortSignal) =>
+    mutateJson<WorkflowPreview>("POST", WORKFLOW_PREVIEW_API, body, signal),
+  /** Install. `request_id` makes a repeat the same workflow; a 409 carries a fresh `preview`. */
+  installWorkflow: (body: WorkflowSetupBody & { consent: true; bound_digest: string }) =>
+    mutateJson<Workflow>("POST", WORKFLOWS_API, body),
+  workflows: () => getJsonWithDetail<{ workflows: Workflow[] }>(WORKFLOWS_API),
+  workflow: (id: string) => getJsonWithDetail<Workflow>(workflowApiPath(id)),
+  previewWorkflowChange: (id: string, answers: WorkflowAnswers, signal?: AbortSignal) =>
+    mutateJson<WorkflowChangePreview>("POST", `${workflowApiPath(id)}/preview`, { answers }, signal),
+  changeWorkflow: (id: string, answers: WorkflowAnswers, bound_digest: string) =>
+    mutateJson<Workflow>("PATCH", workflowApiPath(id), { answers, consent: true, bound_digest }),
+  /** Accept what its automation does now (`scope_digest` is the one the page showed). */
+  confirmWorkflow: (id: string, scope_digest: string) =>
+    mutateJson<Workflow>("POST", `${workflowApiPath(id)}/confirm`, { scope_digest }),
+  workflowAct: (id: string, act: "continue" | "pause" | "resume" | "run") =>
+    mutateJson<Workflow>("POST", `${workflowApiPath(id)}/${act}`),
+  /** Its schedule goes; the project, folder, sessions and reports are kept. */
+  removeWorkflow: (id: string) => mutateJson<WorkflowRemoved>("DELETE", workflowApiPath(id)),
   /** Run now. 202 with the run; a 409 `detail` says why it was refused. */
   runAutomation: (id: string) =>
     mutateJson<AutomationRun>("POST", `${autoPath(id)}/run`),

@@ -1564,6 +1564,23 @@ def last_run(aid: str) -> dict | None:
         return with_queue(con, _run(r)) if r else None
 
 
+def last_runs(aids: list[str]) -> dict[str, dict]:
+    """``automation id -> its newest run`` for several automations in ONE query (#2604: the
+    Workflows list reads every row's latest run without a query per row). Rows only; no queue
+    position."""
+    if not aids:
+        return {}
+    marks = ",".join("?" * len(aids))
+    with _read() as con:
+        rows = con.execute(
+            "SELECT r.* FROM automation_runs r JOIN (SELECT automation_id, MAX(created_at) AS m "  # noqa: S608
+            f"FROM automation_runs WHERE automation_id IN ({marks}) GROUP BY automation_id) n "
+            "ON n.automation_id = r.automation_id AND n.m = r.created_at",
+            aids,
+        ).fetchall()
+        return {r["automation_id"]: _run(r) for r in rows}
+
+
 def get_run(run_id: str) -> dict:
     with _read() as con:
         r = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()

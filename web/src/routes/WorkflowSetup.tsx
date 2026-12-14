@@ -1,0 +1,299 @@
+/** Set up one workflow (#2604): its few questions, what it will do in the server's own words, and
+ *  one button. The lines under "What it will do" come from a preview that writes nothing; the
+ *  button sends the digest of exactly those lines, so what is confirmed is what was read. A second
+ *  click sends the same `request_id` and is the same workflow. When something is missing (no API
+ *  agent, no projects folder) the form is replaced by what to fix and where. */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, RefreshCw } from "lucide-react";
+
+import { WorkflowFields } from "../components/workflows/WorkflowFields";
+import { WorkflowNeeds } from "../components/workflows/WorkflowNeeds";
+import { useRead } from "../components/workflows/useWorkflows";
+import { ApiError, api } from "../lib/api";
+import { errorWords } from "../lib/automations";
+import { WORKFLOWS_ADD_PATH, workflowPath } from "../lib/routes";
+import { answersBody, initialAnswers, missingAnswers, newRequestId } from "../lib/workflows";
+import type {
+  WorkflowDefinition,
+  WorkflowDefinitions,
+  WorkflowEngine,
+  WorkflowPreview,
+} from "../types/workflows";
+import auto from "../components/automations/automations.module.css";
+import styles from "../components/workflows/workflows.module.css";
+
+const PREVIEW_DELAY_MS = 350;
+
+function SetupForm({ defn, engines }: { defn: WorkflowDefinition; engines: WorkflowEngine[] }) {
+  const navigate = useNavigate();
+  const [requestId] = useState(newRequestId);
+  const [values, setValues] = useState(() => initialAnswers(defn));
+  const [engine, setEngine] = useState(engines[0]?.id ?? "");
+  const [runNow, setRunNow] = useState(defn.first_run);
+  const [preview, setPreview] = useState<{ key: string; data: WorkflowPreview } | null>(null);
+  const [previewError, setPreviewError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const sending = useRef(false);
+
+  const missing = missingAnswers(defn, values);
+  const body = useMemo(
+    () => ({
+      definition_id: defn.id,
+      request_id: requestId,
+      answers: answersBody(defn, values),
+      ...(engine ? { engine } : {}),
+      run_now: runNow,
+    }),
+    [defn, requestId, values, engine, runNow],
+  );
+  const key = JSON.stringify(body);
+  const complete = missing.length === 0;
+
+  useEffect(() => {
+    if (!complete) return;
+    const ctl = new AbortController();
+    const timer = window.setTimeout(() => {
+      api.previewWorkflow(body, ctl.signal).then(
+        (data) => {
+          setPreview({ key, data });
+          setPreviewError("");
+        },
+        (e: unknown) => {
+          if (!ctl.signal.aborted) setPreviewError(errorWords(e, "Couldn’t check this setup."));
+        },
+      );
+    }, PREVIEW_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+      ctl.abort();
+    };
+    // `key` is `body` as text: the preview is re-read exactly when what would be sent changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, complete]);
+
+  const current = complete && preview?.key === key ? preview.data : null;
+  const shown = preview?.data ?? null;
+  const needs = shown && !shown.ready ? shown.needs : [];
+
+  const submit = () => {
+    if (!current?.bound_digest || sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setError("");
+    api
+      .installWorkflow({ ...body, consent: true, bound_digest: current.bound_digest })
+      .then(
+        (wf) => navigate(workflowPath(wf.id), { replace: true }),
+        (e: unknown) => {
+          const fresh =
+            e instanceof ApiError
+              ? (e.record as { preview?: WorkflowPreview } | undefined)?.preview
+              : undefined;
+          if (fresh) {
+            // What it would do changed since it was read: show the new lines, ask again.
+            setPreview({ key, data: fresh });
+            setError("This changed since you read it. Read it again, then confirm.");
+          } else setError(errorWords(e, "Couldn’t set this workflow up."));
+        },
+      )
+      .finally(() => {
+        sending.current = false;
+        setBusy(false);
+      });
+  };
+
+  if (needs.length > 0)
+    return (
+      <>
+        <WorkflowNeeds needs={needs} />
+        <div className={`${auto.formActions} ${auto.more}`}>
+          <Link className={auto.ghost} to={WORKFLOWS_ADD_PATH}>
+            Back
+          </Link>
+        </div>
+      </>
+    );
+
+  return (
+    <form
+      className={styles.form}
+      data-testid="workflow-setup-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <WorkflowFields
+        questions={defn.questions}
+        values={values}
+        disabled={busy}
+        onChange={(name, v) => setValues((s) => ({ ...s, [name]: v }))}
+      />
+
+      <div className={auto.field} aria-live="polite">
+        <h2 className={styles.sub}>What it will do</h2>
+        {!complete ? (
+          <p className={auto.hint} data-testid="workflow-setup-missing">
+            Answer “{missing[0].label}” to see what it will do.
+          </p>
+        ) : shown?.lines ? (
+          <ul
+            className={`${styles.does} ${current ? "" : styles.doesStale}`}
+            data-testid="workflow-setup-lines"
+            data-current={current ? "true" : "false"}
+          >
+            {shown.lines.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        ) : previewError ? (
+          <p className={`${auto.hint} ${auto.wordDown}`} role="alert">
+            {previewError}
+          </p>
+        ) : (
+          <p className={auto.hint}>Checking…</p>
+        )}
+        {complete && shown?.lines && previewError && (
+          <p className={`${auto.hint} ${auto.wordDown}`} role="alert">
+            {previewError}
+          </p>
+        )}
+      </div>
+
+      <details className={styles.advanced}>
+        <summary data-testid="workflow-setup-advanced">Advanced: agent, first run</summary>
+        <div className={styles.advancedBody}>
+          {engines.length > 1 && (
+            <div className={auto.field}>
+              <label className={styles.q} htmlFor="wf-engine">
+                Agent
+              </label>
+              <select
+                id="wf-engine"
+                className={auto.control}
+                value={engine}
+                disabled={busy}
+                onChange={(e) => setEngine(e.target.value)}
+              >
+                {engines.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {engines.length === 1 && <p className={auto.hint}>Agent: {engines[0].label}.</p>}
+          {defn.first_run && (
+            <label className={styles.checkRow}>
+              <input
+                type="checkbox"
+                checked={runNow}
+                disabled={busy}
+                onChange={(e) => setRunNow(e.target.checked)}
+                data-testid="workflow-setup-run-now"
+              />
+              Run once now, so you see a first result
+            </label>
+          )}
+          <p className={auto.hint}>
+            Its instructions and limits can be edited afterwards in Library → Automations.
+          </p>
+        </div>
+      </details>
+
+      {error && (
+        <div className={`${auto.notice} ${auto.noticeBad}`} role="alert" data-testid="workflow-setup-error">
+          <span>{error}</span>
+        </div>
+      )}
+
+      <div className={auto.formActions}>
+        <Link className={auto.ghost} to={WORKFLOWS_ADD_PATH}>
+          Back
+        </Link>
+        <button
+          type="submit"
+          className={auto.primary}
+          disabled={!current?.bound_digest || busy}
+          data-testid="workflow-setup-confirm"
+        >
+          {busy ? "Setting up…" : runNow && defn.first_run ? "Set up and run now" : "Set up"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export default function WorkflowSetup() {
+  const { definitionId = "" } = useParams();
+  const { data, error, loading, reload } = useRead<WorkflowDefinitions>(
+    "definitions",
+    () => api.workflowDefinitions(),
+    "Couldn’t read this workflow.",
+  );
+  const defn = data?.definitions.find((d) => d.id === definitionId) ?? null;
+  return (
+    <div className={auto.page} data-testid="workflow-setup-page">
+      <div className={auto.stack}>
+        <section className={auto.panel} aria-labelledby="workflow-setup-title">
+          <div className={auto.head}>
+            <div className={auto.headText}>
+              <span className={`nj-kicker ${auto.kicker}`}>
+                <span className="nj-notch" aria-hidden="true" />
+                Workflows // <b>Set up</b>
+              </span>
+              <h1 id="workflow-setup-title" className={auto.title}>
+                {defn?.title ?? "Set up a workflow"}
+              </h1>
+              {defn && <p className={auto.lede}>{defn.summary}</p>}
+            </div>
+          </div>
+          {error && !data ? (
+            <div className={`${auto.notice} ${auto.noticeBad} ${auto.more}`} role="alert">
+              <strong>Couldn’t load this workflow</strong>
+              <span>{error}. Nothing was changed.</span>
+              <div className={auto.noticeRow}>
+                <button type="button" className={auto.ghost} onClick={reload} disabled={loading}>
+                  <RefreshCw size={14} aria-hidden="true" /> {loading ? "Retrying…" : "Retry"}
+                </button>
+              </div>
+            </div>
+          ) : !data ? (
+            <p className={`${auto.lede} ${auto.more}`}>Loading…</p>
+          ) : !defn ? (
+            <div className={auto.empty} data-testid="workflow-setup-unknown">
+              <strong>No such workflow</strong>
+              <span className={auto.hint}>It may have been renamed or removed in an update.</span>
+              <Link className={auto.ghost} to={WORKFLOWS_ADD_PATH}>
+                <ArrowLeft size={14} aria-hidden="true" /> See the workflows to add
+              </Link>
+            </div>
+          ) : defn.needs && defn.needs.length > 0 ? (
+            <>
+              <WorkflowNeeds needs={defn.needs} />
+              <div className={`${auto.formActions} ${auto.more}`}>
+                <Link className={auto.ghost} to={WORKFLOWS_ADD_PATH}>
+                  Back
+                </Link>
+                <button
+                  type="button"
+                  className={auto.ghost}
+                  onClick={reload}
+                  disabled={loading}
+                  data-testid="workflow-needs-recheck"
+                >
+                  <RefreshCw size={14} aria-hidden="true" /> {loading ? "Checking…" : "Check again"}
+                </button>
+              </div>
+            </>
+          ) : (
+            <SetupForm key={defn.id} defn={defn} engines={data.engines} />
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

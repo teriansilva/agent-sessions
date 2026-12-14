@@ -1,0 +1,151 @@
+/** Workflows (#2604), as `routes/workflows.py` serves them. A workflow is a bundled definition plus
+ *  the operator's answers; the server turns it into a project and an automation. */
+import type { Trigger } from "./automations";
+
+export type QuestionType = "text" | "lines" | "choice" | "schedule";
+
+export interface WorkflowQuestion {
+  name: string;
+  type: QuestionType;
+  label: string;
+  required: boolean;
+  hint?: string;
+  default?: string;
+  choices?: string[];
+}
+
+export interface WorkflowLimits {
+  max_runs_per_day: number;
+  pause_after_failures: number;
+  max_run_minutes: number;
+}
+
+/** What is missing before a definition can be set up, and which setting fixes it. */
+export interface WorkflowNeed {
+  code: string;
+  title: string;
+  detail: string;
+  fix: "agents" | "project_roots" | string;
+}
+
+export interface WorkflowDefinition {
+  id: string;
+  title: string;
+  summary: string;
+  category: string;
+  runs_as: string;
+  first_run: boolean;
+  questions: WorkflowQuestion[];
+  limits: WorkflowLimits;
+  needs?: WorkflowNeed[];
+}
+
+export interface WorkflowEngine {
+  id: string;
+  label: string;
+}
+
+export interface WorkflowDefinitions {
+  definitions: WorkflowDefinition[];
+  engines: WorkflowEngine[];
+}
+
+export type WorkflowAnswers = Record<string, string | string[]>;
+
+/** `POST /api/workflows/preview`: what a setup would create and do. Nothing was written. */
+export interface WorkflowPreview {
+  definition: WorkflowDefinition;
+  answers: WorkflowAnswers;
+  ready: boolean;
+  needs: WorkflowNeed[];
+  engines: WorkflowEngine[];
+  run_now: boolean;
+  engine?: string;
+  project?: { name: string; folder: string };
+  lines?: string[];
+  bound_digest?: string;
+}
+
+export type WorkflowStatus =
+  | "on"
+  | "off"
+  | "paused"
+  | "failing"
+  | "changed"
+  | "needs_confirm"
+  | "missing"
+  | "setup_unfinished";
+
+export interface WorkflowResult {
+  run_id: string;
+  at: number;
+  result_class: "ok" | "failed" | "skipped" | "pending" | string;
+  reason: string;
+  session_key: string | null;
+  result: { kind: "report" | "artifact"; text: string } | null;
+  artifact?: { id: string; title: string };
+}
+
+export interface WorkflowDrift {
+  part: string;
+  detail: string;
+  missing: boolean;
+  /** New runs are paused until the operator confirms what it does now. */
+  confirm: boolean;
+  lines?: string[];
+  scope_digest?: string;
+}
+
+export interface WorkflowPart {
+  step: string;
+  label: string;
+  state: "done" | "started" | "todo";
+}
+
+export interface Workflow {
+  id: string;
+  definition_id: string;
+  title: string;
+  state: "installing" | "partial" | "ready" | "removed";
+  status: WorkflowStatus;
+  error: string;
+  engine: string;
+  project_id: string | null;
+  automation_id: string | null;
+  folder: string;
+  trigger: Trigger | null;
+  paused_reason: string;
+  next_run_at: number | null;
+  /** "" (none asked), "started", "uncertain" (may have started; never started twice), "failed". */
+  first_run: string;
+  latest: WorkflowResult | null;
+  drift: WorkflowDrift | null;
+  limits: WorkflowLimits;
+  created_at: number;
+  // detail only
+  answers?: WorkflowAnswers;
+  definition?: WorkflowDefinition | null;
+  parts?: WorkflowPart[];
+  in_progress?: boolean;
+}
+
+export interface WorkflowChangePreview {
+  answers: WorkflowAnswers;
+  lines: string[];
+  bound_digest: string;
+}
+
+export interface WorkflowRemoved {
+  removed: boolean;
+  kept: { project_id: string | null; folder: string };
+  active_session?: string | null;
+}
+
+/** What a setup sends. `request_id` is made once per open form: sending it twice is one workflow. */
+export interface WorkflowSetupBody {
+  definition_id: string;
+  request_id: string;
+  answers: WorkflowAnswers;
+  engine?: string;
+  run_now?: boolean;
+}

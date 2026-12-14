@@ -145,6 +145,7 @@ from .routes import usage as usage_routes
 from .routes import variables as variables_routes
 from .routes import voice as voice_routes
 from .routes import webhooks as webhooks_routes
+from .routes import workflows as workflows_routes
 
 # Re-export the post-login redirect sanitizer (now owned by routes/auth.py) under its
 # historical name here, so tests that call main._safe_next still resolve it (#265).
@@ -520,6 +521,10 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
         from . import rooms
 
         rooms_task = asyncio.create_task(rooms.run())
+        # Workflows (#2604): stops a workflow run's session once it is past its time limit.
+        from .workflows import install as workflow_install
+
+        workflows_task = asyncio.create_task(workflow_install.run_sweep())
         # This instance's own bots in rooms on paired instances (#2597): pulls what their hosts
         # hand them, runs the turns here, and reports back. Idles with no such bot.
         from . import room_bots
@@ -743,6 +748,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
                 feed_alerts_task,
                 voice_callbacks_task,
                 rooms_task,
+                workflows_task,
                 room_bots_task,
                 cap_sweep_task,
                 mission_task,
@@ -1023,6 +1029,8 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     )
     # Library → Actions (#2248 P1): the action gallery, read-only, same login as automations.
     actions_routes.register(app, logged_in=_logged_in)
+    # Workflows (#2604): one-step setup over the automation, project and folder stores.
+    workflows_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard, registry=registry)
     # The webhook addresses (#2221): NO cookie, CSRF or Origin — each delivery authenticates
     # itself by the delivery's HMAC signature and answers one uniform 404 otherwise.
     hooks_routes.register(app, registry=registry)

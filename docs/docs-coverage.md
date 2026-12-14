@@ -39,6 +39,7 @@ sub:sessions         ->  guide/sessions, guide/terminal   # Sessions → Session
 sub:map              ->  gap #2250                        # Sessions → Sessions map
 sub:rooms            ->  guide/rooms                      # Sessions → Rooms
 section:library      ->  guide/templates                  # Library (opens Prompt Templates)
+sub:workflows        ->  guide/workflows                  # Library → Workflows
 sub:templates        ->  guide/templates                  # Library → Prompt Templates
 sub:variables        ->  guide/templates, guide/secrets   # Library → Variables
 sub:mcp              ->  guide/mcp-servers                # Library → MCP servers
@@ -63,7 +64,7 @@ New session and projects                                      ->  guide/engines,
 Missions                                                      ->  guide/missions
 Decisions, Needs you, notifications, Recent work, dashboard   ->  guide/dashboard, guide/hq, guide/notifications
 Settings                                                      ->  guide/settings, guide/federation
-Library                                                       ->  guide/templates, guide/playbooks, guide/specialists, guide/automations, guide/memory, guide/mcp-servers
+Library                                                       ->  guide/templates, guide/playbooks, guide/specialists, guide/automations, guide/memory, guide/mcp-servers, guide/workflows
 Files and git (Files drawer)                                  ->  guide/files-and-git
 Help and the manual                                           ->  guide/hq
 API-only routes (no UI caller today)                          ->  reference/

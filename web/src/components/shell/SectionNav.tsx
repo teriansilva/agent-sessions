@@ -61,9 +61,10 @@ export function SectionNav({
   const parentCurrent = (s: Section) => {
     if (active !== s.id) return undefined;
     if (!s.children) return "page" as const;
-    return activeSub === s.children[0].id
-      ? ("page" as const)
-      : ("true" as const);
+    // The child this link points at: the one with the section's own target (#2604: no longer
+    // necessarily the first entry of the menu).
+    const own = s.children.find((c) => c.to === s.to) ?? s.children[0];
+    return activeSub === own.id ? ("page" as const) : ("true" as const);
   };
 
   const link = (s: Section, plate: boolean) => (

@@ -53,6 +53,7 @@ the same list.
 | `components/ask/StepList.module.css` | css | 4 | done | popup:hq | the card plate's deploy-in (AskCards); step rows, pips and marks are static (#2251) |
 | `components/ask/SubagentGroup.module.css` | css | 4 | todo |  |  |
 | `components/automations/automations.module.css` | css | 10 | done | route:automations route:automations-list popup:automation-menu route:automation-runs route:automation-editor popup:consent | segments and weekdays light in the chrome on a short colour fade; the run row lights its edge; no ambient motion (the counters are static readouts) |
+| `components/workflows/workflows.module.css` | css | 10 | done | route:workflows route:workflow-setup route:workflow-detail | the Automations page family (composed from its stylesheet): square controls, the status LED, a rule between rows; the view switch lights like a segment; no ambient motion |
 | `components/automations/wizard/wizard.module.css` | css | 10 | done | route:automation-editor popup:consent | none: cards, presets and folds light in the chrome without a transition |
 | `components/chat/Avatar.module.css` | css | 6 | done | share:open route:settings-profile | none (static discs) |
 | `components/chat/ChatPane.module.css` | css | 6 | todo |  |  |

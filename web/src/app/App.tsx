@@ -113,6 +113,9 @@ import {
   MCP_SIGN_IN_RETURN_PATH,
   MCP_SERVER_UPDATE_ROUTE,
   WEBHOOKS_PATH,
+  WORKFLOWS_PATH,
+  WORKFLOW_ROUTE,
+  WORKFLOW_SETUP_ROUTE,
   WEBHOOK_NEW_PATH,
   ACTIONS_PATH,
   WEBHOOK_ROUTE,
@@ -194,6 +197,10 @@ const McpSignInReturn = lazyWithReload(() => import("../routes/McpSignInReturn")
 const McpServer = lazyWithReload(() => import("../routes/McpServer"), "mcp-server");
 const McpUpdate = lazyWithReload(() => import("../routes/McpUpdate"), "mcp-update");
 const Webhooks = lazyWithReload(() => import("../routes/Webhooks"), "webhooks");
+// WORKFLOWS (#2604): the list, a definition's setup form, one installed workflow.
+const Workflows = lazyWithReload(() => import("../routes/Workflows"), "workflows");
+const WorkflowSetup = lazyWithReload(() => import("../routes/WorkflowSetup"), "workflow-setup");
+const WorkflowDetail = lazyWithReload(() => import("../routes/WorkflowDetail"), "workflow-detail");
 const Actions = lazyWithReload(() => import("../routes/Actions"), "actions");
 const WebhookNew = lazyWithReload(() => import("../routes/WebhookNew"), "webhook-new");
 const WebhookDetail = lazyWithReload(() => import("../routes/WebhookDetail"), "webhook-detail");
@@ -479,6 +486,8 @@ function Layout() {
     location.pathname === WEBHOOKS_PATH ||
     location.pathname.startsWith(`${WEBHOOKS_PATH}/`) ||
     location.pathname === ACTIONS_PATH ||
+    location.pathname === WORKFLOWS_PATH ||
+    location.pathname.startsWith(`${WORKFLOWS_PATH}/`) ||
     // Rooms (#2527): a room has its own members panel; the session list only took its width.
     location.pathname === ROOMS_PATH ||
     location.pathname.startsWith(`${ROOMS_PATH}/`);
@@ -993,6 +1002,9 @@ function Layout() {
                   <Route path={MCP_SERVER_ROUTE} element={<McpServer />} />
                   <Route path={MCP_SERVER_UPDATE_ROUTE} element={<McpUpdate />} />
                   <Route path={ACTIONS_PATH} element={<Actions />} />
+                  <Route path={WORKFLOWS_PATH} element={<Workflows />} />
+                  <Route path={WORKFLOW_SETUP_ROUTE} element={<WorkflowSetup />} />
+                  <Route path={WORKFLOW_ROUTE} element={<WorkflowDetail />} />
                   <Route path={WEBHOOKS_PATH} element={<Webhooks />} />
                   <Route path={WEBHOOK_NEW_PATH} element={<WebhookNew />} />
                   <Route path={WEBHOOK_ROUTE} element={<WebhookDetail />} />

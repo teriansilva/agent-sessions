@@ -34,6 +34,7 @@ import {
   Library,
   Package,
   Plug,
+  Repeat,
   TerminalSquare,
   Network,
   Workflow,
@@ -70,6 +71,7 @@ import {
   TEMPLATES_PATH,
   VARIABLES_PATH,
   WEBHOOKS_PATH,
+  WORKFLOWS_PATH,
 } from "../../lib/routes";
 
 export type SectionId = "ask" | "sessions" | "mission" | "library";
@@ -86,6 +88,7 @@ export type SubsectionId =
   | "sessions"
   | "map"
   | "rooms"
+  | "workflows"
   | "templates"
   | "variables"
   | "mcp"
@@ -163,6 +166,8 @@ export const SECTIONS: Section[] = [
     Icon: Library,
     to: TEMPLATES_PATH,
     children: [
+      // #2604: a job on a schedule, set up in one step. First: it is where a newcomer starts.
+      { id: "workflows", label: "Workflows", Icon: Repeat, to: WORKFLOWS_PATH },
       { id: "templates", label: "Prompt Templates", Icon: BookMarked, to: TEMPLATES_PATH },
       { id: "variables", label: "Variables", Icon: Braces, to: VARIABLES_PATH },
       // #2163: third-party MCP servers; their credentials live in Variables, just above.
@@ -212,6 +217,8 @@ export function activeSubsection(pathname: string): SubsectionId | null {
   if (pathname === MAP_PATH) return "map";
   // Rooms OWNS its subtree (#2527): one room is `/rooms/<id>`.
   if (pathname === ROOMS_PATH || pathname.startsWith(`${ROOMS_PATH}/`)) return "rooms";
+  // Workflows OWNS its subtree: a setup is `/workflows/new/<definition>`, one workflow `/workflows/<id>`.
+  if (pathname === WORKFLOWS_PATH || pathname.startsWith(`${WORKFLOWS_PATH}/`)) return "workflows";
   if (pathname === TEMPLATES_PATH || pathname.startsWith(`${TEMPLATES_PATH}/`))
     return "templates";
   // Automations OWNS its subtree: one automation's run history and editor live under it.

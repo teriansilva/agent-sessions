@@ -433,6 +433,39 @@ const LIB_ACTION = (id, label, category, effect, description, triggers, requires
   id, label, category, description, effect, executor: id, triggers, inputs: [], outputs: [], requires,
   available: !requires.some((r) => r.ok === false), used_by,
 });
+// Workflows (#2604): two bundled definitions, one workflow with a result and one changed elsewhere.
+const WF_LIMITS = { max_runs_per_day: 24, pause_after_failures: 3, max_run_minutes: 30 };
+const WF_PRICE = {
+  id: "watch-a-price", title: "Watch a price", category: "monitoring", runs_as: "session", first_run: true, limits: WF_LIMITS, needs: [],
+  summary: "Checks products or pages, keeps the price history and marks price drops in its report.",
+  questions: [
+    { name: "targets", type: "lines", label: "What should I watch?", required: true, hint: "Product pages or search terms, one per line." },
+    { name: "when", type: "schedule", label: "How often?", required: false, default: "daily 08:00" },
+    { name: "drop", type: "choice", label: "Which price drop should the report mark?", required: false, default: "5 percent or more", choices: ["Any drop", "5 percent or more", "10 percent or more"] },
+  ],
+};
+const WF_REPORT = {
+  id: "keep-a-report-up-to-date", title: "Keep a report up to date", category: "research", runs_as: "session", first_run: true, limits: WF_LIMITS, needs: [],
+  summary: "Researches a topic on the web on a schedule and updates one report with sources.",
+  questions: [
+    { name: "topic", type: "text", label: "What is the report about?", required: true },
+    { name: "when", type: "schedule", label: "How often should I update it?", required: false, default: "weekly mon 07:00" },
+  ],
+};
+const WF_DEFS = { definitions: [WF_REPORT, WF_PRICE], engines: [{ id: "claude-api", label: "Claude Code (API)" }] };
+const WF_ONE = {
+  id: "02cdbcc4017e08eb", definition_id: WF_PRICE.id, title: WF_PRICE.title, state: "ready", status: "on", error: "", engine: "claude-api",
+  project_id: "p-e100413e", automation_id: "7ffec9a6d0214521", folder: "/home/operator/projects/watch-a-price-02cdbcc4",
+  trigger: { kind: "schedule", cadence: { kind: "daily", time: "08:00" }, tz: "Europe/Berlin" }, paused_reason: "", next_run_at: 1798000000,
+  first_run: "started", drift: null, limits: WF_LIMITS, created_at: 1797000000,
+  latest: { run_id: "r1", at: 1797240000, result_class: "ok", reason: "", session_key: "claude-api:done", result: { kind: "report", text: "3 prices checked, 1 dropped 12 percent." }, artifact: { id: "5449-5592-2107-4372", title: "Price watch" } },
+  answers: { targets: ["gpu 5080"], when: "daily 08:00", drop: "5 percent or more" }, definition: WF_PRICE, parts: [], in_progress: false,
+};
+const WF_CHANGED = {
+  ...WF_ONE, id: "aaaa000000000001", definition_id: WF_REPORT.id, title: WF_REPORT.title, status: "needs_confirm", latest: null, first_run: "", next_run_at: null,
+  definition: WF_REPORT, answers: { topic: "Real-time speech-to-text", when: "weekly mon 07:00" },
+  drift: { part: "automation", detail: "Its automation was edited in Library → Automations.", missing: false, confirm: true, scope_digest: "5c09e5c09e5c09e5c09e5c09e5c09e5c", lines: ["Start a session: Claude Code (API), every Monday at 07:00.", "Permission bypass: ON — unattended, with tool prompts suppressed."] },
+};
 const LIB_ACTIONS = {
   actions: [
     LIB_ACTION("start_mission", "Start a mission", "battlelab", "write-battlelab", "Creates a mission draft in a project from your instruction; you plan it with HQ before it starts.", ["once", "schedule", "manual"], [{ id: "project", words: "a project", ok: null, detail: "" }]),
@@ -1315,6 +1348,11 @@ export const SWEEP = [
   // Library → Actions (#2248 P1): the gallery (cards, chips, effect pips, a requirement not met),
   // its failed read, and the automation wizard's What step picking from it.
   { id: "route:actions", path: "/library/actions", api: { "/api/actions": LIB_ACTIONS }, present: "[data-testid='action-card']" },
+  // Workflows (#2604): the list with a result and a row changed elsewhere, a definition's setup
+  // form before its required answer, and a workflow waiting for a confirmation.
+  { id: "route:workflows", path: "/workflows", api: { "/api/workflows": { workflows: [WF_ONE, WF_CHANGED] } }, present: "[data-testid='workflow-row']" },
+  { id: "route:workflow-setup", path: "/workflows/new/watch-a-price", api: { "/api/workflows/definitions": WF_DEFS }, present: "[data-testid='workflow-setup-form']" },
+  { id: "route:workflow-detail", path: "/workflows/aaaa000000000001", api: { "/api/workflows/aaaa000000000001": WF_CHANGED }, present: "[data-testid='workflow-drift']" },
   { id: "route:actions-error", path: "/library/actions", api: { "/api/actions": { status: 503, json: { detail: "The automations store is unavailable." } } }, expect: "alert" },
   {
     id: "route:automation-wizard-what",

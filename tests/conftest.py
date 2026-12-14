@@ -80,6 +80,7 @@ for _k in (
 STORE_ENV_PATHS: dict[str, str] = {
     "AGENT_SESSIONS_MISSIONS_DB": ".config/agent-sessions/missions.db",
     "AGENT_SESSIONS_AUTOMATIONS_DB": ".config/agent-sessions/automations.db",  # #1201
+    "AGENT_SESSIONS_WORKFLOWS_DB": ".config/agent-sessions/workflows.db",  # #2604
     "AGENT_SESSIONS_WEBHOOK_INBOX": ".config/agent-sessions/webhook-inbox",  # #2481
     "AGENT_SESSIONS_SPECIALISTS_DB": ".config/agent-sessions/specialists.db",  # #1693
     "AGENT_SESSIONS_MISSION_PLANS_DB": ".config/agent-sessions/mission-plans.db",  # #1924
@@ -1031,6 +1032,20 @@ def _isolate_automations_db(tmp_path, monkeypatch) -> None:
     automations_store.reset_schema_cache_for_test()
     yield
     automations_store.reset_schema_cache_for_test()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_workflows_db(tmp_path, monkeypatch) -> None:
+    """Point the workflows store (#2604) at a per-test tmp file, like the automations store."""
+    from agent_sessions.workflows import store as workflows_store
+
+    monkeypatch.setenv(
+        "AGENT_SESSIONS_WORKFLOWS_DB",
+        str(tmp_path / ".config" / "agent-sessions" / "workflows.db"),
+    )
+    workflows_store.reset_schema_cache_for_test()
+    yield
+    workflows_store.reset_schema_cache_for_test()
 
 
 #: Suites whose every test ends with the grant audit (#1951 slice B): the mission, specialist and

@@ -49,6 +49,7 @@ test("Library names Templates, Variables, Memory, Artifacts, Automations, Skills
   ).toHaveCount(1);
   const menu = await libraryMenu(page);
   await expect(menu.locator("a[data-subsection]")).toHaveText([
+    "Workflows",
     "Prompt Templates",
     "Variables",
     "MCP servers",

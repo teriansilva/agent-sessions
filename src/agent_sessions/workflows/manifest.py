@@ -1,0 +1,444 @@
+"""A workflow definition: data only, a closed set of fields (#2604).
+
+One TOML file plus one instruction file per definition (`first_party/<id>.toml`, `<id>.md`). The
+TOML is validated the way an action manifest is (`actions/manifest.py`): unknown fields refuse it,
+fields that would carry behaviour are refused by name, every enum is a closed set. The instruction
+file is prompt text whose ``{{name}}`` slots are the definition's own questions and nothing else.
+
+A definition never names an agent, a folder, an address or a command. What a workflow runs is an
+ordinary automation the installer builds from it (`install`).
+"""
+
+from __future__ import annotations
+
+import functools
+import hashlib
+import re
+import tomllib
+from dataclasses import dataclass
+from importlib import resources
+
+CONTRACT_CURRENT = 1
+MANIFEST_MAX_BYTES = 16 * 1024
+INSTRUCTIONS_MAX_BYTES = 12 * 1024
+QUESTIONS_MAX = 5
+CHOICES_MAX = 8
+TITLE_MAX = 60
+SUMMARY_MAX = 200
+LABEL_MAX = 80
+HINT_MAX = 160
+#: An answer's bounds. A workflow's answers end up in one automation message (16,000 characters).
+TEXT_ANSWER_MAX = 500
+LINES_MAX = 20
+LINE_MAX = 300
+
+CATEGORIES = frozenset({"development", "research", "monitoring", "mail-files"})
+#: P1a runs a workflow as one session per run. ``mission`` arrives with #2603 P4.
+RUNS_AS = frozenset({"session"})
+#: What a workflow needs before it can be set up: the action registry's requirement names.
+REQUIREMENTS = frozenset({"api_agent"})
+QUESTION_TYPES = frozenset({"text", "lines", "choice", "schedule"})
+
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+SLOT_RE = re.compile(r"\{\{\s*([a-z][a-z0-9_]{0,31})\s*\}\}")
+#: A schedule answer: ``hourly``, ``daily HH:MM`` or ``weekly <day> HH:MM``.
+SCHEDULE_RE = re.compile(
+    r"^(?:hourly|daily (?P<dt>[01]\d|2[0-3]):(?P<dm>[0-5]\d)"
+    r"|weekly (?P<day>mon|tue|wed|thu|fri|sat|sun) (?P<wt>[01]\d|2[0-3]):(?P<wm>[0-5]\d))$"
+)
+
+#: Field names that would carry behaviour, refused by name at every level.
+FORBIDDEN_FIELDS = frozenset(
+    {
+        "argv",
+        "cmd",
+        "code",
+        "command",
+        "endpoint",
+        "entrypoint",
+        "exec",
+        "folder",
+        "function",
+        "module",
+        "path",
+        "program",
+        "script",
+        "url",
+        "url_template",
+    }
+)
+#: What a label, title or hint may not contain: an address, a slot or a shell substitution.
+_SUSPECT_TEXT = re.compile(r"://|\{|\}|\$\(|`|<|>|\\")
+
+_TOP = frozenset(
+    {
+        "contract",
+        "id",
+        "title",
+        "summary",
+        "category",
+        "runs_as",
+        "requires",
+        "first_run",
+        "unattended_tools",
+        "questions",
+        "limits",
+    }
+)
+_TOP_REQUIRED = frozenset(
+    {"contract", "id", "title", "summary", "category", "runs_as", "questions"}
+)
+_QUESTION = frozenset({"name", "type", "label", "hint", "required", "default", "choices"})
+_QUESTION_REQUIRED = frozenset({"name", "type", "label"})
+_LIMITS = frozenset({"max_runs_per_day", "pause_after_failures", "max_run_minutes"})
+
+LIMIT_DEFAULTS = {"max_runs_per_day": 24, "pause_after_failures": 3, "max_run_minutes": 30}
+_LIMIT_BOUNDS = {
+    "max_runs_per_day": (1, 96),
+    "pause_after_failures": (1, 10),
+    "max_run_minutes": (5, 240),
+}
+
+
+class ManifestError(ValueError):
+    """The definition is refused. The message names the field, never echoes a long value."""
+
+
+class AnswerError(ValueError):
+    """An answer is refused. The message names the question by its label."""
+
+
+@dataclass(frozen=True)
+class Question:
+    name: str
+    type: str
+    label: str
+    hint: str
+    required: bool
+    default: str
+    choices: tuple[str, ...]
+
+    def public(self) -> dict:
+        out: dict = {
+            "name": self.name,
+            "type": self.type,
+            "label": self.label,
+            "required": self.required,
+        }
+        if self.hint:
+            out["hint"] = self.hint
+        if self.default:
+            out["default"] = self.default
+        if self.choices:
+            out["choices"] = list(self.choices)
+        return out
+
+
+@dataclass(frozen=True)
+class Definition:
+    id: str
+    title: str
+    summary: str
+    category: str
+    runs_as: str
+    requires: tuple[str, ...]
+    first_run: bool
+    unattended_tools: bool
+    questions: tuple[Question, ...]
+    limits: dict
+    instructions: str
+    digest: str
+
+    def public(self) -> dict:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "summary": self.summary,
+            "category": self.category,
+            "runs_as": self.runs_as,
+            "first_run": self.first_run,
+            "questions": [q.public() for q in self.questions],
+            "limits": dict(self.limits),
+        }
+
+
+def _fields(table: object, where: str, allowed: frozenset[str], required: frozenset[str]) -> dict:
+    if not isinstance(table, dict):
+        raise ManifestError(f"{where} must be a table")
+    bad = sorted(set(table) & FORBIDDEN_FIELDS)
+    if bad:
+        raise ManifestError(
+            f"{where} field {bad[0]!r}: a workflow definition carries no code, command, "
+            "folder or address"
+        )
+    unknown = sorted(set(table) - allowed)
+    if unknown:
+        raise ManifestError(f"unknown field {unknown[0]!r} in {where}")
+    missing = sorted(required - set(table))
+    if missing:
+        raise ManifestError(f"{where} is missing {missing[0]!r}")
+    return table
+
+
+def _text(value: object, field: str, cap: int, *, empty: bool = False) -> str:
+    if not isinstance(value, str) or (not value.strip() and not empty):
+        raise ManifestError(f"{field} must be a non-empty string")
+    if len(value) > cap:
+        raise ManifestError(f"{field} is longer than {cap} characters")
+    if not value.isprintable():
+        raise ManifestError(f"{field} must be printable text")
+    if _SUSPECT_TEXT.search(value):
+        raise ManifestError(f"{field} must be plain words, never an address, template or command")
+    return value.strip()
+
+
+def _bool(value: object, field: str) -> bool:
+    if not isinstance(value, bool):
+        raise ManifestError(f"{field} must be true or false")
+    return value
+
+
+def _member(value: object, field: str, allowed) -> str:
+    if not isinstance(value, str) or value not in allowed:
+        raise ManifestError(f"{field} must be one of {sorted(allowed)}")
+    return value
+
+
+def _question(raw: object, i: int) -> Question:
+    where = f"questions[{i}]"
+    t = _fields(raw, where, _QUESTION, _QUESTION_REQUIRED)
+    kind = _member(t["type"], f"{where}.type", QUESTION_TYPES)
+    name = t["name"]
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        raise ManifestError(f"{where}.name must be a lowercase name")
+    choices: tuple[str, ...] = ()
+    if kind == "choice":
+        c = t.get("choices")
+        if not isinstance(c, list) or not c or len(c) > CHOICES_MAX:
+            raise ManifestError(f"{where}.choices must list 1 to {CHOICES_MAX} values")
+        choices = tuple(_text(v, f"{where}.choices", LABEL_MAX) for v in c)
+        if len(set(choices)) != len(choices):
+            raise ManifestError(f"{where}.choices lists a value twice")
+    elif "choices" in t:
+        raise ManifestError(f"{where}.choices go with a choice question only")
+    default = ""
+    if "default" in t:
+        default = _text(t["default"], f"{where}.default", LABEL_MAX)
+        if kind == "schedule" and not SCHEDULE_RE.fullmatch(default):
+            raise ManifestError(f"{where}.default is not a schedule")
+        if kind == "choice" and default not in choices:
+            raise ManifestError(f"{where}.default is not one of its choices")
+        if kind == "lines":
+            raise ManifestError(f"{where}: a lines question takes no default")
+    required = _bool(t.get("required", False), f"{where}.required")
+    if kind == "schedule" and not default:
+        raise ManifestError(f"{where}: a schedule question needs a default")
+    return Question(
+        name=name,
+        type=kind,
+        label=_text(t["label"], f"{where}.label", LABEL_MAX),
+        hint=_text(t.get("hint", ""), f"{where}.hint", HINT_MAX, empty=True),
+        required=required,
+        default=default,
+        choices=choices,
+    )
+
+
+def _limits(raw: object) -> dict:
+    t = _fields(raw, "limits", _LIMITS, frozenset())
+    out = dict(LIMIT_DEFAULTS)
+    for key, value in t.items():
+        lo, hi = _LIMIT_BOUNDS[key]
+        if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
+            raise ManifestError(f"limits.{key} must be a whole number from {lo} to {hi}")
+        out[key] = value
+    return out
+
+
+def _instructions(data: bytes, questions: tuple[Question, ...]) -> str:
+    if len(data) > INSTRUCTIONS_MAX_BYTES:
+        raise ManifestError("the instructions are too large")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ManifestError("the instructions are not UTF-8 text") from None
+    if not text.strip():
+        raise ManifestError("the instructions are empty")
+    slots = set(SLOT_RE.findall(text))
+    names = {q.name for q in questions if q.type != "schedule"}
+    unknown = sorted(slots - names)
+    if unknown:
+        raise ManifestError(f"the instructions use {unknown[0]!r}, which is not a question")
+    unused = sorted(names - slots)
+    if unused:
+        raise ManifestError(f"the instructions never use the answer to {unused[0]!r}")
+    if "{{" in SLOT_RE.sub("", text):
+        raise ManifestError("the instructions hold a malformed {{slot}}")
+    return text.strip() + "\n"
+
+
+def parse(data: bytes, instructions: bytes, *, is_bundled: bool = False) -> Definition:
+    """Definition bytes → `Definition`, or `ManifestError`."""
+    if len(data) > MANIFEST_MAX_BYTES:
+        raise ManifestError("the definition is too large")
+    try:
+        doc = tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        raise ManifestError(f"not valid TOML ({type(e).__name__})") from None
+    d = _fields(doc, "definition", _TOP, _TOP_REQUIRED)
+    contract = d["contract"]
+    if not isinstance(contract, int) or isinstance(contract, bool):
+        raise ManifestError("contract must be an integer")
+    if contract > CONTRACT_CURRENT:
+        raise ManifestError("this workflow needs a newer BattleLab (contract too new)")
+    if contract != CONTRACT_CURRENT:
+        raise ManifestError("contract is not one this build reads")
+    wid = d["id"]
+    if not isinstance(wid, str) or not ID_RE.fullmatch(wid):
+        raise ManifestError("id must be a lowercase id")
+    raw_q = d["questions"]
+    if not isinstance(raw_q, list) or not raw_q or len(raw_q) > QUESTIONS_MAX:
+        raise ManifestError(f"questions must list 1 to {QUESTIONS_MAX} questions")
+    questions = tuple(_question(r, i) for i, r in enumerate(raw_q))
+    names = [q.name for q in questions]
+    if len(set(names)) != len(names):
+        raise ManifestError("two questions share a name")
+    if sum(1 for q in questions if q.type == "schedule") != 1:
+        # P1a: a workflow runs on a schedule, and the operator is asked for exactly one.
+        raise ManifestError("a workflow asks for exactly one schedule")
+    requires = d.get("requires", [])
+    if not isinstance(requires, list) or len(set(requires)) != len(requires):
+        raise ManifestError("requires must be a list of distinct names")
+    unattended = _bool(d.get("unattended_tools", False), "unattended_tools")
+    if unattended and not is_bundled:
+        # Running with permission prompts off is a grant only a bundled, reviewed definition may
+        # ask for, and only once the operator approved it for that definition (#2604).
+        raise ManifestError("unattended_tools is not available to this definition")
+    return Definition(
+        id=wid,
+        title=_text(d["title"], "title", TITLE_MAX),
+        summary=_text(d["summary"], "summary", SUMMARY_MAX),
+        category=_member(d["category"], "category", CATEGORIES),
+        runs_as=_member(d["runs_as"], "runs_as", RUNS_AS),
+        requires=tuple(_member(r, "requires", REQUIREMENTS) for r in requires),
+        first_run=_bool(d.get("first_run", False), "first_run"),
+        unattended_tools=unattended,
+        questions=questions,
+        limits=_limits(d.get("limits", {})),
+        instructions=_instructions(instructions, questions),
+        digest=hashlib.sha256(data + b"\0" + instructions).hexdigest()[:32],
+    )
+
+
+def bundled() -> list[Definition]:
+    """The first-party definitions shipped in the package, in file-name order. A broken bundled
+    definition is a release defect and raises. Read once: the package's files don't change
+    under a running app, and a list of workflows asks for a definition per row."""
+    return list(_bundled())
+
+
+@functools.lru_cache(maxsize=1)
+def _bundled() -> tuple[Definition, ...]:
+    out: list[Definition] = []
+    root = resources.files(__package__).joinpath("first_party")
+    for entry in sorted(root.iterdir(), key=lambda e: e.name):
+        if not entry.name.endswith(".toml"):
+            continue
+        text = root.joinpath(entry.name[: -len(".toml")] + ".md")
+        d = parse(entry.read_bytes(), text.read_bytes(), is_bundled=True)
+        if f"{d.id}.toml" != entry.name or any(o.id == d.id for o in out):
+            raise ManifestError(f"bundled definition {entry.name} is misnamed or duplicated")
+        out.append(d)
+    return tuple(out)
+
+
+def get(definition_id: object) -> Definition | None:
+    for d in bundled():
+        if d.id == definition_id:
+            return d
+    return None
+
+
+# ---- answers ------------------------------------------------------------------------------------
+
+
+def _answer_text(value: object, label: str, cap: int) -> str:
+    if not isinstance(value, str):
+        raise AnswerError(f"“{label}” needs text")
+    text = " ".join(value.split())
+    if len(text) > cap:
+        raise AnswerError(f"“{label}” is longer than {cap} characters")
+    if not text.isprintable():
+        raise AnswerError(f"“{label}” must be printable text")
+    if "{{" in text or "}}" in text:
+        raise AnswerError(f"“{label}” can't contain {{{{ or }}}}")
+    return text
+
+
+def resolve_answers(defn: Definition, raw: object) -> dict:
+    """The operator's answers, validated against the definition's questions and normalized.
+    Unknown names are refused; a question left out takes its default."""
+    if not isinstance(raw, dict):
+        raise AnswerError("answers must be an object")
+    unknown = sorted(set(raw) - {q.name for q in defn.questions})
+    if unknown:
+        raise AnswerError(f"{unknown[0]!r} is not a question of this workflow")
+    out: dict = {}
+    for q in defn.questions:
+        value = raw.get(q.name)
+        if q.type == "lines":
+            if isinstance(value, str):
+                value = value.splitlines()
+            if value is None:
+                value = []
+            if not isinstance(value, list):
+                raise AnswerError(f"“{q.label}” needs a list")
+            lines = [_answer_text(v, q.label, LINE_MAX) for v in value]
+            lines = [v for v in lines if v]
+            if len(lines) > LINES_MAX:
+                raise AnswerError(f"“{q.label}” takes at most {LINES_MAX} lines")
+            if q.required and not lines:
+                raise AnswerError(f"“{q.label}” needs an answer")
+            out[q.name] = lines
+            continue
+        if value is None or (isinstance(value, str) and not value.strip()):
+            value = q.default
+        text = _answer_text(value, q.label, TEXT_ANSWER_MAX)
+        if q.required and not text:
+            raise AnswerError(f"“{q.label}” needs an answer")
+        if q.type == "choice" and text and text not in q.choices:
+            raise AnswerError(f"“{q.label}” must be one of its choices")
+        if q.type == "schedule" and not SCHEDULE_RE.fullmatch(text):
+            raise AnswerError(f"“{q.label}” is not a schedule BattleLab offers")
+        out[q.name] = text
+    return out
+
+
+def schedule_of(defn: Definition, answers: dict) -> dict:
+    """The automation cadence for the resolved schedule answer."""
+    q = next(q for q in defn.questions if q.type == "schedule")
+    m = SCHEDULE_RE.fullmatch(answers[q.name])
+    if m is None:  # resolve_answers admitted it; a stored answer from another build
+        raise AnswerError(f"“{q.label}” is not a schedule BattleLab offers")
+    if m.group("dt"):
+        return {"kind": "daily", "time": f"{m.group('dt')}:{m.group('dm')}"}
+    if m.group("day"):
+        return {
+            "kind": "weekly",
+            "days": [m.group("day")],
+            "time": f"{m.group('wt')}:{m.group('wm')}",
+        }
+    return {"kind": "interval", "every": 1, "unit": "hours"}
+
+
+def render(instructions: str, defn: Definition, answers: dict) -> str:
+    """The run's first message: the instruction text with every slot filled from the answers."""
+
+    def fill(m: re.Match) -> str:
+        value = answers.get(m.group(1))
+        if isinstance(value, list):
+            return "\n".join(f"- {v}" for v in value) if value else "(none given)"
+        return value if value else "(none given)"
+
+    return SLOT_RE.sub(fill, instructions)

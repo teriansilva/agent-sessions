@@ -35,6 +35,12 @@ export const remoteRoomBotPath = (peerId: string, roomId: string, botId: string)
 /** Library → Webhooks (#2221): list/create at the root, one webhook at `webhookApiPath(id)`. */
 export const WEBHOOKS_API = "/api/webhooks";
 export const webhookApiPath = (id: string) => `${WEBHOOKS_API}/${encodeURIComponent(id)}`;
+/** Workflows (#2604): definitions, a no-write preview and install at the root; one workflow at
+ *  `workflowApiPath(id)`. */
+export const WORKFLOWS_API = "/api/workflows";
+export const WORKFLOW_DEFINITIONS_API = `${WORKFLOWS_API}/definitions`;
+export const WORKFLOW_PREVIEW_API = `${WORKFLOWS_API}/preview`;
+export const workflowApiPath = (id: string) => `${WORKFLOWS_API}/${encodeURIComponent(id)}`;
 
 /** `GET` — Library → Actions (#2248 P1): every action an automation can take, with its manifest
  *  facts, what it needs and how many automations use it. Read-only; the wizard picks from it too. */

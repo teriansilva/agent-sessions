@@ -1,0 +1,34 @@
+# A bundled workflow definition (#2604). Data only: every value is a member of a set in
+# workflows/manifest.py, and an unknown field anywhere refuses it. The instructions are in the
+# file beside this one.
+contract = 1
+id = "keep-a-report-up-to-date"
+title = "Keep a report up to date"
+summary = "Researches a topic on the web on a schedule and updates one report with sources."
+category = "research"
+runs_as = "session"
+requires = ["api_agent"]
+first_run = true
+
+[[questions]]
+name = "topic"
+type = "text"
+label = "What is the report about?"
+required = true
+
+[[questions]]
+name = "when"
+type = "schedule"
+label = "How often should I update it?"
+default = "weekly mon 07:00"
+
+[[questions]]
+name = "focus"
+type = "text"
+label = "Anything to focus on?"
+hint = "Optional."
+
+[limits]
+max_runs_per_day = 4
+pause_after_failures = 3
+max_run_minutes = 45

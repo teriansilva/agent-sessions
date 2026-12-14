@@ -91,6 +91,11 @@ describe("activeSection", () => {
     ["/library/artifacts/5449-5592-2107-4372", "artifacts"],
     ["/library/artifactsx", null],
     ["/artifacts/5449-5592-2107-4372/", null],
+    // #2604: Workflows owns its subtree (a setup form, one workflow).
+    ["/workflows", "workflows"],
+    ["/workflows/new/watch-a-price", "workflows"],
+    ["/workflows/02cdbcc4017e08eb", "workflows"],
+    ["/workflowsx", null],
     ["/library/webhooks", "webhooks"],
     ["/library/webhooks/new", "webhooks"],
     ["/library/webhooks/0a1b2c3d4e5f6a7b", "webhooks"],
@@ -206,6 +211,7 @@ describe("SectionNav", () => {
     const menu = await screen.findByRole("menu", { name: "Library menu" });
     const items = within(menu).getAllByRole("menuitem");
     expect(items.map((i) => [i.textContent, i.getAttribute("href")])).toEqual([
+      ["Workflows", "/workflows"],
       ["Prompt Templates", "/templates"],
       ["Variables", "/library/variables"],
       // #2163: third-party MCP servers, beside the Variables their credentials live in.
@@ -223,7 +229,7 @@ describe("SectionNav", () => {
       ["Playbooks", "/library/playbooks"],
       ["Mission plans", "/library/mission-plans"],
     ]);
-    expect(items[8]).toHaveAttribute("aria-current", "page");
+    expect(items[9]).toHaveAttribute("aria-current", "page");
   });
 
   test("Sessions points at the last session route, not always at the landing", () => {

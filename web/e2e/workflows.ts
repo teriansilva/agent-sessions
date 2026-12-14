@@ -1,0 +1,298 @@
+/** A small, STATEFUL stand-in for `/api/workflows` (#2604), shaped like `routes/workflows.py`.
+ *
+ *  Stateful because the flows under test are sequences: a preview that writes nothing, an install
+ *  bound to that preview's digest, then the list and the workflow's page. Like the server, an
+ *  install is identified by its `request_id` (the same one twice is one workflow) and refuses a
+ *  digest it did not hand out. Every request is recorded, so a spec asserts what the page SENT.
+ *  Register it AFTER `mockAutomations` (the later route wins). */
+import type { Page, Route } from "@playwright/test";
+
+import { WORKFLOWS_API } from "../src/lib/apiPaths";
+
+type Json = Record<string, unknown>;
+
+export const ENGINES = [{ id: "claude-api", label: "Claude Code (API)" }];
+const LIMITS = { max_runs_per_day: 24, pause_after_failures: 3, max_run_minutes: 30 };
+
+export const PRICE = {
+  id: "watch-a-price",
+  title: "Watch a price",
+  summary: "Checks products or pages, keeps the price history and marks price drops in its report.",
+  category: "monitoring",
+  runs_as: "session",
+  first_run: true,
+  questions: [
+    { name: "targets", type: "lines", label: "What should I watch?", required: true, hint: "Product pages or search terms, one per line." },
+    { name: "when", type: "schedule", label: "How often?", required: false, default: "daily 08:00" },
+    {
+      name: "drop",
+      type: "choice",
+      label: "Which price drop should the report mark?",
+      required: false,
+      default: "5 percent or more",
+      choices: ["Any drop", "5 percent or more", "10 percent or more", "20 percent or more"],
+    },
+  ],
+  limits: LIMITS,
+};
+export const REPORT = {
+  id: "keep-a-report-up-to-date",
+  title: "Keep a report up to date",
+  summary: "Researches a topic on the web on a schedule and updates one report with sources.",
+  category: "research",
+  runs_as: "session",
+  first_run: true,
+  questions: [
+    { name: "topic", type: "text", label: "What is the report about?", required: true },
+    { name: "when", type: "schedule", label: "How often should I update it?", required: false, default: "weekly mon 07:00" },
+    { name: "focus", type: "text", label: "Anything to focus on?", required: false, hint: "Optional." },
+  ],
+  limits: { ...LIMITS, max_runs_per_day: 4 },
+};
+
+export const NEEDS = [
+  {
+    code: "api_agent",
+    title: "Needs an API agent that can start unattended",
+    detail: "No signed-in agent can run a workflow yet.",
+    fix: "agents",
+  },
+  {
+    code: "project_root",
+    title: "Needs a place for projects",
+    detail: "BattleLab has no projects folder configured, so it cannot create this workflow's folder.",
+    fix: "project_roots",
+  },
+];
+
+export interface FakeWorkflow extends Json {
+  id: string;
+  title: string;
+  state: string;
+  status: string;
+  first_run: string;
+  answers: Json;
+}
+
+export function workflow(over: Json = {}): FakeWorkflow {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    id: "02cdbcc4017e08eb",
+    definition_id: PRICE.id,
+    title: PRICE.title,
+    state: "ready",
+    status: "on",
+    error: "",
+    engine: "claude-api",
+    project_id: "p-e100413e",
+    automation_id: "7ffec9a6d0214521",
+    folder: "/home/operator/projects/watch-a-price-02cdbcc4",
+    trigger: { kind: "schedule", cadence: { kind: "daily", time: "08:00" }, tz: "Europe/Berlin" },
+    paused_reason: "",
+    next_run_at: now + 20 * 3600,
+    first_run: "",
+    latest: null,
+    drift: null,
+    limits: LIMITS,
+    created_at: now - 3600,
+    answers: { targets: ["gpu 5080"], when: "daily 08:00", drop: "5 percent or more" },
+    definition: PRICE,
+    parts: [],
+    in_progress: false,
+    ...over,
+  } as FakeWorkflow;
+}
+
+function cadence(when: string): Json {
+  const [every, a, b] = when.split(" ");
+  if (every === "hourly") return { kind: "interval", every: 1, unit: "hours" };
+  if (every === "weekly") return { kind: "weekly", days: [a], time: b };
+  return { kind: "daily", time: a };
+}
+
+function lines(defn: typeof PRICE, body: Json): string[] {
+  const answers = (body.answers ?? {}) as Json;
+  const when = String(answers.when ?? defn.questions[1].default);
+  const c = cadence(when);
+  const words =
+    c.kind === "interval" ? "Every 1 hours" : c.kind === "weekly" ? `Every ${a(c)} at ${c.time}` : `Every day at ${c.time}`;
+  return [
+    `Create a project “${defn.title}” in /home/operator/projects/${defn.id}-0000beef.`,
+    `Start a session: Claude Code (API), in that folder. ${words}.`,
+    "The session asks before it uses a tool. Permission bypass: off.",
+    `At most ${defn.limits.max_runs_per_day} runs a day. It pauses after 3 failures in a row. A run is stopped after 30 minutes. Tokens per run are not limited.`,
+    ...(body.run_now === false ? [] : ["Run once now, then on its schedule."]),
+  ];
+}
+const a = (c: Json) => String((c.days as string[])[0]);
+
+/** The digest the fake binds a preview to: everything the confirmation covers, as text. */
+const digest = (body: Json) =>
+  `d-${JSON.stringify([body.definition_id, body.answers, body.engine ?? "", body.run_now ?? true])}`;
+
+export interface WorkflowFake {
+  workflows: FakeWorkflow[];
+  requests: { method: string; path: string; body: Json | null }[];
+  /** Definitions carry these needs (the "can't be set up yet" state). */
+  needs: Json[];
+  /** Fail the next list read with this status. */
+  failList: number;
+  /** Hold every install this long, so a second click lands while the first is in flight. */
+  installDelayMs: number;
+  /** What a Remove answers for a workflow with a run in progress. */
+  activeSession: string | null;
+}
+
+export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): Promise<WorkflowFake> {
+  const fake: WorkflowFake = {
+    workflows: initial.map((w) => ({ ...w })),
+    requests: [],
+    needs: [],
+    failList: 0,
+    installDelayMs: 0,
+    activeSession: null,
+  };
+  const byRequest = new Map<string, FakeWorkflow>();
+  const defs = [REPORT, PRICE];
+  const prefix = new RegExp(`^${WORKFLOWS_API}`);
+  await page.route(new RegExp(`${WORKFLOWS_API}(/[^?]*)?(\\?.*)?$`), async (route: Route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname.replace(prefix, "");
+    const method = req.method();
+    const body = (req.postDataJSON?.() ?? null) as Json | null;
+    fake.requests.push({ method, path, body });
+    const json = (status: number, payload: unknown) => route.fulfill({ status, json: payload });
+    const parts = path.split("/").filter(Boolean);
+    const now = Math.floor(Date.now() / 1000);
+    const preview = (b: Json) => {
+      const defn = defs.find((d) => d.id === b.definition_id)!;
+      const ready = fake.needs.length === 0;
+      return {
+        definition: defn,
+        answers: b.answers,
+        ready,
+        needs: fake.needs,
+        engines: ready ? ENGINES : [],
+        run_now: b.run_now !== false,
+        ...(ready
+          ? {
+              engine: "claude-api",
+              project: { name: defn.title, folder: `/home/operator/projects/${defn.id}-0000beef` },
+              lines: lines(defn as typeof PRICE, b),
+              bound_digest: digest(b),
+            }
+          : {}),
+      };
+    };
+
+    if (parts[0] === "definitions" && method === "GET")
+      return json(200, {
+        definitions: defs.map((d) => ({ ...d, needs: fake.needs })),
+        engines: fake.needs.length ? [] : ENGINES,
+      });
+    if (parts[0] === "preview" && parts.length === 1 && method === "POST") {
+      if (!defs.some((d) => d.id === body?.definition_id)) return json(404, { detail: "no such workflow" });
+      return json(200, preview(body!));
+    }
+    if (!parts.length && method === "GET") {
+      if (fake.failList) {
+        const status = fake.failList;
+        fake.failList = 0;
+        return json(status, { detail: "the workflows store is busy" });
+      }
+      return json(200, { workflows: fake.workflows });
+    }
+    if (!parts.length && method === "POST") {
+      if (fake.installDelayMs) await new Promise((r) => setTimeout(r, fake.installDelayMs));
+      const b = body!;
+      if (b.consent !== true || b.bound_digest !== digest(b))
+        return json(409, {
+          detail: "what this workflow would do changed since you read it — review it again",
+          preview: preview(b),
+        });
+      const rid = String(b.request_id);
+      let w = byRequest.get(rid);
+      if (!w) {
+        const defn = defs.find((d) => d.id === b.definition_id)!;
+        const answers = b.answers as Json;
+        const runNow = b.run_now !== false;
+        w = workflow({
+          id: `${(fake.workflows.length + 1).toString(16).padStart(4, "0")}c0ffee123456`,
+          definition_id: defn.id,
+          title: defn.title,
+          definition: defn,
+          answers,
+          trigger: { kind: "schedule", cadence: cadence(String(answers.when ?? "daily 08:00")), tz: "Europe/Berlin" },
+          first_run: runNow ? "started" : "",
+          latest: runNow
+            ? { run_id: "run-1", at: now, result_class: "pending", reason: "", session_key: "claude-api:first-run", result: null }
+            : null,
+          created_at: now,
+        });
+        byRequest.set(rid, w);
+        fake.workflows.push(w);
+      }
+      return json(201, w);
+    }
+    const w = fake.workflows.find((x) => x.id === parts[0]);
+    if (!w) return json(404, { detail: "no such workflow" });
+    if (parts.length === 1 && method === "GET") return json(200, w);
+    if (parts.length === 1 && method === "DELETE") {
+      fake.workflows = fake.workflows.filter((x) => x !== w);
+      return json(200, {
+        removed: true,
+        kept: { project_id: w.project_id, folder: w.folder },
+        active_session: fake.activeSession,
+      });
+    }
+    if (parts[1] === "preview" && method === "POST") {
+      const b = { definition_id: w.definition_id, answers: body?.answers, run_now: false };
+      const defn = defs.find((d) => d.id === w.definition_id)!;
+      return json(200, {
+        answers: body?.answers,
+        lines: lines(defn as typeof PRICE, b).slice(1),
+        bound_digest: digest(b),
+      });
+    }
+    if (parts.length === 1 && method === "PATCH") {
+      const b = { definition_id: w.definition_id, answers: body?.answers, run_now: false };
+      if (body?.consent !== true || body.bound_digest !== digest(b))
+        return json(409, { detail: "what this workflow would do changed since you read it — review it again" });
+      w.answers = body.answers as Json;
+      w.trigger = { kind: "schedule", cadence: cadence(String(w.answers.when)), tz: "Europe/Berlin" };
+      return json(200, w);
+    }
+    if (parts[1] === "confirm" && method === "POST") {
+      const drift = w.drift as Json | null;
+      if (!drift || body?.scope_digest !== drift.scope_digest)
+        return json(409, { detail: "what this automation would do changed since you read it — review it again" });
+      w.drift = null;
+      w.status = "on";
+      return json(200, w);
+    }
+    if (parts[1] === "continue" && method === "POST") {
+      w.state = "ready";
+      w.status = "on";
+      w.error = "";
+      w.parts = (w.parts as Json[]).map((p) => ({ ...p, state: "done" }));
+      w.first_run = "started";
+      return json(200, w);
+    }
+    if (parts[1] === "pause" && method === "POST") {
+      w.status = "paused";
+      w.next_run_at = null;
+      return json(200, w);
+    }
+    if (parts[1] === "resume" && method === "POST") {
+      w.status = "on";
+      w.next_run_at = now + 3600;
+      return json(200, w);
+    }
+    if (parts[1] === "run" && method === "POST") {
+      w.latest = { run_id: "run-now", at: now, result_class: "pending", reason: "", session_key: "claude-api:run-now", result: null };
+      return json(202, w);
+    }
+    return json(405, { detail: `unmocked ${method} ${path}` });
+  });
+  return fake;
+}

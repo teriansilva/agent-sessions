@@ -1,0 +1,972 @@
+"""Install, change and remove a workflow (#2604). Blocking unless a function is ``async``.
+
+A workflow is installed in ONE confirmation that spans several stores. Nothing here stores or
+validates an automation or a project itself: every object is created through its own store's
+functions, the ones the Library pages call, so the installer cannot create something those pages
+would refuse.
+
+**The operation.** An install is identified by the client's ``request_id``. Its steps are
+journaled in `store` (intent before effect, outcome after). One worker at a time advances it,
+under an exclusive ``flock`` held from before a step's lookup until after its outcome row. The
+kernel releases that lock only when the worker finishes or its process dies, so there is no lease
+that could expire under a living worker.
+
+**Finding an object again.** Target stores mint their own ids, so a crash between a target's
+commit and the outcome row leaves an object the journal does not name. Each is found by the
+install's own key: the folder's name ends in the install's suffix, the project is the one that
+owns that folder, and the automation is the one whose action starts in that folder.
+
+**The first run** is launched at most once per install. A launch intent without an outcome is
+looked up in the automation's runs; when none is found it is reported as ``uncertain`` and never
+launched again from here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import time
+
+from .. import automation_runner, automations_store, project_dirs, projects, sessionlock
+from .. import automations as model
+from . import manifest, store
+
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+#: Words a client reads for a workflow whose automation is gone.
+MISSING = "Its automation was deleted in Library → Automations."
+
+
+class WorkflowError(Exception):
+    """A refusal with an HTTP status and optional fields for the client (a fresh preview)."""
+
+    def __init__(self, message: str, status: int = 400, **extra) -> None:
+        super().__init__(message)
+        self.status = status
+        self.extra = extra
+
+
+def _crash_point(_name: str) -> None:
+    """A named point between two effects. Tests replace it to stop an install exactly there."""
+
+
+def _routes():
+    # At call time: the routes package imports the app's wiring, which reaches this package.
+    from ..routes import automations as aroutes
+
+    return aroutes
+
+
+def _digest(*parts: object) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:32]
+
+
+def workflow_id(request_id: str) -> str:
+    return hashlib.sha256(request_id.encode()).hexdigest()[:16]
+
+
+def _slug(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "workflow"
+
+
+# ---- what a definition needs --------------------------------------------------------------------
+
+
+def unattended_engines() -> list[dict]:
+    """The API agents an automation may start right now, in roster order."""
+    out = []
+    ms = automation_runner._structured()
+    for eid in automation_runner.engines.engine_ids():
+        prov = automation_runner.engines.get(eid)
+        if prov is None or not ms.is_api(prov):
+            continue
+        try:
+            ok, _why = automation_runner.target_state(eid)
+        except Exception:  # noqa: BLE001 — an agent that cannot answer is not offered
+            ok = False
+        if ok:
+            label = getattr(getattr(prov.manifest, "identity", None), "label", eid)
+            out.append({"id": eid, "label": label})
+    return out
+
+
+def needs(defn: manifest.Definition, engines: list[dict] | None = None) -> list[dict]:
+    """What is missing before this definition can be set up, each with where to fix it."""
+    out = []
+    engines = unattended_engines() if engines is None else engines
+    if "api_agent" in defn.requires and not engines:
+        out.append(
+            {
+                "code": "api_agent",
+                "title": "Needs an API agent that can start unattended",
+                "detail": "No signed-in agent can run a workflow yet.",
+                "fix": "agents",
+            }
+        )
+    if not project_dirs.project_roots():
+        out.append(
+            {
+                "code": "project_root",
+                "title": "Needs a place for projects",
+                "detail": "BattleLab has no projects folder configured, so it cannot create "
+                "this workflow's folder.",
+                "fix": "project_roots",
+            }
+        )
+    return out
+
+
+def definitions() -> dict:
+    engines = unattended_engines()
+    return {
+        "definitions": [{**d.public(), "needs": needs(d, engines)} for d in manifest.bundled()],
+        "engines": engines,
+    }
+
+
+# ---- the automation a workflow becomes -----------------------------------------------------------
+
+
+def _body(
+    defn: manifest.Definition,
+    answers: dict,
+    instructions: str,
+    engine: str,
+    folder: str,
+    limits: dict,
+) -> dict:
+    return {
+        "name": defn.title,
+        "trigger": {
+            "kind": "schedule",
+            "cadence": manifest.schedule_of(defn, answers),
+            "tz": model.host_timezone(),
+        },
+        "action": {
+            "kind": "start_session",
+            "engine": engine,
+            "model": None,
+            "folder": folder,
+            # Off unless the bundled definition asks for it, which needs the operator's own
+            # recorded approval for that definition (#2604). No bundled definition asks today.
+            "bypass": bool(defn.unattended_tools),
+            "message": {"text": manifest.render(instructions, defn, answers)},
+            "close_when_done": True,
+        },
+        "policy": {
+            "concurrency": "skip",
+            "max_runs_per_day": limits["max_runs_per_day"],
+            "pause_after_failures": limits["pause_after_failures"],
+        },
+    }
+
+
+def _scope(body: dict) -> tuple[dict, dict, list[str], str]:
+    """``(config, scope, lines, digest)`` for an automation body, without saving anything."""
+    r = _routes()
+    try:
+        config = model.validate_config(body, now=time.time())
+        pins = model.compute_pins(config)
+        if (pins.get("cwd") or {}).get("missing"):
+            # Before the install made it, the folder is pinned as the path it WILL have. The
+            # consent then matches the automation's own scope once the folder exists, and a
+            # symlink planted at that name in between resolves elsewhere and is refused.
+            folder = config["action"]["folder"]
+            pins = {**pins, "cwd": {"path": folder, "real": os.path.realpath(folder)}}
+        scope = model.scope_of(config, pins)
+    except (model.AutomationError, model.PinsUnavailable) as e:
+        raise WorkflowError(str(e), getattr(e, "status", 400)) from None
+    return config, scope, r.scope_lines(scope, config), r.scope_digest(scope)
+
+
+def _limit_line(limits: dict) -> str:
+    return (
+        f"A run is stopped after {limits['max_run_minutes']} minutes. "
+        "Tokens per run are not limited."
+    )
+
+
+def _resolve(body: dict) -> dict:
+    """Everything a preview and an install agree on, from the request alone. Writes nothing."""
+    if not isinstance(body, dict):
+        raise WorkflowError("expected an object")
+    defn = manifest.get(body.get("definition_id"))
+    if defn is None:
+        raise WorkflowError("unknown workflow", 404)
+    rid = body.get("request_id")
+    if not isinstance(rid, str) or not REQUEST_ID_RE.fullmatch(rid):
+        raise WorkflowError("request_id must be 8 to 64 letters, digits, - or _")
+    try:
+        answers = manifest.resolve_answers(defn, body.get("answers", {}))
+    except manifest.AnswerError as e:
+        raise WorkflowError(str(e), 422) from None
+    run_now = body.get("run_now", defn.first_run)
+    if not isinstance(run_now, bool):
+        raise WorkflowError("run_now must be true or false")
+    engines = unattended_engines()
+    missing = needs(defn, engines)
+    wid = workflow_id(rid)
+    out: dict = {
+        "definition": defn,
+        "request_id": rid,
+        "id": wid,
+        "answers": answers,
+        "run_now": run_now and defn.first_run,
+        "engines": engines,
+        "needs": missing,
+    }
+    if missing:
+        return out
+    engine = body.get("engine") or engines[0]["id"]
+    if engine not in {e["id"] for e in engines}:
+        raise WorkflowError("that agent can't run a workflow right now", 422)
+    root = project_dirs.project_roots()[0]
+    folder = os.path.join(root, f"{_slug(defn.title)}-{wid[:8]}")
+    automation = _body(defn, answers, defn.instructions, engine, folder, defn.limits)
+    config, _scope_, lines, scope_digest = _scope(automation)
+    out.update(
+        engine=engine,
+        root=root,
+        folder=folder,
+        automation=automation,
+        config=config,
+        scope_digest=scope_digest,
+        lines=[
+            f"Create a project “{defn.title}” in {folder}.",
+            *lines,
+            _limit_line(defn.limits),
+            *(["Run once now, then on its schedule."] if out["run_now"] else []),
+        ],
+        inputs_digest=_digest(defn.digest, answers, engine, out["run_now"]),
+        bound_digest=_digest(
+            defn.digest, answers, defn.instructions, engine, folder, scope_digest, out["run_now"]
+        ),
+    )
+    return out
+
+
+def _preview_public(res: dict) -> dict:
+    defn = res["definition"]
+    out = {
+        "definition": defn.public(),
+        "answers": res["answers"],
+        "ready": not res["needs"],
+        "needs": res["needs"],
+        "engines": res["engines"],
+        "run_now": res["run_now"],
+    }
+    if not res["needs"]:
+        out.update(
+            engine=res["engine"],
+            project={"name": defn.title, "folder": res["folder"]},
+            lines=res["lines"],
+            bound_digest=res["bound_digest"],
+        )
+    return out
+
+
+def preview(body: dict) -> dict:
+    """What setting this workflow up would create and do. Writes nothing."""
+    return _preview_public(_resolve(body))
+
+
+# ---- the operation's lock -----------------------------------------------------------------------
+
+
+def _try_lock(wid: str) -> int | None:
+    """The operation's exclusive lock, or ``None`` while another worker holds it."""
+    path = sessionlock.lock_dir() / f"workflow-{wid}.lock"
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _held(wid: str) -> bool:
+    fd = _try_lock(wid)
+    if fd is None:
+        return True
+    os.close(fd)
+    return False
+
+
+# ---- the steps ----------------------------------------------------------------------------------
+
+
+def _find_project(folder: str) -> str | None:
+    for pid, p in projects.load().items():
+        if folder in p.folders:
+            return pid
+    return None
+
+
+def _find_automation(folder: str) -> dict | None:
+    for row in automations_store.list_all():
+        action = (row.get("config") or {}).get("action") or {}
+        if action.get("kind") == "start_session" and action.get("folder") == folder:
+            return row
+    return None
+
+
+def _config_digest(row: dict) -> str:
+    return _digest(row.get("config"))
+
+
+def _steps(wid: str) -> dict:
+    """Advance the install through enablement. The caller holds the operation's lock. A refusal
+    leaves the workflow ``partial`` with its reason; whatever already exists stays and is adopted
+    by the next attempt."""
+    wf = store.get(wid)
+    if wf["state"] == "removed":
+        raise WorkflowError("this workflow was removed", 409)
+    if wf["state"] == "ready":
+        return wf
+    wf = store.update(wid, state="installing", error="")
+    defn = manifest.get(wf["definition_id"])
+    try:
+        if defn is None:
+            raise WorkflowError("this BattleLab no longer ships that workflow", 409)
+        journal = store.steps(wid)
+        r = _routes()
+
+        # 1. The folder. Its name carries the install's suffix, so it is this install's own.
+        folder = wf["folder"]
+        if journal.get("folder", {}).get("state") != "done":
+            if "folder" not in journal:
+                if os.path.lexists(folder):
+                    # `create_project_dir` would reuse it. Without this install's intent row,
+                    # nothing says the folder is ours.
+                    raise WorkflowError(
+                        "a folder with this workflow's name already exists; start the setup again",
+                        409,
+                    )
+                store.intend(wid, "folder")
+            made = project_dirs.create_project_dir(wf["root"], os.path.basename(folder))
+            _crash_point("folder:created")
+            if made != folder:
+                raise WorkflowError("the projects folder moved during setup", 409)
+            store.done(wid, "folder", folder)
+
+        # 2. The project: found again by its folder (a folder has at most one project).
+        if journal.get("project", {}).get("state") != "done":
+            store.intend(wid, "project")
+            pid = _find_project(folder)
+            if pid is None:
+                pid = projects.create(defn.title, default_folder=folder).id
+            _crash_point("project:created")
+            wf = store.update(wid, project_id=pid)
+            store.done(wid, "project", pid)
+
+        # 3. The automation: found again by the folder its action starts in.
+        if journal.get("automation", {}).get("state") != "done":
+            store.intend(wid, "automation")
+            row = _find_automation(folder)
+            if row is None:
+                body = _body(
+                    defn, wf["answers"], wf["instructions"], wf["engine"], folder, wf["limits"]
+                )
+                row = automations_store.get(r._create(body)["id"])
+            _crash_point("automation:created")
+            wf = store.update(wid, automation_id=row["id"], config_digest=_config_digest(row))
+            store.done(wid, "automation", row["id"])
+
+        # 4. Enabled, under the consent the operator gave for exactly this scope.
+        if journal.get("enable", {}).get("state") != "done":
+            store.intend(wid, "enable")
+            row = automations_store.get(wf["automation_id"])
+            if not row["enabled"]:
+                r._enable(
+                    row["id"],
+                    {
+                        "revision": row["revision"],
+                        "consent": True,
+                        "scope_digest": wf["scope_digest"],
+                    },
+                )
+            _crash_point("enable:done")
+            store.done(wid, "enable")
+    except (
+        WorkflowError,
+        model.AutomationError,
+        automations_store.StoreError,
+        projects.ProjectError,
+        project_dirs.ProjectDirError,
+    ) as e:
+        return store.update(wid, state="partial", error=str(e)[:300])
+    if not wf["run_now"]:
+        return store.update(wid, state="ready")
+    return store.get(wid)
+
+
+async def _first_run(wid: str, registry) -> dict:
+    """Launch the first run, at most once per install. The caller holds the operation's lock."""
+    wf = await asyncio.to_thread(store.get, wid)
+    journal = await asyncio.to_thread(store.steps, wid)
+    st = journal.get("first_run")
+    if st is None or st["state"] != "done":
+        if st is not None:
+            # An earlier worker meant to launch and recorded no outcome. Did it launch?
+            runs = await asyncio.to_thread(
+                automations_store.runs_since, wf["automation_id"], st["intent_at"] - 1
+            )
+            manual = [x for x in runs if x["trigger"] == "manual"]
+            if manual:
+                state, ref = "started", manual[-1]["id"]
+            else:
+                state, ref = "uncertain", ""
+        else:
+            await asyncio.to_thread(store.intend, wid, "first_run")
+            _crash_point("first_run:intent")
+            try:
+                run = await automation_runner.run_now(wf["automation_id"], registry=registry)
+                state, ref = "started", run["id"]
+            except automation_runner.RunRefused as e:
+                state, ref = "refused", e.detail[:200]
+            except automations_store.StoreError as e:
+                state, ref = "refused", str(e)[:200]
+            _crash_point("first_run:launched")
+        await asyncio.to_thread(store.done, wid, "first_run", ref)
+        await asyncio.to_thread(
+            lambda: store.update(
+                wid, first_run=state, first_run_id=ref if state == "started" else None
+            )
+        )
+    return await asyncio.to_thread(lambda: store.update(wid, state="ready"))
+
+
+#: Operations in flight. An operation is its own task, never the request's: a client that goes
+#: away cancels its request, not the install it started.
+_OPERATIONS: set[asyncio.Task] = set()
+
+
+async def _operate(wid: str, registry) -> bool:
+    """One worker's turn at the install. False when another worker holds the operation.
+
+    The lock is taken with no await between taking it and owning it, and it is released only
+    when the work under it has actually stopped: `_steps` runs in a thread that a cancellation
+    does not stop, so a cancelled operation hands the lock to that thread's completion instead of
+    releasing it under a worker that is still creating things."""
+    fd = _try_lock(wid)
+    if fd is None:
+        return False
+    steps = asyncio.ensure_future(asyncio.to_thread(_steps, wid))
+    try:
+        wf = await asyncio.shield(steps)
+        if wf["state"] == "installing" and wf["run_now"]:
+            await _first_run(wid, registry)
+    except BaseException:
+        if not steps.done():
+            held, fd = fd, None
+            steps.add_done_callback(lambda _f: os.close(held))
+        raise
+    finally:
+        if fd is not None:
+            os.close(fd)
+    return True
+
+
+async def advance(wid: str, registry) -> dict:
+    """Run the install as far as it goes. While another worker holds the operation it creates
+    nothing and reports ``in_progress``."""
+    task = asyncio.ensure_future(_operate(wid, registry))
+    _OPERATIONS.add(task)
+    task.add_done_callback(_OPERATIONS.discard)
+    ran = await asyncio.shield(task)
+    out = await asyncio.to_thread(one, wid)
+    return out if ran else {**out, "in_progress": True}
+
+
+async def install(body: dict, registry) -> dict:
+    res = await asyncio.to_thread(_resolve, body)
+    if res["needs"]:
+        raise WorkflowError("this workflow can't be set up yet", 409, preview=_preview_public(res))
+    if body.get("consent") is not True or body.get("bound_digest") != res["bound_digest"]:
+        raise WorkflowError(
+            "what this workflow would do changed since you read it — review it again",
+            409,
+            preview=_preview_public(res),
+        )
+    defn = res["definition"]
+    try:
+        wf, _created = await asyncio.to_thread(
+            store.begin,
+            {
+                "id": res["id"],
+                "request_id": res["request_id"],
+                "inputs_digest": res["inputs_digest"],
+                "definition_id": defn.id,
+                "definition_digest": defn.digest,
+                "title": defn.title,
+                "answers": res["answers"],
+                "instructions": defn.instructions,
+                "engine": res["engine"],
+                "limits": defn.limits,
+                "run_now": res["run_now"],
+                "root": res["root"],
+                "folder": res["folder"],
+                "scope_digest": res["scope_digest"],
+            },
+        )
+    except store.StoreError as e:
+        raise WorkflowError(str(e), e.status) from None
+    return await advance(wf["id"], registry)
+
+
+async def continue_install(wid: str, registry) -> dict:
+    wf = await asyncio.to_thread(store.get, wid)
+    if wf["state"] == "removed":
+        raise WorkflowError("this workflow was removed", 409)
+    return await advance(wid, registry)
+
+
+# ---- the public shape ----------------------------------------------------------------------------
+
+_STEP_LABELS = {
+    "folder": "Project folder",
+    "project": "Project",
+    "automation": "Schedule and instructions",
+    "enable": "Schedule switched on",
+    "first_run": "First run",
+}
+
+
+def _parts(wf: dict, journal: dict) -> list[dict]:
+    out = []
+    for step in store.STEPS:
+        if step == "first_run" and not wf["run_now"]:
+            continue
+        st = journal.get(step)
+        state = "done" if st and st["state"] == "done" else "started" if st else "todo"
+        out.append({"step": step, "label": _STEP_LABELS[step], "state": state})
+    return out
+
+
+def _drift(wf: dict, row: dict | None, defn: manifest.Definition | None) -> dict | None:
+    if row is None:
+        return {"part": "automation", "detail": MISSING, "missing": True, "confirm": False}
+    if row.get("config") is None:
+        return {
+            "part": "automation",
+            "detail": "Its automation's settings can't be read.",
+            "missing": True,
+            "confirm": False,
+        }
+    changed = _config_digest(row) != wf["config_digest"]
+    if not changed and not row["needs_reapproval"]:
+        return None
+    part = "automation"
+    if defn is not None:
+        want = _body(
+            defn, wf["answers"], wf["instructions"], wf["engine"], wf["folder"], wf["limits"]
+        )
+        cfg = row["config"]
+        if cfg["trigger"].get("cadence") != want["trigger"]["cadence"]:
+            part = "schedule"
+        elif cfg["action"].get("message") != want["action"]["message"]:
+            part = "instructions"
+    out = {
+        "part": part,
+        "detail": f"Its {part} was edited in Library → Automations.",
+        "missing": False,
+        # A waiting re-approval pauses new runs until the operator confirms the current scope.
+        "confirm": bool(row["needs_reapproval"]),
+    }
+    r = _routes()
+    with contextlib.suppress(model.PinsUnavailable, model.AutomationError):
+        scope = model.scope_of(row["config"], model.compute_pins(row["config"]))
+        out["lines"] = r.scope_lines(scope, row["config"])
+        out["scope_digest"] = r.scope_digest(scope)
+    return out
+
+
+def _status(wf: dict, row: dict | None, drift: dict | None) -> str:
+    if wf["state"] != "ready":
+        return "setup_unfinished"
+    if row is None or row.get("config") is None:
+        return "missing"
+    if row["needs_reapproval"]:
+        return "needs_confirm"
+    if not row["enabled"]:
+        return "off"
+    if row["paused"]:
+        return "paused"
+    if row["consecutive_failures"]:
+        return "failing"
+    return "changed" if drift else "on"
+
+
+def _next_run(row: dict | None, now: float) -> float | None:
+    if row is None or not row.get("config") or not row["enabled"] or row["paused"]:
+        return None
+    with contextlib.suppress(Exception):  # a schedule this build can't read has no next run
+        nxt = model.next_slot(row["config"]["trigger"], max(now, float(row["active_since"] or 0)))
+        return nxt[1] if nxt else None
+    return None
+
+
+def _result(run: dict | None, notes: dict, artifacts: dict) -> dict | None:
+    if run is None:
+        return None
+    out = {
+        "run_id": run["id"],
+        "at": run["created_at"],
+        "result_class": run["result_class"],
+        "reason": run["reason"] or "",
+        "session_key": run["session_key"],
+        "result": None,
+    }
+    key = run["session_key"]
+    if run["result_class"] != "ok" or not key:
+        return out
+    note = notes.get(key)
+    if note and note.get("state") == "done":
+        out["result"] = {"kind": "report", "text": str(note.get("summary") or "")[:300]}
+    art = artifacts.get(key)
+    if art is not None:
+        out["artifact"] = {"id": art.get("id"), "title": str(art.get("title") or "")[:200]}
+        if out["result"] is None:
+            out["result"] = {"kind": "artifact", "text": out["artifact"]["title"]}
+    return out
+
+
+def _public(
+    wf: dict,
+    row: dict | None,
+    run: dict | None,
+    notes: dict,
+    artifacts: dict,
+    *,
+    now: float,
+    detail: bool = False,
+) -> dict:
+    defn = manifest.get(wf["definition_id"])
+    drift = _drift(wf, row, defn) if wf["state"] == "ready" else None
+    out = {
+        "id": wf["id"],
+        "definition_id": wf["definition_id"],
+        "title": wf["title"],
+        "state": wf["state"],
+        "status": _status(wf, row, drift),
+        "error": wf["error"],
+        "engine": wf["engine"],
+        "project_id": wf["project_id"],
+        "automation_id": wf["automation_id"] if row is not None else None,
+        "folder": wf["folder"],
+        "trigger": row["config"]["trigger"] if row and row.get("config") else None,
+        "paused_reason": (row or {}).get("paused_reason") or "",
+        "next_run_at": _next_run(row, now),
+        "first_run": wf["first_run"],
+        "latest": _result(run, notes, artifacts),
+        "drift": drift,
+        "limits": wf["limits"],
+        "created_at": wf["created_at"],
+    }
+    if detail:
+        out["answers"] = wf["answers"]
+        out["definition"] = defn.public() if defn else None
+        out["parts"] = _parts(wf, store.steps(wf["id"]))
+        out["in_progress"] = wf["state"] == "installing" and _held(wf["id"])
+    return out
+
+
+def _artifacts_by_session(keys: list[str]) -> dict[str, dict]:
+    """The newest artifact per session, from ONE list call."""
+    if not keys:
+        return {}
+    out: dict[str, dict] = {}
+    try:
+        from .. import artifact_store
+
+        page = artifact_store.list_artifacts(owner=tuple(keys), limit=200)
+    except Exception:  # noqa: BLE001 — a result line is never worth failing the list over
+        return {}
+    for item in page.get("items") or []:  # newest first
+        for key in (item.get("session_key"), item.get("phys_key")):
+            if key in keys and key not in out:
+                out[key] = item
+    return out
+
+
+def _notes() -> dict:
+    try:
+        from .. import agent_reports
+
+        return agent_reports.latest_notes()
+    except Exception:  # noqa: BLE001 — as above
+        return {}
+
+
+def list_all() -> dict:
+    """Every installed workflow with its schedule and latest result. A fixed number of reads,
+    whatever the number of workflows: no transcript and no run history is read per row."""
+    now = time.time()
+    wfs = store.list_installed()
+    rows = {r["id"]: r for r in automations_store.list_all()}
+    aids = [w["automation_id"] for w in wfs if w["automation_id"] in rows]
+    runs = automations_store.last_runs(aids)
+    keys = [r["session_key"] for r in runs.values() if r["session_key"]]
+    notes, arts = _notes(), _artifacts_by_session(keys)
+    return {
+        "workflows": [
+            _public(
+                w, rows.get(w["automation_id"]), runs.get(w["automation_id"]), notes, arts, now=now
+            )
+            for w in wfs
+        ]
+    }
+
+
+def one(wid: str) -> dict:
+    wf = store.get(wid)
+    row = None
+    if wf["automation_id"]:
+        with contextlib.suppress(automations_store.StoreError):
+            row = automations_store.get(wf["automation_id"])
+    run = automations_store.last_run(row["id"]) if row else None
+    keys = [run["session_key"]] if run and run["session_key"] else []
+    return _public(
+        wf, row, run, _notes(), _artifacts_by_session(keys), now=time.time(), detail=True
+    )
+
+
+# ---- change, confirm, pause, run, remove ---------------------------------------------------------
+
+
+def _ready(wid: str) -> tuple[dict, dict, manifest.Definition]:
+    wf = store.get(wid)
+    if wf["state"] != "ready":
+        raise WorkflowError("finish this workflow's setup first", 409)
+    defn = manifest.get(wf["definition_id"])
+    if defn is None:
+        raise WorkflowError("this BattleLab no longer ships that workflow", 409)
+    try:
+        row = automations_store.get(wf["automation_id"])
+    except automations_store.StoreError:
+        raise WorkflowError(MISSING, 409) from None
+    return wf, row, defn
+
+
+def _change(wid: str, body: dict) -> dict:
+    wf, row, defn = _ready(wid)
+    try:
+        answers = manifest.resolve_answers(defn, body.get("answers", {}))
+    except manifest.AnswerError as e:
+        raise WorkflowError(str(e), 422) from None
+    automation = _body(defn, answers, wf["instructions"], wf["engine"], wf["folder"], wf["limits"])
+    _config, _scope_, lines, scope_digest = _scope(automation)
+    return {
+        "wf": wf,
+        "row": row,
+        "answers": answers,
+        "automation": automation,
+        "scope_digest": scope_digest,
+        "lines": [*lines, _limit_line(wf["limits"])],
+        "bound_digest": _digest(wid, answers, wf["instructions"], scope_digest, row["revision"]),
+    }
+
+
+def preview_change(wid: str, body: dict) -> dict:
+    res = _change(wid, body)
+    return {"answers": res["answers"], "lines": res["lines"], "bound_digest": res["bound_digest"]}
+
+
+def change(wid: str, body: dict) -> dict:
+    """New answers. The automation is edited through its own change path, so a change that widens
+    what a run may do is consented there, with the scope the operator just read."""
+    res = _change(wid, body)
+    if body.get("consent") is not True or body.get("bound_digest") != res["bound_digest"]:
+        raise WorkflowError(
+            "what this workflow would do changed since you read it — review it again",
+            409,
+            preview={k: res[k] for k in ("answers", "lines", "bound_digest")},
+        )
+    row, automation = res["row"], res["automation"]
+    try:
+        _routes()._patch(
+            row["id"],
+            {
+                "revision": row["revision"],
+                "trigger": automation["trigger"],
+                "action": automation["action"],
+                "consent": True,
+                "scope_digest": res["scope_digest"],
+            },
+        )
+    except (model.AutomationError, automations_store.StoreError) as e:
+        raise WorkflowError(str(e), getattr(e, "status", 400)) from None
+    new = automations_store.get(row["id"])
+    store.update(
+        wid,
+        answers=res["answers"],
+        scope_digest=res["scope_digest"],
+        config_digest=_config_digest(new),
+    )
+    return one(wid)
+
+
+def confirm(wid: str, body: dict) -> dict:
+    """Accept the automation as it is now. When a re-approval is waiting, this is the consent to
+    the scope the workflow page just showed, given through the automation's own enable path."""
+    wf, row, _defn = _ready(wid)
+    r = _routes()
+    try:
+        scope = model.scope_of(row["config"], model.compute_pins(row["config"]))
+    except (model.AutomationError, model.PinsUnavailable) as e:
+        raise WorkflowError(str(e), getattr(e, "status", 409)) from None
+    digest = r.scope_digest(scope)
+    if body.get("scope_digest") != digest:
+        raise WorkflowError(
+            "what this workflow would do changed since you read it — review it again", 409
+        )
+    if row["needs_reapproval"]:
+        try:
+            r._enable(
+                row["id"], {"revision": row["revision"], "consent": True, "scope_digest": digest}
+            )
+        except (model.AutomationError, automations_store.StoreError) as e:
+            raise WorkflowError(str(e), getattr(e, "status", 400)) from None
+        row = automations_store.get(row["id"])
+    store.update(wid, scope_digest=digest, config_digest=_config_digest(row))
+    return one(wid)
+
+
+def simple(wid: str, verb: str) -> dict:
+    if verb not in ("pause", "resume"):
+        raise ValueError(f"unknown workflow verb {verb!r}")  # a bug
+    _wf, row, _defn = _ready(wid)
+    try:
+        _routes()._simple(row["id"], verb)
+    except (model.AutomationError, automations_store.StoreError) as e:
+        raise WorkflowError(str(e), getattr(e, "status", 400)) from None
+    return one(wid)
+
+
+async def run(wid: str, registry) -> dict:
+    _wf, row, _defn = await asyncio.to_thread(_ready, wid)
+    try:
+        await automation_runner.run_now(row["id"], registry=registry)
+    except automation_runner.RunRefused as e:
+        raise WorkflowError(e.detail, e.status) from None
+    except automations_store.StoreError as e:
+        raise WorkflowError(str(e), e.status) from None
+    return await asyncio.to_thread(one, wid)
+
+
+def _active_session(aid: str) -> str | None:
+    """The session of a run of this automation that is still open, if any."""
+    with contextlib.suppress(Exception):
+        for r in automations_store.runs_to_close():
+            if r["automation_id"] == aid and r["session_key"]:
+                return r["session_key"]
+    return None
+
+
+def remove(wid: str) -> dict:
+    """Stop the workflow. The automation is switched off first (no new run can start) and then
+    deleted. The project, its folder and files, its sessions and its artifacts are kept, and a run
+    in progress is not stopped: its session is returned so the page can link to it."""
+    wf = store.get(wid)
+    if wf["state"] == "removed":
+        return {"removed": True, "kept": {"project_id": wf["project_id"], "folder": wf["folder"]}}
+    fd = _try_lock(wid)
+    if fd is None:
+        raise WorkflowError("this workflow's setup is still running; try again in a moment", 409)
+    try:
+        active = None
+        r = _routes()
+        # An install that stopped before it recorded its automation may still have created one.
+        row = _find_automation(wf["folder"]) if not wf["automation_id"] else None
+        aid = wf["automation_id"] or (row["id"] if row else None)
+        if aid:
+            try:
+                automations_store.get(aid)
+            except automations_store.StoreError:
+                aid = None
+        if aid:
+            try:
+                r._simple(aid, "disable")
+                active = _active_session(aid)
+                r._delete(aid, automations_store.get(aid)["revision"])
+            except (model.AutomationError, automations_store.StoreError) as e:
+                raise WorkflowError(
+                    f"{str(e).rstrip('.')}. Its schedule is off; choose Remove again in a moment.",
+                    getattr(e, "status", 409),
+                ) from None
+        store.update(wid, state="removed", error="")
+    finally:
+        os.close(fd)
+    return {
+        "removed": True,
+        "kept": {"project_id": wf["project_id"], "folder": wf["folder"]},
+        "active_session": active,
+    }
+
+
+# ---- the duration sweep --------------------------------------------------------------------------
+
+#: How often the sweep looks. A run is stopped at most this long (plus one stop call) after its
+#: limit.
+SWEEP_EVERY_S = 60.0
+
+
+async def sweep_once(*, now: float | None = None) -> int:
+    """Stop the session of every workflow run that is still open past its ``max_run_minutes``.
+    Reads the ready workflows (one query) and the runs whose session is still open (the close
+    sweep's own reader); it never reads a finished run. A run is recorded as stopped once its
+    worker is proved gone."""
+    ts = time.time() if now is None else now
+    wfs = await asyncio.to_thread(store.by_automation)
+    if not wfs:
+        return 0
+    open_runs = await asyncio.to_thread(automations_store.runs_to_close)
+    over = [
+        r
+        for r in open_runs
+        if r["automation_id"] in wfs
+        and r["session_key"]
+        and ts - float(r["created_at"]) > wfs[r["automation_id"]]["limits"]["max_run_minutes"] * 60
+    ]
+    if not over:
+        return 0
+    already = await asyncio.to_thread(store.stopped, [r["id"] for r in over])
+    stopped = 0
+    for r in over:
+        if r["id"] in already:
+            continue
+        wf = wfs[r["automation_id"]]
+        try:
+            result = await _stop_session(r["session_key"])
+        except Exception:  # noqa: BLE001, S112 — not recorded, so the next sweep tries again
+            continue
+        if (result or {}).get("containment") != "gone":
+            # The runtime could not prove the worker ended (`live`, `unknown`). Recording it
+            # would exclude the run from every later sweep while it keeps running: it stays
+            # unrecorded and is tried again for as long as its session is open.
+            continue
+        minutes = wf["limits"]["max_run_minutes"]
+        await asyncio.to_thread(
+            store.mark_stopped, r["id"], wf["id"], f"stopped after {minutes} minutes"
+        )
+        stopped += 1
+    return stopped
+
+
+async def _stop_session(session_key: str) -> dict:
+    """Stop the session's worker; the answer says whether it is proved gone (``containment``)."""
+    from .. import structured_runtime
+
+    return await structured_runtime.stop(session_key)
+
+
+async def run_sweep() -> None:
+    while True:
+        await asyncio.sleep(SWEEP_EVERY_S)
+        with contextlib.suppress(Exception):
+            await sweep_once()

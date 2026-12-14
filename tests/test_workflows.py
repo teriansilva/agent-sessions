@@ -1,0 +1,701 @@
+"""Workflows (#2604): the definition loader, the one-confirmation install and its recovery.
+
+The installer runs against the REAL automation, project and folder stores under ``tmp_path``.
+Two things are stood in for: which API agent may start unattended (`target_state`), and the
+dispatch of a claimed run (`spawn`), so no agent is ever started.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import statistics
+import time
+
+import pytest
+
+from agent_sessions import automation_runner, automations, prefs, projects
+from agent_sessions import automations_store as astore
+from agent_sessions.routes import automations as aroutes
+from agent_sessions.workflows import install, manifest, store
+
+ENGINE = "claude-api"
+PRICE = "watch-a-price"
+REPORT = "keep-a-report-up-to-date"
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def world(tmp_path, monkeypatch):
+    root = tmp_path / "projects"
+    root.mkdir()
+    monkeypatch.setenv("AGENT_SESSIONS_FS_ROOT", str(tmp_path))
+    monkeypatch.setenv("AGENT_SESSIONS_AUTOMATION_LOOP", "1")
+    monkeypatch.setenv("AGENT_SESSIONS_LOCK_DIR", str(tmp_path / "locks"))
+    monkeypatch.setenv("AGENT_SESSIONS_PREFS", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("AGENT_SESSIONS_PROJECTS", str(tmp_path / "projects.json"))
+    prefs.set_project_roots([str(root)])
+    monkeypatch.setattr(
+        automation_runner,
+        "target_state",
+        lambda e: (True, "") if e == ENGINE else (False, "not admitted"),
+    )
+    monkeypatch.setattr(
+        install, "unattended_engines", lambda: [{"id": ENGINE, "label": "Claude Code (API)"}]
+    )
+    spawned: list[dict] = []
+    monkeypatch.setattr(automation_runner, "spawn", lambda run, registry=None: spawned.append(run))
+    return {"root": root, "spawned": spawned}
+
+
+def _req(definition=PRICE, rid="req-00000001", **over) -> dict:
+    answers = (
+        {"targets": ["https://shop.example/gpu", "gpu 5080"]}
+        if definition == PRICE
+        else {"topic": "Real-time speech-to-text"}
+    )
+    return {"definition_id": definition, "request_id": rid, "answers": answers, **over}
+
+
+async def _install(**over) -> dict:
+    body = _req(**over)
+    pv = install.preview(body)
+    return await install.install(
+        {**body, "consent": True, "bound_digest": pv["bound_digest"]}, registry=None
+    )
+
+
+def _automations() -> list[dict]:
+    return astore.list_all()
+
+
+# ---- definitions ---------------------------------------------------------------------------------
+
+_TOML = b"""
+contract = 1
+id = "x"
+title = "X"
+summary = "Does x."
+category = "research"
+runs_as = "session"
+[[questions]]
+name = "topic"
+type = "text"
+label = "Topic?"
+[[questions]]
+name = "when"
+type = "schedule"
+label = "When?"
+default = "hourly"
+"""
+_MD = b"About {{topic}}.\n"
+
+
+def test_the_bundled_definitions_load_and_ask_for_no_permission_bypass():
+    got = {d.id: d for d in manifest.bundled()}
+    assert set(got) == {PRICE, REPORT}
+    for d in got.values():
+        assert d.runs_as == "session" and d.unattended_tools is False
+        assert len(d.questions) <= manifest.QUESTIONS_MAX
+
+
+@pytest.mark.parametrize(
+    ("extra", "needle"),
+    [
+        (b'\nsurprise = "x"\n', "unknown field 'surprise'"),
+        (b'\ncommand = "rm"\n', "carries no code"),
+        (b'\nfolder = "/etc"\n', "carries no code"),
+    ],
+)
+def test_a_definition_with_an_unknown_or_forbidden_field_is_refused(extra, needle):
+    head, _, tail = _TOML.partition(b"[[questions]]")
+    with pytest.raises(manifest.ManifestError, match=needle):
+        manifest.parse(head + extra + b"[[questions]]" + tail, _MD)
+
+
+def test_a_mission_definition_is_refused_in_this_phase():
+    with pytest.raises(manifest.ManifestError, match="runs_as"):
+        manifest.parse(_TOML.replace(b'"session"', b'"mission"'), _MD)
+
+
+def test_unattended_tools_is_refused_in_a_definition_that_is_not_bundled():
+    data = _TOML.replace(b"[[questions]]", b"unattended_tools = true\n[[questions]]", 1)
+    with pytest.raises(manifest.ManifestError, match="unattended_tools"):
+        manifest.parse(data, _MD)
+    assert manifest.parse(data, _MD, is_bundled=True).unattended_tools is True
+
+
+def test_instructions_may_only_use_the_definitions_own_questions():
+    with pytest.raises(manifest.ManifestError, match="not a question"):
+        manifest.parse(_TOML, b"About {{topic}} and {{secret}}.\n")
+    with pytest.raises(manifest.ManifestError, match="never use"):
+        manifest.parse(_TOML, b"About nothing.\n")
+
+
+def test_answers_are_validated_and_cannot_carry_a_slot():
+    d = manifest.get(PRICE)
+    with pytest.raises(manifest.AnswerError, match="needs an answer"):
+        manifest.resolve_answers(d, {})
+    with pytest.raises(manifest.AnswerError, match="not a schedule"):
+        manifest.resolve_answers(d, {"targets": ["a"], "when": "*/5 * * * *"})
+    with pytest.raises(manifest.AnswerError, match="can't contain"):
+        manifest.resolve_answers(d, {"targets": ["{{drop}}"]})
+    with pytest.raises(manifest.AnswerError, match="not a question"):
+        manifest.resolve_answers(d, {"targets": ["a"], "bypass": "yes"})
+    ok = manifest.resolve_answers(d, {"targets": "a\n\nb", "when": "weekly fri 18:30"})
+    assert ok["targets"] == ["a", "b"]
+    assert manifest.schedule_of(d, ok) == {"kind": "weekly", "days": ["fri"], "time": "18:30"}
+
+
+# ---- preview and install -------------------------------------------------------------------------
+
+
+def test_preview_writes_nothing_and_says_what_will_happen(world):
+    pv = install.preview(_req())
+    assert pv["ready"] and pv["engine"] == ENGINE
+    text = "\n".join(pv["lines"])
+    assert "Create a project" in text and "Every day at 08:00" in text
+    assert "stopped after 30 minutes" in text and "Tokens per run are not limited" in text
+    assert "Run once now" in text
+    assert "Permission bypass: ON" not in text
+    assert not _automations() and not projects.load() and not list(world["root"].iterdir())
+    assert not store.list_installed()
+
+
+def test_preview_names_what_is_missing_and_install_then_writes_nothing(world, monkeypatch):
+    monkeypatch.setattr(install, "unattended_engines", list)
+    prefs.set_project_roots([])
+    monkeypatch.delenv("AGENT_SESSIONS_PROJECT_ROOTS", raising=False)
+    pv = install.preview(_req())
+    assert not pv["ready"] and {n["code"] for n in pv["needs"]} == {"api_agent", "project_root"}
+    with pytest.raises(install.WorkflowError) as e:
+        asyncio.run(install.install({**_req(), "consent": True, "bound_digest": "x"}, None))
+    assert e.value.status == 409
+    assert not _automations() and not store.list_installed()
+
+
+@pytest.mark.anyio
+async def test_install_creates_one_project_one_automation_and_launches_once(world):
+    out = await _install()
+    assert out["state"] == "ready" and out["status"] == "on"
+    assert out["first_run"] == "started"
+    (row,) = _automations()
+    assert row["enabled"] and row["config"]["action"]["bypass"] is False
+    assert row["config"]["action"]["close_when_done"] is True
+    assert row["config"]["action"]["folder"] == out["folder"]
+    assert os.path.isdir(out["folder"]) and out["folder"].endswith(out["id"][:8])
+    (proj,) = projects.load().values()
+    assert out["folder"] in proj.folders
+    assert len(world["spawned"]) == 1
+    assert "gpu 5080" in row["config"]["action"]["message"]["text"]
+
+
+@pytest.mark.anyio
+async def test_the_same_request_twice_is_one_workflow_and_other_answers_are_refused(world):
+    a = await _install()
+    b = await _install()
+    assert a["id"] == b["id"]
+    assert len(_automations()) == 1 and len(projects.load()) == 1 and len(world["spawned"]) == 1
+    body = _req()
+    body["answers"] = {"targets": ["something else"]}
+    pv = install.preview(body)
+    with pytest.raises(install.WorkflowError) as e:
+        await install.install({**body, "consent": True, "bound_digest": pv["bound_digest"]}, None)
+    assert e.value.status == 409 and len(_automations()) == 1
+
+
+@pytest.mark.anyio
+async def test_a_stale_confirmation_is_refused_with_a_fresh_preview(world):
+    body = _req()
+    with pytest.raises(install.WorkflowError) as e:
+        await install.install({**body, "consent": True, "bound_digest": "0" * 32}, None)
+    assert e.value.status == 409 and e.value.extra["preview"]["bound_digest"]
+    with pytest.raises(install.WorkflowError):
+        pv = install.preview(body)
+        await install.install({**body, "bound_digest": pv["bound_digest"]}, None)  # no consent
+    assert not store.list_installed() and not _automations()
+
+
+class _Crash(BaseException):
+    """Not an Exception: nothing in the installer may swallow it, like a killed process."""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "point",
+    ["folder:created", "project:created", "automation:created", "enable:done"],
+)
+async def test_a_crash_after_a_target_committed_adopts_that_object(world, monkeypatch, point):
+    def crash(name):
+        if name == point:
+            raise _Crash()
+
+    monkeypatch.setattr(install, "_crash_point", crash)
+    with pytest.raises(_Crash):
+        await _install()
+    (wf,) = store.list_installed()
+    assert wf["state"] == "installing"
+    monkeypatch.setattr(install, "_crash_point", lambda _n: None)
+    out = await install.continue_install(wf["id"], None)
+    assert out["state"] == "ready", out
+    assert len(_automations()) == 1 and len(projects.load()) == 1
+    assert len(list(world["root"].iterdir())) == 1
+    assert len(world["spawned"]) == 1 and out["first_run"] == "started"
+
+
+@pytest.mark.anyio
+async def test_a_first_run_with_intent_and_no_outcome_is_not_launched_again(world, monkeypatch):
+    def crash(name):
+        if name == "first_run:intent":
+            raise _Crash()
+
+    monkeypatch.setattr(install, "_crash_point", crash)
+    with pytest.raises(_Crash):
+        await _install()
+    monkeypatch.setattr(install, "_crash_point", lambda _n: None)
+    (wf,) = store.list_installed()
+    out = await install.continue_install(wf["id"], None)
+    assert out["state"] == "ready" and out["first_run"] == "uncertain"
+    assert world["spawned"] == []  # never launched from here again
+    again = await install.continue_install(wf["id"], None)
+    assert again["first_run"] == "uncertain" and world["spawned"] == []
+
+
+@pytest.mark.anyio
+async def test_a_first_run_that_did_launch_before_the_crash_is_adopted(world, monkeypatch):
+    def crash(name):
+        if name == "first_run:launched":
+            raise _Crash()
+
+    monkeypatch.setattr(install, "_crash_point", crash)
+    with pytest.raises(_Crash):
+        await _install()
+    monkeypatch.setattr(install, "_crash_point", lambda _n: None)
+    (wf,) = store.list_installed()
+    out = await install.continue_install(wf["id"], None)
+    assert out["first_run"] == "started" and len(world["spawned"]) == 1
+
+
+@pytest.mark.anyio
+async def test_a_living_parked_worker_keeps_the_lock_and_a_dead_one_releases_it(world, monkeypatch):
+    """A worker parked between lookup and create still holds the operation: a second request
+    creates nothing. Only its death (the lock's fd closing) lets the next request go on."""
+    body = _req()
+    pv = install.preview(body)
+    res = install._resolve(body)
+    await asyncio.to_thread(
+        store.begin,
+        {
+            "id": res["id"],
+            "request_id": res["request_id"],
+            "inputs_digest": res["inputs_digest"],
+            "definition_id": PRICE,
+            "definition_digest": res["definition"].digest,
+            "title": res["definition"].title,
+            "answers": res["answers"],
+            "instructions": res["definition"].instructions,
+            "engine": ENGINE,
+            "limits": res["definition"].limits,
+            "run_now": True,
+            "root": res["root"],
+            "folder": res["folder"],
+            "scope_digest": res["scope_digest"],
+        },
+    )
+    parked = install._try_lock(res["id"])  # the first worker, alive and holding the operation
+    assert parked is not None
+    second = await install.install(
+        {**body, "consent": True, "bound_digest": pv["bound_digest"]}, None
+    )
+    assert second["in_progress"] is True and second["state"] == "installing"
+    assert not _automations() and not projects.load() and world["spawned"] == []
+    also = await install.continue_install(res["id"], None)
+    assert also["in_progress"] is True and not _automations()
+    os.close(parked)  # the worker's process died: the kernel releases its lock
+    out = await install.continue_install(res["id"], None)
+    assert out["state"] == "ready" and len(_automations()) == 1 and len(world["spawned"]) == 1
+
+
+@pytest.mark.anyio
+async def test_a_cancelled_request_does_not_release_the_lock_under_its_living_worker(
+    world, monkeypatch
+):
+    """The request that started an install is cancelled (the client went away) while its worker
+    is still inside the steps. The worker is alive, so the operation is still held: a second
+    request creates nothing. The lock goes only when the worker has actually finished."""
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+    real = install._steps
+
+    def parked(wid):
+        entered.set()
+        assert release.wait(20)
+        return real(wid)
+
+    monkeypatch.setattr(install, "_steps", parked)
+    body = _req()
+    pv = install.preview(body)
+    first = asyncio.ensure_future(
+        install.install({**body, "consent": True, "bound_digest": pv["bound_digest"]}, None)
+    )
+    assert await asyncio.to_thread(entered.wait, 20)
+    (wf,) = store.list_installed()
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    await asyncio.sleep(0.05)  # every callback the cancellation scheduled has run
+    assert install._try_lock(wf["id"]) is None  # still held: the worker is alive
+    second = await install.continue_install(wf["id"], None)
+    assert second["in_progress"] is True and not _automations()
+
+    release.set()
+    for _ in range(200):
+        if not install._OPERATIONS:
+            break
+        await asyncio.sleep(0.05)
+    assert not install._OPERATIONS
+    out = install.one(wf["id"])
+    assert out["state"] == "ready" and len(_automations()) == 1 and len(world["spawned"]) == 1
+    fd = install._try_lock(wf["id"])
+    assert fd is not None  # and released once the work stopped
+    os.close(fd)
+
+
+@pytest.mark.anyio
+async def test_a_folder_that_exists_without_this_installs_intent_is_refused(world):
+    res = install._resolve(_req())
+    os.mkdir(res["folder"])
+    out = await _install()
+    assert out["state"] == "partial" and "already exists" in out["error"]
+    assert not _automations() and not projects.load()
+
+
+# ---- afterwards: drift, change, remove -----------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_an_edit_made_elsewhere_shows_as_drift_and_names_the_part(world):
+    out = await _install()
+    assert install.one(out["id"])["drift"] is None
+    row = astore.get(out["automation_id"])
+    edit = {
+        "revision": row["revision"],
+        "trigger": {"kind": "schedule", "cadence": {"kind": "daily", "time": "21:15"}},
+    }
+    # A new schedule widens the scope: the automation editor asks for the consent itself.
+    with pytest.raises(automations.AutomationError) as widened:
+        aroutes._patch(row["id"], edit)
+    aroutes._patch(
+        row["id"], {**edit, "consent": True, "scope_digest": widened.value.extra["scope_digest"]}
+    )
+    got = install.one(out["id"])
+    assert got["status"] == "changed" and got["drift"]["part"] == "schedule"
+    assert got["drift"]["confirm"] is False
+    done = install.confirm(out["id"], {"scope_digest": got["drift"]["scope_digest"]})
+    assert done["drift"] is None and done["status"] == "on"
+
+
+@pytest.mark.anyio
+async def test_a_waiting_reapproval_needs_the_operators_confirmation(world):
+    out = await _install()
+    row = astore.get(out["automation_id"])
+    # The folder is replaced at the same name: another directory than the one consented to.
+    os.rename(out["folder"], out["folder"] + ".was")
+    os.mkdir(out["folder"])
+    astore.flag_reapproval(row["id"], "changed", observed_revision=row["revision"])
+    got = install.one(out["id"])
+    assert got["status"] == "needs_confirm" and got["drift"]["confirm"] is True
+    with pytest.raises(install.WorkflowError):
+        install.confirm(out["id"], {"scope_digest": "0" * 32})
+    done = install.confirm(out["id"], {"scope_digest": got["drift"]["scope_digest"]})
+    assert done["status"] == "on" and not astore.get(row["id"])["needs_reapproval"]
+
+
+@pytest.mark.anyio
+async def test_changing_an_answer_goes_through_a_preview_and_a_confirmation(world):
+    out = await _install()
+    new = {"targets": ["only this"], "when": "hourly"}
+    pv = install.preview_change(out["id"], {"answers": new})
+    assert any("Every 1 hours" in line for line in pv["lines"])
+    with pytest.raises(install.WorkflowError):
+        install.change(out["id"], {"answers": new, "consent": True, "bound_digest": "0" * 32})
+    got = install.change(
+        out["id"], {"answers": new, "consent": True, "bound_digest": pv["bound_digest"]}
+    )
+    row = astore.get(out["automation_id"])
+    assert row["config"]["trigger"]["cadence"] == {"kind": "interval", "every": 1, "unit": "hours"}
+    assert "only this" in row["config"]["action"]["message"]["text"]
+    assert got["drift"] is None and got["answers"]["targets"] == ["only this"]
+
+
+@pytest.mark.anyio
+async def test_remove_deletes_the_automation_and_keeps_the_project_and_its_files(world):
+    out = await _install(run_now=False)
+    with open(os.path.join(out["folder"], "report.md"), "w") as fh:
+        fh.write("kept")
+    res = install.remove(out["id"])
+    assert res["removed"] and res["kept"]["folder"] == out["folder"]
+    assert not _automations() and not store.list_installed()
+    assert len(projects.load()) == 1
+    assert open(os.path.join(out["folder"], "report.md")).read() == "kept"
+    assert install.remove(out["id"])["removed"]  # again: the same answer, nothing else removed
+
+
+@pytest.mark.anyio
+async def test_remove_leaves_a_running_session_alone_and_names_it(world, monkeypatch):
+    out = await _install(run_now=False)
+    stops: list[str] = []
+    monkeypatch.setattr(install, "_stop_session", lambda key: stops.append(key))
+    monkeypatch.setattr(install, "_active_session", lambda aid: "claude-api:live")
+    res = install.remove(out["id"])
+    assert res["active_session"] == "claude-api:live" and stops == []
+    assert not _automations()  # and no later run can start
+
+
+# ---- the duration sweep and the list -------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_the_sweep_stops_a_run_past_its_limit_once_and_reads_only_open_runs(
+    world, monkeypatch
+):
+    out = await _install(run_now=False)
+    aid, now = out["automation_id"], time.time()
+    open_runs = [
+        {
+            "id": "r-old",
+            "automation_id": aid,
+            "session_key": "claude-api:a",
+            "created_at": now - 31 * 60,
+        },
+        {
+            "id": "r-new",
+            "automation_id": aid,
+            "session_key": "claude-api:b",
+            "created_at": now - 60,
+        },
+        {"id": "r-other", "automation_id": "someone-else", "session_key": "x:y", "created_at": 0},
+    ]
+    monkeypatch.setattr(astore, "runs_to_close", lambda **_k: open_runs)
+    stops: list[str] = []
+
+    async def stop(key):
+        stops.append(key)
+        return {"session_key": key, "containment": "gone"}
+
+    monkeypatch.setattr(install, "_stop_session", stop)
+    assert await install.sweep_once(now=now) == 1
+    assert stops == ["claude-api:a"]
+    assert await install.sweep_once(now=now) == 0 and stops == ["claude-api:a"]  # once
+
+
+@pytest.mark.anyio
+async def test_a_stop_that_failed_is_tried_again_on_the_next_sweep(world, monkeypatch):
+    out = await _install(run_now=False)
+    now = time.time()
+    run = {
+        "id": "r1",
+        "automation_id": out["automation_id"],
+        "session_key": "claude-api:a",
+        "created_at": now - 3600,
+    }
+    monkeypatch.setattr(astore, "runs_to_close", lambda **_k: [run])
+    calls = []
+
+    async def stop(key):
+        calls.append(key)
+        if len(calls) == 1:
+            raise RuntimeError("worker did not answer")
+        return {"session_key": key, "containment": "gone"}
+
+    monkeypatch.setattr(install, "_stop_session", stop)
+    assert await install.sweep_once(now=now) == 0
+    assert await install.sweep_once(now=now) == 1 and len(calls) == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("containment", ["live", "unknown"])
+async def test_a_stop_the_runtime_could_not_prove_is_not_recorded_as_stopped(
+    world, monkeypatch, containment
+):
+    """`structured_runtime.stop` answers `live` or `unknown` as ordinary results when the worker
+    is not proved gone. Such a run must stay in the sweep, or it outlives its limit for good."""
+    out = await _install(run_now=False)
+    now = time.time()
+    run = {
+        "id": "r1",
+        "automation_id": out["automation_id"],
+        "session_key": "claude-api:a",
+        "created_at": now - 3600,
+    }
+    monkeypatch.setattr(astore, "runs_to_close", lambda **_k: [run])
+    answers = [containment, containment, "gone"]
+    calls = []
+
+    async def stop(key):
+        calls.append(key)
+        return {"session_key": key, "containment": answers[len(calls) - 1]}
+
+    monkeypatch.setattr(install, "_stop_session", stop)
+    assert await install.sweep_once(now=now) == 0
+    assert await install.sweep_once(now=now) == 0
+    assert not store.stopped(["r1"])
+    assert await install.sweep_once(now=now) == 1 and len(calls) == 3
+    assert await install.sweep_once(now=now) == 0 and len(calls) == 3
+
+
+def _clone(tx, table: str, key: str, n: int, change) -> list[str]:
+    """Copy ``table``'s one row ``n`` times in one transaction; ``change(i, row)`` edits a copy."""
+    made = []
+    with tx() as con:
+        cur = con.execute(f"SELECT * FROM {table}")
+        cols = [c[0] for c in cur.description]
+        (src,) = cur.fetchall()
+        for i in range(n):
+            row = dict(zip(cols, src, strict=True))
+            change(i, row)
+            marks = ",".join("?" * len(cols))
+            con.execute(f"INSERT INTO {table} VALUES ({marks})", [row[c] for c in cols])
+            made.append(row[key])
+    return made
+
+
+def test_the_list_meets_its_budget_at_100_workflows_with_50_runs_each(world, monkeypatch):
+    """p95 under 300 ms for 100 installed workflows with 50 retained runs each (#2604). The list
+    reads the latest run per workflow in one query and never a run history per row.
+
+    One workflow is installed for real; the other 99 are copies of its rows (100 real installs
+    are 100 folders and projects, minutes of fsync on a busy disk, and say nothing more about a
+    read). The gate is the reading thread's CPU time: a wall clock on a shared runner measures
+    the other jobs. The wall figure is printed beside it."""
+    first = asyncio.run(_install(run_now=False))
+
+    def automation(i, row):
+        row["id"] = f"clone{i:03d}{'0' * 8}"
+
+    def workflow(i, row):
+        row["id"] = f"wfclone{i:03d}{'0' * 6}"
+        row["request_id"] = f"req-clone-{i:03d}"
+        row["automation_id"] = f"clone{i:03d}{'0' * 8}"
+
+    aids = [first["automation_id"], *_clone(astore._tx, "automations", "id", 99, automation)]
+    _clone(store._tx, "workflows", "id", 99, workflow)
+    with astore._tx() as con:
+        for aid in aids:
+            for n in range(50):
+                con.execute(
+                    "INSERT INTO automation_runs (id, automation_id, trigger, slot, state, "
+                    "outcome, reason, scope, inputs, session_key, counts, created_at, finished_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        f"{aid}-{n}",
+                        aid,
+                        "schedule",
+                        f"s{n}",
+                        "done",
+                        "ok",
+                        "session started and briefed",
+                        "{}",
+                        "{}",
+                        f"claude-api:{aid}-{n}",
+                        1,
+                        1_700_000_000 + n,
+                        1_700_000_001 + n,
+                    ),
+                )
+    history_reads = []
+    monkeypatch.setattr(astore, "list_runs", lambda *a, **k: history_reads.append(a))
+    monkeypatch.setattr(astore, "runs_since", lambda *a, **k: history_reads.append(a))
+    install.list_all()  # warm
+    cpu, wall = [], []
+    for _ in range(20):
+        c0, w0 = time.thread_time(), time.perf_counter()
+        out = install.list_all()
+        cpu.append(time.thread_time() - c0)
+        wall.append(time.perf_counter() - w0)
+    assert len(out["workflows"]) == 100
+    assert all(w["status"] == "on" and w["drift"] is None for w in out["workflows"])
+    assert all(w["latest"]["run_id"].endswith("-49") for w in out["workflows"])
+    assert history_reads == []
+    p95 = statistics.quantiles(cpu, n=20)[18]
+    print(
+        f"workflows list p95 = {p95 * 1000:.1f} ms CPU, "
+        f"{statistics.quantiles(wall, n=20)[18] * 1000:.1f} ms wall, over {len(cpu)} reads"
+    )
+    assert p95 < 0.3, f"p95 {p95 * 1000:.0f} ms"
+
+
+# ---- the routes ----------------------------------------------------------------------------------
+
+
+def _login(auth_cfg):
+    from fastapi.testclient import TestClient
+
+    from agent_sessions.main import create_app
+
+    c = TestClient(create_app(auth_cfg), base_url="https://testserver")
+    r = c.post(
+        "/login",
+        data={"username": "marcus", "password": "hunter2"},
+        follow_redirects=False,
+        headers={"Origin": auth_cfg.origin},
+    )
+    assert r.status_code == 303
+    return c, {"X-CSRF-Token": c.get("/api/config").json()["csrf"], "Origin": auth_cfg.origin}
+
+
+def test_routes_need_login_and_csrf_and_install_in_one_confirmation(auth_cfg, world):
+    from fastapi.testclient import TestClient
+
+    from agent_sessions.main import create_app
+
+    anon = TestClient(create_app(auth_cfg), base_url="https://testserver")
+    assert anon.get("/api/workflows").status_code == 401
+    assert anon.get("/api/workflows/definitions").status_code == 401
+    c, hdr = _login(auth_cfg)
+    assert c.post("/api/workflows/preview", json=_req()).status_code in (401, 403)  # no CSRF
+    assert c.post("/api/workflows", json=_req()).status_code in (401, 403)
+
+    r = c.get("/api/workflows/definitions")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    assert {d["id"] for d in r.json()["definitions"]} == {PRICE, REPORT}
+
+    pv = c.post("/api/workflows/preview", json=_req(), headers=hdr)
+    assert pv.status_code == 200 and pv.json()["ready"], pv.text
+    assert c.get("/api/workflows").json()["workflows"] == []  # a preview wrote nothing
+
+    refused = c.post("/api/workflows", json={**_req(), "consent": True}, headers=hdr)
+    assert refused.status_code == 409 and refused.json()["preview"]["bound_digest"]
+    r = c.post(
+        "/api/workflows",
+        json={**_req(), "consent": True, "bound_digest": pv.json()["bound_digest"]},
+        headers=hdr,
+    )
+    assert r.status_code == 201, r.text
+    wf = r.json()
+    assert wf["state"] == "ready" and wf["status"] == "on" and len(world["spawned"]) == 1
+
+    (listed,) = c.get("/api/workflows").json()["workflows"]
+    assert listed["id"] == wf["id"] and listed["next_run_at"]
+    assert c.get(f"/api/workflows/{wf['id']}").json()["folder"] == wf["folder"]
+    assert c.get("/api/workflows/nope").status_code == 404
+
+    assert c.post(f"/api/workflows/{wf['id']}/pause", headers=hdr).json()["status"] == "paused"
+    assert c.post(f"/api/workflows/{wf['id']}/resume", headers=hdr).json()["status"] == "on"
+    assert c.delete(f"/api/workflows/{wf['id']}").status_code in (401, 403)
+    # The first run is still being dispatched: nothing is deleted under it, but the schedule is
+    # already off, and Remove again finishes once the run has started.
+    busy = c.delete(f"/api/workflows/{wf['id']}", headers=hdr)
+    assert busy.status_code == 409 and "schedule is off" in busy.json()["detail"]
+    assert not astore.get(wf["automation_id"])["enabled"]
+    astore.finish_run(world["spawned"][0]["id"], "ok", "session started and briefed")
+    gone = c.delete(f"/api/workflows/{wf['id']}", headers=hdr)
+    assert gone.status_code == 200, gone.text
+    assert gone.json()["kept"]["folder"] == wf["folder"]
+    assert c.get("/api/workflows").json()["workflows"] == []
+    assert os.path.isdir(wf["folder"])

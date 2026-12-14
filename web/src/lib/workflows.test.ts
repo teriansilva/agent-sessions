@@ -1,0 +1,124 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  answersBody,
+  formatSchedule,
+  initialAnswers,
+  missingAnswers,
+  newRequestId,
+  parseSchedule,
+  resultLine,
+  scheduleLine,
+  statusWord,
+} from "./workflows";
+import type { Workflow, WorkflowDefinition } from "../types/workflows";
+
+const DEFN: Pick<WorkflowDefinition, "questions"> = {
+  questions: [
+    { name: "targets", type: "lines", label: "What should I watch?", required: true },
+    { name: "when", type: "schedule", label: "How often?", required: false, default: "daily 08:00" },
+    { name: "note", type: "text", label: "Anything else?", required: false },
+  ],
+};
+
+function wf(over: Partial<Workflow> = {}): Workflow {
+  return {
+    id: "02cdbcc4017e08eb",
+    definition_id: "watch-a-price",
+    title: "Watch a price",
+    state: "ready",
+    status: "on",
+    error: "",
+    engine: "claude-api",
+    project_id: "p-1",
+    automation_id: "a-1",
+    folder: "/home/u/projects/watch-a-price-02cdbcc4",
+    trigger: { kind: "schedule", cadence: { kind: "daily", time: "08:00" }, tz: "UTC" },
+    paused_reason: "",
+    next_run_at: null,
+    first_run: "",
+    latest: null,
+    drift: null,
+    limits: { max_runs_per_day: 24, pause_after_failures: 3, max_run_minutes: 30 },
+    created_at: 0,
+    ...over,
+  };
+}
+
+describe("a schedule answer", () => {
+  it.each(["hourly", "daily 08:00", "weekly fri 18:30"])("round-trips %s", (raw) => {
+    expect(formatSchedule(parseSchedule(raw))).toBe(raw);
+  });
+
+  it("falls back to every day at 08:00 for anything it can't read", () => {
+    for (const raw of [undefined, "", "*/5 * * * *", "weekly someday 08:00", "daily 25:00"])
+      expect(formatSchedule(parseSchedule(raw))).toBe("daily 08:00");
+  });
+
+  it("keeps the time when the frequency changes and comes back", () => {
+    const weekly = parseSchedule("weekly wed 07:15");
+    expect(formatSchedule({ ...weekly, every: "daily" })).toBe("daily 07:15");
+  });
+});
+
+describe("the form's answers", () => {
+  it("starts from each question's default and sends lists as lists, empty optionals not at all", () => {
+    const start = initialAnswers(DEFN);
+    expect(start).toEqual({ targets: "", when: "daily 08:00", note: "" });
+    expect(missingAnswers(DEFN, start).map((q) => q.name)).toEqual(["targets"]);
+    const filled = { ...start, targets: " a \n\n b\n" };
+    expect(missingAnswers(DEFN, filled)).toEqual([]);
+    expect(answersBody(DEFN, filled)).toEqual({ targets: ["a", "b"], when: "daily 08:00" });
+  });
+
+  it("starts a change from the saved answers", () => {
+    expect(initialAnswers(DEFN, { targets: ["a", "b"], when: "hourly" })).toEqual({
+      targets: "a\nb",
+      when: "hourly",
+      note: "",
+    });
+  });
+
+  it("makes a request id the server accepts, different each time", () => {
+    const a = newRequestId();
+    expect(a).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(newRequestId()).not.toBe(a);
+  });
+});
+
+describe("a row's words", () => {
+  const NOW = new Date(2026, 11, 14, 12, 0).getTime() / 1000;
+
+  it("says the schedule, the last run and the next one", () => {
+    const at = new Date(2026, 11, 14, 10, 42).getTime() / 1000;
+    const next = new Date(2026, 11, 15, 8, 0).getTime() / 1000;
+    const w = wf({
+      next_run_at: next,
+      latest: { run_id: "r", at, result_class: "ok", reason: "", session_key: "claude-api:x", result: null },
+    });
+    expect(scheduleLine(w, NOW)).toBe("Daily 08:00 · last run 10:42 today · next 08:00 tomorrow");
+  });
+
+  it("puts the result first, and never hides an unfinished setup, a drift or an uncertain first run", () => {
+    expect(resultLine(wf())).toBe("No run yet.");
+    expect(resultLine(wf({ first_run: "uncertain" }))).toMatch(/may have started/);
+    expect(resultLine(wf({ state: "partial", error: "the folder already exists" }))).toBe(
+      "the folder already exists",
+    );
+    const drift = { part: "schedule", detail: "Its schedule was edited in Library → Automations.", missing: false, confirm: false };
+    expect(resultLine(wf({ drift }))).toBe(drift.detail);
+    expect(resultLine(wf({ drift: { ...drift, confirm: true } }))).toMatch(/paused until you confirm/);
+    const latest = { run_id: "r", at: 1, reason: "agent refused", session_key: null, result: null };
+    expect(resultLine(wf({ latest: { ...latest, result_class: "failed" } }))).toBe(
+      "The last run failed: agent refused",
+    );
+    expect(
+      resultLine(wf({ latest: { ...latest, result_class: "ok", result: { kind: "report", text: "3 prices, 1 drop" } } })),
+    ).toBe("3 prices, 1 drop");
+  });
+
+  it("has a word for every status and survives one it does not know", () => {
+    expect(statusWord("needs_confirm")).toEqual({ word: "Needs your confirmation", tone: "degraded" });
+    expect(statusWord("later-thing")).toEqual({ word: "later-thing", tone: "idle" });
+  });
+});

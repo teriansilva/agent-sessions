@@ -176,6 +176,16 @@ export const WEBHOOK_NEW_PATH = `${WEBHOOKS_PATH}/new`;
 export const WEBHOOK_ROUTE = `${WEBHOOKS_PATH}/:webhookId`;
 export const webhookPath = (id: string) => `${WEBHOOKS_PATH}/${encodeURIComponent(id)}`;
 
+/** Workflows (#2604): the list (`?view=add` shows the ones to add), a definition's setup form and
+ *  one installed workflow. A Library entry for now; it becomes a section of its own in #2603 P8. */
+export const WORKFLOWS_PATH = "/workflows";
+export const WORKFLOWS_ADD_PATH = `${WORKFLOWS_PATH}?view=add`;
+export const WORKFLOW_SETUP_ROUTE = `${WORKFLOWS_PATH}/new/:definitionId`;
+export const WORKFLOW_ROUTE = `${WORKFLOWS_PATH}/:workflowId`;
+export const workflowSetupPath = (definitionId: string) =>
+  `${WORKFLOWS_PATH}/new/${encodeURIComponent(definitionId)}`;
+export const workflowPath = (id: string) => `${WORKFLOWS_PATH}/${encodeURIComponent(id)}`;
+
 /** HQ → Projects (#2143): every project's setup on one page. The index lists the projects and holds
  *  folder discovery; `projectPath(pid)` is one project's page. Outside `/hq` on purpose, like
  *  Missions at `/mission`: `isHqPath` is true for every `/hq/*` path, which closes the Ask sidebar and
