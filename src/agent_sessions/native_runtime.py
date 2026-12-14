@@ -3251,7 +3251,12 @@ def project(
                     native_attachments.public(a) for a in params.get("attachments") or ()
                 ],
                 # The bit only (#2518): whether a shared user's agent-only note went with it.
-                **({"guarded": True} if params.get("preamble") else {}),
+                # The owner's own note in a shared session is not the owner's guardrails.
+                **(
+                    {"guarded": True}
+                    if share_guardrails.from_shared_user(params.get("preamble"))
+                    else {}
+                ),
                 "reply": "",
                 "reply_ts": None,
                 "partial": "",

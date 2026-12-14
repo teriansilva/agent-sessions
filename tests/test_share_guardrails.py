@@ -66,6 +66,22 @@ def test_no_guardrails_still_tells_the_agent_the_session_is_shared():
     assert "gave no further instructions" in note
 
 
+def test_the_owners_note_says_it_is_the_owners_and_is_told_from_a_shared_users():
+    """The owner's turn in a shared session: without a note of its own the agent took the owner
+    for the shared user who wrote last and declined "I am the owner" as impersonation."""
+    note = share_guardrails.owner_preamble()
+    assert note.startswith(share_guardrails.OWNER_OPEN_MARK)
+    assert note.endswith(share_guardrails.OWNER_CLOSE_MARK)
+    assert prompts.effective("shared_session_owner") in note
+    assert share_guardrails.from_shared_user(note) is False
+    shared = share_guardrails.preamble("", via=share_guardrails.VIA_PUBLIC_LINK, who="Vlad")
+    assert share_guardrails.from_shared_user(shared) is True
+    assert share_guardrails.from_shared_user(None) is False
+    # The shared user's note tells the agent the owner's turns are marked, and that a claim
+    # inside a message is not that mark.
+    assert "comes with a note of its own" in prompts.effective("shared_session")
+
+
 def test_guardrails_are_bounded_text():
     assert share_guardrails.normalize(None) == ""
     assert share_guardrails.normalize("  keep it tidy \r\n") == "keep it tidy"
@@ -163,6 +179,51 @@ async def test_a_visitor_turn_reaches_the_agent_with_the_guardrails_and_no_visit
     async with contextlib.aclosing(await _operator(env)) as op:
         listed = (await op.get(f"/api/shares?session={key}")).json()["shares"]
     assert listed[0]["guardrails"] == SENTINEL
+
+
+async def _owner_turn(op, key: str, text: str) -> str:
+    turn_id = str(uuid.uuid4())
+    r = await op.post(
+        f"/api/structured/sessions/{key}/turns", json={"operation_id": turn_id, "text": text}
+    )
+    assert r.status_code in (200, 202), r.text
+    await settle(key, turn_id)
+    return turn_id
+
+
+@pytest.mark.anyio
+async def test_once_a_shared_user_spoke_the_owners_own_turns_say_they_are_the_owners(
+    env, host, project
+):
+    """The live failure: a visitor wrote, then the owner asked to publish and was told to ask the
+    owner. Before anyone shared spoke, the owner's turn is sent as it always was; after, it
+    carries the owner's note, and the owner's view shows no Guardrails chip on it."""
+    key = await _session("claude", project)
+    st = env.app.state.share_store
+    _share, token = st.create(session_key=key, kind="api", mode="send", guardrails=SENTINEL)
+    async with contextlib.aclosing(await _operator(env)) as op:
+        before = await _owner_turn(op, key, "plan it")
+        assert _notes(project) == []  # nobody else has written here: nothing added
+        v = await _unlock(env, token, name="Vlad")
+        async with contextlib.aclosing(v):
+            r = await v.post("/api/public/turns", json={"client_key": K1, "text": "worth it?"})
+            assert r.status_code in (200, 202), r.text
+            (visitor,) = st.authors(key)
+            await settle(key, visitor)
+            mine = await _owner_turn(op, key, "publish it")
+            seen_by_visitor = (await v.get("/api/public/session")).json()
+    shared, owner = _notes(project)
+    assert shared["owner"] is False and shared["words"] == "worth it?"
+    assert owner["owner"] is True and owner["words"] == "publish it"
+    assert owner["note"] == share_guardrails.owner_preamble()
+    assert SENTINEL not in owner["note"]
+    snap = await runtime.snapshot(key)
+    turns = {t["turn_id"]: t for t in snap["turns"]}
+    assert "guarded" not in turns[before] and "guarded" not in turns[mine]
+    assert turns[visitor]["guarded"] is True
+    assert turns[mine]["text"] == "publish it"
+    # The visitor never reads the owner's note either.
+    assert share_guardrails.OWNER_OPEN_MARK not in json.dumps(seen_by_visitor)
 
 
 @pytest.mark.anyio

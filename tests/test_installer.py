@@ -39,6 +39,21 @@ def _clean_env():
     return {k: v for k, v in os.environ.items() if k not in _BIND_ENV_KEYS}
 
 
+@pytest.fixture(autouse=True)
+def _remove_the_install(tmp_path):
+    """Remove what a test installed as soon as it ends.
+
+    A real install is 0.8 to 1.7 GB (a virtualenv per release), and pytest keeps every test's
+    `tmp_path` until the run is over. Three such tests held about 4 GB of each CI run's 10 GB on
+    the runners' shared 32 GB scratch filesystem, so three overlapping runs filled it and failed
+    unrelated suites with "No space left on device". Nothing reads the tree after the test: the
+    installer runs with `AGENT_SESSIONS_NO_SERVICE=1`, so no process is left serving from it.
+    """
+    yield
+    for name in ("prefix", "install"):
+        shutil.rmtree(tmp_path / name, ignore_errors=True)
+
+
 def test_install_sh_syntax():
     assert subprocess.run(["sh", "-n", str(INSTALL_SH)]).returncode == 0
 

@@ -81,7 +81,9 @@ def test_registry_covers_every_system_prompt():
     # message, never shown to the shared user).
     # #2518 P3 shared_call (added to that note on a public link's call: answer in speech).
     # #2605 room_guardrails (frames a room's and a bot's guardrails in every turn it takes).
-    assert len(prompts.REGISTRY) == 58
+    # shared_session_owner (the note the OWNER's turn carries once a shared user has spoken in
+    # the session, so the agent can tell them apart; not a system message).
+    assert len(prompts.REGISTRY) == 59
     assert len(prompts.IDS) == len(set(prompts.IDS))
     # PINNED BY NAME, not by count — adding a guarded prompt should have to say so here.
     # `mission_objectives` earns it without emitting a verb: an objective list is what the
@@ -234,7 +236,8 @@ EXPECTED_DEFAULT_SHA = {
     "room_bot": "ac5a42de0437242e",  # #2527: a bot in a room
     "room_guardrails": "b52e03289728fee3",  # #2605: frames a room's and a bot's guardrails
     "session_call": "5596d7de8d55d980",  # #2341: an API session answers a call; #2464
-    "shared_session": "ede9adbdc0cad823",  # #2518: a shared user's turn, the agent's note
+    "shared_session": "386fff4a5ba5cbee",  # #2518: a shared user's turn; + each says who sent it
+    "shared_session_owner": "63b329a11d338164",  # the owner's turn in a shared session
     "shared_call": "9074a621cc31cf5d",  # #2518 P3/P4: the same note on a shared user's call
     "hq_conversation_compact": "c7fe648ee4b538ff",  # #2137 P2: the background summary
     "hq_notify": "7e181d31107a52e1",  # #1837 (+ #2221 "automation message"): facts only

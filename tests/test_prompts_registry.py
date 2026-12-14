@@ -819,6 +819,7 @@ TURN_PROMPTS = {
     "room_guardrails": "rooms.py",
     "shared_session": "share_guardrails.py",
     "shared_call": "share_guardrails.py",
+    "shared_session_owner": "share_guardrails.py",
 }
 
 

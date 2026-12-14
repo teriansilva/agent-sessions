@@ -69,6 +69,7 @@ from .. import (
     session_driver,
     session_input,
     share_api,
+    share_guardrails,
     shares,
     structured_runtime,
 )
@@ -140,6 +141,27 @@ def _peer_authors(app: FastAPI, session_key: str) -> dict:
     federation has none; a store that cannot be read raises, and attribution is then UNKNOWN."""
     federation = getattr(app.state, "federation", None)
     return {} if federation is None else federation.store.peer_authors(session_key)
+
+
+def _shared_user_spoke(app: FastAPI, session_key: str) -> bool:
+    """Whether anyone the session is shared with (a public link's visitor, a paired instance)
+    has caused a turn in it. Both records are kept after the share ends: attribution is
+    history, and so is the agent's memory of who it was talking to. Blocking; raises when a
+    store can't be read."""
+    return bool(shares.store().authors(session_key)) or bool(_peer_authors(app, session_key))
+
+
+async def _owner_note(app: FastAPI, session_key: str) -> str | None:
+    """The agent-only note the OWNER's turn carries once a shared user has spoken in the
+    session (`share_guardrails.owner_preamble`): without it the agent takes the owner for the
+    shared user who wrote last. None in a session nobody else has written in. A store that
+    can't be read sends the turn as it was sent before the note existed: never refused for it."""
+    try:
+        spoke = await asyncio.to_thread(_shared_user_spoke, app, session_key)
+    except Exception:  # noqa: BLE001 — the owner's own send must not depend on the share store
+        log.warning("structured submit: shared-turn records unavailable", exc_info=True)
+        return None
+    return share_guardrails.owner_preamble() if spoke else None
 
 
 def _decisions(app: FastAPI, session_key: str) -> list[dict]:
@@ -327,6 +349,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         guard, refused = session_driver.guard(
             key, drive, act_admit=act_admit, attended=act_admit is None
         )
+        note = await _owner_note(app, key)  # HQ sends on the owner's instruction
         try:
             out = await structured_runtime.submit_turn(
                 key,
@@ -334,6 +357,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 text=body["text"],
                 context={"reservation_id": drive["pid"]},
                 **({"attachments": attachments} if attachments else {}),
+                **({"preamble": note} if note else {}),
                 execution_admission=guard,
             )
         except structured_runtime.StructuredError as exc:
@@ -733,6 +757,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             return await _drive_send(canon, body, drive, request)
         # The Commander typed (#2397): a session HQ drives is theirs from now on.
         await _take_over(canon)
+        note = await _owner_note(app, canon)
         try:
             out = await structured_runtime.submit_turn(
                 key,
@@ -742,6 +767,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 # Upload names (#1332 Phase 3); the facade admits each before anything durable.
                 attachments=body.get("attachments"),
                 reply_to=body.get("reply_to"),
+                # In a session a shared user has spoken in, the agent is told this one is the
+                # owner's. Part of the turn's identity: a retry sent after the first shared
+                # turn landed in between no longer matches, and is refused, never re-sent.
+                preamble=note,
             )
         except structured_runtime.StructuredError as exc:
             if exc.remedy is None and exc.reason != native_ipc.JOURNAL_UNWRITABLE:

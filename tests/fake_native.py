@@ -168,22 +168,31 @@ def hog() -> int:
 
 SHARED_OPEN = "[Shared session: a note for you only]"
 SHARED_CLOSE = "[End of the note. The shared user's message follows.]"
+OWNER_OPEN = "[Shared session: a note for you only, about the owner]"
+OWNER_CLOSE = "[End of the note. The owner's message follows.]"
 
 
 def shared_note(text):
-    """#2518: a shared user's turn arrives behind the owner's agent-only note. Like a model that
-    reads it, the fake takes it off: it logs ``{"note", "words"}`` to ``shared-notes.jsonl`` in its
-    working directory and goes on with the words alone, so every command above still works."""
-    if not isinstance(text, str) or not text.startswith(SHARED_OPEN):
+    """#2518: a shared user's turn arrives behind the owner's agent-only note, and the owner's
+    own turn in a session a shared user spoke in behind a note saying it is the owner's. Like a
+    model that reads it, the fake takes it off: it logs ``{"note", "words", "owner"}`` to
+    ``shared-notes.jsonl`` in its working directory and goes on with the words alone, so every
+    command above still works."""
+    if not isinstance(text, str):
         return text
-    end = text.find(SHARED_CLOSE)
-    if end < 0:
-        return text
-    note, rest = text[: end + len(SHARED_CLOSE)], text[end + len(SHARED_CLOSE) :]
-    rest = rest[2:] if rest.startswith("\n\n") else rest
-    with open("shared-notes.jsonl", "a") as fh:
-        fh.write(json.dumps({"note": note, "words": rest}) + "\n")
-    return rest
+    marks = ((SHARED_OPEN, SHARED_CLOSE, False), (OWNER_OPEN, OWNER_CLOSE, True))
+    for opening, closing, owner in marks:
+        if not text.startswith(opening):
+            continue
+        end = text.find(closing)
+        if end < 0:
+            return text
+        note, rest = text[: end + len(closing)], text[end + len(closing) :]
+        rest = rest[2:] if rest.startswith("\n\n") else rest
+        with open("shared-notes.jsonl", "a") as fh:
+            fh.write(json.dumps({"note": note, "words": rest, "owner": owner}) + "\n")
+        return rest
+    return text
 
 
 def memory_turn(text):

@@ -12,6 +12,12 @@ The preamble is never part of the turn's ``text``. It travels as its own submit 
 words only where the worker builds the text it hands the agent. So no snapshot, event, history page
 or federation frame — which all read the turn's ``text`` — can carry it to a shared user.
 
+Once a shared user has spoken in a session, the OWNER's own turns carry a note too
+(:func:`owner_preamble`, the registered ``shared_session_owner`` text): without it the agent can't
+tell the owner from the shared user who wrote last, carries that user's limits over to the owner
+and declines "I am the owner" as the impersonation the shared note warns it about. Both notes are
+built here, on the host, outside any typed text, so neither can be forged from inside a message.
+
 Guardrails steer the agent; they enforce nothing. Permissions and approvals stay the controls.
 """
 
@@ -29,6 +35,10 @@ VIA_PEER = "peer"
 
 OPEN_MARK = "[Shared session: a note for you only]"
 CLOSE_MARK = "[End of the note. The shared user's message follows.]"
+#: The owner's turn in a shared session. A different opening, so a journaled turn tells which
+#: note it went with (:func:`from_shared_user`) without a second parameter.
+OWNER_OPEN_MARK = "[Shared session: a note for you only, about the owner]"
+OWNER_CLOSE_MARK = "[End of the note. The owner's message follows.]"
 
 
 class GuardrailsError(ValueError):
@@ -88,6 +98,21 @@ def preamble(guardrails: str, *, via: str, who: str | None = None, call: bool = 
         parts.append(prompts.effective("shared_call"))
     parts.append(CLOSE_MARK)
     return "\n\n".join(parts)
+
+
+def owner_preamble() -> str:
+    """The agent-only note the OWNER's turn carries in a session a shared user has spoken in."""
+    from . import prompts  # at call time, as in `preamble`
+
+    return "\n\n".join(
+        [OWNER_OPEN_MARK, prompts.effective("shared_session_owner"), OWNER_CLOSE_MARK]
+    )
+
+
+def from_shared_user(preamble_text: str | None) -> bool:
+    """Whether a turn's note is a shared user's (the owner's guardrails went with it), not the
+    owner's own. Every note journaled before the owner's existed is a shared user's."""
+    return bool(preamble_text) and not preamble_text.startswith(OWNER_OPEN_MARK)
 
 
 def deliver(preamble_text: str | None, text: str) -> str:
