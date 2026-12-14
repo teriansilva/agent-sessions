@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import json
 import os
 import stat
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -110,11 +112,56 @@ def session_lock(session_id: str, *, wait: float = _LOCK_WAIT) -> Iterator[None]
         os.close(fd)
 
 
-def read(path: Path) -> dict | None:
+#: Verified reads, by path: ``(identity, document as JSON)``. Every list poll and background pass
+#: re-reads every session record and its worker's sidecars, and closed sessions' records are never
+#: removed, so most of those reads see a file that has not changed since the last pass. A verified
+#: open walks and checks the whole directory chain (~9x a plain read), which made these passes the
+#: app's main steady CPU cost. A file whose identity is unchanged is the bytes that were verified.
+_READ_CACHE: dict[str, tuple[tuple, str]] = {}
+_READ_CACHE_LOCK = threading.Lock()
+_READ_CACHE_MAX = 4096
+#: A file changed this recently is never cached: timestamps can be coarse, so a newer version, or a
+#: recycled inode, could otherwise carry the identity of the cached one (git's "racy" rule).
+_READ_CACHE_SETTLE_S = 2.0
+
+
+def _identity(path: Path) -> tuple | None:
+    """What a file version is: device, inode, size and both timestamps. An atomic replacement is a
+    new inode; a chmod, chown or ACL change moves ctime. Not followed through a final symlink."""
     try:
-        return storage.read(path, max_bytes=MAX_RECORD_BYTES)
+        st = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def read(path: Path) -> dict | None:
+    """The record at ``path``, as `storage.read` verifies it. A version already read through that
+    verification is served from `_READ_CACHE` while its identity is unchanged, parsed afresh, so no
+    caller can alter what the next one reads."""
+    key = str(path)
+    before = _identity(path)
+    if before is not None:
+        with _READ_CACHE_LOCK:
+            hit = _READ_CACHE.get(key)
+        if hit is not None and hit[0] == before:
+            return json.loads(hit[1])
+    try:
+        doc = storage.read(path, max_bytes=MAX_RECORD_BYTES)
     except (OSError, storage.StateError) as exc:
         raise StateError(f"native state is unreadable: {exc}") from None
+    after = _identity(path)
+    settled = after is not None and time.time_ns() - after[4] > _READ_CACHE_SETTLE_S * 1e9
+    with _READ_CACHE_LOCK:
+        if doc is not None and after == before and settled:
+            if len(_READ_CACHE) >= _READ_CACHE_MAX and key not in _READ_CACHE:
+                _READ_CACHE.pop(next(iter(_READ_CACHE)))
+            _READ_CACHE[key] = (after, json.dumps(doc))
+        else:
+            _READ_CACHE.pop(key, None)
+    return doc
 
 
 def write(path: Path, doc: dict) -> None:

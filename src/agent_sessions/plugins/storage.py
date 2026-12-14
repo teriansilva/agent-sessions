@@ -73,12 +73,30 @@ def directory(path: Path) -> Iterator[int]:
         os.close(fd)
 
 
+#: `root`'s separation verdict for the newest (state, artifacts) pair, and when it was reached.
+#: Every native-state path is built through `root`, hundreds of times per list poll, and the two
+#: `realpath` resolutions were most of that cost. A configuration guard, not the read boundary:
+#: every open is still verified component by component (`provenance.open_verified`).
+_ROOT_CHECKED: tuple[tuple[Path, Path], float] | None = None
+_ROOT_CHECK_TTL_S = 5.0
+
+
 def root() -> Path:
+    global _ROOT_CHECKED
     state, artifacts = plugin_state_home().absolute(), plugins_home().absolute()
+    checked = _ROOT_CHECKED
+    now = time.monotonic()
+    if (
+        checked is not None
+        and checked[0] == (state, artifacts)
+        and now - checked[1] < _ROOT_CHECK_TTL_S
+    ):
+        return state
     if os.path.commonpath(
         [os.path.realpath(state), os.path.realpath(artifacts)]
     ) == os.path.realpath(artifacts):
         raise StateError("plugin state must be outside the artifact directory")
+    _ROOT_CHECKED = ((state, artifacts), now)
     return state
 
 
