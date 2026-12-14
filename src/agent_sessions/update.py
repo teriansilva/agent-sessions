@@ -697,6 +697,14 @@ def check() -> dict[str, object]:
         info["undetermined"] = True
     if _LAST_BLOCK:
         info["blocked"] = _LAST_BLOCK
+    # The update check is already talking to the tracked repo: refresh the changelog with it
+    # (#2013). Bounded, best-effort, and never able to fail the check.
+    from . import changelog_feed
+
+    try:
+        changelog_feed.refresh(force=True)
+    except Exception:  # noqa: BLE001
+        log.info("changelog refresh failed during the update check", exc_info=True)
     return info
 
 

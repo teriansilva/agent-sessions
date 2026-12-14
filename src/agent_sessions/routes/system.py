@@ -18,6 +18,7 @@ from .. import (
     aitasks,
     analytics,
     artifact_relay,
+    changelog_feed,
     engines,
     handoff,
     mission_directions,
@@ -616,6 +617,18 @@ def register(
         info["auto_update"] = update.auto_update_enabled()
         info["last_auto"] = update.last_auto()
         return JSONResponse(info)
+
+    @app.get("/api/changelog")
+    async def changelog(request: Request, to: str, _: str = Depends(logged_in)) -> JSONResponse:
+        # What build `to` brought over `from` (#2013), from the cached changelog. A due refresh
+        # is a bounded `git fetch` (≤ 5 s) → worker thread. `from` is a Python keyword, so it is
+        # read from the query string directly.
+        frm = request.query_params.get("from") or None
+        if not changelog_feed.valid_ref(to) or (
+            frm is not None and not changelog_feed.valid_ref(frm)
+        ):
+            raise HTTPException(status_code=422, detail="from/to must be 7-40 lowercase hex")
+        return JSONResponse(await asyncio.to_thread(changelog_feed.read_range, to, frm))
 
     @app.get("/api/update/settings")
     async def update_settings_get(_: str = Depends(logged_in)) -> JSONResponse:

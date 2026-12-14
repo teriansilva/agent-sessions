@@ -244,9 +244,9 @@ def empty_doc() -> dict:
 def parse_doc(raw: bytes) -> tuple[dict | None, list[ChangelogError]]:
     """Lenient, for a reader of the (mutable) branch: keep valid records, drop the rest.
 
-    Returns `(None, [why])` when the document as a whole can't be read: too large, not JSON, the
-    wrong schema, or bad top-level shape. Otherwise every invalid or duplicate record is dropped
-    whole and reported.
+    Returns `(None, [why])` when the document as a whole can't be read: too large, not JSON, nested
+    too deeply to decode, the wrong schema, or bad top-level shape. Otherwise every invalid or
+    duplicate record is dropped whole and reported.
     """
     if len(raw) > MAX_BYTES:
         return None, [ChangelogError("too-large", "doc")]
@@ -254,6 +254,9 @@ def parse_doc(raw: bytes) -> tuple[dict | None, list[ChangelogError]]:
         doc = json.loads(raw)
     except (ValueError, UnicodeDecodeError):
         return None, [ChangelogError("not-json", "doc")]
+    except RecursionError:
+        # Nesting deep enough to exhaust the decoder fits well under MAX_BYTES (Hermes on #2411).
+        return None, [ChangelogError("too-deep", "doc")]
     try:
         _top(doc)
     except ChangelogError as e:

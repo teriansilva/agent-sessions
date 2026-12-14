@@ -102,6 +102,7 @@ CSRF token. Template and upload responses are `no-store`.
 |---|---|
 | `GET /healthz` | Liveness (`{ok:true}`). |
 | `GET /api/version` · `GET /api/update/check` · `POST /api/update/apply` | Running version; channel check; spawn the guarded self-update (authed + CSRF + origin). |
+| `GET /api/changelog?to=&from=` | What build `to` brought over `from`: validated changelog entries from the coverage map, `without_notes`, crossed releases (#2013). |
 | `GET /api/engines` | Every provider + `present` + `supports_new` + resolved `bin`. |
 | `GET /api/config` | SPA bootstrap: CSRF, `new_session_engines`, `terminal_backend`, theme, `two_factor_enabled`, … |
 | `GET /api/system` | Host/system info (best-effort). |

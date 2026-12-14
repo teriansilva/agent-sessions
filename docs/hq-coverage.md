@@ -455,6 +455,7 @@ POST   /api/automations/{aid}/resume                                            
 POST   /api/automations/{aid}/run                                                 have  # automation.run_now: a card, or HQ's act under starts (#2391)
 POST   /api/automations/{aid}/destination-secret                                  never  # a credential, shown once (#2248 P2)
 GET    /api/automations/{aid}/runs                                                P4
+GET    /api/changelog                                                             P6  # read: what a build brought, from the cached changelog (#2013)
 POST   /api/chat/new                                                              P7
 GET    /api/chat/{sid}                                                            P7
 POST   /api/chat/{sid}/messages                                                   P7
