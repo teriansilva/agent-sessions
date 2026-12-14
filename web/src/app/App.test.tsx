@@ -228,6 +228,39 @@ test("HQ (Ask until #1525) is the icon directly beside the bell, and it opens th
   expect(ask).toHaveAttribute("aria-expanded", "false");
 });
 
+// #2611: HQ docks as the deck's right-hand rail. The shell reserves its width while the rail is
+// up — a class on `.app` and one document-level token, so nothing re-renders under the panel and
+// the pane / on-call bar shift left instead of sitting under it. jsdom draws no layout; what this
+// pins is the STATE the CSS is keyed on (the geometry is `e2e/ask-sidebar.spec.ts`'s).
+test("the shell reserves the HQ rail while it is open, and only then (#2611)", async () => {
+  const { container } = render(<App />);
+  const app = container.querySelector(".app") as HTMLElement;
+  expect(app).not.toHaveClass("hqRail");
+  const topbar = container.querySelector(".hud-topbar") as HTMLElement;
+  const ask = await within(topbar).findByTestId("ask-toggle");
+  await userEvent.click(ask);
+  await screen.findByTestId("ask-sidebar");
+  expect(app).toHaveClass("hqRail");
+  // The panel is portalled to <body>, so the width it reads has to live above the shell: the
+  // reservation and the panel share ONE token or they drift apart.
+  expect(document.documentElement.style.getPropertyValue("--hq-rail-w")).toMatch(/^\d+px$/);
+  await userEvent.click(screen.getByRole("button", { name: "Close HQ" }));
+  expect(screen.getByTestId("ask-sidebar")).toHaveAttribute("data-open", "false");
+  expect(app).not.toHaveClass("hqRail");
+});
+
+test("a phone never reserves the rail: its HQ is the modal drawer over the page (#2611)", async () => {
+  mockMobileViewport();
+  const { container } = render(<App />);
+  const app = container.querySelector(".app") as HTMLElement;
+  const topbar = container.querySelector(".hud-topbar") as HTMLElement;
+  await userEvent.click(await within(topbar).findByTestId("ask-toggle"));
+  await screen.findByTestId("ask-sidebar");
+  // Reserving a 280–440px column beside a 390px page would take the page away; the drawer
+  // covers it instead, so the shell must not shrink the session list on a phone either.
+  expect(app).not.toHaveClass("hqRail");
+});
+
 test("the section labels stay in the DOM, so an icon-only bar is still named (#1058)", async () => {
   // At ≤640px `App.css` CLIPS the labels rather than removing them. A link whose text is gone has
   // no accessible name, and five unnamed icons is the row a screen-reader operator cannot use.

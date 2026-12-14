@@ -2,7 +2,11 @@
  * on a phone), the on-call bar (in the shell's own row, so it takes room and never covers a
  * composer or a map window) and the Call entry points. NIGHTJAR v2 throughout: the drawer chrome
  * HQ uses, chamfered plates, LEDs that carry state with a word beside them, pips for levels,
- * tokens only, 44 px targets. */
+ * tokens only, 44 px targets.
+ *
+ * The call takes HQ's PLACE, and that place is a docked rail (#2611): on a desktop the panel
+ * shares `--hq-rail-w` and the same bottom stop as `AskSidebar.module.css`, and the on-call bar
+ * gives up the reservation so it is never under the panel either. */
 
 .panel {
   position: fixed;
@@ -322,6 +326,8 @@
   gap: var(--sp-3);
   min-height: 52px;
   padding: 0 var(--sp-3);
+  /* The shell's HQ-rail reservation (#2611): the bar is never under the panel beside it. */
+  margin-right: var(--hq-reserve, 0px);
   background: var(--bg-1);
   border-bottom: 1px solid var(--hud-dim);
   box-shadow: inset 0 2px 0 var(--hud);
@@ -388,6 +394,15 @@
 /* The top bar's ☎ hides up to 880px, not just on a phone: at 801–880px the section tabs take
  * their padding back (#1662) and the relay plate may lead the corner, so the bar has no width
  * to spare for it. The dashboard card and HQ's header still offer Call there. */
+/* Docked as the shell's right-hand rail (#2611) — the same width and bottom stop as HQ's own
+ * panel, since the call takes HQ's place. */
+@media (min-width: 801px) {
+  .panel {
+    width: var(--hq-rail-w, 440px);
+    bottom: var(--app-classbar-height, 28px);
+  }
+}
+
 @media (max-width: 880px) {
   .wideOnly {
     display: none;

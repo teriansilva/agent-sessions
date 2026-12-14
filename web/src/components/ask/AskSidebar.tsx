@@ -10,9 +10,12 @@
  *  reload reopens the latest one (`AskConsole`'s note). NEEDS YOU membership (the answer rows' marker and ⓘ) is read
  *  only while the panel is OPEN, so a closed panel does not poll.
  *
- *  **Two forms, one panel.** Above 800px it is NON-modal: the operator works beside it, and it
- *  closes on ✕, Escape inside it, or the icon. At ≤800px (the shell's mobile line) it covers most
- *  of the page, so it is a modal drawer with a scrim and owes the whole `useModalDrawer` contract — the bell's drawer's, reused.
+ *  **Two forms, one panel.** Above 800px it is NON-modal and DOCKED (#2611): the shell reserves
+ *  its width (`.app.hqRail` → `--hq-reserve`, the same `--hq-rail-w` this panel is wide), so the
+ *  content shifts left and nothing — the pane's header actions, the footer's update chip — is
+ *  under it. It closes on ✕, Escape inside it, or the icon. At ≤800px (the shell's mobile line)
+ *  it covers most of the page, so it is a modal drawer with a scrim and owes the whole
+ *  `useModalDrawer` contract — the bell's drawer's, reused.
  *  Portalled to `<body>` either way: `.hud-topbar` is a `backdrop-filter` stacking context the pane
  *  paints over (#752, #987).
  */

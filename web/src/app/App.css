@@ -6,10 +6,18 @@
  *   (.app.collapsed → pane full-width). Mobile (≤800px): the sidebar is an off-canvas drawer;
  *   the command bar carries the hamburger. No rounded corners anywhere — the brackets are the
  *   corner treatment (only LEDs/dots stay circular).
+ * HQ's rail (#2611) is the deck's right-hand column: while it is up the pane and the on-call bar
+ *   reserve its width (`.app.hqRail` → `--hq-reserve`), so HQ docks instead of overlaying the
+ *   page. The top bar and the classification footer keep their full width.
  * Settings (#1129) is the one route with NO sidebar at any width (.app.noSidebar): the aside
  * is hidden in place — mounted, never unmounted — and the grid collapses to the pane. */
 .app {
   --app-header-height: 52px;
+  /* The HQ rail's reservation (#2611): 0 unless the rail is up on a desktop, when the routed
+   * pane and the on-call bar give up `--hq-rail-w` so nothing sits under HQ's panel. The top bar
+   * and the classification footer keep their full width at every width — the top bar's action
+   * cluster must never be pushed under the rail, and the footer's update chip must stay clickable. */
+  --hq-reserve: 0px;
   display: grid;
   /* Desktop sidebar column width is the resizable `--sidebar-w` (#507), defaulting to 320px.
    * Collapsed + mobile rules below override this track entirely. */
@@ -22,7 +30,7 @@
    * The deck panels take margins (below) so they float on the atmosphere with their frames
    * fully visible. */
   /* The `callbar` row (#1397) is `auto`: empty (0 px) unless a minimised call shows its bar. */
-  grid-template-rows: var(--app-header-height) auto minmax(0, 1fr) 28px;
+  grid-template-rows: var(--app-header-height) auto minmax(0, 1fr) var(--app-classbar-height);
   grid-template-areas:
     "topbar   topbar"
     "callbar  callbar"
@@ -43,6 +51,14 @@
    * .app to flatten into the backdrop image the chrome samples, so the drawer (and panels)
    * blur the terminal and atmosphere reliably. Same class of fix as keeping the atmosphere inside .app. */
   isolation: isolate;
+}
+/* The HQ rail docks only where there is room beside the page (#2611): above the shell's 800px
+ * line, where the session list is a docked column too. Below it HQ stays a modal drawer and the
+ * reservation is 0 — a phone has no column to spare. */
+@media (min-width: 801px) {
+  .app.hqRail {
+    --hq-reserve: var(--hq-rail-w, 0px);
+  }
 }
 /* Settings (#1129): the utility surface renders WITHOUT the session sidebar at EVERY width —
  * both of its viewport forms (the docked column and the mobile off-canvas drawer) come from
@@ -324,7 +340,7 @@
   position: relative;
   /* The floating hero panel (#211 redux → NIGHTJAR #1531): an opaque armour panel with a lit
    * rail; routed content (landing/settings/overview) sits directly on it — no box-in-a-box. */
-  margin: var(--sp-3) var(--sp-3) var(--sp-3) 6px;
+  margin: var(--sp-3) calc(var(--sp-3) + var(--hq-reserve, 0px)) var(--sp-3) 6px;
   /* The one hero panel (docs/design.md v2 §6, §7): a brighter edge. */
   --nj-edge: color-mix(in srgb, var(--hud) 70%, transparent);
   /* NIGHTJAR frame (#1531, the `nj-frame` recipe on one element): a chamfered edge, the two cut
@@ -815,7 +831,7 @@
 }
 @media (max-width: 800px) {
   .app {
-    grid-template-rows: var(--app-header-height) auto minmax(0, 1fr) 28px;
+    grid-template-rows: var(--app-header-height) auto minmax(0, 1fr) var(--app-classbar-height);
   }
   /* ONE TILE on a phone: every control in the row — the list toggle, the four sections, HQ, the bell
      and the operator — is the same plate, --tb-tile wide and 44px tall; a sub-menu's chevron adds

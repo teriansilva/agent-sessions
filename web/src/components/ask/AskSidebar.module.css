@@ -1,7 +1,11 @@
-/* HQ's right-hand drawer (#1294, Ask until #1525) on the one drawer chrome (NIGHTJAR #1531): an
- * opaque face with the lit rail along its open edge, no radius, a scrim behind it on a phone. It
- * slides in from the right edge; only `transform` moves, over `--t-slow`, and not at all outside
- * the Full motion mode. */
+/* HQ's right-hand rail (#1294, Ask until #1525) on the one drawer chrome (NIGHTJAR #1531): an
+ * opaque face with the lit rail along its open edge, no radius, a scrim behind it on a phone.
+ *
+ * Above the shell's 800px line it is DOCKED (#2611): the shell reserves its width (`--hq-rail-w`
+ * is both this panel's width and the `.app.hqRail` reservation), so the content shifts left and
+ * nothing is under it, and it stops above the classification footer rather than covering it. It
+ * still slides in from the right edge — only `transform` moves, over `--t-slow`, and not at all
+ * outside the Full motion mode. Below 800px it is the modal drawer it always was, over the page. */
 
 .panel {
   position: fixed;
@@ -44,6 +48,15 @@
   padding: 0;
   cursor: pointer;
   animation: global(nj-fade-in) var(--t-base) var(--ease-out) both;
+}
+
+/* Docked (#2611): the shell's own reservation is the width, and the bottom stops above the
+ * classification footer so its update chip is never under the panel. */
+@media (min-width: 801px) {
+  .panel {
+    width: var(--hq-rail-w, 440px);
+    bottom: var(--app-classbar-height, 28px);
+  }
 }
 
 @media (max-width: 800px) {

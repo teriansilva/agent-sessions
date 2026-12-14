@@ -226,8 +226,10 @@
      contrast, so this is content, not chrome. */
   --qr-ground: #ffffff;
   /* The command bar's height, at the root so portalled surfaces (drawers, the HQ panel) can read
-     it; the shell (.app) uses the same value. */
+     it; the shell (.app) uses the same value. The classification footer's height is here for the
+     same reason: the HQ rail stops above it instead of covering it (#2611). */
   --app-header-height: 52px;
+  --app-classbar-height: 28px;
   /* Ink on a filled --status-down (a destructive dialog's confirm): white holds AA on it in both
      modes (6.1:1), where --text-1 fails on light. Pinned by contrast.test.ts. */
   --on-danger: #ffffff;

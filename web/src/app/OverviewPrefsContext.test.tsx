@@ -45,7 +45,9 @@ test("a save is visible to a canvas-like consumer immediately + persists (#144)"
   // The provider writes the `projects_hidden` key (#174); the legacy `overview_excluded`
   // alias is retired server-side too (#357 Phase 2).
   expect(api.setPrefs).toHaveBeenCalledWith({ projects_hidden: ["/p/secret"] });
-});
+  // Own timeout budget: `userEvent.click` under a saturated CI runner blew the 5s default
+  // (#2613's `web-ci / web`), the way the ConfigContext suite's saves already carry theirs.
+}, 10_000);
 
 test("toggling a cluster updates shared expanded state + persists (#144)", async () => {
   render(
@@ -56,7 +58,8 @@ test("toggling a cluster updates shared expanded state + persists (#144)", async
   await userEvent.click(screen.getByRole("button", { name: "toggle" }));
   expect(screen.getByTestId("expanded").textContent).toBe("/p/one");
   expect(api.setPrefs).toHaveBeenCalledWith({ overview_expanded: ["/p/one"] });
-});
+  // Same shape as the save above — same budget.
+}, 10_000);
 
 // Project-visibility mode (#335). No ConfigProvider here → seeds to the safe default (all mode).
 function VisibilityHarness() {

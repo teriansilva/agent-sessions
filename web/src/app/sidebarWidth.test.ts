@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { MIN_SIZE } from "../components/overview/workspace";
 import {
   clampW,
   DEFAULT_W,
+  HARD_MAX_W,
   maxSidebarW,
   MIN_W,
+  PANE_KEEP_W,
+  RAIL_MAX_W,
+  RAIL_MIN_W,
+  railW,
   readStoredW,
   WIDTH_KEY,
 } from "./sidebarWidth";
@@ -59,5 +65,53 @@ describe("sidebarWidth (#507)", () => {
     expect(readStoredW()).toBe(DEFAULT_W);
     localStorage.setItem(WIDTH_KEY, "-50");
     expect(readStoredW()).toBe(DEFAULT_W);
+  });
+});
+
+// #2611: HQ's rail is the deck's right-hand column. Its width is ONE number — the panel's width
+// and the shell's reservation for it — and the session list yields before either the map's
+// windows or the rail's chat column do.
+describe("the HQ rail (#2611)", () => {
+  test("railW is the panel's designed width when the pane keeps its floor", () => {
+    // 1400 − 240 − 600 = 560, over the cap.
+    expect(railW(1400, 240)).toBe(RAIL_MAX_W);
+  });
+
+  test("railW yields before the map loses its windows, never below its own floor", () => {
+    // Beside a list that has not yielded yet: 1280 − 320 − 600 = 360. A 440px rail here would
+    // leave the map under `MIN_SIZE.w`, and every "open in map" would fall back to full screen
+    // while HQ is open — the dock must not cost the map its windows.
+    expect(railW(1280, DEFAULT_W)).toBe(360);
+    // Below the width where even the floor fits, the rail stops at its own floor and the map
+    // falls back to full screen: the recorded narrow-desktop trade-off.
+    expect(railW(1024, DEFAULT_W)).toBe(RAIL_MIN_W);
+    expect(railW(400, DEFAULT_W)).toBe(RAIL_MIN_W);
+  });
+
+  test("the pane's kept width still holds a map window at its floor", () => {
+    // `PANE_KEEP_W` counts the pane's COLUMN (its 6px + 12px margins included).
+    expect(PANE_KEEP_W - 18).toBeGreaterThanOrEqual(MIN_SIZE.w);
+  });
+
+  test("the list yields first: at its rail-aware max the rail keeps its width and the pane its floor", () => {
+    for (const vw of [1200, 1280, 1360, 1440, 1920]) {
+      setViewport(vw);
+      const list = maxSidebarW(true);
+      const rail = railW(vw, list);
+      expect(vw - list - rail).toBeGreaterThanOrEqual(PANE_KEEP_W);
+      // The chat column is the LAST thing to shrink: at 1280 and above a yielded list always
+      // leaves it its designed width.
+      if (vw >= 1280) expect(rail).toBe(RAIL_MAX_W);
+    }
+  });
+
+  test("maxSidebarW / clampW make room for the rail only while it is up", () => {
+    setViewport(1400);
+    expect(maxSidebarW()).toBe(HARD_MAX_W); // 1400 − 360, capped
+    expect(maxSidebarW(true)).toBe(360); // …minus the map's floor and the rail's width
+    expect(clampW(9999, true)).toBe(360);
+    expect(clampW(9999)).toBe(HARD_MAX_W);
+    // With the rail down the list is bounded exactly as it always was.
+    expect(maxSidebarW(false)).toBe(HARD_MAX_W);
   });
 });

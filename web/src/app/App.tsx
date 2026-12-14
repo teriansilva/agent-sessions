@@ -78,6 +78,7 @@ import {
   DEFAULT_W,
   maxSidebarW,
   MIN_W,
+  railW,
   readStoredW,
   WIDTH_KEY,
   WIDTH_STEP,
@@ -296,6 +297,14 @@ function Layout() {
     }),
     [askOpen, openAsk, closeAsk, toggleAsk],
   );
+  /** THE RIGHT-HAND RAIL (#2611): up while HQ's panel or the call's panel is on screen — the
+   *  call takes HQ's place, and both dock into the same reserved column. A minimised call shows
+   *  the on-call BAR instead, which is a row of the shell and holds no rail.
+   *
+   *  Desktop only. A phone's panel is the modal drawer it always was — there is no column to
+   *  reserve — and the rail must not clamp the session list's persisted width from there. */
+  const callPanelUp = call.snap.phase !== "idle" && !(call.minimized && callActive(call.snap));
+  const railUp = !isMobile && (askOpen || callPanelUp);
   const [sectionMemory] = useState(() => new Map<string, unknown>());
   const routePath = location.pathname + location.search;
   const isSessionPath =
@@ -341,13 +350,31 @@ function Layout() {
   useEffect(() => {
     localStorage.setItem(WIDTH_KEY, String(sidebarW));
   }, [sidebarW]);
+  // The viewport, which the HQ rail's width is a pure function of (#2611) — so a resize that
+  // leaves the clamped sidebar width alone still re-measures the rail.
+  const [vw, setVw] = useState(() => window.innerWidth);
   // Re-clamp against the viewport on resize so a width saved on a wide monitor can't crowd the
   // pane after moving to a narrow window.
   useEffect(() => {
-    const onResize = () => setSidebarW((w) => clampW(w));
+    const onResize = () => {
+      setVw(window.innerWidth);
+      setSidebarW((w) => clampW(w));
+    };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  // While the rail is up the session list yields to keep the pane at its floor (#2611) — clamped
+  // as the render settles (the same adjust-while-rendering the route state above uses), so the
+  // drag handle's `--sidebar-w` and the drag's own start width are always the value on screen.
+  const shownSidebarW = clampW(sidebarW, railUp);
+  if (shownSidebarW !== sidebarW) setSidebarW(shownSidebarW);
+  // The rail's width is ONE number: the panel's own width and the shell's reservation for it.
+  const railPx = railW(vw, shownSidebarW);
+  useEffect(() => {
+    // On the document, not `.app`: HQ's panel is portalled to <body> and has to read the same
+    // token the reservation uses, or the two drift apart (#2611).
+    document.documentElement.style.setProperty("--hq-rail-w", `${railPx}px`);
+  }, [railPx]);
 
   // Drag-to-resize: pointer-capture so the gesture owns the cursor and a fast drag can't slip
   // off the thin handle. `resizing` flips a class that suppresses text selection + stray
@@ -356,14 +383,14 @@ function Layout() {
   const dragRef = useRef<{ startX: number; startW: number } | null>(null);
   const onResizeDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
-    dragRef.current = { startX: e.clientX, startW: sidebarW };
+    dragRef.current = { startX: e.clientX, startW: shownSidebarW };
     e.currentTarget.setPointerCapture(e.pointerId);
     setResizing(true);
   };
   const onResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = dragRef.current;
     if (!d) return;
-    setSidebarW(clampW(d.startW + (e.clientX - d.startX)));
+    setSidebarW(clampW(d.startW + (e.clientX - d.startX), railUp));
   };
   const onResizeUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current) return;
@@ -375,16 +402,16 @@ function Layout() {
   const onResizeKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowLeft") {
       e.preventDefault();
-      setSidebarW((w) => clampW(w - WIDTH_STEP));
+      setSidebarW((w) => clampW(w - WIDTH_STEP, railUp));
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
-      setSidebarW((w) => clampW(w + WIDTH_STEP));
+      setSidebarW((w) => clampW(w + WIDTH_STEP, railUp));
     } else if (e.key === "Home") {
       e.preventDefault();
       setSidebarW(MIN_W);
     } else if (e.key === "End") {
       e.preventDefault();
-      setSidebarW(maxSidebarW());
+      setSidebarW(maxSidebarW(railUp));
     }
   };
 
@@ -638,6 +665,7 @@ function Layout() {
     collapsed ? "collapsed" : "",
     resizing ? "resizing" : "",
     noSidebar ? "noSidebar" : "",
+    railUp ? "hqRail" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -655,7 +683,7 @@ function Layout() {
       />
       <div
         className={booting ? `${cls} booting` : cls}
-        style={{ "--sidebar-w": `${sidebarW}px` } as React.CSSProperties}
+        style={{ "--sidebar-w": `${shownSidebarW}px` } as React.CSSProperties}
       >
         {/* The atmosphere lives INSIDE .app so it's within the panels' backdrop scope: .app is a
           backdrop-root (overflow:hidden + stacking context), so a layer outside it can't be

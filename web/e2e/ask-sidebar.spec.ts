@@ -101,6 +101,22 @@ test("Ask is the icon beside the bell on every route; it slides in from the righ
   const pb = (await panel.boundingBox())!;
   expect(pb.x).toBeGreaterThan(0);
   expect(pb.y).toBeGreaterThanOrEqual(50);
+  // #2611: on a desktop it DOCKS — the shell reserves its width, so the routed pane's box ends
+  // at the panel's left edge (the gutter between them aside) and the panel stops above the
+  // classification footer. Nothing is under it: the pane's right-hand head actions and the
+  // footer's `⟳ … TAP TO RELOAD` chip are both live.
+  if (vw > 800) {
+    const pane = (await page.locator("main.terminal-pane").boundingBox())!;
+    expect(pane.x + pane.width).toBeLessThanOrEqual(pb.x + 1);
+    const foot = (await page.locator("footer.hud-classbar").boundingBox())!;
+    expect(pb.y + pb.height).toBeLessThanOrEqual(foot.y + 1);
+    // The footer keeps its full width — it is the panel that stops, never the bar that shrinks.
+    expect(foot.x).toBe(0);
+    expect(Math.round(foot.x + foot.width)).toBe(vw);
+  } else {
+    // A phone is unchanged: the modal drawer still runs to the bottom edge over the page.
+    expect(Math.round(pb.y + pb.height)).toBe(page.viewportSize()!.height);
+  }
   await expect(panel.getByRole("heading", { name: "HQ" })).toBeVisible();
   // Every head control holds the 44px floor (design §8).
   for (const b of await panel.getByTestId("ask-head").getByRole("button").all()) {
