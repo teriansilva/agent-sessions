@@ -40,6 +40,7 @@ from . import (
     ask_proposals,
     automation_loop,
     autosort_loop,
+    brand,
     clusters_loop,
     engines,
     feed_alerts,
@@ -158,6 +159,8 @@ log = logging.getLogger("agent_sessions.main")
 
 _HERE = Path(__file__).parent
 _TEMPLATES = Jinja2Templates(directory=str(_HERE / "templates"))
+# Server pages read the brand snapshot as `brand()` (#2551 W0): a call, so a later save is seen.
+_TEMPLATES.env.globals["brand"] = brand.current
 _STATIC = _HERE / "static"
 #: Requests the roster middleware does not pin (#2413): the two static mounts and the liveness
 #: probes, none of which reads engine state. Exact paths and mount prefixes only.
@@ -303,6 +306,9 @@ GIL_SWITCH_INTERVAL_S = 0.001
 
 def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     cfg = cfg or AuthConfig.from_env()
+    # The edition and the brand (#2551 W0), validated and frozen once. An invalid pack raises
+    # here, so the service refuses to start and names the field rather than serve a half-brand.
+    brand.init()
     # Shared project memory (#1441): the app itself never carries the memory variables, so no
     # child — a launch, an auth preflight, a provider probe — can inherit a stale or foreign path.
     # A launch is given them explicitly, and only when its project has memory on.

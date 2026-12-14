@@ -674,9 +674,30 @@ def check_blocked() -> str | None:
     return _LAST_BLOCK
 
 
+def edition_blocks() -> bool:
+    """Whether the tracked repository is BattleLab's and this white-label instance may not reach
+    it (#2551 W0). ``AGENT_SESSIONS_REPO`` pointing at the partner's own repository lifts it."""
+    from . import brand
+
+    try:
+        brand.require_battlelab_service("Updates", _repo_url())
+    except brand.ServiceOff:
+        return True
+    return False
+
+
 def check() -> dict[str, object]:
     cur = get_version()
     channel = _channel()
+    if edition_blocks():
+        # No ls-remote and no changelog fetch: nothing leaves for BattleLab's repository.
+        return {
+            "current": cur,
+            "channel": channel,
+            "latest": None,
+            "update_available": False,
+            "edition_off": True,
+        }
     latest = latest_ref(channel, _repo_url())
     verdict = ""
     if channel == "main":
@@ -897,7 +918,7 @@ def apply() -> bool:
     the target release tag fails manifest verification (#612) or its signature check (#832)."""
     global _SPAWNED_AT, _LAST_BLOCK
     inst = installer_path()
-    if inst is None:
+    if inst is None or edition_blocks():
         return False
     # Verify BEFORE spawning, because after the spawn we have no say: the installer resolves
     # the ref itself and this process is about to be restarted by it. `stable` only — `main`

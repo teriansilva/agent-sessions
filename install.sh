@@ -958,6 +958,23 @@ migrate_env() {
   if [ "$CHANNEL_EXPLICIT" = 1 ]; then
     _env_set AGENT_SESSIONS_CHANNEL "$CHANNEL"
   fi
+  # White-label edition (#2551 W0): persist an explicitly passed edition and brand pack, so the
+  # app (which reads the env file) and later re-runs keep them. A defaulted run changes nothing.
+  # Only exact values are written; the app validates the pack itself and refuses to start on a bad one.
+  if [ -n "${AGENT_SESSIONS_EDITION:-}" ]; then
+    case "$AGENT_SESSIONS_EDITION" in
+      battlelab|whitelabel) _env_set AGENT_SESSIONS_EDITION "$AGENT_SESSIONS_EDITION" ;;
+      *) die "AGENT_SESSIONS_EDITION must be battlelab or whitelabel" ;;
+    esac
+  fi
+  if [ -n "${AGENT_SESSIONS_BRAND_DIR:-}" ]; then
+    case "$AGENT_SESSIONS_BRAND_DIR" in
+      /*[[:space:]]*|*[[:space:]]*) die "AGENT_SESSIONS_BRAND_DIR may not contain whitespace" ;;
+      /*) [ -d "$AGENT_SESSIONS_BRAND_DIR" ] || die "AGENT_SESSIONS_BRAND_DIR is not a directory"
+          _env_set AGENT_SESSIONS_BRAND_DIR "$AGENT_SESSIONS_BRAND_DIR" ;;
+      *) die "AGENT_SESSIONS_BRAND_DIR must be an absolute path" ;;
+    esac
+  fi
 }
 
 render_unit() {
@@ -1028,6 +1045,18 @@ homefree_gen_key() {  # >=128-bit, base32, lowercase, no padding — machine-gen
 
 render_homefree_unit() {
   mkdir -p "$UNIT_DIR"
+  # The relay agent never loads the app's env file (it holds the app's secrets), so the edition
+  # and brand pack it must respect are passed on their own (#2551 W0): a renamed instance's agent
+  # then refuses BattleLab's relay. Same exact-value rule as migrate_env.
+  _hf_ed="${AGENT_SESSIONS_EDITION:-$(_env_file_get AGENT_SESSIONS_EDITION)}"
+  _hf_bd="${AGENT_SESSIONS_BRAND_DIR:-$(_env_file_get AGENT_SESSIONS_BRAND_DIR)}"
+  case "$_hf_ed" in ''|battlelab|whitelabel) ;; *) die "AGENT_SESSIONS_EDITION must be battlelab or whitelabel" ;; esac
+  case "$_hf_bd" in ''|/*) ;; *) die "AGENT_SESSIONS_BRAND_DIR must be an absolute path" ;; esac
+  case "$_hf_bd" in *[[:space:]]*) die "AGENT_SESSIONS_BRAND_DIR may not contain whitespace" ;; esac
+  _hf_brand_env=""
+  [ -n "$_hf_ed" ] && _hf_brand_env="Environment=AGENT_SESSIONS_EDITION=$_hf_ed"
+  [ -n "$_hf_bd" ] && _hf_brand_env="${_hf_brand_env:+$_hf_brand_env
+}Environment=AGENT_SESSIONS_BRAND_DIR=$_hf_bd"
   # Full-app streaming (#579): the agent reverse-proxies the loopback app at HOMEFREE_APP_PORT.
   # There is no recovery-shell fallback, so stream mode refuses non-loopback binds before this.
   cat > "$HOMEFREE_UNIT" <<EOF
@@ -1043,6 +1072,7 @@ Environment=HOMEFREE_CONSOLE_NAME_FILE=$HOMEFREE_DIR/console_name
 Environment=HOMEFREE_ACCESS_KEY_FILE=$HOMEFREE_DIR/access_key
 Environment=HOMEFREE_IDENTITY_PATH=$HOMEFREE_DIR/identity
 Environment=HOMEFREE_APP_PORT=$PORT
+$_hf_brand_env
 ExecStart=$CURRENT/venv/bin/python -m agent_sessions.homefree
 Restart=on-failure
 RestartSec=3

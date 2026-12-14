@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .. import brand
 from . import feed, freshness, freshness_client, process
 
 REPOSITORY = "teriansilva/agent-sessions"
@@ -107,6 +108,10 @@ async def read_asset(client, url: str, limit: int, *, step: str) -> bytes:
 async def fetch_pair(client) -> tuple[str, bytes, bytes]:
     """`(tag, feed bytes, signature)`: exactly the pair a client resolves. The catalog mirror's
     readback (#2082 P3) calls this same function, so it checks what hosts will read."""
+    try:
+        brand.require_battlelab_service("The plugin feed", LATEST)  # #2551 W0
+    except brand.ServiceOff as e:
+        raise feed.FeedError(f"{e}.") from None
     tag = await latest_tag(client)
     base = feed_url(tag)
     data = await read_asset(client, base, feed.MAX_BYTES, step="feed")

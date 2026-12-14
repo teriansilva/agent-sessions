@@ -1,0 +1,891 @@
+"""The brand (#2551 W0): which edition this instance runs, and who it says it is.
+
+One stock build serves two editions. ``battlelab`` (the default, nothing set) is BattleLab exactly
+as it ships. ``whitelabel`` (``AGENT_SESSIONS_EDITION=whitelabel``) lets the operator give the
+instance its own name, logo, accent colours, links, HQ contacts and wording, on the unchanged
+Nightjar design. The brand comes from three layers, later wins::
+
+    built-in BattleLab defaults < brand pack (AGENT_SESSIONS_BRAND_DIR) < in-app edits (state)
+
+Both non-built-in layers are the SAME format, a directory with ``brand.toml`` and its files, so
+there is one parser and one validator. The merged result is validated and frozen ONCE into an
+immutable :class:`Brand` snapshot with a content ``hash``. Nothing on a request or session path
+parses brand data: callers read :func:`current`.
+
+**Fail closed.** An invalid pack (deployment config) refuses start-up and names the field. A
+stored in-app brand that no longer validates (a validator tightened by an upgrade) does NOT brick
+the instance: it starts with the layers below it, the no-phone-home switch stays ON, and
+``Brand.problem`` names the field for an admin banner.
+
+**No phone-home.** A renamed instance, or one with a pack mounted, never reaches a BattleLab-run
+service (relay, galleries, catalogs, freshness, plugin feed, update and changelog checks,
+analytics, public docs): :attr:`Brand.battlelab_services` is False and every such client asks
+:func:`require_battlelab_service` before it connects. ``tests/test_brand.py`` holds every module
+that names a BattleLab-run host to that rule.
+
+**Licence.** The code is AGPL-3.0-or-later and ``TRADEMARK.md`` reserves the name and logo: a
+renamed brand must name its ``source_url``, always keeps the "based on BattleLab" attribution, and
+may not carry BattleLab's own kit.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import stat
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import MappingProxyType
+from urllib.parse import urlsplit
+from xml.etree import ElementTree as ET
+
+log = logging.getLogger("agent_sessions.brand")
+
+EDITION_ENV = "AGENT_SESSIONS_EDITION"
+BRAND_DIR_ENV = "AGENT_SESSIONS_BRAND_DIR"
+#: Where the in-app edits live (W2 writes it; W0 only reads it). Overridable for tests.
+STATE_DIR_ENV = "AGENT_SESSIONS_BRAND_STATE"
+
+BATTLELAB = "battlelab"
+WHITELABEL = "whitelabel"
+EDITIONS: tuple[str, ...] = (BATTLELAB, WHITELABEL)
+
+BUILTIN_NAME = "BattleLab"
+WORDING_STYLES: tuple[str, ...] = ("battlelab", "neutral")
+
+#: The accent-family tokens a brand may set, per theme. Nothing else of Nightjar is brandable:
+#: no grounds, no status colours, no CSS (operator, 2026-12-14: Nightjar is always the base).
+COLOR_TOKENS: tuple[str, ...] = (
+    "accent",
+    "on_accent",
+    "accent_text",
+    "hud",
+    "brand",
+    "brand_soft",
+    "badge_bg",
+    "badge_fg",
+)
+THEMES: tuple[str, ...] = ("dark", "light")
+
+#: Field limits (characters).
+NAME_MAX = 48
+TAGLINE_MAX = 80
+ID_MAX = 40
+
+#: Kit roles → the file stem in ``kit/`` and the aspect-ratio window its viewBox must fall into.
+KIT_ROLES: Mapping[str, tuple[str, float, float]] = MappingProxyType(
+    {
+        "lockup_dark": ("kit/lockup-dark", 2.0, 12.0),
+        "lockup_light": ("kit/lockup-light", 2.0, 12.0),
+        "mark": ("kit/mark", 0.8, 1.25),
+    }
+)
+#: The link-preview image (OG/Twitter card), raster only.
+OG_STEM = "og"
+SVG_MAX_BYTES = 256 * 1024
+#: A logo is a few hundred shapes; these bound what one SVG may cost to clean at start-up.
+SVG_MAX_ELEMENTS = 4000
+SVG_MAX_DEPTH = 32
+RASTER_MAX_BYTES = 2 * 1024 * 1024
+#: Everything a brand may carry, files included (W3 portraits count against it too).
+BRAND_MAX_BYTES = 40 * 1024 * 1024
+
+#: The :func:`kit_fingerprint` of every file of BattleLab's own logo kit (``web/src/brand/*.svg``).
+#: A renamed brand may not carry one of them (TRADEMARK.md). Pinned against the files by
+#: tests/test_brand.py.
+BUILTIN_KIT_SHA256: frozenset[str] = frozenset(
+    {
+        "f5399d41e327080b960b548d401532a5fdf4c706c1a891cfa3cf0b7f397e98c7",
+        "a6f7b7093f8a778f553b2f6adbf241860d3c55a40ae4b2548cfd807f4c034166",
+        "aa7e4cd5f497b6339eb5cac0b613a9f7efbd1f684d56c23a233bf20bafd5e54b",
+        "9256dd14b5bd126fed945ee0caca31d0515acc016bbf368f917892c6a7100746",
+        "886487ca7a74cf025f26d504453970e15f5f2429c42c6f5bc41765ec46642591",
+        "f83aa8c9c0ba5d0f89558da8bda0ce58e9f9c0819047c7b1256e09367dde179b",
+        "d7db51e1fc73a22e39aef802b053766594883d50b1a2c35df20fedb7e1d4222f",
+        "b324c77e2a5ece6590dd850622eb8c32420754dc19fbf8a938eee8910ec97a5f",
+        "f8d18f370e80aad2da2c6ac69e23f4aa8251b09fcbb79b93f03ab56f04a00461",
+    }
+)
+
+#: Hosts BattleLab itself runs. A renamed instance never connects to any of them.
+_BATTLELAB_HOST_SUFFIXES: tuple[str, ...] = ("superstatus.io", "battlelabos.com")
+#: Code and release locations BattleLab publishes from (a GitHub path prefix, not a whole host).
+_BATTLELAB_GITHUB_OWNERS: tuple[str, ...] = ("teriansilva",)
+
+
+class BrandError(ValueError):
+    """The brand does not validate. ``field`` names what failed, for the log and the admin UI."""
+
+    def __init__(self, field_name: str, message: str) -> None:
+        super().__init__(f"brand: {field_name}: {message}")
+        self.field = field_name
+        self.message = message
+
+
+class ServiceOff(RuntimeError):
+    """A BattleLab-run service was asked for in an instance that must not reach one."""
+
+    def __init__(self, service: str) -> None:
+        super().__init__(f"{service} is not available in this edition")
+        self.service = service
+
+
+@dataclass(frozen=True)
+class Links:
+    site: str = ""
+    docs: str = ""
+    support: str = ""
+    source_url: str = ""
+
+
+@dataclass(frozen=True)
+class Asset:
+    """One validated brand file: the bytes to serve, their sniffed type and their sha256."""
+
+    data: bytes
+    mime: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Brand:
+    edition: str
+    id: str
+    name: str
+    short_name: str
+    tagline: str
+    links: Links
+    #: W6 re-points these; until then a renamed instance has them OFF whatever they say.
+    endpoints: Mapping[str, str]
+    #: ``{"dark": {token: "#rrggbb"}, "light": {...}}``, only what the brand set.
+    colors: Mapping[str, Mapping[str, str]]
+    wording: str
+    hq_generals: bool
+    hq_default_contact: str
+    managed: bool
+    #: Kit role (and ``og``) → the validated file. Empty for the built-in brand (its kit ships in
+    #: the build) and for a brand that brought none.
+    assets: Mapping[str, Asset]
+    #: Which layers contributed: ``("builtin",)``, ``("builtin", "pack")``, ...
+    layers: tuple[str, ...]
+    #: A stored in-app brand that failed to load (the field and why), else "".
+    problem: str = ""
+    hash: str = field(default="")
+
+    @property
+    def renamed(self) -> bool:
+        return self.name != BUILTIN_NAME
+
+    @property
+    def battlelab_services(self) -> bool:
+        """Whether this instance may use BattleLab-run services. Only the stock identity may: any
+        rename, any mounted pack, and any stored brand that failed to load switch them off."""
+        if self.edition == BATTLELAB:
+            return True
+        return not self.renamed and self.layers == ("builtin",) and not self.problem
+
+    def public(self) -> dict:
+        """What ``/api/config`` and the server pages get: identity and switches, never files."""
+        return {
+            "edition": self.edition,
+            "name": self.name,
+            "short_name": self.short_name,
+            "tagline": self.tagline,
+            "links": {
+                "site": self.links.site,
+                "docs": self.links.docs,
+                "support": self.links.support,
+                "source": self.links.source_url,
+            },
+            "wording": self.wording,
+            "hq": {"generals": self.hq_generals, "default_contact": self.hq_default_contact},
+            "attribution": {"based_on": self.renamed, "upstream": BUILTIN_NAME},
+            "battlelab_services": self.battlelab_services,
+            "managed": self.managed,
+            "problem": self.problem,
+            "hash": self.hash,
+        }
+
+
+# --------------------------------------------------------------------------------------------
+# The built-in brand: BattleLab, exactly as it ships today.
+
+_BUILTIN: dict = {
+    "id": "battlelab",
+    "name": BUILTIN_NAME,
+    "short_name": BUILTIN_NAME,
+    "tagline": "Command & Code",
+    "links": {
+        "site": "https://battlelabos.com/",
+        "docs": "https://docs.battlelabos.com/",
+        "support": "",
+        "source_url": "https://github.com/teriansilva/agent-sessions",
+    },
+    "endpoints": {},
+    "colors": {},
+    "wording": {"style": "battlelab"},
+    "hq": {"generals": True, "default_contact": "random"},
+    "managed": False,
+}
+
+#: What a RENAMED brand starts from: none of BattleLab's identity (name, tagline, links, source)
+#: carries over, so a field the partner left out is empty rather than BattleLab's. Behaviour
+#: defaults (wording, the Generals, the default contact) are the stock ones.
+_NEUTRAL: dict = {
+    "id": "custom",
+    "tagline": "",
+    "links": {"site": "", "docs": "", "support": "", "source_url": ""},
+    "endpoints": {},
+    "colors": {},
+    "wording": {"style": "battlelab"},
+    "hq": {"generals": True, "default_contact": "random"},
+    "managed": False,
+}
+
+
+def _compose(upper: list[dict]) -> dict:
+    """The upper layers' documents merged over the right base: BattleLab's identity while the name
+    is BattleLab's, the neutral base as soon as any layer renames it."""
+    over: dict = {}
+    for d in upper:
+        over = _merge(over, d)
+    base = _BUILTIN if over.get("name", BUILTIN_NAME) == BUILTIN_NAME else _NEUTRAL
+    return _merge(base, over)
+
+
+# --------------------------------------------------------------------------------------------
+# Field validation.
+
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+_ID = re.compile(rf"^[a-z0-9][a-z0-9-]{{0,{ID_MAX - 1}}}$")
+_CONTACT = re.compile(r"^(off|random|[a-z0-9][a-z0-9-]{0,63})$")
+_REPO = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
+
+#: URL field → the schemes it accepts.
+_URL_SCHEMES: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "links.site": ("https",),
+        "links.docs": ("https",),
+        "links.source_url": ("https",),
+        "links.support": ("https", "mailto"),
+        "endpoints.gallery": ("https",),
+        "endpoints.plugin_feed": ("https",),
+        "endpoints.analytics": ("https",),
+        "endpoints.relay": ("wss",),
+    }
+)
+_ENDPOINT_KEYS: tuple[str, ...] = (
+    "relay",
+    "gallery",
+    "plugin_feed",
+    "updates_repo",
+    "analytics",
+)
+
+
+def _text(name: str, value: object, limit: int, *, required: bool) -> str:
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise BrandError(name, "must be text")
+    value = value.strip()
+    if required and not value:
+        raise BrandError(name, "is required")
+    if len(value) > limit:
+        raise BrandError(name, f"is longer than {limit} characters")
+    if _CONTROL.search(value) or "<" in value or ">" in value:
+        raise BrandError(name, "may not contain control characters or angle brackets")
+    return value
+
+
+def _url(name: str, value: object) -> str:
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str) or len(value) > 2048 or _CONTROL.search(value):
+        raise BrandError(name, "must be a URL")
+    try:
+        parts = urlsplit(value.strip())
+        # The authority is parsed lazily: read it here so a bad host or port is this field's
+        # error, not a ValueError that escapes load()'s fallback for a broken saved brand.
+        _ = parts.hostname, parts.port
+    except ValueError:
+        raise BrandError(name, "is not a valid URL") from None
+    schemes = _URL_SCHEMES[name]
+    if parts.scheme not in schemes:
+        raise BrandError(name, f"must be a {' or '.join(s + ':' for s in schemes)} URL")
+    if parts.scheme == "mailto":
+        if not re.fullmatch(r"[^@\s/?#]+@[A-Za-z0-9.-]+", parts.path or ""):
+            raise BrandError(name, "must be mailto:<address>")
+        return value.strip()
+    if not parts.hostname or parts.username or parts.password:
+        raise BrandError(name, "must name a host and carry no credentials")
+    return value.strip()
+
+
+def _table(name: str, value: object) -> dict:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise BrandError(name, "must be a table")
+    return value
+
+
+def _unknown(name: str, table: dict, allowed: tuple[str, ...]) -> None:
+    extra = sorted(set(table) - set(allowed))
+    if extra:
+        raise BrandError(f"{name}.{extra[0]}" if name else extra[0], "is not a brand setting")
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def _validate_doc(doc: dict) -> dict:
+    """The merged ``brand.toml`` document, checked field by field. Returns normalised values."""
+    _unknown(
+        "",
+        doc,
+        (
+            "id",
+            "name",
+            "short_name",
+            "tagline",
+            "managed",
+            "links",
+            "endpoints",
+            "colors",
+            "wording",
+            "hq",
+            "attribution",
+        ),
+    )
+    out: dict = {}
+    bid = doc.get("id", "")
+    if not isinstance(bid, str) or not _ID.match(bid):
+        raise BrandError("id", "must be lowercase letters, digits and dashes")
+    out["id"] = bid
+    out["name"] = _text("name", doc.get("name"), NAME_MAX, required=True)
+    out["short_name"] = _text(
+        "short_name", doc.get("short_name") or out["name"], NAME_MAX, required=True
+    )
+    out["tagline"] = _text("tagline", doc.get("tagline"), TAGLINE_MAX, required=False)
+    managed = doc.get("managed", False)
+    if not isinstance(managed, bool):
+        raise BrandError("managed", "must be true or false")
+    out["managed"] = managed
+
+    links = _table("links", doc.get("links"))
+    _unknown("links", links, ("site", "docs", "support", "source_url"))
+    out["links"] = Links(
+        **{k: _url(f"links.{k}", links.get(k)) for k in Links.__dataclass_fields__}
+    )
+
+    endpoints = _table("endpoints", doc.get("endpoints"))
+    _unknown("endpoints", endpoints, _ENDPOINT_KEYS)
+    eps: dict[str, str] = {}
+    for k in _ENDPOINT_KEYS:
+        v = endpoints.get(k)
+        if v in (None, ""):
+            continue
+        if k == "updates_repo":
+            if not isinstance(v, str) or not _REPO.match(v):
+                raise BrandError("endpoints.updates_repo", "must be owner/name")
+            eps[k] = v
+        else:
+            eps[k] = _url(f"endpoints.{k}", v)
+    out["endpoints"] = MappingProxyType(eps)
+
+    colors = _table("colors", doc.get("colors"))
+    _unknown("colors", colors, THEMES)
+    cols: dict[str, Mapping[str, str]] = {}
+    for theme in THEMES:
+        tokens = _table(f"colors.{theme}", colors.get(theme))
+        _unknown(f"colors.{theme}", tokens, COLOR_TOKENS)
+        checked = {}
+        for tok, val in tokens.items():
+            if not isinstance(val, str) or not _HEX.match(val):
+                raise BrandError(f"colors.{theme}.{tok}", "must be a #rrggbb colour")
+            checked[tok] = val.lower()
+        if checked:
+            cols[theme] = MappingProxyType(checked)
+    out["colors"] = MappingProxyType(cols)
+
+    wording = _table("wording", doc.get("wording"))
+    _unknown("wording", wording, ("style",))
+    style = wording.get("style", "battlelab")
+    if style not in WORDING_STYLES:
+        raise BrandError("wording.style", f"must be one of {', '.join(WORDING_STYLES)}")
+    out["wording"] = style
+
+    hq = _table("hq", doc.get("hq"))
+    _unknown("hq", hq, ("generals", "default_contact"))
+    generals = hq.get("generals", True)
+    if not isinstance(generals, bool):
+        raise BrandError("hq.generals", "must be true or false")
+    out["hq_generals"] = generals
+    contact = hq.get("default_contact", "random")
+    if not isinstance(contact, str) or not _CONTACT.match(contact):
+        raise BrandError("hq.default_contact", "must be off, random or a contact id")
+    out["hq_default_contact"] = contact
+
+    attribution = _table("attribution", doc.get("attribution"))
+    _unknown("attribution", attribution, ("based_on",))
+    if attribution.get("based_on", True) is not True:
+        raise BrandError("attribution.based_on", "cannot be turned off (AGPL-3.0, TRADEMARK.md)")
+
+    if out["name"] != BUILTIN_NAME and not out["links"].source_url:
+        raise BrandError(
+            "links.source_url", "is required when the name is not BattleLab (AGPL-3.0 §13)"
+        )
+    return out
+
+
+# --------------------------------------------------------------------------------------------
+# Files: SVG kept to a closed allowlist, rasters sniffed.
+
+_SVG_NS = "http://www.w3.org/2000/svg"
+_XLINK_NS = "http://www.w3.org/1999/xlink"
+_SVG_ELEMENTS = frozenset(
+    {
+        "svg",
+        "g",
+        "path",
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "polyline",
+        "polygon",
+        "defs",
+        "linearGradient",
+        "radialGradient",
+        "stop",
+        "clipPath",
+        "mask",
+        "use",
+        "title",
+        "desc",
+        "text",
+        "tspan",
+    }
+)
+_SVG_ATTRS = frozenset(
+    {
+        "id",
+        "viewBox",
+        "width",
+        "height",
+        "x",
+        "y",
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "cx",
+        "cy",
+        "r",
+        "rx",
+        "ry",
+        "fx",
+        "fy",
+        "d",
+        "points",
+        "transform",
+        "fill",
+        "fill-opacity",
+        "fill-rule",
+        "stroke",
+        "stroke-width",
+        "stroke-linecap",
+        "stroke-linejoin",
+        "stroke-miterlimit",
+        "stroke-dasharray",
+        "stroke-dashoffset",
+        "stroke-opacity",
+        "opacity",
+        "clip-path",
+        "clip-rule",
+        "mask",
+        "offset",
+        "stop-color",
+        "stop-opacity",
+        "gradientUnits",
+        "gradientTransform",
+        "spreadMethod",
+        "preserveAspectRatio",
+        "font-family",
+        "font-size",
+        "font-weight",
+        "text-anchor",
+        "letter-spacing",
+        "dominant-baseline",
+        "role",
+        "aria-label",
+        "aria-hidden",
+        "focusable",
+        "version",
+    }
+)
+_LOCAL_URL = re.compile(r"^url\(#[A-Za-z][\w.-]*\)$")
+_LOCAL_HREF = re.compile(r"^#[A-Za-z][\w.-]*$")
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1] if tag.startswith("{") else tag
+
+
+def sanitize_svg(name: str, data: bytes) -> bytes:
+    """``data`` reduced to the shape-and-paint allowlist and re-serialised. Raises
+    :class:`BrandError` for anything that is not a well-formed SVG document. Dropped elements and
+    attributes are logged, never kept: no script, foreignObject, style, event handler, CSS or
+    external reference survives."""
+    return _sanitize(name, data)[0]
+
+
+def _sanitize(name: str, data: bytes) -> tuple[bytes, float | None]:
+    """The sanitised bytes and the viewBox's width/height ratio (None without a usable one)."""
+    if len(data) > SVG_MAX_BYTES:
+        raise BrandError(name, f"is larger than {SVG_MAX_BYTES // 1024} KB")
+    # No DTDs at all: entity expansion is the classic XML bomb, and a logo needs none.
+    if b"<!doctype" in data.lower() or b"<!entity" in data[:4096].lower():
+        raise BrandError(name, "may not contain a DOCTYPE or entities")
+    try:
+        # DTDs were refused above, and 3.12's expat limits amplification: no XML bomb reaches here.
+        root = ET.fromstring(data)  # noqa: S314
+    except ET.ParseError as e:
+        raise BrandError(name, f"is not well-formed SVG ({e})") from None
+    if _local(root.tag) != "svg" or (
+        root.tag.startswith("{") and not root.tag.startswith("{" + _SVG_NS)
+    ):
+        raise BrandError(name, "is not an SVG document")
+    dropped: set[str] = set()
+    count = 0
+    # Iterative, with a depth and an element cap: a logo is a few hundred shapes, and neither a
+    # deeply nested nor a huge document may cost recursion or seconds at start-up.
+    stack: list[tuple[ET.Element, int]] = [(root, 0)]
+    while stack:
+        el, depth = stack.pop()
+        count += 1
+        if count > SVG_MAX_ELEMENTS:
+            raise BrandError(name, f"has more than {SVG_MAX_ELEMENTS} elements")
+        if depth > SVG_MAX_DEPTH:
+            raise BrandError(name, f"nests deeper than {SVG_MAX_DEPTH} levels")
+        for child in list(el):
+            tag = _local(child.tag) if isinstance(child.tag, str) else ""
+            in_svg_ns = isinstance(child.tag, str) and (
+                not child.tag.startswith("{") or child.tag.startswith("{" + _SVG_NS)
+            )
+            if tag not in _SVG_ELEMENTS or not in_svg_ns:
+                dropped.add(tag or "comment")
+                el.remove(child)
+                continue
+            stack.append((child, depth + 1))
+        for attr in list(el.attrib):
+            local = _local(attr)
+            value = el.attrib[attr]
+            is_href = local == "href" and (
+                not attr.startswith("{") or attr == f"{{{_XLINK_NS}}}href"
+            )
+            if is_href:
+                if not _LOCAL_HREF.match(value.strip()):
+                    dropped.add("href")
+                    del el.attrib[attr]
+                continue
+            if attr.startswith("{") or local not in _SVG_ATTRS:
+                dropped.add(local)
+                del el.attrib[attr]
+                continue
+            if "url(" in value.replace(" ", "").lower() and not _LOCAL_URL.match(value.strip()):
+                dropped.add(f"{local}=url()")
+                del el.attrib[attr]
+    if dropped:
+        log.info("brand: %s: dropped %s", name, ", ".join(sorted(dropped)))
+    ratio = None
+    box = root.attrib.get("viewBox", "").replace(",", " ").split()
+    try:
+        w, h = float(box[2]), float(box[3])
+        ratio = w / h if w > 0 and h > 0 else None
+    except (IndexError, ValueError):
+        pass
+    ET.register_namespace("", _SVG_NS)
+    ET.register_namespace("xlink", _XLINK_NS)
+    return ET.tostring(root, encoding="utf-8"), ratio
+
+
+def kit_fingerprint(data: bytes) -> str:
+    """The sha256 of an SVG after sanitising, so re-saving BattleLab's file doesn't hide it.
+    A guard against reusing the kit by accident, not against someone redrawing it."""
+    try:
+        return hashlib.sha256(sanitize_svg("kit", data)).hexdigest()
+    except BrandError:
+        return ""
+
+
+def sniff(data: bytes) -> str | None:
+    """The media type ``data`` really is, from its magic bytes; None for anything else."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data.startswith(b"\x1a\x45\xdf\xa3"):
+        return "video/webm"
+    if len(data) >= 12 and data[4:8] == b"ftyp":
+        return "video/mp4"
+    return None
+
+
+def _find(root: Path, stem: str, exts: tuple[str, ...]) -> Path | None:
+    hits = [root / f"{stem}{ext}" for ext in exts if (root / f"{stem}{ext}").is_file()]
+    if len(hits) > 1:
+        raise BrandError(stem, "exists in more than one format; keep one")
+    return hits[0] if hits else None
+
+
+def _load_assets(root: Path, *, renamed: bool) -> dict[str, Asset]:
+    assets: dict[str, Asset] = {}
+    for role, (stem, lo, hi) in KIT_ROLES.items():
+        path = _find(root, stem, (".svg", ".png"))
+        if path is None:
+            continue
+        raw = path.read_bytes()
+        if path.suffix == ".svg":
+            data, ratio = _sanitize(role, raw)
+            if ratio is None:
+                raise BrandError(role, "needs a viewBox with a positive width and height")
+            if not lo <= ratio <= hi:
+                raise BrandError(role, f"viewBox ratio {ratio:.2f} is outside {lo}–{hi}")
+            mime = "image/svg+xml"
+            # The sanitised bytes ARE the fingerprint's input: one pass, not two.
+            if renamed and hashlib.sha256(data).hexdigest() in BUILTIN_KIT_SHA256:
+                raise BrandError(role, "is BattleLab's own logo, which a renamed brand may not use")
+        else:
+            if len(raw) > RASTER_MAX_BYTES:
+                raise BrandError(role, f"is larger than {RASTER_MAX_BYTES // (1024 * 1024)} MB")
+            mime = sniff(raw) or ""
+            if mime != "image/png":
+                raise BrandError(role, "is not a PNG image")
+            data = raw
+        assets[role] = Asset(data, mime, hashlib.sha256(data).hexdigest())
+    og = _find(root, OG_STEM, (".png", ".jpg"))
+    if og is not None:
+        raw = og.read_bytes()
+        if len(raw) > RASTER_MAX_BYTES:
+            raise BrandError("og", f"is larger than {RASTER_MAX_BYTES // (1024 * 1024)} MB")
+        mime = sniff(raw)
+        if mime not in ("image/png", "image/jpeg"):
+            raise BrandError("og", "is not a PNG or JPEG image")
+        assets["og"] = Asset(raw, mime, hashlib.sha256(raw).hexdigest())
+    return assets
+
+
+def _check_dir_trust(name: str, root: Path) -> None:
+    """The brand directory must belong to the service user and be writable by nobody else: its
+    files reach every page this instance serves."""
+    st = root.stat()
+    if not stat.S_ISDIR(st.st_mode):
+        raise BrandError(name, f"{root} is not a directory")
+    if st.st_uid != os.getuid():
+        raise BrandError(name, f"{root} must be owned by the service user")
+    if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise BrandError(name, f"{root} must not be group- or world-writable")
+
+
+def _dir_size(root: Path) -> int:
+    total = 0
+    for p in root.rglob("*"):
+        if p.is_symlink():
+            raise BrandError(
+                "pack", f"{p.relative_to(root)} is a symlink; brand files must be real files"
+            )
+        if p.is_file():
+            total += p.stat().st_size
+    return total
+
+
+def _read_layer(name: str, root: Path) -> tuple[dict, Path]:
+    _check_dir_trust(name, root)
+    if _dir_size(root) > BRAND_MAX_BYTES:
+        raise BrandError(name, f"is larger than {BRAND_MAX_BYTES // (1024 * 1024)} MB")
+    toml = root / "brand.toml"
+    if not toml.is_file():
+        raise BrandError(name, f"{toml} is missing")
+    try:
+        doc = tomllib.loads(toml.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        raise BrandError(name, f"brand.toml does not parse ({e})") from None
+    return doc, root
+
+
+# --------------------------------------------------------------------------------------------
+# Building the snapshot.
+
+
+def state_dir() -> Path:
+    env = os.environ.get(STATE_DIR_ENV)
+    if env:
+        return Path(env)
+    return Path.home() / ".config" / "agent-sessions" / "brand"
+
+
+def edition(environ: Mapping[str, str] | None = None) -> str:
+    env = os.environ if environ is None else environ
+    value = (env.get(EDITION_ENV) or BATTLELAB).strip().lower()
+    if value not in EDITIONS:
+        raise BrandError("edition", f"{EDITION_ENV} must be one of {', '.join(EDITIONS)}")
+    return value
+
+
+def _hash(values: dict, assets: Mapping[str, Asset], ed: str) -> str:
+    doc = {
+        "edition": ed,
+        **{k: v for k, v in values.items() if k not in ("links", "endpoints", "colors")},
+        "links": values["links"].__dict__,
+        "endpoints": dict(values["endpoints"]),
+        "colors": {t: dict(v) for t, v in values["colors"].items()},
+        "assets": {k: a.sha256 for k, a in sorted(assets.items())},
+    }
+    return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _build(
+    ed: str, doc: dict, layers: tuple[str, ...], roots: list[Path], problem: str = ""
+) -> Brand:
+    values = _validate_doc(doc)
+    renamed = values["name"] != BUILTIN_NAME
+    assets: dict[str, Asset] = {}
+    for root in roots:  # later layers' files win role by role
+        assets.update(_load_assets(root, renamed=renamed))
+    if ed == BATTLELAB:
+        values["hq_generals"] = True  # the Generals are always on in the stock edition
+    return Brand(
+        edition=ed,
+        assets=MappingProxyType(assets),
+        layers=layers,
+        problem=problem,
+        hash=_hash(values, assets, ed),
+        **values,
+    )
+
+
+def load(environ: Mapping[str, str] | None = None) -> Brand:
+    """The brand for ``environ`` (default: the process environment). Raises :class:`BrandError`
+    for an invalid edition or pack, never for a stored in-app brand (see the module docstring)."""
+    env = os.environ if environ is None else environ
+    ed = edition(env)
+    pack_dir = (env.get(BRAND_DIR_ENV) or "").strip()
+    if ed == BATTLELAB:
+        if pack_dir:
+            raise BrandError(
+                "edition", f"{BRAND_DIR_ENV} is set: a brand pack needs {EDITION_ENV}=whitelabel"
+            )
+        return _build(ed, _BUILTIN, ("builtin",), [])
+
+    layers, roots, docs = ["builtin"], [], []
+    if pack_dir:
+        pack_doc, root = _read_layer("pack", Path(pack_dir))
+        layers.append("pack")
+        roots.append(root)
+        docs.append(pack_doc)
+    base = _build(ed, _compose(docs), tuple(layers), roots)  # an invalid pack raises: refuse start
+
+    sdir = state_dir()
+    if not (sdir / "brand.toml").exists():
+        return base
+    if base.managed:
+        log.warning("brand: the pack is managed; ignoring in-app edits in %s", sdir)
+        return base
+    try:
+        state_doc, root = _read_layer("state", sdir)
+        if "managed" in state_doc:
+            # Only the pack decides whether it manages the brand: an in-app save or an imported
+            # pack can neither unlock a managed pack nor lock the instance.
+            raise BrandError("managed", "can only be set by the brand pack")
+        return _build(ed, _compose([*docs, state_doc]), (*layers, "state"), [*roots, root])
+    except (BrandError, OSError) as e:
+        why = f"{e.field}: {e.message}" if isinstance(e, BrandError) else str(e)
+        log.error(
+            "brand: the saved brand in %s did not load (%s); using the layers below", sdir, why
+        )
+        return _build(ed, _compose(docs), tuple(layers), roots, problem=why)
+
+
+_current: Brand | None = None
+
+
+def init(environ: Mapping[str, str] | None = None) -> Brand:
+    """Load and install the snapshot. Called once by ``create_app``; raises on an invalid pack."""
+    global _current
+    _current = load(environ)
+    return _current
+
+
+def current() -> Brand:
+    """The installed snapshot (loaded on first use in processes that never called :func:`init`)."""
+    global _current
+    if _current is None:
+        _current = load()
+    return _current
+
+
+def reset() -> None:
+    """Forget the snapshot (tests; a later W2 save installs a new one through :func:`init`)."""
+    global _current
+    _current = None
+
+
+# git's scp-like remote syntax, ``[user@]host:path`` (a colon before any slash).
+_SCP_REMOTE = re.compile(r"(?:[^@/]+@)?(\[[^\]/]+\]|[^:/\[\]]+):(.*)", re.DOTALL)
+
+
+def _as_url(url: str) -> str:
+    """``url`` as something :func:`urlsplit` reads the host of: URLs as they are, git's
+    ``git@github.com:owner/repo`` as ``ssh://github.com/owner/repo``, a bare ``host/path`` as
+    https."""
+    u = url.strip()
+    if "://" in u:
+        return u
+    m = _SCP_REMOTE.fullmatch(u)
+    if m:
+        return f"ssh://{m.group(1)}/{m.group(2).lstrip('/')}"
+    return f"https://{u}"
+
+
+def is_battlelab_url(url: str) -> bool:
+    """Whether ``url`` points at a service BattleLab runs (its hosts, or its GitHub owner).
+    Accepts http(s) URLs and every git remote spelling (``https://``, ``ssh://``, ``git://`` and
+    scp-like ``user@host:path``). A URL that does not parse counts as BattleLab's: the guard fails
+    closed, and :func:`require_battlelab_service` only asks when services are off."""
+    try:
+        parts = urlsplit(_as_url(url))
+        host = (parts.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return True
+    if any(host == s or host.endswith("." + s) for s in _BATTLELAB_HOST_SUFFIXES):
+        return True
+    if host in ("github.com", "www.github.com", "api.github.com", "codeload.github.com"):
+        segs = [s for s in parts.path.split("/") if s]
+        if segs[:1] == ["repos"]:
+            segs = segs[1:]
+        return bool(segs) and segs[0].lower() in _BATTLELAB_GITHUB_OWNERS
+    return False
+
+
+def require_battlelab_service(service: str, url: str | None = None) -> None:
+    """Raise :class:`ServiceOff` when this instance may not use the BattleLab-run ``service``.
+    ``url``, when given, is checked too: only a BattleLab URL is refused, so a re-pointed endpoint
+    (W6) or an operator's own override passes."""
+    if current().battlelab_services:
+        return
+    if url is None or is_battlelab_url(url):
+        raise ServiceOff(service)

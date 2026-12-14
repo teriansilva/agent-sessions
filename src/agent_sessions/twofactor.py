@@ -52,6 +52,15 @@ from .auth import hash_password, verify_password
 # only affects NEW enrollments — existing entries keep their stored label and their secret is
 # untouched, so codes keep working (release-noted).
 ISSUER = "BattleLab"
+
+
+def issuer() -> str:
+    """The label for a NEW enrolment: this instance's own name (#2551 W0), BattleLab when stock."""
+    from . import brand
+
+    return brand.current().name
+
+
 RECOVERY_COUNT = 10
 # Entropy per recovery code, and the display grouping. Generation (_gen_recovery_codes),
 # formatting (_format_recovery) and the shape test (_looks_like_recovery) all derive from
@@ -254,7 +263,7 @@ def begin_enrollment(account: str, path: Path | None = None) -> dict:
         return None, True
 
     _with_lock(path, _mut)
-    uri = pyotp.TOTP(secret).provisioning_uri(name=account, issuer_name=ISSUER)
+    uri = pyotp.TOTP(secret).provisioning_uri(name=account, issuer_name=issuer())
     return {"secret": secret, "otpauth_uri": uri, "recovery_codes": plain}
 
 

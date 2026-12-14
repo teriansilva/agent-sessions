@@ -18,6 +18,7 @@ from .. import (
     aitasks,
     analytics,
     artifact_relay,
+    brand,
     changelog_feed,
     engines,
     handoff,
@@ -756,6 +757,9 @@ def register(
                 "avatar": await asyncio.to_thread(profile_avatar.version),
                 # The operator's display name (#1942), or null: shown to share-link visitors.
                 "operator_name": prefs.get_operator_name(),
+                # The edition and the brand (#2551 W0): identity, links and switches from the
+                # snapshot, never its files; `battlelab_services` false: BattleLab-run features off.
+                "brand": brand.current().public(),
                 # Usage analytics (#1009): the decision and whether this server allows it at all.
                 # Never the install id or the day's budget.
                 "analytics": analytics.public_state(),

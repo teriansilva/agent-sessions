@@ -1,0 +1,257 @@
+[
+ {
+  "id": "wl-brand",
+  "title": "White-label edition · Settings → Brand",
+  "sub": "#2551 · name, logo, accent, links, link preview, fixed attribution · live preview · sample partner Northwind Ops",
+  "rows": [
+   [
+    {
+     "file": "wl-brand.html",
+     "query": "theme=dark",
+     "width": 1280,
+     "label": "DARK · DESKTOP 1280"
+    },
+    {
+     "file": "wl-brand.html",
+     "query": "theme=dark",
+     "width": 390,
+     "label": "DARK · PHONE 390 · FOLDED IN 2 COLUMNS",
+     "split": 2
+    }
+   ],
+   [
+    {
+     "file": "wl-brand.html",
+     "query": "theme=light",
+     "width": 1280,
+     "label": "LIGHT · DESKTOP 1280"
+    },
+    {
+     "file": "wl-brand.html",
+     "query": "theme=light",
+     "width": 390,
+     "label": "LIGHT · PHONE 390 · FOLDED IN 2 COLUMNS",
+     "split": 2
+    }
+   ]
+  ]
+ },
+ {
+  "id": "wl-contacts",
+  "title": "White-label edition · Settings → HQ → Contacts",
+  "sub": "#2551 · the Generals package on/off · your own contacts · default contact",
+  "rows": [
+   [
+    {
+     "file": "wl-contacts.html",
+     "query": "theme=dark",
+     "width": 1280,
+     "label": "DARK · DESKTOP 1280",
+     "height": 960
+    },
+    {
+     "file": "wl-contacts.html",
+     "query": "theme=dark",
+     "width": 390,
+     "label": "DARK · PHONE 390"
+    }
+   ],
+   [
+    {
+     "file": "wl-contacts.html",
+     "query": "theme=light",
+     "width": 1280,
+     "label": "LIGHT · DESKTOP 1280",
+     "height": 960
+    },
+    {
+     "file": "wl-contacts.html",
+     "query": "theme=light",
+     "width": 390,
+     "label": "LIGHT · PHONE 390"
+    }
+   ]
+  ]
+ },
+ {
+  "id": "wl-contact-new",
+  "title": "White-label edition · HQ → New contact",
+  "sub": "#2551 · neutral placeholder portrait, disclosure of where the face shows, prefilled neutral personality, voice from the speech server · dialog on desktop; on a short phone a bottom sheet whose body scrolls under fixed actions",
+  "rows": [
+   [
+    {
+     "file": "wl-contact-new.html",
+     "query": "theme=dark",
+     "width": 1280,
+     "label": "DARK · DESKTOP 1280",
+     "height": 940
+    },
+    {
+     "file": "wl-contact-new.html",
+     "query": "theme=dark",
+     "width": 390,
+     "label": "DARK · PHONE 390 × 700 · SHEET",
+     "height": 700
+    }
+   ],
+   [
+    {
+     "file": "wl-contact-new.html",
+     "query": "theme=light",
+     "width": 1280,
+     "label": "LIGHT · DESKTOP 1280",
+     "height": 940
+    },
+    {
+     "file": "wl-contact-new.html",
+     "query": "theme=light",
+     "width": 390,
+     "label": "LIGHT · PHONE 390 × 700 · SHEET",
+     "height": 700
+    }
+   ]
+  ]
+ },
+ {
+  "id": "wl-wizard",
+  "title": "White-label edition · \"Make it yours\" wizard",
+  "sub": "#2551 · shown once after install, replayable from the operator menu · Welcome (still stock BattleLab) and Wording (step 5, the partner brand already applied)",
+  "rows": [
+   [
+    {
+     "file": "wl-wizard.html",
+     "query": "theme=dark&view=welcome",
+     "width": 1280,
+     "label": "WELCOME · DARK · DESKTOP 1280"
+    },
+    {
+     "file": "wl-wizard.html",
+     "query": "theme=dark&brand=partner&view=wording",
+     "width": 390,
+     "label": "WORDING · DARK · PHONE 390"
+    }
+   ],
+   [
+    {
+     "file": "wl-wizard.html",
+     "query": "theme=light&brand=partner&view=wording",
+     "width": 1280,
+     "label": "WORDING · LIGHT · DESKTOP 1280"
+    },
+    {
+     "file": "wl-wizard.html",
+     "query": "theme=light&view=welcome",
+     "width": 390,
+     "label": "WELCOME · LIGHT · PHONE 390"
+    }
+   ]
+  ]
+ },
+ {
+  "id": "wl-onboard-step",
+  "title": "White-label edition · \"Your brand\" step in the main onboarding",
+  "sub": "#2551 · new step 6 between Set up AI and HQ contact · compact name, logo and accent · renamed, so the required Source link appears · more in Settings → Brand",
+  "rows": [
+   [
+    {
+     "file": "wl-onboard-step.html",
+     "query": "theme=dark",
+     "width": 1280,
+     "label": "DARK · DESKTOP 1280"
+    },
+    {
+     "file": "wl-onboard-step.html",
+     "query": "theme=dark",
+     "width": 390,
+     "label": "DARK · PHONE 390"
+    }
+   ],
+   [
+    {
+     "file": "wl-onboard-step.html",
+     "query": "theme=light",
+     "width": 1280,
+     "label": "LIGHT · DESKTOP 1280"
+    },
+    {
+     "file": "wl-onboard-step.html",
+     "query": "theme=light",
+     "width": 390,
+     "label": "LIGHT · PHONE 390"
+    }
+   ]
+  ]
+ },
+ {
+  "id": "i18n-language",
+  "title": "Language support · L0: English + Deutsch (beta)",
+  "sub": "#2614 · the picker lists only what ships in L0, more languages announced · the onboarding preselects the browser's language (German) · the phone sheet's list scrolls",
+  "rows": [
+   [
+    {
+     "file": "i18n-language.html",
+     "query": "theme=dark&view=settings",
+     "width": 1280,
+     "label": "SETTINGS · DARK · DESKTOP 1280 (PICKER OPEN)",
+     "height": 820
+    },
+    {
+     "file": "i18n-language.html",
+     "query": "theme=light&view=settings",
+     "width": 390,
+     "label": "SETTINGS · LIGHT · PHONE 390 × 700 (PICKER = SHEET)",
+     "height": 700
+    }
+   ],
+   [
+    {
+     "file": "i18n-language.html",
+     "query": "theme=light&view=onboard",
+     "width": 1280,
+     "label": "ONBOARDING WELCOME · LIGHT · DESKTOP 1280 · BROWSER LANGUAGE PRESELECTED"
+    },
+    {
+     "file": "i18n-language.html",
+     "query": "theme=dark&view=onboard",
+     "width": 390,
+     "label": "ONBOARDING WELCOME · DARK · PHONE 390"
+    }
+   ]
+  ]
+ },
+ {
+  "id": "i18n-sample-de",
+  "title": "Language support · the same screens in German",
+  "sub": "#2614 · German is beta (unreviewed draft) · \"Secure your deck\" in EN and DE at 390 px, the German phone Settings index: long words wrap, nothing clips",
+  "rows": [
+   [
+    {
+     "file": "i18n-sample.html",
+     "query": "theme=dark&view=security&lang=en",
+     "width": 390,
+     "label": "EN · DARK · PHONE 390"
+    },
+    {
+     "file": "i18n-sample.html",
+     "query": "theme=dark&view=security&lang=de",
+     "width": 390,
+     "label": "DE · DARK · PHONE 390"
+    },
+    {
+     "file": "i18n-sample.html",
+     "query": "theme=light&view=index&lang=de",
+     "width": 390,
+     "label": "DE · LIGHT · PHONE 390 · SETTINGS INDEX"
+    }
+   ],
+   [
+    {
+     "file": "i18n-sample.html",
+     "query": "theme=light&view=security&lang=de",
+     "width": 1280,
+     "label": "DE · LIGHT · DESKTOP 1280"
+    }
+   ]
+  ]
+ }
+]

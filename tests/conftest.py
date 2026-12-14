@@ -675,6 +675,21 @@ def _no_clock_note(monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _stock_brand(tmp_path, monkeypatch):
+    """Every test starts as stock BattleLab (#2551 W0): no edition or brand pack inherited from the
+    environment, in-app brand edits read from the test's own directory, and no snapshot left
+    behind by an earlier test."""
+    from agent_sessions import brand
+
+    monkeypatch.delenv(brand.EDITION_ENV, raising=False)
+    monkeypatch.delenv(brand.BRAND_DIR_ENV, raising=False)
+    monkeypatch.setenv(brand.STATE_DIR_ENV, str(tmp_path / "brand-state"))
+    brand.reset()
+    yield
+    brand.reset()
+
+
+@pytest.fixture(autouse=True)
 def _no_usage_analytics(monkeypatch) -> None:
     """The suite never reports usage (#1009). Every config fetch would otherwise be a candidate
     report, so the server-wide switch is off for every test; the analytics tests turn it back on

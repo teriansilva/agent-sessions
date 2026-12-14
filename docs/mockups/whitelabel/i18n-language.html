@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en" data-brand="stock">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · Appearance · Language (language support mockup)</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  .langfield { position: relative; max-width: 420px; }
+  .sel .nj-field { padding-left: 38px; }
+  .sel > svg.globe { left: 12px; right: auto; }
+  .menu { --nj-face: var(--bg-1); --nj-edge: var(--line-strong); position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: var(--z-menu); padding: 4px 0; box-shadow: var(--shadow-menu); }
+  .lopt { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 12px 0 14px; font-size: var(--fs-row); color: var(--text-1); }
+  .lopt .ck { width: 14px; flex: none; color: var(--accent-text); display: inline-flex; }
+  .lopt .sub { color: var(--text-2); }
+  .lopt .chip-beta { margin-left: auto; }
+  .lopt.is-sel { background: color-mix(in srgb, var(--hud) 14%, transparent); }
+  .lopt.sep { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+  .fmt { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: var(--sp-3); font-size: var(--fs-meta); color: var(--text-2); }
+  .fmt .v { font: 500 var(--fs-meta) / 1.3 var(--font-mono); color: var(--text-1); }
+  .notes { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: var(--fs-meta); color: var(--text-2); line-height: 1.5; }
+  .notes li { display: flex; gap: 8px; }
+  .notes svg { color: var(--text-3); margin-top: 2px; }
+  .notes a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
+  .spacer { height: 196px; }
+  .coming { margin-top: 4px; padding: 8px 14px 6px; border-top: 1px solid var(--line); font-size: var(--fs-meta); line-height: 1.45; color: var(--text-2); }
+  /* Phone: every menu is a bottom sheet. */
+  .sheetwrap { display: none; }
+  @media (max-width: 800px) {
+    .menu, .spacer { display: none; }
+    body.view-settings { height: 100vh; overflow: hidden; }
+    .sheetwrap { display: flex; position: fixed; inset: 0; z-index: var(--z-dialog); background: var(--scrim); align-items: flex-end; }
+    .sheet { --nj-face: var(--bg-1); width: 100%; max-height: 85dvh; display: flex; flex-direction: column; padding: 6px 0 8px; box-shadow: var(--shadow-drawer); }
+    .sheet [data-langs] { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+    .sheet .sh, .sheet .cancel { flex: none; }
+    .sheet .sh { padding: 10px 16px 8px; font: 600 var(--fs-label) / 1.2 var(--font-mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-3); }
+    .sheet .lopt { min-height: 44px; font-size: var(--fs-body); }
+    .sheet .cancel { justify-content: center; border-top: 1px solid var(--line); margin-top: 4px; color: var(--text-2); font: 500 var(--fs-meta) / 1 var(--font-display); letter-spacing: 0.12em; text-transform: uppercase; }
+  }
+  /* Onboarding: the compact language picker in the card's top-right. */
+  .ob-head { display: flex; align-items: flex-start; gap: 12px; }
+  .ob-head > div { flex: 1; min-width: 0; }
+  .ob-lang { flex: none; }
+  .ob-lang .lw { position: relative; display: block; }
+  .ob-lang .nj-field { width: auto; min-height: 36px; padding: 6px 30px 6px 32px; font-size: var(--fs-row); }
+  .ob-lang svg.globe { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-2); }
+  .ob-lang svg.dn { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: var(--text-2); }
+  .ob-lang .nj-hint { margin-top: 4px; text-align: right; font-size: var(--fs-micro); }
+  @media (max-width: 800px) {
+    .ob-head { flex-direction: column-reverse; }
+    .ob-lang { align-self: flex-end; }
+    .ob-lang .nj-field { min-height: 44px; }
+    .ob-foot .bp { flex: 1 0 100%; order: -1; }
+    .ob-foot .bg { flex: 1; }
+    .ob-foot .grow { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app" data-view="settings">
+  <header data-topbar="settings"></header>
+  <div class="split">
+    <aside data-nav="language"></aside>
+    <main class="page">
+      <div class="m-head"><span class="bg bi compact nj-plate"><i data-i="chevron-left"></i></span><h1>Language</h1></div>
+      <p class="crumb">SETTINGS // APPEARANCE // <b>LANGUAGE</b></p>
+      <section class="section nj-frame">
+        <h2>Language</h2>
+        <p class="hint">The language of every screen, menu and message here. Your sessions, agent output and your own text are never translated.</p>
+        <div class="fld langfield"><span class="nj-label">Language</span>
+          <span class="sel"><i data-i="globe" class="sm globe"></i><select class="nj-field"><option>English</option></select><i data-i="chevron-down" class="sm"></i></span>
+          <div class="menu nj-frame-sm" role="listbox" data-langs></div>
+        </div>
+        <div class="spacer"></div>
+        <div class="fmt"><span>Dates and numbers follow the language. English:</span><span class="v">12/14/2026</span><span class="v">1,234.5</span><span>· Deutsch:</span><span class="v">14.12.2026</span><span class="v">1.234,5</span></div>
+        <ul class="notes">
+          <li><i data-i="languages" class="sm"></i><span><span class="chip-beta">beta</span> a first translation, not yet reviewed by a native speaker. <a>Suggest a better wording</a></span></li>
+          <li><i data-i="pencil" class="sm"></i><span>Your Brand wording (command style or neutral) applies in every language.</span></li>
+        </ul>
+      </section>
+    </main>
+  </div>
+  <footer data-footer></footer>
+  <div class="sheetwrap"><div class="sheet nj-frame"><div class="sh">Language</div><div data-langs></div><div class="lopt cancel">Cancel</div></div></div>
+</div>
+
+<div class="ob-scrim" data-view="onboard">
+  <div class="ob-card nj-frame">
+    <div class="ob-bar"><span class="ob-brand">BATTLE<b>LAB</b></span><span class="ob-tag">EINRICHTUNG // SCHRITT 1 VON 10</span><span class="ob-x"><i data-i="x"></i></span></div>
+    <div class="ob-body">
+      <nav class="ob-rail">
+        <span class="ob-railHead">EINRICHTUNG</span>
+        <span class="ob-step cur"><span class="ob-dot">1</span>Willkommen</span>
+        <span class="ob-step"><span class="ob-dot">2</span>Deck absichern</span>
+        <span class="ob-step"><span class="ob-dot">3</span>Agenten</span>
+        <span class="ob-step"><span class="ob-dot">4</span>Dein System</span>
+        <span class="ob-step"><span class="ob-dot">5</span>KI einrichten</span>
+        <span class="ob-step"><span class="ob-dot">6</span>HQ-Kontakt</span>
+        <span class="ob-step"><span class="ob-dot">7</span>HQ verbinden</span>
+        <span class="ob-step"><span class="ob-dot">8</span>Erstes Projekt</span>
+        <span class="ob-step"><span class="ob-dot">9</span>Rundgang</span>
+        <span class="ob-step"><span class="ob-dot">10</span>Start</span>
+      </nav>
+      <div class="ob-pane" lang="de">
+        <div class="ob-head">
+          <div><h2 class="ob-h2">Willkommen, Commander.</h2><p class="ob-desc">BattleLab ist dein Kommandodeck. Eine einminütige Einweisung, dann gehört das Deck dir.</p></div>
+          <label class="ob-lang"><span class="lw"><i data-i="globe" class="sm globe"></i><select class="nj-field" aria-label="Sprache / Language"><option>Deutsch (beta) — aus deinem Browser</option></select><i data-i="chevron-down" class="sm dn"></i></span><div class="nj-hint" lang="en">Prefer English? Pick it here.</div></label>
+        </div>
+        <p class="ob-copy">Wir prüfen, welche Agenten auf diesem Host einsatzbereit sind, und verbinden deine KI – ein lokales Modell genügt. Mit verbundener KI wählst du deinen HQ-Kontakt: den General, der dich einweist und HQ mit deinen anderen Diensten verbinden kann. Danach ein erstes Projekt, ein kurzer Rundgang und deine erste Sitzung.</p>
+        <p class="ob-copy">Mit Streaming installiert (die Voreinstellung)? Dann erreichst du dein Deck auch aus jedem Browser über die Connect-Seite – Ende-zu-Ende-verschlüsselt, Sitzungen bis zu 4 Stunden.</p>
+        <p class="ob-copy">Die Sprache folgt deinem Browser. Du kannst sie jederzeit unter Einstellungen → Darstellung → Sprache ändern. <span class="chip-beta">beta</span> Die deutsche Übersetzung ist noch nicht geprüft.</p>
+        <div class="ob-foot">
+          <span class="bg nj-plate">Einrichtung überspringen</span>
+          <span class="bg nj-plate"><i data-i="book-open" class="sm"></i>Doku <i data-i="external-link" class="sm"></i></span>
+          <span class="grow"></span>
+          <span class="bp nj-plate">Los geht's <i data-i="arrow-right" class="sm"></i></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  (function () {
+    const view = new URLSearchParams(location.search).get("view") || "settings";
+    document.body.classList.add("view-" + view);
+    const langs = [
+      ["Automatic — follows the browser", "(Deutsch)", false, false],
+      ["English", "", false, true], ["Deutsch", "", true, false],
+    ];
+    const html = langs.map(([n, sub, beta, sel], i) =>
+      `<div class="lopt ${sel ? "is-sel" : ""} ${i === 1 ? "sep" : ""}" role="option" aria-selected="${!!sel}"><span class="ck">${sel ? "✓" : ""}</span>${n}${sub ? ` <span class="sub">${sub}</span>` : ""}${beta ? '<span class="chip-beta">beta</span>' : ""}</div>`).join("") +
+      '<div class="coming">More languages are coming: French, Spanish, Italian, Portuguese, Dutch, Polish, Turkish, Japanese, Chinese, Korean.</div>';
+    document.querySelectorAll("[data-langs]").forEach((el) => (el.innerHTML = html));
+  })();
+</script>
+<script src="mock.js"></script>
+</body>
+</html>

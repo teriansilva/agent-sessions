@@ -31,6 +31,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import brand
 from . import changelog_schema as cs
 
 log = logging.getLogger(__name__)
@@ -166,7 +167,12 @@ def refresh(force: bool = False) -> bool:
         git = shutil.which("git")
         if not git:
             return False
-        raw = _fetch(source(_repo_url())[0], git)
+        url = source(_repo_url())[0]
+        try:
+            brand.require_battlelab_service("The changelog", url)  # #2551 W0
+        except brand.ServiceOff:
+            return False
+        raw = _fetch(url, git)
         if raw is None:
             return False
         doc, problems = _parse(raw)

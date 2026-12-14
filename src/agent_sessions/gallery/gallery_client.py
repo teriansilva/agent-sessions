@@ -7,6 +7,7 @@ import re
 
 import httpx
 
+from .. import brand
 from ..plugins import freshness, freshness_client, process
 from . import contract, trust
 
@@ -20,6 +21,10 @@ class Unreachable(contract.GalleryError):
 
 
 async def _get(client, url, limit):
+    try:
+        brand.require_battlelab_service("The public gallery", url)  # #2551 W0
+    except brand.ServiceOff as e:
+        raise contract.GalleryError(f"{e}.") from None
     client.cookies.clear()
     async with client.stream("GET", url) as response:
         if response.status_code != 200:

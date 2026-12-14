@@ -109,3 +109,46 @@ def test_missing_required_config_raises(missing):
     del env[missing]
     with pytest.raises(ConfigError):
         build_config_from_env(env)
+
+
+# --- #2551 W0: a renamed white-label instance never dials BattleLab's relay ------------------
+
+_BL_RELAY = "wss://relay.battlelab.superstatus.io/relay/ws"
+_RENAMED_TOML = (
+    'id = "northwind"\nname = "Northwind Ops"\n'
+    '[links]\nsource_url = "https://git.northwind.example/ops"\n'
+)
+
+
+@pytest.fixture
+def renamed_env(tmp_path):
+    pack = tmp_path / "pack"
+    pack.mkdir(mode=0o700)
+    (pack / "brand.toml").write_text(_RENAMED_TOML, encoding="utf-8")
+    return {"AGENT_SESSIONS_EDITION": "whitelabel", "AGENT_SESSIONS_BRAND_DIR": str(pack)}
+
+
+def test_renamed_instance_refuses_battlelabs_relay(renamed_env):
+    with pytest.raises(ConfigError, match="your own relay"):
+        build_config_from_env(_base_env(AGENT_SESSIONS_RELAY_URL=_BL_RELAY, **renamed_env))
+
+
+def test_renamed_instance_uses_its_own_relay(renamed_env):
+    cfg = build_config_from_env(_base_env(**renamed_env))
+    assert cfg.relay_url == "wss://relay.example/relay/ws"
+
+
+def test_stock_and_unrenamed_whitelabel_keep_battlelabs_relay():
+    stock = _base_env(AGENT_SESSIONS_RELAY_URL=_BL_RELAY)
+    assert build_config_from_env(stock).relay_url == _BL_RELAY
+    wl = _base_env(AGENT_SESSIONS_RELAY_URL=_BL_RELAY, AGENT_SESSIONS_EDITION="whitelabel")
+    assert build_config_from_env(wl).relay_url == _BL_RELAY
+
+
+def test_a_brand_that_does_not_load_refuses_rather_than_falling_back(tmp_path):
+    bad = tmp_path / "bad"
+    bad.mkdir(mode=0o700)
+    (bad / "brand.toml").write_text('nonsense = "x"\n', encoding="utf-8")
+    env = _base_env(AGENT_SESSIONS_EDITION="whitelabel", AGENT_SESSIONS_BRAND_DIR=str(bad))
+    with pytest.raises(ConfigError):
+        build_config_from_env(env)

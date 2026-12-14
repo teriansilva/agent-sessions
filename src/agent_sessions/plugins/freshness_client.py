@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import httpx
 
+from .. import brand
 from . import feed, freshness
 
 BASE = "https://relay.battlelab.superstatus.io/catalogs/freshness/v1"
@@ -37,6 +38,8 @@ async def fetch(client, feed_name: str) -> tuple[bytes, bytes, dict] | None:
     transport or shape problem: the caller's acceptance decides what a missing statement means."""
     if feed_name not in freshness.FEEDS:
         raise ValueError("unknown feed")
+    if not brand.current().battlelab_services:  # #2551 W0: BattleLab's relay, not this brand's
+        return None
     try:
         raw = await _get(client, f"{BASE}/{feed_name}/current.json", 1024)
         if raw is None:

@@ -1322,3 +1322,59 @@ def test_installer_to_app_the_operator_link_uses_the_installed_connect_url(tmp_p
     assert r.stdout.strip() == (
         "https://connect.example.org/c/library/artifacts/5449-5592-2107-4372"
     )
+
+
+def test_stream_unit_carries_the_edition_and_brand_pack(tmp_path):
+    # #2551 W0: the relay agent never loads the app's env file, so the unit passes the
+    # edition and pack itself; without them a renamed instance's agent could not tell.
+    home = tmp_path / "home"
+    cfg = tmp_path / "cfg"
+    pack = tmp_path / "pack"
+    pack.mkdir()
+    env = {
+        "AGENT_SESSIONS_HOME": str(home),
+        "XDG_CONFIG_HOME": str(cfg),
+        "AGENT_SESSIONS_NO_SERVICE": "1",
+        "AGENT_SESSIONS_REMOTE": "stream",
+        "AGENT_SESSIONS_RELAY_URL": "wss://box.example/relay/ws",
+        "AGENT_SESSIONS_EDITION": "whitelabel",
+        "AGENT_SESSIONS_BRAND_DIR": str(pack),
+    }
+    r = _run("homefree_maybe_setup </dev/null", tmp_path, env)
+    assert r.returncode == 0, r.stderr
+    unit = (cfg / "systemd" / "user" / "agent-sessions-homefree.service").read_text()
+    assert "Environment=AGENT_SESSIONS_EDITION=whitelabel\n" in unit
+    assert f"Environment=AGENT_SESSIONS_BRAND_DIR={pack}\n" in unit
+
+
+def test_stream_unit_of_a_stock_install_names_no_edition(tmp_path):
+    home = tmp_path / "home"
+    cfg = tmp_path / "cfg"
+    env = {
+        "AGENT_SESSIONS_HOME": str(home),
+        "XDG_CONFIG_HOME": str(cfg),
+        "AGENT_SESSIONS_NO_SERVICE": "1",
+        "AGENT_SESSIONS_REMOTE": "stream",
+    }
+    r = _run("homefree_maybe_setup </dev/null", tmp_path, env)
+    assert r.returncode == 0, r.stderr
+    unit = (cfg / "systemd" / "user" / "agent-sessions-homefree.service").read_text()
+    assert "AGENT_SESSIONS_EDITION" not in unit
+    assert "AGENT_SESSIONS_BRAND_DIR" not in unit
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [("AGENT_SESSIONS_EDITION", "enterprise"), ("AGENT_SESSIONS_BRAND_DIR", "relative/pack")],
+)
+def test_stream_unit_refuses_a_bad_edition_or_pack(tmp_path, key, value):
+    env = {
+        "AGENT_SESSIONS_HOME": str(tmp_path / "home"),
+        "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+        "AGENT_SESSIONS_NO_SERVICE": "1",
+        "AGENT_SESSIONS_REMOTE": "stream",
+        key: value,
+    }
+    r = _run("homefree_maybe_setup </dev/null", tmp_path, env)
+    assert r.returncode != 0
+    assert not (tmp_path / "cfg" / "systemd" / "user" / "agent-sessions-homefree.service").exists()

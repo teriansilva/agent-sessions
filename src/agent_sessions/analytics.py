@@ -37,7 +37,7 @@ import time
 
 import httpx
 
-from . import prefs
+from . import brand, prefs
 from .version import get_version
 
 log = logging.getLogger("agent_sessions.analytics")
@@ -63,7 +63,11 @@ _tasks: set[asyncio.Future] = set()
 
 
 def available() -> bool:
-    """False when the server has turned analytics off wholesale (``AGENT_SESSIONS_ANALYTICS=0``)."""
+    """False when the server has turned analytics off wholesale (``AGENT_SESSIONS_ANALYTICS=0``),
+    and in a white-label instance that may not reach BattleLab's services (#2551 W0): its usage
+    reports go to BattleLab's own Umami, so a renamed instance never sends one."""
+    if not brand.current().battlelab_services:
+        return False
     return (os.environ.get("AGENT_SESSIONS_ANALYTICS", "1") or "1") != "0"
 
 
