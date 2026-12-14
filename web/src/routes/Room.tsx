@@ -23,6 +23,7 @@ import { Stamp } from "../components/hud/Meters";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { AddBot } from "../components/rooms/AddBot";
 import { InvitePeerDialog } from "../components/rooms/InvitePeer";
+import { RoomLinkDialog } from "../components/rooms/RoomLinkDialog";
 import { BotBackground } from "../components/rooms/BotBackground";
 import { BotTurn } from "../components/rooms/BotTurn";
 import { PeopleList } from "../components/rooms/PeopleList";
@@ -144,6 +145,8 @@ function RoomBody({ roomId }: { roomId: string }) {
     returnTo: HTMLElement | null;
   } | null>(null);
   const [inviting, setInviting] = useState<{ returnTo: HTMLElement | null } | null>(null);
+  // Public link… (#2527 P5): the room's links dialog.
+  const [linking, setLinking] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [renaming, setRenaming] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [busy, setBusy] = useState(false);
@@ -553,6 +556,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                 const isVisitor = author?.kind === "peer_bot";
                 const isBot = author?.kind === "bot" || isVisitor;
                 const isPeer = author?.kind === "peer";
+                const isGuest = author?.kind === "visitor";
                 const sentTo = addressedLine(m, names);
                 const ran = toolsLine(m);
                 // A paired instance's bot answered on its owner's instance (#2597).
@@ -574,6 +578,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                         isBot && <Stamp>{author?.left ? "Bot · left" : "Bot · yours"}</Stamp>
                       )}
                       {isPeer && <Stamp>{author?.left ? "Peer · left" : "Peer"}</Stamp>}
+                      {isGuest && <Stamp>Visitor · via link</Stamp>}
                       <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
                       {sentTo && <span className={styles.sentTo}>{sentTo}</span>}
                     </p>
@@ -747,6 +752,14 @@ function RoomBody({ roomId }: { roomId: string }) {
                 >
                   Invite a peer…
                 </button>
+                <button
+                  type="button"
+                  className={page.ghost}
+                  onClick={(e) => setLinking({ returnTo: e.currentTarget })}
+                  data-testid="room-public-link"
+                >
+                  Public link…
+                </button>
               </div>
             )}
             <section className={styles.guard} aria-label="Room guardrails" data-testid="room-guardrails">
@@ -836,6 +849,13 @@ function RoomBody({ roomId }: { roomId: string }) {
             setRoom(next);
             void loadRoom();
           }}
+        />
+      )}
+      {linking && room && (
+        <RoomLinkDialog
+          room={room}
+          returnFocusTo={linking.returnTo}
+          onClose={() => setLinking(null)}
         />
       )}
       {inviting && room && (

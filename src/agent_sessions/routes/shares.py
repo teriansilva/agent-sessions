@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import math
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -29,7 +30,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-from .. import auth, engines, presence, public_calls, share_api, shares, template_secrets
+from .. import auth, engines, presence, public_calls, rooms, share_api, shares, template_secrets
 from ..auth import AuthConfig, enforce_origin
 
 SHARE_COOKIE = "agent_sessions_share"
@@ -48,6 +49,12 @@ SEND_RISK = (
     "Anyone with this link can instruct the agent with this session's permissions, including"
     " reaching saved secret values the agent can see."
 )
+#: A room's link that can write (#2527 P5): what the operator accepts by creating it.
+ROOM_SEND_RISK = (
+    "Anyone with this link can write in this room and start turns of your bots that answer"
+    " everyone and ask before each tool, with those bots' folders and permissions."
+)
+ROOM_ID_RE = re.compile(r"\A[0-9a-f]{32}\Z")
 # The public prefixes: the headers middleware in `main` stamps `no-referrer` + `no-store` on
 # both, and the SPA catch-all / service worker leave both alone.
 #: `/r/` is the reply-link viewer (#1956): the same no-referrer / no-store treatment.
@@ -300,6 +307,44 @@ def _create_checked(store: shares.ShareStore, *, key: str, password: str | None,
         lock.release()
 
 
+def _create_room_checked(
+    store: shares.ShareStore, *, room_id: str, password: str | None, history: bool, **kw
+):
+    """Create a room's link (#2527 P5) only for a room that exists and is not archived, under the
+    room's lock, the one `shares.room_archiving` holds across an archive's revoke and archive. The
+    link reads from the room's next message, or from its first with ``history``."""
+    pw_hash = shares.hash_share_password(password)
+    key = shares.room_key(room_id)
+    lock = store.session_lock(key)
+    if not lock.acquire(timeout=shares.SESSION_LOCK_TIMEOUT_S):
+        raise HTTPException(status_code=503, detail="this room is busy — try again")
+    try:
+        try:
+            room = rooms.get(room_id)
+        except rooms.NotFound:
+            raise HTTPException(status_code=404, detail="unknown room") from None
+        except rooms.RoomError as e:
+            raise HTTPException(status_code=e.status, detail=str(e)) from None
+        if room["archived"] is not None:
+            raise HTTPException(status_code=409, detail="an archived room can't be shared")
+        return store.create(
+            session_key=key,
+            kind=shares.ROOM,
+            title=room["title"],
+            password_hash=pw_hash,
+            room_read_from=1 if history else int(room["last_seq"]) + 1,
+            **kw,
+        )
+    finally:
+        lock.release()
+
+
+def _room_id(raw: object) -> str:
+    if not isinstance(raw, str) or not ROOM_ID_RE.fullmatch(raw):
+        raise HTTPException(status_code=404, detail="unknown room")
+    return raw
+
+
 def _kind_for(session_key: str) -> tuple[str, str]:
     """``(canonical_key, kind)`` for a session the operator wants to share, or 422/404."""
     try:
@@ -348,11 +393,15 @@ def register(
 
     @app.get("/api/shares")
     async def list_shares(
-        request: Request, session: str = "", _user: str = Depends(logged_in)
+        request: Request, session: str = "", room: str = "", _user: str = Depends(logged_in)
     ) -> Response:
         key = None
+        if session and room:
+            raise HTTPException(status_code=422, detail="send session or room, not both")
         if session:
             key, _kind = _kind_for(session)
+        elif room:
+            key = shares.room_key(_room_id(room))
         rows = await asyncio.to_thread(store.list_active, key)
         # In `none` mode nothing new can be created, but links minted before the switch are still
         # listed so they can be revoked.
@@ -380,6 +429,14 @@ def register(
         if not isinstance(body, dict):
             raise HTTPException(status_code=422, detail="expected an object")
         session = body.get("session")
+        room_id = body.get("room_id")
+        if room_id is not None and session is not None:
+            raise HTTPException(status_code=422, detail="send session or room_id, not both")
+        history = body.get("history", False)
+        if room_id is None and "history" in body:
+            raise HTTPException(status_code=422, detail="history is for a room's link")
+        if not isinstance(history, bool):
+            raise HTTPException(status_code=422, detail="history must be true or false")
         mode = body.get("mode", "view")
         password = body.get("password")
         expires_at = body.get("expires_at")
@@ -390,7 +447,7 @@ def register(
         allow_calls = body.get("allow_calls", False)
         if not isinstance(allow_calls, bool):
             raise HTTPException(status_code=422, detail="allow_calls must be true or false")
-        if not isinstance(session, str) or not session:
+        if room_id is None and (not isinstance(session, str) or not session):
             raise HTTPException(status_code=422, detail="session is required")
         if password is not None and not isinstance(password, str):
             raise HTTPException(status_code=422, detail="password must be a string")
@@ -407,6 +464,35 @@ def register(
                 ) from None
         if not isinstance(title, str):
             raise HTTPException(status_code=422, detail="title must be a string")
+        if room_id is not None:
+            # A room's link (#2527 P5): its visitors' turns carry the ROOM's guardrails, and a
+            # room takes no calls; the title is the room's own.
+            if guardrails or allow_calls or title:
+                raise HTTPException(
+                    status_code=422, detail="a room's link takes no title, guardrails or calls"
+                )
+            if mode not in shares.MODES:
+                raise HTTPException(status_code=422, detail="access must be 'view' or 'send'")
+            if mode == "send" and body.get("accept_risk") is not True:
+                raise HTTPException(
+                    status_code=422, detail=f"{ROOM_SEND_RISK} Send accept_risk: true to create it."
+                )
+            try:
+                share, token = await asyncio.to_thread(
+                    _create_room_checked,
+                    store,
+                    room_id=_room_id(room_id),
+                    password=password,
+                    history=history,
+                    mode=mode,
+                    expires_at=expires_at,
+                )
+            except shares.ShareError as e:
+                raise HTTPException(status_code=422, detail=str(e)) from None
+            made = {"share": share.public(), "url": f"{cfg.origin}/p/{token}"}
+            if share.mode == "send":
+                made["risk"] = ROOM_SEND_RISK
+            return _no_store(JSONResponse(made, 201))
         key, kind = _kind_for(session)
         if kind == "terminal" and mode != "view":
             raise HTTPException(
@@ -464,8 +550,14 @@ def register(
             raise HTTPException(status_code=422, detail="guardrails must be text")
         if "allow_calls" in body and not isinstance(body["allow_calls"], bool):
             raise HTTPException(status_code=422, detail="allow_calls must be true or false")
-        if await asyncio.to_thread(store.get, share_id) is None:
+        found = await asyncio.to_thread(store.get, share_id)
+        if found is None:
             raise HTTPException(status_code=404, detail="unknown link")
+        if found.kind == shares.ROOM:
+            raise HTTPException(
+                status_code=422,
+                detail="a room's link has no guardrails or calls: set the room's guardrails",
+            )
         share = None
         try:
             if "guardrails" in body:

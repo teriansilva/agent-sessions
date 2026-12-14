@@ -1155,6 +1155,12 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     public_api_routes.register(
         app, store=app.state.share_store, require_share=app.state.require_share
     )
+    # …and a room's link (#2527 P5): the visitor reads the room and, on a `send` link, writes.
+    from .routes import public_rooms as public_room_routes
+
+    public_room_routes.register(
+        app, store=app.state.share_store, require_share=app.state.require_share
+    )
     # …and a call on a `send` link that allows one (#2518 P3): the visitor speaks turns into it.
     from .routes import public_voice as public_voice_routes
 

@@ -18,7 +18,9 @@ export interface RoomMember {
   id: string;
   /** `peer_bot` (#2597): a paired instance's own bot. It runs on its owner's instance; here
    *  it has no session, engine or folder, only its nickname, who it answers and `owner`. */
-  kind: "operator" | "bot" | "peer" | "peer_bot";
+  kind: "operator" | "bot" | "peer" | "peer_bot" | "visitor";
+  /** `visitor` (#2527 P5): someone on a public link, under the name they gave (self-chosen, not
+   *  an identity; the server adds " (2)" when it collides). */
   nickname: string;
   joined: number;
   left: number | null;

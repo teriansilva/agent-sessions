@@ -53,7 +53,20 @@ from .federation import store as federation_store
 log = logging.getLogger("agent_sessions.shares")
 
 MODES = ("view", "send")
-KINDS = ("api", "terminal")
+#: ``room`` (#2527 P5): a link to a whole room, not a session. Its row's ``session_key`` is
+#: :func:`room_key` of the room id, so the session lock, the fence, revoke and list work on it
+#: unchanged; every session route refuses it (`routes/public_api._api_only` admits ``api`` only).
+ROOM = "room"
+KINDS = ("api", "terminal", ROOM)
+ROOM_KEY_PREFIX = "room:"
+
+
+def room_key(room_id: str) -> str:
+    """The share store's key for a room's links (never an engine session key: no engine is
+    named ``room``)."""
+    return f"{ROOM_KEY_PREFIX}{room_id}"
+
+
 DIGEST_LABEL = "public-share"
 # A share id is public (it names the row in operator lists and in the share cookie); the token
 # is the secret. Both are url-safe base64 from `secrets`.
@@ -164,6 +177,8 @@ _ADDED_COLUMNS = (
     ("shares", "guardrails", "TEXT NOT NULL DEFAULT ''", None),
     # A public link can take a call (#2518 P3): off unless the owner turned it on, send links only.
     ("shares", "allow_calls", "INTEGER NOT NULL DEFAULT 0", None),
+    # A room link (#2527 P5): the first room message its visitors may read (1 = all of them).
+    ("shares", "room_read_from", "INTEGER NOT NULL DEFAULT 0", None),
     ("share_turns", "preamble", "TEXT", None),
     # Public uploads (#2518): each stored upload's size (the link's retained-byte budget), when a
     # turn first sent it, and when it was dropped unsent. An upload stored before these existed
@@ -225,7 +240,7 @@ class SharesUnavailable(Exception):
 class Share:
     share_id: str
     session_key: str
-    kind: str  # "api" | "terminal"
+    kind: str  # "api" | "terminal" | "room"
     mode: str  # "view" | "send"
     title: str
     has_password: bool
@@ -241,11 +256,23 @@ class Share:
     guardrails: str = ""
     #: The owner let visitors call (#2518 P3): a call spends the owner's voice and AI.
     allow_calls: bool = False
+    #: A room link's first readable message (#2527 P5); 0 on every other kind.
+    room_read_from: int = 0
+
+    @property
+    def room_id(self) -> str | None:
+        if self.kind != ROOM or not self.session_key.startswith(ROOM_KEY_PREFIX):
+            return None
+        return self.session_key[len(ROOM_KEY_PREFIX) :]
 
     def public(self) -> dict:
         """The operator-facing row. Never carries the token, its digest or the password hash."""
         out = asdict(self)
         out.pop("key_id", None)
+        if self.kind == ROOM:
+            out["room_id"] = self.room_id
+        else:
+            out.pop("room_read_from", None)
         return out
 
 
@@ -363,6 +390,7 @@ class ShareStore:
             key_id=r["key_id"] or "",
             guardrails=r["guardrails"] or "",
             allow_calls=bool(r["allow_calls"]),
+            room_read_from=int(r["room_read_from"] or 0),
         )
 
     # -- create / list -----------------------------------------------------------------
@@ -379,6 +407,7 @@ class ShareStore:
         expires_at: float | None = None,
         guardrails: str = "",
         allow_calls: bool = False,
+        room_read_from: int = 0,
     ) -> tuple[Share, str]:
         """Mint a link. Returns ``(share, token)`` — the ONLY time the token exists in the clear.
 
@@ -394,6 +423,16 @@ class ShareStore:
             raise ShareError("terminal sessions can only be shared view only")
         if allow_calls and mode != "send":
             raise ShareError("only a link that can send can take calls")
+        if kind == ROOM:
+            # A room's turns carry the ROOM's guardrails (#2605), and a room takes no calls.
+            if not session_key.startswith(ROOM_KEY_PREFIX):
+                raise ShareError("a room link needs a room")
+            if (guardrails or "").strip() or allow_calls:
+                raise ShareError("a room link takes no guardrails or calls of its own")
+            if not isinstance(room_read_from, int) or room_read_from < 1:
+                raise ShareError("a room link needs its first readable message")
+        elif room_read_from:
+            raise ShareError("only a room link has a first readable message")
         now = self._clock()
         if expires_at is not None:
             if expires_at <= now:
@@ -413,8 +452,8 @@ class ShareStore:
         with self._con() as con:
             con.execute(
                 "INSERT INTO shares (share_id, token_digest, session_key, kind, mode, title,"
-                " password_hash, expires_at, created_at, key_id, guardrails, allow_calls)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                " password_hash, expires_at, created_at, key_id, guardrails, allow_calls,"
+                " room_read_from) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     share_id,
                     token_digest,
@@ -428,6 +467,7 @@ class ShareStore:
                     kid,
                     guardrails,
                     int(bool(allow_calls)),
+                    int(room_read_from),
                 ),
             )
         self.sweep()
@@ -1374,27 +1414,9 @@ async def archiving(session_key: str):
     the thread's eventual acquisition is released by a done-callback, so a cancelled archive can
     never strand the lock (#1414 independent review)."""
     st = store()
-    lock = st.session_lock(session_key)
-    loop = asyncio.get_running_loop()
-    fut = loop.run_in_executor(None, lock.acquire, True, SESSION_LOCK_TIMEOUT_S)
+    lock = await _take_session_lock(st, session_key, "this session is busy — try again")
     try:
-        got = await asyncio.shield(fut)
-    except asyncio.CancelledError:
-        fut.add_done_callback(lambda f: f.cancelled() or not f.result() or lock.release())
-        raise
-    if not got:
-        raise SharesUnavailable("this session is busy — try again")
-    try:
-        try:
-            # Off the loop: `revoke` takes each link's fence, which a send holds in a worker
-            # thread WHILE its facade call runs on the loop — taking it here, on the loop, would
-            # deadlock the two (#1404 P2).
-            n = await asyncio.to_thread(st.revoke_for_session, session_key, reason="archived")
-        except Exception as e:
-            log.error("public share: could not end links for a session being archived")
-            raise SharesUnavailable("could not end this session's public links") from e
-        if n:
-            log.info("public share: ended %d link(s) for an archived session", n)
+        await _end_links(st, session_key, "session")
         try:
             # The same step, the same rule: a peer's grant ends with the session, or the session
             # is not archived. Granting takes this session lock too (`federation/grants.py`).
@@ -1404,6 +1426,53 @@ async def archiving(session_key: str):
             raise SharesUnavailable("could not end this session's shares with peers") from e
         if ended:
             log.info("federation: ended %d grant(s) for an archived session", ended)
+        yield
+    finally:
+        lock.release()
+
+
+async def _take_session_lock(st: ShareStore, key: str, busy: str) -> threading.Lock:
+    """Acquire ``key``'s session lock off the loop, cancellation-safe (a cancelled wait's late
+    acquisition is released by a done-callback). Raises :class:`SharesUnavailable` on timeout."""
+    lock = st.session_lock(key)
+    loop = asyncio.get_running_loop()
+    fut = loop.run_in_executor(None, lock.acquire, True, SESSION_LOCK_TIMEOUT_S)
+    try:
+        got = await asyncio.shield(fut)
+    except asyncio.CancelledError:
+        fut.add_done_callback(lambda f: f.cancelled() or not f.result() or lock.release())
+        raise
+    if not got:
+        raise SharesUnavailable(busy)
+    return lock
+
+
+async def _end_links(st: ShareStore, key: str, what: str) -> None:
+    """End every link to ``key``, or raise :class:`SharesUnavailable` (fail closed)."""
+    try:
+        # Off the loop: `revoke` takes each link's fence, which a send holds in a worker
+        # thread WHILE its facade call runs on the loop — taking it here, on the loop, would
+        # deadlock the two (#1404 P2).
+        n = await asyncio.to_thread(st.revoke_for_session, key, reason="archived")
+    except Exception as e:
+        log.error("public share: could not end links for a %s being archived", what)
+        raise SharesUnavailable(f"could not end this {what}'s public links") from e
+    if n:
+        log.info("public share: ended %d link(s) for an archived %s", n, what)
+
+
+@contextlib.asynccontextmanager
+async def room_archiving(room_id: str):
+    """Wrap archiving room ``room_id`` (#2527 P5), the same rule as :func:`archiving`: take the
+    room's lock, end every link to the room, yield for the archive, release. Fail closed: when
+    the links cannot be ended this raises :class:`SharesUnavailable` and the room is NOT
+    archived. Link creation takes the same lock and reads the room inside it, so no link lands
+    between the revoke and the archive. The body must not ``await``."""
+    st = store()
+    key = room_key(room_id)
+    lock = await _take_session_lock(st, key, "this room is busy — try again")
+    try:
+        await _end_links(st, key, "room")
         yield
     finally:
         lock.release()

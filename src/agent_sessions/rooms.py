@@ -50,6 +50,15 @@ OPERATOR, BOT, PEER = "operator", "bot", "peer"
 #: A paired instance's OWN bot in a room hosted here (#2597): its session and turns are on that
 #: instance; here it is a member whose ``owner`` is that instance's person (a ``peer`` member).
 PEER_BOT = "peer_bot"
+#: A person who came in through the room's public link (#2527 P5): their self-chosen name, one
+#: member per link and name (``op`` = ``visitor:<share id>:<name digest>``; ``owner`` = the share
+#: id). They address only this instance's own bots that answer everyone (`_answers`), and every
+#: turn they start is checked against the link, live, at admission (`admits`).
+VISITOR = "visitor"
+#: Visitors one room holds at a time, across its links.
+VISITORS_MAX = 100
+#: How long a visitor's turn waits for its link's fence (held only by a send or a revoke).
+LINK_FENCE_WAIT_S = 10
 #: A person on a paired instance (#2594): at most this many in one room.
 PEERS_MAX = 20
 #: A peer person's name in the room: the host's label for that peer, cleaned.
@@ -601,6 +610,9 @@ def _member(r: sqlite3.Row) -> dict:
     elif r["kind"] == PEER_BOT:
         # Its session, engine and folder are its owner's facts, on its owner's instance.
         out.update(owner=r["owner"], answers_to=r["answers_to"])
+    elif r["kind"] == VISITOR:
+        # Came in through a public link (#2527 P5); the name is their own label, not an identity.
+        out.update(share_id=r["owner"])
     return out
 
 
@@ -1014,6 +1026,62 @@ def add_peer(rid: str, *, peer_id: str, grant_id: str, name: object, history: bo
         return _member(con.execute("SELECT * FROM members WHERE id = ?", (mid,)).fetchone())
 
 
+def visitor_member(rid: str, *, share_id: str, name: str, read_from: int) -> dict:
+    """The member a visitor on the public link ``share_id`` writes as (#2527 P5): one per link and
+    name, made on their first message. ``name`` is the visitor's self-chosen name, already cleaned
+    (`shares.clean_visitor_name`); it is made unique among the room's current members with a
+    suffix, like a peer's. Refused on an archived room and past :data:`VISITORS_MAX`."""
+    base = peer_name(name)
+    op = "visitor:{}:{}".format(
+        share_id, hashlib.sha256(base.casefold().encode("utf-8")).hexdigest()[:24]
+    )
+    with _tx() as con:
+        r = _room_row(con, rid)
+        if r["archived"] is not None:
+            raise RoomError("this room is archived", status=409)
+        had = con.execute("SELECT * FROM members WHERE room = ? AND op = ?", (rid, op)).fetchone()
+        if had is not None and had["left"] is None:
+            return _member(had)
+        if had is not None:
+            raise RoomError("this visitor left the room", status=409)
+        live = con.execute(
+            "SELECT COUNT(*) FROM members WHERE room = ? AND kind = ? AND left IS NULL",
+            (rid, VISITOR),
+        ).fetchone()[0]
+        if live >= VISITORS_MAX:
+            raise RoomError(f"a room holds at most {VISITORS_MAX} visitors", status=409)
+        nick, n = base, 1
+        while (
+            con.execute(
+                "SELECT 1 FROM members WHERE room = ? AND nick_key = ? AND left IS NULL",
+                (rid, nick.casefold()),
+            ).fetchone()
+            or nick.casefold() in RESERVED_NICKS
+        ):
+            n += 1
+            nick = f"{base[: PEER_NAME_MAX - 4]} ({n})"
+        mid = str(uuid.uuid4())
+        con.execute(
+            "INSERT INTO members (id, room, kind, nick, nick_key, op, read_from, joined, owner)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (mid, rid, VISITOR, nick, nick.casefold(), op, max(1, int(read_from)), time.time(),
+             share_id),
+        )  # fmt: skip
+        return _member(con.execute("SELECT * FROM members WHERE id = ?", (mid,)).fetchone())
+
+
+def find_visitor(rid: str, *, share_id: str, name: str) -> dict | None:
+    """The current member for this link and name, or None (they have not written yet)."""
+    op = "visitor:{}:{}".format(
+        share_id, hashlib.sha256(peer_name(name).casefold().encode("utf-8")).hexdigest()[:24]
+    )
+    with _read() as con:
+        r = con.execute(
+            "SELECT * FROM members WHERE room = ? AND op = ? AND left IS NULL", (rid, op)
+        ).fetchone()
+    return _member(r) if r else None
+
+
 def peer_member(rid: str, grant_id: str) -> dict | None:
     """The CURRENT member a room grant names in ``rid``, or None (never joined, or left)."""
     if not db_path().exists():
@@ -1270,8 +1338,8 @@ def peer_bot_work(rid: str, owner: str, *, after: int = 0) -> tuple[list[dict], 
                 " JOIN members a ON a.id = msg.author"
                 " WHERE d.room = ? AND d.state = ? AND d.mark > ? AND m.kind = ? AND m.owner = ?"
                 " AND m.left IS NULL AND a.left IS NULL AND (m.answers_to = ? OR a.id = m.owner)"
-                " ORDER BY d.mark LIMIT ?",
-                (rid, PENDING, int(after), PEER_BOT, owner, EVERYONE, WORK_MAX + 1),
+                " AND a.kind != ? ORDER BY d.mark LIMIT ?",
+                (rid, PENDING, int(after), PEER_BOT, owner, EVERYONE, VISITOR, WORK_MAX + 1),
             )
         ]
     return rows[:WORK_MAX], len(rows) > WORK_MAX
@@ -1296,6 +1364,8 @@ def peer_bot_turn(rid: str, owner: str, did: str, *, cap: int) -> dict:
             raise RoomError("the person who wrote it left the room", status=409)
         if bot_row["answers_to"] != EVERYONE and author["id"] != owner:
             raise RoomError("this bot answers only its owner now", status=409)
+        if author["kind"] == VISITOR:  # never made (`_answers`); refused here too (#2527 P5)
+            raise RoomError("a paired instance's bot doesn't answer visitors", status=409)
         ranges = [tuple(x) for x in json.loads(d["ranges"]) if tuple(x) != (d["seq"], d["seq"])]
         context, omitted = _context_rows(con, rid, d["target"], ranges, cap=cap)
         msg = con.execute(
@@ -1627,6 +1697,7 @@ def build_turn(
     text: str,
     preamble: str,
     author_on_peer: bool = False,
+    author_visitor: bool = False,
     guardrails: str = "",
 ) -> str:
     """The text of one turn: the room's messages since the bot's last turn, marked as context,
@@ -1649,7 +1720,12 @@ def build_turn(
             body.append(f"{m['name']} ({m['kind']}, {where}), {_stamp(m['ts'])}:\n{m['text']}")
         body.append("[End of room messages]")
         parts.append("\n\n".join(body))
-    who = f"{author} (a person on a paired instance)" if author_on_peer else author
+    if author_visitor:
+        who = f"{author} (a visitor through the room's public link; the name is self-chosen)"
+    elif author_on_peer:
+        who = f"{author} (a person on a paired instance)"
+    else:
+        who = author
     parts.append(f"{who} addresses you (@{nick}) in the room “{room_title}”:\n{text}")
     return "\n\n".join(parts)
 
@@ -1705,8 +1781,16 @@ def _context(
     names = {
         m["id"]: (
             m["nick"],
-            "bot" if m["kind"] in (BOT, PEER_BOT) else "person",
-            "a paired instance" if m["kind"] in (PEER, PEER_BOT) else "this instance",
+            "bot"
+            if m["kind"] in (BOT, PEER_BOT)
+            else "visitor, self-chosen name"
+            if m["kind"] == VISITOR
+            else "person",
+            "a paired instance"
+            if m["kind"] in (PEER, PEER_BOT)
+            else "the room's public link"
+            if m["kind"] == VISITOR
+            else "this instance",
         )
         for m in con.execute("SELECT id, nick, kind FROM members WHERE room = ?", (rid,))
     }
@@ -1785,7 +1869,7 @@ def post(
     owner is refused, a mention of one is plain text. A peer sends no files. ``client_key``: the
     same key from the same author returns the message it already stored."""
     if author is not None and attachments:
-        raise RoomError("a paired instance can't send files to a room")
+        raise RoomError("only the room's host can send files to a room")
     if client_key is not None and (
         not isinstance(client_key, str) or not _CLIENT_KEY.fullmatch(client_key)
     ):
@@ -1818,8 +1902,9 @@ def post(
                 raise RoomError("the operator is not in this room", status=409)
         else:
             me = con.execute(
-                "SELECT * FROM members WHERE id = ? AND room = ? AND kind = ? AND left IS NULL",
-                (author, rid, PEER),
+                "SELECT * FROM members WHERE id = ? AND room = ? AND kind IN (?, ?)"
+                " AND left IS NULL",
+                (author, rid, PEER, VISITOR),
             ).fetchone()
             if me is None:
                 raise RoomError("that member is not in this room", status=409)
@@ -1923,6 +2008,7 @@ def post(
                 text=text,
                 preamble=preamble if first else "",
                 author_on_peer=on_peer,
+                author_visitor=me["kind"] == VISITOR,
                 guardrails=guardrails_block(
                     note,
                     room["guardrails"],
@@ -1960,7 +2046,12 @@ def post(
 
 
 def _answers(bot_row: sqlite3.Row, author: sqlite3.Row) -> bool:
-    """Whether ``bot_row`` takes a turn when ``author`` addresses it."""
+    """Whether ``bot_row`` takes a turn when ``author`` addresses it. A visitor (#2527 P5) is
+    answered only by this instance's own bots that answer everyone and were not added to skip
+    approvals (a visitor's turn is unattended, which such a session refuses anyway): a paired
+    instance's bot never runs for someone who came in through the host's link."""
+    if author["kind"] == VISITOR:
+        return bot_row["kind"] == BOT and bot_row["answers_to"] == EVERYONE and not bot_row["skip"]
     if bot_row["answers_to"] == EVERYONE:
         return True
     if bot_row["kind"] == PEER_BOT:
@@ -2077,7 +2168,8 @@ def _one(did: str) -> dict | None:
         r = con.execute(
             "SELECT d.*, m.session_key, m.left AS member_left, m.answers_to, m.kind AS target_kind,"
             " r.archived AS room_archived, a.kind AS author_kind, a.peer AS author_peer,"
-            " a.grant_id AS author_grant, a.left AS author_left"
+            " a.grant_id AS author_grant, a.left AS author_left, a.owner AS author_owner,"
+            " m.skip AS target_skip"
             " FROM dispatches d JOIN members m ON m.id = d.target JOIN rooms r ON r.id = d.room"
             " JOIN messages msg ON msg.room = d.room AND msg.seq = d.seq"
             " JOIN members a ON a.id = msg.author"
@@ -2142,6 +2234,22 @@ def admits(did: str) -> tuple[bool, str]:
             return False, f"the paired instance's access could not be read ({type(exc).__name__})"
         if not live:
             return False, "the paired instance's access to this room ended"
+    # A visitor through the room's public link (#2527 P5): the link must still be live, and the
+    # bot must still be one that answers visitors. Read here, inside the session's write fence
+    # and under the link's own fence (`_guard`), so a turn never starts after a revoke.
+    if d["author_kind"] == VISITOR:
+        if d["target_kind"] != BOT or d["answers_to"] != EVERYONE or d["target_skip"]:
+            return False, "this bot doesn't answer visitors now"
+        try:
+            from . import shares
+
+            share = shares.store().active(d["author_owner"] or "")
+        except Exception as exc:  # noqa: BLE001 — an unreadable link admits nothing
+            return False, f"the room's link could not be read ({type(exc).__name__})"
+        if share is None or share.room_id != d["room"] or share.mode != "send":
+            return False, "the link this visitor came in through has ended"
+    elif d["author_kind"] not in (OPERATOR, PEER):
+        return False, "this message's author can't start a turn"
     # The operator: every `answers_to` admits them.
     return True, ""
 
@@ -2262,9 +2370,22 @@ def _guard(did: str, room: str, key: str):
         # grant's fence (#2594): an end of the grant lands wholly before this admission (which
         # then refuses) or after it. Lock order: grant fence → session lock, never the reverse.
         try:
-            grant = _author_grant(did)
+            kind, grant, link = _author_access(did)
         except RoomError as exc:
             raise session_input.AuthorityRefused(f"the room could not be read ({exc})") from None
+        if kind == VISITOR:
+            # A visitor's turn (#2527 P5) is admitted under the link's fence, the lock `revoke`
+            # takes: a revoke lands wholly before this admission (which then refuses) or after.
+            # Lock order: link fence → session lock, never the reverse.
+            from . import shares
+
+            fence = shares.store().fence(link or "")
+            if not fence.acquire(timeout=LINK_FENCE_WAIT_S):
+                raise session_input.AuthorityRefused("the room's link was changing; send it again")
+            try:
+                return session_input.admit_native(key, lambda: admits(did))
+            finally:
+                fence.release()
         from .federation import fence as fed_fence
         from .federation import rooms_fed
 
@@ -2297,17 +2418,24 @@ def _operator_wrote(did: str) -> bool:
     return r is not None and r["kind"] == OPERATOR
 
 
-def _author_grant(did: str) -> str | None:
-    """The room grant of the person who wrote the message dispatch ``did`` answers, when that
-    person is on a paired instance; None for the operator. Raises when unreadable."""
+def _author_access(did: str) -> tuple[str | None, str | None, str | None]:
+    """``(kind, grant, link)`` of the person who wrote the message dispatch ``did`` answers: the
+    room grant when that person is on a paired instance, the public link's share id when they
+    are a visitor (#2527 P5); None for what doesn't apply. Raises when unreadable."""
     with _read() as con:
         r = con.execute(
-            "SELECT a.kind, a.grant_id FROM dispatches d"
+            "SELECT a.kind, a.grant_id, a.owner FROM dispatches d"
             " JOIN messages m ON m.room = d.room AND m.seq = d.seq"
             " JOIN members a ON a.id = m.author WHERE d.id = ?",
             (did,),
         ).fetchone()
-    return r["grant_id"] if r is not None and r["kind"] == PEER else None
+    if r is None:
+        return None, None, None
+    return (
+        r["kind"],
+        r["grant_id"] if r["kind"] == PEER else None,
+        r["owner"] if r["kind"] == VISITOR else None,
+    )
 
 
 def _find(snap: dict, op: str) -> dict | None:

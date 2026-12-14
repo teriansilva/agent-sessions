@@ -381,6 +381,10 @@ def _author(room_id: str, row: dict | None, me: dict) -> dict:
         # A paired instance's own bot (#2597): a bot to everyone, ``mine`` to its owner. No
         # field a P3 receiver doesn't know, so an older member can still read the room.
         return {"kind": "bot", "name": row["nick"], "mine": row["owner"] == me["id"]}
+    if row["kind"] == rooms.VISITOR:
+        # Came in through the host's public link (#2527 P5). Shown as a person with a marked
+        # name: a kind an older member doesn't know would make it refuse the whole page.
+        return {"kind": "peer", "name": f"{row['nick']} (visitor)", "mine": False}
     return {"kind": "peer", "name": row["nick"], "mine": row["id"] == me["id"]}
 
 
@@ -431,8 +435,8 @@ def project(room_id: str, raw: dict, me: dict) -> dict:
     ]
     shown_members = []
     for m in raw["members"]:
-        if m["left"] is not None:
-            continue
+        if m["left"] is not None or m["kind"] == rooms.VISITOR:
+            continue  # a visitor (#2527 P5) is named on their messages, not listed
         entry = {"handle": handles[m["id"]], "kind": _author(room_id, m, me)["kind"]}
         if m["kind"] == rooms.OPERATOR:
             entry["here"] = here(room_id, m["id"])

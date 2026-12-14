@@ -4,7 +4,8 @@
  *  epoch SECONDS, as the server sends them. */
 
 export type ShareMode = "view" | "send";
-export type ShareKind = "api" | "terminal";
+/** `room` (#2527 P5): a link to a room, not a session; its `session_key` is empty. */
+export type ShareKind = "api" | "terminal" | "room";
 
 /** An operator-facing link row (`Share.public()`): never the token. */
 export interface PublicShare {
@@ -24,6 +25,15 @@ export interface PublicShare {
   guardrails?: string;
   /** The link takes calls (#2518 P3): a send link only, off unless the owner turned it on. */
   allow_calls?: boolean;
+  /** A room link (#2527 P5): the room it opens. */
+  room_id?: string;
+}
+
+/** What a link is to, in the operator's lists: a room link names its room, a session link its
+ *  title (or, without one, its session key). */
+export function shareSubject(share: Pick<PublicShare, "kind" | "title" | "session_key">): string {
+  if (share.kind === "room") return `Room · ${share.title || "untitled"}`;
+  return share.title || share.session_key;
 }
 
 export interface ShareList {

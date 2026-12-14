@@ -108,6 +108,56 @@ export interface PublicSnapshot {
   calls?: { state: "ready" | "busy" | "spent" } | null;
 }
 
+/** Who wrote a room message, as a link's visitor sees it (#2527 P5). `person`: the host's
+ *  operator, `peer`: someone on a paired instance, `visitor`: someone on a public link (the
+ *  name they gave), `bot`: a bot. `you`: written through THIS link under this name. */
+export type RoomAuthorKind = "person" | "bot" | "visitor" | "peer";
+
+export interface PublicRoomMember {
+  id: string;
+  kind: RoomAuthorKind;
+  name: string;
+  /** A bot that takes a turn when this visitor addresses it (the server's rule). */
+  answers_you: boolean;
+}
+
+export interface PublicRoom {
+  title: string;
+  mode: ShareMode;
+  can_send: boolean;
+  name_required: boolean;
+  name: string | null;
+  last_seq: number;
+  members: PublicRoomMember[];
+  /** The bots working on a turn now, by name. */
+  working: string[];
+}
+
+export interface PublicRoomMessage {
+  seq: number;
+  author: { kind: RoomAuthorKind; name: string; you: boolean };
+  text: string;
+  at: number;
+}
+
+export interface PublicRoomPage {
+  messages: PublicRoomMessage[];
+  /** The whole room's newest seq: not where this page ends. */
+  last_seq: number;
+  /** The highest seq this page covered (withheld rows included): the next `after`. A forward
+   *  read with `through < last_seq` has more pages. */
+  through: number;
+  more_before: boolean;
+}
+
+export interface PublicRoomPosted {
+  /** An acknowledgement, not the message: the view shows it from its next read. */
+  message: { seq: number; at: number };
+  /** The bots this message woke, and the ones it named that don't answer visitors. */
+  woke: string[];
+  skipped: string[];
+}
+
 export interface PublicEventPage {
   link: string;
   revision: number;
@@ -196,6 +246,19 @@ export const publicApi = {
       csrf,
       json: { queued_turn_id: queuedTurnId },
     }),
+  /** A room link (#2527 P5): the room, who is in it, and what this visitor may do. */
+  room: () => call<PublicRoom>("/api/public/room"),
+  /** A page of the room's messages: newer than `after`, or older than `before`. */
+  roomMessages: (q: { after?: number; before?: number; limit?: number } = {}) => {
+    const p = new URLSearchParams();
+    if (q.after !== undefined) p.set("after", String(q.after));
+    if (q.before !== undefined) p.set("before", String(q.before));
+    if (q.limit !== undefined) p.set("limit", String(q.limit));
+    const qs = p.toString();
+    return call<PublicRoomPage>(`/api/public/room/messages${qs ? `?${qs}` : ""}`);
+  },
+  postRoomMessage: (csrf: string, body: { text: string; to?: string[]; client_key: string }) =>
+    call<PublicRoomPosted>("/api/public/room/messages", { method: "POST", csrf, json: body }),
   /** Admit a call on this link (#2518 P3); its socket is `PUBLIC_CALL_SOCKET`. */
   startCall: (csrf: string) =>
     call<{ id: string; state: string; max_s: number }>("/api/public/calls", { method: "POST", csrf }),

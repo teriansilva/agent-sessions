@@ -2,6 +2,7 @@ import { Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { expiryChip, modeChip, nowSeconds, presentChip } from "../lib/shareFormat";
 import { ApiView } from "./ApiView";
+import { RoomVisitorView } from "./RoomVisitorView";
 import {
   PublicError,
   VIEWER_PATH,
@@ -188,7 +189,7 @@ export function ShareViewer() {
           {open ? (
             <>
               <span className={styles.title}>
-                {open.share.title || "Shared session"}
+                {open.share.title || (open.share.kind === "room" ? "Shared room" : "Shared session")}
               </span>
               <span className={styles.facts}>
                 {shownPresent != null && (
@@ -203,7 +204,9 @@ export function ShareViewer() {
                   </span>
                 )}
                 <span className={`${styles.chip} ${styles.chipMode}`}>
-                  {modeChip(open.share.mode)}
+                  {open.share.kind === "room" && open.share.mode === "send"
+                    ? "CAN WRITE"
+                    : modeChip(open.share.mode)}
                 </span>
                 {open.share.expires_at != null && (
                   <span className={styles.chip}>
@@ -339,6 +342,21 @@ export function ShareViewer() {
             onPresent={setPresent}
             // One view per link: a different link (another tab re-unlocked) is a fresh mount —
             // no snapshot, cursor or composer state carries over from the old one.
+            key={open.share.link}
+            unlocked={open}
+            onShare={(share) => {
+              lastName.current = share.name;
+              setPhase({ kind: "open", unlocked: { ...open, share } });
+            }}
+            onGone={gone}
+            onExpired={expired}
+            onRecheck={recheck}
+          />
+        )}
+
+        {open && open.share.kind === "room" && (
+          // A room's link (#2527 P5): its own view, one per link like the API view.
+          <RoomVisitorView
             key={open.share.link}
             unlocked={open}
             onShare={(share) => {

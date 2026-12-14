@@ -38,6 +38,7 @@ import {
   peerBots,
   peerLine,
   peers,
+  visitors,
 } from "./roomModel";
 import styles from "./rooms.module.css";
 
@@ -82,6 +83,7 @@ export function PeopleList({
   const list = bots(room);
   const people = peers(room);
   const visiting = peerBots(room);
+  const guests = visitors(room);
   const of = menu ? [...list, ...people, ...visiting].find((m) => m.id === menu.id) : undefined;
   const ownerIds = new Set(people.map((p) => p.id));
   // A bot whose owner is no longer listed (its access ended) still shows, at the end.
@@ -241,7 +243,7 @@ export function PeopleList({
   return (
     <>
       <h2 className={styles.peopleHead}>
-        In this room <span>{list.length + people.length + visiting.length + 1}</span>
+        In this room <span>{list.length + people.length + visiting.length + guests.length + 1}</span>
       </h2>
       <ul className={styles.people} data-testid="room-people">
         <li className={styles.person}>
@@ -297,6 +299,16 @@ export function PeopleList({
           ];
         })}
         {orphans.map(visitorRow)}
+        {guests.map((m) => (
+          // Someone on a public link (#2527 P5): the name is theirs to choose, so it says so.
+          <li key={m.id} className={styles.person} data-testid="room-visitor">
+            <span className={styles.dot} aria-hidden="true" />
+            <span className={styles.personText}>
+              <b>{m.nickname}</b>
+              <span>Visitor · via public link</span>
+            </span>
+          </li>
+        ))}
         {list.map((m) => {
           const tone = botTone(m, open);
           const facts = [

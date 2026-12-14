@@ -5,6 +5,7 @@ import {
   expiryChip,
   modeChip,
   openedLabel,
+  shareSubject,
   type PublicShare,
 } from "../../lib/shareFormat";
 import dlg from "../HudDialog.module.css";
@@ -23,6 +24,8 @@ export function ShareRow({
   onRevoke,
   showTitle = false,
   onGuardrailsSaved,
+  testId,
+  revokeTestId,
 }: {
   share: PublicShare;
   now: number;
@@ -32,9 +35,13 @@ export function ShareRow({
   showTitle?: boolean;
   /** After the owner saved this link's guardrails (#2518): reload the list. */
   onGuardrailsSaved?: () => void;
+  /** Test hooks for a list that names its own rows (a room's links, #2527 P5). */
+  testId?: string;
+  revokeTestId?: string;
 }) {
-  // Only a link that can send messages has turns for guardrails to ride on (#2518).
-  const guardable = share.mode === "send" && share.kind !== "terminal";
+  // Only a session link that can send messages has turns for guardrails to ride on (#2518). A
+  // room link has neither guardrails nor calls of its own: the room's guardrails apply (#2527 P5).
+  const guardable = share.mode === "send" && share.kind === "api";
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -77,14 +84,15 @@ export function ShareRow({
   };
 
   return (
-    <li className={styles.row} data-share-row={share.share_id}>
+    <li className={styles.row} data-share-row={share.share_id} data-testid={testId}>
       {/* A listed link is live (#1574): the row's light says so; its words are in the meta line. */}
       <span className="hud-led up" aria-hidden="true" />
       <div className={styles.rowMain}>
-        {showTitle && <span className={styles.rowTitle}>{share.title || share.session_key}</span>}
+        {showTitle && <span className={styles.rowTitle}>{shareSubject(share)}</span>}
         <span className={styles.chips}>
           <span className={`${styles.chip} ${styles.chipMode}`}>{modeChip(share.mode)}</span>
           {share.kind === "terminal" && <span className={styles.chip}>TERMINAL</span>}
+          {share.kind === "room" && <span className={styles.chip}>ROOM</span>}
           <span className={share.has_password ? styles.chip : `${styles.chip} ${styles.chipWarn}`}>
             {share.has_password ? "PASSWORD" : "NO PASSWORD"}
           </span>
@@ -140,6 +148,7 @@ export function ShareRow({
         disabled={busy}
         aria-label={`Revoke ${modeChip(share.mode).toLowerCase()} link${showTitle && share.title ? ` to ${share.title}` : ""}`}
         onClick={onRevoke}
+        data-testid={revokeTestId}
       >
         {busy ? "Revoking…" : "Revoke"}
       </button>

@@ -8,7 +8,7 @@ import uuid
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import rooms
+from .. import rooms, shares
 from ..federation import grants as fed_grants
 from ..federation import rooms_fed
 from ..federation import store as fed_store
@@ -235,7 +235,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             if "archived" in body:
                 if not isinstance(body["archived"], bool):
                     return _json({"detail": "archived is true or false"}, 422)
-                out = await asyncio.to_thread(rooms.set_archived, rid, body["archived"])
+                if body["archived"]:
+                    # Its public links end first (#2527 P5), or the room is not archived: the
+                    # same fail-closed rule as a session's (`shares.room_archiving`, 503).
+                    async with shares.room_archiving(rid):
+                        out = rooms.set_archived(rid, True)
+                else:
+                    out = await asyncio.to_thread(rooms.set_archived, rid, False)
                 if body["archived"]:
                     # Every peer's access to it ends (#2594): an archived room is read-only for
                     # its host and closed to everyone else.

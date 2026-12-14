@@ -41,6 +41,28 @@ export function bots(room: Room | null): RoomMember[] {
   return (room?.members ?? []).filter((m) => m.kind === "bot" && m.left === null);
 }
 
+/** The people who wrote through a public link (#2527 P5), by the name each gave. */
+export function visitors(room: Room | null): RoomMember[] {
+  return (room?.members ?? []).filter((m) => m.kind === "visitor" && m.left === null);
+}
+
+/** Which of this instance's bots a link's visitor can wake (#2527 P5): the server's rule. Only
+ *  this instance's own bots set to answer everyone, and never one that skips approvals: a
+ *  visitor's turn is unattended, and a session that skips approvals refuses unattended turns.
+ *  A paired instance's bot never answers a visitor. */
+export function visitorBots(room: Room | null): {
+  wake: RoomMember[];
+  skips: RoomMember[];
+  onlyMe: RoomMember[];
+} {
+  const own = bots(room);
+  return {
+    wake: own.filter((b) => b.answers_to === "everyone" && b.skip_approvals !== true),
+    skips: own.filter((b) => b.answers_to === "everyone" && b.skip_approvals === true),
+    onlyMe: own.filter((b) => b.answers_to === "only_me"),
+  };
+}
+
 /** The people on paired instances in the room now (#2594). */
 export function peers(room: Room | null): RoomMember[] {
   return (room?.members ?? []).filter((m) => m.kind === "peer" && m.left === null);

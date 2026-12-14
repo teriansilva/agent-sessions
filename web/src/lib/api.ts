@@ -1347,6 +1347,19 @@ export const api = {
     /** The link takes calls (#2518 P3): a send link only. */
     allow_calls?: boolean;
   }) => mutateJson<CreatedShare>("POST", "/api/shares", body),
+  /** A room's public links (#2527 P5): the live ones for that room. */
+  roomShares: (roomId: string) =>
+    getJsonWithDetail<ShareList>(`/api/shares?room=${encodeURIComponent(roomId)}`),
+  /** A public link to a room (#2527 P5). No guardrails and no calls of its own: the room's
+   *  guardrails reach every bot turn a visitor starts. `history` shares the earlier messages. */
+  createRoomShare: (body: {
+    room_id: string;
+    mode: ShareMode;
+    password?: string;
+    expires_at?: number | null;
+    history: boolean;
+    accept_risk?: true;
+  }) => mutateJson<CreatedShare>("POST", "/api/shares", body),
   /** Replace a live link's guardrails (#2518): newly admitted visitor turns use them. */
   editShareGuardrails: (shareId: string, guardrails: string) =>
     mutateJson<{ share: PublicShare }>("PATCH", `/api/shares/${encodeURIComponent(shareId)}`, {

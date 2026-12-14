@@ -194,11 +194,30 @@ It always asks before a tool, and a turn someone else started never skips that. 
 redacted here before they leave. A very long answer is cut to fit, with a note in the room; the
 full answer stays in its session. Taking it out (its **⋯** menu, **Remove**) keeps its session.
 
+## A public link
+
+**Public link…** beside the room gives people without BattleLab a link to the room:
+
+- **View only**: they read the conversation.
+- **Can write**: they also write in it, after giving a name. The name is their own label, not an
+  identity, and the room shows them as a visitor.
+
+Choose **Earlier messages**: **From now on** (the default) or **Share all**. A password and an
+expiry are optional. The link is shown once; copy it then. The dialog lists the links the room
+has, each with **Revoke**.
+
+A visitor's `@mention` starts a turn only for your own bots that answer **everyone in the room**
+and ask before each tool. A bot that answers only you, a bot that skips approvals, and a paired
+instance's bot never take a visitor's turn; the dialog lists which bots a visitor can wake. The
+room's guardrails reach every turn a visitor starts. Revoking the link, or archiving the room,
+stops visitors at their next step.
+
 ## Remove a bot, archive, delete
 
 - **Remove from room** (in the bot's menu) takes the bot out of the room. Its session and history
   stay, and it is back in the session list.
-- **Archive** makes the room read-only; messages still waiting for a bot are not sent.
+- **Archive** makes the room read-only and ends its public links; messages still waiting for a
+  bot are not sent.
   **Restore** brings it back.
 - **Delete** is offered for an archived room and removes its messages for good. The bots'
   sessions are not touched.
@@ -213,5 +232,5 @@ that earlier messages were left out.
 
 ## Not yet
 
-HQ as a room member, calls, files for a paired instance's bots, and public links are planned and
+HQ as a room member, calls, and files for a paired instance's bots or a visitor are planned and
 not available yet.

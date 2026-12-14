@@ -358,7 +358,7 @@ async def test_a_turn_a_peer_asked_for_is_not_sent_once_its_access_ended(
         await asyncio.to_thread(rooms_fed.end, p.a.store, rid, me["access"]["grant_id"])
         ok, why = rooms.admits(did)
         assert not ok and ("access" in why or "left the room" in why)
-        assert rooms._author_grant(did) == me["access"]["grant_id"]
+        assert rooms._author_access(did)[1] == me["access"]["grant_id"]
 
 
 def test_an_invite_whose_member_step_fails_leaves_no_live_grant(tmp_path, monkeypatch):

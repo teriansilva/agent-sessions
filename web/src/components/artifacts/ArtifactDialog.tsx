@@ -23,6 +23,7 @@ export function ArtifactDialog({
   testId,
   paused = false,
   wide = false,
+  sticky = false,
 }: {
   tag: string;
   /** The callsign's value after `//` (e.g. "this session"). */
@@ -40,6 +41,9 @@ export function ArtifactDialog({
   paused?: boolean;
   /** A form with more fields than a question (Add a bot, #2605): a wider panel on desktop. */
   wide?: boolean;
+  /** An outside press doesn't close it (Esc and ✕ still do): what it shows is on screen for the
+   *  last time, like a public link's URL (#2527 P5). */
+  sticky?: boolean;
 }) {
   const panel = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
@@ -64,7 +68,7 @@ export function ArtifactDialog({
     <div
       className={`${dlg.backdrop} ${styles.stacked}`}
       onMouseDown={() => {
-        if (!paused) onClose();
+        if (!paused && !sticky) onClose();
       }}
     >
       <div
