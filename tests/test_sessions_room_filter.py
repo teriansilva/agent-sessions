@@ -157,3 +157,32 @@ def test_an_unreadable_room_store_is_unknown_not_no_room(c, two_rooms, monkeypat
         assert out["room_filter_unavailable"] is True and out["sessions"] == [], query
     # Runtime does not depend on the room store.
     assert c.get("/api/sessions?limit=50&runtime=pty").json()["total"] == 4
+
+
+# ── the list's default: a room's bots are the room's (#2598 follow-up) ────────────────────────
+
+
+def test_hide_leaves_out_the_bots_of_open_rooms_and_a_room_pick_still_finds_them(c, two_rooms):
+    a, _b = two_rooms
+    d = c.get("/api/sessions?limit=50&room=hide").json()
+    assert _U1 not in _uuids(d) and _U2 not in _uuids(d) and d["total"] == 2
+    # The facets still offer the rooms (computed before the filters): picking one shows its bots.
+    assert {r["id"] for r in d["facets"]["rooms"]} == set(two_rooms)
+    assert _uuids(c.get(f"/api/sessions?limit=50&room={a}").json()) == {_U1}
+
+
+def test_hide_shows_a_bot_again_once_it_left_or_its_room_is_archived(c, two_rooms):
+    a, b = two_rooms
+    (mid,) = [m["id"] for m in rooms.get(a)["members"] if m["kind"] == rooms.BOT]
+    rooms.remove_bot(a, mid)
+    rooms.set_archived(b, True)
+    assert {_U1, _U2} <= _uuids(c.get("/api/sessions?limit=50&room=hide").json())
+
+
+def test_hide_fails_open_when_the_room_store_is_unreadable(c, two_rooms, monkeypatch):
+    def boom():
+        raise OSError("disk")
+
+    monkeypatch.setattr(rooms, "bot_rooms", boom)
+    d = c.get("/api/sessions?limit=50&room=hide").json()
+    assert d["total"] == 4 and "room_filter_unavailable" not in d

@@ -63,7 +63,8 @@ async function setup(page: Page, project: string): Promise<Sent[]> {
     const sessions = ALL.filter(
       (s) =>
         (!q.engine || s.engine === q.engine) &&
-        (!q.room || (q.room === "any" ? s.room !== null : s.room?.id === q.room)) &&
+        (!q.room ||
+          (q.room === "hide" ? s.room === null : q.room === "any" ? s.room !== null : s.room?.id === q.room)) &&
         (!q.specialist || s.specialist?.id === q.specialist) &&
         (!q.runtime || s.runtime === q.runtime),
     );
@@ -96,6 +97,9 @@ test("the agent filter offers Agent, Specialist, Room and Runs as; one is in for
   const sent = await setup(page, testInfo.project.name);
   const sidebar = page.locator("aside.sidebar");
   await expect(sidebar.getByText("Fix the login bug")).toBeVisible();
+  // A room's bot is the room's: the list leaves it out until its room is picked.
+  expect(sent.at(-1)?.room).toBe("hide");
+  await expect(sidebar.getByText("Design review")).toHaveCount(0);
   const select = sidebar.getByLabel("Filter by agent");
   await expect(select.locator("optgroup")).toHaveCount(4);
   expect(await select.locator("optgroup").evaluateAll((g) => g.map((x) => (x as HTMLOptGroupElement).label))).toEqual(
@@ -112,16 +116,17 @@ test("the agent filter offers Agent, Specialist, Room and Runs as; one is in for
 
   // Another group replaces the pick: never two at once.
   await select.selectOption({ label: "Terminal sessions" });
-  await expect.poll(() => sent.at(-1)).toEqual({ engine: null, room: null, specialist: null, runtime: "pty" });
+  await expect.poll(() => sent.at(-1)).toEqual({ engine: null, room: "hide", specialist: null, runtime: "pty" });
   await expect(sidebar.getByText("Design review")).toHaveCount(0);
   await expect(sidebar.getByText("Cut the release")).toBeVisible();
 
   await select.selectOption({ label: "Designer" });
   await expect.poll(() => sent.at(-1)?.specialist).toBe("sp-design");
   await select.selectOption("codex");
-  await expect.poll(() => sent.at(-1)).toEqual({ engine: "codex", room: null, specialist: null, runtime: null });
+  await expect.poll(() => sent.at(-1)).toEqual({ engine: "codex", room: "hide", specialist: null, runtime: null });
 
   await select.selectOption({ label: "All agents" });
-  await expect.poll(() => sent.at(-1)).toEqual({ engine: null, room: null, specialist: null, runtime: null });
-  await expect(sidebar.getByText("Design review")).toBeVisible();
+  await expect.poll(() => sent.at(-1)).toEqual({ engine: null, room: "hide", specialist: null, runtime: null });
+  await expect(sidebar.getByText("Design review")).toHaveCount(0);
+  await expect(sidebar.getByText("Fix the login bug")).toBeVisible();
 });

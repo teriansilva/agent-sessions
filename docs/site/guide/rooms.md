@@ -44,9 +44,12 @@ it works in.
   planned.
 - Not every agent can skip approvals. Where it cannot, the choice is not offered.
 
-In the session list, the **Filter by agent** menu finds bots: pick a room, **Any room**, a
-specialist, or **API sessions** / **Terminal sessions** under *Runs as*. One choice applies at a
-time. Searching for a bot's nickname or its room's title finds its session too.
+A bot's session belongs to its room: the session list leaves it out, and you reach it from the
+room (the bot's menu, **Open its session**). To see a room's bots in the session list anyway, pick
+the room, or **Any room**, in the **Filter by agent** menu; the other choices there (a specialist,
+**API sessions** / **Terminal sessions** under *Runs as*) leave room bots out as well. One choice
+applies at a time. A bot that was removed from its room, or whose room is archived, is back in the
+list.
 
 ## Talk to a bot
 
@@ -173,7 +176,7 @@ full answer stays in its session. Taking it out (its **⋯** menu, **Remove**) k
 ## Remove a bot, archive, delete
 
 - **Remove from room** (in the bot's menu) takes the bot out of the room. Its session and history
-  stay in Sessions.
+  stay, and it is back in the session list.
 - **Archive** makes the room read-only; messages still waiting for a bot are not sent.
   **Restore** brings it back.
 - **Delete** is offered for an archived room and removes its messages for good. The bots'

@@ -10,6 +10,7 @@ import {
   originQuery,
   scopeOf,
   scopePatch,
+  ROOM_BOTS_HIDDEN,
   useSessionsList,
   type Filters,
 } from "./useSessionsList";
@@ -897,4 +898,17 @@ test("several picks go to the server together; Shared keeps them for Active (#24
   expect(result.current.filters.clusters).toEqual(["tc_0a1b2c3d4e5f"]);
   // Entering and leaving Shared asks the server nothing new.
   expect(mockSessions.mock.calls.length).toBe(calls);
+});
+
+test("the list leaves out a room's bots unless a room is picked in the Room filter", async () => {
+  mockSessions.mockResolvedValue(pageOf([]));
+  const { result } = renderHook(() => useSessionsList());
+  await waitFor(() => expect(mockSessions).toHaveBeenCalled());
+  expect(mockSessions.mock.calls.at(-1)?.[0]).toMatchObject({ room: ROOM_BOTS_HIDDEN });
+  await act(async () => {
+    result.current.update({ room: "0123456789abcdef0123456789abcdef" });
+  });
+  await waitFor(() =>
+    expect(mockSessions.mock.calls.at(-1)?.[0]).toMatchObject({ room: "0123456789abcdef0123456789abcdef" }),
+  );
 });

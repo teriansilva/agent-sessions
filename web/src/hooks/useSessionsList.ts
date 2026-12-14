@@ -27,6 +27,8 @@ import type {
   SessionsQuery,
 } from "../types/api";
 
+/** The list's default room filter: leave out the sessions that are bots in an open room. */
+export const ROOM_BOTS_HIDDEN = "hide";
 const PAGE = 20;
 /** Background refresh cadence — keeps the sidebar live without hammering the server (#159). */
 const POLL_MS = 15_000;
@@ -245,7 +247,9 @@ export function useSessionsList() {
       cluster: oneOrMany(scopeQ.cluster),
       tag: filters.tag || undefined,
       origin: originQ,
-      room: filters.room || undefined,
+      // A room's bots are the room's: shown there, not in this list, unless a room is picked
+      // (the server's `hide` fails open when it can't tell who is in a room).
+      room: filters.room || ROOM_BOTS_HIDDEN,
       specialist: filters.specialist || undefined,
       runtime: filters.runtime || undefined,
       archived: filters.archived,

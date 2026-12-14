@@ -1409,11 +1409,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # mission filter does), and must not answer "only yours" by hiding nothing silently or
         # everything: the list stays whole and says the filter could not be applied.
         # Rooms (#2527): `room` is an id, `any` (a bot in some room) or `none`; unknown membership
-        # cannot answer either question, so it says so, as the mission filter does.
+        # cannot answer either question, so it says so, as the mission filter does. `hide` is the
+        # session list's default: a bot of an open room is the room's, shown there, not in the
+        # list. It fails OPEN: unknown membership hides nothing (the list never goes empty).
         room_f = (room or "").strip() or None
         specialist_f = (specialist or "").strip() or None
         runtime_f = runtime if runtime in ("api", "pty") else None
-        if (room_f or specialist_f) and not rooms_known:
+        if ((room_f and room_f != "hide") or specialist_f) and not rooms_known:
             return {
                 "sessions": [],
                 "next_offset": None,
@@ -1492,7 +1494,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 return False
             if room_f is not None:
                 in_room = r.get("room")
-                if room_f == "none":
+                if room_f in ("none", "hide"):
                     if in_room is not None:
                         return False
                 elif in_room is None or (room_f != "any" and in_room["id"] != room_f):
