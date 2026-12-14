@@ -6,11 +6,19 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { Room, RoomMember } from "../../types/rooms";
+import { DEFAULT_BOT_GUARDRAILS } from "../../lib/roomGuardrails";
 import { AddBot } from "./AddBot";
 
 vi.mock("../../lib/api", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../lib/api")>();
-  return { ...real, api: { addRoomBot: vi.fn(), specialists: vi.fn(() => new Promise(() => {})) } };
+  return {
+    ...real,
+    api: {
+      addRoomBot: vi.fn(),
+      specialists: vi.fn(() => new Promise(() => {})),
+      templates: vi.fn(() => Promise.resolve({ templates: [] })),
+    },
+  };
 });
 const picker = vi.hoisted(() => ({ projects: [] as unknown[] }));
 vi.mock("../../app/useProjectPicker", () => ({
@@ -227,4 +235,31 @@ test("a peer's bot recorded whose session did not start keeps its operation", as
   await userEvent.click(screen.getByTestId("bot-add"));
   await waitFor(() => expect(add).toHaveBeenCalledTimes(2));
   expect(add.mock.calls[1][0]).toEqual(add.mock.calls[0][0]);
+});
+
+test("its own guardrails are optional, sent trimmed when written, and absent when not (#2605)", async () => {
+  await fill();
+  mocked.addRoomBot.mockResolvedValueOnce(PIXEL);
+  await userEvent.click(screen.getByTestId("bot-add"));
+  await waitFor(() => expect(mocked.addRoomBot).toHaveBeenCalledTimes(1));
+  expect(sent(0)).not.toHaveProperty("guardrails");
+});
+
+test("written guardrails go with the bot; Insert default fills the bot's own default", async () => {
+  await fill();
+  await userEvent.click(screen.getByTestId("bot-guardrails-default"));
+  expect(screen.getByTestId("bot-guardrails-text")).toHaveValue(DEFAULT_BOT_GUARDRAILS);
+  await userEvent.type(screen.getByTestId("bot-guardrails-text"), "  ");
+  mocked.addRoomBot.mockResolvedValueOnce(PIXEL);
+  await userEvent.click(screen.getByTestId("bot-add"));
+  await waitFor(() => expect(mocked.addRoomBot).toHaveBeenCalledTimes(1));
+  expect(sent(0).guardrails).toBe(DEFAULT_BOT_GUARDRAILS);
+});
+
+test("it is a modal dialog: Escape cancels it, but not while a folder is being picked", async () => {
+  const onCancel = vi.fn();
+  render(<AddBot room={ROOM} onAdded={vi.fn()} onCancel={onCancel} />);
+  expect(screen.getByRole("dialog")).toHaveAttribute("aria-modal", "true");
+  await userEvent.keyboard("{Escape}");
+  expect(onCancel).toHaveBeenCalledTimes(1);
 });

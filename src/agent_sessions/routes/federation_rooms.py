@@ -232,7 +232,10 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         try:
             room_remote.check_ids(peer_id, room_id)
             body = await fed_routes._body(request)
-            allowed_keys = {"operation_id", "nickname", "engine", "specialist", "cwd", "answers_to"}
+            allowed_keys = {
+                "operation_id", "nickname", "engine", "specialist", "cwd", "answers_to",
+                "guardrails",
+            }  # fmt: skip
             if set(body) - allowed_keys:
                 raise rooms.RoomError("unknown field")
             if await asyncio.to_thread(federation.store.get_remote_room, peer_id, room_id) is None:
@@ -247,6 +250,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 lambda: room_bots.reserve(
                     peer_id, room_id, op=op, nick=nick, engine=engine, cwd=cwd,
                     answers_to=body.get("answers_to") or rooms.ONLY_ME, specialist=label,
+                    guardrails=body.get("guardrails"),
                 )
             )  # fmt: skip
             if bot["handle"] is None:
@@ -285,16 +289,20 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         peer_id: str, room_id: str, bot_id: str, request: Request
     ) -> JSONResponse:
         """``{answers_to}``: who may start this bot's turns. Decided HERE, inside its session's
-        write fence; the host's copy follows with the next pass."""
+        write fence; the host's copy follows with the next pass. ``{guardrails}`` (#2605): its
+        own guardrails, kept here; the host never hears of them."""
         from .. import room_bots, rooms
 
         try:
             body = await fed_routes._body(request)
-            if set(body) != {"answers_to"}:
-                raise rooms.RoomError("{answers_to} is required")
+            if set(body) not in ({"answers_to"}, {"guardrails"}):
+                raise rooms.RoomError("{answers_to} or {guardrails} is required")
             cur = await asyncio.to_thread(room_bots.get, bot_id)
             if (cur["peer_id"], cur["room_id"]) != (peer_id, room_id):
                 raise rooms.NotFound("bot")
+            if "guardrails" in body:
+                out = await asyncio.to_thread(room_bots.set_guardrails, bot_id, body["guardrails"])
+                return _json(out)
             out = await asyncio.to_thread(room_bots.set_answers, bot_id, body["answers_to"])
         except Exception as exc:  # noqa: BLE001
             return bot_error(exc)

@@ -19,17 +19,31 @@ import styles from "./Shares.module.css";
  *  dialog for Escape and Tab. A template's body goes in with each field's default filled; a
  *  library variable stays a `{{token}}` (its value, possibly a secret, never lands here).
  *
- *  `audience` names who never sees this ("visitors", a peer's name). */
+ *  `audience` names who never sees this ("visitors", a peer's name). Rooms (#2605) reuse the
+ *  field with their own `label`, `hint`, `placeholder`, default text and bound. */
 export function GuardrailsField({
   value,
   onChange,
   audience,
   disabled = false,
+  label,
+  hint = GUARDRAILS_HINT,
+  placeholder = "What the agent may and may not do for the people you share this with.",
+  defaultText = DEFAULT_GUARDRAILS,
+  max = MAX_GUARDRAILS,
+  testId = "share-guardrails",
 }: {
   value: string;
   onChange: (next: string) => void;
   audience: string;
   disabled?: boolean;
+  label?: string;
+  hint?: string;
+  placeholder?: string;
+  defaultText?: string;
+  max?: number;
+  /** The field's test id; its parts are `${testId}-text`, `-default` and `-template`. */
+  testId?: string;
 }) {
   const id = useId();
   const [templates, setTemplates] = useState<Template[] | null>(null);
@@ -49,33 +63,35 @@ export function GuardrailsField({
   const insertTemplate = (templateId: string) => {
     const t = templates?.find((x) => x.id === templateId);
     if (!t) return;
-    onChange(appendGuardrails(value, substituteFields(t.body, t.fields, defaultValues(t.fields))));
+    onChange(
+      appendGuardrails(value, substituteFields(t.body, t.fields, defaultValues(t.fields)), max),
+    );
   };
 
   return (
-    <div className={styles.guardrails} data-testid="share-guardrails">
+    <div className={styles.guardrails} data-testid={testId}>
       <label className={dlg.label} htmlFor={`${id}-text`}>
-        Guardrails for the agent · hidden from {audience}
+        {label ?? `Guardrails for the agent · hidden from ${audience}`}
       </label>
       <textarea
         id={`${id}-text`}
         className={`${dlg.input} ${styles.guardrailsText}`}
         value={value}
-        maxLength={MAX_GUARDRAILS}
+        maxLength={max}
         rows={5}
         disabled={disabled}
-        placeholder="What the agent may and may not do for the people you share this with."
+        placeholder={placeholder}
         aria-describedby={`${id}-hint`}
         onChange={(e) => onChange(e.target.value)}
-        data-testid="share-guardrails-text"
+        data-testid={`${testId}-text`}
       />
       <div className={styles.guardrailsTools}>
         <button
           type="button"
           className={dlg.cancel}
           disabled={disabled}
-          onClick={() => onChange(appendGuardrails(value, DEFAULT_GUARDRAILS))}
-          data-testid="share-guardrails-default"
+          onClick={() => onChange(appendGuardrails(value, defaultText, max))}
+          data-testid={`${testId}-default`}
         >
           Insert default
         </button>
@@ -88,7 +104,7 @@ export function GuardrailsField({
           value=""
           disabled={disabled || !templates?.length}
           onChange={(e) => insertTemplate(e.target.value)}
-          data-testid="share-guardrails-template"
+          data-testid={`${testId}-template`}
         >
           <option value="">
             {templatesFailed
@@ -106,11 +122,11 @@ export function GuardrailsField({
           ))}
         </select>
         <span className={styles.guardrailsCount} aria-hidden="true">
-          {value.length} / {MAX_GUARDRAILS}
+          {value.length} / {max}
         </span>
       </div>
       <p id={`${id}-hint`} className={styles.disclosure}>
-        {GUARDRAILS_HINT}
+        {hint}
       </p>
     </div>
   );

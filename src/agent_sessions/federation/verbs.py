@@ -57,7 +57,8 @@ Rooms (#2594, #2527 P3, handlers in :mod:`rooms_fed`): ``room.list``, ``room.eve
 room's HOST, each behind its own room grant (never a session grant); ``room.changed`` is the
 host's hint to the receiver: no arguments, no data. A paired instance's own bots (#2597, P4):
 ``room.bot_join``, ``room.bot_set``, ``room.bot_leave``, ``room.bot_work``, ``room.bot_turn``,
-``room.bot_state`` and ``room.bot_answer``, answered by the host behind the same room grant.
+``room.bot_rules`` (#2605), ``room.bot_state`` and ``room.bot_answer``, answered by the host
+behind the same room grant.
 """
 
 from __future__ import annotations
@@ -763,6 +764,8 @@ PEER = _table(
     ("room.bot_leave", rooms_fed.bot_leave_args, rooms_fed.room_bot_leave),
     ("room.bot_work", rooms_fed.bot_work_args, rooms_fed.room_bot_work),
     ("room.bot_turn", rooms_fed.bot_turn_args, rooms_fed.room_bot_turn),
+    # The room's guardrails (#2605), which the caller's bots are told with every turn.
+    ("room.bot_rules", rooms_fed.bot_rules_args, rooms_fed.room_bot_rules),
     ("room.bot_state", rooms_fed.bot_state_args, rooms_fed.room_bot_state),
     ("room.bot_answer", rooms_fed.bot_answer_args, rooms_fed.room_bot_answer),
     ("room.changed", _no_args, rooms_fed.room_changed),

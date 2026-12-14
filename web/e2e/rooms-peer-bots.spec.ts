@@ -150,13 +150,14 @@ async function peerSide(page: Page, allowed: PeerState["allowed"] = 3): Promise<
         joined: NOW,
         left: null,
         synced: true,
+        guardrails: (b.guardrails as string | undefined) ?? "",
       };
       st.bots.push(bot);
       return route.fulfill({ status: 201, json: bot });
     }
     if (path === `${root}/bots/bot-1` && method === "PATCH") {
       const bot = st.bots[0];
-      bot.answers_to = (body as Json).answers_to;
+      Object.assign(bot, body as Json); // answers_to, or its guardrails (#2605)
       return route.fulfill({ json: bot });
     }
     if (path === `${root}/bots/bot-1` && method === "DELETE") {
@@ -387,4 +388,36 @@ test("the host invites with Their bots, sees the peer's bot under its owner, and
   expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
     `/api/rooms/${RID}/bots/m-scout`,
   ]);
+});
+
+test("my bot's own guardrails: written in the Add dialog, edited from its menu, kept here (#2605)", async ({
+  page,
+}) => {
+  const st = await peerSide(page);
+  await page.route("**/api/templates**", (r) => r.fulfill({ json: { templates: [] } }));
+  await page.goto(peerRoomPath(PEER, RID));
+  await page.getByTestId("my-bot-add").click();
+  // A modal dialog now, not a form in the side panel.
+  const dialog = page.getByTestId("peer-add-bot");
+  await expect(dialog).toHaveAttribute("role", "dialog");
+  await dialog.getByTestId("bot-nickname").fill("scout");
+  await dialog.getByTestId("bot-folder").fill("/home/u/shop");
+  await expect(dialog.getByTestId("bot-guardrails")).toContainText("never sends them");
+  await dialog.getByTestId("bot-guardrails-text").fill("Read only. Never push.");
+  await dialog.getByTestId("bot-add").click();
+  await expect(dialog).toBeHidden();
+  const added = st.calls.find((c) => c.method === "POST")!.body as Json;
+  expect(added.guardrails).toBe("Read only. Never push.");
+
+  await page.locator('[data-my-bot="scout"]').getByRole("button", { name: /Options for @scout/ }).click();
+  await page.getByTestId("my-bot-guardrails").click();
+  const editor = page.getByTestId("my-bot-guardrails-dialog");
+  await expect(editor.getByTestId("my-bot-guardrails-dialog-field-text")).toHaveValue(
+    "Read only. Never push.",
+  );
+  await editor.getByTestId("my-bot-guardrails-dialog-field-text").fill("Read only.");
+  await editor.getByTestId("my-bot-guardrails-dialog-save").click();
+  await expect(editor).toBeHidden();
+  const patch = st.calls.filter((c) => c.method === "PATCH").at(-1)!;
+  expect(patch.path.endsWith("/bots/bot-1") && patch.body).toEqual({ guardrails: "Read only." });
 });

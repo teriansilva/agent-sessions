@@ -17,8 +17,8 @@ verb passes, the ONE export projection every read goes through, and the verbs a 
 And for the caller's OWN bots (#2597, #2527 P4), run on the caller's instance: ``room.bot_join``,
 ``room.bot_set`` and ``room.bot_leave`` (its bots as members, at most as many as the grant's
 ``bots``), ``room.bot_work`` (the dispatches to them it has not taken), ``room.bot_turn`` (what one
-of them holds, through the same projection), ``room.bot_state`` and ``room.bot_answer`` (what
-became of it; the answer is posted once).
+of them holds, through the same projection), ``room.bot_rules`` (the room's guardrails, #2605),
+``room.bot_state`` and ``room.bot_answer`` (what became of it; the answer is posted once).
 
 ``room.changed`` is the host's hint to the RECEIVER (no data; the receiver reads the host).
 
@@ -897,6 +897,11 @@ def bot_turn_args(args: dict) -> dict:
     return _bot_ref(args, need_dispatch=True)
 
 
+def bot_rules_args(args: dict) -> dict:
+    _only(args, "room_id", "revision")
+    return _ref(args)
+
+
 def bot_state_args(args: dict) -> dict:
     _only(args, "room_id", "revision", "dispatch", "state", "reason")
     state, reason = args.get("state"), args.get("reason")
@@ -1105,6 +1110,28 @@ async def room_bot_turn(channel: ch.Channel, args: dict) -> dict:
         result = await asyncio.to_thread(_turn, grant.room_id, me, args["dispatch"])
     except _FAIL_CLOSED as exc:
         raise _unavailable(exc) from None
+    await _authorize(fed, peer_id, args, same=(grant, me))
+    return result
+
+
+def _rules(room_id: str, grant: store.RoomGrant) -> dict:
+    """The room's guardrails (#2605) for the caller's bots, through the export redactor. Only a
+    grant that may bring bots reads them: they are what those bots are told, nothing else."""
+    if not grant.bots:
+        return {"guardrails": ""}
+    text = share_api.redactor()(rooms.guardrails_of(room_id))
+    return {"guardrails": text[: rooms.GUARDRAILS_MAX]}
+
+
+async def room_bot_rules(channel: ch.Channel, args: dict) -> dict:
+    fed, peer_id = channel.context
+    grant, me = await _authorize(fed, peer_id, args)
+    try:
+        result = await asyncio.to_thread(_rules, grant.room_id, grant)
+    except _FAIL_CLOSED as exc:
+        raise _unavailable(exc) from None
+    if wire_size(result) > BUDGET:
+        raise ch.VerbError(UNAVAILABLE)
     await _authorize(fed, peer_id, args, same=(grant, me))
     return result
 

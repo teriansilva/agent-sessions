@@ -1065,9 +1065,20 @@ def test_the_dispatcher_does_not_run_when_switched_off(monkeypatch):
 # ── Skip approvals (#2527; the operator's approval: issue 2527 comment 153259) ──────────────
 
 
+def _before_v7(con: sqlite3.Connection) -> None:
+    """Strip the v7 shape (#2605: the room's and each bot's guardrails) off a fresh store."""
+    for stmt in (
+        "ALTER TABLE rooms DROP COLUMN guardrails",
+        "ALTER TABLE members DROP COLUMN guardrails",
+        "ALTER TABLE remote_bots DROP COLUMN guardrails",
+    ):
+        con.execute(stmt)
+
+
 def _before_v6(con: sqlite3.Connection) -> None:
     """Strip the v6 shape (#2597: a paired instance's bots here, and this instance's bots in
     rooms hosted elsewhere) off a fresh store, so a test can write an older one."""
+    _before_v7(con)
     for stmt in (
         "DROP TABLE remote_dispatches",
         "DROP TABLE remote_bots",

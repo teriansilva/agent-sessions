@@ -10,7 +10,9 @@ both checks and the projection included; no network, no channel framing). Budget
 A peer's own bots (#2597, P4): 20 rooms, one peer owning 3 bots in each, an offline backlog of
 500 dispatches to them, a second peer posting. Budgets (p95), fixed before the first run:
 `room.bot_work` first page (the backlog) ≤ 150 ms, a caught-up page ≤ 50 ms, and a peer's post
-addressing all three bots acknowledged ≤ 100 ms (it never waits for the owner).
+addressing all three bots acknowledged ≤ 100 ms (it never waits for the owner). The room's
+guardrails (#2605, every room holding the 4000-character maximum): `room.bot_rules` ≤ 50 ms, the
+one extra read an owner makes per page of new work, before it freezes a turn.
 
 Opt-in (`AGENT_SESSIONS_TEST_ROOMS_LOAD=1`): it builds 100 000 messages and times a shared
 runner, so it is run on purpose, with the machine otherwise idle, and its numbers go in the PR.
@@ -177,9 +179,11 @@ def test_a_peers_bots_stay_inside_their_budgets(tmp_path, monkeypatch):
             take = min(BOTS, BACKLOG - made)
             rooms.post(own_ref["room_id"], " ".join(f"@{n}" for n in nicks[:take]) + " go")
             made += take
+    for own_ref, _ in refs:
+        rooms.set_guardrails(own_ref["room_id"], "g" * rooms.GUARDRAILS_MAX)
 
     rng = random.Random(2597)
-    first, caught_up, posted = [], [], []
+    first, caught_up, posted, rules = [], [], [], []
 
     async def run() -> None:
         for _ in range(SAMPLES):
@@ -202,6 +206,10 @@ def test_a_peers_bots_stay_inside_their_budgets(tmp_path, monkeypatch):
             )
             caught_up.append(time.perf_counter() - t)
             assert idle["work"] == []
+            t = time.perf_counter()
+            got = await rooms_fed.room_bot_rules(ch_owner, rooms_fed.bot_rules_args({**own_ref}))
+            rules.append(time.perf_counter() - t)
+            assert len(got["guardrails"]) == rooms.GUARDRAILS_MAX
             ch_poster = _Channel(st, poster.peer_id)
             ch_poster.context = (fed, poster.peer_id)
             text = " ".join(f"@{n}" for n in nicks) + " ok"
@@ -215,6 +223,7 @@ def test_a_peers_bots_stay_inside_their_budgets(tmp_path, monkeypatch):
         "room.bot_work first page p95 ms": round(_p95(first), 1),
         "room.bot_work caught-up p95 ms": round(_p95(caught_up), 1),
         "room.post to peer bots ack p95 ms": round(_p95(posted), 1),
+        "room.bot_rules p95 ms": round(_p95(rules), 1),
         "owner hints sent": fed.hinted,
     }
     print("\n" + "\n".join(f"{k}: {v}" for k, v in report.items()))
@@ -222,3 +231,4 @@ def test_a_peers_bots_stay_inside_their_budgets(tmp_path, monkeypatch):
     assert report["room.bot_work first page p95 ms"] <= 150
     assert report["room.bot_work caught-up p95 ms"] <= 50
     assert report["room.post to peer bots ack p95 ms"] <= 100
+    assert report["room.bot_rules p95 ms"] <= 50

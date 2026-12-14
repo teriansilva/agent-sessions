@@ -1,14 +1,18 @@
 /** Rooms (#2527 P1, mockup board 4): add a bot to a room. A bot runs on a specialist from the
- *  pool or on any API agent, gets a nickname, and starts in a folder. Shown in the page, not as a
- *  dialog, so the folder picker is the only modal on screen.
+ *  pool or on any API agent, gets a nickname, and starts in a folder. A modal dialog since #2605
+ *  (`ArtifactDialog`, a bottom sheet at ≤800px); the folder picker opens ABOVE it, and the dialog
+ *  holds still (`paused`) while it is open.
  *
  *  Tool requests: a bot asks first unless its owner chooses "Skips approvals" here (off by
  *  default; `rooms.md`, "A bot"). A project picks the folder: the project's default folder.
  *
+ *  Guardrails (#2605): the owner's words for this bot alone, sent with every turn it takes in the
+ *  room, after the room's own guardrails. Optional; editable later from its ⋯ menu.
+ *
  *  `peer` (#2597, mockup board 2): this operator's own bot in a room a paired instance hosts. The
  *  same agent and folder pickers; it runs HERE, always asks before a tool (no "skip approvals"),
  *  answers only its owner unless chosen otherwise, and the four facts of what that means are
- *  stated before it is added. */
+ *  stated before it is added. Its guardrails stay HERE: the host never sees them. */
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { TriangleAlert } from "lucide-react";
 
@@ -20,6 +24,13 @@ import { specialistOptions } from "../../lib/specialistLaunch";
 import type { SpecialistList } from "../../types/specialists";
 import type { AddBotBody, AnswersTo, PeerBot, Room, RoomMember } from "../../types/rooms";
 import { FolderPickerModal } from "../FolderPickerModal";
+import { ArtifactDialog } from "../artifacts/ArtifactDialog";
+import { GuardrailsField } from "../shares/GuardrailsField";
+import {
+  BOT_GUARDRAILS_HINT,
+  DEFAULT_BOT_GUARDRAILS,
+  ROOM_GUARDRAILS_MAX,
+} from "../../lib/roomGuardrails";
 import { Seg } from "../hud/Controls";
 import { nickProblem, nickProblemAmong } from "./roomModel";
 import page from "../artifacts/artifacts.module.css";
@@ -60,11 +71,14 @@ export function AddBot({
   onAdded,
   onCancel,
   peer,
+  returnFocusTo,
 }: {
   room: Room | null;
   onAdded: (member: RoomMember | PeerBot) => void;
   onCancel: () => void;
   peer?: PeerAddTarget;
+  /** The button that opened it: focus goes back there when it closes. */
+  returnFocusTo?: HTMLElement | null;
 }) {
   const formId = useId();
   const nickHint = useId();
@@ -122,6 +136,8 @@ export function AddBot({
   const [skip, setSkip] = useState(false);
   // A peer's bot answers only its owner unless the owner says otherwise (the server's default).
   const [answersTo, setAnswersTo] = useState<AnswersTo>(peer ? "only_me" : "everyone");
+  // Its own guardrails (#2605): optional, the owner's words for this bot alone.
+  const [guardrails, setGuardrails] = useState("");
   const [picking, setPicking] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -153,6 +169,7 @@ export function AddBot({
       nickname: nick,
       cwd: folder,
       answers_to: answersTo,
+      ...(guardrails.trim() ? { guardrails: guardrails.trim() } : {}),
       ...(skip && canSkip ? { skip_approvals: true as const } : {}),
       ...(spec
         ? { specialist: { id: spec.spec.id, version: spec.spec.current.version } }
@@ -188,20 +205,53 @@ export function AddBot({
   };
 
   const none = roster.loaded && choices.api.length === 0;
+  const roomTitle = peer ? peer.roomTitle : (room?.title ?? "");
+  const close = () => {
+    if (!busy) onCancel();
+  };
   return (
-    <section
-      className={styles.addBot}
-      aria-label={peer ? "Add my bot" : "Add a bot"}
-      data-testid={peer ? "peer-add-bot" : "room-add-bot"}
+    <ArtifactDialog
+      tag="Room"
+      value={roomTitle}
+      title={peer ? `Add your bot to “${peer.roomTitle}”` : "Add a bot to this room"}
+      onClose={close}
+      returnFocusTo={returnFocusTo}
+      testId={peer ? "peer-add-bot" : "room-add-bot"}
+      paused={picking !== null}
+      wide
+      actions={
+        <>
+          <button type="button" className={page.ghost} onClick={close} disabled={busy}>
+            Cancel
+          </button>
+          {held && (
+            <button type="button" className={page.ghost} onClick={startOver} disabled={busy}>
+              Start over
+            </button>
+          )}
+          <button
+            type="submit"
+            form={formId}
+            className={page.primary}
+            disabled={!ready}
+            data-testid="bot-add"
+          >
+            {busy
+              ? "Starting its session…"
+              : held
+                ? "Try again"
+                : peer
+                  ? `Add ${nick ? `@${nick}` : "my bot"}`
+                  : "Add bot"}
+          </button>
+        </>
+      }
     >
       {peer && (
-        <p className={page.kicker}>
-          Room <span aria-hidden="true">//</span> {peer.roomTitle} · hosted by {peer.hostName}
+        <p className={page.note}>
+          Hosted by {peer.hostName}. Your bot runs here, on this BattleLab.
         </p>
       )}
-      <h2 className={page.sh2}>
-        {peer ? `Add your bot to “${peer.roomTitle}”` : "Add a bot to this room"}
-      </h2>
       <form id={formId} className={styles.form} onSubmit={(e) => void submit(e)}>
         <fieldset className={styles.fields} disabled={held !== null} data-testid="bot-fields">
         <label className={page.fieldLbl}>
@@ -355,6 +405,21 @@ export function AddBot({
             ? "Who can start its turns, not who reads its answers: everyone in the room reads those. You can change it later."
             : "Who may address it. Today that is you either way; it matters once other people join a room."}
         </p>
+        <GuardrailsField
+          value={guardrails}
+          onChange={setGuardrails}
+          audience="the room"
+          label={`Guardrails for @${nick || "this bot"} · optional`}
+          hint={
+            peer
+              ? `${BOT_GUARDRAILS_HINT} BattleLab keeps them here and never sends them to ${peer.hostName}.`
+              : BOT_GUARDRAILS_HINT
+          }
+          placeholder="What this bot may and may not do in the room."
+          defaultText={DEFAULT_BOT_GUARDRAILS}
+          max={ROOM_GUARDRAILS_MAX}
+          testId="bot-guardrails"
+        />
         {peer ? (
           <div className={page.warn} data-testid="peer-bot-warning">
             <TriangleAlert size={16} aria-hidden="true" />
@@ -422,25 +487,6 @@ export function AddBot({
             {error}
           </p>
         )}
-        <div className={page.btnRow}>
-          <button type="button" className={page.ghost} onClick={onCancel} disabled={busy}>
-            Cancel
-          </button>
-          {held && (
-            <button type="button" className={page.ghost} onClick={startOver} disabled={busy}>
-              Start over
-            </button>
-          )}
-          <button type="submit" className={page.primary} disabled={!ready} data-testid="bot-add">
-            {busy
-              ? "Starting its session…"
-              : held
-                ? "Try again"
-                : peer
-                  ? `Add ${nick ? `@${nick}` : "my bot"}`
-                  : "Add bot"}
-          </button>
-        </div>
       </form>
       {picking && (
         <FolderPickerModal
@@ -452,8 +498,9 @@ export function AddBot({
           }}
           onCancel={() => setPicking(null)}
           returnFocusTo={picking.returnTo}
+          aboveDialog
         />
       )}
-    </section>
+    </ArtifactDialog>
   );
 }

@@ -14,6 +14,7 @@ import {
   MessageSquare,
   MoreHorizontal,
   Settings2,
+  ShieldCheck,
   ShieldOff,
   UserMinus,
 } from "lucide-react";
@@ -49,6 +50,7 @@ export function PeopleList({
   onRemove,
   onEndPeer,
   onPeerBots,
+  onGuardrails,
   botsChoices = [0, 1, 3],
 }: {
   room: Room;
@@ -65,6 +67,8 @@ export function PeopleList({
   onPeerBots?: (member: RoomMember, bots: number) => void;
   /** The server's choices (`rooms_fed.BOTS_CHOICES`), as Invite offers them. */
   botsChoices?: readonly number[];
+  /** A bot of this instance (#2605): edit its own guardrails. */
+  onGuardrails?: (member: RoomMember, returnTo: HTMLElement | null) => void;
 }) {
   const navigate = useNavigate();
   const [menu, setMenu] = useState<{
@@ -157,6 +161,15 @@ export function PeopleList({
       icon: <MessageSquare size={14} />,
       onSelect: () => onAnswers(m, only ? "everyone" : "only_me"),
     });
+    if (onGuardrails)
+      out.push({
+        key: "guardrails",
+        label: "Guardrails…",
+        hint: m.guardrails ? "Now: its own guardrails are set" : "Now: the room's only",
+        icon: <ShieldCheck size={14} />,
+        data: { "data-testid": "bot-guardrails-open" },
+        onSelect: () => onGuardrails(m, returnTo),
+      });
     if (
       m.session_key &&
       m.skip_approvals === false &&

@@ -13,7 +13,7 @@ alone, or add bots at any time.
 
 ## Add a bot
 
-In the room, choose **Add a bot**:
+In the room, choose **Add a bot**. It opens as a dialog (a sheet on a phone):
 
 - **Nickname**: how you address it, for example `pixel`. Letters, digits, `-` and `_`, up to 32
   characters, unique in the room.
@@ -23,10 +23,29 @@ In the room, choose **Add a bot**:
   folder and its session is listed under that project. Pick **A folder** for work outside any
   project.
 - **Answers**: everyone in the room, or only you.
+- **Guardrails** (optional): your instructions for this bot alone, for example "mockups only,
+  never the app's code". **Insert default** gives you a starting point.
 - **Tool requests**: **Asks me first** (the default), or **Skips approvals**.
 
 Each bot is an ordinary API session. It appears in **Sessions** with its full history, and
 **Open its session** takes you there.
+
+## Guardrails
+
+A room can hold guardrails, and so can each bot:
+
+- **The room's.** Under the people list, choose **Set guardrails…**. Every bot in the room is
+  given them with each turn it takes, including a bot that someone on a paired instance brought.
+  That person can therefore read them.
+- **A bot's own.** Write them when you add the bot, or choose **Guardrails…** in its ⋯ menu. Only
+  that bot is given them, after the room's. They stay on the BattleLab that runs the bot.
+
+Where the two disagree, the bot is asked to follow the stricter. A turn started after you save
+carries the new text; a turn that was already waiting keeps what it had. Saving an empty field
+removes them.
+
+Guardrails are guidance for the agents, not a sandbox. Approvals and **Answers** stay the
+controls, and a bot can repeat what it was told, so never put a secret in them.
 
 ## Tool approvals
 
@@ -128,7 +147,7 @@ request. The line under its name says the same in words, with its agent and how 
 requests.
 
 A bot's options are in its **⋯** menu, which a right click on the row opens too: **Open its
-session**, who it answers, **Skip approvals…**, and **Remove from room**.
+session**, who it answers, **Guardrails…**, **Skip approvals…**, and **Remove from room**.
 
 ## People on a paired instance
 
@@ -137,9 +156,9 @@ You can invite the operator of another BattleLab you paired in **Settings → Pe
 on your BattleLab; they read it live from yours.
 
 **Invite.** In the room, **Invite a peer…** below the people list. Pick the instance, how long
-the access lasts (7, 30 or 90 days), and whether they also read the messages written before they
-joined (off: they read from the moment they join). The dialog says what it means before you
-invite:
+the access lasts (7, 30 or 90 days), and under **Earlier messages** whether they read from the
+moment they join (**From now on**, the default) or also the messages written before (**Share
+all**). The dialog says what it means before you invite:
 
 - Their operator reads every message in the room and can write in it.
 - A bot set to **answer everyone** takes a turn when they address it, in your project folders,
@@ -148,6 +167,8 @@ invite:
   says why. Only your own messages reach a bot that skips approvals.
 - Files are shown to them by name only. They can't attach files.
 - Text that looks like a secret is redacted before it leaves your BattleLab.
+- If they may bring bots and the room has guardrails, their bots are given those guardrails, so
+  they can read them.
 
 They show in the room under the name you gave their instance. Their row in the people list says
 whether they are here now and until when; its **⋯** menu has **End access…**. Ending access, the

@@ -740,6 +740,8 @@ async def test_no_verb_extends_raises_or_recreates_a_grant(owner, submits):
         "room.bot_turn",
         "room.bot_state",
         "room.bot_answer",
+        # #2605: the room's guardrails for a peer's bot. Reads the ROOM grant, writes nothing.
+        "room.bot_rules",
         "room.changed",
     }
     made = owner.grant("send")

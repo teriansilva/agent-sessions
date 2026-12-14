@@ -25,12 +25,15 @@ export function FolderPickerModal({
   onPick,
   onCancel,
   returnFocusTo,
+  aboveDialog = false,
 }: {
   initialPath?: string;
   title?: string;
   onPick: (path: string) => void;
   onCancel: () => void;
   returnFocusTo?: HTMLElement | null;
+  /** Opened from a stacked dialog (Add a bot, #2605): it must sit above that dialog. */
+  aboveDialog?: boolean;
 }) {
   const [home, setHome] = useState("");
   const [cwd, setCwd] = useState("");
@@ -119,7 +122,11 @@ export function FolderPickerModal({
   return createPortal(
     // `data-modal-inside`: the picker opens from inside drawers (HQ's folder card, #1571 review);
     // a press on its backdrop cancels the PICKER and must not read as outside the drawer beneath.
-    <div className={dlg.backdrop} onMouseDown={onCancel} data-modal-inside="">
+    <div
+      className={aboveDialog ? `${dlg.backdrop} ${styles.aboveDialog}` : dlg.backdrop}
+      onMouseDown={onCancel}
+      data-modal-inside=""
+    >
       <div
         ref={dialogRef}
         tabIndex={-1}

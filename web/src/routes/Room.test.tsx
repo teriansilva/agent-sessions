@@ -470,6 +470,7 @@ test("people are slim rows; a bot's options are in its menu, which exists only w
   ).toEqual([
     "Open its session",
     expect.stringContaining("Answer only me"),
+    expect.stringContaining("Guardrails…"),
     "Remove from room",
   ]);
   await userEvent.keyboard("{Escape}");
@@ -721,7 +722,7 @@ test("Invite a peer offers the paired instances and sends what was chosen", asyn
   // What it means, before anything is sent: pixel answers everyone, so it takes their turns.
   expect(within(dialog).getByTestId("room-invite-warning")).toHaveTextContent("here: pixel");
   await userEvent.click(within(dialog).getByRole("button", { name: "7 days" }));
-  await userEvent.click(within(dialog).getByTestId("room-invite-history"));
+  await userEvent.click(within(dialog).getByTestId("room-invite-history-all"));
   await userEvent.click(within(dialog).getByTestId("room-invite-submit"));
   await waitFor(() =>
     expect(mocked.inviteRoomPeer).toHaveBeenCalledWith(RID, {

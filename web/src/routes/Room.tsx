@@ -30,7 +30,15 @@ import { RoomComposer } from "../components/rooms/RoomComposer";
 import { UploadImage } from "../components/templates/UploadImage";
 import compose from "../components/terminal/Compose.module.css";
 import { Paperclip } from "lucide-react";
-import { RoomTitleDialog } from "../components/rooms/RoomDialogs";
+import { GuardrailsDialog, RoomTitleDialog } from "../components/rooms/RoomDialogs";
+import {
+  BOT_GUARDRAILS_HINT,
+  DEFAULT_BOT_GUARDRAILS,
+  DEFAULT_ROOM_GUARDRAILS,
+  GUARDRAILS_TAKE_EFFECT,
+  ROOM_GUARDRAILS_HINT,
+  guardrailsGist,
+} from "../lib/roomGuardrails";
 import {
   addressable,
   addressedLine,
@@ -128,7 +136,12 @@ function RoomBody({ roomId }: { roomId: string }) {
   const [moreBefore, setMoreBefore] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<{ returnTo: HTMLElement | null } | null>(null);
+  // The guardrails editor (#2605): the room's (no member) or one bot's.
+  const [guarding, setGuarding] = useState<{
+    member: RoomMember | null;
+    returnTo: HTMLElement | null;
+  } | null>(null);
   const [inviting, setInviting] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [renaming, setRenaming] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -705,40 +718,104 @@ function RoomBody({ roomId }: { roomId: string }) {
               }
               onEndPeer={(member, returnTo) => setConfirm({ kind: "end", member, returnTo })}
               onPeerBots={(member, n) => void setPeerBots(member, n)}
+              onGuardrails={(member, returnTo) => setGuarding({ member, returnTo })}
             />
-            {!archived &&
-              (adding ? (
-                <AddBot
-                  room={room}
-                  onCancel={() => setAdding(false)}
-                  onAdded={(member) => {
-                    setAdding(false);
-                    setStatus(`@${member.nickname} joined. Pick it in To to write to it.`);
-                    void loadRoom();
-                  }}
-                />
-              ) : (
-                <div className={page.btnRow}>
-                  <button
-                    type="button"
-                    className={page.ghost}
-                    onClick={() => setAdding(true)}
-                    data-testid="room-add"
-                  >
-                    Add a bot
-                  </button>
-                  <button
-                    type="button"
-                    className={page.ghost}
-                    onClick={(e) => setInviting({ returnTo: e.currentTarget })}
-                    data-testid="room-invite"
-                  >
-                    Invite a peer…
-                  </button>
-                </div>
-              ))}
+            {!archived && (
+              <div className={page.btnRow}>
+                <button
+                  type="button"
+                  className={page.ghost}
+                  onClick={(e) => setAdding({ returnTo: e.currentTarget })}
+                  data-testid="room-add"
+                >
+                  Add a bot
+                </button>
+                <button
+                  type="button"
+                  className={page.ghost}
+                  onClick={(e) => setInviting({ returnTo: e.currentTarget })}
+                  data-testid="room-invite"
+                >
+                  Invite a peer…
+                </button>
+              </div>
+            )}
+            <section className={styles.guard} aria-label="Room guardrails" data-testid="room-guardrails">
+              <h2 className={styles.peopleHead}>Room guardrails</h2>
+              <p className={styles.guardText} data-testid="room-guardrails-gist">
+                {room.guardrails
+                  ? guardrailsGist(room.guardrails)
+                  : "None. Every bot in the room would read them with each turn."}
+              </p>
+              {!archived && (
+                <button
+                  type="button"
+                  className={page.ghost}
+                  onClick={(e) => setGuarding({ member: null, returnTo: e.currentTarget })}
+                  data-testid="room-guardrails-edit"
+                >
+                  {room.guardrails ? "Edit guardrails…" : "Set guardrails…"}
+                </button>
+              )}
+            </section>
           </aside>
         </div>
+      )}
+      {adding && room && (
+        <AddBot
+          room={room}
+          returnFocusTo={adding.returnTo}
+          onCancel={() => setAdding(null)}
+          onAdded={(member) => {
+            setAdding(null);
+            setStatus(`@${member.nickname} joined. Pick it in To to write to it.`);
+            void loadRoom();
+          }}
+        />
+      )}
+      {guarding && room && (
+        <GuardrailsDialog
+          tag={guarding.member ? `@${guarding.member.nickname}` : "Room guardrails"}
+          value={room.title}
+          title={
+            guarding.member
+              ? `Guardrails for @${guarding.member.nickname}`
+              : "Guardrails every bot in this room reads"
+          }
+          initial={(guarding.member ? guarding.member.guardrails : room.guardrails) ?? ""}
+          label={guarding.member ? `Guardrails for @${guarding.member.nickname}` : "Room guardrails"}
+          hint={guarding.member ? BOT_GUARDRAILS_HINT : ROOM_GUARDRAILS_HINT}
+          placeholder={
+            guarding.member
+              ? "What this bot may and may not do in the room."
+              : "What every bot in this room may and may not do."
+          }
+          defaultText={guarding.member ? DEFAULT_BOT_GUARDRAILS : DEFAULT_ROOM_GUARDRAILS}
+          note={
+            guarding.member
+              ? `Only this bot is given these, after the room's guardrails. ${GUARDRAILS_TAKE_EFFECT}`
+              : `Optional. Each bot can also have its own, in its ⋯ menu. ${GUARDRAILS_TAKE_EFFECT}`
+          }
+          testId={guarding.member ? "bot-guardrails-dialog" : "room-guardrails-dialog"}
+          returnFocusTo={guarding.returnTo}
+          onClose={() => setGuarding(null)}
+          onSave={async (text) => {
+            const who = guarding.member;
+            if (who) await api.patchRoomBot(roomId, who.id, { guardrails: text });
+            else setRoom(await api.patchRoom(roomId, { guardrails: text }));
+            setGuarding(null);
+            setStatus(
+              who
+                ? text
+                  ? `@${who.nickname}'s guardrails are saved. Its turns from now on carry them.`
+                  : `@${who.nickname} has no guardrails of its own now.`
+                : text
+                  ? "The room's guardrails are saved. Every bot's turns from now on carry them."
+                  : "The room has no guardrails now.",
+            );
+            void loadRoom();
+          }}
+        />
       )}
       {renaming && room && (
         <RoomTitleDialog

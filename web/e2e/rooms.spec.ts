@@ -275,6 +275,7 @@ test("a room from empty to a bot's answer", async ({ page }) => {
   await expect(items).toHaveText([
     "Open its session",
     /Answer only me/,
+    /Guardrails…/,
     "Skip approvals…",
     "Remove from room",
   ]);

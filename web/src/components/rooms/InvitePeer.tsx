@@ -39,6 +39,7 @@ export function InvitePeerDialog({
   const peerId = useId();
   const untilId = useId();
   const botsId = useId();
+  const historyId = useId();
   const [offer, setOffer] = useState<RoomPeerCandidates | null>(null);
   const [loadError, setLoadError] = useState("");
   const [peer, setPeer] = useState("");
@@ -210,19 +211,41 @@ export function InvitePeerDialog({
 
             {offer.earlier_messages > 0 && (
               <>
-                <label className={styles.fieldLbl}>
-                  <input
-                    type="checkbox"
-                    checked={history}
-                    onChange={(e) => setHistory(e.target.checked)}
-                    data-testid="room-invite-history"
-                  />{" "}
-                  Also share the {offer.earlier_messages === 1 ? "earlier message" : `${offer.earlier_messages} earlier messages`}
-                </label>
+                {/* #2605: a choice of two like Until and Their bots, under its own label — not a
+                 * lone checkbox that read as part of the bots' note above it. */}
+                <span className={styles.optLbl} id={historyId}>
+                  Earlier messages
+                </span>
+                <div
+                  className={styles.presets}
+                  role="group"
+                  aria-labelledby={historyId}
+                  data-testid="room-invite-history"
+                >
+                  <button
+                    type="button"
+                    className={styles.preset}
+                    aria-pressed={!history}
+                    onClick={() => setHistory(false)}
+                  >
+                    From now on
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.preset}
+                    aria-pressed={history}
+                    onClick={() => setHistory(true)}
+                    data-testid="room-invite-history-all"
+                  >
+                    {offer.earlier_messages === 1
+                      ? "Share the earlier one"
+                      : `Share all ${offer.earlier_messages}`}
+                  </button>
+                </div>
                 <p className={styles.note}>
                   {history
-                    ? "On: they read the room from its first message."
-                    : "Off: they read the room from the moment they join."}
+                    ? "They read the room from its first message."
+                    : "They read the room from the moment they join."}
                 </p>
               </>
             )}
@@ -236,6 +259,9 @@ export function InvitePeerDialog({
                   : "No bot here answers everyone yet, so they can't start a bot's turn. "}
                 {onlyMe.length > 0 ? `Bots set to only you (${nicks(onlyMe)}) don't. ` : ""}
                 Files are shown to them by name only.
+                {theirBots > 0 && room.guardrails
+                  ? " Bots they bring are given this room's guardrails with every turn, so they can read them."
+                  : ""}
               </p>
             </div>
           </>

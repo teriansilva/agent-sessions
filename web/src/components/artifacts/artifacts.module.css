@@ -1690,3 +1690,11 @@ a.title:focus-visible {
     padding: var(--sp-2) 0;
   }
 }
+
+/* #2605: a form-sized dialog (Add a bot): wider than a question on desktop, a sheet at ≤800px. */
+@media (min-width: 801px) {
+  .wideDialog.wideDialog {
+    width: min(640px, 100%);
+    max-height: min(90vh, 860px);
+  }
+}

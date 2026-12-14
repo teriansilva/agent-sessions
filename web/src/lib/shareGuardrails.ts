@@ -17,9 +17,13 @@ export const GUARDRAILS_HINT =
   "Guidance for the agent, not a sandbox: it can still be talked into repeating them, so never put secrets here. Sent with every message a shared user sends, after a fixed note that the session is shared.";
 
 /** `addition` appended to `current` as its own paragraph, clipped to the bound. */
-export function appendGuardrails(current: string, addition: string): string {
+export function appendGuardrails(
+  current: string,
+  addition: string,
+  max: number = MAX_GUARDRAILS,
+): string {
   const text = addition.trim();
   if (!text) return current;
   const head = current.replace(/\s+$/, "");
-  return (head ? `${head}\n\n${text}` : text).slice(0, MAX_GUARDRAILS);
+  return (head ? `${head}\n\n${text}` : text).slice(0, max);
 }

@@ -128,3 +128,8 @@
     max-width: none;
   }
 }
+
+/* #2605: opened from a dialog that already stacks (`ArtifactDialog`), so above that one. */
+.aboveDialog.aboveDialog {
+  z-index: calc(var(--z-dialog-stack) + 10);
+}

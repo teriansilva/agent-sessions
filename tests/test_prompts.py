@@ -80,7 +80,8 @@ def test_registry_covers_every_system_prompt():
     # #2518 shared_session (the note a shared user's turn carries to the agent; not a system
     # message, never shown to the shared user).
     # #2518 P3 shared_call (added to that note on a public link's call: answer in speech).
-    assert len(prompts.REGISTRY) == 57
+    # #2605 room_guardrails (frames a room's and a bot's guardrails in every turn it takes).
+    assert len(prompts.REGISTRY) == 58
     assert len(prompts.IDS) == len(set(prompts.IDS))
     # PINNED BY NAME, not by count — adding a guarded prompt should have to say so here.
     # `mission_objectives` earns it without emitting a verb: an objective list is what the
@@ -231,6 +232,7 @@ EXPECTED_DEFAULT_SHA = {
     "voice_confirm_judge": "7d166766d9e1df5c",  # #1715; #2389: the cards as data, all, N to 20
     "hq_call_interject": "7e47474a9554c821",  # #2113: the Commander speaks while HQ works
     "room_bot": "ac5a42de0437242e",  # #2527: a bot in a room
+    "room_guardrails": "b52e03289728fee3",  # #2605: frames a room's and a bot's guardrails
     "session_call": "5596d7de8d55d980",  # #2341: an API session answers a call; #2464
     "shared_session": "ede9adbdc0cad823",  # #2518: a shared user's turn, the agent's note
     "shared_call": "9074a621cc31cf5d",  # #2518 P3/P4: the same note on a shared user's call

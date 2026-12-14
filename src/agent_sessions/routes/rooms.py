@@ -222,13 +222,16 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         _user: str = Depends(logged_in),
         _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
-        body = await _body(request, {"title", "archived"})
+        body = await _body(request, {"title", "archived", "guardrails"})
         if not body:
-            return _json({"detail": "{title?, archived?} is required"}, 422)
+            return _json({"detail": "{title?, archived?, guardrails?} is required"}, 422)
         try:
             out = None
             if "title" in body:
                 out = await asyncio.to_thread(rooms.rename, rid, body["title"])
+            if "guardrails" in body:
+                # Every bot in the room reads them with its next turn (#2605).
+                out = await asyncio.to_thread(rooms.set_guardrails, rid, body["guardrails"])
             if "archived" in body:
                 if not isinstance(body["archived"], bool):
                     return _json({"detail": "archived is true or false"}, 422)
@@ -317,7 +320,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         body = await _body(
             request,
             {"operation_id", "nickname", "engine", "specialist", "cwd", "answers_to",
-             "skip_approvals"},
+             "skip_approvals", "guardrails"},
         )  # fmt: skip
         if body is None:
             return _json({"detail": "{nickname, cwd, engine | specialist} is required"}, 422)
@@ -335,7 +338,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 lambda: rooms.reserve_bot(
                     rid, op=op, nick=nick, engine=engine, cwd=cwd,
                     answers_to=body.get("answers_to") or rooms.EVERYONE, specialist=label,
-                    skip=skip,
+                    skip=skip, guardrails=body.get("guardrails"),
                 )
             )  # fmt: skip
         except rooms.RoomError as e:
@@ -385,12 +388,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         """``answers_to``, and/or ``skip_approvals: true`` (#2527): the owner turns "skip
         approvals" on for a bot already in the room. It is the session's own one-way switch, so
-        ``false`` is refused: a bot that should ask again is removed and added again."""
+        ``false`` is refused: a bot that should ask again is removed and added again. And
+        ``guardrails`` (#2605): the bot's own."""
         from .. import structured_runtime
 
-        body = await _body(request, {"answers_to", "skip_approvals"})
+        body = await _body(request, {"answers_to", "skip_approvals", "guardrails"})
         if not body:
-            return _json({"detail": "{answers_to | skip_approvals} is required"}, 422)
+            return _json({"detail": "{answers_to | skip_approvals | guardrails} is required"}, 422)
         if "skip_approvals" in body and body["skip_approvals"] is not True:
             return _json(
                 {
@@ -404,6 +408,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 out = await asyncio.to_thread(rooms.set_answers_to, rid, mid, body["answers_to"])
             else:
                 out = await asyncio.to_thread(rooms.bot, rid, mid)
+            if "guardrails" in body:
+                # Its own (#2605): its next turn carries them.
+                out = await asyncio.to_thread(
+                    rooms.set_bot_guardrails, rid, mid, body["guardrails"]
+                )
             if body.get("skip_approvals"):
                 if out.get("left") is not None:
                     raise rooms.RoomError("this bot left the room", status=409)

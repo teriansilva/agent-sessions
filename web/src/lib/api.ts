@@ -2474,7 +2474,7 @@ export const api = {
     ),
   room: (id: string) => getJsonWithDetail<Room>(roomApiPath(id)),
   createRoom: (title: string) => mutateJson<Room>("POST", ROOMS_API, { title }),
-  patchRoom: (id: string, body: { title?: string; archived?: boolean }) =>
+  patchRoom: (id: string, body: { title?: string; archived?: boolean; guardrails?: string }) =>
     mutateJson<Room>("PATCH", roomApiPath(id), body),
   deleteRoom: (id: string) => mutateJson<{ deleted: boolean }>("DELETE", roomApiPath(id)),
   roomMessages: (id: string, at: { after?: number; before?: number; limit?: number } = {}) => {
@@ -2502,7 +2502,7 @@ export const api = {
   patchRoomBot: (
     id: string,
     member: string,
-    change: { answers_to: AnswersTo } | { skip_approvals: true },
+    change: { answers_to: AnswersTo } | { skip_approvals: true } | { guardrails: string },
   ) => mutateJson<RoomMember>("PATCH", `${roomApiPath(id)}/bots/${enc(member)}`, change),
   removeRoomBot: (id: string, member: string) =>
     mutateJson<RoomMember>("DELETE", `${roomApiPath(id)}/bots/${enc(member)}`),
@@ -2564,7 +2564,12 @@ export const api = {
   /** `operation_id` finds the same bot on a repeat: a retry completes it, never a second one. */
   addRemoteRoomBot: (peer: string, room: string, body: AddPeerBotBody) =>
     mutateJson<PeerBot>("POST", remoteRoomBotsPath(peer, room), body),
-  patchRemoteRoomBot: (peer: string, room: string, bot: string, change: { answers_to: AnswersTo }) =>
+  patchRemoteRoomBot: (
+    peer: string,
+    room: string,
+    bot: string,
+    change: { answers_to: AnswersTo } | { guardrails: string },
+  ) =>
     mutateJson<PeerBot>("PATCH", remoteRoomBotPath(peer, room, bot), change),
   /** It leaves the room; its session stays here. */
   removeRemoteRoomBot: (peer: string, room: string, bot: string) =>

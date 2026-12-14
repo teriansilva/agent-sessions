@@ -816,6 +816,7 @@ def test_every_id_used_by_a_call_site_is_declared():
 TURN_PROMPTS = {
     "session_call": "voice_session.py",
     "room_bot": "rooms.py",
+    "room_guardrails": "rooms.py",
     "shared_session": "share_guardrails.py",
     "shared_call": "share_guardrails.py",
 }

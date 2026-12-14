@@ -390,15 +390,7 @@
   outline-offset: -2px;
 }
 
-/* ── Add a bot ─────────────────────────────────────────────────────────── */
-.addBot {
-  display: grid;
-  gap: var(--sp-3);
-  min-width: 0;
-  padding: var(--sp-3);
-  border: 1px solid var(--line-strong);
-  background: var(--bg-1);
-}
+/* ── Add a bot (a dialog since #2605) ──────────────────────────────────── */
 .form {
   display: grid;
   gap: var(--sp-3);
@@ -524,4 +516,20 @@
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--text-2);
+}
+
+/* Room guardrails (#2605): the side panel's own block, under the people list. */
+.guard {
+  display: grid;
+  gap: var(--sp-2);
+  justify-items: start;
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+.guardText {
+  margin: 0;
+  max-width: 100%;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }

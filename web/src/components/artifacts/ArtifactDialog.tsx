@@ -21,6 +21,8 @@ export function ArtifactDialog({
   onClose,
   returnFocusTo,
   testId,
+  paused = false,
+  wide = false,
 }: {
   tag: string;
   /** The callsign's value after `//` (e.g. "this session"). */
@@ -33,6 +35,11 @@ export function ArtifactDialog({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
   testId?: string;
+  /** A modal of its own is open above this one (a folder picker, #2605): Tab, Esc and an outside
+   *  press are that modal's until it closes. */
+  paused?: boolean;
+  /** A form with more fields than a question (Add a bot, #2605): a wider panel on desktop. */
+  wide?: boolean;
 }) {
   const panel = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
@@ -41,8 +48,9 @@ export function ArtifactDialog({
     closeRef.current?.focus();
   }, []);
   useInertBehind(returnFocusTo, "#root");
-  useFocusContainment({ active: true, panelRef: panel });
+  useFocusContainment({ active: !paused, panelRef: panel });
   useEffect(() => {
+    if (paused) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -51,16 +59,21 @@ export function ArtifactDialog({
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  }, [onClose, paused]);
   return createPortal(
-    <div className={`${dlg.backdrop} ${styles.stacked}`} onMouseDown={onClose}>
+    <div
+      className={`${dlg.backdrop} ${styles.stacked}`}
+      onMouseDown={() => {
+        if (!paused) onClose();
+      }}
+    >
       <div
         ref={panel}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={dlg.dialog}
+        className={wide ? `${dlg.dialog} ${styles.wideDialog}` : dlg.dialog}
         onMouseDown={(e) => e.stopPropagation()}
         data-testid={testId}
       >

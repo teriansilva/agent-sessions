@@ -42,6 +42,8 @@ export interface RoomMember {
   here?: boolean;
   /** `peer_bot` only: the `peer` member whose bot it is. */
   owner?: string;
+  /** A bot of this instance (#2605): its owner's guardrails, sent with each of its turns. */
+  guardrails?: string;
 }
 
 export type DispatchState =
@@ -105,6 +107,8 @@ export interface Room {
   last_seq: number;
   last_message: number | null;
   members: RoomMember[];
+  /** The room's guardrails (#2605): every bot in it reads them with each turn. "" = none. */
+  guardrails?: string;
   /** `GET /api/rooms/{id}` only: the dispatches that are not finished. */
   dispatches?: RoomDispatch[];
 }
@@ -135,6 +139,8 @@ export interface AddBotBody {
   specialist?: { id: string; version: number };
   /** The owner's choice (#2527); sent only when chosen. */
   skip_approvals?: true;
+  /** Its own guardrails (#2605); sent only when written. */
+  guardrails?: string;
 }
 
 /** `GET /api/rooms/{id}/peers`: who Invite a peer offers. */
@@ -250,6 +256,8 @@ export interface PeerBot {
   left: number | null;
   /** Whether the host has the bot as this instance has it now. */
   synced: boolean;
+  /** Its guardrails (#2605): kept on this instance, never sent to the host. */
+  guardrails?: string;
 }
 
 /** What became of one message the host handed one of these bots. */
@@ -282,4 +290,6 @@ export interface AddPeerBotBody {
   answers_to: AnswersTo;
   engine?: string;
   specialist?: { id: string; version: number };
+  /** Its guardrails (#2605); kept here, never sent to the host. */
+  guardrails?: string;
 }

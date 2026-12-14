@@ -19,7 +19,14 @@
  *  allows) every 10 s while visible and after every change. */
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ExternalLink, MessageSquare, MoreHorizontal, Paperclip, UserMinus } from "lucide-react";
+import {
+  ExternalLink,
+  MessageSquare,
+  MoreHorizontal,
+  Paperclip,
+  ShieldCheck,
+  UserMinus,
+} from "lucide-react";
 
 import { ApiError, api } from "../lib/api";
 import { ROOMS_PATH, ROOM_ID_RE } from "../lib/routes";
@@ -37,6 +44,12 @@ import type {
 import { Loader } from "../components/hud/Loader";
 import { Stamp } from "../components/hud/Meters";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
+import { GuardrailsDialog } from "../components/rooms/RoomDialogs";
+import {
+  BOT_GUARDRAILS_HINT,
+  DEFAULT_BOT_GUARDRAILS,
+  GUARDRAILS_TAKE_EFFECT,
+} from "../lib/roomGuardrails";
 import { clock } from "../components/rooms/roomModel";
 import { AddBot } from "../components/rooms/AddBot";
 import { MenuPopover, type MenuAnchor, type RowMenuEntry } from "../components/sidebar/RowMenu";
@@ -106,7 +119,11 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
   const [leaving, setLeaving] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [myBots, setMyBots] = useState<PeerBotsRead | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<{ returnTo: HTMLElement | null } | null>(null);
+  // One of my bots' own guardrails (#2605): kept here, never sent to the host.
+  const [guarding, setGuarding] = useState<{ bot: PeerBot; returnTo: HTMLElement | null } | null>(
+    null,
+  );
   const [botMenu, setBotMenu] = useState<{
     id: string;
     anchor: MenuAnchor;
@@ -785,31 +802,11 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                 {add.note}
               </p>
             )}
-            {adding ? (
-              <AddBot
-                room={null}
-                peer={{
-                  hostName,
-                  roomTitle: title,
-                  nicknames: bots.map((b) => b.name ?? "").filter(Boolean),
-                  add: (body) => api.addRemoteRoomBot(peerId, roomId, body),
-                }}
-                onCancel={() => setAdding(false)}
-                onAdded={(b) => {
-                  setAdding(false);
-                  setStatus(
-                    `@${b.nickname} joined. It runs here and asks before every tool, in its session.`,
-                  );
-                  void loadBots();
-                  void poll();
-                }}
-              />
-            ) : (
-              <div className={page.btnRow}>
+            <div className={page.btnRow}>
                 <button
                   type="button"
                   className={page.ghost}
-                  onClick={() => setAdding(true)}
+                  onClick={(e) => setAdding({ returnTo: e.currentTarget })}
                   disabled={!add.can || !me}
                   data-testid="my-bot-add"
                 >
@@ -820,8 +817,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                     {add.hint}
                   </span>
                 )}
-              </div>
-            )}
+            </div>
             <div className={page.btnRow}>
               <button
                 type="button"
@@ -841,6 +837,54 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
           </aside>
         </div>
       )}
+      {adding && (
+        <AddBot
+          room={null}
+          returnFocusTo={adding.returnTo}
+          peer={{
+            hostName,
+            roomTitle: title,
+            nicknames: bots.map((b) => b.name ?? "").filter(Boolean),
+            add: (body) => api.addRemoteRoomBot(peerId, roomId, body),
+          }}
+          onCancel={() => setAdding(null)}
+          onAdded={(b) => {
+            setAdding(null);
+            setStatus(
+              `@${b.nickname} joined. It runs here and asks before every tool, in its session.`,
+            );
+            void loadBots();
+            void poll();
+          }}
+        />
+      )}
+      {guarding && (
+        <GuardrailsDialog
+          tag={`@${guarding.bot.nickname}`}
+          value={title}
+          title={`Guardrails for @${guarding.bot.nickname}`}
+          initial={guarding.bot.guardrails ?? ""}
+          label={`Guardrails for @${guarding.bot.nickname}`}
+          hint={`${BOT_GUARDRAILS_HINT} BattleLab keeps them here and never sends them to ${hostName}.`}
+          placeholder="What this bot may and may not do in the room."
+          defaultText={DEFAULT_BOT_GUARDRAILS}
+          note={`Only this bot is given these, after the guardrails ${hostName} set for the room (${hostName}'s words, which never widen what it may do here). ${GUARDRAILS_TAKE_EFFECT}`}
+          testId="my-bot-guardrails-dialog"
+          returnFocusTo={guarding.returnTo}
+          onClose={() => setGuarding(null)}
+          onSave={async (text) => {
+            const bot = guarding.bot;
+            await api.patchRemoteRoomBot(peerId, roomId, bot.id, { guardrails: text });
+            setGuarding(null);
+            setStatus(
+              text
+                ? `@${bot.nickname}'s guardrails are saved. Its turns from now on carry them.`
+                : `@${bot.nickname} has no guardrails of its own now.`,
+            );
+            await loadBots();
+          }}
+        />
+      )}
       {botMenu && menuBot && (
         <MyBotMenu
           bot={menuBot}
@@ -849,6 +893,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
           onOpen={(to) => navigate(to)}
           onAnswers={(answers_to) => void setAnswers(menuBot, answers_to)}
           onRemove={() => setRemoving({ bot: menuBot, returnTo: botMenu.trigger })}
+          onGuardrails={() => setGuarding({ bot: menuBot, returnTo: botMenu.trigger })}
           onClose={(refocus) => {
             if (refocus) botMenu.trigger?.focus();
             setBotMenu(null);
@@ -893,8 +938,8 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
   );
 }
 
-/** One of my bots' ⋯ menu (#2597, mockup board 1): open its session here, who it answers, take
- *  it out. Mounted only while open. */
+/** One of my bots' ⋯ menu (#2597, mockup board 1): open its session here, who it answers, its
+ *  guardrails (#2605), take it out. Mounted only while open. */
 function MyBotMenu({
   bot,
   anchor,
@@ -902,6 +947,7 @@ function MyBotMenu({
   onOpen,
   onAnswers,
   onRemove,
+  onGuardrails,
   onClose,
 }: {
   bot: PeerBot;
@@ -910,6 +956,7 @@ function MyBotMenu({
   onOpen: (to: string) => void;
   onAnswers: (answers_to: AnswersTo) => void;
   onRemove: () => void;
+  onGuardrails: () => void;
   onClose: (refocus: boolean) => void;
 }) {
   const items: RowMenuEntry[] = [];
@@ -930,6 +977,14 @@ function MyBotMenu({
       icon: <MessageSquare size={14} />,
       data: { "data-testid": "my-bot-answers" },
       onSelect: () => onAnswers(only ? "everyone" : "only_me"),
+    },
+    {
+      key: "guardrails",
+      label: "Guardrails…",
+      hint: bot.guardrails ? "Now: its own guardrails are set" : "Now: the room's only",
+      icon: <ShieldCheck size={14} />,
+      data: { "data-testid": "my-bot-guardrails" },
+      onSelect: onGuardrails,
     },
     "separator",
     {
