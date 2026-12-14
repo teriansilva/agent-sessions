@@ -78,6 +78,12 @@ from .plugins.manifest import _MODEL_ID_RE
 TTL_S = 600.0
 FAILURE_TTL_S = 30.0
 TIMEOUT_S = 20.0
+#: How long `codex app-server` may take to answer `initialize`. Its first start on a home
+#: (a new account) backfills its state DB from every rollout under `sessions/` BEFORE it answers —
+#: 55 s measured on a 9.6 GB history. A probe killed mid-backfill leaves the claim `running`, and
+#: every later start waits 30 s on it and fails, so a 20 s probe could never list that account's
+#: models again. The session worker allows the same (`native_worker.INIT_TIMEOUT`).
+STARTUP_TIMEOUT_S = 90.0
 MAX_BYTES = 4 * 1024 * 1024
 MAX_PAGES = 10
 MAX_MODELS = 200
@@ -176,7 +182,14 @@ def _spawn_env(extra: dict | None = None) -> dict[str, str]:
 class _Proc:
     """A short-lived JSON-lines conversation with a CLI under one deadline."""
 
-    def __init__(self, argv: list[str], *, cwd: str | None = None, extra_env: dict | None = None):
+    def __init__(
+        self,
+        argv: list[str],
+        *,
+        cwd: str | None = None,
+        extra_env: dict | None = None,
+        startup_s: float | None = None,
+    ):
         self.proc = subprocess.Popen(  # noqa: S603 — admitted binary, literal argv, no shell
             argv,
             stdin=subprocess.PIPE,
@@ -185,11 +198,16 @@ class _Proc:
             cwd=cwd or str(Path.home()),
             env=_spawn_env(extra_env),
         )
-        self.deadline = time.monotonic() + TIMEOUT_S
+        #: Until `started`, the CLI may take `startup_s` to answer (`STARTUP_TIMEOUT_S`).
+        self.deadline = time.monotonic() + (TIMEOUT_S if startup_s is None else startup_s)
         self.buf = b""
         self.read_total = 0
         self.sel = selectors.DefaultSelector()
         self.sel.register(self.proc.stdout, selectors.EVENT_READ)
+
+    def started(self) -> None:
+        """The CLI answered its handshake: the rest of the conversation gets `TIMEOUT_S`."""
+        self.deadline = time.monotonic() + TIMEOUT_S
 
     def send(self, frame: dict) -> None:
         assert self.proc.stdin is not None
@@ -242,7 +260,7 @@ class _Proc:
 
 
 def _codex(binary: str) -> list[dict]:
-    conv = _Proc([binary, "app-server"])
+    conv = _Proc([binary, "app-server"], startup_s=STARTUP_TIMEOUT_S)
     try:
         conv.send(
             {
@@ -252,6 +270,7 @@ def _codex(binary: str) -> list[dict]:
             }
         )
         conv.answer(lambda f: f.get("id") == 1)
+        conv.started()
         conv.send({"method": "initialized"})
         out: list[dict] = []
         cursor = None
@@ -848,7 +867,8 @@ class _Refresher:
 
     def stop(self, timeout: float) -> bool:
         """Stop scheduling, drop the queue, and wait at most `timeout` for a probe in flight —
-        itself bounded by `TIMEOUT_S` and killed in `_Proc.close`. True when nothing is left."""
+        itself bounded by `TIMEOUT_S` (plus a codex start's `STARTUP_TIMEOUT_S`) and killed in
+        `_Proc.close`. True when nothing is left."""
         with self._cond, _GUARD:
             self._stopped = True
             self._queue.clear()
@@ -877,7 +897,9 @@ def start() -> None:
 
 def shutdown(timeout: float | None = None) -> bool:
     """Lifespan teardown (#1227 drain rule): stop scheduling and wait for a probe in flight, at
-    most one probe's deadline plus its kill. Blocking: call in a thread."""
+    most one probe's deadline plus its kill. A codex first start still inside its longer
+    `STARTUP_TIMEOUT_S` is not waited for: its answer is dropped (`_record`), so a deploy is never
+    held up by a backfill. Blocking: call in a thread."""
     return _REFRESHER.stop(TIMEOUT_S + 6.0 if timeout is None else timeout)
 
 

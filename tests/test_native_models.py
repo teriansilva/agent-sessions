@@ -97,8 +97,53 @@ def test_a_cli_that_hangs_is_cut_off_at_the_deadline(host, tmp_path, monkeypatch
     hang.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(60)\n")
     hang.chmod(0o755)
     monkeypatch.setattr(native_models, "TIMEOUT_S", 0.5)
+    monkeypatch.setattr(native_models, "STARTUP_TIMEOUT_S", 0.5)
     with pytest.raises(native_models.ProbeError, match="did not answer in time"):
         native_models._codex(str(hang))
+
+
+def _slow_codex(tmp_path, *, init_delay: float, list_delay: float):
+    """A `codex app-server` stand-in: answers `initialize` after `init_delay` (a first start's
+    state-DB backfill), then each `model/list` after `list_delay`."""
+    import sys
+
+    script = tmp_path / "slow-codex"
+    script.write_text(
+        f"""#!{sys.executable}
+import json, sys, time
+for line in sys.stdin:
+    frame = json.loads(line)
+    if frame.get("method") == "initialize":
+        time.sleep({init_delay})
+        print(json.dumps({{"id": frame["id"], "result": {{}}}}), flush=True)
+    elif frame.get("method") == "model/list":
+        time.sleep({list_delay})
+        print(json.dumps({{"id": frame["id"], "result": {{"data": [
+            {{"id": "slow-model", "displayName": "Slow", "isDefault": True}}]}}}}), flush=True)
+"""
+    )
+    script.chmod(0o755)
+    return str(script)
+
+
+def test_a_codex_first_start_gets_the_startup_budget_to_answer_initialize(tmp_path, monkeypatch):
+    # A new account's first `app-server` backfills its state DB before answering (55 s measured);
+    # killing it at the ordinary deadline left the backfill claimed and the account listless.
+    monkeypatch.setattr(native_models, "TIMEOUT_S", 0.5)
+    monkeypatch.setattr(native_models, "STARTUP_TIMEOUT_S", 10.0, raising=False)
+    found = native_models._codex(_slow_codex(tmp_path, init_delay=1.5, list_delay=0))
+    assert [m["id"] for m in found] == ["slow-model"]
+
+
+def test_after_initialize_the_ordinary_deadline_applies_again(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(native_models, "TIMEOUT_S", 0.5)
+    monkeypatch.setattr(native_models, "STARTUP_TIMEOUT_S", 10.0)
+    t0 = time.monotonic()
+    with pytest.raises(native_models.ProbeError, match="did not answer in time"):
+        native_models._codex(_slow_codex(tmp_path, init_delay=0, list_delay=30))
+    assert time.monotonic() - t0 < 5.0
 
 
 def test_select_api_accepts_only_listed_ids_and_never_substitutes(host, monkeypatch):
