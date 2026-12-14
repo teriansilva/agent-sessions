@@ -8,7 +8,9 @@ import type { StructuredDriver } from "../../types/api";
 import { DriverBar, DriverChip } from "./DriverBanner";
 
 const RID = "0123456789abcdef0123456789abcdef";
-const PEER = "a".repeat(32);
+// A real peer id: lowercase base32 (federation/identity.peer_id), never hex. "a".repeat(32)
+// passes a hex check too, which hid #2527's wrong pattern.
+const PEER = "id3mzf6b6e53lnobgrpbehb4mddxdhd6";
 const driver = { who: "room", generation: 1, can_hand_back: false } as StructuredDriver;
 
 test("a bot in a room hosted here links to /rooms/<id>", () => {

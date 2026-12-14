@@ -63,6 +63,9 @@ export const PEER_ROOM_ROUTE = `${ROOMS_PATH}/peer/:peerId/:roomId`;
 export const peerRoomPath = (peerId: string, roomId: string) =>
   `${ROOMS_PATH}/peer/${encodeURIComponent(peerId)}/${encodeURIComponent(roomId)}`;
 export const ROOM_ID_RE = /^[0-9a-f]{32}$/;
+/** A paired instance's id: lowercase base32 of its key digest (`federation/identity.PEER_ID_RE`),
+ *  never hex. One copy for every route that names a peer (`lib/federation.ts` re-exports it). */
+export const PEER_ID_RE = /^[a-z2-7]{32}$/;
 
 /** The instruction-template gallery (#905). */
 export const TEMPLATES_PATH = "/templates";

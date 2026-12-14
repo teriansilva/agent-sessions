@@ -5,6 +5,7 @@
  *  The server contract is docs/invariants/federation.md. */
 import type { PublicTurn } from "../share/publicApi";
 import { ago } from "./shareFormat";
+import { PEER_ID_RE } from "./routes";
 
 /** How an instance can be reached. The read carries the KIND only, never an address. */
 export type ReachKind = "direct" | "relay" | (string & {});
@@ -562,7 +563,7 @@ export const remotePath = (peerId: string, grantId: string) =>
 
 /** The shapes the server validates before it mirrors an entry (`identity.PEER_ID_RE`,
  *  `grants.GRANT_ID_RE`). A route whose ids are not these asks the server nothing. */
-export const PEER_ID_RE = /^[a-z2-7]{32}$/;
+export { PEER_ID_RE };
 export const GRANT_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 /** How long an events read is held, in seconds. Through Home Free a proxied read is cut at 5 s,

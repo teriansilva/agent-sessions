@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 
 import { ApiError, api } from "../lib/api";
-import { ROOMS_PATH, ROOM_ID_RE } from "../lib/routes";
+import { PEER_ID_RE, ROOMS_PATH, ROOM_ID_RE } from "../lib/routes";
 import { sessionPathFromKey } from "../lib/format";
 import type {
   AnswersTo,
@@ -74,6 +74,7 @@ import {
   writeOutbox,
 } from "../components/rooms/peerRoomModel";
 import compose from "../components/terminal/Compose.module.css";
+import { Markdown } from "../components/structured/Markdown";
 import page from "../components/artifacts/artifacts.module.css";
 import styles from "../components/rooms/rooms.module.css";
 
@@ -82,7 +83,6 @@ const POLL_MS = 3000;
 const BOTS_POLL_MS = 10_000;
 /** Pages one poll drains before the next poll goes on. */
 const DRAIN_MAX = 10;
-const PEER_ID_RE = /^[0-9a-f]{32}$/;
 
 const message = (e: unknown) =>
   e instanceof ApiError || e instanceof Error ? e.message : "The request failed. Try again.";
@@ -550,7 +550,16 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                         )}
                       </p>
                     )}
-                    {m.text && <p className={styles.txt}>{m.text}</p>}
+                    {m.text &&
+                      (m.author.kind === "bot" ? (
+                        // A bot answers in Markdown (#2527), through the same safe renderer: no
+                        // raw HTML, no image loads, http(s)/mailto links only.
+                        <div className={styles.txtMd} data-testid="room-bot-markdown">
+                          <Markdown text={m.text} />
+                        </div>
+                      ) : (
+                        <p className={styles.txt}>{m.text}</p>
+                      ))}
                     {m.files.length > 0 && (
                       <div className={styles.msgFiles} data-testid="room-files">
                         {m.files.map((name, i) => (

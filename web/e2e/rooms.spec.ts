@@ -170,7 +170,7 @@ async function mock(page: Page, projects: Json[] = []): Promise<State> {
       st.messages.push({
         seq,
         author: BOT,
-        text: "Shorten the headline and move the price up.",
+        text: "**Shorten** the headline and move the price up.\n\n| Part | Change |\n|---|---|\n| Headline | shorter |",
         ts: NOW,
         dispatch: d.id,
       });
@@ -244,7 +244,11 @@ test("a room from empty to a bot's answer", async ({ page }) => {
   expect(st.calls.filter((c) => c.path.endsWith("/send-again"))).toHaveLength(0);
 
   await refused.getByRole("button", { name: "Send again" }).click();
-  await expect(page.getByText("Shorten the headline and move the price up.")).toBeVisible();
+  // A bot answers in Markdown, rendered: bold and a table, not the raw `**` and pipes.
+  const answer = page.getByTestId("room-bot-markdown").last();
+  await expect(answer.locator("strong")).toHaveText("Shorten");
+  await expect(answer.locator("table td").first()).toHaveText("Headline");
+  await expect(answer).not.toContainText("|---|");
   await expect(page.locator("[data-dispatch]")).toHaveCount(0);
   expect(st.calls.filter((c) => c.path.endsWith("/send-again"))).toHaveLength(1);
   expect(st.calls.filter((c) => c.method === "POST" && c.path.endsWith("/messages"))).toHaveLength(2);

@@ -2,9 +2,7 @@
  *  32-hex id; a room a paired instance hosts, where this operator's own bot sits (#2597), is
  *  named `peer/<peer_id>/<room_id>` and opens as that host's room under Rooms. Anything else
  *  leads nowhere: the stamp is then shown without a link. */
-import { ROOM_ID_RE, peerRoomPath, roomPath } from "../../lib/routes";
-
-const PEER_ID_RE = /^[0-9a-f]{32}$/;
+import { PEER_ID_RE, ROOM_ID_RE, peerRoomPath, roomPath } from "../../lib/routes";
 
 export function roomLink(id: string | null | undefined): string | null {
   if (!id) return null;

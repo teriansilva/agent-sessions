@@ -131,6 +131,12 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* A bot's answer rendered as Markdown: the renderer lays out its own blocks. */
+.txtMd {
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  min-width: 0;
+}
 .dispatch {
   display: grid;
   gap: var(--sp-1);

@@ -29,6 +29,7 @@ import { PeopleList } from "../components/rooms/PeopleList";
 import { RoomComposer } from "../components/rooms/RoomComposer";
 import { UploadImage } from "../components/templates/UploadImage";
 import compose from "../components/terminal/Compose.module.css";
+import { Markdown } from "../components/structured/Markdown";
 import { Paperclip } from "lucide-react";
 import { GuardrailsDialog, RoomTitleDialog } from "../components/rooms/RoomDialogs";
 import {
@@ -589,7 +590,15 @@ function RoomBody({ roomId }: { roomId: string }) {
                         )}
                       </p>
                     )}
-                    {m.text && <p className={styles.txt}>{m.text}</p>}
+                    {m.text &&
+                      (isBot ? (
+                        // A bot answers in Markdown (#2527): the structured pane's safe renderer.
+                        <div className={styles.txtMd} data-testid="room-bot-markdown">
+                          <Markdown text={m.text} />
+                        </div>
+                      ) : (
+                        <p className={styles.txt}>{m.text}</p>
+                      ))}
                     {background.watched.has(m.seq) && (
                       <BotBackground
                         sessionKey={background.watched.get(m.seq)!}

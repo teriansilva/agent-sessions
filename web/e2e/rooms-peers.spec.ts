@@ -19,7 +19,9 @@ import { animationsSettled } from "./nightjarShell";
 
 const NOW = Math.floor(Date.now() / 1000);
 const RID = "0123456789abcdef0123456789abcdef";
-const PEER = "a".repeat(32);
+// A real peer id: lowercase base32 (federation/identity.peer_id), never hex. "a".repeat(32)
+// passes a hex check too, which hid #2527's wrong pattern.
+const PEER = "id3mzf6b6e53lnobgrpbehb4mddxdhd6";
 const GRANT = "b".repeat(32);
 const PIXEL = "1".repeat(16);
 const QUILL = "2".repeat(16);
