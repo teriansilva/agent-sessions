@@ -10,6 +10,7 @@ import {
   normalizeAccent,
   onAccentFor,
 } from "../theme/accent";
+import { brandAccent, useBrand } from "../app/brand";
 import { useAccent } from "../theme/accentStore";
 import type { ThemeChoice, ThemeId } from "../theme/themes";
 import { useTheme } from "../theme/themeStore";
@@ -53,13 +54,18 @@ const MODE_WORD = { full: "Full", reduced: "Reduced", off: "Off" } as const;
  *  through `data-theme-scope` (tokens.css, #1574) — a card shows ITS mode, not the one in force —
  *  and a custom accent is re-applied for that mode (`accentVars`), so the preview is what you
  *  would actually get. */
-function MiniApp({ mode, accent }: { mode: ThemeId; accent: string }) {
+export function MiniApp({ mode, own }: { mode: ThemeId; own: string | null }) {
+  const brand = useBrand();
+  // The operator's own accent, derived for THIS miniature's mode, and set inline over a brand's
+  // sheet when one is in force (#2551), as the app does. With no choice of their own nothing is
+  // inline: the brand's sheet (or Nightjar's tokens) styles each mode through data-theme-scope.
+  const vars = own === null ? null : accentVars(own, mode, brandAccent(brand, mode) !== null);
   return (
     <span
       className={a.mini}
       data-theme-scope={mode}
       data-testid="mini-app"
-      style={(accentVars(accent, mode) ?? undefined) as CSSProperties | undefined}
+      style={(vars ?? undefined) as CSSProperties | undefined}
       aria-hidden="true"
     >
       <span className={a.miniSide}>
@@ -104,7 +110,8 @@ function MotionStage() {
  *  primary HQ contact (#1525), and how outside links open. The terminal and API-session looks have their own pages. */
 export function AppearanceInterface() {
   const { choice, setTheme } = useTheme();
-  const { accent, setAccent } = useAccent();
+  const { accent, own: ownChoice, setAccent } = useAccent();
+  const own = ownChoice === undefined ? accent : ownChoice;
   const motion = useMotion();
   const motionDesc = MOTIONS.find((m) => m.value === motion.choice)?.description ?? "";
   // Draft for the free-text hex field — committed on Enter/blur so mid-typing (e.g. a
@@ -158,11 +165,11 @@ export function AppearanceInterface() {
               <span className={a.modePreview}>
                 {m.id === "system" ? (
                   <>
-                    <MiniApp mode="dark" accent={accent} />
-                    <MiniApp mode="light" accent={accent} />
+                    <MiniApp mode="dark" own={own} />
+                    <MiniApp mode="light" own={own} />
                   </>
                 ) : (
-                  <MiniApp mode={m.id} accent={accent} />
+                  <MiniApp mode={m.id} own={own} />
                 )}
               </span>
               <span className={a.modeLabel}>

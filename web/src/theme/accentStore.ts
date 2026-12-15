@@ -3,6 +3,9 @@ import { DEFAULT_ACCENT } from "./accent";
 
 export interface AccentStore {
   accent: string; // normalized #rrggbb
+  /** The operator's own choice on this device, `null` while they have none (#2551: a brand's
+   *  accent then applies). `undefined` from a provider that doesn't track it: read as `accent`. */
+  own?: string | null;
   setAccent: (hex: string) => void;
 }
 

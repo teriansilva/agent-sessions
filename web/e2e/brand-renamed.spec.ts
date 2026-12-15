@@ -9,7 +9,24 @@ import { ACME } from "../src/test/brandFixture";
 
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#2ec4b6"/></svg>';
 
-async function mock(page: Page) {
+/** The server writes this sheet (`brand_accent.sheet`, pinned in tests/test_brand_accent.py); the
+ *  browser half is that the SPA links it and an operator's own accent still wins over it. */
+const SHEET = `:root,
+:root[data-theme="dark"],
+[data-theme-scope="dark"] {
+  --accent: #2ec4b6;
+}
+:root[data-theme="light"],
+[data-theme-scope="light"] {
+  --accent: #0f8b80;
+}`;
+const WITH_ACCENT = {
+  ...ACME,
+  urls: { ...ACME.urls, accent: "/brand/abcd1234/accent.css" },
+  colors: { dark: { accent: "#2ec4b6" }, light: { accent: "#0f8b80" } },
+};
+
+async function mock(page: Page, brand: object = ACME, accent: string | null = null) {
   await page.route("**/api/**", (r) => r.fulfill({ json: {} }));
   await page.route("**/api/config", (r) =>
     r.fulfill({
@@ -21,7 +38,8 @@ async function mock(page: Page) {
         pulse: { configured: true },
         new_session_engines: ["claude"],
         onboarded: true,
-        brand: ACME,
+        brand,
+        accent,
       },
     }),
   );
@@ -40,7 +58,9 @@ async function mock(page: Page) {
     r.fulfill({ json: { missions: [], total: 0, next_offset: null, facets: { projects: [], states: [] } } }),
   );
   await page.route("**/brand/abcd1234/**", (r) =>
-    r.fulfill({ contentType: "image/svg+xml", body: ICON }),
+    r.request().url().endsWith(".css")
+      ? r.fulfill({ contentType: "text/css", body: SHEET })
+      : r.fulfill({ contentType: "image/svg+xml", body: ICON }),
   );
 }
 
@@ -72,4 +92,24 @@ test("the operator menu: no BattleLab issue form, the product's own support link
   await expect(panel.getByTestId("operator-report-issue")).toHaveCount(0);
   await expect(panel.getByTestId("operator-support")).toHaveAttribute("href", ACME.links.support);
   await expect(panel.getByRole("menuitem", { name: /documentation/i })).toHaveCount(0);
+});
+
+const accentNow = (page: Page) =>
+  page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
+
+for (const mode of ["dark", "light"] as const) {
+  test(`${mode}: the brand's accent applies while the operator has none of their own`, async ({ page }) => {
+    await page.addInitScript((m) => localStorage.setItem("tr-theme", m), mode);
+    await mock(page, WITH_ACCENT, null);
+    await page.goto(NEW_SESSION_PATH);
+    await expect.poll(() => accentNow(page)).toBe(mode === "dark" ? "#2ec4b6" : "#0f8b80");
+    await expect(page.locator("link[data-brand-accent]")).toHaveCount(1);
+  });
+}
+
+test("an operator's own accent wins over the brand's, amber included", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("tr-accent", "#ffb000"));
+  await mock(page, WITH_ACCENT, "#ffb000");
+  await page.goto(NEW_SESSION_PATH);
+  await expect.poll(() => accentNow(page)).toBe("#ffb000");
 });

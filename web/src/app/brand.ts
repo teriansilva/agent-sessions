@@ -18,7 +18,12 @@ export type BrandUrls = {
   lockup_light: string | null;
   og: string | null;
   manifest: string;
+  /** The brand's accent sheet (`brand_accent.sheet`), when it sets colours. */
+  accent?: string | null;
 };
+
+/** A brand's accent-family colours per theme (`brand.COLOR_TOKENS`), validated hex. */
+export type BrandColors = { dark?: Record<string, string>; light?: Record<string, string> };
 
 /** What the server sends (`brand.Brand.public()` + `brand_html.urls()`). A page's `x-brand` meta
  *  carries the identity fields only; the rest are optional here for that reason. */
@@ -33,6 +38,7 @@ export type BrandInfo = {
   edition?: string;
   wording?: string;
   battlelab_services?: boolean;
+  colors?: BrandColors;
   managed?: boolean;
   problem?: string;
 };
@@ -55,6 +61,7 @@ export const STOCK_BRAND: BrandInfo = {
     lockup_light: null,
     og: "/og-image.png",
     manifest: "/manifest.webmanifest",
+    accent: null,
   },
   hash: "",
   battlelab_services: true,
@@ -70,6 +77,14 @@ export function isCustom(b: BrandInfo): boolean {
  *  GitHub issue form): only on BattleLab itself, never on a renamed product. */
 export function isBattleLab(b: BrandInfo): boolean {
   return !b.attribution.based_on;
+}
+
+/** The brand's accent in `mode`: its own, else its dark one (a brand that sets one accent has it
+ *  in both modes), else `null` (Nightjar's amber stands). Hex only, as the server validated it. */
+export function brandAccent(b: BrandInfo, mode: "dark" | "light"): string | null {
+  const hex = /^#[0-9a-f]{6}$/i;
+  const pick = (v: unknown) => (typeof v === "string" && hex.test(v) ? v.toLowerCase() : null);
+  return pick(b.colors?.[mode]?.accent) ?? pick(b.colors?.dark?.accent);
 }
 
 // ---- the last brand this device saw ------------------------------------------------------------
@@ -93,8 +108,10 @@ export function parseBrand(raw: unknown): BrandInfo | null {
   if (!attr || typeof attr.based_on !== "boolean" || !(attr.upstream === undefined || str(attr.upstream))) return null;
   if (!urls || !str(urls.icon) || !str(urls.manifest)) return null;
   if (!strOrNull(urls.lockup_dark) || !strOrNull(urls.lockup_light) || !strOrNull(urls.og)) return null;
+  if (urls.accent !== undefined && !strOrNull(urls.accent)) return null;
   const own = (u: unknown) => u === null || (str(u) && u.startsWith("/") && !u.startsWith("//"));
-  if (![urls.icon, urls.manifest, urls.lockup_dark, urls.lockup_light, urls.og].every(own)) return null;
+  if (![urls.icon, urls.manifest, urls.lockup_dark, urls.lockup_light, urls.og, urls.accent ?? null].every(own))
+    return null;
   return { ...b, attribution: { based_on: attr.based_on, upstream: str(attr.upstream) ? attr.upstream : "" } } as unknown as BrandInfo;
 }
 
@@ -183,5 +200,20 @@ export function applyBrandHead(b: BrandInfo, doc: Document = document): void {
   const manifest = doc.head.querySelector<HTMLLinkElement>('link[rel="manifest"]');
   if (manifest && manifest.getAttribute("href") !== b.urls.manifest) {
     manifest.setAttribute("href", b.urls.manifest);
+  }
+  // The accent sheet, last in the head so it wins over the app's tokens (an operator's own accent,
+  // inline on <html>, still wins over it). The server put it there already on a network load.
+  let sheet = doc.head.querySelector<HTMLLinkElement>("link[data-brand-accent]");
+  const href = b.urls.accent ?? null;
+  if (!href) {
+    sheet?.remove();
+  } else if (!sheet) {
+    sheet = doc.createElement("link");
+    sheet.rel = "stylesheet";
+    sheet.setAttribute("data-brand-accent", "");
+    sheet.setAttribute("href", href);
+    doc.head.append(sheet);
+  } else if (sheet.getAttribute("href") !== href) {
+    sheet.setAttribute("href", href);
   }
 }

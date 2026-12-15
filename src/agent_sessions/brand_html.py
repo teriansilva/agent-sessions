@@ -37,10 +37,13 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.templating import Jinja2Templates
 
 from . import brand as _brand
+from . import brand_accent
 
 ROUTE = "/brand"
 #: The ``<meta name>`` carrying a custom brand's public identity in a page it rebrands.
 BRAND_META = "x-brand"
+#: The brand's accent override sheet under ``/brand/<hash>/`` (``brand_accent.sheet``).
+ACCENT_SHEET = "accent.css"
 EXT = {"image/svg+xml": "svg", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 
 #: Nightjar's defaults, the base every brand keeps (the accent is the brand's when it sets one).
@@ -141,6 +144,9 @@ def files(b: _brand.Brand) -> dict[str, tuple[bytes, str]]:
             out[f"{role}.{EXT[asset.mime]}"] = (asset.data, asset.mime)
         name, data, mime = _icon(b)
         out[name] = (data, mime)
+        sheet = brand_accent.sheet(b.colors)
+        if sheet is not None:
+            out[ACCENT_SHEET] = (sheet.encode(), "text/css; charset=utf-8")
         out["manifest.webmanifest"] = (
             json.dumps(manifest(b), ensure_ascii=False, indent=1).encode(),
             "application/manifest+json",
@@ -161,6 +167,7 @@ def urls(b: _brand.Brand) -> dict[str, str | None]:
             "lockup_light": None,
             "og": "/og-image.png",
             "manifest": "/manifest.webmanifest",
+            "accent": None,
         }
 
     def at(role: str) -> str | None:
@@ -173,6 +180,8 @@ def urls(b: _brand.Brand) -> dict[str, str | None]:
         "lockup_light": at("lockup_light"),
         "og": at("og"),
         "manifest": f"{ROUTE}/{b.hash}/manifest.webmanifest",
+        # The accent sheet, when the brand sets colours (loaded after the app's own tokens).
+        "accent": f"{ROUTE}/{b.hash}/{ACCENT_SHEET}" if ACCENT_SHEET in files(b) else None,
     }
 
 
@@ -280,6 +289,11 @@ def rebrand(text: str, b: _brand.Brand) -> str:
     )
     text = _LINK_APPLE.sub(lambda m: m[0].replace(m[0].strip(), apple) if apple else "", text)
     text = _LINK_MANIFEST.sub(lambda _m: f'<link rel="manifest" href="{u["manifest"]}">', text)
+    if u["accent"]:
+        # Last in the head, so it wins over the page's own tokens on equal specificity.
+        text = text.replace(
+            "</head>", f'<link rel="stylesheet" href="{u["accent"]}" data-brand-accent>\n</head>', 1
+        )
     # The identity for the page's own script (web/src/app/brand.ts `brandFromPage`): data in an
     # attribute, never a script, so no CSP change and nothing to execute.
     ident = _esc(json.dumps(public_identity(b), ensure_ascii=False, separators=(",", ":")))

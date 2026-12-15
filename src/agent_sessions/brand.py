@@ -45,6 +45,8 @@ from types import MappingProxyType
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
+from . import brand_accent
+
 log = logging.getLogger("agent_sessions.brand")
 
 EDITION_ENV = "AGENT_SESSIONS_EDITION"
@@ -418,6 +420,10 @@ def _validate_doc(doc: dict) -> dict:
             checked[tok] = val.lower()
         if checked:
             cols[theme] = MappingProxyType(checked)
+    try:
+        brand_accent.check(cols)  # unreadable colours fail the brand, never the page
+    except brand_accent.AccentError as e:
+        raise BrandError(e.field, e.message) from None
     out["colors"] = MappingProxyType(cols)
 
     wording = _table("wording", doc.get("wording"))

@@ -1,14 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useConfig } from "../app/config";
 import { api } from "../lib/api";
-import { coerceAccent, DEFAULT_ACCENT, normalizeAccent } from "./accent";
-import {
-  ACCENT_STORAGE_KEY,
-  applyAccent,
-  readStoredAccent,
-  storeAccent,
-} from "./applyAccent";
+import { brandAccent, useBrand } from "../app/brand";
+import { coerceAccent, DEFAULT_ACCENT } from "./accent";
+import { applyAccent, readAccentChoice, storeAccent } from "./applyAccent";
 import { AccentCtx } from "./accentStore";
 import { useTheme } from "./themeStore";
 
@@ -20,45 +16,45 @@ import { useTheme } from "./themeStore";
  *  caches locally and best-effort persists to the server. Must render inside <ConfigProvider>. */
 export function AccentProvider({ children }: { children: ReactNode }) {
   const config = useConfig();
-  const [accent, setAccentState] = useState<string>(() => readStoredAccent());
-  const reconciled = useRef(false);
+  const brand = useBrand();
+  // The operator's own choice on this device, `null` while they have none (#2551: a brand's accent
+  // then applies, so "never chose" and "chose amber" are different states).
+  const [choice, setChoice] = useState<string | null>(() => readAccentChoice());
+
+  // A fresh device (no valid local choice) takes the server's ONCE: the operator's choice made on
+  // another device. The first valid seed becomes this device's own choice, so a later config
+  // read (another device changed the shared value, or now sends `null`) can't move it: the
+  // device cache wins after that. The server sends `null` when they never chose one: nothing to
+  // seed, and the brand's accent (or the default) stands. Adjusted during render (React's
+  // derived-state pattern), so the seeded value is what the first commit shows.
+  if (choice === null && config?.accent) setChoice(coerceAccent(config.accent));
+  useEffect(() => {
+    if (choice !== null) storeAccent(choice); // also overwrites an invalid cache, if any
+  }, [choice]);
+  const own = choice;
 
   // Keep the inline custom properties in sync with state (covers StrictMode remounts + any
   // path where state was set without applying).
   // Layout effect: --accent-text depends on the RESOLVED mode (#1494), so a mode flip (or Match
   // device following the OS) must re-derive it before the frame paints, not after.
   const { theme } = useTheme();
+  const fromBrand = brandAccent(brand, theme);
   useLayoutEffect(() => {
-    applyAccent(accent, theme);
-  }, [accent, theme]);
-
-  // One-time seed from the server when no *valid* local choice exists yet.
-  useEffect(() => {
-    if (reconciled.current || !config?.accent) return;
-    reconciled.current = true;
-    let hasValidLocal = false;
-    try {
-      hasValidLocal =
-        normalizeAccent(localStorage.getItem(ACCENT_STORAGE_KEY)) !== null;
-    } catch {
-      /* storage disabled — treat as no local; the seed is then this run only */
-    }
-    if (hasValidLocal) return; // explicit, valid local choice wins
-    const server = coerceAccent(config.accent);
-    setAccentState(server);
-    storeAccent(server); // also overwrites an invalid cache, if any
-  }, [config?.accent]);
+    applyAccent(own, theme, fromBrand !== null);
+  }, [own, theme, fromBrand]);
 
   const setAccent = useCallback((hex: string) => {
     const next = coerceAccent(hex);
-    setAccentState(next);
+    setChoice(next);
     storeAccent(next);
     // Best-effort: a failed persist still applies locally; it just won't follow devices.
     api.setAccent(next).catch(() => {});
   }, []);
 
+  // What is on screen: the operator's, else the brand's, else Nightjar's amber.
+  const accent = own ?? fromBrand ?? DEFAULT_ACCENT;
   return (
-    <AccentCtx.Provider value={{ accent, setAccent }}>
+    <AccentCtx.Provider value={{ accent, own, setAccent }}>
       {children}
     </AccentCtx.Provider>
   );

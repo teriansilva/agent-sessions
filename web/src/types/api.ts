@@ -2287,7 +2287,7 @@ export interface AppConfig {
   hq_models?: HqModelSettings;
   /** Per-user brand accent (#rrggbb) driving --accent + the xterm cursor (#211 Phase 2);
    *  applied at load. Absent on older servers (→ client default phosphor-amber). */
-  accent?: string;
+  accent?: string | null;
   /** Terminal font size in px (#859), which on a phone IS the agent's column count.
    *  Seeds a device with no local choice; the localStorage cache wins over it. Absent on
    *  older servers (→ client default 13). */

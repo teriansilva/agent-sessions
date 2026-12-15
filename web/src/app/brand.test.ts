@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 
 import {
   applyBrandHead,
+  brandAccent,
   brandFromPage,
   docsUrl,
   hostOf,
@@ -19,7 +20,7 @@ import { ACME } from "../test/brandFixture";
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
-  document.head.querySelectorAll('meta[name="x-brand"], link[rel="manifest"]').forEach((e) => e.remove());
+  document.head.querySelectorAll('meta[name="x-brand"], link[rel="manifest"], link[data-brand-accent]').forEach((e) => e.remove());
 });
 
 test("the stock brand is BattleLab, not custom; a renamed one is both custom and not BattleLab", () => {
@@ -91,4 +92,31 @@ test("applyBrandHead renames the shell's title and manifest, never a route's own
   applyBrandHead(STOCK_BRAND);
   expect(document.title).toBe("BattleLab");
   expect(link.getAttribute("href")).toBe("/manifest.webmanifest");
+});
+
+test("the accent sheet: linked last in the head for a brand with colours, removed without", () => {
+  const withSheet = { ...ACME, urls: { ...ACME.urls, accent: "/brand/abcd1234/accent.css" } };
+  applyBrandHead(withSheet);
+  const link = document.head.querySelector<HTMLLinkElement>("link[data-brand-accent]");
+  expect(link?.getAttribute("href")).toBe("/brand/abcd1234/accent.css");
+  expect(link?.rel).toBe("stylesheet");
+  expect(document.head.lastElementChild).toBe(link);
+  applyBrandHead(withSheet); // idempotent
+  expect(document.head.querySelectorAll("link[data-brand-accent]")).toHaveLength(1);
+  applyBrandHead(ACME);
+  expect(document.head.querySelector("link[data-brand-accent]")).toBeNull();
+});
+
+test("a stored brand whose sheet points off-origin is refused", () => {
+  expect(parseBrand({ ...ACME, urls: { ...ACME.urls, accent: "https://evil.example/a.css" } })).toBeNull();
+  expect(parseBrand({ ...ACME, urls: { ...ACME.urls, accent: null } })).not.toBeNull();
+});
+
+test("brandAccent: the mode's own, else the dark one, else none; hex only", () => {
+  expect(brandAccent(ACME, "dark")).toBeNull();
+  const two = { ...ACME, colors: { dark: { accent: "#2EC4B6" }, light: { accent: "#0f8b80" } } };
+  expect(brandAccent(two, "dark")).toBe("#2ec4b6");
+  expect(brandAccent(two, "light")).toBe("#0f8b80");
+  expect(brandAccent({ ...ACME, colors: { dark: { accent: "#2ec4b6" } } }, "light")).toBe("#2ec4b6");
+  expect(brandAccent({ ...ACME, colors: { dark: { accent: "red; background:url(x)" } } }, "dark")).toBeNull();
 });

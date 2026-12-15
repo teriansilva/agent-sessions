@@ -857,6 +857,14 @@ def get_accent(path: Path | None = None) -> str:
     return coerce_accent(_load(path or _default_path()).get("accent"))
 
 
+def get_accent_choice(path: Path | None = None) -> str | None:
+    """The operator's own accent, or ``None`` when they never chose one (or the stored value is
+    unreadable). Unlike :func:`get_accent`, an explicit amber is not the same as no choice: a
+    brand's accent (#2551) applies only while the operator has none of their own."""
+    value = _load(path or _default_path()).get("accent")
+    return coerce_accent(value) if is_valid_accent(value) else None
+
+
 def set_accent(accent: str, path: Path | None = None) -> str:
     """Persist the brand accent, normalized to lowercase #rrggbb (invalid input → default).
     Preserves other keys (e.g. theme)."""

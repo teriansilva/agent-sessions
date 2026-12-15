@@ -515,10 +515,24 @@ def test_config_exposes_accent(auth_cfg, tmp_home):
     assert c.get("/api/config").json()["accent"] == "#3fbf6f"
 
 
-def test_config_default_accent(auth_cfg, tmp_home):
+def test_config_accent_is_null_until_the_operator_chooses(auth_cfg, tmp_home):
+    """#2551: "never chose" is not "chose amber" — a brand's accent applies only to the first."""
     c = _client(auth_cfg)
     _login(c, auth_cfg)
+    assert c.get("/api/config").json()["accent"] is None
+    prefs.set_accent("#ffb000")
     assert c.get("/api/config").json()["accent"] == "#ffb000"
+
+
+def test_accent_choice_distinguishes_unset_default_and_invalid(tmp_path):
+    p = tmp_path / "prefs.json"
+    assert prefs.get_accent_choice(p) is None and prefs.get_accent(p) == "#ffb000"
+    prefs.set_accent("#FFB000", p)
+    assert prefs.get_accent_choice(p) == "#ffb000"
+    p.write_text('{"accent": "teal"}')
+    assert prefs.get_accent_choice(p) is None and prefs.get_accent(p) == "#ffb000"
+    p.write_text('{"accent": " #ABC "}')
+    assert prefs.get_accent_choice(p) == "#aabbcc"
 
 
 def test_set_accent_endpoint_normalizes_and_persists(auth_cfg, tmp_home):

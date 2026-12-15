@@ -797,8 +797,9 @@ def register(
                 # only API sessions (#1902, #1613 D8), whatever `agent_defaults.bypass` says.
                 "mission_bypass": False,
                 # Brand accent (#211 Phase 2): #rrggbb driving --accent + the xterm cursor.
-                # Applied at load like the theme; localStorage is the device cache.
-                "accent": prefs.get_accent(),
+                # Applied at load like the theme; localStorage is the device cache. `null`
+                # when the operator never chose one, so a brand's accent applies (#2551).
+                "accent": prefs.get_accent_choice(),
                 # Terminal text size in px (#859). Seeds a device that has no local choice
                 # yet; localStorage is the device cache and WINS over this, which is what
                 # keeps a phone at 10 px while the desktop stays at 13 px.

@@ -359,6 +359,7 @@ def test_api_config_lists_the_brand_files(auth_cfg, monkeypatch, tmp_path):
         "lockup_light": None,
         "og": None,
         "manifest": f"/brand/{b.hash}/manifest.webmanifest",
+        "accent": None,  # no colours of its own
     }
 
 
