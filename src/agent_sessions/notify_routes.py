@@ -86,6 +86,8 @@ CLASS_LABEL = {
     CLASS_AUTOMATION_MESSAGE: "Message from an automation",
 }
 NEEDS_YOU_FALLBACK = "A session needs you"
+#: A member snapshot's label, at most (`_valid_snap`).
+LABEL_MAX = 80
 
 DELIVERING = "delivering"
 HELD = "held_unknown"
@@ -181,7 +183,7 @@ def _valid_snap(s: object) -> bool:
         and set(s) == {"class", "label", "link", "ts"}
         and s["class"] in hq_dispatch.FACT_KEYS
         and isinstance(s["label"], str)
-        and len(s["label"]) <= 80
+        and len(s["label"]) <= LABEL_MAX
         and isinstance(s["link"], str)
         and (s["link"] == "" or hq_dispatch._valid_link(s["link"]))
         and _num(s["ts"])
@@ -320,14 +322,19 @@ def _alive(owner: dict | None) -> bool:
 
 
 def _label(row: dict, cls: str) -> str:
-    """The fixed kind label, from the row's structured fields. A needs-you row's reason is
-    already one of `notifications.KIND_REASON`'s fixed strings; anything else gets the fallback."""
-    from . import notifications
+    """The fixed kind label, from the row's structured fields, then the row's SOURCE (#2627). A
+    needs-you row's reason is already one of `notifications.KIND_REASON`'s fixed strings; anything
+    else gets the fallback. The source is the row's stored one (`notify_source.copy_label`): a
+    workflow's, mission's or automation's name, or the word "Session"; never a session's title.
+    The whole label stays within the snapshot's ``LABEL_MAX``: the ledger's shape is unchanged."""
+    from . import notifications, notify_source
 
     if cls == CLASS_NEEDS_YOU:
         reason = row.get("reason")
-        return reason if reason in notifications.KIND_REASON.values() else NEEDS_YOU_FALLBACK
-    return CLASS_LABEL[cls]
+        base = reason if reason in notifications.KIND_REASON.values() else NEEDS_YOU_FALLBACK
+    else:
+        base = CLASS_LABEL[cls]
+    return notify_source.copy_label(base, row, failed=cls == CLASS_AUTOMATION, cap=LABEL_MAX)
 
 
 def _snapshot(row: dict, cls: str) -> dict:

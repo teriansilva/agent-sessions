@@ -3,13 +3,23 @@
 import { remotePath } from "../../lib/federation";
 import { NOTES_QUERY, peerNotice } from "../../lib/federationTogether";
 import { MISSION_PATH } from "../../lib/missionLink";
-import { ASK_CID_RE, automationPath, hqConversationPath } from "../../lib/routes";
+import {
+  ASK_CID_RE,
+  automationPath,
+  hqConversationPath,
+  workflowPath,
+  WORKFLOWS_PATH,
+} from "../../lib/routes";
 import type { PulseNotification } from "../../types/api";
 
 /** An automation's failure episode (`automation:<id>:<run>`, #1201) or a "Tell HQ" message
  *  (`automsg:<id>:<run>`, #2221) opens that automation's run history — the same link the server
  *  puts in its push (`notifications._link`). */
 const AUTOMATION_ACTION_RE = /^(?:automation|automsg):([a-z0-9]{1,64}):/;
+
+/** A workflow's own notice (#2627: paused, stopped, finished), `workflow:<id>:<what>:<run>`,
+ *  opens the workflow's page — the same link the server puts in its push. */
+const WORKFLOW_ACTION_RE = /^workflow:([0-9a-f]{16}):/;
 
 /** Deep link for a notification: the session it concerns, an automation's run history, a session
  *  another instance shares (#2062: the row names the peer and the grant, as the server's own push
@@ -22,6 +32,8 @@ export function targetPath(n: PulseNotification): string {
     return hqConversationPath(n.hq_conversation);
   const auto = !n.session_id && AUTOMATION_ACTION_RE.exec(n.action_id ?? "");
   if (auto) return automationPath(auto[1]);
+  const wf = !n.session_id && WORKFLOW_ACTION_RE.exec(n.action_id ?? "");
+  if (wf) return workflowPath(wf[1]);
   const peer = peerNotice(n);
   if (!n.session_id && peer?.kind === "remote")
     return `${remotePath(peer.peerId, peer.grantId)}${peer.what === "note" ? `?${NOTES_QUERY}=1` : ""}`;
@@ -36,5 +48,6 @@ export function openLabel(link: string): string {
   if (link.startsWith("/s/") || link.startsWith("/remote/")) return "Open session";
   if (link.startsWith("/mission/automations/")) return "Open automation";
   if (link.startsWith("/hq/c/")) return "Open conversation";
+  if (link.startsWith(`${WORKFLOWS_PATH}/`)) return "Open workflow";
   return "Open mission";
 }

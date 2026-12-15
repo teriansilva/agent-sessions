@@ -382,6 +382,7 @@ export function NotificationsView({
           reason={e.n.reason}
           project={e.n.project}
           engine={e.n.engine}
+          source={e.n.source}
           ts={e.n.ts}
           unread={!e.n.read}
           member={member}

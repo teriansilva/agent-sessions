@@ -1532,6 +1532,7 @@ def _announce(
     dispatch_tag: str | None = None,
     facts: dict | None = None,
     once: bool = False,
+    source: dict | None = None,
 ) -> dict | None:
     # HQ's Dispatches (#1837): the row's write, its push and its hand-off all run inside the
     # in-flight fence (in memory, cannot fail or wait). The fence is up BEFORE the row can be read
@@ -1548,6 +1549,7 @@ def _announce(
             action_id=key,
             dispatch_tag=dispatch_tag,
             once=once,
+            source=source,
         )
         hq_dispatch.reserve([rec])
         if rec and notifications.list_subscriptions():
@@ -1567,6 +1569,7 @@ def notify(result: dict) -> None:
     auto = result.get("automation") or {}
     run = result.get("run") or {}
     name = auto.get("name") or "automation"
+    _notify_workflow(result)
     alert = result.get("alert")
     if alert:
         # A PARTIAL send: one notification of its own. The automation is already paused.
@@ -1578,13 +1581,17 @@ def notify(result: dict) -> None:
     if not ep:
         return
     kind, key = ep
+    # A workflow's automation speaks as the workflow (#2627): the row names it, and so does its
+    # source. Anything else about the episode (its key, its dispatch tag, its retraction) is the
+    # automation's own, unchanged.
+    wf = _workflow(auto)
     try:
         if kind == "open":
             # The failure episode carries its action id as its dispatch tag (#1837); the partial-
             # send alert above carries none. HQ's facts are the automation's own name and the
             # store's outcome — never `run.reason`, which is in the row's reason only.
             _announce(
-                f"Automation failed: {name}",
+                _workflow_failed(wf) if wf else f"Automation failed: {name}",
                 f"{run.get('outcome')}: {run.get('reason') or ''}",
                 key,
                 dispatch_tag=key,
@@ -1598,6 +1605,46 @@ def notify(result: dict) -> None:
             notifications.dismiss_for_action(key)
     except Exception:  # noqa: BLE001 — the run is recorded; the bell must not undo that
         log.warning("automation notification for %s failed", key, exc_info=True)
+
+
+def _workflow_failed(wf: dict) -> str:
+    """The failure row's title for a workflow's automation. The name is the guarded one, as in the
+    row's source: a name the text boundary would change is left out."""
+    from . import notify_source
+
+    name = notify_source.safe_name(wf.get("title"))
+    return f"Workflow failed: {name}" if name else "Workflow failed"
+
+
+def _workflow(auto: dict) -> dict | None:
+    """The workflow that owns this automation, or ``None``. Best-effort: unknown is "none"."""
+    try:
+        from . import notify_source
+
+        return notify_source.workflow_of_automation(str(auto.get("id") or ""))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _notify_workflow(result: dict) -> None:
+    """A workflow's own notices for one settled run of its automation (`workflows/notices.py`):
+    paused after failed runs, and the recovery that takes its notices back. Never raises."""
+    auto = result.get("automation") or {}
+    if not auto or not result.get("settled", True):
+        return
+    try:
+        wf = _workflow(auto)
+        if wf is None:
+            return
+        from .workflows import notices
+
+        run = result.get("run") or {}
+        if result.get("paused") and not result.get("alert"):
+            notices.paused(wf, str(run.get("id") or ""), int(auto.get("consecutive_failures") or 0))
+        elif run.get("outcome") == "ok":
+            notices.recovered(wf)
+    except Exception:  # noqa: BLE001 — the run is recorded; the bell must not undo that
+        log.warning("workflow notification failed", exc_info=True)
 
 
 def announce_no_slot(group: dict) -> None:

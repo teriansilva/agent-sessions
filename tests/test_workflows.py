@@ -375,6 +375,296 @@ async def test_a_folder_that_exists_without_this_installs_intent_is_refused(worl
     assert not _automations() and not projects.load()
 
 
+# ---- a folder the operator chose, without a project (#2610) --------------------------------------
+
+
+@pytest.fixture
+def shared(world):
+    folder = world["root"] / "home-lab"
+    folder.mkdir()
+    (folder / "notes.md").write_text("mine")
+    return str(folder)
+
+
+def _foreign_automation(folder: str) -> dict:
+    """An automation the operator made themselves, starting in the same folder."""
+    return aroutes._create(
+        {
+            "name": "Mine",
+            "trigger": {
+                "kind": "schedule",
+                "cadence": {"kind": "daily", "time": "09:00"},
+                "tz": "UTC",
+            },
+            "action": {
+                "kind": "start_session",
+                "engine": ENGINE,
+                "model": None,
+                "folder": folder,
+                "bypass": False,
+                "message": {"text": "hello"},
+            },
+            "policy": {"concurrency": "skip", "max_runs_per_day": 4, "pause_after_failures": 3},
+        }
+    )
+
+
+def test_a_project_of_its_own_renders_and_binds_exactly_what_it_did_before_the_choice(world):
+    pv = install.preview(_req())
+    res = install._resolve(_req())
+    d = res["definition"]
+    assert res["automation"]["action"]["message"]["text"] == manifest.render(
+        d.instructions, d, res["answers"]
+    )
+    assert pv["project"]["folder"] == pv["folder"] and pv["files"] is None
+    assert res["bound_digest"] == install._digest(
+        d.digest, res["answers"], d.instructions, ENGINE, res["folder"], res["scope_digest"], True
+    )
+
+
+def test_a_chosen_folder_previews_no_project_and_names_its_subfolder(world, shared):
+    pv = install.preview(_req(folder=shared))
+    assert pv["ready"] and pv["project"] is None and pv["folder"] == shared
+    assert pv["files"].startswith("workflows/watch-a-price-")
+    assert pv["lines"][0] == f"Create no project. Use the folder {shared}."
+    assert pv["files"] in pv["lines"][1]
+    assert "A tool you allow can reach files outside this folder." in pv["lines"]
+    assert any("stopped after 30 minutes" in ln for ln in pv["lines"])
+    assert pv["bound_digest"] != install.preview(_req())["bound_digest"]
+    assert not store.list_installed() and not _automations()
+
+
+@pytest.mark.parametrize("where", ["outside", "missing", "relative"])
+def test_a_folder_that_cannot_be_used_is_refused_and_nothing_is_written(world, tmp_path, where):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    folder = {
+        "outside": str(outside),
+        "missing": str(world["root"] / "nope"),
+        "relative": "projects/home-lab",
+    }[where]
+    if where == "relative":
+        with pytest.raises(install.WorkflowError, match="absolute"):
+            install.preview(_req(folder=folder))
+    else:
+        pv = install.preview(_req(folder=folder))
+        assert not pv["ready"] and [n["code"] for n in pv["needs"]] == ["folder"]
+        assert "bound_digest" not in pv
+    with pytest.raises(install.WorkflowError):
+        asyncio.run(install.install({**_req(folder=folder), "consent": True}, None))
+    assert not store.list_installed() and not _automations() and not projects.load()
+    assert sorted(p.name for p in world["root"].iterdir()) == []
+
+
+@pytest.mark.anyio
+async def test_a_chosen_folder_gets_no_project_and_only_the_workflows_automation(world, shared):
+    mine = _foreign_automation(shared)
+    out = await _install(folder=shared)
+    assert out["state"] == "ready" and out["project_id"] is None and out["folder"] == shared
+    assert out["files"].startswith("workflows/watch-a-price-")
+    assert not projects.load()
+    assert sorted(p.name for p in world["root"].iterdir()) == ["home-lab"]
+    assert os.listdir(shared) == ["notes.md"]  # the install creates nothing in it
+    ours = astore.get(out["automation_id"])
+    assert ours["id"] == install.automation_id(out["id"]) != mine["id"]
+    text = ours["config"]["action"]["message"]["text"]
+    assert f"use the subfolder `{out['files']}/`" in text
+    assert ours["config"]["action"]["folder"] == shared
+    assert {p["step"]: p["state"] for p in out["parts"]} == {
+        "folder": "skipped",
+        "project": "skipped",
+        "automation": "done",
+        "enable": "done",
+        "first_run": "done",
+    }
+    assert len(world["spawned"]) == 1
+
+
+@pytest.mark.anyio
+async def test_two_workflows_in_one_folder_each_keep_their_own_automation_through_a_crash(
+    world, monkeypatch, shared
+):
+    mine = _foreign_automation(shared)
+    first = await _install(folder=shared, rid="req-00000001", run_now=False)
+
+    def crash(name):
+        if name == "automation:created":
+            raise _Crash()
+
+    monkeypatch.setattr(install, "_crash_point", crash)
+    with pytest.raises(_Crash):
+        await _install(folder=shared, rid="req-00000002", run_now=False)
+    monkeypatch.setattr(install, "_crash_point", lambda _n: None)
+    wid = install.workflow_id("req-00000002")
+    assert store.get(wid)["automation_id"] is None  # created, and the journal does not name it
+    second = await install.continue_install(wid, None)
+    assert second["state"] == "ready"
+    ids = {a["id"] for a in _automations()}
+    assert ids == {mine["id"], first["automation_id"], second["automation_id"]}
+    assert second["automation_id"] == install.automation_id(wid)
+    assert first["files"] != second["files"]
+
+
+@pytest.mark.anyio
+async def test_an_install_that_crashed_before_its_automation_never_adopts_a_foreign_one(
+    world, monkeypatch, shared
+):
+    mine = _foreign_automation(shared)
+
+    def refuse(*_a, **_k):
+        raise _Crash()
+
+    with monkeypatch.context() as m:
+        m.setattr(aroutes, "_create", refuse)
+        with pytest.raises(_Crash):
+            await _install(folder=shared, run_now=False)
+    (wf,) = store.list_installed()
+    # Removing the unfinished install must leave the operator's automation alone.
+    assert install.remove(wf["id"])["removed"]
+    assert [a["id"] for a in _automations()] == [mine["id"]]
+    assert astore.get(mine["id"])["enabled"] is False  # as the operator left it
+
+
+@pytest.mark.anyio
+async def test_remove_in_a_chosen_folder_keeps_the_folder_and_everything_in_it(world, shared):
+    out = await _install(folder=shared, run_now=False)
+    os.makedirs(os.path.join(shared, out["files"]))
+    with open(os.path.join(shared, out["files"], "report.md"), "w") as fh:
+        fh.write("kept")
+    res = install.remove(out["id"])
+    assert res["removed"] and res["kept"] == {"project_id": None, "folder": shared}
+    assert not _automations()
+    assert open(os.path.join(shared, "notes.md")).read() == "mine"
+    assert open(os.path.join(shared, out["files"], "report.md")).read() == "kept"
+
+
+@pytest.mark.anyio
+async def test_a_chosen_folder_that_moved_before_the_install_ran_leaves_it_partial(
+    world, monkeypatch, shared
+):
+    body = _req(folder=shared, run_now=False)
+    pv = install.preview(body)
+    os.rename(shared, shared + "-moved")
+    with pytest.raises(install.WorkflowError):
+        await install.install({**body, "consent": True, "bound_digest": pv["bound_digest"]}, None)
+    assert not store.list_installed() and not _automations()
+
+
+@pytest.mark.anyio
+async def test_an_install_made_before_the_chosen_id_is_still_found_by_its_own_folder(
+    world, monkeypatch
+):
+    """A build before #2610 let the store mint the automation's id. Its half-finished install
+    is found by its own folder, whose name carries the install's suffix."""
+
+    def crash(name):
+        if name == "automation:created":
+            raise _Crash()
+
+    old_create = aroutes._create
+    monkeypatch.setattr(aroutes, "_create", lambda body, aid=None: old_create(body))
+    monkeypatch.setattr(install, "_crash_point", crash)
+    with pytest.raises(_Crash):
+        await _install(run_now=False)
+    monkeypatch.setattr(install, "_crash_point", lambda _n: None)
+    (wf,) = store.list_installed()
+    (row,) = _automations()
+    assert row["id"] != install.automation_id(wf["id"])
+    out = await install.continue_install(wf["id"], None)
+    assert out["state"] == "ready" and out["automation_id"] == row["id"]
+    assert len(_automations()) == 1
+
+
+@pytest.mark.anyio
+async def test_remove_right_after_the_automation_was_made_removes_it_and_no_other(
+    world, monkeypatch, shared
+):
+    mine = _foreign_automation(shared)
+
+    def crash(name):
+        if name == "automation:created":
+            raise _Crash()
+
+    with monkeypatch.context() as m:
+        m.setattr(install, "_crash_point", crash)
+        with pytest.raises(_Crash):
+            await _install(folder=shared, run_now=False)
+    (wf,) = store.list_installed()
+    assert wf["automation_id"] is None and len(_automations()) == 2
+    assert install.remove(wf["id"])["removed"]
+    assert [a["id"] for a in _automations()] == [mine["id"]]
+
+
+@pytest.mark.anyio
+async def test_the_same_request_with_another_folder_is_refused(world, shared):
+    await _install(folder=shared, run_now=False)
+    other = world["root"] / "other"
+    other.mkdir()
+    for change in ({"folder": str(other)}, {}):  # another folder; a project of its own
+        body = _req(run_now=False, **change)
+        pv = install.preview(body)
+        with pytest.raises(install.WorkflowError, match="already started with other answers"):
+            await install.install(
+                {**body, "consent": True, "bound_digest": pv["bound_digest"]}, None
+            )
+    assert len(store.list_installed()) == 1 and len(_automations()) == 1
+
+
+@pytest.mark.anyio
+async def test_a_folder_swapped_for_a_link_after_the_preview_is_refused_and_writes_nothing(
+    world, tmp_path, shared
+):
+    body = _req(folder=shared, run_now=False)
+    pv = install.preview(body)
+    elsewhere = world["root"] / "elsewhere"
+    elsewhere.mkdir()
+    os.rename(shared, shared + "-real")
+    os.symlink(elsewhere, shared)
+    # The confirmation was for the folder's real place; the link resolves elsewhere.
+    with pytest.raises(install.WorkflowError, match="changed since you read it"):
+        await install.install({**body, "consent": True, "bound_digest": pv["bound_digest"]}, None)
+    assert not store.list_installed() and not _automations() and not world["spawned"]
+
+
+@pytest.mark.parametrize("kind", ["folder", "file", "link"])
+def test_a_subfolder_this_setup_did_not_make_is_refused(world, shared, kind):
+    files = install._resolve(_req(folder=shared))["files"]
+    path = os.path.join(shared, files)
+    os.makedirs(os.path.dirname(path))
+    if kind == "folder":
+        os.mkdir(path)
+    elif kind == "file":
+        open(path, "w").close()
+    else:
+        os.symlink("/etc", path)
+    pv = install.preview(_req(folder=shared))
+    assert not pv["ready"] and pv["needs"][0]["code"] == "folder"
+    assert files in pv["needs"][0]["title"]
+    with pytest.raises(install.WorkflowError):
+        asyncio.run(install.install({**_req(folder=shared), "consent": True}, None))
+    assert not store.list_installed() and not _automations()
+
+
+@pytest.mark.anyio
+async def test_an_installs_own_subfolder_does_not_refuse_its_retry(world, shared):
+    body = _req(folder=shared, run_now=False)
+    pv = install.preview(body)
+    confirmed = {**body, "consent": True, "bound_digest": pv["bound_digest"]}
+    out = await install.install(confirmed, None)
+    os.makedirs(os.path.join(shared, out["files"]))  # as a run would
+    again = await install.install(confirmed, None)
+    assert again["id"] == out["id"] and again["state"] == "ready"
+    assert len(_automations()) == 1
+
+
+def test_the_automation_store_refuses_a_chosen_id_that_exists(world, shared):
+    mine = _foreign_automation(shared)
+    with pytest.raises(astore.StoreError, match="already exists"):
+        astore.create(astore.get(mine["id"])["config"], {}, aid=mine["id"])
+    with pytest.raises(ValueError, match="not an automation id"):
+        astore.create(astore.get(mine["id"])["config"], {}, aid="../x")
+
+
 # ---- afterwards: drift, change, remove -----------------------------------------------------------
 
 

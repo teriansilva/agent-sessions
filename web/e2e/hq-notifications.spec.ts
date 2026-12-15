@@ -53,6 +53,8 @@ interface Row {
   escalation?: boolean;
   /** The row's own stored event tag (the server's `dispatch`): joined only to a written bundle. */
   tag?: string;
+  /** Where the row came from (#2627), as the listing projects it. */
+  source?: { kind: string; id: string; name: string; label: string; link: string; gone: boolean };
 }
 interface Fake {
   bundles: Bundle[];
@@ -786,3 +788,35 @@ for (const theme of ["dark", "light"] as const) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 }
+
+// ---- the source chip (#2627) ----------------------------------------------------------------------
+
+test("the view's rows name their source like the bell's: the same row, the same chip", async ({ page }) => {
+  const wf = "5d0e9c1a2b3c4d5e";
+  const source = { kind: "workflow", id: wf, name: "Watch a price", label: "Workflow", link: `/workflows/${wf}`, gone: false }; // prettier-ignore
+  const fake = fakeOf([], [
+    { id: "n-wf", ts: NOW - 60, read: false, title: "Price watch run", project: "prices", reason: "Asks you a question", session_id: `claude:${UUID}`, engine: "claude", action_id: "", needs_you: true, source },
+    { id: "n-old", ts: NOW - 90, read: true, title: "Workflow failed: Old report", project: "", reason: "failed: timed out", session_id: "", engine: "", action_id: "automation:gone1:r1", source: { ...source, name: "Old report", link: "", gone: true } },
+    { id: "n-none", ts: NOW - 120, read: true, title: "Automation failed: weekly report", project: "", reason: "failed: timeout", session_id: "", engine: "", action_id: "automation:weekly:r9" },
+  ]); // prettier-ignore
+  await mockShell(page, fake);
+  await page.goto(HQ_DISPATCHES_PATH);
+  const v = page.getByTestId("hq-notifications");
+  await expect(rows(v)).toHaveCount(3);
+  const chipOf = (title: string) =>
+    rows(v).filter({ hasText: title }).getByTestId("notification-source");
+  // A link to the workflow, beside the row's own Open to the session.
+  const link = chipOf("Price watch run");
+  await expect(link).toHaveText("WorkflowWatch a price");
+  await expect(link).toHaveAttribute("href", `/workflows/${wf}`);
+  const box = (await link.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(isMobile() ? TOUCH_FLOOR : 36);
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  // A removed workflow: named, stamped, not a link. A row without a source: no chip.
+  await expect(chipOf("Workflow failed: Old report")).toHaveText("WorkflowOld reportremoved");
+  expect(await chipOf("Workflow failed: Old report").evaluate((el) => el.tagName)).toBe("SPAN");
+  await expect(chipOf("Automation failed: weekly report")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+  ).toBeLessThanOrEqual(0);
+});

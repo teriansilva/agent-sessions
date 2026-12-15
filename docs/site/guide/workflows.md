@@ -29,6 +29,22 @@ a result straight away. Clicking twice sets up one workflow, not two.
 Under **Advanced** you can choose the agent (when more than one can run unattended) and switch the
 first run off.
 
+## In a folder you choose, without a project
+
+**Where should it run?** has two answers. **A new project** is the default and needs nothing more.
+**A folder, no project** lets you pick a folder inside your projects folders, for example a
+repository you already work in:
+
+- No project is created, and BattleLab creates nothing in the folder at setup.
+- The session starts in that folder, so the agent can read what is there.
+- The workflow keeps its own files (its report, its history) in a subfolder,
+  `workflows/<name>-<id>/`, so several workflows can share one folder.
+- The folder is where the session starts. It does not confine the agent: a tool you allow can
+  reach files outside it.
+
+A folder outside your projects folders is refused, with a link to where you choose them. The
+workflow's page then reads "Runs in … (no project)". Remove keeps the folder and everything in it.
+
 ## What you need
 
 - **An API agent that can start unattended.** A workflow starts a session with nobody at the
@@ -65,6 +81,13 @@ the run itself. **Run now** starts a run without waiting for the schedule.
 | Needs your confirmation | An edit made elsewhere lets a run do more than you agreed to. New runs wait until you confirm. |
 | Setup not finished | Setup was interrupted. Open it and choose **Continue setup**. |
 
+## What it tells you
+
+A workflow uses the bell and your device notifications: when a run fails, when it pauses itself
+after failed runs, when a run is stopped at its time limit, and when its session needs an answer
+from you. A run that finishes leaves one quiet row and sends no push. Every one of them names the
+workflow. See [Notifications](/guide/notifications#what-a-workflow-tells-you).
+
 ## Limits
 
 Every workflow has three limits, shown before you confirm:
@@ -98,7 +121,7 @@ then choose **Run now** if you want one.
 
 ## How it relates to automations
 
-A workflow is a project plus one [automation](/guide/automations) that starts a session with the
+A workflow is a project (or a folder you chose) plus one [automation](/guide/automations) that starts a session with the
 workflow's instructions. You can open that automation and edit it like any other; the workflow
 then shows **Changed elsewhere** and names the part. Workflows exist so that you don't have to
 build the automation yourself.

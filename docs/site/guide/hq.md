@@ -687,8 +687,9 @@ version without email, remove the Email connector, as for Telegram and Matrix.
 
 A messenger connector can also carry a short copy of BattleLab's notifications to **one
 destination of your own**, under its **Notifications** section. Each copy holds what happened
-("Waiting for your approval", "Mission escalation", "Automation failed") and a link into
-BattleLab, nothing else, unless you tick **Include HQ's line**, which adds HQ's one-line note
+("Waiting for your approval", "Mission escalation", "Automation failed"), where it came from
+(the workflow's, mission's or automation's name, or just the word "Session": a session's title is
+never sent) and a link into BattleLab, nothing else, unless you tick **Include HQ's line**, which adds HQ's one-line note
 (written by your AI from project, mission and automation names). The bell and your device
 notifications don't change.
 

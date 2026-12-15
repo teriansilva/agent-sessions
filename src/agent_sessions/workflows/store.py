@@ -10,7 +10,8 @@ Three tables:
   their own stores; nothing here is authoritative about them.
 * ``install_steps``: the install's write-ahead journal. A step's ``intent`` row is written BEFORE
   the step touches its target store and its ``done`` row after, with the created id. A step with
-  intent and no outcome is the case the installer reconciles (`install._steps`).
+  intent and no outcome is the case the installer reconciles (`install._steps`). A step this
+  install does not need is ``skipped``.
 * ``run_stops``: the runs the duration sweep already stopped, so a run is stopped once.
 
 Every write is one ``BEGIN IMMEDIATE`` transaction. Who may advance an install is NOT decided
@@ -27,7 +28,7 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 #: At most this many installed (not removed) workflows. The automation store's own cap (200
 #: automations) is the harder bound; this keeps the list one screenful of queries.
 WORKFLOWS_MAX = 100
@@ -78,6 +79,16 @@ CREATE TABLE run_stops (
     detail TEXT NOT NULL DEFAULT ''
 )
 """
+
+#: v2 (#2627): when a recorded stop was ANNOUNCED. NULL is "not yet": the sweep announces it and
+#: sets this, so a crash or a bell that can't be written between the stop and its notice is
+#: picked up by the next pass. Stops recorded before this column existed are marked announced:
+#: an upgrade never announces old stops.
+_SCHEMA_V2 = (
+    "ALTER TABLE run_stops ADD COLUMN notice_at REAL",
+    "UPDATE run_stops SET notice_at = at",
+    "CREATE INDEX run_stops_unnoticed ON run_stops (at) WHERE notice_at IS NULL",
+)
 
 
 class StoreError(RuntimeError):
@@ -139,6 +150,10 @@ def _migrate(p: Path) -> None:
                 for stmt in _SCHEMA.split(";"):
                     if stmt.strip():
                         con.execute(stmt)
+            if version < 2:
+                for stmt in _SCHEMA_V2:
+                    con.execute(stmt)
+            if version < SCHEMA_VERSION:
                 con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             con.execute("COMMIT")
         except BaseException:
@@ -214,6 +229,45 @@ def list_installed() -> list[dict]:
             "SELECT * FROM workflows WHERE state != 'removed' ORDER BY created_at, id"
         ).fetchall()
         return [_row(r) for r in rows]
+
+
+def sources_for(workflow_ids, automation_ids, *, timeout: float = 1.0) -> list[dict] | None:
+    """``id``, ``title``, ``state`` and ``automation_id`` of the workflows named by id or by their
+    automation, removed ones included: what a notification's source is named from
+    (`notify_source`). ``None`` when the store can't be read within ``timeout`` seconds.
+
+    **Its own short read-only path**, never `_connect`: no create, no migrate, and not that
+    connection's 15-second wait, because a notification is being written behind it. One probe per
+    id asked (the primary key and `workflows_automation`), so the cost follows what is asked and
+    never how many workflows were ever removed."""
+    wids = list(dict.fromkeys(i for i in workflow_ids if isinstance(i, str) and i))
+    aids = list(dict.fromkeys(i for i in automation_ids if isinstance(i, str) and i))
+    p = db_path()
+    if not (wids or aids) or not p.exists():
+        return []
+    until = time.monotonic() + max(0.0, timeout)
+    try:
+        con = sqlite3.connect(
+            f"{p.resolve().as_uri()}?mode=ro", uri=True, timeout=max(0.0, timeout)
+        )
+    except sqlite3.Error:
+        return None
+    try:
+        # The budget covers the query's own work too, not only the wait for a lock.
+        con.set_progress_handler(lambda: time.monotonic() > until, 2000)
+        con.row_factory = sqlite3.Row
+        cols = "w.id, w.title, w.state, w.automation_id"
+        rows = con.execute(
+            f"SELECT {cols} FROM json_each(?) AS j CROSS JOIN workflows AS w ON w.id = j.value "  # noqa: S608
+            f"UNION SELECT {cols} FROM json_each(?) AS j CROSS JOIN workflows AS w "
+            "ON w.automation_id = j.value",
+            (json.dumps(wids), json.dumps(aids)),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
 
 
 def begin(row: dict, *, now: float | None = None) -> tuple[dict, bool]:
@@ -328,6 +382,20 @@ def intend(wid: str, step: str, *, now: float | None = None) -> bool:
         return True
 
 
+def skip(wid: str, step: str, *, now: float | None = None) -> None:
+    """Record that this install does not need the step (a chosen folder needs no folder and no
+    project made). Written once; a step that has a row keeps it."""
+    if step not in STEPS:
+        raise ValueError(f"unknown install step {step!r}")  # a bug
+    ts = time.time() if now is None else now
+    with _tx() as con:
+        con.execute(
+            "INSERT OR IGNORE INTO install_steps (workflow_id, step, state, intent_at, done_at) "
+            "VALUES (?,?,?,?,?)",
+            (wid, step, "skipped", ts, ts),
+        )
+
+
 def done(wid: str, step: str, ref: str = "", *, now: float | None = None) -> None:
     ts = time.time() if now is None else now
     with _tx() as con:
@@ -371,5 +439,41 @@ def mark_stopped(run_id: str, wid: str, detail: str, *, now: float | None = None
         cur = con.execute(
             "INSERT OR IGNORE INTO run_stops (run_id, workflow_id, at, detail) VALUES (?,?,?,?)",
             (run_id, wid, ts, detail[:300]),
+        )
+        return cur.rowcount == 1
+
+
+#: A recorded stop is announced within this long, or not at all: a bell that stays unwritable
+#: must not leave a backlog that is announced days later.
+STOP_NOTICE_WINDOW_S = 24 * 3600
+
+
+def unnoticed_stops(*, now: float | None = None) -> list[dict]:
+    """Recorded stops whose notice is still owed, oldest first: what the sweep announces. One
+    query on the partial index of exactly those rows."""
+    ts = time.time() if now is None else now
+    with _read() as con:
+        rows = con.execute(
+            "SELECT run_id, workflow_id, at, detail FROM run_stops "
+            "WHERE notice_at IS NULL AND at > ? ORDER BY at, run_id",
+            (ts - STOP_NOTICE_WINDOW_S,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def stop_noticed(run_id: str) -> bool:
+    """Whether this stop's notice is settled: the durable receipt the bell asks for before it
+    announces a stop a second time (`notifications.add(recorded=…)`)."""
+    with _read() as con:
+        r = con.execute("SELECT notice_at FROM run_stops WHERE run_id=?", (run_id,)).fetchone()
+        return r is not None and r["notice_at"] is not None
+
+
+def mark_stop_noticed(run_id: str, *, now: float | None = None) -> bool:
+    """The stop's notice is settled (announced, or covered by one that is open)."""
+    ts = time.time() if now is None else now
+    with _tx() as con:
+        cur = con.execute(
+            "UPDATE run_stops SET notice_at=? WHERE run_id=? AND notice_at IS NULL", (ts, run_id)
         )
         return cur.rowcount == 1

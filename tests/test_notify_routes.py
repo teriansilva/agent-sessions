@@ -608,7 +608,7 @@ def test_8_a_mixed_bundle_leaves_out_the_closed_and_marks_the_late_resolved(prov
     (sent,) = prov.sends()
     lines = sent["text"].split("\n")
     assert lines[0] == "BattleLab · 2 events"
-    assert lines[1].startswith("• Mission escalation — " + ORIGIN + "/s/claude/")
+    assert lines[1].startswith("• Mission escalation · Session — " + ORIGIN + "/s/claude/")
     assert lines[2] == f"• Automation failed — {ORIGIN}/mission/automations/abc"
     d = only()
     assert tag_ny in d["members"] and tag_ny not in d["sent"] and esc in d["sent"]

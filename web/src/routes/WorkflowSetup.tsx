@@ -4,12 +4,18 @@
  *  click sends the same `request_id` and is the same workflow. When something is missing (no API
  *  agent, no projects folder) the form is replaced by what to fix and where.
  *
+ *  **Where it runs (#2610).** A new project of its own is the default and sends no `folder`. With
+ *  "A folder, no project" the chosen folder is sent; one the server refuses is said in place of
+ *  the lines, and the form stays so another folder can be chosen.
+ *
  *  `WorkflowSetupForm` is the ONE setup form (#2624): first-run setup shows it too, with its own
  *  Back and its own "what happens after the install". It never gets a second way to install. */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 
+import { FolderPickerModal } from "../components/FolderPickerModal";
+import { Seg } from "../components/automations/wizard/bits";
 import { WorkflowFields } from "../components/workflows/WorkflowFields";
 import { WorkflowNeeds } from "../components/workflows/WorkflowNeeds";
 import { useRead } from "../components/workflows/useWorkflows";
@@ -82,6 +88,9 @@ export function WorkflowSetupForm({
   const [values, setValues] = useState(() => initialAnswers(defn));
   const [engine, setEngine] = useState(engines[0]?.id ?? "");
   const [runNow, setRunNow] = useState(defn.first_run);
+  const [where, setWhere] = useState<"project" | "folder">("project");
+  const [folder, setFolder] = useState("");
+  const [picking, setPicking] = useState<HTMLElement | null | false>(false);
   const [preview, setPreview] = useState<{ key: string; data: WorkflowPreview } | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -103,11 +112,13 @@ export function WorkflowSetupForm({
       answers: answersBody(defn, values),
       ...(engine ? { engine } : {}),
       run_now: runNow,
+      ...(where === "folder" && folder ? { folder } : {}),
     }),
-    [defn, requestId, values, engine, runNow],
+    [defn, requestId, values, engine, runNow, where, folder],
   );
   const key = JSON.stringify(body);
-  const complete = missing.length === 0;
+  const noFolder = where === "folder" && !folder;
+  const complete = missing.length === 0 && !noFolder;
 
   useEffect(() => {
     if (!complete) return;
@@ -138,6 +149,8 @@ export function WorkflowSetupForm({
   const current = complete && preview?.key === key ? preview.data : null;
   const shown = preview?.data ?? null;
   const needs = shown && !shown.ready ? shown.needs : [];
+  // A folder that can't be used is this form's own answer to fix, so the form stays.
+  const folderNeed = where === "folder" ? needs.filter((n) => n.code === "folder") : [];
 
   const submit = () => {
     if (!current?.bound_digest || sending.current) return;
@@ -181,7 +194,7 @@ export function WorkflowSetupForm({
     setError("");
   };
 
-  if (needs.length > 0)
+  if (needs.length > folderNeed.length)
     return (
       <>
         {renderNeeds ? renderNeeds(needs, recheck) : <WorkflowNeeds needs={needs} />}
@@ -206,6 +219,7 @@ export function WorkflowSetupForm({
     );
 
   return (
+    <>
     <form
       className={styles.form}
       data-testid="workflow-setup-form"
@@ -221,12 +235,52 @@ export function WorkflowSetupForm({
         onChange={(name, v) => setValues((s) => ({ ...s, [name]: v }))}
       />
 
+      <div className={auto.field}>
+        <span className={styles.q} id="wf-where-label">
+          Where should it run?
+        </span>
+        <Seg
+          label="Where should it run?"
+          value={where}
+          options={[
+            { value: "project", label: "A new project" },
+            { value: "folder", label: "A folder, no project" },
+          ]}
+          onChange={setWhere}
+          testId="workflow-setup-where"
+        />
+        {where === "project" ? (
+          <p className={auto.hint}>A new project gets its own folder. Nothing else to choose.</p>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={`${auto.ghost} ${styles.folderPick}`}
+              disabled={busy}
+              onClick={(e) => setPicking(e.currentTarget)}
+              data-testid="workflow-setup-folder"
+            >
+              <span className={folder ? auto.mono : undefined}>{folder || "Choose a folder"}</span>
+            </button>
+            <p className={auto.hint}>
+              Any folder inside your project folders. The agent works in this folder.
+            </p>
+          </>
+        )}
+      </div>
+
       <div className={auto.field} aria-live="polite">
         <h2 className={styles.sub}>What it will do</h2>
-        {!complete ? (
+        {missing.length > 0 ? (
           <p className={auto.hint} data-testid="workflow-setup-missing">
             Answer “{missing[0].label}” to see what it will do.
           </p>
+        ) : noFolder ? (
+          <p className={auto.hint} data-testid="workflow-setup-missing">
+            Choose a folder to see what it will do.
+          </p>
+        ) : current && folderNeed.length > 0 ? (
+          <WorkflowNeeds needs={folderNeed} />
         ) : shown?.lines ? (
           <ul
             className={`${styles.does} ${current ? "" : styles.doesStale}`}
@@ -329,6 +383,22 @@ export function WorkflowSetupForm({
         </button>
       </div>
     </form>
+      {/* Outside the form: the picker has a form of its own ("Create"), and a submit inside a
+          portal still bubbles to its React ancestors. Inside, creating a folder would have
+          confirmed the setup with the lines read for the previous folder. */}
+      {picking !== false && (
+        <FolderPickerModal
+          initialPath={folder || undefined}
+          title="Where the workflow runs"
+          onPick={(p) => {
+            setFolder(p);
+            setPicking(false);
+          }}
+          onCancel={() => setPicking(false)}
+          returnFocusTo={picking}
+        />
+      )}
+    </>
   );
 }
 

@@ -383,9 +383,22 @@ def add(
     dispatch_tag: str | None = None,
     hq_conversation: str = "",
     tag: str = "",
+    source: dict | None = None,
+    replaces: str = "",
     path: Path | None = None,
 ) -> dict | None:
     """Record one notification, or return ``None`` when an equivalent one is already pending.
+
+    ``replaces`` (#2627) is an ``action_id`` prefix: the new row takes the place of every row
+    whose action id starts with it, IN THE SAME WRITE under this lock. A producer that keeps "the
+    latest one" of something must not add and then clear in two steps: two callers at once would
+    each clear the other's row and leave none. A row that already carries this exact
+    ``action_id`` is the same event again, and nothing is written (``None``).
+
+    ``source`` (#2627) names where the row came from (`notify_source`): the workflow, mission or
+    session, or the automation, HQ, a paired instance or BattleLab. A producer that knows it passes
+    it; otherwise it is decided here from the row's ids, BEFORE the lock, from server facts only.
+    It is stored on the row and is part of no dedupe key.
 
     ``hq_conversation`` (#2103) is the row's target when it is about an HQ conversation rather
     than a session: an id of the store's own shape (`HQ_CID_RE`), never text. The bell's Open,
@@ -412,6 +425,11 @@ def add(
     if dispatch_tag is not None and not valid_dispatch_tag(dispatch_tag):
         log.warning("notifications: dropped an invalid dispatch tag; the row is written without it")
         dispatch_tag = None
+    from . import notify_source
+
+    src = notify_source.checked(source) or notify_source.resolve(
+        session_id=session_id, action_id=action_id, hq_conversation=str(hq_conversation or "")
+    )
     p = path or _notifications_path()
     with _locked(p):
         rows, announced, _eps = _load_doc_strict(p)
@@ -551,6 +569,11 @@ def add(
                     r.pop("settled_hidden", None)
                     _write(p, rows)
                 return None
+        if replaces and action_id:
+            mine = [r for r in rows if str(r.get("action_id") or "").startswith(replaces)]
+            if any(r.get("action_id") == action_id and not r.get("retired") for r in mine):
+                return None
+            rows = [r for r in rows if not str(r.get("action_id") or "").startswith(replaces)]
         rec = {
             "id": hashlib.sha256(f"{action_id}{session_id}{time.time()}".encode()).hexdigest()[:16],
             "ts": time.time(),
@@ -568,6 +591,8 @@ def add(
             # the equivalence test is class-to-class, so a row has to say what it was.
             "auto_direction": bool(auto_direction),
             "activity_at": activity_at if isinstance(activity_at, int | float) else None,
+            # Where it came from (#2627): server facts, never text a model wrote.
+            "source": src,
         }
         if hq_conversation and HQ_CID_RE.match(str(hq_conversation)):
             rec["hq_conversation"] = str(hq_conversation)
@@ -955,6 +980,16 @@ def listing(path: Path | None = None) -> dict:
     hydrated = [
         {**r, **_row_projection(r, states)} if r.get("escalation") is True else r for r in visible
     ]
+    # Every row names its source (#2627): the stored one, with the link to its page and whether it
+    # is gone; a row from before sources existed gets one derived from its own ids. One pass over
+    # the stores for the whole list, and a failure there costs the chip, never the bell.
+    with contextlib.suppress(Exception):
+        from . import notify_source
+
+        hydrated = [
+            {**r, "source": src}
+            for r, src in zip(hydrated, notify_source.project(hydrated), strict=True)
+        ]
     out = {
         "notifications": hydrated,
         "unread": unread,
@@ -1192,6 +1227,12 @@ EVENT_REASON = {
 }
 
 
+def _valid_source(source: object) -> dict | None:
+    from . import notify_source
+
+    return notify_source.valid(source)
+
+
 def episode_tag(session_id: str, episode: str) -> str:
     """The notification tag for one episode — what a close push closes, and ONLY that."""
     return f"needs-you:{session_id}:{episode}"
@@ -1350,7 +1391,7 @@ def push(rec: dict, path: Path | None = None) -> None:
         batch = webpush.fit_close(
             pending,
             title=rec.get("title", ""),
-            project=rec.get("project", ""),
+            project=push_body(rec),
             url=_link(rec),
             tag=str(rec.get("tag") or ""),
         )
@@ -1583,6 +1624,11 @@ def sync_needs_you(
                 "tag": tag,
                 "activity_at": None,
             }
+            # Where it came from (#2627): resolved by the caller before this lock; a workflow
+            # run's session is the workflow's. Absent when the caller gave none.
+            src = _valid_source(info.get("source"))
+            if src is not None:
+                rec["source"] = src
             # The episode's own tag is its dispatch tag (#1837): a tag, never text.
             # A quiet row carries none: HQ was told about this stop when it was pushed.
             if quiet:
@@ -1693,6 +1739,21 @@ _AUTOMATION_ACTION_RE = re.compile(r"^(?:automation|automsg):([a-z0-9]{1,64}):")
 AUTOMATION_PATH = "/mission/automations/"
 
 
+#: A workflow's own notice (`workflows/notices.py`): `workflow:<workflow id>:<what>:<run id>`, and
+#: the SPA's route for one workflow (`web/src/lib/routes.ts` `workflowPath`).
+_WORKFLOW_ACTION_RE = re.compile(r"^workflow:([0-9a-f]{16}):")
+WORKFLOW_PATH = "/workflows/"
+
+
+def push_body(notification: dict) -> str:
+    """A push's one body line (#2627): the row's source (``Workflow · <name>``, ``Mission ·
+    <name>``, ``Session · <project>``), or the project for a row that names none. The ONE place
+    the line is built, so the payload a caller budgets for is the payload that is sent."""
+    from . import notify_source
+
+    return notify_source.push_line(notification)
+
+
 #: An HQ conversation id (`ask_store.CID_RE`), and the SPA's route for one
 #: (`web/src/lib/routes.ts` `hqConversationPath`): a row's third target kind (#2103).
 HQ_CID_RE = re.compile(r"^ask_[0-9a-f]{32}$")
@@ -1711,6 +1772,10 @@ def _link(notification: dict, base_url: str = "") -> str:
     m = _AUTOMATION_ACTION_RE.match(str(notification.get("action_id") or ""))
     if m and not notification.get("session_id"):
         return f"{base_url}{AUTOMATION_PATH}{m.group(1)}"
+    # A workflow's own notice (#2627: paused, stopped, finished) opens the workflow's page.
+    m = _WORKFLOW_ACTION_RE.match(str(notification.get("action_id") or ""))
+    if m and not notification.get("session_id"):
+        return f"{base_url}{WORKFLOW_PATH}{m.group(1)}"
     m = _REMOTE_ACTION_RE.match(str(notification.get("action_id") or ""))
     if m and not notification.get("session_id"):
         return f"{base_url}{REMOTE_PATH}{m.group(1)}/{m.group(2)}"
@@ -1733,10 +1798,11 @@ def fanout(notification: dict, base_url: str = "", path: Path | None = None, clo
     if not rows:
         return {"sent": 0, "pruned": 0, "failed": 0}
     url = _link(notification, base_url)
-    # Title + project + link ONLY. This is the third-party boundary (#726).
+    # Title + one body line + link ONLY. This is the third-party boundary (#726). The body line
+    # is the row's source or its project (`push_body`, #2627): a name, never screen text.
     payload = webpush.build_payload(
         title=notification.get("title", "Mission control"),
-        project=notification.get("project", ""),
+        project=push_body(notification),
         url=url,
         # A needs-you row carries its episode's tag, so a later retraction can close exactly it.
         tag=str(notification.get("tag") or ""),

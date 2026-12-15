@@ -204,6 +204,9 @@ export function FolderPickerModal({
           className={styles.mkrow}
           onSubmit={(e) => {
             e.preventDefault();
+            // A portal's events bubble to its React ancestors: never submit a form the picker
+            // was opened from.
+            e.stopPropagation();
             void createFolder();
           }}
         >

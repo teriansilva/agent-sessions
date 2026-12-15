@@ -4844,6 +4844,45 @@ def active_membership_rows(*, path: Path | None = None) -> dict[str, dict]:
         con.close()
 
 
+def membership_sources(
+    session_keys, *, timeout: float = 1.0, path: Path | None = None
+) -> dict[str, dict] | None:
+    """``session_key -> {"id", "title"}`` for those of ``session_keys`` an open mission holds
+    (#2627): what a notification's source is decided from. ``None`` when the store can't be read
+    within ``timeout`` seconds.
+
+    **Bounded by ``timeout`` as a whole, which :func:`active_membership_rows` is not.** It opens
+    the store read-only and never goes through ``_ready``: no schema lock to wait for, no
+    migration, no file created. ``timeout`` covers the wait for a locked store AND the query's own
+    work (a progress handler interrupts a query still running when it is spent). One probe of the
+    ``mission_sessions_active`` index per key asked, so the cost follows the keys and never the
+    number of missions. A store an older build left without these tables reads as unknown."""
+    wanted = list(dict.fromkeys(k for k in session_keys if isinstance(k, str) and k))
+    p = path or _db_path()
+    if not wanted or not p.exists():
+        return {}
+    until = time.monotonic() + max(0.0, timeout)
+    try:
+        con = sqlite3.connect(
+            f"{p.resolve().as_uri()}?mode=ro", uri=True, timeout=max(0.0, timeout)
+        )
+    except sqlite3.Error:
+        return None
+    try:
+        con.set_progress_handler(lambda: time.monotonic() > until, 2000)
+        rows = con.execute(
+            "SELECT ms.session_key, m.id, m.title FROM json_each(?) AS j "
+            "CROSS JOIN mission_sessions AS ms ON ms.session_key = j.value "
+            "CROSS JOIN missions AS m ON m.id = ms.mission_id WHERE ms.removed_at IS NULL",
+            (json.dumps(wanted),),
+        ).fetchall()
+        return {r[0]: {"id": r[1], "title": r[2]} for r in rows}
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+
+
 def sessions_barred_from_automation(*, path: Path | None = None) -> set[str]:
     """Session keys no action may be written for or delivered into, right now (#871).
 

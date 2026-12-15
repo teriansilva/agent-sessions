@@ -316,3 +316,12 @@
     padding: 6px 8px;
   }
 }
+
+/* The chosen folder (#2610): a full-width button that shows the path and wraps a long one. */
+.folderPick {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}

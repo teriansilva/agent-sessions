@@ -25,8 +25,13 @@ import type { Workflow, WorkflowChangePreview, WorkflowRemoved } from "../types/
 import auto from "../components/automations/automations.module.css";
 import styles from "../components/workflows/workflows.module.css";
 
-const PART_TONE = { done: "up", started: "degraded", todo: "idle" } as const;
-const PART_WORD = { done: "created", started: "started, not confirmed", todo: "not created yet" };
+const PART_TONE = { done: "up", started: "degraded", todo: "idle", skipped: "idle" } as const;
+const PART_WORD = {
+  done: "created",
+  started: "started, not confirmed",
+  todo: "not created yet",
+  skipped: "not needed",
+};
 
 function ChangeForm({ w, onSaved }: { w: Workflow; onSaved: (w: Workflow) => void }) {
   const defn = w.definition!;
@@ -409,7 +414,17 @@ export default function WorkflowDetail() {
                     </span>
                   </p>
                   <p className={auto.hint}>
-                    Files are in <span className={auto.mono}>{w.folder}</span>. At most{" "}
+                    {w.files ? (
+                      <span data-testid="workflow-where">
+                        Runs in <span className={auto.mono}>{w.folder}</span> (no project). Its
+                        files are in <span className={auto.mono}>{w.files}/</span>.
+                      </span>
+                    ) : (
+                      <>
+                        Files are in <span className={auto.mono}>{w.folder}</span>.
+                      </>
+                    )}{" "}
+                    At most{" "}
                     {w.limits.max_runs_per_day} runs a day; a run is stopped after{" "}
                     {w.limits.max_run_minutes} minutes; it pauses after {w.limits.pause_after_failures}{" "}
                     failures in a row.
@@ -476,7 +491,11 @@ export default function WorkflowDetail() {
             )}
             <li>
               <Led tone="up" />
-              <span>Kept: its project, its folder and files, its sessions and its reports.</span>
+              <span>
+                {w.files
+                  ? "Kept: the folder and everything in it, its sessions and its reports."
+                  : "Kept: its project, its folder and files, its sessions and its reports."}
+              </span>
             </li>
           </ul>
         </ConfirmDialog>

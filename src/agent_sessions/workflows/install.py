@@ -11,10 +11,17 @@ under an exclusive ``flock`` held from before a step's lookup until after its ou
 kernel releases that lock only when the worker finishes or its process dies, so there is no lease
 that could expire under a living worker.
 
-**Finding an object again.** Target stores mint their own ids, so a crash between a target's
-commit and the outcome row leaves an object the journal does not name. Each is found by the
-install's own key: the folder's name ends in the install's suffix, the project is the one that
-owns that folder, and the automation is the one whose action starts in that folder.
+**Finding an object again.** A crash between a target's commit and the outcome row leaves an
+object the journal does not name. Each is found by a key only this install has: the folder's name
+ends in the install's suffix, the project is the one that owns that folder, and the automation
+carries an id derived from the operation (`automation_id`), which the install chooses before it
+creates anything. The folder is never that key for an automation: a workflow can run in a folder
+the operator chose (#2610), which other automations may use too.
+
+**Where it runs.** By default the install creates a project with a folder of its own. With a
+chosen ``folder`` it creates neither: the folder must already pass the automation boundary
+(`automation_runner.folder_ok`), nothing in it is created or deleted by the install, and the
+run's instructions name a subfolder for the workflow's own files.
 
 **The first run** is launched at most once per install. A launch intent without an outcome is
 looked up in the automation's runs; when none is found it is reported as ``uncertain`` and never
@@ -34,7 +41,7 @@ import time
 
 from .. import automation_runner, automations_store, project_dirs, projects, sessionlock
 from .. import automations as model
-from . import manifest, store
+from . import manifest, notices, store
 
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 #: Words a client reads for a workflow whose automation is gone.
@@ -69,8 +76,38 @@ def workflow_id(request_id: str) -> str:
     return hashlib.sha256(request_id.encode()).hexdigest()[:16]
 
 
+def automation_id(wid: str) -> str:
+    """The id this install gives its automation. Derived from the operation, so a retry after a
+    crash finds the automation it made and never one that merely starts in the same folder."""
+    return hashlib.sha256(f"automation:{wid}".encode()).hexdigest()[:16]
+
+
 def _slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "workflow"
+
+
+def _files(title: str, wid: str) -> str:
+    """Where a workflow keeps its own files inside a folder it shares (relative to it)."""
+    return f"workflows/{_slug(title)}-{wid[:8]}"
+
+
+def _files_of(wf: dict) -> str:
+    """``""`` for a workflow with a folder of its own: its files are the folder's."""
+    return "" if wf["root"] else _files(wf["title"], wf["id"])
+
+
+#: Appended to the instructions of a workflow that runs in a folder the operator chose. The
+#: bundled instructions name their files "in this folder"; a shared folder gets them in one
+#: subfolder, so two workflows there never write the same `report.md`.
+_SHARED_FOLDER = """
+
+Where your files go:
+
+This workflow shares the current folder with other work. Wherever the instructions above name a
+file in this folder (for example `report.md`), use the subfolder `{files}/` instead, and create it
+when it is missing. You may read the other files in the current folder. Do not create, change or
+delete anything outside `{files}/`.
+"""
 
 
 # ---- what a definition needs --------------------------------------------------------------------
@@ -138,7 +175,11 @@ def _body(
     engine: str,
     folder: str,
     limits: dict,
+    files: str = "",
 ) -> dict:
+    text = manifest.render(instructions, defn, answers)
+    if files:
+        text += _SHARED_FOLDER.format(files=files)
     return {
         "name": defn.title,
         "trigger": {
@@ -154,7 +195,7 @@ def _body(
             # Off unless the bundled definition asks for it, which needs the operator's own
             # recorded approval for that definition (#2604). No bundled definition asks today.
             "bypass": bool(defn.unattended_tools),
-            "message": {"text": manifest.render(instructions, defn, answers)},
+            "message": {"text": text},
             "close_when_done": True,
         },
         "policy": {
@@ -163,6 +204,19 @@ def _body(
             "pause_after_failures": limits["pause_after_failures"],
         },
     }
+
+
+def _wf_body(wf: dict, defn: manifest.Definition, answers: dict | None = None) -> dict:
+    """The automation an installed workflow asks for, from its record."""
+    return _body(
+        defn,
+        wf["answers"] if answers is None else answers,
+        wf["instructions"],
+        wf["engine"],
+        wf["folder"],
+        wf["limits"],
+        _files_of(wf),
+    )
 
 
 def _scope(body: dict) -> tuple[dict, dict, list[str], str]:
@@ -210,6 +264,33 @@ def _resolve(body: dict) -> dict:
     engines = unattended_engines()
     missing = needs(defn, engines)
     wid = workflow_id(rid)
+    chosen = body.get("folder")
+    if chosen is not None:
+        if not isinstance(chosen, str) or not os.path.isabs(chosen) or "\x00" in chosen:
+            raise WorkflowError("folder must be an absolute path", 422)
+        chosen = os.path.normpath(chosen)
+        ok, why = automation_runner.folder_ok(chosen)
+        missing = [n for n in missing if n["code"] != "project_root"]
+        if not ok:
+            missing.append(
+                {
+                    "code": "folder",
+                    "title": why[:1].upper() + why[1:],
+                    "detail": "A workflow can only be set up in a folder inside your project "
+                    "folders.",
+                    "fix": "project_roots",
+                }
+            )
+        elif _taken(chosen, _files(defn.title, wid), wid):
+            missing.append(
+                {
+                    "code": "folder",
+                    "title": f"That folder already has {_files(defn.title, wid)}",
+                    "detail": "This setup did not make it, so its files could be someone "
+                    "else’s. Start the setup again, or choose another folder.",
+                    "fix": "",
+                }
+            )
     out: dict = {
         "definition": defn,
         "request_id": rid,
@@ -218,35 +299,74 @@ def _resolve(body: dict) -> dict:
         "run_now": run_now and defn.first_run,
         "engines": engines,
         "needs": missing,
+        "chosen": chosen,
     }
     if missing:
         return out
     engine = body.get("engine") or engines[0]["id"]
     if engine not in {e["id"] for e in engines}:
         raise WorkflowError("that agent can't run a workflow right now", 422)
-    root = project_dirs.project_roots()[0]
-    folder = os.path.join(root, f"{_slug(defn.title)}-{wid[:8]}")
-    automation = _body(defn, answers, defn.instructions, engine, folder, defn.limits)
+    if chosen is None:
+        root = project_dirs.project_roots()[0]
+        folder = os.path.join(root, f"{_slug(defn.title)}-{wid[:8]}")
+        files = ""
+        where = [f"Create a project “{defn.title}” in {folder}."]
+    else:
+        root, folder, files = "", chosen, _files(defn.title, wid)
+        where = [
+            f"Create no project. Use the folder {folder}.",
+            f"Keep this workflow’s own files in {files}/ inside it.",
+        ]
+    automation = _body(defn, answers, defn.instructions, engine, folder, defn.limits, files)
     config, _scope_, lines, scope_digest = _scope(automation)
+    if chosen is not None:
+        # The folder is where the session starts, not a confinement.
+        lines = [*lines, "A tool you allow can reach files outside this folder."]
     out.update(
         engine=engine,
         root=root,
         folder=folder,
+        files=files,
         automation=automation,
         config=config,
         scope_digest=scope_digest,
         lines=[
-            f"Create a project “{defn.title}” in {folder}.",
+            *where,
             *lines,
             _limit_line(defn.limits),
             *(["Run once now, then on its schedule."] if out["run_now"] else []),
         ],
-        inputs_digest=_digest(defn.digest, answers, engine, out["run_now"]),
+        inputs_digest=_digest(defn.digest, answers, engine, out["run_now"], *_chosen(chosen)),
         bound_digest=_digest(
-            defn.digest, answers, defn.instructions, engine, folder, scope_digest, out["run_now"]
+            defn.digest,
+            answers,
+            defn.instructions,
+            engine,
+            folder,
+            scope_digest,
+            out["run_now"],
+            *_chosen(chosen),
         ),
     )
     return out
+
+
+def _taken(folder: str, files: str, wid: str) -> bool:
+    """Whether the subfolder a workflow would keep its files in exists without this install
+    having started: a file, a link or a folder somebody else put there. The install never writes
+    into it, and never tells an agent to."""
+    if not os.path.lexists(os.path.join(folder, files)):
+        return False
+    with contextlib.suppress(store.StoreError):
+        store.get(wid)
+        return False  # this install began earlier; its own runs may have made the subfolder
+    return True
+
+
+def _chosen(folder: str | None) -> tuple:
+    """The digest parts a chosen folder adds. None for a project of its own, so the digests of
+    an install made before the choice existed are unchanged."""
+    return () if folder is None else ({"folder": folder},)
 
 
 def _preview_public(res: dict) -> dict:
@@ -262,7 +382,9 @@ def _preview_public(res: dict) -> dict:
     if not res["needs"]:
         out.update(
             engine=res["engine"],
-            project={"name": defn.title, "folder": res["folder"]},
+            project=None if res["chosen"] else {"name": defn.title, "folder": res["folder"]},
+            folder=res["folder"],
+            files=res["files"] or None,
             lines=res["lines"],
             bound_digest=res["bound_digest"],
         )
@@ -307,7 +429,20 @@ def _find_project(folder: str) -> str | None:
     return None
 
 
-def _find_automation(folder: str) -> dict | None:
+def _own_automation(wf: dict) -> dict | None:
+    """The automation this install created, when it exists: the one that carries the id derived
+    from the operation.
+
+    An install started by a build before #2610 let the store mint the id. Such an install is
+    found by the folder its action starts in, and only when that folder is exactly the one this
+    operation names for a project of its own (`<root>/<slug>-<id prefix>`), which no other
+    install is given. A chosen folder is never a key."""
+    with contextlib.suppress(automations_store.StoreError):
+        return automations_store.get(automation_id(wf["id"]))
+    folder = wf["folder"]
+    own = os.path.join(wf["root"], f"{_slug(wf['title'])}-{wf['id'][:8]}") if wf["root"] else ""
+    if folder != own:
+        return None
     for row in automations_store.list_all():
         action = (row.get("config") or {}).get("action") or {}
         if action.get("kind") == "start_session" and action.get("folder") == folder:
@@ -336,9 +471,19 @@ def _steps(wid: str) -> dict:
         journal = store.steps(wid)
         r = _routes()
 
-        # 1. The folder. Its name carries the install's suffix, so it is this install's own.
         folder = wf["folder"]
-        if journal.get("folder", {}).get("state") != "done":
+        own = bool(wf["root"])
+        if not own:
+            # A folder the operator chose: no folder and no project is created. It is checked
+            # again here, because it may have moved since the preview.
+            ok, why = automation_runner.folder_ok(folder)
+            if not ok:
+                raise WorkflowError(why, 409)
+            for step in ("folder", "project"):
+                store.skip(wid, step)
+
+        # 1. The folder. Its name carries the install's suffix, so it is this install's own.
+        if own and journal.get("folder", {}).get("state") != "done":
             if "folder" not in journal:
                 if os.path.lexists(folder):
                     # `create_project_dir` would reuse it. Without this install's intent row,
@@ -355,7 +500,7 @@ def _steps(wid: str) -> dict:
             store.done(wid, "folder", folder)
 
         # 2. The project: found again by its folder (a folder has at most one project).
-        if journal.get("project", {}).get("state") != "done":
+        if own and journal.get("project", {}).get("state") != "done":
             store.intend(wid, "project")
             pid = _find_project(folder)
             if pid is None:
@@ -364,15 +509,13 @@ def _steps(wid: str) -> dict:
             wf = store.update(wid, project_id=pid)
             store.done(wid, "project", pid)
 
-        # 3. The automation: found again by the folder its action starts in.
+        # 3. The automation: found again by the id this install chose for it.
         if journal.get("automation", {}).get("state") != "done":
             store.intend(wid, "automation")
-            row = _find_automation(folder)
+            row = _own_automation(wf)
             if row is None:
-                body = _body(
-                    defn, wf["answers"], wf["instructions"], wf["engine"], folder, wf["limits"]
-                )
-                row = automations_store.get(r._create(body)["id"])
+                made = r._create(_wf_body(wf, defn), aid=automation_id(wid))
+                row = automations_store.get(made["id"])
             _crash_point("automation:created")
             wf = store.update(wid, automation_id=row["id"], config_digest=_config_digest(row))
             store.done(wid, "automation", row["id"])
@@ -543,7 +686,10 @@ def _parts(wf: dict, journal: dict) -> list[dict]:
         if step == "first_run" and not wf["run_now"]:
             continue
         st = journal.get(step)
-        state = "done" if st and st["state"] == "done" else "started" if st else "todo"
+        if st and st["state"] == "skipped":
+            state = "skipped"
+        else:
+            state = "done" if st and st["state"] == "done" else "started" if st else "todo"
         out.append({"step": step, "label": _STEP_LABELS[step], "state": state})
     return out
 
@@ -563,9 +709,7 @@ def _drift(wf: dict, row: dict | None, defn: manifest.Definition | None) -> dict
         return None
     part = "automation"
     if defn is not None:
-        want = _body(
-            defn, wf["answers"], wf["instructions"], wf["engine"], wf["folder"], wf["limits"]
-        )
+        want = _wf_body(wf, defn)
         cfg = row["config"]
         if cfg["trigger"].get("cadence") != want["trigger"]["cadence"]:
             part = "schedule"
@@ -659,6 +803,8 @@ def _public(
         "project_id": wf["project_id"],
         "automation_id": wf["automation_id"] if row is not None else None,
         "folder": wf["folder"],
+        # Where its own files are when it shares its folder (relative to it); null otherwise.
+        "files": _files_of(wf) or None,
         "trigger": row["config"]["trigger"] if row and row.get("config") else None,
         "paused_reason": (row or {}).get("paused_reason") or "",
         "next_run_at": _next_run(row, now),
@@ -759,7 +905,7 @@ def _change(wid: str, body: dict) -> dict:
         answers = manifest.resolve_answers(defn, body.get("answers", {}))
     except manifest.AnswerError as e:
         raise WorkflowError(str(e), 422) from None
-    automation = _body(defn, answers, wf["instructions"], wf["engine"], wf["folder"], wf["limits"])
+    automation = _wf_body(wf, defn, answers)
     _config, _scope_, lines, scope_digest = _scope(automation)
     return {
         "wf": wf,
@@ -882,7 +1028,7 @@ def remove(wid: str) -> dict:
         active = None
         r = _routes()
         # An install that stopped before it recorded its automation may still have created one.
-        row = _find_automation(wf["folder"]) if not wf["automation_id"] else None
+        row = _own_automation(wf) if not wf["automation_id"] else None
         aid = wf["automation_id"] or (row["id"] if row else None)
         if aid:
             try:
@@ -922,6 +1068,36 @@ async def sweep_once(*, now: float | None = None) -> int:
     sweep's own reader); it never reads a finished run. A run is recorded as stopped once its
     worker is proved gone."""
     ts = time.time() if now is None else now
+    try:
+        return await _stop_overdue(ts)
+    finally:
+        # After this pass's stops are on record, and on every pass: a stop whose notice a crash
+        # or an unwritable bell left owed is announced now (#2627).
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(_announce_stops, ts)
+
+
+def _announce_stops(now: float) -> int:
+    """Announce every recorded stop that still owes its notice, then mark it. The stop is on
+    record first and the mark comes last, so a failure in between repeats the announcement, which
+    the bell admits once per run. A stop of a workflow that no longer exists is marked and not
+    announced. Blocking."""
+    said = 0
+    for stop in store.unnoticed_stops(now=now):
+        try:
+            wf = store.get(stop["workflow_id"])
+        except store.NotFound:
+            wf = None
+        if wf is not None and wf["state"] == "ready":
+            try:
+                said += 1 if notices.stopped(wf, stop["run_id"], stop["detail"]) else 0
+            except Exception:  # noqa: BLE001, S112 — not marked, so the next pass tries again
+                continue
+        store.mark_stop_noticed(stop["run_id"], now=now)
+    return said
+
+
+async def _stop_overdue(ts: float) -> int:
     wfs = await asyncio.to_thread(store.by_automation)
     if not wfs:
         return 0

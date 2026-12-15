@@ -4,12 +4,67 @@
  *  The view adds the class word over the title (`kind`) and the long Open label, and draws a member
  *  the bell no longer holds from its dispatch snapshot (`gone`): no read state, no ✕, its own Open
  *  intact, stamped "No longer in the bell". */
-import { ArrowRight, X } from "lucide-react";
+import {
+  ArrowRight,
+  Flag,
+  Link2,
+  Radio,
+  Repeat,
+  SquareTerminal,
+  Workflow,
+  X,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { engineBadge, relTime } from "../../lib/format";
+import type { NotificationSource } from "../../types/api";
 import styles from "./NotificationBell.module.css";
+
+const SOURCE_ICON = {
+  workflow: Workflow,
+  mission: Flag,
+  session: SquareTerminal,
+  automation: Repeat,
+  hq: Radio,
+  instance: Link2,
+} as const;
+
+/** Where the row came from (#2627), first in the row's foot: the kind word, then the name. A
+ *  LINK only when the source has a page of its own and Open goes somewhere else; a source that
+ *  is gone (a removed workflow) keeps its name, is stamped and is never a link. */
+function SourceChip({ source, open }: { source: NotificationSource; open: string }) {
+  const Icon = SOURCE_ICON[source.kind as keyof typeof SOURCE_ICON];
+  const body = (
+    <>
+      {Icon ? <Icon size={13} aria-hidden="true" /> : null}
+      <span className={styles.srcKind}>{source.label}</span>
+      {source.name ? <span className={styles.srcName}>{source.name}</span> : null}
+      {source.gone ? <span className="nj-stamp">removed</span> : null}
+    </>
+  );
+  if (source.link && !source.gone && source.link !== open)
+    return (
+      <Link
+        className={`${styles.src} ${styles.srcLink}`}
+        to={source.link}
+        data-testid="notification-source"
+        data-kind={source.kind}
+        aria-label={`${source.label}${source.name ? ` ${source.name}` : ""}`}
+      >
+        {body}
+      </Link>
+    );
+  return (
+    <span
+      className={`${styles.src} ${source.gone ? styles.srcGone : ""}`}
+      data-testid="notification-source"
+      data-kind={source.kind}
+    >
+      {body}
+    </span>
+  );
+}
 
 export function NotificationRow({
   title,
@@ -22,6 +77,7 @@ export function NotificationRow({
   member = false,
   gone = false,
   kind,
+  source,
   open,
   openText = "Open",
   onOpen,
@@ -42,6 +98,8 @@ export function NotificationRow({
   gone?: boolean;
   /** The class word over the title (the view). */
   kind?: ReactNode;
+  /** Where the row came from (#2627); absent on a row drawn from a dispatch's snapshot. */
+  source?: NotificationSource;
   /** The row's Open target; "" draws no Open. */
   open: string;
   openText?: string;
@@ -83,6 +141,7 @@ export function NotificationRow({
       {reason ? <div className={styles.reason}>{reason}</div> : null}
       {extra}
       <div className={styles.foot}>
+        {source ? <SourceChip source={source} open={open} /> : null}
         {project ? <span className={styles.proj}>{project}</span> : null}
         {engine ? (
           <span className={styles.eng} aria-hidden="true">

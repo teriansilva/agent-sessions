@@ -774,11 +774,21 @@ def source_of(aid: str, config: dict | None) -> str | None:
     return trig.get("webhook_id")
 
 
-def create(config: dict, pins: dict, *, now: float | None = None) -> dict:
+_AID_RE = re.compile(r"^[0-9a-f]{16}$")
+
+
+def create(config: dict, pins: dict, *, now: float | None = None, aid: str | None = None) -> dict:
+    """``aid`` lets a caller choose the id, so it can find what it created after a crash (a
+    workflow install, #2610). An id that exists is refused: the caller looks first."""
     ts = time.time() if now is None else now
-    aid = uuid.uuid4().hex[:16]
+    if aid is None:
+        aid = uuid.uuid4().hex[:16]
+    elif not _AID_RE.fullmatch(aid):
+        raise ValueError(f"not an automation id: {aid!r}")  # a bug
     with _tx() as con:
         _check_webhook_ref(con, config)
+        if con.execute("SELECT 1 FROM automations WHERE id=?", (aid,)).fetchone() is not None:
+            raise StoreError("an automation with this id already exists", status=409)
         n = con.execute("SELECT COUNT(*) FROM automations").fetchone()[0]
         if n >= AUTOMATIONS_MAX:
             raise StoreError(f"at most {AUTOMATIONS_MAX} automations", status=409)
@@ -2253,6 +2263,68 @@ def launched_session_keys() -> set[str]:
     finally:
         con.close()
     return {r[0] for r in rows}
+
+
+def _read_only(timeout: float) -> sqlite3.Connection | None:
+    """A read-only connection that never creates, migrates or backs up. ``timeout`` seconds is
+    the whole budget of what is read through it: the wait for a locked store AND the query's own
+    work (a progress handler interrupts a query that is still running when it is spent). ``None``
+    when the store can't be opened."""
+    until = time.monotonic() + max(0.0, timeout)
+    try:
+        con = sqlite3.connect(
+            f"{db_path().resolve().as_uri()}?mode=ro", uri=True, timeout=max(0.0, timeout)
+        )
+    except sqlite3.Error:
+        return None
+    con.set_progress_handler(lambda: time.monotonic() > until, 2000)
+    return con
+
+
+def origins_for(keys, *, timeout: float = 1.0) -> dict[str, dict] | None:
+    """``session key -> {"automation_id", "run_id"}`` for those of ``keys`` an automation launched
+    (#2627): what a notification's source is decided from. ``None`` when the store exists but can't
+    be read within ``timeout``. The same read-only, one-probe-per-key query as
+    :func:`launched_among`, so the cost follows the keys asked and never the table's history."""
+    wanted = list(dict.fromkeys(k for k in keys if isinstance(k, str) and k))
+    if not wanted or not db_path().exists():
+        return {}
+    con = _read_only(timeout)
+    if con is None:
+        return None
+    try:
+        rows = con.execute(
+            "SELECT o.key, o.automation_id, o.run_id FROM json_each(?) AS j "
+            "CROSS JOIN automation_origins AS o ON o.key = j.value WHERE o.kind = 'session'",
+            (json.dumps(wanted),),
+        ).fetchall()
+        return {r[0]: {"automation_id": r[1], "run_id": r[2]} for r in rows}
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+
+
+def names_for(ids, *, timeout: float = 1.0) -> dict[str, str] | None:
+    """``automation id -> name`` for those of ``ids`` that exist (#2627): one primary-key probe
+    per id asked, read-only. ``None`` when the store can't be read within ``timeout``."""
+    wanted = list(dict.fromkeys(i for i in ids if isinstance(i, str) and i))
+    if not wanted or not db_path().exists():
+        return {}
+    con = _read_only(timeout)
+    if con is None:
+        return None
+    try:
+        rows = con.execute(
+            "SELECT a.id, a.name FROM json_each(?) AS j CROSS JOIN automations AS a "
+            "ON a.id = j.value",
+            (json.dumps(wanted),),
+        ).fetchall()
+        return {r[0]: r[1] or "" for r in rows}
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
 
 
 def launched_among(keys) -> set[str] | None:

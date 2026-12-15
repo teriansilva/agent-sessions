@@ -604,7 +604,10 @@ def test_needs_you_rows_carry_their_episode_tag(hq, monkeypatch):
         "episode",
         "tag",
         "activity_at",
+        "source",
     }
+    # Where it came from (#2627) is a kind, an id and a name from server records, never text.
+    assert row["source"] == {"kind": "session", "id": "", "name": ""}
     assert list(doc()["member_of"]) == [row["tag"]]
 
 

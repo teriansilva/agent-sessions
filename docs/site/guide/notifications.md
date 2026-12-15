@@ -34,6 +34,44 @@ or when either arrives: see [HQ → Dispatches](/guide/hq#dispatches). **All not
 foot of the bell opens [HQ → Notifications](/guide/hq#notifications), the whole list with HQ's lines
 in place and filters for unread, needs you, escalations and automations.
 
+## Where a notification comes from
+
+Every row names its source, first in its foot: **Workflow**, **Mission** or **Session** with the
+name, and for the rest **Automation**, **HQ**, **Paired instance** or **BattleLab**. BattleLab
+decides it from its own records (which automation started the session, which mission holds it),
+never from the title and never from anything an agent wrote.
+
+When the source has a page of its own and **Open** goes somewhere else, the source is a link: a
+workflow run's session that asks you something opens with **Open**, and its workflow with the
+source. A workflow you removed since keeps its name on the row, marked *removed*, without a link.
+
+A push says the same in its second line: `Workflow · Watch a price`, `Mission · Ship the
+importer`, or `Session · <project>`. A copy sent to your messenger
+([your own Telegram, Matrix or mail](/guide/hq#notifications-to-your-own-telegram-matrix-or-mail)) names it after what happened, for example
+`Asks you a question · Workflow Watch a price`. A session is named there by the word *Session*
+only: its title is never sent to a messenger. A name that holds one of your stored secrets, or
+looks like a credential, is left out everywhere and the kind stays.
+
+## What a workflow tells you
+
+A [workflow](/guide/workflows) speaks through the same bell:
+
+| What happened | Row | Push | Goes away |
+|---|---|---|---|
+| A run failed | *Workflow failed: name*, with the reason | once per run of failures | when a later run succeeds |
+| It paused itself after failed runs in a row | *Workflow paused: name* | once | when a later run succeeds |
+| A run was stopped at its time limit | *Workflow run stopped: name* | once, until you dismiss it or a run finishes | when a later run finishes |
+| A run finished and reported a result | *Workflow finished: name* | **never** | replaced by the next one |
+| Its session needs you | the session's own row, named as the workflow's | as for any session, below | as for any session |
+
+A run that finishes sends no push and does not count toward the bell's badge: the row is there
+when you look, and the next finished run replaces it. A workflow that overruns its time limit on
+every run tells your device once, not every time. The words in these rows are fixed; what the
+agent reported is on the workflow's page, not in the notification.
+
+Messages cannot be sent to a room or a group where other people read them. A copy goes to one
+private destination per messenger.
+
 ## Sessions that need you
 
 For a session no mission holds, there is exactly **one** notification per time it starts needing
@@ -112,5 +150,5 @@ events — the exact failure the dedupe exists to prevent.
 :::
 
 ::: info Verified against
-Commit `218cf3a` — `src/agent_sessions/notifications.py § NOTIFY_MAX, TITLE_MAX, BODY_MAX, assert_pushable_endpoint, retire_for_actions`; #1086 Phase 4 — `notifications.py § sync_needs_you, KIND_REASON, episode_tag`, `needs_you_notify.py`, `webpush.py § build_payload, CLOSE_MAX`, `web/src/swPush.ts`.
+#2627 — `notify_source.py § Lookup, DEADLINE_S, safe_name, push_line, copy_label`, `workflows/notices.py`, `notifications.py § add(source), push_body`. Commit `218cf3a` — `src/agent_sessions/notifications.py § NOTIFY_MAX, TITLE_MAX, BODY_MAX, assert_pushable_endpoint, retire_for_actions`; #1086 Phase 4 — `notifications.py § sync_needs_you, KIND_REASON, episode_tag`, `needs_you_notify.py`, `webpush.py § build_payload, CLOSE_MAX`, `web/src/swPush.ts`.
 :::

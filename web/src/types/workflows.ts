@@ -61,7 +61,11 @@ export interface WorkflowPreview {
   engines: WorkflowEngine[];
   run_now: boolean;
   engine?: string;
-  project?: { name: string; folder: string };
+  /** The project it would create; null when it runs in a folder you chose (#2610). */
+  project?: { name: string; folder: string } | null;
+  folder?: string;
+  /** Where its own files go inside a chosen folder (relative to it); null in its own project. */
+  files?: string | null;
   lines?: string[];
   bound_digest?: string;
 }
@@ -99,7 +103,7 @@ export interface WorkflowDrift {
 export interface WorkflowPart {
   step: string;
   label: string;
-  state: "done" | "started" | "todo";
+  state: "done" | "started" | "todo" | "skipped";
 }
 
 export interface Workflow {
@@ -113,6 +117,8 @@ export interface Workflow {
   project_id: string | null;
   automation_id: string | null;
   folder: string;
+  /** Set when it runs in a folder you chose, without a project: its own subfolder there. */
+  files?: string | null;
   trigger: Trigger | null;
   paused_reason: string;
   next_run_at: number | null;

@@ -813,6 +813,27 @@ export interface PulseNotification {
   dispatch?: { id: string; line: string; by: string; bundled: number; tag?: string };
   /** The HQ conversation this row is about (#2103): its Open goes there. A conversation id. */
   hq_conversation?: string;
+  /** Where the row came from (#2627): decided by the server from its own records, never from
+   *  the title. `label` is the kind word to show, `link` the source's own page ("" when it has
+   *  none), `gone` a workflow that was removed since. */
+  source?: NotificationSource;
+}
+
+export interface NotificationSource {
+  kind:
+    | "workflow"
+    | "mission"
+    | "session"
+    | "automation"
+    | "hq"
+    | "instance"
+    | "battlelab"
+    | (string & {});
+  id: string;
+  name: string;
+  label: string;
+  link: string;
+  gone: boolean;
 }
 
 /** One event in a dispatch (#1837): the row's fixed text and Open target, as announced. */

@@ -14,7 +14,7 @@ import { WORKFLOWS_ADD_PATH, WORKFLOWS_PATH, workflowPath, workflowSetupPath } f
 import { mockAutomations } from "./automations";
 import { animationsSettled } from "./nightjarShell";
 import { ROSTER, mockRoster } from "./roster";
-import { NEEDS, PRICE, mockWorkflows, workflow, type FakeWorkflow } from "./workflows";
+import { NEEDS, PRICE, REFUSED_FOLDER, mockWorkflows, workflow, type FakeWorkflow } from "./workflows";
 
 const API = ROSTER.engines.find((e) => e.runtime === "api" && (e.status ?? "active") === "active")!.id;
 
@@ -167,6 +167,130 @@ test("from the empty page: three answers, one confirmation, then the row with it
   await targetsAndOverflow(page, '[data-testid="workflows-page"]');
 });
 
+/** The folder picker reads `/api/fs/dirs`; it answers with one folder per path asked for. */
+async function mockFolders(page: Page) {
+  await page.route("**/api/fs/dirs**", (r) => {
+    const path = new URL(r.request().url()).searchParams.get("path") || "/home/operator";
+    const dirs =
+      path === "/home/operator"
+        ? [
+            { name: "projects", path: "/home/operator/projects" },
+            { name: "Documents", path: "/home/operator/Documents" },
+          ]
+        : path === "/home/operator/projects"
+          ? [{ name: "home-lab", path: "/home/operator/projects/home-lab" }]
+          : path === "/home/operator/Documents"
+            ? [{ name: "tax", path: REFUSED_FOLDER }]
+            : [];
+    return r.fulfill({ json: { home: "/home/operator", path, dirs } });
+  });
+}
+
+async function pickFolder(page: Page, names: string[]) {
+  await page.getByTestId("workflow-setup-folder").click();
+  const dialog = page.getByRole("dialog");
+  // It opens at the folder chosen before: start from home either way.
+  await dialog.getByRole("button", { name: "Home", exact: true }).click();
+  for (const name of names) await dialog.locator("li").getByRole("button", { name, exact: true }).click();
+  await dialog.getByRole("button", { name: /^Select / }).click();
+  await expect(dialog).toBeHidden();
+}
+
+test("a workflow set up in a folder you choose creates no project and says where its files go (#2610)", async ({ page }) => {
+  const fake = await setup(page);
+  await mockFolders(page);
+  await page.goto(workflowSetupPath(PRICE.id));
+  await fillPrice(page);
+  const where = page.getByTestId("workflow-setup-where");
+  await expect(where.getByRole("button", { name: "A new project" })).toHaveAttribute("aria-pressed", "true");
+  // The default sends no folder.
+  expect(fake.requests.filter((r) => r.path === "/preview").every((r) => !("folder" in r.body!))).toBe(true);
+
+  await where.getByRole("button", { name: "A folder, no project" }).click();
+  // Until a folder is chosen nothing can be confirmed, and the page says what is missing.
+  await expect(page.getByTestId("workflow-setup-missing")).toHaveText("Choose a folder to see what it will do.");
+  await expect(page.getByTestId("workflow-setup-confirm")).toBeDisabled();
+  await targetsAndOverflow(page, '[data-testid="workflow-setup-page"]');
+
+  await pickFolder(page, ["projects", "home-lab"]);
+  await expect(page.getByTestId("workflow-setup-folder")).toHaveText("/home/operator/projects/home-lab");
+  const lines = page.getByTestId("workflow-setup-lines");
+  await expect(lines).toHaveAttribute("data-current", "true");
+  await expect(lines).toContainText("Create no project. Use the folder /home/operator/projects/home-lab.");
+  await expect(lines).toContainText("workflows/watch-a-price-0000beef/ inside it");
+  await expect(lines).toContainText("A tool you allow can reach files outside this folder.");
+  await expect(lines).toContainText("A run is stopped after 30 minutes. Tokens per run are not limited.");
+  await targetsAndOverflow(page, '[data-testid="workflow-setup-page"]');
+
+  await page.getByTestId("workflow-setup-confirm").click();
+  await expect(page.getByTestId("workflow-page")).toHaveAttribute("data-status", "on");
+  const sent = fake.requests.filter((r) => r.method === "POST" && r.path === "");
+  expect(sent).toHaveLength(1);
+  expect(sent[0].body).toMatchObject({ folder: "/home/operator/projects/home-lab", consent: true });
+  const whereLine = page.getByTestId("workflow-where");
+  await expect(whereLine).toContainText("Runs in /home/operator/projects/home-lab (no project).");
+  await expect(whereLine).toContainText("Its files are in workflows/watch-a-price-0000beef/.");
+  await targetsAndOverflow(page, '[data-testid="workflow-page"]');
+
+  await page.getByTestId("workflow-remove").click();
+  const dialog = page.getByTestId("workflow-remove-dialog");
+  await expect(dialog).toContainText("Kept: the folder and everything in it, its sessions and its reports.");
+  await expect(dialog).not.toContainText("its project");
+});
+
+test("creating a folder in the picker never confirms the setup (#2610)", async ({ page }) => {
+  const fake = await setup(page);
+  await mockFolders(page);
+  let made = 0;
+  await page.route("**/api/fs/mkdir", async (r) => {
+    made += 1;
+    await r.fulfill({ json: { path: `/home/operator/${(r.request().postDataJSON() as { name: string }).name}` } });
+  });
+  await page.goto(workflowSetupPath(PRICE.id));
+  await fillPrice(page);
+  await page.getByTestId("workflow-setup-where").getByRole("button", { name: "A folder, no project" }).click();
+  await pickFolder(page, ["projects", "home-lab"]);
+  // The lines are read and the confirmation is live: a submit that reached the form would install.
+  await expect(page.getByTestId("workflow-setup-confirm")).toBeEnabled();
+  await page.getByTestId("workflow-setup-folder").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("New folder name").fill("elsewhere");
+  await dialog.getByLabel("New folder name").press("Enter");
+  await expect.poll(() => made).toBe(1);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("workflow-setup-form")).toBeVisible();
+  expect(fake.requests.filter((r) => r.method === "POST" && r.path === "")).toHaveLength(0);
+  expect(fake.workflows).toHaveLength(0);
+});
+
+test("a folder that can't be used says why in place, and another folder can be chosen (#2610)", async ({ page }) => {
+  const fake = await setup(page);
+  await mockFolders(page);
+  await page.goto(workflowSetupPath(PRICE.id));
+  await fillPrice(page);
+  await page.getByTestId("workflow-setup-where").getByRole("button", { name: "A folder, no project" }).click();
+  await pickFolder(page, ["Documents", "tax"]);
+  const need = page.locator('[data-testid="workflow-needs"] [data-need="folder"]');
+  await expect(need).toContainText("That folder is outside your project folders");
+  await expect(need).toContainText("A workflow can only be set up in a folder inside your project folders.");
+  await expect(need.getByRole("link", { name: "Choose a projects folder" })).toBeVisible();
+  // The form stays: the answers are kept and nothing can be confirmed.
+  await expect(page.getByTestId("wf-q-targets")).toHaveValue("https://shop.example/gpu\ngpu 5080");
+  await expect(page.getByTestId("workflow-setup-confirm")).toBeDisabled();
+  await expect(page.getByTestId("workflow-setup-lines")).toHaveCount(0);
+  await targetsAndOverflow(page, '[data-testid="workflow-setup-page"]');
+
+  await pickFolder(page, ["projects", "home-lab"]);
+  await expect(page.getByTestId("workflow-setup-lines")).toContainText("Create no project.");
+  await expect(page.getByTestId("workflow-setup-confirm")).toBeEnabled();
+  // Back to a project of its own: the folder is no longer sent.
+  await page.getByTestId("workflow-setup-where").getByRole("button", { name: "A new project" }).click();
+  await expect(page.getByTestId("workflow-setup-lines")).toContainText("Create a project");
+  expect("folder" in fake.requests.filter((r) => r.path === "/preview").at(-1)!.body!).toBe(false);
+  expect(fake.requests.filter((r) => r.method === "POST" && r.path === "")).toHaveLength(0);
+});
+
 test("a double click on the confirmation creates one workflow (#2604)", async ({ page }) => {
   const fake = await setup(page);
   fake.installDelayMs = 400;
@@ -207,7 +331,7 @@ test("an install refused for good offers a new setup instead of a dead end (#262
   expect(ids[2]).not.toBe(ids[0]);
 });
 
-test("the setup form's focus order is its questions, then Advanced, Back and the confirmation (#2604)", async ({ page }, info) => {
+test("the setup form's focus order is its questions, where it runs, then Advanced, Back and the confirmation (#2604)", async ({ page }, info) => {
   test.skip(info.project.name === "mobile", "Tab order is a keyboard matter");
   await setup(page);
   await page.goto(workflowSetupPath(PRICE.id));
@@ -216,7 +340,7 @@ test("the setup form's focus order is its questions, then Advanced, Back and the
   await page.getByTestId("wf-q-targets").focus();
   // A time input is several stops of its own (hours, minutes): each control is counted once.
   const order: string[] = [];
-  for (let i = 0; i < 14 && order.at(-1) !== "workflow-setup-confirm"; i++) {
+  for (let i = 0; i < 16 && order.at(-1) !== "workflow-setup-confirm"; i++) {
     await page.keyboard.press("Tab");
     const at = await page.evaluate(() => {
       const el = document.activeElement as HTMLElement;
@@ -228,6 +352,8 @@ test("the setup form's focus order is its questions, then Advanced, Back and the
     "wf-q-when-every",
     "wf-q-when-time",
     "wf-q-drop",
+    "A new project",
+    "A folder, no project",
     "workflow-setup-advanced",
     "Back",
     "workflow-setup-confirm",

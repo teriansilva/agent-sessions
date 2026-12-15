@@ -31,7 +31,7 @@ import logging
 import os
 import threading
 
-from . import hq_dispatch, needs_you, notifications, prefs, webpush
+from . import hq_dispatch, needs_you, notifications, notify_source, prefs, webpush
 
 log = logging.getLogger("agent_sessions.needs_you_notify")
 
@@ -123,6 +123,13 @@ def _sync_locked(opened: list[dict], fenced: list[str]) -> dict:
             return {"skipped": "unavailable"}
         current = {r["id"]: _facts(r) for r in out.get("rows") or []}
         keep = set(out.get("needs_you_ids") or []) - set(current)
+        # Where each one came from (#2627): a workflow run's session is announced as the
+        # workflow's. Resolved here, before the bell's lock, from one read per store; a failure
+        # leaves the rows unnamed and changes nothing else.
+        if current:
+            with contextlib.suppress(Exception):
+                for sid, src in notify_source.resolve_sessions(list(current)).items():
+                    current[sid]["source"] = src
     push = bool(notifications.list_subscriptions())
     try:
         res = notifications.sync_needs_you(
@@ -167,7 +174,7 @@ def _deliver(res: dict, push: bool) -> None:
         batch = webpush.fit_close(
             pending,
             title=rec.get("title", ""),
-            project=rec.get("project", ""),
+            project=notifications.push_body(rec),
             url=notifications._link(rec),
             tag=str(rec.get("tag") or ""),
         )

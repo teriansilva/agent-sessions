@@ -519,6 +519,13 @@ def _changed(rep: dict | None) -> None:
         needs_you_notify.poke()
     if rep is None:
         return
+    if rep.get("state") == "done":
+        # A workflow run that says it is done leaves one quiet bell row (#2627). Fixed words:
+        # the report's own text never reaches a row or a push.
+        with contextlib.suppress(Exception):
+            from .workflows import notices
+
+            notices.report_done(rep)
     with contextlib.suppress(Exception):
         from . import mission_supervisor_loop
 

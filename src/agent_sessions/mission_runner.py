@@ -160,6 +160,8 @@ def _notify(mission_id: str, title: str, step_id: str, extra: dict) -> None:
         return
     reasons = extra.get("reasons") or []
     moved = _plan_moved_to(reasons)
+    # The row names its mission (#2627): ids and the mission's own title.
+    source = {"kind": "mission", "id": mission_id, "name": title}
     try:
         if moved is not None:
             key = plan_notice_key(approval_id, moved)
@@ -172,6 +174,7 @@ def _notify(mission_id: str, title: str, step_id: str, extra: dict) -> None:
                 action_id=key,
                 once=True,  # one push per approval and revision, ever: its tag is never reused
                 tag=notifications.mission_episode_tag(key),
+                source=source,
             )
         else:
             key = notice_key(approval_id, change)
@@ -183,6 +186,7 @@ def _notify(mission_id: str, title: str, step_id: str, extra: dict) -> None:
                 reason=f"{step_id}: {mission_approval.class_text(reasons)}",
                 action_id=key,
                 tag=notifications.mission_episode_tag(key),
+                source=source,
             )
         if rec is None:
             return

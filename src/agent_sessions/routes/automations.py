@@ -321,11 +321,11 @@ def public_run(r: dict) -> dict:
 # ---- operations (blocking; each runs off the event loop) ----------------------------------------
 
 
-def _create(body: dict) -> dict:
+def _create(body: dict, *, aid: str | None = None) -> dict:
     now = time.time()
     config = model.validate_config(body, now=now)
     automation_runner.check_save(config)
-    row = store.create(config, model.compute_pins(config), now=now)
+    row = store.create(config, model.compute_pins(config), now=now, aid=aid)
     return _with_new_secret(public(row), row["id"], config)
 
 

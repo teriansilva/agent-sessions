@@ -554,6 +554,7 @@ def notify_sync(mission_id: str) -> int:
                 once=True,
                 # Its own never-reused device tag (#2154): its retraction closes exactly it.
                 tag=notifications.mission_episode_tag(key),
+                source={"kind": "mission", "id": mission_id, "name": title},
             )
             if row:
                 notifications.push(row)
@@ -716,6 +717,7 @@ def notify_blocked_sync(mission_id: str) -> int:
             action_id=b["key"],
             once=True,
             tag=notifications.mission_episode_tag(b["key"]),
+            source={"kind": "mission", "id": mission_id, "name": title},
         )
         if row:
             notifications.push(row)

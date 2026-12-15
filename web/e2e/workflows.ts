@@ -110,16 +110,30 @@ function cadence(when: string): Json {
   return { kind: "daily", time: a };
 }
 
+/** A folder the fake refuses, the way the server refuses one outside the project folders. */
+export const REFUSED_FOLDER = "/home/operator/Documents/tax";
+const filesOf = (defn: { id: string }) => `workflows/${defn.id}-0000beef`;
+const FOLDER_NEED = {
+  code: "folder",
+  title: "That folder is outside your project folders",
+  detail: "A workflow can only be set up in a folder inside your project folders.",
+  fix: "project_roots",
+};
+
 function lines(defn: typeof PRICE, body: Json): string[] {
   const answers = (body.answers ?? {}) as Json;
   const when = String(answers.when ?? defn.questions[1].default);
   const c = cadence(when);
   const words =
     c.kind === "interval" ? "Every 1 hours" : c.kind === "weekly" ? `Every ${a(c)} at ${c.time}` : `Every day at ${c.time}`;
+  const folder = typeof body.folder === "string" ? body.folder : "";
   return [
-    `Create a project “${defn.title}” in /home/operator/projects/${defn.id}-0000beef.`,
-    `Start a session: Claude Code (API), in that folder. ${words}.`,
+    ...(folder
+      ? [`Create no project. Use the folder ${folder}.`, `Keep this workflow’s own files in ${filesOf(defn)}/ inside it.`]
+      : [`Create a project “${defn.title}” in /home/operator/projects/${defn.id}-0000beef.`]),
+    `Start a session: Claude Code (API), in ${folder || "that folder"}. ${words}.`,
     "The session asks before it uses a tool. Permission bypass: off.",
+    ...(folder ? ["A tool you allow can reach files outside this folder."] : []),
     `At most ${defn.limits.max_runs_per_day} runs a day. It pauses after 3 failures in a row. A run is stopped after 30 minutes. Tokens per run are not limited.`,
     ...(body.run_now === false ? [] : ["Run once now, then on its schedule."]),
   ];
@@ -128,7 +142,7 @@ const a = (c: Json) => String((c.days as string[])[0]);
 
 /** The digest the fake binds a preview to: everything the confirmation covers, as text. */
 const digest = (body: Json) =>
-  `d-${JSON.stringify([body.definition_id, body.answers, body.engine ?? "", body.run_now ?? true])}`;
+  `d-${JSON.stringify([body.definition_id, body.answers, body.engine ?? "", body.run_now ?? true, body.folder ?? ""])}`;
 
 export interface WorkflowFake {
   workflows: FakeWorkflow[];
@@ -173,8 +187,9 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
     const now = Math.floor(Date.now() / 1000);
     const preview = (b: Json) => {
       const defn = defs.find((d) => d.id === b.definition_id)!;
-      const needs = [...fake.needs, ...fake.previewNeeds];
+      const needs = b.folder === REFUSED_FOLDER ? [FOLDER_NEED] : [...fake.needs, ...fake.previewNeeds];
       const ready = needs.length === 0;
+      const folder = typeof b.folder === "string" ? b.folder : "";
       return {
         definition: defn,
         answers: b.answers,
@@ -185,7 +200,9 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
         ...(ready
           ? {
               engine: "claude-api",
-              project: { name: defn.title, folder: `/home/operator/projects/${defn.id}-0000beef` },
+              project: folder ? null : { name: defn.title, folder: `/home/operator/projects/${defn.id}-0000beef` },
+              folder: folder || `/home/operator/projects/${defn.id}-0000beef`,
+              files: folder ? filesOf(defn) : null,
               lines: lines(defn as typeof PRICE, b),
               bound_digest: digest(b),
             }
@@ -233,6 +250,7 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
           title: defn.title,
           definition: defn,
           answers,
+          ...(typeof b.folder === "string" ? { project_id: null, folder: b.folder, files: filesOf(defn) } : {}),
           trigger: { kind: "schedule", cadence: cadence(String(answers.when ?? "daily 08:00")), tz: "Europe/Berlin" },
           first_run: runNow ? "started" : "",
           latest: runNow

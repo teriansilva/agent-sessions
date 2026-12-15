@@ -337,6 +337,7 @@ export function NotificationBell() {
                 project={peer || notice ? undefined : n.project}
                 testId={peer ? "bell-peer-suggestion" : notice ? "bell-peer-notice" : undefined}
                 engine={n.engine}
+                source={n.source}
                 ts={n.ts}
                 unread={!n.read}
                 arrived={arrived.has(n.id)}
