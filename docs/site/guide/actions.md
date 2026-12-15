@@ -2,9 +2,12 @@
 
 An **action** is one step an automation can take: start a session, message a session, run a review
 loop, tell HQ, start a mission, send a message through a messenger you set up, or run a command or
-a script on this machine. **Library → Actions** shows every action BattleLab has, so you
-can see what each one does, how far it reaches and what it needs before you build an
+a script on this machine. The **Actions** list (`/library/actions`) shows every action BattleLab
+has, so you can see what each one does, how far it reaches and what it needs before you build an
 [automation](/guide/automations) around it.
+
+The list has no menu entry of its own: open it with **See all actions** in the automation wizard's
+**What** step (under **Workflows → Automations**), or by its address.
 
 Nothing on this page runs anything. An automation runs an action only after you approve it, and the
 wizard's **What** step picks from this same list.
@@ -137,7 +140,7 @@ with the old secret.) A new address gets a new secret when you save.
 ## Publish an artifact
 
 **What it is for.** Putting a file or a small site that a project produces (a nightly report, a
-build's coverage page) at a stable artifact link (Library → Artifacts) you can open from anywhere.
+build's coverage page) at a stable artifact link (Workflows → Reports) you can open from anywhere.
 
 **What you pick.**
 

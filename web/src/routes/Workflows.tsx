@@ -19,7 +19,7 @@ import {
   artifactPath,
   workflowPath,
 } from "../lib/routes";
-import { resultLine, scheduleLine, statusWord } from "../lib/workflows";
+import { resultLine, runState, scheduleLine, statusWord } from "../lib/workflows";
 import type { Workflow, WorkflowDefinitions } from "../types/workflows";
 import auto from "../components/automations/automations.module.css";
 import styles from "../components/workflows/workflows.module.css";
@@ -37,7 +37,12 @@ function Row({
   const [error, setError] = useState("");
   const { word, tone } = statusWord(w.status);
   const session = w.latest?.session_key ? sessionPathFromKey(w.latest.session_key) : null;
-  const warn = w.status !== "on" || w.latest?.result_class === "failed" || w.first_run === "uncertain";
+  const state = runState(w);
+  const warn =
+    w.status !== "on" ||
+    w.latest?.result_class === "failed" ||
+    w.first_run === "uncertain" ||
+    (state !== null && state !== "running");
   const line = scheduleLine(w, nowS);
   const result = resultLine(w);
   const run = () => {
@@ -196,7 +201,7 @@ export default function Workflows() {
             <div className={auto.headText}>
               <span className={`nj-kicker ${auto.kicker}`}>
                 <span className="nj-notch" aria-hidden="true" />
-                Library // <b>Workflows</b>
+                Workflows // <b>Yours</b>
               </span>
               <h1 id="workflows-title" className={auto.title}>
                 Workflows

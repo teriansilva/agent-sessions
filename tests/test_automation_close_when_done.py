@@ -813,3 +813,85 @@ async def test_an_unknown_scan_is_bounded_too_and_an_unreadable_journal_is_not(h
 def test_the_consent_line_says_that_leftover_processes_are_stopped():
     lines = "\n".join(model.describe(model.scope_of(_config(True), {})))
     assert "any process it left running is stopped, after at most 5 min" in lines
+
+
+# ---- what a page may say a run waits on (#2604): the steps above, read back --------------------
+
+
+def _state(run: dict, monkeypatch, stopped: str = "") -> dict:
+    """The Workflows page's own reader over this run, with the real steps and close queue."""
+    from agent_sessions.workflows import install
+
+    monkeypatch.setattr(
+        install.store, "stop_details", lambda ids: {run["id"]: stopped} if stopped else {}
+    )
+    return install._run_states([run])[run["id"]]
+
+
+@pytest.mark.anyio
+async def test_an_answered_request_no_longer_waits_once_the_agent_is_back_at_work(
+    asked, monkeypatch
+):
+    run = _run()
+    t0 = time.time()
+    await automation_runner.close_if_done(run, now=t0)
+    assert _state(run, monkeypatch)["request"] == "asked"
+
+    # The operator answered: nothing is pending, the turn runs on.
+    asked["snap"] = {
+        **asked["snap"],
+        "state": "running",
+        "pending_requests": [],
+        "active_turn": "t",
+    }
+    asked["snap"]["turns"] = [_turn("running")]
+    assert await automation_runner.close_if_done(run, now=t0 + 30) == "waiting"
+    state = _state(run, monkeypatch)
+    assert (state["open"], state["request"]) == (True, None)
+    assert _steps(run["id"]).count("request_settled") == 1
+    await automation_runner.close_if_done(run, now=t0 + 60)
+    assert _steps(run["id"]).count("request_settled") == 1  # recorded once
+    assert asked["decided"] == [] and asked["bell"] == []
+
+
+@pytest.mark.anyio
+async def test_a_new_request_after_a_refusal_waits_and_is_said_to_wait(asked, monkeypatch):
+    """Reject-only: the refusal leaves the turn running, and its next request waits its own
+    window. The earlier refusal must not hide it."""
+    asked["snap"]["pending_requests"] = [_request(choices=("approve", "reject"))]
+    run = _run()
+    t0 = time.time()
+    await automation_runner.close_if_done(run, now=t0)
+    await automation_runner.close_if_done(run, now=t0 + WAIT + 1)
+    assert [kw["decision"] for _k, kw in asked["decided"]] == ["reject"]
+    assert _state(run, monkeypatch)["request"] == "refused"
+
+    asked["snap"]["pending_requests"] = [
+        _request(rid="r2", choices=("approve", "reject"), digest="d2")
+    ]
+    await automation_runner.close_if_done(run, now=t0 + WAIT + 20)
+    state = _state(run, monkeypatch)
+    assert (state["open"], state["request"]) == (True, "asked")
+
+    # Answered: what remains true of this run is that it was refused a request earlier.
+    asked["snap"]["pending_requests"] = []
+    asked["snap"]["active_turn"] = "t"
+    await automation_runner.close_if_done(run, now=t0 + WAIT + 40)
+    assert _state(run, monkeypatch)["request"] == "refused"
+
+
+@pytest.mark.anyio
+async def test_a_stopped_run_never_waits_on_a_request_even_while_its_session_is_listed_open(
+    asked, monkeypatch
+):
+    """The duration sweep records the stop before the close sweep settles the session, so both
+    are true at once for a while."""
+    run = _run()
+    await automation_runner.close_if_done(run, now=time.time())
+    state = _state(run, monkeypatch, stopped="stopped after 30 minutes")
+    assert state == {
+        "open": True,
+        "request": None,
+        "request_at": None,
+        "stopped": "stopped after 30 minutes",
+    }

@@ -54,14 +54,14 @@ export default function McpServers() {
           <div>
             <p className={styles.kicker}>
               <span className="nj-notch" aria-hidden="true" />
-              Library <span aria-hidden="true">//</span> <b>MCP servers</b>
+              Library <span aria-hidden="true">//</span> <b>Tools</b>
               {servers && !error && (
                 <>
                   <span aria-hidden="true">//</span> {servers.length}
                 </>
               )}
             </p>
-            <h1 className={styles.h1}>MCP servers</h1>
+            <h1 className={styles.h1}>Tools</h1>
             <p className={styles.lede}>
               Register a third-party MCP server once. Every agent session in a project you enable gets its tools
               when it starts. Credentials stay in Variables.

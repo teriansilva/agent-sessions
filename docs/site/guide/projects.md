@@ -119,78 +119,65 @@ work, not the work itself. If you want a folder gone from the listing entirely, 
 
 ## Creating a project
 
-**New project** opens a short wizard at `/projects/new`. It is on the dashboard, under the project
-picker in **New session** ("+ New project…"), and on **HQ → Projects**. The session list is
-hidden while it is open. It asks, one step at a time:
+**New project** is one screen at `/projects/new`, followed by a choice of workflows. It is on the
+dashboard, under the project picker in **New session** ("+ New project…"), and on
+**HQ → Projects**. The session list is hidden while it is open.
 
-1. **Name**: any name. If an active project already has it, the wizard warns you but lets you
-   keep it.
-2. **Folder**: a **new folder** (a parent, `~` by default, and a folder name, which is
-   suggested from the project name), an **existing folder** you browse to, or
-   **Clone a repository** (see [Cloning a repository](#cloning-a-repository) below). A new-folder name
-   that is already there is labelled *existing folder, reused*: the project uses it as it is. A
-   folder that overlaps one another project owns is flagged here, because a folder belongs to one
-   project.
-3. **Colour**: one of the sixteen colours Settings → Interface → Accent offers, or none, with a
-   preview of the session-list row and the map cluster. The wizard preselects the first colour no
-   other project uses. A project's General tab uses the same picker; a project whose colour is not
-   one of the sixteen (an older palette, or a hex set through the API) keeps it, shown first as
-   *Current colour*.
-4. **Agent** (optional), *Start sessions with*: the agent, its model and reasoning effort, and
-   whether permission prompts are skipped, for new sessions in this project. Each can stay on
-   **Global default** (Settings → Agents). A model and effort belong to the project's own agent, so
-   they are offered once you pick one; an agent that sets its model in its own configuration says
-   so. Leaving everything on the global defaults stores nothing.
-5. **Playbook**: choose one of your playbooks (**Library → Playbooks → Yours**: the
-   bundled ones, the ones you created and the ones you added from the gallery) or **No playbook**.
-   Each playbook is a card with its summary, its steps and how many files, inputs and agent steps
-   it brings. A usable configured default is preselected; a missing default is explained. Local
-   unsigned playbooks ask for your trust.
-6. **Inputs**, when a playbook is selected (*Set up ‹playbook›*): each input picks its source —
-   **Value**, **Global** (the global variable of that name; a secret's value stays hidden) or
-   **Default** — and each choice names what it resolves to, e.g. *Default · staging*, or *No
-   default*. A required input that would be empty is marked in red on its card straight away, and
-   **Next** waits until it is filled; the review stays the final check. For a format 5 playbook,
-   **Roles in this playbook** lists what each agent step needs (its skills and minimum grade);
-   there is nothing to assign, because a specialist fills each role when a mission runs. An older
-   (format 4) playbook shows **Agents per step** instead: one table (step, agent, model, state)
-   with the agent's own models and *Set every step to …* to assign one agent to all of them.
-   Values stay in the wizard until the project exists and its inputs are bound.
-7. **Review**: the project details and, for a playbook, proposed file changes, rendered
-   instructions, resolved inputs and targets, assignments and capability requests. Confirm each
-   target derived from a default. *Create project and apply* remains unavailable while the review
-   has conflicts or a required target is unconfirmed.
+**The one screen** asks two things:
 
-With **No playbook**, nothing is written until you press **Create project**. Then the new folder is made (only if it is
+- **Project name**: any name. If an active project already has it, you are warned and can keep
+  it.
+- **Folder**: a **new folder** (a parent, `~` by default, and a folder name, which is suggested
+  from the project name), an **existing folder** you browse to, or **Clone a repository** (see
+  [Cloning a repository](#cloning-a-repository) below). A new-folder name that is already there is
+  labelled *existing folder, reused*: the project uses it as it is, and no file in it is changed.
+  A folder that overlaps one another project owns is flagged, because a folder belongs to one
+  project.
+
+Everything else has a default and sits under **More options**:
+
+- **Colour**: one of the sixteen colours Settings → Interface → Accent offers, or none. The first
+  colour no other project uses is preselected. A project's General tab uses the same picker; a
+  project whose colour is not one of the sixteen (an older palette, or a hex set through the API)
+  keeps it, shown first as *Current colour*.
+- **New sessions start with**: the agent, its model and reasoning effort, and whether permission
+  prompts are skipped, for new sessions in this project. Each can stay on **Global default**
+  (Settings → Agents). A model and effort belong to the project's own agent, so they are offered
+  once you pick one. Leaving everything on the global defaults stores nothing.
+- **Make this my default project for new sessions.**
+
+All three can be changed later on the project's page.
+
+Nothing is written until you press **Create project**. Then the new folder is made (only if it is
 absent, and only under your home directory), the project is created, and the default is set if you
 asked for it. If the server refuses (for example, the folder already belongs to another project),
-you stay on Review with its reason and a link to the step that fixes it. A folder that was made
-before the refusal is left where it is and named. A known refusal can be retried. If the creation
-response is lost or the server cannot establish its outcome, the wizard prevents another create:
-check **HQ → Projects** first.
+you stay on the same screen with its reason, and what you entered is still there to change. A
+folder that was made before the refusal is left where it is and named. A known refusal can be
+retried. If the creation response is lost or the server cannot establish its outcome, the page
+prevents another create: check **HQ → Projects** first.
 
-With a playbook, the server rechecks the review before creating anything. A reviewed absent folder
-is created exclusively; even an empty folder that appeared in the meantime requires a new review.
-If the project is then refused, you can choose another folder and review it as usual; the folder
-already made stays where it is, and a replacement of it is never accepted as the one the wizard made.
-The project is then created, its inputs bound, the reviewed files applied, and the result verified.
-Assignment does not launch agents, start a workflow, run connection probes or schedule rituals.
+**Then: add a workflow.** The project exists now, and the page lists the
+[workflows](/guide/workflows) that fit its folder. Pick one, answer its questions, read what it will
+do, and confirm: it runs in the project's folder, and no second project is made. This step is
+optional. **Open the project**, **Start a session**, **Plan a mission here** and **Show on the map**
+are right below the list.
 
-The result distinguishes project creation, deployment and verification. If binding or applying
-fails, **Retry binding** or **Retry apply** keeps the existing project and the same operation. A
-lost response is reconciled, never treated as proof that nothing happened. After a completed apply,
-**Re-verify** checks the files and inputs again. A changed source or target requires an explicit
-new review when no operation is interrupted. **Review removal of this playbook** shows the inverse
-file changes and restored bindings before confirmation; the project and its folders stay.
+- If no workflow fits the folder, the page says so.
+- If workflows cannot use the folder at all (it is outside your project folders, or excluded),
+  the page says that instead, with the link that fixes it.
+- If something else is missing (no agent that can start unattended), the workflow you pick names
+  it and where to set it up.
+- If the list cannot be read, the page says so and offers **Retry**.
 
-Playbooks that write secret-reference files need an existing project ID before review. The playbook
-step explains that limitation and keeps **No playbook** usable. Shared collection selectors and saved
-API-profile controls are separate integrations; their absence does not prevent project creation.
+In every one of these cases the project is created and stays.
+
+**Playbooks.** A playbook is no longer chosen while the project is created. Apply one on the
+project's **Playbook** tab, which reviews what it would change before anything is written (see
+[Playbooks](/guide/playbooks)). The step after the create links there.
 
 ### Cloning a repository
 
-**Clone a repository** on the Folder step copies a git repository into a new folder and makes the
-project on it. Enter the repository's address, pick how to sign in, and choose the parent folder
+**Clone a repository** copies a git repository into a new folder and makes the project on it. Enter the repository's address, pick how to sign in, and choose the parent folder
 and folder name (the name is suggested from the address).
 
 - **The parent must be inside a project root.** A clone writes a whole repository to disk, so it
@@ -199,7 +186,7 @@ and folder name (the name is suggested from the address).
 - **Sign-in.**
   - *None* is for a public repository.
   - *Access token* is for a private repository at an `https://` address. Type the token for this
-    one clone, or pick a **saved secret**: a global secret variable from **Library → Variables**,
+    one clone, or pick a **saved secret**: a global secret variable from **Library → Prompt Templates → Variables**,
     chosen by name. A typed token is used once and then forgotten. Either way the token is handed
     to git for that one clone only; it is never written into the folder, the address, the
     repository's settings or a log. The username is optional: leave it empty for a host that takes
@@ -208,26 +195,25 @@ and folder name (the name is suggested from the address).
     keys of the machine BattleLab runs on, as `git` in a terminal there would. If that machine has
     never connected to the host, the clone stops and says so: connect once from a terminal session
     and check the fingerprint, then create again.
-- Do not put a user name, password or token in the address. The wizard and the server both refuse
+- Do not put a user name, password or token in the address. The page and the server both refuse
   one.
 - **Nothing is written before Create.** The clone runs when you press **Clone and create
   project**, and the page shows it running. A large repository can take a few minutes; keep the
   page open. When the clone has finished, the project is created on the cloned folder.
 - **If the clone is refused** (the sign-in, an unknown SSH host, a folder that already has files,
-  two clones already running), nothing is created and the review names the step that fixes it.
-- **If BattleLab restarts while a clone runs**, its outcome is not known. The wizard creates
+  two clones already running), nothing is created and the page says why; the sign-in and the
+  folder are on the same screen to change.
+- **If BattleLab restarts while a clone runs**, its outcome is not known. The page creates
   nothing more and offers two ways on: use the folder as an existing folder after you have looked
   at it, or change the folder name and create again. It never clones into that folder a second
   time and never deletes it.
-- **The Playbook and Inputs steps are skipped** in this mode, because the folder's contents are
-  only known after the clone.
 
 **A playbook in the repository.** After the project is created, BattleLab looks for playbooks
 committed in the repository: a folder that holds a `playbook.toml` and is named after the
 playbook's id. The recommended place is `.battlelab/playbooks/<id>/`. It reads the committed
 files only, never anything a checkout could change.
 
-- One playbook found: it is added to your Library and the result offers **Review this playbook**,
+- One playbook found: it is added to your Library and the page offers **Review this playbook**,
   which opens the project's playbook screen with it chosen.
 - Several found: none is added until you pick one.
 - A playbook whose id your Library already has with different content is shown, and nothing is
@@ -239,10 +225,10 @@ Finding a playbook never applies it. It becomes the project's playbook only afte
 it would change in the folder and apply it, like any other playbook.
 
 Later `git pull` and `git push` in the cloned folder use the machine's own git setup. A token
-typed or picked in the wizard is not kept for them.
+typed or picked on the page is not kept for them.
 
-When it is done you can start a session in the new project, plan a mission in it, see it on the
-map, or go back to where you started. From New session, you return with the new project and its
+After the create you can add a workflow, open the project, start a session in it, plan a mission
+in it, see it on the map, or go back to where you started. From New session, you return with the new project and its
 folder selected, and your agent and permission choices kept. **Cancel** puts New session back
 exactly as you left it. If you have typed anything, leaving asks first.
 
@@ -270,8 +256,8 @@ in **HQ → Projects**, where you set its folder.
 ## Session defaults
 
 A project can say what its new sessions start with: an agent, that agent's model and reasoning
-effort, and whether permission prompts are skipped. Set them in the New project wizard's **Agent**
-step, or later on the project's **Session defaults** tab in **HQ → Projects**.
+effort, and whether permission prompts are skipped. Set them under **More options** on New
+project, or later on the project's **Session defaults** tab in **HQ → Projects**.
 
 On **New session**, choosing the project preselects them, marked *project*, and a line under the
 project list says what the project starts as. What you pick on the form always wins for that

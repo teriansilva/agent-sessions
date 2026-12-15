@@ -44,9 +44,9 @@ describe("engineStatus — the #1408 matrix", () => {
     expect(engineStatus(e, data)).toMatchObject({ rank: 4, word: "Disabled", tone: "idle", action: { label: "Enable" } });
     expect(engineStatus(e, data).action!.to).toContain("generation=g1");
   });
-  it("a candidate that is not the active one Needs setup, with Continue setup", () => {
+  it("a candidate that is not the active one Needs setup, with Finish setup (#2619)", () => {
     const data = catalog({ plugins: [{ id: e.id, active: "g1", candidate: "g2", enabled: true, generations: [gen("g1"), gen("g2")] }] });
-    expect(engineStatus(e, data)).toMatchObject({ rank: 5, word: "Needs setup", action: { label: "Continue setup" } });
+    expect(engineStatus(e, data)).toMatchObject({ rank: 5, word: "Needs setup", action: { label: "Finish setup" } });
   });
   it("a console agent without a binary is Not installed; an API client without its source is Unavailable", () => {
     expect(engineStatus(live(SOURCE, { present: false }), catalog())).toMatchObject({ rank: 6, word: "Not installed" });

@@ -432,6 +432,21 @@ def stopped(run_ids: list[str]) -> set[str]:
         }
 
 
+def stop_details(run_ids: list[str]) -> dict[str, str]:
+    """``run id -> why the sweep stopped it`` for the runs it stopped, in one query."""
+    if not run_ids:
+        return {}
+    with _read() as con:
+        marks = ",".join("?" * len(run_ids))
+        return {
+            r["run_id"]: r["detail"]
+            for r in con.execute(
+                f"SELECT run_id, detail FROM run_stops WHERE run_id IN ({marks})",  # noqa: S608
+                run_ids,
+            )
+        }
+
+
 def mark_stopped(run_id: str, wid: str, detail: str, *, now: float | None = None) -> bool:
     """Record that the sweep stops this run. ``False`` when it was recorded before."""
     ts = time.time() if now is None else now

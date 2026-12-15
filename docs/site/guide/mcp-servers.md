@@ -1,7 +1,8 @@
 # MCP servers
 
 An MCP server gives agents extra tools: a tracker's issues, a file store, a search index. Register
-a third-party MCP server once in **Library → MCP servers** (`/library/mcp`), check that it works,
+a third-party MCP server once in **Library → Tools** (`/library/mcp`; the page was called
+"MCP servers" in the menu before), check that it works,
 and turn it on per project. Every agent session BattleLab starts in an enabled project gets its
 tools when it starts: terminal sessions, unattended dispatches and API sessions alike. Agents see
 a server's tools under its name, for example `tracker` · `list_issues`.

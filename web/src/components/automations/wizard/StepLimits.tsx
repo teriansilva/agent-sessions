@@ -15,7 +15,8 @@ export function StepLimits({
   f,
   list,
 }: StepProps & { list: AutomationList }) {
-  const [open, setOpen] = useState(false);
+  // An unattended playbook run must be given an end here, so its field is not folded away.
+  const [open, setOpen] = useState(form.actionKind === "run_playbook" && form.playStart === "unattended");
   const blank = blankForm(form.tz);
   const isDefault =
     form.concurrency === blank.concurrency &&

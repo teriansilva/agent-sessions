@@ -1,5 +1,5 @@
-/** The New project wizard's pure logic (#1187): the steps, each step's validity, the folder the
- *  draft names, and the warnings the FOLDER and NAME steps raise. No React here, so every rule has
+/** The New project wizard's pure logic (#1187): the steps, when the one screen may create, the
+ *  folder the draft names, and the warnings the folder and the name raise. No React here, so every rule has
  *  a unit test of its own (`newProjectSteps.test.ts`).
  *
  *  The server stays the authority on everything it enforces — the name, the colour, `$HOME`
@@ -7,30 +7,14 @@
 import { COLOR_PRESETS } from "../lib/projectColors";
 import type { LaunchDefaults, ProjectEntity } from "../types/api";
 
+/** One screen, then the workflow picker (#2624). Colour, session defaults and the default-project
+ *  switch are options on the one screen; a playbook is applied on the project's Playbook tab. */
 export const STEPS = [
-  { id: "name", label: "Name" },
-  { id: "folder", label: "Folder" },
-  { id: "colour", label: "Colour" },
-  { id: "agent", label: "Agent" },
-  { id: "playbook", label: "Playbook" },
-  { id: "inputs", label: "Inputs" },
-  { id: "review", label: "Review" },
-  { id: "done", label: "Done" },
+  { id: "project", label: "Project" },
+  { id: "workflow", label: "Workflow" },
 ] as const;
 
 export type StepId = (typeof STEPS)[number]["id"];
-
-/** Clone mode passes over Playbook and Inputs (#2519): the folder's contents are only known after
- *  the clone, so a playbook is reviewed on the project's own playbook screen afterwards. */
-export const stepsFor = (mode: ProjectDraft["folderMode"], withInputs: boolean) =>
-  STEPS.filter((s) =>
-    mode === "clone"
-      ? s.id !== "playbook" && s.id !== "inputs"
-      : withInputs || s.id !== "inputs",
-  );
-
-export const stepIndex = (id: StepId): number =>
-  STEPS.findIndex((s) => s.id === id);
 
 export interface ProjectDraft {
   name: string;
@@ -222,33 +206,13 @@ export interface CloneState {
   unknown?: readonly string[];
 }
 
-export function stepValid(step: StepId, d: ProjectDraft, clone?: CloneState): boolean {
-  switch (step) {
-    case "name":
-      return d.name.trim() !== "";
-    case "folder":
-      if (d.folderMode === "clone")
-        return (
-          cloneProblem(d, clone?.typedToken ?? false, clone?.roots ?? [], clone?.unknown) === null
-        );
-      return folderPath(d) !== "";
-    case "colour":
-    case "agent":
-    case "playbook":
-    case "inputs":
-      return true;
-    case "review":
-      return stepValid("name", d) && stepValid("folder", d, clone);
-    case "done":
-      return false;
-  }
-}
-
-/** Steps up to and including the first invalid one are reachable from the rail; later ones are
- *  not (you cannot review a project without a name). */
-export function reachable(index: number, d: ProjectDraft, clone?: CloneState): boolean {
-  for (let i = 0; i < index; i++) if (!stepValid(STEPS[i].id, d, clone)) return false;
-  return index < stepIndex("done");
+/** Whether the one screen may create: a name, and a folder (for a clone: everything the clone
+ *  needs). Everything else on it has a default. */
+export function projectValid(d: ProjectDraft, clone?: CloneState): boolean {
+  if (d.name.trim() === "") return false;
+  if (d.folderMode === "clone")
+    return cloneProblem(d, clone?.typedToken ?? false, clone?.roots ?? [], clone?.unknown) === null;
+  return folderPath(d) !== "";
 }
 
 /** An active project already called this — a WARNING, never a block: the store allows it. */

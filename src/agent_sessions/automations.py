@@ -532,8 +532,8 @@ def validate_config(raw: object, *, now: float | None = None) -> dict:
         "policy": validate_policy(c.get("policy")),
     }
     # What a webhook may start (#2221 P2): a new session, a message to a session, a message for
-    # you, or a plugin that allows it. A mission from a webhook is P3's (a playbook run through its
-    # own seam).
+    # you, or a plugin that allows it. A mission from a webhook is a playbook run (#2221 P3, the
+    # `run_playbook` plugin), never "Start a mission".
     trig, kind = out["trigger"], out["action"]["kind"]
     hook = trig["kind"] == "webhook"
     if hook and (
@@ -1432,6 +1432,9 @@ def describe(scope: dict, preview: str | None = None) -> list[str]:
         lines.append("Permission bypass: off (automated missions never bypass)")
     elif action == "start_session":
         lines.append("Permission bypass: off")
+    elif action == "plugin" and _plugins().starts_sessions(scope):
+        # #2221 P3: a playbook run starts a mission's agents, so "starts no session" would lie.
+        lines.append(_plugins().starts_sessions(scope))
     elif action in ("tell_hq", "plugin"):
         lines.append("Starts no session and types into none")
     else:

@@ -224,7 +224,7 @@ export function StepWhen({
         ) : (
           <p className={styles.hint} data-testid="webhook-pick-hint">
             Pick a webhook: its address and last delivery show here. Its secret is on its own page
-            in Library → Webhooks.
+            in Workflows → Automations → Webhooks.
           </p>
         ))}
     </>

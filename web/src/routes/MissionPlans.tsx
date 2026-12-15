@@ -1,7 +1,8 @@
-/** Library → Mission plans (#1924, #1613 P7a): reusable, slot-only, inert plans saved from a
+/** Library → Playbooks → Mission plans (a tab of Playbooks since #2626; #1924, #1613 P7a): reusable, slot-only, inert plans saved from a
  *  mission or imported from a file. Nothing here plans, dispatches or launches anything. */
 import { useCallback, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { ViewTabs } from "../components/gallery/ViewTabs";
 import { MissionPlanCard } from "../components/missionPlans/MissionPlanCard";
 import { NEVER_SAVED } from "../components/missionPlans/planRules";
 import { usePlaybookRead } from "../components/playbooks/usePlaybooks";
@@ -71,10 +72,13 @@ function List() {
     <>
       {/* No header primary: a plan is saved from a mission (its ⋯ → Save as mission plan). */}
       <LibraryHead
+        root="Library // Playbooks"
         section="mission plans"
         title="Mission plans"
         count={data ? all.filter((p) => !p.archived).length : undefined}
       />
+      {/* A tab of Playbooks since #2626: its own title and lede, never a merged list. */}
+      <ViewTabs kind="playbook" view="plans" />
       <p className={lib.intro}>{INTRO}</p>
       <LibraryToolbar
         label="Search mission plans"

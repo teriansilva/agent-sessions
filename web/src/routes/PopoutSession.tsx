@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useBrand } from "../app/brand";
 import { useParams } from "react-router-dom";
 import { useSessionRow } from "../app/useSessionRow";
 import { PopoutContext } from "../lib/popout";
@@ -17,14 +18,15 @@ export function PopoutSession() {
   const { engine = "", id = "" } = useParams<{ engine: string; id: string }>();
   const row = useSessionRow(`${engine}:${id}`);
   const name = row?.title || (id ? `${id.slice(0, 8)}…` : "Session");
+  const product = useBrand().name;
   // The window's own name in the task bar / tab strip, so several pop-outs tell apart.
   useEffect(() => {
     const before = document.title;
-    document.title = `${name} · BattleLab`;
+    document.title = `${name} · ${product}`;
     return () => {
       document.title = before;
     };
-  }, [name]);
+  }, [name, product]);
   return (
     <PopoutContext.Provider value={true}>
       <main className={`terminal-pane ${styles.popout}`} aria-label={`Session ${name}`}>

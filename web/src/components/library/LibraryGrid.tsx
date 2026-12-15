@@ -117,9 +117,13 @@ export function LibraryHead({
   title,
   count,
   primary,
+  root = "Library",
 }: {
   /** The breadcrumb's last word: `LIBRARY // <section>`. */
   section: string;
+  /** The breadcrumb's first words, for a page outside Library (#2626: Actions sits under
+   *  `Workflows // Automations`). */
+  root?: string;
   title: string;
   count?: number;
   primary?: ReactNode;
@@ -128,7 +132,7 @@ export function LibraryHead({
     <>
       <div className={`nj-kicker ${styles.kicker}`}>
         <span className="nj-notch" aria-hidden="true" />
-        Library // <b>{section}</b>
+        {root} // <b>{section}</b>
         {count !== undefined ? ` // ${count}` : ""}
       </div>
       <div className={styles.head}>

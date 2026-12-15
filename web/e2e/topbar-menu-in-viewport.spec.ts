@@ -9,7 +9,7 @@ import { expect, test } from "@playwright/test";
 import { commonMocks } from "./mission-directions";
 import { NEW_SESSION_PATH } from "../src/lib/routes";
 
-const MENUS = ["sessions", "library"] as const;
+const MENUS = ["sessions", "workflows", "library"] as const;
 
 test.beforeEach(async ({ page }) => {
   await commonMocks(page);

@@ -38,6 +38,7 @@ import type {
   Weekday,
   WebhookCondition,
   PluginAction,
+  LedgerItem,
   PluginId,
   RunArg,
   RunEnv,
@@ -282,6 +283,7 @@ export function actionLabel(
   if (kind === "run_command") return "Run a command";
   if (kind === "run_script") return "Run a script";
   if (kind === "close_session") return "Close a session";
+  if (kind === "run_playbook") return "Run a playbook";
   if (kind === "start_mission") return "Start mission";
   if (kind === "start_session") return "Start session";
   if (kind === "send_to_session") return "Send to session";
@@ -327,6 +329,7 @@ function pluginTargetWords(action: PluginAction): string {
   }
   if (action.plugin === "run_script") return String(i.script ?? "");
   if (action.plugin === "close_session") return "the session for the same item";
+  if (action.plugin === "run_playbook") return `the procedure ${String(i.flow_id ?? "")}`;
   return action.plugin;
 }
 
@@ -621,6 +624,71 @@ export interface EditorForm {
   // delivered fields is in this delivery. Only the fields that are part of the match are here.
   closeFrom: string;
   closeMatch: Record<string, MappingDraft>;
+  // "Run a playbook" (#2221 P3): the procedure of the project's deployed playbook (`projectId`),
+  // the specialist version for each of its agent steps (proposed by the server's read), who
+  // approves each run, and (on a webhook) the item a run is about: where its repository and number
+  // are in the delivery, the repository addresses allowed, and how many runs one item may have.
+  playFlow: string;
+  playTeam: Record<string, { id: string; version: number }>;
+  playStart: PlayStart;
+  playItem: PlayItem;
+  playRepos: string;
+  playRepoPath: string;
+  playNumberPath: string;
+  playRevisionPath: string;
+  playVariable: string;
+  playPerItem: number;
+}
+
+export type PlayStart = "approval" | "unattended";
+export type PlayItem = "" | "pull_request" | "issue";
+export const PLAY_PER_ITEM_DEFAULT = 4;
+export const PLAY_PER_ITEM_MAX = 20;
+/** An unattended playbook run's automation expires at most this many days ahead. */
+export const PLAY_UNATTENDED_DAYS = 30;
+/** Where a forge's delivery names the item, by kind: the defaults the form starts from. */
+export const PLAY_PATHS: Record<Exclude<PlayItem, "">, { number: string; revision: string }> = {
+  pull_request: { number: "pull_request.number", revision: "pull_request.head.sha" },
+  issue: { number: "issue.number", revision: "" },
+};
+
+/** One ledger item's state in words: whether a run is going, how its last ended, how many. */
+export function ledgerWords(i: Pick<LedgerItem, "state" | "outcome" | "sorties">): string {
+  const runs = `${i.sorties} run${i.sorties === 1 ? "" : "s"}`;
+  if (i.state === "unknown") return `outcome unknown · ${runs}`;
+  if (i.state === "open")
+    return `${i.outcome === "review" ? "waiting for your review" : "a run is going"} · ${runs}`;
+  const ended: Record<string, string> = {
+    ok: "done",
+    failed: "failed",
+    refused: "refused",
+    skipped: "skipped",
+    stopped: "stopped",
+    cleared: "cleared by you",
+  };
+  return `${ended[i.outcome] ?? (i.outcome || "ended")} · ${runs}`;
+}
+
+/** The repository addresses of the form, one per line, as written (trimmed, no empties). */
+export function playRepos(f: EditorForm): string[] {
+  return f.playRepos
+    .split(/\n/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+/** A repository's web address as the server takes it: https://host/owner/name, nothing else. */
+export function validRepoAddress(raw: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+  if (u.username || u.password || u.search || u.hash) return false;
+  const segs = u.pathname.replace(/^\/+|\/+$/g, "").split("/");
+  return segs.length >= 2 && segs.every(Boolean) && /^[A-Za-z0-9 _.,:;/#@()+-]*$/.test(raw);
 }
 
 /** One argument row of a run-local action (#2248 P3). `option` keeps the NEXT row fixed too. */
@@ -751,6 +819,16 @@ export function blankForm(tz: string): EditorForm {
     runOutputs: [],
     closeFrom: "",
     closeMatch: {},
+    playFlow: "",
+    playTeam: {},
+    playStart: "approval",
+    playItem: "",
+    playRepos: "",
+    playRepoPath: "repository.html_url",
+    playNumberPath: PLAY_PATHS.pull_request.number,
+    playRevisionPath: PLAY_PATHS.pull_request.revision,
+    playVariable: "",
+    playPerItem: PLAY_PER_ITEM_DEFAULT,
   };
 }
 
@@ -776,6 +854,8 @@ export function withTrigger(
   const next: EditorForm = { ...f, triggerKind: kind, when: [], fromDelivery: {}, oncePer: [] };
   // Closing a session needs a delivery: it names the item (#2489).
   if (f.actionKind === "close_session") next.actionKind = "start_session";
+  // A playbook run per item needs a delivery too (#2221 P3): without one it runs for no item.
+  next.playItem = "";
   return next;
 }
 
@@ -855,6 +935,22 @@ export function formFromAutomation(a: Automation, tz: string): EditorForm {
     if (act.plugin === "write_memory") {
       f.projectId = String(i.project_id ?? "");
       f.noteTitle = String(i.title ?? "");
+    }
+    if (act.plugin === "run_playbook") {
+      const m = act.from_delivery ?? {};
+      f.projectId = String(i.project_id ?? "");
+      f.playFlow = String(i.flow_id ?? "");
+      f.playTeam = { ...((i.team ?? {}) as EditorForm["playTeam"]) };
+      f.playStart = i.start === "unattended" ? "unattended" : "approval";
+      f.playItem = i.item === "pull_request" || i.item === "issue" ? i.item : "";
+      f.playVariable = String(i.variable ?? "");
+      f.playPerItem = Number(i.per_item ?? PLAY_PER_ITEM_DEFAULT);
+      if (f.playItem) {
+        f.playRepos = (m.repo?.choices ?? []).join("\n");
+        f.playRepoPath = m.repo?.path ?? "";
+        f.playNumberPath = m.number?.path ?? "";
+        f.playRevisionPath = m.revision?.path ?? "";
+      }
     }
     if (act.plugin === "run_command" || act.plugin === "run_script") {
       const draftOf = (field: string): MappingDraft | null => {
@@ -997,6 +1093,26 @@ export function formTrigger(f: EditorForm): Trigger {
  *  the message), exactly the fields the server's strict validator accepts. */
 function formPlugin(f: EditorForm, plugin: PluginId): PluginAction {
   if (plugin === "run_command" || plugin === "run_script") return formRunLocal(f, plugin);
+  if (plugin === "run_playbook") {
+    const inputs: Record<string, unknown> = {
+      project_id: f.projectId,
+      flow_id: f.playFlow,
+      team: f.playTeam,
+      start: f.playStart,
+    };
+    const out: PluginAction = { kind: "plugin", plugin, version: 1, inputs };
+    if (!fromListHook(f) || !f.playItem) return out;
+    inputs.item = f.playItem;
+    inputs.per_item = f.playPerItem;
+    if (f.playItem === "pull_request" && f.playVariable) inputs.variable = f.playVariable;
+    const mapped: Record<string, DeliveryMapping> = {
+      repo: { path: f.playRepoPath.trim(), type: "choice", choices: playRepos(f) },
+      number: { path: f.playNumberPath.trim(), type: "number" },
+    };
+    if (f.playRevisionPath.trim())
+      mapped.revision = { path: f.playRevisionPath.trim(), type: "text" };
+    return { ...out, from_delivery: mapped };
+  }
   if (plugin === "close_session")
     return {
       kind: "plugin",
@@ -1187,7 +1303,7 @@ export function stepProblems(f: EditorForm): Record<WizardStepId, string[]> {
     when: whenProblems(f),
     events: eventsProblems(f),
     what: whatProblems(f),
-    limits: [],
+    limits: limitsProblems(f),
     review: f.name.trim() ? [] : ["Give it a name"],
   };
 }
@@ -1354,6 +1470,37 @@ function eventsProblems(f: EditorForm): string[] {
   return out;
 }
 
+/** "Run a playbook" (#2221 P3): what the form must hold before the server is asked. The server's
+ *  own check at save is the authority for the procedure, the team and the release of unattended. */
+/** An unattended playbook run needs an end the standing consent can carry (server:
+ *  `mission_approval.CONSENT_DAYS_MAX`). Held on the Limits step, where the expiry is set. */
+function limitsProblems(f: EditorForm): string[] {
+  if (f.actionKind !== "run_playbook" || f.playStart !== "unattended") return [];
+  const latest = Date.now() / 1000 + PLAY_UNATTENDED_DAYS * 86400;
+  return f.expiresAt == null || f.expiresAt > latest
+    ? [`An unattended run needs an expiry at most ${PLAY_UNATTENDED_DAYS} days ahead`]
+    : [];
+}
+
+function playProblems(f: EditorForm): string[] {
+  const out: string[] = [];
+  if (!f.projectId) out.push("Choose a project");
+  else if (!f.playFlow) out.push("Choose a procedure");
+  if (!fromListHook(f) || !f.playItem) return out;
+  const repos = playRepos(f);
+  if (!repos.length) out.push("Name at least one repository an item may come from");
+  else if (repos.length > CHOICES_MAX) out.push(`At most ${CHOICES_MAX} repositories`);
+  const bad = repos.find((r) => !validRepoAddress(r));
+  if (bad) out.push(`“${bad}” is not a repository address like https://forge.example/owner/name`);
+  if (!validPath(f.playRepoPath)) out.push("Repository: pick a field of the delivery");
+  if (!validPath(f.playNumberPath)) out.push("Number: pick a field of the delivery");
+  if (f.playRevisionPath.trim() && !validPath(f.playRevisionPath))
+    out.push("Revision: pick a field of the delivery, or leave it empty");
+  if (!Number.isInteger(f.playPerItem) || f.playPerItem < 1 || f.playPerItem > PLAY_PER_ITEM_MAX)
+    out.push(`Runs per item: a whole number from 1 to ${PLAY_PER_ITEM_MAX}`);
+  return out;
+}
+
 function whatProblems(f: EditorForm): string[] {
   const out: string[] = [];
   const hook = f.triggerKind === "webhook";
@@ -1386,6 +1533,10 @@ function whatProblems(f: EditorForm): string[] {
   if (f.actionKind === "run_command" || f.actionKind === "run_script") {
     out.push(...runLocalProblems(f));
     return out; // its argument list is its content: there is no message to write
+  }
+  if (f.actionKind === "run_playbook") {
+    out.push(...playProblems(f));
+    return out; // the procedure is its content: there is no message to write
   }
   if (f.actionKind === "publish_artifact") {
     if (!f.projectId) out.push("Choose a project");

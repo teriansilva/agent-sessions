@@ -1,15 +1,27 @@
 import { expect, type Page, test } from "@playwright/test";
 import { mockRoster } from "./roster";
-import { DASHBOARD_PATH, MAP_PATH, NEW_PROJECT_PATH, SESSIONS_PATH, NEW_SESSION_PATH } from "../src/lib/routes";
+import {
+  DASHBOARD_PATH,
+  MAP_PATH,
+  NEW_PROJECT_PATH,
+  NEW_SESSION_PATH,
+  SESSIONS_PATH,
+  WORKFLOWS_PATH,
+} from "../src/lib/routes";
 import { agentPicker, projectPicker, launchFolder } from "./newSessionForm";
 import { TOUCH_FLOOR } from "./touchTarget";
+import { meetsAA } from "./measure";
+import { animationsSettled } from "./nightjarShell";
+import { NEEDS, PRICE, REPORT, mockWorkflows, type WorkflowFake } from "./workflows";
 
-/** The New project wizard (#1187), in a real browser on the desktop AND mobile projects.
+/** The New project wizard (#1187), one screen and then the workflow picker (#2624), in a real
+ *  browser on the desktop AND mobile projects.
  *
  *  What jsdom cannot tell: the rail-vs-progress switch at 800 px, the 44 px targets, overflow at
- *  320 px, the router blocker holding a REAL nav-link click, focus after a real click, and the
- *  New session draft surviving a round trip through two routes (and, on desktop, the map's
- *  "launch back into a window" intent). The network is mocked like projects-settings.spec.ts. */
+ *  320 px, text contrast in both themes, the router blocker holding a REAL nav-link click, focus
+ *  after a real click, and the New session draft surviving a round trip through two routes (and,
+ *  on desktop, the map's "launch back into a window" intent). The network is mocked like
+ *  projects-settings.spec.ts; the workflows API is the stateful fake of `workflows.ts`. */
 
 type Entity = {
   id: string;
@@ -37,16 +49,18 @@ interface Mocks {
   created: Record<string, unknown>[];
   mkdirs: Record<string, unknown>[];
   conns: { key: string; launched: boolean }[];
+  /** The workflows API the picker reads and installs through. */
+  wf: WorkflowFake;
 }
 
 async function mockApp(
   page: Page,
   opts: { engines?: string[]; conflict?: boolean; sessions?: unknown[] } = {},
 ): Promise<Mocks> {
-  const m: Mocks = { created: [], mkdirs: [], conns: [] };
   const projects: Entity[] = [SAMPLEPROJECT];
   // Reverse registration order: the catch-all first.
   await page.route("**/api/**", (r) => r.fulfill({ json: {} }));
+  const m: Mocks = { created: [], mkdirs: [], conns: [], wf: await mockWorkflows(page) };
   await page.route("**/api/pulse/notifications**", (r) =>
     r.fulfill({ json: { notifications: [], unread: 0 } }),
   );
@@ -144,40 +158,93 @@ async function mockApp(
 
 const heading = (page: Page, name: string) =>
   page.getByRole("heading", { name, exact: true });
-const next = (page: Page) => page.getByRole("button", { name: "Next", exact: true }).click();
+const createBtn = (page: Page) => page.getByRole("button", { name: "Create project", exact: true });
+const picker = (name = "Payments API") => `Add a workflow to ${name}`;
+const FOLDER = "/home/u/payments-api";
 
-/** From New session, into the wizard. Waits on the rendered step, never the URL alone. */
+/** From New session, into the wizard. Waits on the rendered screen, never the URL alone. */
 async function openFromNewSession(page: Page) {
   await page.getByRole("link", { name: /new project/i }).click();
-  await expect(heading(page, "Name the project")).toBeVisible();
+  await expect(heading(page, "Create a project")).toBeVisible();
 }
 
-/** NAME → FOLDER → COLOUR → REVIEW with the suggested new folder. */
-async function fillToReview(page: Page, name = "Payments API") {
+/** The one screen with a name (the folder is suggested from it), then Create: the picker. */
+async function createProject(page: Page, name = "Payments API") {
   await page.getByLabel("Project name").fill(name);
-  await next(page);
   await expect(page.getByTestId("np-folder-preview")).toBeVisible();
-  await next(page);
-  await expect(heading(page, "Pick a colour")).toBeVisible();
-  await next(page);
-  await expect(heading(page, "Start sessions with")).toBeVisible();
-  await next(page);
-  await expect(heading(page, "Choose a playbook")).toBeVisible();
-  await next(page);
-  await expect(heading(page, "Review and create")).toBeVisible();
+  await createBtn(page).click();
+  await expect(heading(page, picker(name))).toBeVisible();
 }
 
-test.describe("New project wizard (#1187)", () => {
-  test("the colour step offers the sixteen accent colours, all on screen, arrow keys move (#1508)", async ({
+/** Controls under 44 px or past the right edge inside the wizard, and sideways scroll. */
+async function check(page: Page, label: string) {
+  await animationsSettled(page);
+  const over = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(over, `${label}: horizontal overflow`).toBeLessThanOrEqual(0);
+  const small = await page.evaluate(() => {
+    const main = document.querySelector("#wizard-step-heading")?.closest("section")?.parentElement;
+    if (!main) return ["no wizard"];
+    const out: string[] = [];
+    for (const el of main.querySelectorAll<HTMLElement>(
+      "button, a, summary, select, textarea, input:not([type=radio]):not([type=checkbox]), label",
+    )) {
+      if (el.offsetParent === null) continue;
+      // A link inside a sentence is running text, not a target of its own.
+      if (el.tagName === "A" && el.closest("p")) continue;
+      // A label that only names a field below it is text; one that holds its control is the target.
+      if (el.tagName === "LABEL" && !el.querySelector("input, select, textarea")) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height < 43.99 || r.right > window.innerWidth + 0.5)
+        out.push(
+          `${el.tagName} "${el.textContent?.trim().slice(0, 30)}" ${Math.round(r.height)}px right=${Math.round(r.right)}`,
+        );
+    }
+    // Nothing is cut off inside its own box either.
+    for (const el of main.querySelectorAll<HTMLElement>("h1, h2, p, li, [data-testid]")) {
+      if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible")
+        out.push(`${el.tagName}.${el.dataset.testid ?? ""} cut ${el.scrollWidth}>${el.clientWidth}`);
+    }
+    return out;
+  });
+  expect(small, `${label}: under 44 px, off-screen or cut off`).toEqual([]);
+}
+
+test.describe("New project: one screen (#1187, #2624)", () => {
+  test("a name is all it asks; colour, session defaults and the default switch wait under More options", async ({
+    page,
+  }) => {
+    const m = await mockApp(page);
+    await page.goto(NEW_PROJECT_PATH);
+    await expect(heading(page, "Create a project")).toBeVisible();
+    // One screen: no Next, and Create waits for a name.
+    await expect(page.getByRole("button", { name: "Next", exact: true })).toHaveCount(0);
+    await expect(createBtn(page)).toBeDisabled();
+    const more = page.getByTestId("np-more");
+    await expect(page.getByRole("radiogroup", { name: "Project colour" })).toBeHidden();
+    await page.getByLabel("Project name").fill("Payments API");
+    await expect(page.getByTestId("np-folder-preview")).toContainText("~/payments-api");
+    await expect(page.getByTestId("np-folder-preview")).toContainText(
+      "created when you create the project",
+    );
+    await expect(createBtn(page)).toBeEnabled();
+    expect(m.mkdirs).toEqual([]); // nothing written before CREATE
+
+    await more.click();
+    const group = page.getByRole("radiogroup", { name: "Project colour" });
+    await expect(group.getByRole("radio")).toHaveCount(17);
+    await expect(page.getByTestId("project-session-defaults")).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: /default project/i })).not.toBeChecked();
+  });
+
+  test("the colour picker offers the sixteen accent colours, all on screen, arrow keys move (#1508)", async ({
     page,
   }) => {
     await mockApp(page);
     await page.goto(NEW_PROJECT_PATH);
     await page.getByLabel("Project name").fill("Payments API");
-    await next(page);
-    await expect(page.getByTestId("np-folder-preview")).toBeVisible();
-    await next(page);
-    await expect(heading(page, "Pick a colour")).toBeVisible();
+    await page.getByTestId("np-more").click();
     const group = page.getByRole("radiogroup", { name: "Project colour" });
     await expect(group.getByRole("radio")).toHaveCount(17);
     const vw = page.viewportSize()!.width;
@@ -198,7 +265,7 @@ test.describe("New project wizard (#1187)", () => {
     await expect(page.getByTestId("np-colour-name")).toHaveText(/Selected · Signal Red #c02020/i);
   });
 
-  test("the full journey: new folder + colour → the project is selected in New session with its folder", async ({
+  test("the full journey: one screen → the picker → the project is selected in New session with its folder", async ({
     page,
   }) => {
     const m = await mockApp(page);
@@ -209,35 +276,252 @@ test.describe("New project wizard (#1187)", () => {
     await expect(page.locator("header .navToggle")).toHaveCount(0);
 
     await page.getByLabel("Project name").fill("Payments API");
-    await next(page);
-    await expect(page.getByTestId("np-folder-preview")).toContainText("~/payments-api");
-    await expect(page.getByTestId("np-folder-preview")).toContainText("created at the end");
-    await next(page);
+    await page.getByTestId("np-more").click();
     await page.getByRole("radio", { name: "Violet" }).click();
     await expect(page.getByRole("radio", { name: "Violet" })).toHaveAttribute(
       "aria-checked",
       "true",
     );
-    await next(page);
-    await next(page);
-    await expect(heading(page, "Choose a playbook")).toBeVisible();
-    await next(page);
-    await expect(page.getByText("created if absent")).toBeVisible();
     expect(m.mkdirs).toEqual([]); // nothing written before CREATE
-    await page.getByRole("button", { name: "Create project" }).click();
-    await expect(heading(page, "Project created")).toBeVisible();
+    await createBtn(page).click();
+    await expect(heading(page, picker())).toBeVisible();
+    await expect(heading(page, picker())).toBeFocused();
     expect(m.mkdirs).toEqual([{ parent: "/home/u", name: "payments-api" }]);
     expect(m.created).toEqual([
-      { name: "Payments API", color: "#8b5cf6", default_folder: "/home/u/payments-api" },
+      { name: "Payments API", color: "#8b5cf6", default_folder: FOLDER },
     ]);
+    // The project exists: no Back, no Cancel, no second Create.
+    await expect(page.getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0);
+    await expect(createBtn(page)).toHaveCount(0);
+    await expect(page.getByTestId("np-created")).toContainText(
+      "Payments API is created and starts sessions in ~/payments-api.",
+    );
 
     await page.getByRole("button", { name: "Start a session" }).click();
     await expect(page.getByRole("heading", { name: "Start a new session" })).toBeVisible();
     await expect(projectPicker(page).radio("p-new")).toBeChecked();
-    await expect(launchFolder(page)).toHaveAttribute("data-cwd", "/home/u/payments-api");
+    await expect(launchFolder(page)).toHaveAttribute("data-cwd", FOLDER);
     await expect(page.locator("aside.sidebar")).not.toBeHidden();
   });
+});
 
+test.describe("New project: the workflow picker (#2624)", () => {
+  test("new project → pick a workflow → it runs in the project's folder, with no second project", async ({
+    page,
+  }) => {
+    const m = await mockApp(page);
+    await page.goto(NEW_PROJECT_PATH);
+    await createProject(page);
+
+    // The picker asked for the workflows that fit THIS folder.
+    const cards = page.getByTestId("workflow-card");
+    await expect(cards).toHaveCount(2);
+    const asks = m.wf.requests.filter((r) => r.path === "/definitions");
+    expect(asks.map((r) => r.query)).toEqual([`folder=${encodeURIComponent(FOLDER)}`]);
+
+    await cards.filter({ hasText: REPORT.title }).click();
+    await expect(heading(page, REPORT.title)).toBeVisible();
+    // Where it runs is decided: the form does not ask, and the exits give way to the form.
+    await expect(page.getByTestId("workflow-setup-where")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Start a session" })).toHaveCount(0);
+    await page.getByTestId("wf-q-topic").fill("Heat pump subsidies");
+    const lines = page.getByTestId("workflow-setup-lines");
+    await expect(lines).toHaveAttribute("data-current", "true");
+    await expect(lines).toContainText(`Create no project. Use the folder ${FOLDER}.`);
+    await page.getByTestId("workflow-setup-confirm").click();
+
+    // The workflow's own page, with the first run it started.
+    await expect(page).toHaveURL(new RegExp(`${WORKFLOWS_PATH}/[0-9a-f]+c0ffee`));
+    await expect(page.getByTestId("workflow-page")).toContainText(REPORT.title);
+    const installs = m.wf.requests.filter((r) => r.method === "POST" && r.path === "");
+    expect(installs).toHaveLength(1);
+    expect(installs[0].body).toMatchObject({
+      definition_id: REPORT.id,
+      folder: FOLDER,
+      consent: true,
+      run_now: true,
+    });
+    // One project: the one the wizard made. The install made none.
+    expect(m.created).toHaveLength(1);
+  });
+
+  test("an install whose answer was lost is rejoined after leaving the form, not repeated", async ({
+    page,
+  }) => {
+    const m = await mockApp(page);
+    m.wf.dropInstallAnswers = 1;
+    await page.goto(NEW_PROJECT_PATH);
+    await createProject(page);
+    const fill = async () => {
+      await page.getByTestId("workflow-card").filter({ hasText: REPORT.title }).click();
+      await page.getByTestId("wf-q-topic").fill("Heat pump subsidies");
+      await expect(page.getByTestId("workflow-setup-lines")).toHaveAttribute("data-current", "true");
+      await page.getByTestId("workflow-setup-confirm").click();
+    };
+    await fill();
+    await expect(page.getByTestId("workflow-setup-error")).toBeVisible();
+    expect(m.wf.workflows).toHaveLength(1);
+    await page.getByTestId("workflow-setup-back").click();
+    await fill();
+    await expect(page).toHaveURL(new RegExp(`${WORKFLOWS_PATH}/[0-9a-f]+c0ffee`));
+    const installs = m.wf.requests.filter((r) => r.method === "POST" && r.path === "");
+    expect(installs).toHaveLength(2);
+    expect(installs[1].body?.request_id).toBe(installs[0].body?.request_id);
+    expect(m.wf.workflows).toHaveLength(1);
+    expect(m.created).toHaveLength(1);
+  });
+
+  test("only the workflows that fit the folder are offered; Other workflows goes back to them", async ({
+    page,
+  }) => {
+    const m = await mockApp(page);
+    m.wf.unfit = [PRICE.id];
+    await page.goto(NEW_PROJECT_PATH);
+    await createProject(page);
+    const cards = page.getByTestId("workflow-card");
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText(REPORT.title);
+    await cards.click();
+    await expect(heading(page, REPORT.title)).toBeFocused();
+    await page.getByTestId("workflow-setup-back").click();
+    await expect(heading(page, picker())).toBeVisible();
+    await expect(cards).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Start a session" })).toBeVisible();
+  });
+
+  test("nothing fits: said as that; the project is created and opens", async ({ page }) => {
+    const m = await mockApp(page);
+    m.wf.unfit = [PRICE.id, REPORT.id];
+    await page.goto(NEW_PROJECT_PATH);
+    await createProject(page);
+    await expect(page.getByTestId("np-workflows-none")).toContainText(
+      "No workflow fits this folder yet",
+    );
+    await expect(page.getByTestId("np-workflows-none")).toContainText("The project is created.");
+    await expect(page.getByTestId("workflow-card")).toHaveCount(0);
+    await page.getByTestId("np-open-project").click();
+    await expect(page).toHaveURL(/\/projects\/p-new$/);
+  });
+
+  test("a folder workflows may not use is said up front with its fix, never as “nothing fits”", async ({
+    page,
+  }) => {
+    const m = await mockApp(page);
+    m.wf.refuse = [FOLDER];
+    m.wf.unfit = [PRICE.id];
+    await page.goto(NEW_PROJECT_PATH);
+    await createProject(page);
+    const refused = page.getByTestId("np-workflows-refused");
+    await expect(refused).toContainText("That folder is outside your project folders");
+    await expect(refused).toContainText("The project is created either way.");
+    await expect(refused.getByRole("link", { name: "Choose a projects folder" })).toBeVisible();
+    await expect(page.getByTestId("np-workflows-none")).toHaveCount(0);
+    await expect(page.getByTestId("workflow-card")).toHaveCount(0);
+    await check(page, "refused folder");
+    // Made usable elsewhere, then checked again: the workflows that fit.
+    m.wf.refuse = [];
+    await page.getByTestId("np-workflows-recheck").click();
+    await expect(page.getByTestId("workflow-card")).toHaveCount(1);
+    expect(m.created).toHaveLength(1);
+  });
+
+  test("a list that could not be read is an error with Retry, never “nothing fits”", async ({
+    page,
+  }) => {
+    const m = await mockApp(page);
+    m.wf.failDefinitions = 503;
+    await page.goto(NEW_PROJECT_PATH);
+    await createProject(page);
+    const alert = page.getByTestId("np-workflows-error");
+    await expect(alert).toContainText("Couldn’t load the workflows");
+    await expect(alert).toContainText("The project is created.");
+    await expect(page.getByTestId("np-workflows-none")).toHaveCount(0);
+    // The project's own exits are there whatever the list did.
+    await expect(page.getByRole("button", { name: "Start a session" })).toBeVisible();
+    await alert.getByRole("button", { name: /retry/i }).click();
+    await expect(page.getByTestId("workflow-card")).toHaveCount(2);
+    expect(m.created).toHaveLength(1);
+  });
+
+  test("a workflow that still needs something names it and where to fix it; nothing is installed", async ({
+    page,
+  }) => {
+    const m = await mockApp(page);
+    m.wf.needs = NEEDS.filter((n) => n.code === "api_agent");
+    await page.goto(NEW_PROJECT_PATH);
+    await createProject(page);
+    const cards = page.getByTestId("workflow-card");
+    await expect(cards.first().getByTestId("workflow-card-ready")).toHaveText("Needs setup first");
+    await cards.first().click();
+    const needs = page.getByTestId("np-workflow-needs");
+    await expect(needs.locator("[data-need]")).toHaveCount(1);
+    await expect(needs).toContainText("The project is created either way.");
+    await expect(needs.getByRole("link", { name: "Open Settings → Agents" })).toBeVisible();
+    await expect(page.getByTestId("workflow-setup-form")).toHaveCount(0);
+    // Fixed elsewhere, then checked again: the form.
+    m.wf.needs = [];
+    await page.getByTestId("np-workflows-recheck").click();
+    await expect(page.getByTestId("workflow-setup-form")).toBeVisible();
+    expect(m.wf.requests.filter((r) => r.method === "POST" && r.path === "")).toEqual([]);
+  });
+
+  test("a Check again that failed is an error with Retry, never “still missing”", async ({ page }) => {
+    const m = await mockApp(page);
+    m.wf.needs = NEEDS.filter((n) => n.code === "api_agent");
+    await page.goto(NEW_PROJECT_PATH);
+    await createProject(page);
+    await page.getByTestId("workflow-card").first().click();
+    const needs = page.getByTestId("np-workflow-needs");
+    await expect(needs.locator("[data-need]")).toHaveCount(1);
+    // The server does not answer the re-read.
+    m.wf.failDefinitions = 503;
+    await page.getByTestId("np-workflows-recheck").click();
+    const alert = page.getByTestId("np-workflows-recheck-error");
+    await expect(alert).toContainText("Couldn’t check again");
+    await expect(needs).not.toContainText("still missing");
+    await check(page, "failed recheck");
+    // It answers the retry, with the need still there: now that may be said.
+    await page.getByTestId("np-workflows-recheck-retry").click();
+    await expect(alert).toHaveCount(0);
+    await expect(needs).toContainText("Checked again: still missing.");
+    // Fixed elsewhere: the form.
+    m.wf.needs = [];
+    await page.getByTestId("np-workflows-recheck").click();
+    await expect(page.getByTestId("workflow-setup-form")).toBeVisible();
+  });
+
+  test("a folder that becomes refused while a workflow is picked gives the project's exits back", async ({
+    page,
+  }) => {
+    const m = await mockApp(page);
+    m.wf.needs = NEEDS.filter((n) => n.code === "api_agent");
+    await page.goto(NEW_PROJECT_PATH);
+    await createProject(page);
+    await page.getByTestId("workflow-card").first().click();
+    await expect(page.getByTestId("np-workflow-needs")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start a session" })).toHaveCount(0);
+    // The projects folders changed elsewhere; the re-read now refuses this folder.
+    m.wf.refuse = [FOLDER];
+    await page.getByTestId("np-workflows-recheck").click();
+    await expect(page.getByTestId("np-workflows-refused")).toContainText(
+      "That folder is outside your project folders",
+    );
+    await expect(page.getByRole("button", { name: "Start a session" })).toBeVisible();
+    await expect(page.getByTestId("np-open-project")).toBeVisible();
+    await check(page, "refused after a pick");
+  });
+
+  test("a playbook is one link away: the project's Playbook tab", async ({ page }) => {
+    await mockApp(page);
+    await page.goto(NEW_PROJECT_PATH);
+    await createProject(page);
+    await page.getByRole("link", { name: "Playbook tab" }).click();
+    await expect(page).toHaveURL(/\/projects\/p-new\?tab=playbook$/);
+  });
+});
+
+test.describe("New project: entry, return and leaving (#1187)", () => {
   test("cancel from New session brings back the agent, bypass and an explicit “no project”", async ({
     page,
   }) => {
@@ -381,8 +665,7 @@ test.describe("New project wizard (#1187)", () => {
     await page.getByRole("checkbox", { name: /skip permission/i }).uncheck();
 
     await openFromNewSession(page);
-    await fillToReview(page);
-    await page.getByRole("button", { name: "Create project" }).click();
+    await createProject(page);
     await page.getByRole("button", { name: "Done" }).click();
 
     await expect(page.getByRole("heading", { name: "Start a new session" })).toBeVisible();
@@ -403,25 +686,8 @@ test.describe("New project wizard (#1187)", () => {
     await mockApp(page);
     await page.goto(NEW_PROJECT_PATH);
     await page.getByLabel("Project name").fill("Reuse me");
-    await next(page);
     await expect(page.getByLabel("Folder name")).toHaveValue("reuse-me");
     await expect(page.getByTestId("np-folder-preview")).toContainText("existing folder, reused");
-  });
-
-  test("Back keeps the values; the heading takes focus on every step change", async ({ page }) => {
-    await mockApp(page);
-    await page.goto(NEW_PROJECT_PATH);
-    await page.getByLabel("Project name").fill("Keep");
-    await next(page);
-    await expect(heading(page, "Where does it live?")).toBeFocused();
-    await page.getByLabel("Folder name").fill("kept-folder");
-    await next(page);
-    await expect(heading(page, "Pick a colour")).toBeFocused();
-    await page.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(heading(page, "Where does it live?")).toBeFocused();
-    await expect(page.getByLabel("Folder name")).toHaveValue("kept-folder");
-    await page.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(page.getByLabel("Project name")).toHaveValue("Keep");
   });
 
   test("leaving a dirty draft through the nav asks first", async ({ page }) => {
@@ -437,19 +703,30 @@ test.describe("New project wizard (#1187)", () => {
     await expect(page.getByLabel("Project name")).toHaveValue("Half done");
   });
 
-  test("a 409 folder conflict keeps REVIEW with the server's reason and a way back to FOLDER", async ({
+  test("once the project exists, leaving the picker asks nothing", async ({ page }) => {
+    await mockApp(page);
+    await page.goto(NEW_PROJECT_PATH);
+    await createProject(page);
+    await page.locator(`header a[href="${DASHBOARD_PATH}"]`).first().click();
+    await expect(page.getByTestId("dashboard-page")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("a 409 folder conflict stays on the one screen with the server's reason, still filled in", async ({
     page,
   }) => {
-    await mockApp(page, { conflict: true });
+    const m = await mockApp(page, { conflict: true });
     await page.goto(NEW_PROJECT_PATH);
-    await fillToReview(page);
-    await page.getByRole("button", { name: "Create project" }).click();
+    await page.getByLabel("Project name").fill("Payments API");
+    await createBtn(page).click();
     const err = page.getByTestId("np-create-error");
     await expect(err).toContainText("conflicts with '/home/u'");
     await expect(err).toContainText("The folder ~/payments-api exists and stays where it is.");
-    await expect(heading(page, "Review and create")).toBeVisible();
-    await err.getByRole("button", { name: "Change the folder" }).click();
-    await expect(heading(page, "Where does it live?")).toBeVisible();
+    await expect(heading(page, "Create a project")).toBeVisible();
+    // What to change is right there: the folder name, then Create again.
+    await expect(page.getByLabel("Folder name")).toHaveValue("payments-api");
+    await expect(createBtn(page)).toBeEnabled();
+    expect(m.wf.requests).toEqual([]);
   });
 
   test("the dashboard's New project button opens the wizard; Done returns there", async ({
@@ -459,297 +736,89 @@ test.describe("New project wizard (#1187)", () => {
     await page.goto(DASHBOARD_PATH);
     await page.getByTestId("dashboard-new").click();
     await page.getByTestId("dashboard-new-project").click();
-    await expect(heading(page, "Name the project")).toBeVisible();
-    await fillToReview(page, "From the dashboard");
-    await page.getByRole("button", { name: "Create project" }).click();
+    await expect(heading(page, "Create a project")).toBeVisible();
+    await createProject(page, "From the dashboard");
     await page.getByRole("button", { name: "Done" }).click();
     await expect(page.getByTestId("dashboard-page")).toBeVisible();
   });
+});
 
-  test("44 px targets and no horizontal overflow at 320 px, on every step", async ({ page }) => {
-    await mockApp(page);
+test.describe("New project: what a browser measures (#2624)", () => {
+  test("44 px targets, nothing cut off and no sideways scroll at 320 px, on every screen and state", async ({
+    page,
+  }) => {
+    const m = await mockApp(page);
     await page.setViewportSize({ width: 320, height: 720 });
     await page.goto(NEW_PROJECT_PATH);
     await expect(page.getByTestId("wizard-progress")).toBeVisible();
+    await expect(page.getByTestId("wizard-progress")).toContainText("Step 1 / 2");
     await expect(page.getByRole("navigation", { name: "New project steps" })).toBeHidden();
 
-    const check = async (label: string) => {
-      const over = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      );
-      expect(over, `${label}: horizontal overflow`).toBeLessThanOrEqual(0);
-      const small = await page.evaluate(() => {
-        const main = document.querySelector("#wizard-step-heading")?.closest("section")
-          ?.parentElement;
-        if (!main) return ["no wizard"];
-        return [...main.querySelectorAll<HTMLElement>("button, a, input:not([type=radio]):not([type=checkbox]), label")]
-          .filter((el) => el.offsetParent !== null)
-          .map((el) => ({ el, r: el.getBoundingClientRect() }))
-          .filter(({ r }) => r.height < 44 || r.right > window.innerWidth + 0.5)
-          .map(({ el, r }) => `${el.tagName} "${el.textContent?.trim().slice(0, 30)}" ${Math.round(r.height)}px right=${Math.round(r.right)}`);
-      });
-      expect(small, `${label}: under 44 px or off-screen`).toEqual([]);
-    };
-
-    await check("name");
+    await check(page, "empty");
     await page.getByLabel("Project name").fill("A project with a rather long name indeed");
-    await next(page);
     await expect(page.getByTestId("np-folder-preview")).toBeVisible();
-    await check("folder");
-    await next(page);
-    await check("colour");
-    await next(page);
-    await expect(heading(page, "Start sessions with")).toBeVisible();
-    await check("agent");
-    await next(page);
-    await expect(heading(page, "Choose a playbook")).toBeVisible();
-    await check("playbook");
-    await next(page);
-    await expect(heading(page, "Review and create")).toBeVisible();
-    await check("review");
-    await page.getByRole("button", { name: "Create project" }).click();
-    await expect(heading(page, "Project created")).toBeVisible();
-    await check("done");
+    await check(page, "named");
+    await page.getByRole("radio", { name: /existing folder/i }).check();
+    await check(page, "existing folder");
+    await page.getByRole("radio", { name: /new folder/i }).check();
+    await page.getByTestId("np-more").click();
+    await expect(page.getByTestId("project-session-defaults")).toBeVisible();
+    await check(page, "more options");
+
+    await createBtn(page).click();
+    await expect(page.getByTestId("workflow-card")).toHaveCount(2);
+    await expect(page.getByTestId("wizard-progress")).toContainText("Step 2 / 2");
+    await check(page, "picker");
+    await page.getByTestId("workflow-card").filter({ hasText: PRICE.title }).click();
+    await expect(page.getByTestId("workflow-setup-form")).toBeVisible();
+    await check(page, "setup form");
+    await page.getByTestId("workflow-setup-advanced").click();
+    await check(page, "setup form, advanced");
+    await page.getByTestId("workflow-setup-back").click();
+
+    m.wf.needs = NEEDS.filter((n) => n.code === "api_agent");
+    await page.reload();
+    await page.getByLabel("Project name").fill("Second");
+    await createBtn(page).click();
+    await page.getByTestId("workflow-card").first().click();
+    await expect(page.getByTestId("np-workflow-needs")).toBeVisible();
+    await check(page, "needs");
   });
-});
 
-/** The playbook steps laid out to use the page (#1508), with one mocked playbook: three inputs (a
- *  required text with no default, an enum with a default, a secret with a saved global) and three
- *  agent steps (Claude Code with a model, opencode which takes none, Codex). */
-const ISSUE_TO_LIVE = {
-  id: "issue-to-live",
-  ok: true,
-  error: null,
-  source: "bundled",
-  editable: false,
-  revision: "r1",
-  default: false,
-  name: "Issue to live",
-  summary: "Plan, implement and ship a change from an issue to a deployed build.",
-  flows: [
-    {
-      id: "main",
-      title: "Issue to live",
-      steps: [
-        { id: "plan", title: "Plan the change", actor: { kind: "agent", engine: "claude", model: "opus" }, after: [], note: false },
-        { id: "impl", title: "Implement and validate", actor: { kind: "agent", engine: "opencode" }, after: ["plan"], note: false },
-        { id: "ship", title: "Ship", actor: { kind: "agent", engine: "codex" }, after: ["impl"], note: false },
-        { id: "audit", title: "Audit", actor: { kind: "agent", engine: "absent-agent", model: "future-model" }, after: ["ship"], note: false },
-      ],
-    },
-  ],
-  ships: { materials: 4, runbooks: 1, templates: 0, variables: 4 },
-  requires: { binaries: ["git"], connections: [] },
-};
+  for (const theme of ["dark", "light"] as const) {
+    test(`text meets AA on the one screen and in the picker (${theme})`, async ({ page }) => {
+      const m = await mockApp(page);
+      await page.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
+      await page.goto(NEW_PROJECT_PATH);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const wizard = page.locator("section[aria-labelledby='wizard-step-heading']");
+      await page.getByLabel("Project name").fill("Payments API");
+      await expect(page.getByTestId("np-folder-preview")).toBeVisible();
+      await page.getByTestId("np-more").click();
+      await animationsSettled(page);
+      await meetsAA(
+        wizard.locator(
+          "h1, h2, label > span:first-child, [role=radiogroup][aria-label=Folder] b, [role=radiogroup][aria-label=Folder] small, [data-testid='np-folder-preview'] code, [data-testid='np-folder-preview'] span, summary, [data-testid='np-colour-name']",
+        ),
+      );
+      await meetsAA(page.getByRole("button", { name: "Cancel", exact: true }));
 
-async function mockPlaybook(page: Page) {
-  await page.route("**/api/playbooks", (r) =>
-    r.fulfill({ json: { playbooks: [ISSUE_TO_LIVE], default: null, recovery_total: 0 } }),
-  );
-  await page.route("**/api/playbooks/authoring/schema", (r) =>
-    r.fulfill({ json: { agents: ["claude", "opencode", "codex"] } }),
-  );
-  await page.route("**/api/playbooks/issue-to-live", (r) =>
-    r.fulfill({
-      json: {
-        ...ISSUE_TO_LIVE,
-        recovery_total: 0,
-        requires_present: { binaries: { git: true } },
-        documents: {
-          "playbook.toml": {
-            variables: [
-              { name: "repo_url", kind: "text", type: "url", required: true },
-              { name: "house_rules", kind: "text", type: "text", required: false },
-              { name: "deploy_target", kind: "text", type: "enum", choices: ["staging", "prod"], default: "staging", required: true },
-              { name: "forge_token", kind: "secret", required: true },
-            ],
-          },
-        },
-      },
-    }),
-  );
-  await page.route("**/api/template-variables", (r) =>
-    r.fulfill({
-      json: {
-        variables: [{ name: "forge_token", kind: "secret", set: true, created_at: 0, updated_at: 0, used_by: [] }],
-        limits: {},
-      },
-    }),
-  );
-}
+      await createBtn(page).click();
+      await expect(page.getByTestId("workflow-card")).toHaveCount(2);
+      await animationsSettled(page);
+      await meetsAA(
+        wizard.locator(
+          "h1, h2, [data-testid='np-created'], [data-testid='workflow-card'] > span:not(:last-child), [data-testid='workflow-card-ready'], button",
+        ),
+      );
 
-test.describe("New project wizard — playbook setup (#1508)", () => {
-  test("a missing required input is red from the first render, defaults show their value, steps are one table", async ({
-    page,
-  }, testInfo) => {
-    await mockApp(page);
-    await mockPlaybook(page);
-    await page.goto(NEW_PROJECT_PATH);
-    await page.getByLabel("Project name").fill("Payments API");
-    await next(page);
-    await expect(page.getByTestId("np-folder-preview")).toBeVisible();
-    await next(page);
-    await next(page);
-    await next(page);
-    await expect(heading(page, "Choose a playbook")).toBeVisible();
-    await page.getByRole("radio", { name: /Issue to live/ }).check();
-    await expect(page.getByRole("radio", { name: /Issue to live/ })).toBeChecked();
-    await next(page);
-    await expect(heading(page, "Set up Issue to live")).toBeVisible();
-
-    // repo_url: required, no default → flagged in place before anything is typed.
-    const repo = page.getByTestId("pb-input-repo_url");
-    await expect(repo.getByText("Required — this playbook declares no default.")).toBeVisible();
-    // forge_token is missing too: a secret has no default and never falls back to a global alone.
-    await expect(page.getByTestId("pb-missing-count")).toHaveText(/2 required missing/);
-    expect(await repo.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe("rgb(192, 32, 32)");
-    const nextBtn = page.getByRole("button", { name: "Next", exact: true });
-    await expect(nextBtn).toBeDisabled();
-    await expect(page.getByText("Fill 2 required inputs to continue")).toBeVisible();
-
-    // The source pickers name what each choice resolves to.
-    await expect(
-      page.getByRole("radiogroup", { name: "Source for deploy_target" }).getByRole("radio", { name: "Default · staging" }),
-    ).toBeChecked();
-    await expect(
-      page.getByRole("radiogroup", { name: "Source for forge_token" }).getByRole("radio", { name: "Global · set" }),
-    ).toBeVisible();
-    await page.getByRole("radiogroup", { name: "Source for forge_token" }).getByRole("radio", { name: "Global · set" }).check();
-    await page.getByRole("radiogroup", { name: "Source for repo_url" }).getByRole("radio", { name: "Value" }).check();
-    await page.getByLabel("Value for repo_url", { exact: true }).fill("https://git.example.com/acme/site.git");
-    await expect(page.getByTestId("pb-missing-count")).toHaveCount(0);
-    await expect(nextBtn).toBeEnabled();
-
-    // Steps: agent names, the agent's models with their aliases, and no model picker for opencode.
-    await expect(page.getByLabel("Agent for Plan the change")).toHaveValue("claude");
-    await expect(page.getByLabel("Agent for Plan the change").locator("option:checked")).toHaveText("Claude Code");
-    await expect(page.getByLabel("Model for Plan the change").locator("option", { hasText: "opus · claude-opus-5" })).toHaveCount(1);
-    // The playbook stores the alias `opus`: it shows as that model, never as the first option.
-    await expect(page.getByLabel("Model for Plan the change")).toHaveValue("claude-opus-5");
-    const impl = page.getByTestId("pb-step-main:impl");
-    await expect(impl.getByText("Model is set in opencode’s own config")).toBeVisible();
-    await expect(page.getByLabel("Model for Implement and validate")).toHaveCount(0);
-
-    // Desktop: a step is one row. Mobile: a card, agent above model, inside the screen.
-    const agentBox = (await page.getByLabel("Agent for Plan the change").boundingBox())!;
-    const modelBox = (await page.getByLabel("Model for Plan the change").boundingBox())!;
-    const vw = page.viewportSize()!.width;
-    if (testInfo.project.name === "mobile") {
-      expect(modelBox.y).toBeGreaterThan(agentBox.y + agentBox.height - 1);
-      expect(modelBox.x + modelBox.width).toBeLessThanOrEqual(vw);
-    } else {
-      expect(Math.abs(modelBox.y - agentBox.y)).toBeLessThan(4);
-      expect(modelBox.x).toBeGreaterThan(agentBox.x + agentBox.width);
-    }
-
-    // An agent the roster does not know stays visibly unresolved, its requested model shown.
-    await expect(page.getByLabel("Agent for Audit")).toHaveValue("absent-agent");
-    await expect(page.getByLabel("Model for Audit")).toHaveValue("future-model");
-    await expect(page.getByTestId("pb-step-main:audit").getByText(/This assignment is unresolved/)).toBeVisible();
-    await expect(page.getByTestId("pb-step-main:audit").getByText("agent unavailable")).toBeVisible();
-
-    // A `text` input is multiline (the server keeps its newlines): it must reach the review
-    // request intact, not flattened by a single-line <input>.
-    const reviews: { bindings?: { name: string; value?: string }[] }[] = [];
-    await page.route("**/api/playbooks/issue-to-live/review", (r) => {
-      reviews.push(r.request().postDataJSON());
-      return r.fulfill({ status: 503, json: { detail: "review unavailable in this test" } });
+      m.wf.unfit = [PRICE.id, REPORT.id];
+      await page.reload();
+      await page.getByLabel("Project name").fill("Second");
+      await createBtn(page).click();
+      await expect(page.getByTestId("np-workflows-none")).toBeVisible();
+      await animationsSettled(page);
+      await meetsAA(page.locator("[data-testid='np-workflows-none'] strong, [data-testid='np-workflows-none'] span"));
     });
-    await page.getByRole("radiogroup", { name: "Source for house_rules" }).getByRole("radio", { name: "Value" }).check();
-    const rules = page.getByLabel("Value for house_rules", { exact: true });
-    await rules.fill("first line\nsecond line");
-    await expect(rules).toHaveValue("first line\nsecond line");
-
-    // Set every step to one agent.
-    await page.getByLabel("Agent for every step").selectOption("codex");
-    await page.getByRole("button", { name: "Apply", exact: true }).click();
-    for (const step of ["Plan the change", "Implement and validate", "Ship", "Audit"])
-      await expect(page.getByLabel(`Agent for ${step}`)).toHaveValue("codex");
-
-    await next(page);
-    await expect(heading(page, "Review and create")).toBeVisible();
-    await expect.poll(() => reviews.length).toBeGreaterThan(0);
-    const bound = reviews.at(-1)!.bindings?.find((b) => b.name === "house_rules");
-    expect(bound?.value).toBe("first line\nsecond line");
-  });
-});
-
-/** #1654: a format 5 book — its agent steps name roles, so nothing is assigned at deployment. */
-const ROLES_BOOK = {
-  ...ISSUE_TO_LIVE,
-  id: "roles-book",
-  name: "Roles book",
-  flows: [
-    {
-      id: "main",
-      title: "Roles",
-      steps: [
-        { id: "plan", title: "Plan the change", actor: { kind: "agent" }, role: { skills: ["forgejo-pr-flow"], min_grade: "strong" }, after: [], note: false },
-        { id: "review", title: "Independent review", actor: { kind: "agent" }, role: { skills: ["code-review"], min_grade: "frontier" }, after: ["plan"], note: false },
-        { id: "merge", title: "Confirm and merge", actor: { kind: "operator" }, after: ["review"], note: false },
-      ],
-    },
-  ],
-};
-
-test.describe("New project wizard — format 5 roles (#1654)", () => {
-  test("a format 5 playbook deploys with its roles and no per-step assignment", async ({ page }) => {
-    await mockApp(page);
-    await page.route("**/api/playbooks", (r) =>
-      r.fulfill({ json: { playbooks: [ROLES_BOOK], default: null, recovery_total: 0 } }),
-    );
-    await page.route("**/api/playbooks/authoring/schema", (r) => r.fulfill({ json: { agents: ["claude"] } }));
-    await page.route("**/api/playbooks/roles-book", (r) =>
-      r.fulfill({
-        json: {
-          ...ROLES_BOOK,
-          recovery_total: 0,
-          requires_present: { binaries: { git: true } },
-          documents: { "playbook.toml": { format: 5, variables: [] } },
-        },
-      }),
-    );
-    await page.route("**/api/template-variables", (r) => r.fulfill({ json: { variables: [], limits: {} } }));
-    const reviews: { assignments?: Record<string, unknown> }[] = [];
-    await page.route("**/api/playbooks/roles-book/review", (r) => {
-      reviews.push(r.request().postDataJSON());
-      return r.fulfill({
-        json: {
-          digest: "b".repeat(64),
-          deployment_id: "d-roles",
-          destination: { path: "/home/operator/payments-api", device: 1, inode: 2 },
-          variables: [],
-          materials: [],
-          changes: [],
-          conflicts: [],
-          targets: [],
-          assignments: [],
-          capability_requests: [],
-          rituals: [],
-          playbook: { id: "roles-book", format: 5, source: "bundled", version: "1.0.0", revision: "r1" },
-        },
-      });
-    });
-    await page.goto(NEW_PROJECT_PATH);
-    await page.getByLabel("Project name").fill("Payments API");
-    for (let i = 0; i < 6 && !(await heading(page, "Choose a playbook").isVisible()); i++) await next(page);
-    await expect(heading(page, "Choose a playbook")).toBeVisible();
-    await page.getByTestId("playbook-card-roles-book").getByRole("radio").check();
-    await next(page);
-    const roles = page.locator('section[aria-labelledby="pb-roles-h"]');
-    await expect(roles).toContainText("forgejo-pr-flow");
-    await expect(roles).toContainText("code-review");
-    await expect(roles).toContainText("Senior");
-    await expect(roles).toContainText("a specialist, per mission");
-    await expect(page.getByRole("heading", { name: "Agents per step", exact: true })).toHaveCount(0);
-    await expect(page.getByLabel("Agent for Plan the change")).toHaveCount(0);
-    // The phone layout keeps the roles in bounds.
-    const box = (await roles.boundingBox())!;
-    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
-    await next(page);
-    await expect(heading(page, "Review and create")).toBeVisible();
-    await expect.poll(() => reviews.length).toBeGreaterThan(0);
-    for (const body of reviews) expect(body.assignments ?? {}).toEqual({});
-    await expect(page.getByRole("heading", { name: "Assignments", exact: true })).toHaveCount(0);
-  });
+  }
 });

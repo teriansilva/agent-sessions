@@ -118,8 +118,14 @@ test("section buttons share the brand row and keep their own declared typography
   await page.goto("/mission");
   await selectMission(page, "Mission layout");
   await expect(page.getByTestId("console-title")).toHaveText("Mission layout");
-  // 390 and 430 (#1294): the band where Ask's corner icon first ran the row short.
-  for (const width of [320, 360, 375, 390, 412, 430, 640, 641, 800, 801, 1100, 1440]) {
+  // 390 and 430 (#1294): the band where Ask's corner icon first ran the row short. FIVE sections
+  // since #2626 (Workflows, with a fourth chevron), so the sweep also stands on the first and last
+  // pixel of every band the tile sizes and the labelled bar's decorations change at
+  // (`App.css`): 359/360, 380/381, 440/441, 529/530, 800/801, 960/961, 1030/1031, 1140/1141.
+  for (const width of [
+    320, 359, 360, 375, 380, 381, 390, 412, 430, 440, 441, 529, 530, 640, 641, 800, 801, 960, 961,
+    1030, 1031, 1100, 1140, 1141, 1440,
+  ]) {
     await page.setViewportSize({ width, height: 740 });
     const header = page.locator(".hud-topbar");
     const brand = page.locator(".hud-brand");
@@ -143,12 +149,32 @@ test("section buttons share the brand row and keep their own declared typography
     });
     // EVERY SECTION (#1058), in the #1294 order: Dashboard leads, Library closes, and the map
     // lives in the Sessions menu rather than the row. Asserting a subset would let the rest regress.
-    const chevron = nav.getByRole("button", { name: "Sessions menu" });
-    const cb = (await chevron.boundingBox())!;
-    expect(cb.height, `chevron height at ${width}`).toBe(44);
-    expect(Math.abs(cb.y + cb.height / 2 - (bb.y + bb.height / 2)), `chevron row at ${width}`).toBeLessThan(2);
-    await chevron.click({ trial: true });
-    for (const name of ["Dashboard", "Sessions", "HQ", "Library"]) {
+    const cluster = (await page.locator(".hud-topbar .hud-topbar-actions").boundingBox())!;
+    // EVERY chevron (#2626 added the fourth): a full-height target of its own, in the row, with a
+    // glyph that is painted inside it, and clear of the corner like the links.
+    for (const name of ["HQ", "Sessions", "Workflows", "Library"]) {
+      const chevron = nav.getByRole("button", { name: `${name} menu` });
+      const cb = (await chevron.boundingBox())!;
+      expect(cb.height, `${name} chevron height at ${width}`).toBe(44);
+      expect(Math.abs(cb.y + cb.height / 2 - (bb.y + bb.height / 2)), `${name} chevron row at ${width}`).toBeLessThan(2);
+      expect(cb.x + cb.width, `${name} chevron clear of the corner at ${width}`).toBeLessThanOrEqual(cluster.x);
+      const glyph = (await chevron.locator("svg").boundingBox())!;
+      expect(glyph.width, `${name} chevron glyph at ${width}`).toBeGreaterThanOrEqual(12);
+      expect(glyph.x, `${name} chevron glyph inside at ${width}`).toBeGreaterThanOrEqual(cb.x);
+      expect(glyph.x + glyph.width, `${name} chevron glyph inside at ${width}`).toBeLessThanOrEqual(cb.x + cb.width + 0.5);
+      await chevron.click({ trial: true });
+    }
+    // The tile sizes are the measured ones for the band (#2626, shell-sections invariant).
+    if (width <= 800) {
+      const sizes = await header.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return [s.getPropertyValue("--tb-tile").trim(), s.getPropertyValue("--tb-chev").trim()];
+      });
+      expect(sizes, `tile and chevron at ${width}`).toEqual(
+        width <= 359 ? ["24px", "14px"] : width <= 440 ? ["26px", "16px"] : width <= 529 ? ["30px", "20px"] : ["38px", "24px"],
+      );
+    }
+    for (const name of ["Dashboard", "HQ", "Sessions", "Workflows", "Library"]) {
       const link = nav.getByRole("link", { name, exact: true });
       const b = (await link.boundingBox())!;
       expect(
@@ -178,12 +204,15 @@ test("section buttons share the brand row and keep their own declared typography
       // fit overflows its own box rather than the document — `scrollWidth` stays clean while the
       // last entry slides UNDER the notification bell and stops being clickable. Measured against
       // the corner cluster's left edge, which is the thing it collides with.
-      const cluster = (await page
-        .locator(".hud-topbar .hud-topbar-actions")
-        .boundingBox())!;
       expect(b.x + b.width, `${name} clear of the corner at ${width}`).toBeLessThanOrEqual(
         cluster.x,
       );
+      // The label is CLIPPED at ≤800px, never removed: the link keeps its name from its own text,
+      // with no `aria-label` standing in for it.
+      const label = link.locator(".section-nav-label");
+      expect(await label.evaluate((el) => getComputedStyle(el).display), `${name} label at ${width}`).not.toBe("none");
+      await expect(label).toHaveText(name);
+      expect(await link.getAttribute("aria-label")).toBeNull();
       await link.click({ trial: true });
     }
     await page.locator(".hud-topbar > .navToggle").click({ trial: true });

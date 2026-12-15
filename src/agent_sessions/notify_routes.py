@@ -174,6 +174,8 @@ def _valid_delivery(d: object) -> bool:
         and isinstance(d.get("edits"), int)
         and isinstance(d.get("attempts"), int)
         and _num(d.get("next_try"))
+        # Present only on a copy claimed for a room (#2627 part 2): who could read it.
+        and ("audience" not in d or d["audience"] == "room")
     )  # fmt: skip
 
 
@@ -544,6 +546,8 @@ def _claim(doc: dict, rb: str, routes: dict[str, dict], now: float) -> None:
     if inst is None:
         doc["deliveries"][rb] = _delivery("failed", now, code="notify_off", members=b["members"])
         return
+    from .connectors import store
+
     n = inst["notify"]
     base = {
         "generation": inst["generation"],
@@ -551,6 +555,18 @@ def _claim(doc: dict, rb: str, routes: dict[str, dict], now: float) -> None:
         "connector": _connector_label(inst),
     }
     members = [t for t in b["members"] if doc["snap"][f"{b['route']}|{t}"]["class"] in n["classes"]]
+    if store.notify_audience(inst) == store.AUDIENCE_ROOM:
+        # The audience of every copy is on its delivery record. And a room hears nothing from
+        # before it was confirmed: an event that joined while the route was still private (or
+        # went to another room) is older than this pin's `since` and is left out.
+        base["audience"] = store.AUDIENCE_ROOM
+        fresh = [t for t in members if doc["snap"][f"{b['route']}|{t}"]["ts"] >= n["since"]]
+        if members and not fresh:
+            doc["deliveries"][rb] = _delivery(
+                "failed", now, code="destination_changed", members=members, **base
+            )
+            return
+        members = fresh
     if not members:
         doc["deliveries"][rb] = _delivery("skipped_class", now, members=b["members"], **base)
     elif in_quiet(n["quiet"], now):
@@ -754,8 +770,13 @@ def _bound(inst: dict, mode: str, destination: str):
 async def _identity(bound, inst: dict, room: str) -> str:
     """A Matrix destination checked against its pin: ``same``, ``changed`` (another member, a
     third one, the pinned one gone, or the room now encrypted) or ``unknown`` (it couldn't be
-    read — never "same")."""
+    read — never "same").
+
+    A ROOM audience (#2627 part 2) pins no single member: the room must still be unencrypted
+    with the bot joined. Who else is in it may have changed, which does not stop the send (the
+    Commander chose a room, and the settings page shows its count as it is now)."""
     from . import connector_http
+    from .connectors import store
     from .connectors.adapters import matrix
 
     try:
@@ -768,6 +789,8 @@ async def _identity(bound, inst: dict, room: str) -> str:
     ids = facts.get("member_ids")
     if why or ids is None:
         return "unknown"
+    if store.notify_audience(inst) == store.AUDIENCE_ROOM:
+        return "same" if inst["tested"]["login"] in ids else "changed"
     pinned = sorted([inst["tested"]["login"], inst["notify"]["identity"]["member"]])
     return "same" if ids == pinned else "changed"
 
@@ -790,7 +813,29 @@ def matrix_pin(facts: dict, bot: str) -> tuple[str | None, str]:
     return others[0], ""
 
 
-def _final_check(inst_id: str, generation: int, destination: str, text: str, mode: str):
+def matrix_room(facts: dict, bot: str) -> tuple[int | None, str]:
+    """At enable, for a ROOM audience (#2627 part 2): ``(how many people are joined, or None;
+    why not, in words)``. Encrypted, unreadable, or the bot not joined is never eligible."""
+    why = facts.get("unavailable") or ""
+    ids = facts.get("member_ids")
+    if why.startswith("encrypted"):
+        return None, "That room is encrypted, which isn't supported yet."
+    if why or ids is None:
+        return None, "We couldn't check who is in that room. Try again in a moment."
+    if bot not in ids:
+        return None, "The bot isn't in that room any more."
+    return len(ids), ""
+
+
+def _final_check(
+    inst_id: str,
+    generation: int,
+    destination: str,
+    text: str,
+    mode: str,
+    audience: str = "private",
+    since: float | None = None,
+):
     """The check the transport runs at the outbound boundary (twice, as for a tapped message,
     `ask_messages._final_check`): the route still on to the same destination at the same
     generation (or, for an edit, the copy's own generation and destination), and no secret in
@@ -815,6 +860,13 @@ def _final_check(inst_id: str, generation: int, destination: str, text: str, mod
                 if not store.notify_on(inst) or inst["generation"] != generation:
                     refuse("notify_off")
                 if inst["notify"]["destination"] != destination:
+                    refuse("destination_changed")
+                if store.notify_audience(inst) != audience:
+                    # Composed for one audience, about to leave for another (#2627 part 2).
+                    refuse("destination_changed")
+                if since is not None and inst["notify"]["since"] != since:
+                    # The room was confirmed again while this copy was on its way: it was
+                    # composed under the earlier confirmation and is not sent under the new one.
                     refuse("destination_changed")
             else:
                 why = store.notify_edit_ok(inst, generation, destination)
@@ -873,8 +925,29 @@ async def _deliver(rb: str, now: float) -> str:
         await asyncio.to_thread(_settle, rb, state="failed", code="notify_off")
         return "failed"
     n = inst["notify"]
+    audience = d.get("audience", store.AUDIENCE_PRIVATE)
+    if store.notify_audience(inst) != audience:
+        # Claimed for one audience; the route is another now. Never sent to the new one.
+        await asyncio.to_thread(_settle, rb, state="failed", code="destination_changed")
+        return "failed"
+    # A ROOM HEARS NOTHING FROM BEFORE IT WAS CONFIRMED, on EVERY attempt (Hermes 9797): the
+    # claim's filter is not enough, because a `held_unknown` copy is taken up again without a new
+    # claim, and off-then-on (or away to "Only me" and back) confirms the room afresh without
+    # moving the generation or the claim's audience. So the pin's `since` is the confirmation
+    # this attempt runs under: every member older than it is left out here, and the outbound
+    # boundary refuses the copy if the room is confirmed again before it leaves.
+    epoch: float | None = None
+    eligible = list(d["members"])
+    if audience == store.AUDIENCE_ROOM:
+        epoch = float(n["since"])
+        eligible = [t for t in eligible if doc["snap"][f"{b['route']}|{t}"]["ts"] >= epoch]
+        if not eligible:
+            await asyncio.to_thread(_settle, rb, state="failed", code="destination_changed")
+            return "failed"
     lines: list[tuple[str, str, str]] = []
-    if n["include_line"]:
+    # A ROOM COPY IS SMALLER (#2627 part 2): the fixed label, the source's kind and name, and
+    # the link. HQ's line is never read for it, whatever the stored switch says.
+    if n["include_line"] and audience != store.AUDIENCE_ROOM:
         got = await asyncio.to_thread(_hq_lines, d["members"], float(b["seals_at"]), now)
         if got is None:
             return "waiting"
@@ -882,11 +955,11 @@ async def _deliver(rb: str, now: float) -> str:
     # THE STRICT RE-READ, immediately before the send: unknown is never open.
     bell = await asyncio.to_thread(_bell)
     resolve = Resolver(bell[1] if bell is not None else None)
-    states = {t: await asyncio.to_thread(resolve, t) for t in d["members"]}
+    states = {t: await asyncio.to_thread(resolve, t) for t in eligible}
     if "unknown" in states.values():
         await asyncio.to_thread(_settle, rb, state=HELD, owner=None)
         return "held"
-    live = [t for t in d["members"] if states[t] == "open"]
+    live = [t for t in eligible if states[t] == "open"]
     if not live:
         await asyncio.to_thread(_settle, rb, state="skipped_closed")
         return "skipped"
@@ -915,7 +988,7 @@ async def _deliver(rb: str, now: float) -> str:
     _point("armed")
     if _HOOK_BEFORE_SEND is not None:
         await _HOOK_BEFORE_SEND()
-    check = _final_check(inst["id"], d["generation"], dest, text, "send")
+    check = _final_check(inst["id"], d["generation"], dest, text, "send", audience, epoch)
     try:
         if bound.adapter == "smtp":
             idem = hashlib.sha256(rb.encode()).hexdigest()[:32]
@@ -1176,16 +1249,17 @@ def deliveries(route: str, limit: int = LIST_MAX, path: Path | None = None) -> l
                     "resolved": t in d["resolved"],
                 }
             )
-        out.append(
-            {
-                "id": rb,
-                "state": d["state"],
-                "at": float(d["claimed_at"]),
-                "settled_at": d["settled_at"],
-                "code": d["code"],
-                "members": members,
-            }
-        )
+        row = {
+            "id": rb,
+            "state": d["state"],
+            "at": float(d["claimed_at"]),
+            "settled_at": d["settled_at"],
+            "code": d["code"],
+            "members": members,
+        }
+        if d.get("audience") == "room":
+            row["audience"] = "room"  # only on a copy claimed for a room (#2627 part 2)
+        out.append(row)
     for tomb in doc["evicted"]:
         if tomb["route"] == route:
             out.append(

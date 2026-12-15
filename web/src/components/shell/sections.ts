@@ -10,7 +10,8 @@
  *  bar and the drawer render from the same array, so the next section is one entry rather than
  *  three edits that can disagree.
  *
- *  Dashboard leads, followed by HQ, Sessions and Library (#2037). Missions is a view of HQ.
+ *  Dashboard leads, followed by HQ, Sessions, Workflows and Library (#2037, #2626). Missions is a
+ *  view of HQ.
  *
  *  **The map is a view OF sessions (#1069)**: it lives in `children` of Sessions, which the bar
  *  paints as a sub-menu behind a chevron. The Sessions label itself still goes to the last session
@@ -25,7 +26,6 @@ import {
   Bell,
   BookMarked,
   Brain,
-  Braces,
   CalendarClock,
   Crosshair,
   FolderKanban,
@@ -40,9 +40,6 @@ import {
   Workflow,
   FileText,
   UsersRound,
-  Route,
-  Webhook,
-  Zap,
   type LucideIcon,
 } from "lucide-react";
 
@@ -74,12 +71,15 @@ import {
   WORKFLOWS_PATH,
 } from "../../lib/routes";
 
-export type SectionId = "ask" | "sessions" | "mission" | "library";
+export type SectionId = "ask" | "sessions" | "mission" | "workflows" | "library";
 
-/** An entry inside a section's sub-menu: Sessions has the session view, its map and rooms (#2527); Library has
- *  templates, variables, memory, artifacts, automations, actions, webhooks, skills and playbooks (#1294,
- *  #1932, #2221, #2248). Skills and
- *  Playbooks each hold their own Browse gallery view (#1440). */
+/** An entry inside a section's sub-menu: Sessions has the session view, its map and rooms (#2527);
+ *  Workflows has the workflows, their reports and automations; Library has templates, skills,
+ *  specialists, playbooks, memory and tools (#2626). Skills and Playbooks each hold their own
+ *  Browse gallery view (#1440).
+ *
+ *  Variables, webhooks, actions and mission plans are pages WITHOUT an entry since #2626: each is
+ *  a tab of (or a link from) the entry `activeSubsection` answers for its path. */
 export type SubsectionId =
   | "hq"
   | "missions"
@@ -90,17 +90,13 @@ export type SubsectionId =
   | "rooms"
   | "workflows"
   | "templates"
-  | "variables"
   | "mcp"
   | "memory"
   | "artifacts"
   | "automations"
-  | "actions"
-  | "webhooks"
   | "playbooks"
   | "skills"
-  | "specialists"
-  | "mission-plans";
+  | "specialists";
 
 export interface Subsection {
   id: SubsectionId;
@@ -111,6 +107,9 @@ export interface Subsection {
   /** A live count the sub-menu draws beside the label (#2146): `notifications` is the bell's
    *  unread count, from the same store the badge reads. */
   count?: "notifications";
+  /** A heading the sub-menu draws ABOVE this entry (#2626): it starts a group ("Building
+   *  blocks"). Text, never a link and never a menu item, so the arrow keys pass it. */
+  group?: string;
 }
 
 export interface Section {
@@ -157,34 +156,42 @@ export const SECTIONS: Section[] = [
       { id: "rooms", label: "Rooms", Icon: MessagesSquare, to: ROOMS_PATH },
     ],
   },
-  // LIBRARY (#1294): what work is started FROM — templates, automations and playbooks (#1096).
-  // Automations keep their `/mission/...` URL: the server links automation-failure notifications
-  // to `automationPath()`. (Checklists were here until they were removed, #1653.)
+  // WORKFLOWS (#2626, the operator's D7 on #2603): what runs for you, what it produced, and the
+  // one building block most people ever open. Automations keep their `/mission/...` URL (the
+  // server links automation-failure notifications to `automationPath()`) and Reports keep
+  // `/library/artifacts`: an entry's section is its place in this array, never its prefix.
+  {
+    id: "workflows",
+    label: "Workflows",
+    Icon: Repeat,
+    to: WORKFLOWS_PATH,
+    children: [
+      { id: "workflows", label: "Workflows", Icon: Repeat, to: WORKFLOWS_PATH },
+      // What agents PUBLISHED (#1932): files and static sites at a stable link. "Artifacts" in the
+      // API, the agent tools and the URL; "Reports" here.
+      { id: "artifacts", label: "Reports", Icon: Package, to: ARTIFACTS_PATH },
+      // Webhooks are a tab of this page, and Actions a link from its editor.
+      {
+        id: "automations", label: "Automations", Icon: CalendarClock, to: AUTOMATIONS_PATH,
+        group: "Building blocks",
+      },
+    ],
+  },
+  // LIBRARY (#1294): content you store. Six entries since #2626. Variables are a tab of Prompt
+  // Templates and Mission plans a tab of Playbooks. (Checklists were removed in #1653.)
   {
     id: "library",
     label: "Library",
     Icon: Library,
     to: TEMPLATES_PATH,
     children: [
-      // #2604: a job on a schedule, set up in one step. First: it is where a newcomer starts.
-      { id: "workflows", label: "Workflows", Icon: Repeat, to: WORKFLOWS_PATH },
       { id: "templates", label: "Prompt Templates", Icon: BookMarked, to: TEMPLATES_PATH },
-      { id: "variables", label: "Variables", Icon: Braces, to: VARIABLES_PATH },
-      // #2163: third-party MCP servers; their credentials live in Variables, just above.
-      { id: "mcp", label: "MCP servers", Icon: Plug, to: MCP_PATH },
-      { id: "memory", label: "Memory", Icon: Brain, to: MEMORY_PATH },
-      // What agents PUBLISHED (#1932): files and static sites at a stable link.
-      { id: "artifacts", label: "Artifacts", Icon: Package, to: ARTIFACTS_PATH },
-      { id: "automations", label: "Automations", Icon: CalendarClock, to: AUTOMATIONS_PATH },
-      // #2248: the gallery of the steps an automation can take (read-only in P1).
-      { id: "actions", label: "Actions", Icon: Zap, to: ACTIONS_PATH },
-      // #2221: the signed addresses services deliver to, which automations pick as a trigger.
-      { id: "webhooks", label: "Webhooks", Icon: Webhook, to: WEBHOOKS_PATH },
       { id: "skills", label: "Skills", Icon: FileText, to: SKILLS_PATH },
       { id: "specialists", label: "Specialists", Icon: UsersRound, to: SPECIALISTS_PATH },
       { id: "playbooks", label: "Playbooks", Icon: Workflow, to: PLAYBOOKS_PATH },
-      // #1924 (#1613 P7a): reusable, slot-only, inert mission plans.
-      { id: "mission-plans", label: "Mission plans", Icon: Route, to: MISSION_PLANS_PATH },
+      { id: "memory", label: "Memory", Icon: Brain, to: MEMORY_PATH },
+      // #2163: third-party MCP servers. "Tools" in the menu and the page title (#2626).
+      { id: "mcp", label: "Tools", Icon: Plug, to: MCP_PATH },
     ],
   },
 ];
@@ -198,10 +205,9 @@ export const SECTIONS: Section[] = [
  *  entry the first time someone adds a route sharing a prefix. */
 export function activeSection(pathname: string): SectionId | null {
   const sub = activeSubsection(pathname);
-  if (sub === "sessions" || sub === "map" || sub === "rooms") return "sessions";
-  if (sub === "hq" || sub === "missions" || sub === "dispatches" || sub === "projects")
-    return "mission";
-  if (sub !== null) return "library";
+  // The section is whichever one holds the entry: the array decides, never the path's prefix.
+  if (sub !== null)
+    return SECTIONS.find((s) => s.children?.some((c) => c.id === sub))?.id ?? null;
   // `/` redirects to the dashboard since #1525: it lights Dashboard for the render before it lands.
   if (pathname === DASHBOARD_PATH || pathname === "/") return "ask";
   return null;
@@ -224,10 +230,13 @@ export function activeSubsection(pathname: string): SubsectionId | null {
   // Automations OWNS its subtree: one automation's run history and editor live under it.
   if (pathname === AUTOMATIONS_PATH || pathname.startsWith(`${AUTOMATIONS_PATH}/`))
     return "automations";
-  if (pathname === VARIABLES_PATH) return "variables";
-  if (pathname === ACTIONS_PATH) return "actions";
-  // Webhooks OWNS its subtree: a new one is `/library/webhooks/new`, one webhook `/library/webhooks/<id>`.
-  if (pathname === WEBHOOKS_PATH || pathname.startsWith(`${WEBHOOKS_PATH}/`)) return "webhooks";
+  // Variables are a tab of Prompt Templates (#2626); the page has no subtree.
+  if (pathname === VARIABLES_PATH) return "templates";
+  // Actions (#2248) is one page, linked from the automation editor: it lights Automations.
+  if (pathname === ACTIONS_PATH) return "automations";
+  // Webhooks are a tab of Automations (#2626) and OWN their subtree: a new one is
+  // `/library/webhooks/new`, one webhook `/library/webhooks/<id>`.
+  if (pathname === WEBHOOKS_PATH || pathname.startsWith(`${WEBHOOKS_PATH}/`)) return "automations";
   // MCP servers OWNS its subtree: the wizard is `/library/mcp/new`, a server `/library/mcp/<id>`.
   if (pathname === MCP_PATH || pathname.startsWith(`${MCP_PATH}/`)) return "mcp";
   if (pathname === MEMORY_PATH) return "memory";
@@ -238,8 +247,9 @@ export function activeSubsection(pathname: string): SubsectionId | null {
   if (pathname === SKILLS_PATH || pathname.startsWith(`${SKILLS_PATH}/`)) return "skills";
   if (pathname === SPECIALISTS_PATH || pathname.startsWith(`${SPECIALISTS_PATH}/`))
     return "specialists";
+  // Mission plans are a tab of Playbooks (#2626).
   if (pathname === MISSION_PLANS_PATH || pathname.startsWith(`${MISSION_PLANS_PATH}/`))
-    return "mission-plans";
+    return "playbooks";
   if (pathname === GALLERY_SKILLS_PATH || pathname.startsWith(`${GALLERY_SKILLS_PATH}/`))
     return "skills";
   if (pathname === GALLERY_PATH || pathname.startsWith(`${GALLERY_PATH}/`)) return "playbooks";

@@ -20,7 +20,7 @@ import { ApiError, api } from "../lib/api";
 import { errorWords } from "../lib/automations";
 import { sessionPathFromKey } from "../lib/format";
 import { WORKFLOWS_PATH, artifactPath, automationPath } from "../lib/routes";
-import { answersBody, initialAnswers, missingAnswers, resultLine, scheduleLine, statusWord } from "../lib/workflows";
+import { answersBody, initialAnswers, missingAnswers, resultLine, runState, scheduleLine, statusWord } from "../lib/workflows";
 import type { Workflow, WorkflowChangePreview, WorkflowRemoved } from "../types/workflows";
 import auto from "../components/automations/automations.module.css";
 import styles from "../components/workflows/workflows.module.css";
@@ -194,7 +194,8 @@ export default function WorkflowDetail() {
 
   const status = w ? statusWord(w.status) : null;
   const session = w?.latest?.session_key ? sessionPathFromKey(w.latest.session_key) : null;
-  const running = w?.latest?.result_class === "pending";
+  const state = w ? runState(w) : null;
+  const running = state === "running" || state === "asked";
   const ready = w?.state === "ready";
   const drift = w?.drift ?? null;
 
@@ -391,8 +392,9 @@ export default function WorkflowDetail() {
                 <div className={auto.field}>
                   <h2 className={styles.sub}>Latest result</h2>
                   <p
-                    className={`${styles.result} ${w.latest?.result_class === "failed" ? styles.resultWarn : ""}`}
+                    className={`${styles.result} ${w.latest?.result_class === "failed" || (state && state !== "running") ? styles.resultWarn : ""}`}
                     data-testid="workflow-result"
+                    data-run={state ?? ""}
                   >
                     {w.latest || w.first_run ? resultLine({ ...w, drift: null }) : "No run yet."}
                     <span className={styles.resultLinks}>
@@ -413,6 +415,15 @@ export default function WorkflowDetail() {
                       )}
                     </span>
                   </p>
+                  {(state === "asked" || state === "refused") && (
+                    <p className={auto.hint} data-testid="workflow-request-help">
+                      {state === "asked"
+                        ? `Open the session to answer. A request nobody answers within ${w.latest?.request_wait_minutes ?? 10} minutes is refused, and the run ends there.`
+                        : "Choose Run now while you are here, then answer its requests in the session."}{" "}
+                      When a request offers an “always” answer for this project, choosing it lets
+                      later runs use that tool without asking.
+                    </p>
+                  )}
                   <p className={auto.hint}>
                     {w.files ? (
                       <span data-testid="workflow-where">

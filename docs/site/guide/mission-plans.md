@@ -5,7 +5,7 @@ the order between them, the procedure each objective follows, and the **project 
 objectives work in. Every step says which skills it asks for and the minimum grade it needs.
 
 A mission plan never names one of your real projects, and it runs nothing by itself. Mission plans
-live in **Library → Mission plans**.
+live in **Library → Playbooks → Mission plans**, a tab of the Playbooks page.
 
 ## Save a mission's plan
 

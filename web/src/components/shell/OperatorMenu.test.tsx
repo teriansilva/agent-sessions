@@ -14,6 +14,8 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 import { api } from "../../lib/api";
 import { SOURCE_URL } from "../../lib/links";
+import { BrandCtx } from "../../app/brand";
+import { ACME } from "../../test/brandFixture";
 import { OperatorMenu } from "./OperatorMenu";
 
 vi.mock("../../lib/api", async () => {
@@ -166,4 +168,18 @@ test("no avatar keeps the initials", () => {
   mount({ avatarSrc: null });
   expect(screen.queryByTestId("operator-avatar")).toBeNull();
   expect(screen.getByTestId("operator-menu")).toHaveTextContent("NI");
+});
+
+test("a renamed product (#2551 W1): no BattleLab issue form, no docs it lacks, its own support link", async () => {
+  render(
+    <BrandCtx.Provider value={ACME}>
+      <MemoryRouter>
+        <OperatorMenu username="nightowl" authMode="single-user" onNavigate={() => {}} />
+      </MemoryRouter>
+    </BrandCtx.Provider>,
+  );
+  await userEvent.click(screen.getByTestId("operator-menu"));
+  expect(screen.queryByTestId("operator-report-issue")).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: /documentation/i })).toBeNull();
+  expect(screen.getByTestId("operator-support")).toHaveAttribute("href", "https://acme.example/help");
 });

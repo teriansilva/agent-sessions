@@ -69,8 +69,9 @@ when you look, and the next finished run replaces it. A workflow that overruns i
 every run tells your device once, not every time. The words in these rows are fixed; what the
 agent reported is on the workflow's page, not in the notification.
 
-Messages cannot be sent to a room or a group where other people read them. A copy goes to one
-private destination per messenger.
+A copy goes to one private destination per messenger. The one exception is a Matrix room you
+pick and confirm yourself: see [Notifications to a Matrix room](hq.md#notifications-to-a-matrix-room-with-other-people).
+A Telegram group or channel and mail to other people's addresses cannot receive copies.
 
 ## Sessions that need you
 

@@ -223,7 +223,7 @@ export function FirstWorkflowStep({
           <strong>Couldn’t load the workflows</strong>
           <span>
             {error}. Nothing was changed. You can finish setup and add a workflow later under
-            Library → Workflows.
+            Workflows.
           </span>
           <div className={auto.noticeRow}>
             <button type="button" className={auto.ghost} onClick={reload} disabled={loading}>
@@ -247,7 +247,7 @@ export function FirstWorkflowStep({
     body = (
       <>
         <p className={styles.copy} data-testid="setup-workflow-none">
-          This build has no workflows to add. Finish setup; Library → Workflows lists them when
+          This build has no workflows to add. Finish setup; Workflows lists them when
           there are some.
         </p>
         {foot}
@@ -261,6 +261,17 @@ export function FirstWorkflowStep({
           {picked ? " this workflow" : " a workflow"} can run. Nothing was changed.
         </p>
         {fixes(needs)}
+        {error && (
+          // A re-read that failed answered nothing: the needs above are the last answer.
+          <div
+            className={`${auto.notice} ${auto.noticeBad}`}
+            role="alert"
+            data-testid="setup-workflow-recheck-error"
+          >
+            <strong>Couldn’t check again</strong>
+            <span>{error}. What is shown is the last answer; it may be out of date.</span>
+          </div>
+        )}
         {foot}
       </>
     );

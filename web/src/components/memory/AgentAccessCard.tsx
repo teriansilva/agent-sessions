@@ -7,7 +7,7 @@
  *  says new sessions get nothing and running ones keep access until they restart or stop. */
 import { Copy } from "lucide-react";
 import { useEngineRoster } from "../../app/engineRoster";
-import { MEMORY_GUIDE_URL } from "../../lib/links";
+import { docsUrl, useBrand } from "../../app/brand";
 import buttons from "../ui/actionButton.module.css";
 import { getsMemoryTool, MEMORY_TOOL_TAG, memoryAgents, OFF_TEXT, PARAGRAPH_TAG, paragraphFiles } from "./agentAccess";
 import styles from "./agentAccess.module.css";
@@ -22,6 +22,8 @@ export function AgentAccessCard({
   onCopy: () => void;
 }) {
   const roster = useEngineRoster();
+  const product = useBrand();
+  const guide = docsUrl(product, "guide/memory#which-agents-can-reach-it");
   const agents = memoryAgents(roster.engines);
   const files = paragraphFiles(agents);
   return (
@@ -34,7 +36,7 @@ export function AgentAccessCard({
         </p>
       ) : (
         <>
-          <p className={styles.lede}>Agents get the BattleLab memory tool automatically when memory is on.</p>
+          <p className={styles.lede}>Agents get the {product.name} memory tool automatically when memory is on.</p>
           {!roster.loaded ? (
             <p className={styles.note}>Loading agents…</p>
           ) : (
@@ -64,7 +66,7 @@ export function AgentAccessCard({
                     <code>{f}</code>
                   </span>
                 ))}
-                . BattleLab never edits your files.
+                . {product.name} never edits your files.
               </p>
               <pre className={styles.paragraph}>{paragraph}</pre>
               <button type="button" className={buttons.ghost} onClick={onCopy}>
@@ -74,9 +76,11 @@ export function AgentAccessCard({
           </details>
         </>
       )}
-      <a className={styles.guideLink} href={MEMORY_GUIDE_URL} target="_blank" rel="noopener noreferrer">
-        Which agents can reach it
-      </a>
+      {guide ? (
+        <a className={styles.guideLink} href={guide} target="_blank" rel="noopener noreferrer">
+          Which agents can reach it
+        </a>
+      ) : null}
     </section>
   );
 }

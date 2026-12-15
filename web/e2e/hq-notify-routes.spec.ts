@@ -54,24 +54,33 @@ function inst(manifest: string, over: Record<string, unknown> = {}) {
 type Srv = {
   inst: ReturnType<typeof inst>;
   posts: Record<string, unknown>[];
-  refuse: { status: number; detail: string } | null;
+  refuse: { status: number; detail: string; code?: string } | null;
   deliveries: unknown[];
+  /** What the bot can reach now (`…/recipients/candidates`); `null` answers 502. */
+  rooms: unknown[] | null;
+  roomReads: number;
 };
 
 async function mock(page: Page, i: ReturnType<typeof inst>): Promise<Srv> {
   await mockShell(page);
-  const srv: Srv = { inst: i, posts: [], refuse: null, deliveries: [] };
+  const srv: Srv = { inst: i, posts: [], refuse: null, deliveries: [], rooms: [], roomReads: 0 };
   await page.route(/\/api\/connectors(\/.*)?$/, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/deliveries"))
       return route.fulfill({ json: { deliveries: srv.deliveries } });
+    if (path.endsWith("/recipients/candidates")) {
+      srv.roomReads += 1;
+      return srv.rooms === null
+        ? route.fulfill({ status: 502, json: { detail: "The homeserver didn’t answer.", code: "unreachable" } })
+        : route.fulfill({ json: { candidates: srv.rooms } });
+    }
     if (path.endsWith("/notify")) {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       srv.posts.push(body);
       if (srv.refuse)
         return route.fulfill({
           status: srv.refuse.status,
-          json: { detail: srv.refuse.detail, code: "not_private" },
+          json: { detail: srv.refuse.detail, code: srv.refuse.code ?? "not_private" },
         });
       const rec = (srv.inst.recipients as { id: string; label: string }[]).find(
         (r) => r.id === body.destination_id,
@@ -90,6 +99,7 @@ async function mock(page: Page, i: ReturnType<typeof inst>): Promise<Srv> {
           quiet: body.quiet as null,
           cap_per_hour: body.cap_per_hour as number,
           include_line: body.include_line as boolean,
+          audience: (body.audience as string | undefined) ?? "private",
         },
       } as ReturnType<typeof inst>;
       return route.fulfill({ json: srv.inst });
@@ -115,10 +125,10 @@ async function checks(page: Page, scope: Locator) {
   expect(over).toBeLessThanOrEqual(0);
   if (!PHONE(page)) return;
   for (const el of await scope.locator("button:visible, input:visible, select:visible").all()) {
-    const target =
-      (await el.getAttribute("type")) === "checkbox"
-        ? el.locator("xpath=ancestor::label[1]")
-        : el;
+    // A checkbox's or a radio's target is its whole label (the row, or the choice card).
+    const target = ["checkbox", "radio"].includes((await el.getAttribute("type")) ?? "")
+      ? el.locator("xpath=ancestor::label[1]")
+      : el;
     expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
   }
 }
@@ -249,3 +259,263 @@ test("recent deliveries in plain words, never the message text", async ({ page }
   await expect(rows.nth(4)).toContainText("No longer marked when handled");
   await checks(page, n);
 });
+
+// ---- a Matrix room with other people (#2627 part 2) ---------------------------------------------
+
+const LONG_ROOM = "Operations and release coordination for every team in the building ".repeat(2).trim();
+const ROOMS = [
+  { id: "!dm:example.org", label: "Marcus", kind: "room" },
+  { id: "!ops:example.org", label: "#ops:example.org", kind: "room" },
+  { id: "!long:example.org", label: LONG_ROOM, kind: "room" },
+  { id: "!family:example.org", label: "#family:example.org", kind: "room" },
+  { id: "!gone:example.org", label: "#old:example.org", kind: "room" },
+];
+const FACTS = [
+  { ...ROOMS[0], members: 2, allowed: true },
+  { ...ROOMS[1], members: 6, allowed: true },
+  { ...ROOMS[2], members: 14, allowed: true },
+  { ...ROOMS[3], members: 3, unavailable: "encrypted, which isn’t supported yet", allowed: true },
+];
+
+/** WCAG contrast of a text element against the first opaque background behind it. */
+async function contrast(el: Locator): Promise<number> {
+  return el.evaluate((node) => {
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const rgba = (css: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = "#000";
+      ctx.fillStyle = css;
+      ctx.fillRect(0, 0, 1, 1);
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    };
+    const layers: number[][] = [];
+    for (let n: Element | null = node; n; n = n.parentElement) {
+      const bg = rgba(getComputedStyle(n).backgroundColor);
+      if (bg[3] > 0) layers.push(bg);
+      if (bg[3] === 255) break;
+    }
+    let bg = [255, 255, 255];
+    for (const l of layers.reverse()) {
+      const a = l[3] / 255;
+      bg = bg.map((c, i) => l[i] * a + c * (1 - a));
+    }
+    const fg = rgba(getComputedStyle(node).color);
+    const lum = ([r, g, b]: number[]) =>
+      [r, g, b]
+        .map((v) => v / 255)
+        .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+        .reduce((acc, c, i) => acc + c * [0.2126, 0.7152, 0.0722][i], 0);
+    const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  });
+}
+
+const audience = (n: Locator, name: string) =>
+  n.getByTestId("connector-notify-audience").getByRole("radio", { name });
+const roomCard = (n: Locator, label: string) =>
+  n.getByTestId("connector-notify-room").filter({ hasText: label });
+
+test("Matrix: Only me is the default, and a room goes on only after the people line is ticked", async ({
+  page,
+}) => {
+  const srv = await mock(page, inst("matrix", { recipients: ROOMS }));
+  srv.rooms = FACTS;
+  const n = await open(page);
+  // Off by default: nothing about a room is read or sent until the choice is made.
+  await expect(audience(n, "Only me")).toBeChecked();
+  await expect(n.getByTestId("connector-notify-destination")).toBeVisible();
+  await expect(n.getByTestId("connector-notify-rooms")).toHaveCount(0);
+  expect(srv.roomReads).toBe(0);
+
+  await audience(n, "A room").check();
+  await expect(roomCard(n, "#ops:example.org")).toContainText("6 people · not encrypted");
+  await expect(roomCard(n, "Marcus")).toContainText("2 people · not encrypted");
+  // An encrypted room and one the bot has left are shown with the reason, and can't be picked.
+  await expect(roomCard(n, "#family:example.org")).toContainText(
+    "3 people · encrypted, which isn’t supported yet, so it can’t be used",
+  );
+  await expect(roomCard(n, "#family:example.org").getByRole("radio")).toBeDisabled();
+  await expect(roomCard(n, "#old:example.org")).toContainText("the bot isn’t in this room any more");
+  await expect(roomCard(n, "#old:example.org").getByRole("radio")).toBeDisabled();
+  // HQ's line is not offered for a room, and the page says what a room copy carries.
+  await expect(n.getByTestId("connector-notify-line")).toHaveCount(0);
+  await expect(n.getByTestId("connector-notify-room-copy")).toContainText(
+    "It never carries a session’s title, an agent’s words or HQ’s line.",
+  );
+
+  await n.getByTestId("connector-notify-enabled").check();
+  await roomCard(n, "#ops:example.org").getByRole("radio").check();
+  const save = n.getByTestId("connector-notify-save");
+  await expect(save).toHaveText("Send to this room");
+  await expect(save).toBeDisabled();
+  const confirm = n.getByRole("checkbox", {
+    name: "6 people in #ops:example.org will read these notifications",
+  });
+  await confirm.check();
+  // Another room is another confirmation: the tick does not carry over.
+  await roomCard(n, "Marcus").getByRole("radio").check();
+  await expect(save).toBeDisabled();
+  await roomCard(n, "#ops:example.org").getByRole("radio").check();
+  await expect(confirm).toBeChecked();
+  await save.click();
+  await expect.poll(() => srv.posts.length).toBe(1);
+  expect(srv.posts[0]).toEqual({
+    enabled: true,
+    destination_id: "!ops:example.org",
+    classes: ["needs you", "mission escalation", "automation failed"],
+    window_s: 60,
+    quiet: null,
+    cap_per_hour: 20,
+    include_line: false,
+    audience: "room",
+    confirm_members: 6,
+  });
+  // The server's answer is the state: on, to that room, with its count as it is now.
+  const after = page.getByTestId("connector-notify");
+  await expect(audience(after, "A room")).toBeChecked();
+  await expect(after.getByTestId("connector-notify-identity")).toContainText(
+    "Sending to the room “#ops:example.org”: 6 people are in it now.",
+  );
+  await expect(after.getByTestId("connector-notify-save")).toHaveText("Save notifications");
+  await expect(after.getByTestId("connector-notify-save")).toBeEnabled();
+  await checks(page, after);
+});
+
+test("Matrix: back to Only me sends a private route, never a room", async ({ page }) => {
+  const srv = await mock(
+    page,
+    inst("matrix", {
+      recipients: ROOMS,
+      notify: { ...OFF, enabled: true, destination: "!ops:example.org", audience: "room",
+        identity: { id: "!ops:example.org", label: "#ops:example.org", member: "" } },
+    }),
+  ); // prettier-ignore
+  srv.rooms = FACTS;
+  const n = await open(page);
+  await expect(audience(n, "A room")).toBeChecked();
+  await audience(n, "Only me").check();
+  await n.getByTestId("connector-notify-destination").selectOption("!dm:example.org");
+  await n.getByTestId("connector-notify-save").click();
+  await expect.poll(() => srv.posts.length).toBe(1);
+  expect(srv.posts[0]).toMatchObject({
+    destination_id: "!dm:example.org",
+    audience: "private",
+    confirm_members: null,
+  });
+});
+
+test("Matrix: a room that changed since the page read it is refused in the server's words", async ({
+  page,
+}) => {
+  const srv = await mock(page, inst("matrix", { recipients: ROOMS }));
+  srv.rooms = FACTS;
+  srv.refuse = {
+    status: 409,
+    code: "members_changed",
+    detail:
+      "That room has 7 people in it now. Look at the list again and confirm who will read these notifications.",
+  };
+  const n = await open(page);
+  await audience(n, "A room").check();
+  await n.getByTestId("connector-notify-enabled").check();
+  await roomCard(n, "#ops:example.org").getByRole("radio").check();
+  await n.getByRole("checkbox", { name: /6 people in #ops:example.org will read/ }).check();
+  await n.getByTestId("connector-notify-save").click();
+  await expect(n.getByTestId("connector-notify-error")).toContainText(
+    "That room has 7 people in it now.",
+  );
+  expect(srv.inst.notify.enabled).toBe(false);
+});
+
+test("Matrix: rooms that can't be read can't be picked, and can be read again", async ({ page }) => {
+  const srv = await mock(page, inst("matrix", { recipients: ROOMS }));
+  srv.rooms = null;
+  const n = await open(page);
+  await audience(n, "A room").check();
+  await expect(n.getByTestId("connector-notify-rooms-error")).toHaveText(
+    "The homeserver didn’t answer.",
+  );
+  await n.getByTestId("connector-notify-enabled").check();
+  await roomCard(n, "#ops:example.org").getByRole("radio").check();
+  // No count was read, so there is nothing to confirm and nothing to switch on.
+  await expect(n.getByTestId("connector-notify-room-confirm")).toHaveCount(0);
+  await expect(n.getByTestId("connector-notify-save")).toBeDisabled();
+  await checks(page, n);
+  srv.rooms = FACTS;
+  await n.getByRole("button", { name: "Read the rooms again" }).click();
+  await expect(roomCard(n, "#ops:example.org")).toContainText("6 people · not encrypted");
+  await expect(n.getByTestId("connector-notify-room-confirm")).toBeVisible();
+});
+
+test("a copy that went to a room says so in Recent", async ({ page }) => {
+  const srv = await mock(page, inst("matrix", { recipients: ROOMS }));
+  const now = Date.now() / 1000;
+  srv.deliveries = [
+    { id: "r_1", state: "delivered", at: now - 60, settled_at: now, code: "", audience: "room",
+      members: [{ label: "Asks you a question · Workflow Watch a price", link: "/s/claude/x", sent: true, resolved: false }] },
+    { id: "r_2", state: "delivered_final", at: now - 120, settled_at: now, code: "",
+      members: [{ label: "Automation failed", link: "/mission/automations/a", sent: true, resolved: false }] },
+  ]; // prettier-ignore
+  const n = await open(page);
+  const rows = n.getByTestId("connector-notify-delivery");
+  await expect(rows.nth(0)).toContainText("to a room");
+  await expect(rows.nth(1)).not.toContainText("to a room");
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`the room choice: targets, clipping and contrast with a long room name (${theme})`, async ({
+    page,
+  }) => {
+    await page.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
+    const srv = await mock(page, inst("matrix", { recipients: ROOMS }));
+    srv.rooms = FACTS;
+    const n = await open(page);
+    await audience(n, "A room").check();
+    await n.getByTestId("connector-notify-enabled").check();
+    await roomCard(n, LONG_ROOM).getByRole("radio").check();
+    await expect(n.getByTestId("connector-notify-room-confirm")).toBeVisible();
+    await checks(page, n);
+
+    // Every choice is one target: the whole card, 44 px on a phone and 36 px with a pointer.
+    const floor = PHONE(page) ? TOUCH_FLOOR : 36;
+    const cards = n.locator(
+      '[data-testid="connector-notify-audience"] label, [data-testid="connector-notify-room"]',
+    );
+    expect(await cards.count()).toBe(2 + ROOMS.length);
+    for (const c of await cards.all())
+      expect((await c.boundingBox())!.height).toBeGreaterThanOrEqual(floor);
+    const confirmRow = n
+      .getByTestId("connector-notify-room-confirm")
+      .locator("xpath=ancestor::label[1]");
+    expect((await confirmRow.boundingBox())!.height).toBeGreaterThanOrEqual(floor);
+
+    // The long name wraps inside its card: nothing is clipped, nothing scrolls sideways.
+    const pb = (await n.boundingBox())!;
+    for (const el of await n.locator("label, label > span, p").all()) {
+      if (!(await el.isVisible())) continue;
+      const b = (await el.boundingBox())!;
+      expect(b.x).toBeGreaterThanOrEqual(pb.x - 0.5);
+      expect(b.x + b.width).toBeLessThanOrEqual(pb.x + pb.width + 0.5);
+    }
+    const clipped = await n.locator("label, label *, p").evaluateAll((els) =>
+      els
+        .filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0)
+        .filter((el) => getComputedStyle(el).overflowX !== "visible")
+        .map((el) => `${el.tagName}.${el.className}`),
+    );
+    expect(clipped).toEqual([]);
+
+    // AA for every piece of text the choice adds, the unavailable rooms' reasons included.
+    const texts = n.locator(
+      '[data-testid="connector-notify-audience"] span, [data-testid="connector-notify-audience"] legend, ' +
+        '[data-testid="connector-notify-rooms"] span, [data-testid="connector-notify-rooms"] legend, ' +
+        '[data-testid="connector-notify-room-copy"], label:has([data-testid="connector-notify-room-confirm"]) span',
+    );
+    expect(await texts.count()).toBeGreaterThan(12);
+    for (const el of await texts.all()) {
+      const text = ((await el.textContent()) ?? "").trim();
+      if (!text) continue;
+      expect(await contrast(el), `${theme}: "${text}"`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+}

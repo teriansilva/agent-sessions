@@ -37,6 +37,10 @@ CATEGORIES = frozenset({"development", "research", "monitoring", "mail-files"})
 RUNS_AS = frozenset({"session"})
 #: What a workflow needs before it can be set up: the action registry's requirement names.
 REQUIREMENTS = frozenset({"api_agent"})
+#: What a folder must be for a workflow to fit it (#2624): the picker after New project lists only
+#: the definitions that fit the project's folder. Absent or empty: it fits any folder. A closed
+#: set like every other field; `install.fits` holds the test for each member.
+FITS = frozenset({"repository"})
 QUESTION_TYPES = frozenset({"text", "lines", "choice", "schedule"})
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
@@ -80,6 +84,7 @@ _TOP = frozenset(
         "category",
         "runs_as",
         "requires",
+        "fits",
         "first_run",
         "unattended_tools",
         "questions",
@@ -143,6 +148,7 @@ class Definition:
     category: str
     runs_as: str
     requires: tuple[str, ...]
+    fits: tuple[str, ...]
     first_run: bool
     unattended_tools: bool
     questions: tuple[Question, ...]
@@ -310,6 +316,9 @@ def parse(data: bytes, instructions: bytes, *, is_bundled: bool = False) -> Defi
     requires = d.get("requires", [])
     if not isinstance(requires, list) or len(set(requires)) != len(requires):
         raise ManifestError("requires must be a list of distinct names")
+    fits = d.get("fits", [])
+    if not isinstance(fits, list) or len(set(fits)) != len(fits):
+        raise ManifestError("fits must be a list of distinct names")
     unattended = _bool(d.get("unattended_tools", False), "unattended_tools")
     if unattended and not is_bundled:
         # Running with permission prompts off is a grant only a bundled, reviewed definition may
@@ -322,6 +331,7 @@ def parse(data: bytes, instructions: bytes, *, is_bundled: bool = False) -> Defi
         category=_member(d["category"], "category", CATEGORIES),
         runs_as=_member(d["runs_as"], "runs_as", RUNS_AS),
         requires=tuple(_member(r, "requires", REQUIREMENTS) for r in requires),
+        fits=tuple(_member(f, "fits", FITS) for f in fits),
         first_run=_bool(d.get("first_run", False), "first_run"),
         unattended_tools=unattended,
         questions=questions,

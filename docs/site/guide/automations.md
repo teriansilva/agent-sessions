@@ -2,9 +2,9 @@
 
 An **automation** does one thing for you without you starting it: on a schedule, when you press
 **Run now**, or when a [webhook](/guide/webhooks) delivers an event. It can start a session, send a
-message to a session, tell HQ, or (on a schedule or Run now) start a mission.
+message to a session, tell HQ, run a playbook, or (on a schedule or Run now) start a mission.
 
-You find them in **Library → Automations**. Every automation is created and changed in the same
+You find them in **Workflows → Automations**; **Webhooks** is a tab of the same page. Every automation is created and changed in the same
 **wizard**: five short steps, each one screen on a phone. Advanced options are folded away until
 you open them.
 
@@ -17,7 +17,7 @@ Choose when it runs:
 - **On a schedule.** Once at a set time, every N minutes or hours, daily, weekly or monthly, in a
   time zone you choose. Every 5 minutes is the shortest schedule. Runs missed while BattleLab was
   down are collapsed into one catch-up run.
-- **When a webhook delivers.** Pick a webhook from **Library → Webhooks**, or choose
+- **When a webhook delivers.** Pick a webhook from **Workflows → Automations → Webhooks**, or choose
   **+ New webhook…** to make one. You come back to the wizard with your answers kept and the new
   webhook picked. The webhook's address and last delivery are shown below the list.
 - **Only when I press Run now.** Nothing runs on its own.
@@ -48,7 +48,7 @@ delivery is flagged in amber: the condition may never match.
 
 ### 3. What
 
-Choose what it does from a short, searchable list: the same actions **Library → Actions** shows
+Choose what it does from a short, searchable list: the same actions the full list shows (**See all actions** under the picker opens it in a new tab)
 (see [Actions](/guide/actions) for what each effect class means). The list holds only what the
 trigger from step 1 can start:
 
@@ -59,6 +59,8 @@ trigger from step 1 can start:
   the run is refused and recorded.
 - **Start a mission**: only on a schedule or Run now. HQ drafts the mission in the project you
   choose.
+- **Run a playbook**: starts one mission from a procedure of the playbook deployed in a project.
+  See [Run a playbook](#run-a-playbook) below.
 - **Tell HQ**: puts a message in your notifications (the bell), from any trigger. HQ sees that a
   message from this automation arrived, and may write its usual line about it. HQ never sees what
   the message says or what a delivery contained, and it never acts on the message by itself. The
@@ -102,6 +104,46 @@ Name it and read the summary. **Save** stores it **off**: nothing runs yet. Then
 If you later change something that widens what it may do (a new target, bypass on, other events, a
 new value from the delivery, a different schedule, a higher limit), saving asks for your consent
 again. Until then it keeps the scope you approved.
+
+## Run a playbook
+
+**Run a playbook** starts one mission per run from one procedure of the
+[playbook](/guide/playbooks) deployed in the project you choose. Pick the project and the
+procedure. The wizard shows the team your specialist pool gives that procedure, one specialist
+version per agent step, and what each run's plan covers. The consent in step 5 shows the same
+plan a mission's own approval card would show.
+
+What you approve is pinned. If the playbook, its deployment, a specialist on the team or its
+equipment changes later, the automation asks for your approval again before anything runs. If
+your pool would now give another team, the wizard says so and keeps the team you approved until
+you press **Use the pool's team**.
+
+**Who approves each run.** Each run prepares the mission, its plan and its team, and then waits:
+no agent starts until you approve that mission's plan on its card in Missions. On a BattleLab
+where unattended runs are released you can choose **Unattended** instead. Then each run approves
+the plan itself, under a standing consent that ends with the automation's expiry, which you must
+set in step 4 to at most 30 days ahead. Turning the automation off, changing it, deleting it or
+letting it expire withdraws that consent: no further step starts. A session that is already
+running keeps running until you stop it.
+
+Unattended runs are off unless the server is started with
+`AGENT_SESSIONS_SORTIES_UNATTENDED=1`. Either way, a run's agents never skip tool prompts (a
+request that no saved rule allows waits for you), nothing a run does merges or deploys, and the
+playbook's operator steps stay yours.
+
+**One run per item.** With a webhook from the list, a run can be about **one pull request** or
+**one issue**. You write the repository addresses an item may come from, one per line, and name
+the fields of the delivery that hold the repository address, the number and (optionally) the
+revision. A delivery for any other repository starts nothing. An item has at most one run going:
+an event for an item whose run is going is skipped and recorded. **Runs per item, ever** (1 to
+20, 4 by default) caps how often one item can start a run. For a pull request, a procedure's
+branch variable can take the pull request's head branch: BattleLab looks the number up itself
+among the open pull requests of the repository the procedure was reviewed for, so no text from
+the delivery reaches the plan.
+
+The automation's page lists the **Items** it ran for. If a run was interrupted before BattleLab
+knew how far it got, its item says so and nothing is started for it again, by a retry or by a
+new event, until you have looked and press **Allow it again**.
 
 ## Close a session
 

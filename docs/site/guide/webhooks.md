@@ -13,7 +13,7 @@ each with its own approval.
 
 ## Create one
 
-1. Open **Library → Webhooks → New webhook** and give it a name, e.g. "shop repo".
+1. Open **Workflows → Automations → Webhooks → New webhook** and give it a name, e.g. "shop repo".
 2. BattleLab shows the **address** and the **secret**. The secret is shown **once**: copy it now.
 3. In the other service's webhook settings:
    - **URL:** the address.
@@ -90,6 +90,6 @@ login (for example an `auth_request`), let `/hooks/` through without it.
 ## Review loops from before webhooks were a list
 
 The Forgejo review loop was retired. One set up before webhooks were a list still appears in
-Library → Webhooks as "old address", but that address (`/hooks/a/…`) no longer accepts deliveries,
+Workflows → Automations → Webhooks as "old address", but that address (`/hooks/a/…`) no longer accepts deliveries,
 and its automation can't run or be changed: delete it, and its old address goes with it. To review
 pull requests now, pick a webhook from the list and have it start an API session.

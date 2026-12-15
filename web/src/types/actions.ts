@@ -52,6 +52,29 @@ export interface ActionGallery {
   effects: { id: ActionEffect; level: number; label: string }[];
 }
 
+/** `GET /api/actions/procedures` (#2221 P3): what "Run a playbook" may run in a project. For each
+ *  ready procedure: the inputs a pull request may pick (and the repositories each narrows within),
+ *  the team the specialist pool gives it now, and the lines a consent to that team would show. */
+export interface ActionProcedure {
+  flow_id: string;
+  title: string;
+  description: string;
+  ready: boolean;
+  reason: string | null;
+  variables: Record<string, string[]>;
+  team: Record<string, { id: string; version: number }> | null;
+  team_reason: string | null;
+  lines: string[];
+}
+export interface ActionProcedures {
+  project_id: string;
+  playbook: { id: string; name: string; revision: string } | null;
+  reason: string | null;
+  /** Whether this install lets a run start without your approval of its plan. */
+  unattended: boolean;
+  procedures: ActionProcedure[];
+}
+
 /** `GET /api/actions/scripts` (#2248 P3): what "Run a script" may pick in a project's folder. */
 export interface ActionScripts {
   folder: string;

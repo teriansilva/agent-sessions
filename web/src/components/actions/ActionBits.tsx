@@ -11,6 +11,7 @@ import {
   NotebookPen,
   Send,
   Webhook,
+  Workflow,
   RadioTower,
   Search,
   SquareTerminal,
@@ -48,6 +49,7 @@ const ICON: Record<string, LucideIcon> = {
   run_command: Terminal,
   run_script: FileTerminal,
   close_session: Archive,
+  run_playbook: Workflow,
 };
 
 export function ActionIcon({ id }: { id: string }) {

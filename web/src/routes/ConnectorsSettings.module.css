@@ -165,6 +165,60 @@
 .notifySet label {
   min-height: 44px;
 }
+/* Who reads a Matrix route's copies (#2627 part 2): a choice is a radio, its title and one line
+   of explanation, and the whole card is the target. An unavailable room keeps full-contrast text
+   behind a dashed edge: no opacity, so the reason stays readable. */
+.choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px var(--sp-2);
+  align-items: start;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  cursor: pointer;
+}
+.choice input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+.choice:has(input:checked) {
+  border-color: var(--hud);
+}
+.choice:has(input:focus-visible) {
+  outline: 2px solid var(--hud);
+  outline-offset: 2px;
+}
+.choiceTitle {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.choiceText {
+  grid-column: 2;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.choiceOff {
+  border-style: dashed;
+  background: transparent;
+  cursor: default;
+}
+.choiceOff .choiceTitle {
+  font-weight: 500;
+  color: var(--text-2);
+}
+.confirmLine {
+  align-items: flex-start;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .deliveries {
   list-style: none;
   margin: 0;

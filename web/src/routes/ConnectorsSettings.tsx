@@ -541,7 +541,7 @@ export function ConnectorCard({
           )}
           {(manifest?.capabilities.send?.length ?? 0) > 0 && inst.notify && (
             <ConnectorNotify
-              key={`${inst.id}:${inst.generation}:${inst.notify.enabled}`}
+              key={`${inst.id}:${inst.generation}:${inst.notify.enabled}:${inst.notify.audience ?? "private"}`}
               inst={inst}
               adapter={manifest?.adapter ?? ""}
               connector={manifest?.label ?? "the service"}

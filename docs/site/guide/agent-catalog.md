@@ -33,19 +33,21 @@ one, runs its offline checks, and switches to it:
   file, an API agent, a disabled agent, and anything while the catalog has expired. A first install
   always asks you.
 - **Pause** in Settings → Updates stops it (together with BattleLab's own updates). To give an
-  automatically updated version the full check, disable it, choose **Verify**, then enable it.
+  automatically updated version the full check, disable it, then choose **Enable** on its row and
+  **Finish setup**: the bar runs the full check before it turns the agent on.
 
 ## Updating an agent
 
 When the catalog pins a different recipe than the one you run, and its version is not older than
 yours, Settings → Agents shows *installed → available* (for example *2.1.286 → 2.1.311*) with
 **Update**. A catalog version older than the installed one is never offered as an update; to go
-back, use **Roll back** or enable a kept version. Update shows one
-confirmation: the versions, the source, what verification does, and that your current version
-stays active if it fails. Confirming installs the new version beside the current one, verifies it
-with this host's existing vendor sign-in (no new sign-in unless verification fails, in which case
-the sign-in step is offered), and then enables it. Running sessions keep the version they were
-started with until they restart.
+back, use **Roll back** or enable a kept version. **Update** shows one
+confirmation: the versions (*2.1.330 → 2.1.345*), that it keeps your sign-in, that running
+sessions stay on the current version until they restart, and that nothing changes if anything
+fails (**Details** holds the source and what the check does). Confirming runs the same bar as
+Add agent: it installs the new version beside the current one, checks it with this host's
+existing vendor sign-in (a sign-in is offered only if the check fails), and then turns it on.
+Running sessions keep the version they were started with until they restart.
 
 After an update, the previous version stays installed. **Roll back to …** on the agent's row
 enables it again, after one confirmation, through the same enable step.

@@ -52,8 +52,11 @@ import {
   whenWords,
   whyNotRunning,
 } from "../lib/automations";
+import { LinkTabs } from "../components/ui/LinkTabs";
 import {
   AUTOMATION_NEW_PATH,
+  AUTOMATION_TABS,
+  AUTOMATIONS_PATH,
   automationEditPath,
   automationPath,
 } from "../lib/routes";
@@ -268,7 +271,7 @@ export default function Automations() {
         <section className={styles.panel} aria-labelledby="automations-title">
           <div className={styles.head}>
             <div className={styles.headText}>
-              <span className={`nj-kicker ${styles.kicker}`}><span className="nj-notch" aria-hidden="true" />Library // <b>Automations</b></span>
+              <span className={`nj-kicker ${styles.kicker}`}><span className="nj-notch" aria-hidden="true" />Workflows // <b>Automations</b></span>
               <h1 id="automations-title" className={styles.title}>
                 Automations
               </h1>
@@ -294,6 +297,7 @@ export default function Automations() {
               </Link>
             </div>
           </div>
+          <LinkTabs label="Automations pages" tabs={AUTOMATION_TABS} here={AUTOMATIONS_PATH} />
 
           {data && (
             <div className={styles.summary} data-testid="automations-summary">

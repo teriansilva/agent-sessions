@@ -9,9 +9,8 @@ import {
   isDirty,
   nameClash,
   preselectColor,
-  reachable,
-  stepIndex,
-  stepValid,
+  projectValid,
+  STEPS,
   suggestFolderName,
   validFolderName,
   type ProjectDraft,
@@ -20,7 +19,6 @@ import {
   cloneLabel,
   cloneProblem,
   isSshUrl,
-  stepsFor,
   suggestCloneFolder,
   underRoot,
 } from "./newProjectSteps";
@@ -43,40 +41,33 @@ const draft = (over: Partial<ProjectDraft> = {}): ProjectDraft => ({
   ...over,
 });
 
-describe("step validity", () => {
-  test("NAME needs a non-blank name", () => {
-    expect(stepValid("name", draft({ name: "  " }))).toBe(false);
-    expect(stepValid("name", draft({ name: " Api " }))).toBe(true);
+describe("the one screen", () => {
+  test("two steps: the project, then the workflow picker", () => {
+    expect(STEPS.map((s) => s.id)).toEqual(["project", "workflow"]);
   });
 
-  test("FOLDER (new) needs a parent and a one-segment name", () => {
-    expect(stepValid("folder", draft({ folderName: "api" }))).toBe(true);
-    expect(stepValid("folder", draft({ parent: "", folderName: "api" }))).toBe(false);
+  test("needs a non-blank name", () => {
+    expect(projectValid(draft({ name: "  ", folderName: "api" }))).toBe(false);
+    expect(projectValid(draft({ name: " Api ", folderName: "api" }))).toBe(true);
+  });
+
+  test("a new folder needs a parent and a one-segment name", () => {
+    const named = (over: Partial<ProjectDraft>) => projectValid(draft({ name: "A", ...over }));
+    expect(named({ folderName: "api" })).toBe(true);
+    expect(named({ parent: "", folderName: "api" })).toBe(false);
     for (const bad of ["", " ", ".", "..", "a/b", "a\\b", "x\u0001", "x".repeat(256)])
-      expect(stepValid("folder", draft({ folderName: bad }))).toBe(false);
+      expect(named({ folderName: bad })).toBe(false);
   });
 
-  test("FOLDER (existing) needs a picked path", () => {
-    expect(stepValid("folder", draft({ folderMode: "existing" }))).toBe(false);
+  test("an existing folder needs a picked path", () => {
+    expect(projectValid(draft({ name: "A", folderMode: "existing" }))).toBe(false);
     expect(
-      stepValid("folder", draft({ folderMode: "existing", existingPath: "/home/u/x" })),
+      projectValid(draft({ name: "A", folderMode: "existing", existingPath: "/home/u/x" })),
     ).toBe(true);
   });
 
-  test("COLOUR is always valid; REVIEW needs NAME and FOLDER; DONE is never a Next target", () => {
-    expect(stepValid("colour", draft())).toBe(true);
-    expect(stepValid("review", draft({ name: "A" }))).toBe(false);
-    expect(stepValid("review", draft({ name: "A", folderName: "a" }))).toBe(true);
-    expect(stepValid("done", draft({ name: "A", folderName: "a" }))).toBe(false);
-  });
-
-  test("the rail reaches a step only past valid ones, and never DONE", () => {
-    const d = draft({ name: "A" });
-    expect(reachable(stepIndex("folder"), d)).toBe(true);
-    expect(reachable(stepIndex("colour"), d)).toBe(false);
-    const full = draft({ name: "A", folderName: "a" });
-    expect(reachable(stepIndex("review"), full)).toBe(true);
-    expect(reachable(stepIndex("done"), full)).toBe(false);
+  test("colour, session defaults and the default switch are never required", () => {
+    expect(projectValid(draft({ name: "A", folderName: "a", color: "" }))).toBe(true);
   });
 });
 
@@ -215,27 +206,15 @@ describe("clone mode (#2519)", () => {
     expect(cloneProblem(clone({ folderMode: "new", cloneUrl: "" }), false, [])).toBeNull();
   });
 
-  test("gates the folder step and the review on the clone being complete", () => {
+  test("gates the create on the clone being complete", () => {
     const state = { typedToken: false, roots };
-    expect(stepValid("folder", clone(), state)).toBe(true);
-    expect(stepValid("review", clone(), state)).toBe(true);
-    expect(stepValid("folder", clone({ cloneAuth: "token" }), state)).toBe(false);
-    expect(stepValid("folder", clone({ cloneAuth: "token" }), { ...state, typedToken: true })).toBe(
-      true,
-    );
+    const named = (over: Partial<ProjectDraft> = {}) => clone({ name: "A", ...over });
+    expect(projectValid(named(), state)).toBe(true);
+    expect(projectValid(named({ cloneAuth: "token" }), state)).toBe(false);
+    expect(projectValid(named({ cloneAuth: "token" }), { ...state, typedToken: true })).toBe(true);
     // Without the clone state nothing is assumed: no roots, no token.
-    expect(stepValid("folder", clone())).toBe(false);
-    expect(reachable(stepIndex("review"), clone(), state)).toBe(true);
-    expect(reachable(stepIndex("review"), clone({ cloneUrl: "" }), state)).toBe(false);
-  });
-
-  test("passes over Playbook and Inputs in clone mode only", () => {
-    const ids = (mode: ProjectDraft["folderMode"], inputs: boolean) =>
-      stepsFor(mode, inputs).map((s) => s.id);
-    expect(ids("clone", true)).toEqual(["name", "folder", "colour", "agent", "review", "done"]);
-    expect(ids("new", false)).not.toContain("inputs");
-    expect(ids("new", false)).toContain("playbook");
-    expect(ids("existing", true)).toContain("inputs");
+    expect(projectValid(named())).toBe(false);
+    expect(projectValid(named({ cloneUrl: "" }), state)).toBe(false);
   });
 
   test("keys an attempt by everything but a typed token's value", () => {
@@ -279,7 +258,7 @@ describe("clone mode (#2519)", () => {
     const lost = ["/home/u/projects/storefront"];
     expect(cloneProblem(clone(), false, roots, lost)).toMatch(/may already have run/);
     expect(cloneProblem(clone({ folderName: "storefront-2" }), false, roots, lost)).toBeNull();
-    expect(stepValid("folder", clone(), { typedToken: false, roots, unknown: lost })).toBe(false);
+    expect(projectValid(clone(), { typedToken: false, roots, unknown: lost })).toBe(false);
   });
 
   test("never carries a typed token in the draft, and counts a typed address as dirty", () => {

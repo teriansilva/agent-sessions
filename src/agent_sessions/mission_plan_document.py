@@ -42,7 +42,8 @@ INPUT_SOURCE_RE = re.compile(r"^[a-z][a-z_]{0,31}$")
 #: Who wrote a revision. `playbook`: a deployed procedure applied; `operator`: a mission-local
 #: procedure the operator added; `hq`: a team change HQ proposed and the operator confirmed
 #: (#1950 P5: a provenance label, never more authority than the operator's).
-AUTHOR_KINDS = frozenset({"playbook", "operator", "hq"})
+#: `automation`: the team a "Run a playbook" run wrote from its automation's consent (#2221 P3).
+AUTHOR_KINDS = frozenset({"playbook", "operator", "hq", "automation"})
 #: `authored` only in this slice; #1578 adds `reconstructed` (legacy missions, never runnable).
 KINDS = frozenset({"authored"})
 SOURCES = frozenset({"playbook", "mission_local"})

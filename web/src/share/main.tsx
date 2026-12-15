@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "../index.css";
+import { PageBrandProvider } from "../app/brand";
 import { ShareViewer } from "./ShareViewer";
 import { bootPageTheme } from "../theme/applyTheme";
 import { applyMotion, prefersReducedMotion, resolveMotion } from "../theme/motion";
@@ -21,6 +22,8 @@ bootPageTheme();
 applyMotion(resolveMotion("system", prefersReducedMotion()));
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ShareViewer />
+    <PageBrandProvider>
+      <ShareViewer />
+    </PageBrandProvider>
   </StrictMode>,
 );

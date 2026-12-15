@@ -3,6 +3,8 @@
 import { render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 
+import { BrandCtx } from "../../app/brand";
+import { ACME } from "../../test/brandFixture";
 import { BootSequence } from "./BootSequence";
 
 test("a slow config: no Host or Operator line, no placeholder — the boot does not wait", () => {
@@ -22,4 +24,14 @@ test("the config landing during the boot adds its lines", () => {
 test("off renders nothing", () => {
   render(<BootSequence on={false} host="h" operator="o" version="1" />);
   expect(screen.queryByTestId("boot-sequence")).toBeNull();
+});
+
+test("the version line names the product (#2551 W1)", () => {
+  render(
+    <BrandCtx.Provider value={ACME}>
+      <BootSequence on host={null} operator={null} version="0.20.0" />
+    </BrandCtx.Provider>,
+  );
+  expect(screen.getByTestId("boot-sequence")).toHaveTextContent("Acme Ops // v0.20.0");
+  expect(screen.getByTestId("boot-sequence")).not.toHaveTextContent("BattleLab");
 });

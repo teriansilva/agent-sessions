@@ -26,6 +26,7 @@ import { SlideCounter, SlideDots } from "../components/slideshow/Slideshow";
 import { useSlideshow } from "../components/slideshow/useSlideshow";
 import { newestRelease, whatsNewLabel } from "../whatsnew/due";
 import { BrandMark } from "../components/brand/Brand";
+import { isCustom, useBrand } from "../app/brand";
 
 /** Slideshow tour slides (#1544): real captures of the app (`web/visual/promo/capture.mjs`), plus
  *  two drawn slides for surfaces a capture can't show (the relay, Settings). The copy is the durable
@@ -721,6 +722,7 @@ function Overlay({
   title: string;
   wide?: boolean;
 }) {
+  const product = useBrand();
   // Esc closes (skips) the overlay.
   useEffect(() => {
     const on = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -755,9 +757,13 @@ function Overlay({
           <span className={styles.brand}>
             <BrandMark size={18} />
             {/* One flex item: the bar's gap belongs between the mark and the word, not inside it. */}
-            <span>
-              BATTLE<b>LAB</b>
-            </span>
+            {isCustom(product) ? (
+              <span data-testid="onboarding-brand">{product.name.toUpperCase()}</span>
+            ) : (
+              <span>
+                BATTLE<b>LAB</b>
+              </span>
+            )}
           </span>
           <span className={styles.barTag}>{title.toUpperCase()}</span>
           <button

@@ -36,7 +36,7 @@ folder is set, the session list shows sessions from that folder and from your pr
 under [HQ → Projects → Folders](/guide/projects).
 
 **Finish without a workflow** ends setup with nothing installed. You can add a workflow later
-under **Library → Workflows**.
+under **Workflows**.
 
 ### More to set up
 

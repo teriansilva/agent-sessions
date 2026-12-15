@@ -101,10 +101,10 @@ for (const state of ["expired", "corrupt"] as const) {
     }
     await page.screenshot({ path: info.outputPath(`agent-catalog-${state}.png`), fullPage: true });
     await page.goto("/settings/agents/setup/new?plugin=removed-agent");
-    await expect(page.getByRole("button", { name: "Review installation" })).toBeDisabled();
-    // An included API agent is never an install option (#2245); what can't be installed is
-    // explained beside the picker, not only once picked.
-    await expect(page.getByRole("combobox", { name: "Agent" }).locator('option[value="sample-api"]')).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Install/ })).toBeDisabled();
+    // An included API agent is never an install card (#2245); what can't be installed is
+    // explained beside the cards, not only once picked.
+    await expect(page.getByRole("radiogroup", { name: "Agent" }).locator('input[value="sample-api"]')).toHaveCount(0);
     await expect(page.getByTestId("agents-blocked").getByRole("listitem").filter({ hasText: "Removed agent" }))
       .toContainText("Not in the signed agent catalog this host accepted; a catalog update that lists it makes it installable.");
   });

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import statistics
+import subprocess
 import time
 
 import pytest
@@ -115,6 +116,124 @@ def test_a_definition_with_an_unknown_or_forbidden_field_is_refused(extra, needl
     head, _, tail = _TOML.partition(b"[[questions]]")
     with pytest.raises(manifest.ManifestError, match=needle):
         manifest.parse(head + extra + b"[[questions]]" + tail, _MD)
+
+
+def test_a_definition_may_declare_what_folder_it_fits_from_a_closed_set():
+    head, _, tail = _TOML.partition(b"[[questions]]")
+    assert manifest.parse(_TOML, _MD).fits == ()
+    repo = manifest.parse(head + b'fits = ["repository"]\n[[questions]]' + tail, _MD)
+    assert repo.fits == ("repository",)
+    for bad in (
+        b'fits = ["anything"]',
+        b'fits = "repository"',
+        b'fits = ["repository", "repository"]',
+    ):
+        with pytest.raises(manifest.ManifestError, match="fits"):
+            manifest.parse(head + bad + b"\n[[questions]]" + tail, _MD)
+    # No bundled definition declares a fit: both fit any folder.
+    assert all(d.fits == () for d in manifest.bundled())
+
+
+def test_the_definitions_for_a_folder_are_those_that_fit_it(world, monkeypatch):
+    head, _, tail = _TOML.partition(b"[[questions]]")
+    anywhere = manifest.parse(_TOML, _MD)
+    repo_only = manifest.parse(
+        (head + b'fits = ["repository"]\n[[questions]]' + tail).replace(
+            b'id = "x"', b'id = "x-repo"'
+        ),
+        _MD,
+    )
+    monkeypatch.setattr(manifest, "bundled", lambda: [anywhere, repo_only])
+    plain, repo = world["root"] / "plain", world["root"] / "repo"
+    plain.mkdir()
+    (repo / ".git").mkdir(parents=True)
+
+    def ids(folder=None):
+        return [d["id"] for d in install.definitions(folder)["definitions"]]
+
+    assert anywhere.id != repo_only.id
+    assert ids() == [anywhere.id, repo_only.id]  # without a folder: unchanged, nothing filtered
+    assert ids(str(plain)) == [anywhere.id]
+    assert ids(str(repo)) == [anywhere.id, repo_only.id]
+    assert install.fits(repo_only, install.folder_facts(str(plain))) is False
+    assert install.fits(anywhere, install.folder_facts(str(plain)))
+    assert install.folder_facts(str(repo)) == {"repository"}
+
+
+def test_repository_means_the_root_of_a_work_tree(world):
+    """A clone's root and a linked worktree's root (its `.git` is a marker file) are
+    repositories; a folder further down inside one is not, and neither is a plain folder. The
+    parents of the folder named are never consulted."""
+    clone = world["root"] / "clone"
+    (clone / ".git").mkdir(parents=True)
+    nested = clone / "packages" / "api"
+    nested.mkdir(parents=True)
+    worktree = world["root"] / "worktree"
+    worktree.mkdir()
+    (worktree / ".git").write_text("gitdir: /somewhere/else/.git/worktrees/worktree\n")
+    plain = world["root"] / "notes"
+    plain.mkdir()
+    assert install.folder_facts(str(clone)) == {"repository"}
+    assert install.folder_facts(str(worktree)) == {"repository"}
+    assert install.folder_facts(str(nested)) == frozenset()
+    assert install.folder_facts(str(plain)) == frozenset()
+
+
+def test_the_fit_read_is_one_stat_per_request_and_never_a_git_command(world, monkeypatch):
+    """However many definitions declare a fit, the folder is looked at once, and only by a stat:
+    git reads hooks and configuration from the folder it is pointed at."""
+    head, _, tail = _TOML.partition(b"[[questions]]")
+    many = [
+        manifest.parse(
+            (head + b'fits = ["repository"]\n[[questions]]' + tail).replace(
+                b'id = "x"', f'id = "x-{i}"'.encode()
+            ),
+            _MD,
+        )
+        for i in range(12)
+    ]
+    monkeypatch.setattr(manifest, "bundled", lambda: many)
+    repo = world["root"] / "big"
+    (repo / ".git").mkdir(parents=True)
+    looked = []
+    real = install._FITS["repository"]
+    monkeypatch.setitem(install._FITS, "repository", lambda f: looked.append(f) or real(f))
+
+    def no_process(*a, **k):
+        raise AssertionError(f"a process was started: {a!r}")
+
+    monkeypatch.setattr(subprocess, "run", no_process)
+    monkeypatch.setattr(subprocess, "Popen", no_process)
+    got = install.definitions(str(repo))
+    assert len({d["id"] for d in got["definitions"]}) == 12
+    assert looked == [str(repo)]
+    # A folder the boundary refuses is not looked into at all.
+    looked.clear()
+    outside = world["root"].parent / "outside-the-roots"
+    outside.mkdir()
+    refused = install.definitions(str(outside))
+    assert looked == []
+    assert all([n["code"] for n in d["needs"]] == ["folder"] for d in refused["definitions"])
+
+
+def test_a_folder_names_no_projects_folder_need_and_a_refused_folder_is_a_need(world, tmp_path):
+    inside = world["root"] / "inside"
+    inside.mkdir()
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    prefs.set_project_roots([str(world["root"])])
+    got = install.definitions(str(inside))
+    assert got["folder"] == str(inside)
+    assert all(d["needs"] == [] for d in got["definitions"])
+    refused = install.definitions(str(outside))
+    assert {d["id"] for d in refused["definitions"]} == {PRICE, REPORT}
+    for d in refused["definitions"]:
+        assert [n["code"] for n in d["needs"]] == ["folder"]
+        assert "outside your project folders" in d["needs"][0]["title"].lower()
+    for bad in ("relative/path", "", 7):
+        with pytest.raises(install.WorkflowError) as e:
+            install.definitions(bad)
+        assert e.value.status == 422
 
 
 def test_a_mission_definition_is_refused_in_this_phase():
@@ -747,6 +866,59 @@ async def test_remove_leaves_a_running_session_alone_and_names_it(world, monkeyp
     assert not _automations()  # and no later run can start
 
 
+# ---- what the latest run is doing ----------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_the_latest_run_says_when_it_waits_on_a_tool_request_and_when_one_was_refused(
+    world, monkeypatch
+):
+    out = await _install()
+    rid = out["latest"]["run_id"]
+    assert out["latest"]["open"] is False and out["latest"]["request"] is None
+    assert out["latest"]["request_wait_minutes"] == 10
+
+    monkeypatch.setattr(astore, "runs_to_close", lambda **_k: [{"id": rid}])
+    assert install.one(out["id"])["latest"]["open"] is True  # in progress, nothing asked
+
+    astore.add_step(rid, "request_waiting", "turn-1/req-1", now=1000.0)
+    latest = install.one(out["id"])["latest"]
+    assert (latest["open"], latest["request"], latest["request_at"]) == (True, "asked", 1000.0)
+    (row,) = install.list_all()["workflows"]
+    assert row["latest"]["request"] == "asked"  # the list says it too, from the same reads
+
+    astore.add_step(rid, "request_declined", "turn-1/req-1: unanswered", now=1600.0)
+    monkeypatch.setattr(astore, "runs_to_close", lambda **_k: [])
+    latest = install.one(out["id"])["latest"]
+    assert (latest["open"], latest["request"], latest["request_at"]) == (False, "refused", 1600.0)
+
+
+@pytest.mark.anyio
+async def test_the_latest_run_says_when_the_duration_limit_stopped_it(world):
+    out = await _install()
+    rid = out["latest"]["run_id"]
+    assert out["latest"]["stopped"] == ""
+    store.mark_stopped(rid, out["id"], "stopped after 30 minutes")
+    assert install.one(out["id"])["latest"]["stopped"] == "stopped after 30 minutes"
+
+
+def test_run_steps_reads_several_runs_in_one_query_oldest_first(world):
+    assert astore.run_steps([], ("request_waiting",)) == {}
+    assert astore.run_steps(["nope"], ("request_waiting",)) == {}
+
+
+@pytest.mark.anyio
+async def test_a_run_state_read_that_fails_never_fails_the_list(world, monkeypatch):
+    await _install()
+
+    def boom(*_a, **_k):
+        raise RuntimeError("busy")
+
+    monkeypatch.setattr(astore, "run_steps", boom)
+    (row,) = install.list_all()["workflows"]
+    assert row["latest"]["open"] is False and row["latest"]["request"] is None
+
+
 # ---- the duration sweep and the list -------------------------------------------------------------
 
 
@@ -954,6 +1126,12 @@ def test_routes_need_login_and_csrf_and_install_in_one_confirmation(auth_cfg, wo
     r = c.get("/api/workflows/definitions")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     assert {d["id"] for d in r.json()["definitions"]} == {PRICE, REPORT}
+    assert "folder" not in r.json()
+    inside = world["root"] / "picked"
+    inside.mkdir()
+    r = c.get("/api/workflows/definitions", params={"folder": str(inside)})
+    assert r.status_code == 200 and r.json()["folder"] == str(inside)
+    assert c.get("/api/workflows/definitions", params={"folder": "not/absolute"}).status_code == 422
 
     pv = c.post("/api/workflows/preview", json=_req(), headers=hdr)
     assert pv.status_code == 200 and pv.json()["ready"], pv.text
@@ -989,3 +1167,105 @@ def test_routes_need_login_and_csrf_and_install_in_one_confirmation(auth_cfg, wo
     assert gone.json()["kept"]["folder"] == wf["folder"]
     assert c.get("/api/workflows").json()["workflows"] == []
     assert os.path.isdir(wf["folder"])
+
+
+# ---- Reports: which workflow an artifact came from (#2626) ---------------------------------------
+
+
+def _launched(aid: str, n: int) -> str:
+    """One run of automation ``aid`` that launched a session; returns the session key."""
+    key = f"{ENGINE}:{aid[:8]}-0000-4000-8000-{n:012d}"
+    with astore._tx() as con:
+        con.execute(
+            "INSERT INTO automation_runs (id, automation_id, trigger, slot, state, outcome, "
+            "reason, scope, inputs, counts, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (f"{aid}-r{n}", aid, "schedule", f"s{n}", "done", "ok", "", "{}", "{}", 1, 1.7e9 + n),
+        )
+    astore.link(f"{aid}-r{n}", session_key=key)
+    return key
+
+
+def _publish(world, key: str, title: str) -> dict:
+    from agent_sessions import artifact_store
+
+    prefs.set_artifacts_enabled(True)
+    cwd = world["root"] / "reports"
+    cwd.mkdir(exist_ok=True)
+    (cwd / f"{title}.txt").write_text(title)
+    origin = artifact_store.Origin(engine=ENGINE, session_key=key, phys_key=key, cwd=str(cwd))
+    return artifact_store.publish(origin, {"path": f"{title}.txt", "title": title, "why": "w"})
+
+
+def test_reports_name_their_workflow_and_filter_by_source_before_paging(auth_cfg, world):
+    wf = asyncio.run(_install(run_now=False))
+    made = _publish(world, _launched(wf["automation_id"], 1), "from-a-run")
+    plain = _publish(world, "claude:aaaaaaaa-0000-4000-8000-000000000001", "from-a-session")
+    c, _hdr = _login(auth_cfg)
+
+    everything = c.get("/api/artifacts").json()
+    by_id = {i["id"]: i["workflow"] for i in everything["items"]}
+    assert by_id == {made["id"]: {"id": wf["id"], "title": wf["title"]}, plain["id"]: None}
+    # No session key beyond the one the list already showed.
+    assert all("phys_key" not in i["origin"] for i in everything["items"])
+
+    runs = c.get("/api/artifacts?source=workflow").json()
+    assert [i["id"] for i in runs["items"]] == [made["id"]] and runs["total"] == 1
+    rest = c.get("/api/artifacts?source=session").json()
+    assert [i["id"] for i in rest["items"]] == [plain["id"]] and rest["total"] == 1
+    assert rest["items"][0]["workflow"] is None
+    assert c.get("/api/artifacts?source=nonsense").status_code == 422
+
+    # A removed workflow is no source any more: its report stays, as a session's.
+    install.remove(wf["id"])
+    assert c.get("/api/artifacts").json()["total"] == 2
+    assert c.get("/api/artifacts?source=workflow").json()["total"] == 0
+    assert c.get("/api/artifacts?source=session").json()["total"] == 2
+
+
+def test_a_source_filter_is_refused_when_the_source_cannot_be_read(auth_cfg, world, monkeypatch):
+    asyncio.run(_install(run_now=False))
+    c, _hdr = _login(auth_cfg)
+    monkeypatch.setattr(astore, "launched_by", lambda aids: None)
+    assert c.get("/api/artifacts?source=session").status_code == 503
+    assert c.get("/api/artifacts").status_code == 200  # the plain list never depends on it
+
+
+def test_a_page_of_reports_reads_its_sources_in_one_batch(auth_cfg, world, monkeypatch):
+    """A page of 100 reports from 100 different runs costs the same reads as a page of one: the
+    origins once for the whole page and the workflows once. No read per row (#2626)."""
+    wf = asyncio.run(_install(run_now=False))
+    for n in range(100):
+        _publish(world, _launched(wf["automation_id"], n), f"report-{n:03d}")
+    c, _hdr = _login(auth_cfg)
+    calls: dict[str, list] = {"launchers_of": [], "launched_by": [], "list_installed": []}
+
+    def counted(mod, name):
+        real = getattr(mod, name)
+
+        def wrapper(*a, **k):
+            calls[name].append(a)
+            return real(*a, **k)
+
+        monkeypatch.setattr(mod, name, wrapper)
+
+    counted(astore, "launchers_of")
+    counted(astore, "launched_by")
+    counted(store, "list_installed")
+    per_row = []
+    for name in ("get", "by_automation"):
+        monkeypatch.setattr(store, name, lambda *a, **k: per_row.append(a))
+    for name in ("get", "get_run", "last_run", "last_runs", "list_runs", "runs_since"):
+        monkeypatch.setattr(astore, name, lambda *a, **k: per_row.append(a))
+
+    page = c.get("/api/artifacts").json()
+    assert len(page["items"]) == 100 and page["total"] == 100
+    assert all(i["workflow"] == {"id": wf["id"], "title": wf["title"]} for i in page["items"])
+    assert [len(v) for v in calls.values()] == [1, 0, 1], calls.keys()
+    assert len(calls["launchers_of"][0][0]) == 200  # every key of the page, in the one call
+
+    for v in calls.values():
+        v.clear()
+    page = c.get("/api/artifacts?source=workflow").json()
+    assert len(page["items"]) == 100
+    assert [len(v) for v in calls.values()] == [1, 1, 2]
+    assert per_row == []

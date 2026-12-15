@@ -27,6 +27,16 @@
   max-width: 1120px;
 }
 
+/* No step rail (`steps` empty, #2619): one column, a prose measure. Outranks the ≤800px areas. */
+.frame.noRail {
+  max-width: 720px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "kicker"
+    "body"
+    "nav";
+}
+
 /* The callsign kicker: a hazard notch, then the wizard's name in display caps. */
 .kicker {
   grid-area: kicker;

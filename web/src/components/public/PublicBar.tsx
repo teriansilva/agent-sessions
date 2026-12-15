@@ -1,14 +1,14 @@
 import { ChevronDown, ChevronLeft, ChevronUp } from "lucide-react";
 import { useCallback, useState, type ReactNode } from "react";
 import { BrandMark } from "../brand/Brand";
-import { BATTLELAB_SITE_URL } from "../../lib/links";
+import { hostOf, useBrand } from "../../app/brand";
 import styles from "./PublicBar.module.css";
 
 /** The one header of every public page (#2068): a shared session (`/p/`), a shared reply (`/r/`)
  *  and a publicly shared artifact (`/artifacts/p/<id>/`).
  *
- *  - The mark is a link to battlelabos.com in a NEW tab, so a visitor never loses the share they
- *    are reading; `noopener noreferrer` gives that tab no handle on this one and no Referer (the
+ *  - The mark is a link to the product's site (battlelabos.com as built, #2551) in a NEW tab, so a
+ *    visitor never loses the share they are reading; `noopener noreferrer` gives that tab no handle on this one and no Referer (the
  *    page's address can carry a share token).
  *  - The bar collapses to a small tab (the mark and an expand control) floating over the page's
  *    top-right corner, so the content below gets the whole viewport. The choice lasts for the
@@ -42,6 +42,7 @@ export function PublicBar({
   children?: ReactNode;
   back?: string;
 }) {
+  const product = useBrand();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = useCallback(() => {
     setCollapsed((c) => {
@@ -50,18 +51,26 @@ export function PublicBar({
     });
   }, []);
 
-  const brand = (
+  // The product (#2551 W1): its mark and name, linked to its site when it has one.
+  const site = product.links.site;
+  const host = hostOf(site);
+  const brand = site && host ? (
     <a
       className={styles.brand}
-      href={BATTLELAB_SITE_URL}
+      href={site}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label="BattleLab: battlelabos.com (opens in a new tab)"
+      aria-label={`${product.name}: ${host} (opens in a new tab)`}
       data-testid="public-bar-brand"
     >
       <BrandMark size={20} />
-      {!collapsed && <span className={styles.name}>BattleLab</span>}
+      {!collapsed && <span className={styles.name}>{product.name}</span>}
     </a>
+  ) : (
+    <span className={styles.brand} aria-label={product.name} data-testid="public-bar-brand">
+      <BrandMark size={20} />
+      {!collapsed && <span className={styles.name}>{product.name}</span>}
+    </span>
   );
 
   const backLink = back ? (

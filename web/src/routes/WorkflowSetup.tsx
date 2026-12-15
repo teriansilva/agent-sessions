@@ -51,6 +51,7 @@ export function WorkflowSetupForm({
   onInstalled,
   renderNeeds,
   requestScope,
+  folder: fixedFolder,
 }: {
   defn: WorkflowDefinition;
   engines: WorkflowEngine[];
@@ -67,6 +68,9 @@ export function WorkflowSetupForm({
    *  the flow): the install id is then kept per `requestScope` and workflow until the install
    *  answers, so a retry after a lost answer is the same workflow and not a second one. */
   requestScope?: string;
+  /** The folder it runs in, already decided (the picker after New project, #2624): the "where"
+   *  question is not asked, and the install is the same `folder` install as any other. */
+  folder?: string;
 }) {
   const navigate = useNavigate();
   const back = onBack ? (
@@ -88,8 +92,10 @@ export function WorkflowSetupForm({
   const [values, setValues] = useState(() => initialAnswers(defn));
   const [engine, setEngine] = useState(engines[0]?.id ?? "");
   const [runNow, setRunNow] = useState(defn.first_run);
-  const [where, setWhere] = useState<"project" | "folder">("project");
-  const [folder, setFolder] = useState("");
+  const [where, setWhere] = useState<"project" | "folder">(
+    fixedFolder ? "folder" : "project",
+  );
+  const [folder, setFolder] = useState(fixedFolder ?? "");
   const [picking, setPicking] = useState<HTMLElement | null | false>(false);
   const [preview, setPreview] = useState<{ key: string; data: WorkflowPreview } | null>(null);
   const [previewError, setPreviewError] = useState("");
@@ -235,39 +241,41 @@ export function WorkflowSetupForm({
         onChange={(name, v) => setValues((s) => ({ ...s, [name]: v }))}
       />
 
-      <div className={auto.field}>
-        <span className={styles.q} id="wf-where-label">
-          Where should it run?
-        </span>
-        <Seg
-          label="Where should it run?"
-          value={where}
-          options={[
-            { value: "project", label: "A new project" },
-            { value: "folder", label: "A folder, no project" },
-          ]}
-          onChange={setWhere}
-          testId="workflow-setup-where"
-        />
-        {where === "project" ? (
-          <p className={auto.hint}>A new project gets its own folder. Nothing else to choose.</p>
-        ) : (
-          <>
-            <button
-              type="button"
-              className={`${auto.ghost} ${styles.folderPick}`}
-              disabled={busy}
-              onClick={(e) => setPicking(e.currentTarget)}
-              data-testid="workflow-setup-folder"
-            >
-              <span className={folder ? auto.mono : undefined}>{folder || "Choose a folder"}</span>
-            </button>
-            <p className={auto.hint}>
-              Any folder inside your project folders. The agent works in this folder.
-            </p>
-          </>
-        )}
-      </div>
+      {!fixedFolder && (
+        <div className={auto.field}>
+          <span className={styles.q} id="wf-where-label">
+            Where should it run?
+          </span>
+          <Seg
+            label="Where should it run?"
+            value={where}
+            options={[
+              { value: "project", label: "A new project" },
+              { value: "folder", label: "A folder, no project" },
+            ]}
+            onChange={setWhere}
+            testId="workflow-setup-where"
+          />
+          {where === "project" ? (
+            <p className={auto.hint}>A new project gets its own folder. Nothing else to choose.</p>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={`${auto.ghost} ${styles.folderPick}`}
+                disabled={busy}
+                onClick={(e) => setPicking(e.currentTarget)}
+                data-testid="workflow-setup-folder"
+              >
+                <span className={folder ? auto.mono : undefined}>{folder || "Choose a folder"}</span>
+              </button>
+              <p className={auto.hint}>
+                Any folder inside your project folders. The agent works in this folder.
+              </p>
+            </>
+          )}
+        </div>
+      )}
 
       <div className={auto.field} aria-live="polite">
         <h2 className={styles.sub}>What it will do</h2>
@@ -342,7 +350,7 @@ export function WorkflowSetupForm({
             </label>
           )}
           <p className={auto.hint}>
-            Its instructions and limits can be edited afterwards in Library → Automations.
+            Its instructions and limits can be edited afterwards in Workflows → Automations.
           </p>
         </div>
       </details>

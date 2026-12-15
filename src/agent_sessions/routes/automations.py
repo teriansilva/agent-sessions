@@ -228,9 +228,40 @@ def public(row: dict, *, now: float | None = None) -> dict:
         ),
         # "Call a webhook" (#2248 P2): its destination and whether its signing secret exists.
         "destination": _destination_state(row["id"], config),
+        # "Run a playbook" per item (#2221 P3): the items it ran for, the ones that need the
+        # operator first. None for every other automation.
+        "ledger": _ledger(row["id"], config),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
+
+
+def _ledger(aid: str, config: dict | None) -> list[dict] | None:
+    action = (config or {}).get("action") or {}
+    if action.get("plugin") != "run_playbook" or not (action.get("inputs") or {}).get("item"):
+        return None
+    return store.ledger(aid)
+
+
+def _clear_item(aid: str, body: dict) -> dict:
+    """The operator looked at an item whose last run was interrupted and allows it again."""
+    if set(body) != {"item"} or not isinstance(body["item"], str) or len(body["item"]) > 600:
+        raise model.AutomationError("clearing takes {item}: the item's key from the ledger")
+    before = store.ledger_item(aid, body["item"])
+    cleared = store.clear_item(aid, body["item"])
+    if before is not None:
+        automation_runner.retract(store.unknown_key(aid, before["run_id"]))
+    return {"item": cleared, "ledger": store.ledger(aid)}
+
+
+def _withdraw(aid: str) -> None:
+    """After a write that may have withdrawn the automation's authority (off, edited, deleted):
+    the standing consent of each unattended playbook run it started is revoked (#2221 P3). The
+    mission runner reads the same on its next pass; this is the prompt half. Never raises."""
+    from .. import mission_sorties
+
+    with contextlib.suppress(Exception):
+        mission_sorties.sync_authority(aid)
 
 
 def _destination(config: dict | None) -> str | None:
@@ -380,6 +411,7 @@ def _patch(aid: str, body: dict) -> dict:
 
     with effect_lock.writer(aid) as got:
         row = store.mutate(aid, fn, expect_revision=rev)
+        _withdraw(aid)
         # Under the same lock a rotation takes (`_new_destination_secret`), so the two are ordered.
         return _with_new_secret({**public(row), **_in_flight(got)}, aid, row["config"])
 
@@ -431,6 +463,29 @@ def _enable(aid: str, body: dict) -> dict:
 SIMPLE_VERBS = ("disable", "pause", "resume")
 
 
+async def _settle_sorties(aid: str, out: dict) -> dict:
+    """After a pause committed (#2221 P3): pass through the write fence of each of this
+    automation's unattended missions that has not ended. A step effect already inside a fence
+    finishes first; every later one reads the pause before its create and before its brief
+    (`mission_sorties.launch_hold`). A fence that could not be passed is said, never hidden:
+    `in_flight`. Changes nothing itself."""
+    from .. import mission_fence, mission_sorties, missions
+
+    try:
+        mids = await asyncio.to_thread(mission_sorties.open_unattended, aid)
+    except Exception:  # noqa: BLE001 — unreadable: say an effect may still complete
+        return {"in_flight": True, "in_flight_detail": effect_lock.IN_FLIGHT_DETAIL}
+    missed = False
+    for mid in mids:
+        try:
+            await mission_fence.fenced_write(mid, lambda: None)
+        except missions.MissionError:
+            missed = True
+    if missed and not out.get("in_flight"):
+        return {"in_flight": True, "in_flight_detail": effect_lock.IN_FLIGHT_DETAIL}
+    return {}
+
+
 def _simple(aid: str, verb: str) -> dict:
     if verb not in SIMPLE_VERBS:
         raise ValueError(f"unknown automation verb {verb!r}")  # a bug, never a default
@@ -459,13 +514,19 @@ def _simple(aid: str, verb: str) -> dict:
     store.get(aid)  # exists (and well-formed) BEFORE any lock file is created for it
     with effect_lock.writer(aid) as got:
         row = store.mutate(aid, fn)
+    if verb == "disable":
+        _withdraw(aid)
     return {**public(row), **_in_flight(got)}
 
 
 def _delete(aid: str, rev: int) -> dict:
     row = store.get(aid)
     with effect_lock.writer(aid) as got:
+        unknown = [i for i in store.ledger(aid, limit=500) if i["state"] == "unknown"]
         store.delete(aid, expect_revision=rev)
+    _withdraw(aid)
+    for it in unknown:
+        automation_runner.retract(store.unknown_key(aid, it["run_id"]))
     automation_runner.retract(row["failure_episode"])
     from ..actions import destination_secrets
 
@@ -644,6 +705,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             _csrf: None = Depends(csrf_guard),
         ) -> JSONResponse:
             out = await _run(_simple, aid, verb)
+            if verb == "pause" and not isinstance(out, JSONResponse):
+                out = {**out, **await _settle_sorties(aid, out)}
             return out if isinstance(out, JSONResponse) else _json(out)
 
         return _handler
@@ -668,6 +731,22 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # "Call a webhook" (#2248 P2): makes a new signing secret and returns it ONCE.
         out = await _run(_new_destination_secret, aid)
         return out if isinstance(out, JSONResponse) else _json(out, 201)
+
+    @app.post(PREFIX + "/{aid}/ledger/clear")
+    async def clear_ledger_item(
+        aid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        # "Run a playbook" (#2221 P3): an item whose last run was interrupted starts nothing
+        # again until the operator clears it here. Operator-only (HQ coverage `never`).
+        try:
+            body = await _body(request)
+        except model.AutomationError as e:
+            return _err(e)
+        out = await _run(_clear_item, aid, body)
+        return out if isinstance(out, JSONResponse) else _json(out)
 
     @app.get(PREFIX + "/{aid}/runs")
     async def automation_runs(

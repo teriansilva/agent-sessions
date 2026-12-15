@@ -10,6 +10,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import { useAskUnread } from "../components/ask/askUnreadStore";
+import { isCustom, type BrandInfo } from "./brand";
 import { useNotificationsUnread } from "../components/pulse/notificationsStore";
 import { getRelaySnapshot, subscribeRelay } from "../homefree/relayStatus";
 
@@ -31,11 +32,13 @@ function iconLink(): HTMLLinkElement {
 
 const relayLinked = () => getRelaySnapshot() !== null;
 
-export function useFavicon(): void {
+/** The tab's icon. A custom brand (#2551 W1) shows its own icon as it is: the relay and unread
+ *  variants are drawn from BattleLab's kit, which a renamed product never shows. */
+export function useFavicon(brand?: BrandInfo): void {
   const relay = useSyncExternalStore(subscribeRelay, relayLinked, () => false);
   const bell = useNotificationsUnread();
   const ask = useAskUnread();
-  const href = faviconHref(relay, bell || ask);
+  const href = brand && isCustom(brand) ? brand.urls.icon : faviconHref(relay, bell || ask);
 
   // The page's own icon, put back when the app goes (the relay shell outlives the app it mounts).
   useEffect(() => {

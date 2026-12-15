@@ -174,7 +174,7 @@ export function ArtifactsSettings() {
             className={styles.link}
             to={`${ARTIFACTS_PATH}?visibility=public`}
           >
-            Library → Artifacts
+            Workflows → Reports
           </Link>
           , filtered to Public, with Revoke. Credential-shaped text files refuse
           the publish, so they never reach a link.

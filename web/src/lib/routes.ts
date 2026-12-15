@@ -231,3 +231,13 @@ export function hqSeedState(text: string, mission?: string) {
 
 /** A session popped out into its own window or tab: the session alone, no app shell around it. */
 export const POPOUT_PATH = "/pop";
+
+/** Pages that are tabs of ONE menu entry (#2626). Each keeps its own route. */
+export const AUTOMATION_TABS = [
+  { to: AUTOMATIONS_PATH, label: "Automations" },
+  { to: WEBHOOKS_PATH, label: "Webhooks" },
+];
+export const TEMPLATE_TABS = [
+  { to: TEMPLATES_PATH, label: "Templates" },
+  { to: VARIABLES_PATH, label: "Variables" },
+];

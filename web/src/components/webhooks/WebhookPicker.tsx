@@ -67,7 +67,7 @@ export function WebhookPicker({
       ) : (
         <p className={styles.hint}>
           One webhook can start several automations. Its address and secret are on its page in
-          Library → Webhooks.
+          Workflows → Automations → Webhooks.
         </p>
       )}
     </div>

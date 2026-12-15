@@ -19,6 +19,7 @@ from .. import (
     analytics,
     artifact_relay,
     brand,
+    brand_html,
     changelog_feed,
     engines,
     handoff,
@@ -759,7 +760,7 @@ def register(
                 "operator_name": prefs.get_operator_name(),
                 # The edition and the brand (#2551 W0): identity, links and switches from the
                 # snapshot, never its files; `battlelab_services` false: BattleLab-run features off.
-                "brand": brand.current().public(),
+                "brand": {**brand.current().public(), "urls": brand_html.urls(brand.current())},
                 # Usage analytics (#1009): the decision and whether this server allows it at all.
                 # Never the install id or the day's budget.
                 "analytics": analytics.public_state(),

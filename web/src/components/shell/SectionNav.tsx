@@ -24,7 +24,13 @@
  *  `aria-hidden`: the number is not part of the destination's name). A section with a sub-menu is
  *  ONE plate holding both controls: the link and the chevron keep their own hit areas and
  *  behaviour, the plate is the group's.
+ *
+ *  **A group label is text, not an entry (#2626).** "Building blocks" in the Workflows menu is a
+ *  `role="presentation"` line between menu items: it is not a link, takes no focus, and the arrow
+ *  keys pass it because `AnchoredMenu` walks `[role="menuitem"]` only. It names the items after
+ *  it through the `role="group"` that wraps them.
  */
+import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { Link } from "react-router-dom";
 
@@ -34,6 +40,7 @@ import {
   SECTIONS,
   type Section,
   type SectionId,
+  type Subsection,
   type SubsectionId,
 } from "./sections";
 import styles from "./SectionNav.module.css";
@@ -125,8 +132,8 @@ export function SectionNav({
                 items: styles.items,
               }}
             >
-              {(close) =>
-                s.children!.map((c) => (
+              {(close) => {
+                const item = (c: Subsection) => (
                   <Link
                     key={c.id}
                     role="menuitem"
@@ -147,8 +154,43 @@ export function SectionNav({
                     {c.label}
                     {c.count ? <SubCount /> : null}
                   </Link>
-                ))
-              }
+                );
+                // Entries before the first group label are plain items; each label opens a group
+                // that runs to the next label (or the end).
+                const out: ReactNode[] = [];
+                let group: { label: string; items: Subsection[] } | null = null;
+                const flush = () => {
+                  if (!group) return;
+                  const g = group;
+                  out.push(
+                    <div
+                      key={`group-${g.label}`}
+                      role="group"
+                      aria-label={g.label}
+                      className={styles.group}
+                    >
+                      <div
+                        role="presentation"
+                        className={styles.groupLabel}
+                        data-testid="section-menu-group"
+                      >
+                        {g.label}
+                      </div>
+                      {g.items.map(item)}
+                    </div>,
+                  );
+                  group = null;
+                };
+                for (const c of s.children!) {
+                  if (c.group) {
+                    flush();
+                    group = { label: c.group, items: [c] };
+                  } else if (group) group.items.push(c);
+                  else out.push(item(c));
+                }
+                flush();
+                return out;
+              }}
             </AnchoredMenu>
           </span>
         );

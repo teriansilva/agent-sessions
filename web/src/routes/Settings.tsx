@@ -82,6 +82,7 @@ import {
 import styles from "./Settings.module.css";
 import { UpdateProgressPanel } from "../components/updates/UpdateProgressPanel";
 import { UpdateWhatsNew } from "../components/updates/UpdateWhatsNew";
+import { isBattleLab, useBrand } from "../app/brand";
 import { SOURCE_URL } from "../lib/links";
 import { SESSIONS_PATH } from "../lib/routes";
 import { whatsNewLabel } from "../whatsnew/due";
@@ -1532,6 +1533,11 @@ function ScrollbackCacheCard() {
  *  sections — Appearance, Projects, AI Review (#356 placeholder), Security, System,
  *  Maintenance, About. Deep-linkable as /settings/:tab. Reached via the gear in the topbar. */
 export function Settings() {
+  // The product (#2551 W1): BattleLab's own extras only on BattleLab, the attribution and the
+  // Source offer (AGPL §13) on every renamed product.
+  const product = useBrand();
+  const stock = isBattleLab(product);
+  const supportUrl = product.links.support;
   // Compose default (#254): persisted via /api/prefs; applies to sessions opened after the
   // next config load. Seed from the loaded config and reflect external changes (other device).
   const configCompose = useConfig()?.compose_default ?? "auto";
@@ -1836,6 +1842,7 @@ export function Settings() {
 
         {section === "about" && (
           <>
+            {stock && (
             <section className={styles.section} aria-labelledby="support-h">
               <h2 id="support-h">Support</h2>
               <p className={styles.blurb}>
@@ -1850,11 +1857,16 @@ export function Settings() {
                 <Coffee size={16} /> Buy me a coffee
               </a>
             </section>
+            )}
 
             <section className={styles.section} aria-labelledby="about-h">
               <h2 id="about-h">About</h2>
               <p className={styles.brandLine}>
-                <BrandLockup height={48} tagline label="BattleLab — Command & Code" />
+                <BrandLockup
+                  height={48}
+                  tagline
+                  label={product.tagline ? `${product.name} — ${product.tagline}` : product.name}
+                />
               </p>
               <p className={styles.blurb}>
                 The mobile-first organizer for your AI-coding sessions — every agent you
@@ -1867,24 +1879,44 @@ export function Settings() {
                 <dd>
                   <a
                     className={styles.nameLink}
-                    href={LICENSE_URL}
+                    href={stock ? LICENSE_URL : product.links.source}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
                     {LICENSE}
                   </a>
                 </dd>
-                <dt>Created by</dt>
-                <dd>
-                  <a
-                    className={styles.nameLink}
-                    href="https://superstatus.io"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Marcus Braun
-                  </a>
-                </dd>
+                {stock ? (
+                  <>
+                    <dt>Created by</dt>
+                    <dd>
+                      <a
+                        className={styles.nameLink}
+                        href="https://superstatus.io"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Marcus Braun
+                      </a>
+                    </dd>
+                  </>
+                ) : (
+                  <>
+                    {/* The attribution a renamed product always carries (#2551): not a setting. */}
+                    <dt>Based on</dt>
+                    <dd data-testid="about-based-on">
+                      <a
+                        className={styles.nameLink}
+                        href={SOURCE_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {product.attribution.upstream}
+                      </a>{" "}
+                      by Marcus Braun
+                    </dd>
+                  </>
+                )}
               </dl>
               <div className={styles.aboutLinks}>
                 {openWhatsNew && whatsNewButton && (
@@ -1896,14 +1928,28 @@ export function Settings() {
                     <Sparkles size={15} aria-hidden="true" /> {whatsNewButton}
                   </button>
                 )}
-                <a
-                  className={styles.aboutLink}
-                  href={SOURCE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <Code2 size={15} /> Source code
-                </a>
+                {product.links.source && (
+                  <a
+                    className={styles.aboutLink}
+                    href={product.links.source}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="about-source"
+                  >
+                    <Code2 size={15} /> Source code
+                  </a>
+                )}
+                {!stock && supportUrl && (
+                  <a
+                    className={styles.aboutLink}
+                    href={supportUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <Mail size={15} /> Support
+                  </a>
+                )}
+                {stock && (
                 <a
                   className={styles.aboutLink}
                   href={`mailto:${contactAddr()}`}
@@ -1915,6 +1961,7 @@ export function Settings() {
                 >
                   <Mail size={15} /> {CONTACT_USER}&#64;{CONTACT_DOMAIN}
                 </a>
+                )}
               </div>
             </section>
           </>

@@ -146,13 +146,19 @@ const digest = (body: Json) =>
 
 export interface WorkflowFake {
   workflows: FakeWorkflow[];
-  requests: { method: string; path: string; body: Json | null }[];
+  requests: { method: string; path: string; body: Json | null; query: string }[];
   /** Definitions carry these needs (the "can't be set up yet" state). */
   needs: Json[];
   /** Needs only a preview reports: the definitions said "ready", then the thing went away. */
   previewNeeds: Json[];
   /** Fail the next list read with this status. */
   failList: number;
+  /** Fail the next read of the definitions with this status. */
+  failDefinitions: number;
+  /** Definitions that fit no folder: left out when the definitions are asked for one (#2624). */
+  unfit: string[];
+  /** Folders refused the way `REFUSED_FOLDER` is. */
+  refuse: string[];
   /** Hold every install this long, so a second click lands while the first is in flight. */
   installDelayMs: number;
   /** Carry out this many installs and then drop their answers: the install happened, and the
@@ -169,11 +175,16 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
     needs: [],
     previewNeeds: [],
     failList: 0,
+    failDefinitions: 0,
+    unfit: [],
+    refuse: [],
     installDelayMs: 0,
     dropInstallAnswers: 0,
     activeSession: null,
   };
   const byRequest = new Map<string, FakeWorkflow>();
+  const refusedFolder = (f: unknown) =>
+    typeof f === "string" && (f === REFUSED_FOLDER || fake.refuse.includes(f));
   const defs = [REPORT, PRICE];
   const prefix = new RegExp(`^${WORKFLOWS_API}`);
   await page.route(new RegExp(`${WORKFLOWS_API}(/[^?]*)?(\\?.*)?$`), async (route: Route) => {
@@ -181,13 +192,16 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
     const path = new URL(req.url()).pathname.replace(prefix, "");
     const method = req.method();
     const body = (req.postDataJSON?.() ?? null) as Json | null;
-    fake.requests.push({ method, path, body });
+    const query = new URL(req.url()).searchParams;
+    fake.requests.push({ method, path, body, query: query.toString() });
     const json = (status: number, payload: unknown) => route.fulfill({ status, json: payload });
     const parts = path.split("/").filter(Boolean);
     const now = Math.floor(Date.now() / 1000);
     const preview = (b: Json) => {
       const defn = defs.find((d) => d.id === b.definition_id)!;
-      const needs = b.folder === REFUSED_FOLDER ? [FOLDER_NEED] : [...fake.needs, ...fake.previewNeeds];
+      const needs = refusedFolder(b.folder)
+        ? [FOLDER_NEED]
+        : [...fake.needs, ...fake.previewNeeds];
       const ready = needs.length === 0;
       const folder = typeof b.folder === "string" ? b.folder : "";
       return {
@@ -210,11 +224,30 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
       };
     };
 
-    if (parts[0] === "definitions" && method === "GET")
+    if (parts[0] === "definitions" && method === "GET") {
+      if (fake.failDefinitions) {
+        const status = fake.failDefinitions;
+        fake.failDefinitions = 0;
+        return json(status, { detail: "the workflows store is busy" });
+      }
+      const folder = query.get("folder");
+      // For a folder: only what fits it, and the folder itself replaces the projects-folder need.
+      const needs =
+        folder === null
+          ? fake.needs
+          : [
+              ...fake.needs.filter((n) => n.code !== "project_root"),
+              ...(refusedFolder(folder) ? [FOLDER_NEED] : []),
+            ];
       return json(200, {
-        definitions: defs.map((d) => ({ ...d, needs: fake.needs })),
-        engines: fake.needs.length ? [] : ENGINES,
+        definitions: defs
+          // A refused folder is not looked into: nothing is filtered by fit.
+          .filter((d) => folder === null || refusedFolder(folder) || !fake.unfit.includes(d.id))
+          .map((d) => ({ ...d, needs })),
+        engines: needs.length ? [] : ENGINES,
+        ...(folder === null ? {} : { folder }),
       });
+    }
     if (parts[0] === "preview" && parts.length === 1 && method === "POST") {
       if (!defs.some((d) => d.id === body?.definition_id)) return json(404, { detail: "no such workflow" });
       return json(200, preview(body!));

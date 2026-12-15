@@ -266,19 +266,13 @@ for (const detour of ["cancel", "finish", "back"] as const) {
     const skip = page.getByRole("checkbox", { name: /skip permission prompts/i });
     await expect(skip).not.toBeChecked();
     await page.getByRole("link", { name: /new project/i }).click();
-    await expect(page.getByRole("heading", { name: "Name the project", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Create a project", exact: true })).toBeVisible();
     if (detour === "back") {
       await page.goBack();
     } else if (detour === "cancel") {
       await page.getByRole("button", { name: "Cancel" }).click(); // a clean wizard: no question
     } else {
       await page.getByLabel("Project name").fill("Payments API");
-      // Next through however many steps the wizard has, up to its review.
-      const review = page.getByRole("heading", { name: "Review and create", exact: true });
-      for (let i = 0; i < 8 && !(await review.isVisible()); i++) {
-        await page.getByRole("button", { name: "Next", exact: true }).click();
-      }
-      await expect(review).toBeVisible();
       await page.getByRole("button", { name: "Create project" }).click();
       await page.getByRole("button", { name: "Start a session" }).click();
     }

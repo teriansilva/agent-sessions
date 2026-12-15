@@ -440,12 +440,14 @@ def build_needs_you(
         except metadata.MetadataUnreadable as e:
             raise needs_you.ReadIncomplete(f"session metadata: {e}") from e
     try:
-        scanned = pulse.checked_scan() if strict else None
-        # The fail-soft call is exactly the pre-#1086-P4 one; only the strict read adds arguments.
+        # ONE engine walk per read, shared by both card reads below (#2647): the fail-soft list
+        # walked every engine twice whenever a decision or a report lay outside the window, and
+        # that walk was a fifth of the app's CPU on a loaded host.
+        scanned = pulse.checked_scan() if strict else engines.scan_all()
         cards = (
             pulse.build_cards(window_days=wd, strict=True, scanned=scanned, checked=snapshot)
             if strict
-            else pulse.build_cards(window_days=wd)
+            else pulse.build_cards(window_days=wd, scanned=scanned)
         )
         dismissed = (
             needs_you_dismissals.suppressed_detail_checked()
@@ -491,7 +493,7 @@ def build_needs_you(
             full = (
                 pulse.build_cards(window_days=None, strict=True, scanned=scanned, checked=snapshot)
                 if strict
-                else pulse.build_cards(window_days=None)
+                else pulse.build_cards(window_days=None, scanned=scanned)
             )
         except pulse.CardsIncomplete as e:
             raise needs_you.ReadIncomplete(str(e)) from e

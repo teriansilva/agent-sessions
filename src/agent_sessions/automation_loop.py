@@ -160,6 +160,8 @@ class Scheduler:
         if ids:
             log.warning("automations: %d interrupted run(s) recorded, none replayed", len(ids))
         await runner.retry_unsettled()
+        # A playbook run's item left `unknown` (#2221 P3) is told once, whichever path left it.
+        await asyncio.to_thread(runner.tell_unknown_items)
         await self._sync_missions()
         await self._close_pass(now)
         await self._recover(now)

@@ -590,12 +590,13 @@ def test_a_v43_store_gains_the_by_change_index_and_rolls_back(tmp_path):
     missions._ready(db).close()
     con = sqlite3.connect(db)
     q = "SELECT 1 FROM sqlite_master WHERE name='mission_approval_refusals_by_change'"
-    assert con.execute(q).fetchone() and missions.SCHEMA_VERSION == 44
-    assert con.execute("PRAGMA user_version").fetchone()[0] == 44
+    now = missions.SCHEMA_VERSION
+    assert con.execute(q).fetchone() and now >= 44
+    assert con.execute("PRAGMA user_version").fetchone()[0] == now
     con.close()
-    assert missions.rollback_schema(43, path=db) == {"from": 44, "to": 43}
+    assert missions.rollback_schema(43, path=db) == {"from": now, "to": 43}
     missions.reset_schema_cache_for_test()
     missions._ready(db).close()
     con = sqlite3.connect(db)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == 44
+    assert con.execute("PRAGMA user_version").fetchone()[0] == now
     con.close()

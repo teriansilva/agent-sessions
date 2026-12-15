@@ -165,9 +165,29 @@ export function resultLine(w: Workflow): string {
       return "The first run may have started. It was not started a second time.";
     return w.status === "on" ? "No run yet." : "";
   }
+  const state = runState(w);
+  if (state === "asked") return "A run asked to use a tool and waits for your answer.";
+  if (state === "running") return "A run is in progress.";
+  if (state === "refused")
+    return `A tool request got no answer for ${l.request_wait_minutes ?? 10} minutes and was refused, so the last run ended without a result.`;
+  if (state === "stopped") return `The last run was ${l.stopped}, before it finished.`;
   if (l.result) return l.result.text;
-  if (l.result_class === "pending") return "A run is in progress.";
   if (l.result_class === "failed") return `The last run failed: ${l.reason || "no reason given"}`;
   if (l.result_class === "skipped") return `The last run was skipped: ${l.reason || "no reason given"}`;
   return "The last run finished without a report.";
+}
+
+/** What the latest run is doing beyond its outcome. A run's outcome is "ok" from the moment its
+ *  session was briefed, so only the server's `open` says it is still at work, and only its
+ *  `request` says it waits on you or ended because nobody answered. */
+export function runState(w: Workflow): "asked" | "running" | "refused" | "stopped" | null {
+  const l = w.latest;
+  if (!l) return null;
+  if (l.result_class === "pending") return "running";
+  // A confirmed stop is final. Its session can still be listed as open until the close sweep
+  // settles it, so it is checked first.
+  if (l.stopped && !l.result) return "stopped";
+  if (l.open) return l.request === "asked" ? "asked" : "running";
+  if (l.result) return null;
+  return l.request === "refused" ? "refused" : null;
 }

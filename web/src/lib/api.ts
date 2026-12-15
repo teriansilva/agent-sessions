@@ -96,6 +96,7 @@ import type {
 } from "../types/remoteRepos";
 import type { PlaybookDetail, PlaybookFleet, PlaybookFleetResult, PlaybookFleetReview, PlaybookList, PlaybookVerify, PlaybookWriteResult } from "../types/playbooks";
 import {
+  ACTION_PROCEDURES_API,
   ACTION_SCRIPTS_API,
   ACTIONS_API,
   AUTOMATION_ORIGINS_API,
@@ -153,8 +154,9 @@ import type {
   AutomationOrigin,
   AutomationRun,
   DestinationState,
+  LedgerItem,
 } from "../types/automations";
-import type { ActionGallery, ActionScripts } from "../types/actions";
+import type { ActionGallery, ActionProcedures, ActionScripts } from "../types/actions";
 import type {
   Webhook,
   WebhookCreated,
@@ -976,7 +978,7 @@ const NO_STORE: RequestInit = { cache: "no-store" };
 /** `?project=&session=&…` for `GET /api/artifacts`, empty filters left out. */
 export function artifactQueryString(q: ArtifactQuery): string {
   const p = new URLSearchParams();
-  for (const k of ["project", "session", "mission", "kind", "visibility", "q", "cursor"] as const) {
+  for (const k of ["project", "session", "mission", "kind", "visibility", "source", "q", "cursor"] as const) {
     const v = q[k];
     if (typeof v === "string" && v.trim()) p.set(k, k === "q" ? v.trim() : v);
   }
@@ -4361,6 +4363,17 @@ export const api = {
     getJsonWithDetail<ActionScripts>(
       `${ACTION_SCRIPTS_API}?project_id=${encodeURIComponent(projectId)}`,
     ),
+  /** What a "Run a playbook" action could run in a project (#2221 P3): its deployed procedures
+   *  and the team the pool gives each. Read-only; the save checks the team again. */
+  actionProcedures: (projectId: string) =>
+    getJsonWithDetail<ActionProcedures>(
+      `${ACTION_PROCEDURES_API}?project_id=${encodeURIComponent(projectId)}`,
+    ),
+  /** An item whose playbook run was interrupted may run again (#2221 P3). */
+  clearLedgerItem: (id: string, item: string) =>
+    mutateJson<{ item: LedgerItem; ledger: LedgerItem[] }>("POST", `${autoPath(id)}/ledger/clear`, {
+      item,
+    }),
   // ---- webhooks (#2221) --------------------------------------------------------------------------
   webhooks: () => getJsonWithDetail<WebhookList>(WEBHOOKS_API),
   /** The webhook and its last delivery's SHAPE (field names + types). Never a secret. */
@@ -4378,7 +4391,13 @@ export const api = {
   deleteWebhook: (id: string) =>
     mutateJson<{ deleted: string }>("DELETE", webhookApiPath(id)),
   // ---- workflows (#2604) -------------------------------------------------------------------------
-  workflowDefinitions: () => getJsonWithDetail<WorkflowDefinitions>(WORKFLOW_DEFINITIONS_API),
+  /** With `folder` (#2624): only the workflows that fit that folder. */
+  workflowDefinitions: (folder?: string) =>
+    getJsonWithDetail<WorkflowDefinitions>(
+      folder
+        ? `${WORKFLOW_DEFINITIONS_API}?folder=${encodeURIComponent(folder)}`
+        : WORKFLOW_DEFINITIONS_API,
+    ),
   /** What a setup would create and do. Writes nothing. */
   previewWorkflow: (body: WorkflowSetupBody, signal?: AbortSignal) =>
     mutateJson<WorkflowPreview>("POST", WORKFLOW_PREVIEW_API, body, signal),

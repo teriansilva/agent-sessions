@@ -1,0 +1,46 @@
+# A bundled action manifest (#2221 P3). Data only: every value is a member of a set in
+# actions/manifest.py, an unknown field anywhere refuses it, and `executor` names reviewed code in
+# actions/executors.py (the plugin `actions/run_playbook.py`).
+contract = 1
+id = "run_playbook"
+label = "Run a playbook"
+category = "battlelab"
+description = "Starts one mission from a procedure of the project's deployed playbook, with the team you approve."
+effect = "write-battlelab"
+executor = "run_playbook"
+requires = ["project"]
+triggers = ["once", "schedule", "manual", "webhook"]
+
+[[inputs]]
+name = "project_id"
+type = "project"
+label = "Project"
+required = true
+
+[[inputs]]
+name = "flow_id"
+type = "text"
+label = "Procedure"
+required = true
+
+[[inputs]]
+name = "start"
+type = "choice"
+label = "Who approves each run"
+choices = ["approval", "unattended"]
+
+[[inputs]]
+name = "item"
+type = "choice"
+label = "Each run is about"
+choices = ["pull_request", "issue"]
+
+[[inputs]]
+name = "per_item"
+type = "number"
+label = "Runs per item, ever"
+
+[[outputs]]
+name = "mission"
+type = "mission"
+label = "The mission it started"

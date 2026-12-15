@@ -45,7 +45,7 @@ from . import manifest, notices, store
 
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 #: Words a client reads for a workflow whose automation is gone.
-MISSING = "Its automation was deleted in Library → Automations."
+MISSING = "Its automation was deleted in Workflows → Automations."
 
 
 class WorkflowError(Exception):
@@ -157,11 +157,81 @@ def needs(defn: manifest.Definition, engines: list[dict] | None = None) -> list[
     return out
 
 
-def definitions() -> dict:
+def _is_repository(folder: str) -> bool:
+    # "repository" means the ROOT of a work tree: the folder has its own `.git`, a directory (a
+    # clone) or a file (a linked worktree or a submodule, whose `.git` is a one-line marker). A
+    # folder further down inside a work tree is not one: answering that would mean walking up
+    # the parents, out of the folder the operator named.
+    #
+    # One stat of the folder's own `.git`. Never a git command (git reads hooks and config from
+    # the folder it is pointed at), never a walk of the tree: the cost does not grow with the
+    # repository.
+    return os.path.lexists(os.path.join(folder, ".git"))
+
+
+#: The test behind each member of `manifest.FITS`.
+_FITS = {"repository": _is_repository}
+
+
+def folder_facts(folder: str) -> frozenset[str]:
+    """Which members of `manifest.FITS` hold for ``folder``. Each test runs once per call, however
+    many definitions are then compared with the answer."""
+    return frozenset(name for name, test in _FITS.items() if test(folder))
+
+
+def fits(defn: manifest.Definition, facts: frozenset[str]) -> bool:
+    """Whether ``defn`` fits a folder with these facts: every fit it declares holds. None
+    declared: it fits any folder."""
+    return facts.issuperset(defn.fits)
+
+
+def definitions(folder: str | None = None) -> dict:
+    """The bundled definitions and what each still needs.
+
+    With ``folder`` (the picker after New project, #2624) only the definitions that fit that
+    folder are listed, and the projects-folder need does not apply: the workflow runs in the
+    folder named. A folder the automation boundary refuses is a need on every definition, with
+    the boundary's own reason; nothing about the folder beyond that reason is revealed. That is a
+    different answer from "nothing fits" (an empty list, no need), and the two are never merged.
+
+    The read is bounded: one boundary check and one stat per kind of fit, per request."""
     engines = unattended_engines()
+    defs = manifest.bundled()
+    if folder is None:
+        return {
+            "definitions": [{**d.public(), "needs": needs(d, engines)} for d in defs],
+            "engines": engines,
+        }
+    if not isinstance(folder, str) or not os.path.isabs(folder) or "\x00" in folder:
+        raise WorkflowError("folder must be an absolute path", 422)
+    folder = os.path.normpath(folder)
+    ok, why = automation_runner.folder_ok(folder)
+    # A refused folder is not looked into at all: nothing about it is read past the boundary.
+    facts = folder_facts(folder) if ok else frozenset()
+    refused = (
+        []
+        if ok
+        else [
+            {
+                "code": "folder",
+                "title": why[:1].upper() + why[1:],
+                "detail": "A workflow can only be set up in a folder inside your project "
+                "folders.",
+                "fix": "project_roots",
+            }
+        ]
+    )
     return {
-        "definitions": [{**d.public(), "needs": needs(d, engines)} for d in manifest.bundled()],
+        "definitions": [
+            {
+                **d.public(),
+                "needs": [n for n in needs(d, engines) if n["code"] != "project_root"] + refused,
+            }
+            for d in defs
+            if not ok or fits(d, facts)
+        ],
         "engines": engines,
+        "folder": folder,
     }
 
 
@@ -717,7 +787,7 @@ def _drift(wf: dict, row: dict | None, defn: manifest.Definition | None) -> dict
             part = "instructions"
     out = {
         "part": part,
-        "detail": f"Its {part} was edited in Library → Automations.",
+        "detail": f"Its {part} was edited in Workflows → Automations.",
         "missing": False,
         # A waiting re-approval pauses new runs until the operator confirms the current scope.
         "confirm": bool(row["needs_reapproval"]),
@@ -755,9 +825,53 @@ def _next_run(row: dict | None, now: float) -> float | None:
     return None
 
 
-def _result(run: dict | None, notes: dict, artifacts: dict) -> dict | None:
+#: The run steps the close sweep writes about a tool request nobody answered (#2466): the first
+#: time it saw the request, and the refusal after `REQUEST_DECLINE_AFTER_S`.
+_REQUEST_STEPS = ("request_waiting", "request_declined", "request_not_refused", "request_settled")
+
+
+def _run_states(runs: list[dict]) -> dict[str, dict]:
+    """What each of these runs is doing beyond its outcome, from a fixed number of reads: whether
+    its session is still open, whether it waits on a tool request NOW or was refused one, and
+    whether the duration sweep stopped it. A run's outcome is ``ok`` from the moment its session
+    was briefed, so the outcome alone cannot tell a run in progress from a finished one, or a run
+    that produced nothing because it was refused a tool.
+
+    The request steps are append-only, so a request "waits" only while it has no later outcome
+    (`automation_runner.request_waits`; the close sweep records the answer it observes), only
+    while the session is open, and never once the run was stopped: a confirmed stop is final."""
+    ids = [r["id"] for r in runs]
+    if not ids:
+        return {}
+    try:
+        open_ids = {r["id"] for r in automations_store.runs_to_close()}
+        steps = automations_store.run_steps(ids, _REQUEST_STEPS)
+        stops = store.stop_details(ids)
+    except Exception:  # noqa: BLE001 — a result line is never worth failing the list over
+        return {}
+    out = {}
+    for rid in ids:
+        asked, refused = automation_runner.request_waits(steps.get(rid, []))
+        stopped = stops.get(rid, "")
+        if asked is not None and rid in open_ids and not stopped:
+            request, at = "asked", asked
+        elif refused is not None:
+            request, at = "refused", refused
+        else:
+            request, at = None, None
+        out[rid] = {
+            "open": rid in open_ids,
+            "request": request,
+            "request_at": at,
+            "stopped": stopped,
+        }
+    return out
+
+
+def _result(run: dict | None, notes: dict, artifacts: dict, states: dict) -> dict | None:
     if run is None:
         return None
+    state = states.get(run["id"]) or {}
     out = {
         "run_id": run["id"],
         "at": run["created_at"],
@@ -765,6 +879,15 @@ def _result(run: dict | None, notes: dict, artifacts: dict) -> dict | None:
         "reason": run["reason"] or "",
         "session_key": run["session_key"],
         "result": None,
+        # Its session is still open: the run is in progress (or waits on a request).
+        "open": bool(state.get("open")),
+        # "asked": it asked to use a tool (at `request_at`); a request nobody answers within
+        # `request_wait_minutes` is refused. "refused": one was, and its turn was stopped.
+        "request": state.get("request"),
+        "request_at": state.get("request_at"),
+        "request_wait_minutes": int(automation_runner.REQUEST_DECLINE_AFTER_S // 60),
+        # Why the duration sweep stopped it ("stopped after 45 minutes"), or "".
+        "stopped": state.get("stopped") or "",
     }
     key = run["session_key"]
     if run["result_class"] != "ok" or not key:
@@ -786,6 +909,7 @@ def _public(
     run: dict | None,
     notes: dict,
     artifacts: dict,
+    states: dict,
     *,
     now: float,
     detail: bool = False,
@@ -809,7 +933,7 @@ def _public(
         "paused_reason": (row or {}).get("paused_reason") or "",
         "next_run_at": _next_run(row, now),
         "first_run": wf["first_run"],
-        "latest": _result(run, notes, artifacts),
+        "latest": _result(run, notes, artifacts, states),
         "drift": drift,
         "limits": wf["limits"],
         "created_at": wf["created_at"],
@@ -851,7 +975,8 @@ def _notes() -> dict:
 
 def list_all() -> dict:
     """Every installed workflow with its schedule and latest result. A fixed number of reads,
-    whatever the number of workflows: no transcript and no run history is read per row."""
+    whatever the number of workflows: no transcript and no run history is read per row (what a
+    run waits on comes from three batched reads, `_run_states`)."""
     now = time.time()
     wfs = store.list_installed()
     rows = {r["id"]: r for r in automations_store.list_all()}
@@ -859,10 +984,17 @@ def list_all() -> dict:
     runs = automations_store.last_runs(aids)
     keys = [r["session_key"] for r in runs.values() if r["session_key"]]
     notes, arts = _notes(), _artifacts_by_session(keys)
+    states = _run_states(list(runs.values()))
     return {
         "workflows": [
             _public(
-                w, rows.get(w["automation_id"]), runs.get(w["automation_id"]), notes, arts, now=now
+                w,
+                rows.get(w["automation_id"]),
+                runs.get(w["automation_id"]),
+                notes,
+                arts,
+                states,
+                now=now,
             )
             for w in wfs
         ]
@@ -878,7 +1010,14 @@ def one(wid: str) -> dict:
     run = automations_store.last_run(row["id"]) if row else None
     keys = [run["session_key"]] if run and run["session_key"] else []
     return _public(
-        wf, row, run, _notes(), _artifacts_by_session(keys), now=time.time(), detail=True
+        wf,
+        row,
+        run,
+        _notes(),
+        _artifacts_by_session(keys),
+        _run_states([run] if run else []),
+        now=time.time(),
+        detail=True,
     )
 
 

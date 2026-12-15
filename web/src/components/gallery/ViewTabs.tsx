@@ -1,11 +1,12 @@
 /** "Yours | Shared with me | Public gallery" — the views one Library entry holds (#2128 added the
  *  middle one) (#1440; named so by #2144, which
  *  gives both one toolbar and one card). Plain links, so each view keeps its own URL and the back
- *  button works. */
+ *  button works. Playbooks also hold "Mission plans" (#2626): that page lost its own menu entry
+ *  and is a tab here, with its own title and lede. */
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { X } from "lucide-react";
-import { galleryPath, PLAYBOOKS_PATH, SKILLS_PATH, SPECIALISTS_PATH } from "../../lib/routes";
+import { galleryPath, MISSION_PLANS_PATH, PLAYBOOKS_PATH, SKILLS_PATH, SPECIALISTS_PATH } from "../../lib/routes";
 import { sharedViewPath } from "../../lib/librarySharing";
 import type { GalleryKind } from "../../types/gallery";
 import styles from "./viewTabs.module.css";
@@ -16,7 +17,8 @@ export function ViewTabs({
 }: {
   /** A specialist has no public gallery: its views are Yours and Shared with me (#2128 P4). */
   kind: GalleryKind | "specialist";
-  view: "local" | "shared" | "gallery";
+  /** `plans` is Playbooks' Mission plans page (#2626). */
+  view: "local" | "shared" | "plans" | "gallery";
 }) {
   const local = kind === "playbook" ? PLAYBOOKS_PATH : kind === "specialist" ? SPECIALISTS_PATH : SKILLS_PATH;
   const label = kind === "playbook" ? "Playbook views" : kind === "specialist" ? "Specialist views" : "Skill views";
@@ -43,6 +45,7 @@ export function ViewTabs({
       {tab(local, view === "local", "Yours")}
       {/* What paired instances share with this one (#2128): live copies kept in sync. */}
       {tab(sharedViewPath(kind), view === "shared", "Shared with me", "Shared")}
+      {kind === "playbook" && tab(MISSION_PLANS_PATH, view === "plans", "Mission plans", "Plans")}
       {kind !== "specialist" && tab(galleryPath(kind), view === "gallery", "Public gallery", "Gallery")}
     </nav>
   );

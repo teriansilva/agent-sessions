@@ -309,19 +309,14 @@ test.describe("HQ → Projects (#2143; was Settings → Projects, #361/#448)", (
     });
     await page.goto(PROJECTS_PATH);
     await page.getByRole("link", { name: /new project/i }).first().click();
-    await expect(page.getByRole("heading", { name: "Name the project" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Create a project" })).toBeVisible();
     await page.getByLabel("Project name").fill("Fresh");
-    await page.getByRole("button", { name: "Next", exact: true }).click();
     await page.getByRole("radio", { name: /existing folder/i }).check();
     await page.getByRole("button", { name: "Choose folder…" }).click();
     await page.getByRole("button", { name: "free" }).click();
     await page.getByRole("button", { name: /^Select/ }).click();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByTestId("np-more").click();
     await page.getByRole("radio", { name: "None", exact: true }).click();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await page.getByRole("button", { name: "Next", exact: true }).click(); // session defaults: none
-    await expect(page.getByRole("heading", { name: "Choose a playbook", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
     await page.getByRole("button", { name: "Create project" }).click();
     await expect.poll(() => created).toEqual({ name: "Fresh", color: "", default_folder: "/home/u/free" });
     await page.getByRole("button", { name: "Done", exact: true }).click();
@@ -495,7 +490,7 @@ test.describe("MCP servers on the project page (#2163 P2)", () => {
       expect(mcp.x).toBeGreaterThan(vars.x + vars.width - 1);
     }
     expect(autos.y).toBeGreaterThan(Math.max(vars.y + vars.height, mcp.y + mcp.height) - 1);
-    await expect(page.getByRole("link", { name: /Manage in Library → MCP servers/ })).toHaveAttribute("href", MCP_PATH);
+    await expect(page.getByRole("link", { name: /Manage in Library → Tools/ })).toHaveAttribute("href", MCP_PATH);
     await page.getByRole("link", { name: "Open MCP server nextcloud" }).click();
     await expect(page).toHaveURL(new RegExp(`${mcpServerPath(nextcloud.id)}$`));
   });

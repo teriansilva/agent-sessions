@@ -289,7 +289,7 @@ def test_kit_roles_are_loaded_and_ratio_checked(tmp_path):
     files = {
         "kit/mark.svg": MARK,
         "kit/lockup-dark.svg": LOCKUP,
-        "og.png": b"\x89PNG\r\n\x1a\n" + b"0" * 64,
+        "og.png": b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x04\xb0\0\0\x02\x76" + b"0" * 64,
     }
     b = brand.load(_wl(_pack(tmp_path / "p", RENAMED, files)))
     assert set(b.assets) == {"mark", "lockup_dark", "og"}
@@ -616,7 +616,10 @@ def _config(c, cfg):
 
 def test_api_config_carries_the_stock_brand(auth_cfg):
     d = _config(_app_client(auth_cfg), auth_cfg)
-    assert d["brand"] == brand.load({}).public()
+    from agent_sessions import brand_html
+
+    stock = brand.load({})
+    assert d["brand"] == {**stock.public(), "urls": brand_html.urls(stock)}  # + file URLs (W1)
 
 
 def test_api_config_carries_a_renamed_brand(auth_cfg, renamed):

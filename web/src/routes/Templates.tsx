@@ -10,7 +10,8 @@ import { useShareImports } from "../components/share/useShareImports";
 import { SharedWithMe } from "../components/librarySharing/SharedWithMe";
 import { mirrorOf, useLibraryShared } from "../components/librarySharing/useLibraryShared";
 import { SHARED_VIEW } from "../lib/librarySharing";
-import { VARIABLES_PATH } from "../lib/routes";
+import { LinkTabs } from "../components/ui/LinkTabs";
+import { TEMPLATE_TABS, TEMPLATES_PATH, VARIABLES_PATH } from "../lib/routes";
 import { api, ApiError } from "../lib/api";
 import type {
   Template,
@@ -240,6 +241,9 @@ export default function Templates() {
           </ShareActions>
         </div>
       </header>
+
+      {/* Variables are a page of this entry (#2626); the strip below switches this page's views. */}
+      <LinkTabs label="Prompt Templates pages" tabs={TEMPLATE_TABS} here={TEMPLATES_PATH} />
 
       <div className={styles.tabs} role="tablist" aria-label="Prompt Templates sections">
         <button

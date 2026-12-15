@@ -336,7 +336,7 @@ function McpServerPage({ serverId }: { serverId: string }) {
             <div>
               <p className={styles.kicker}>
                 <span className="nj-notch" aria-hidden="true" />
-                Library <span aria-hidden="true">//</span> MCP servers <span aria-hidden="true">//</span>{" "}
+                Library <span aria-hidden="true">//</span> Tools <span aria-hidden="true">//</span>{" "}
                 <b>{s.name}</b>
               </p>
               <h1 className={styles.h1}>{s.label || s.name}</h1>

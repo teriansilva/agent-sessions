@@ -65,7 +65,7 @@ log = logging.getLogger(__name__)
 MISSION_ID_RE = re.compile(r"^msn_[0-9a-f]{32}$")
 
 #: Bumped whenever the schema changes; ``PRAGMA user_version`` carries it in the file.
-SCHEMA_VERSION = 44
+SCHEMA_VERSION = 45
 
 #: How many live SUB-AGENTS one mission may hold, beyond the session it is already running.
 #:
@@ -1660,6 +1660,23 @@ REFUSALS_BY_CHANGE_DDL: tuple[str, ...] = (
 )
 _SCHEMA += ";\n".join(REFUSALS_BY_CHANGE_DDL) + ";\n"
 
+#: v45 (#2221 P3): which automation run a mission is a SORTIE of, the item it is about, and the
+#: approval and standing consent that run wrote for it (both NULL when the operator approves each
+#: sortie on its card). The runner reads it to start such a mission's steps under the CONSENT, never
+#: under the approval alone (`mission_sorties.authority`). One row per mission, written before any
+#: approval of it exists; the two ids are bound once; it cascades with the mission. Additive:
+#: an older build ignores it (and would then start an unattended sortie's steps under its
+#: approval alone, without the consent's expiry).
+SORTIES_DDL: tuple[str, ...] = (
+    "CREATE TABLE IF NOT EXISTS mission_sorties ("
+    "mission_id TEXT PRIMARY KEY REFERENCES missions(id) ON DELETE CASCADE, "
+    "automation_id TEXT NOT NULL, run_id TEXT NOT NULL UNIQUE, item TEXT NOT NULL, "
+    "start TEXT NOT NULL CHECK(start IN ('approval','unattended')), "
+    "approval_id TEXT, consent_id TEXT, created_at REAL NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS mission_sorties_automation ON mission_sorties(automation_id)",
+)
+_SCHEMA += ";\n".join(SORTIES_DDL) + ";\n"
+
 
 def _migrate_40_to_41(con) -> None:
     """Additive only (workflow §0): two tables, one index. Idempotent, and it converges a table an
@@ -1692,7 +1709,13 @@ def _migrate_43_to_44(con) -> None:
         con.execute(statement)
 
 
-ROLLBACK_TARGETS: frozenset[int] = frozenset({33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43})
+def _migrate_44_to_45(con) -> None:
+    """Additive only (workflow §0): one table, one index. Idempotent."""
+    for statement in SORTIES_DDL:
+        con.execute(statement)
+
+
+ROLLBACK_TARGETS: frozenset[int] = frozenset({33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44})
 
 
 def rollback_schema(to: int, *, path: Path | None = None) -> dict:
@@ -1703,7 +1726,9 @@ def rollback_schema(to: int, *, path: Path | None = None) -> dict:
     (to 35), v37 the mission debriefs (to 36), v38 the plan-op ledger (to 37), v39 plan approval (to
     38), v40 the step runs (to 39), v41 the mission budget (to 40), v42 the step holds (to 41), v43
     the rework rounds and a step-run column naming the reopen a run consumed (to 42), v44 an index
-    on the refusals by change (to 43); an older build never reads any of them, and every `INSERT
+    on the refusals by change (to 43), v45 the sortie links (to 44: a v44 build starts an
+    unattended sortie's steps under its approval alone, so turn the automation off first); an
+    older build never reads any of them, and every `INSERT
     INTO mission_step_runs` names its columns. (A v41 build starts no step by itself, so the holds
     it does not read hold nothing it would start; a v42 build reads no rework round and so resets
     nothing again. A plan revision carrying a team, #1950, reads fine on an older build. Applying
@@ -1890,6 +1915,8 @@ def _migrate(con) -> int:
             _migrate_42_to_43(con)
         if version < 44:
             _migrate_43_to_44(con)
+        if version < 45:
+            _migrate_44_to_45(con)
     con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     return SCHEMA_VERSION
 
@@ -13579,6 +13606,164 @@ def consent(
                 (mission_id,),
             ).fetchone()
         return None if row is None else _consent_row(row)
+    finally:
+        con.close()
+
+
+# ---- sorties (#2221 P3): a mission an automation run started from a deployed procedure ----------
+
+SORTIE_STARTS = ("approval", "unattended")
+
+
+def _sortie_row(row) -> dict:
+    return {
+        "mission_id": row["mission_id"],
+        "automation_id": row["automation_id"],
+        "run_id": row["run_id"],
+        "item": row["item"],
+        "start": row["start"],
+        "approval_id": row["approval_id"],
+        "consent_id": row["consent_id"],
+        "created_at": row["created_at"],
+    }
+
+
+def record_sortie(
+    mission_id: str,
+    *,
+    automation_id: str,
+    run_id: str,
+    item: str,
+    start: str,
+    now: float | None = None,
+    path: Path | None = None,
+) -> dict:
+    """Mark `mission_id` as the sortie of one automation run, BEFORE its plan is approved by
+    anyone. Written once: a repeat with the same run returns the row; another run for the same
+    mission is a 409. An `unattended` sortie's approval and standing consent are bound afterwards
+    (`bind_sortie`), so a mission is known to be a sortie before any approval of it exists."""
+    validate_id(mission_id)
+    if start not in SORTIE_STARTS:
+        raise ValueError(f"unknown sortie start {start!r}")
+    ts = time.time() if now is None else now
+    with _write_lock:
+        con = _ready(path)
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("SELECT 1 FROM missions WHERE id=?", (mission_id,)).fetchone() is None:
+                raise MissionNotFound(mission_id)
+            old = con.execute(
+                "SELECT * FROM mission_sorties WHERE mission_id=?", (mission_id,)
+            ).fetchone()
+            if old is not None:
+                con.execute("ROLLBACK")
+                if old["run_id"] != run_id:
+                    raise MissionError("this mission is another run's sortie", status=409)
+                return _sortie_row(old)
+            con.execute(
+                "INSERT INTO mission_sorties (mission_id, automation_id, run_id, item, start, "
+                "approval_id, consent_id, created_at) VALUES (?,?,?,?,?,NULL,NULL,?)",
+                (mission_id, automation_id, run_id, item, start, ts),
+            )
+            row = con.execute(
+                "SELECT * FROM mission_sorties WHERE mission_id=?", (mission_id,)
+            ).fetchone()
+            con.execute("COMMIT")
+        except BaseException:
+            with contextlib.suppress(sqlite3.Error):
+                con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+    return _sortie_row(row)
+
+
+def bind_sortie(
+    mission_id: str,
+    run_id: str,
+    *,
+    approval_id: str,
+    consent_id: str,
+    path: Path | None = None,
+) -> dict:
+    """Name the approval and the standing consent an `unattended` sortie's run wrote. Once: a
+    repeat with the same ids returns the row, anything else is a 409. Never for a sortie the
+    operator approves on its card."""
+    validate_id(mission_id)
+    with _write_lock:
+        con = _ready(path)
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            old = con.execute(
+                "SELECT * FROM mission_sorties WHERE mission_id=? AND run_id=?",
+                (mission_id, run_id),
+            ).fetchone()
+            if old is None or old["start"] != "unattended":
+                raise MissionError("this mission is not that run's unattended sortie", status=409)
+            if old["approval_id"] is not None:
+                con.execute("ROLLBACK")
+                if (old["approval_id"], old["consent_id"]) != (approval_id, consent_id):
+                    raise MissionError("this sortie already names its approval", status=409)
+                return _sortie_row(old)
+            con.execute(
+                "UPDATE mission_sorties SET approval_id=?, consent_id=? WHERE mission_id=?",
+                (approval_id, consent_id, mission_id),
+            )
+            row = con.execute(
+                "SELECT * FROM mission_sorties WHERE mission_id=?", (mission_id,)
+            ).fetchone()
+            con.execute("COMMIT")
+        except BaseException:
+            with contextlib.suppress(sqlite3.Error):
+                con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+    return _sortie_row(row)
+
+
+def approval_operation(
+    mission_id: str, approval_id: str, *, path: Path | None = None
+) -> str | None:
+    """The operation id an approval was written under, or None. A sortie's own approval carries
+    the id its run derives (`mission_sorties._op`); the operator's own never does."""
+    validate_id(mission_id)
+    con = _ready(path)
+    try:
+        row = con.execute(
+            "SELECT operation_id FROM mission_plan_approvals WHERE mission_id=? AND id=?",
+            (mission_id, approval_id),
+        ).fetchone()
+        return None if row is None else row["operation_id"]
+    finally:
+        con.close()
+
+
+def sortie(mission_id: str, *, path: Path | None = None) -> dict | None:
+    """The automation run `mission_id` is a sortie of, or None."""
+    validate_id(mission_id)
+    con = _ready(path)
+    try:
+        row = con.execute(
+            "SELECT * FROM mission_sorties WHERE mission_id=?", (mission_id,)
+        ).fetchone()
+        return None if row is None else _sortie_row(row)
+    finally:
+        con.close()
+
+
+def sorties_of(automation_id: str, *, path: Path | None = None) -> list[dict]:
+    """Every sortie of one automation whose mission is not archived, each with its mission's
+    `state`, oldest first."""
+    con = _ready(path)
+    try:
+        rows = con.execute(
+            "SELECT s.*, m.state AS mission_state FROM mission_sorties s JOIN missions m "
+            "ON m.id = s.mission_id WHERE s.automation_id=? AND m.archived_at IS NULL "
+            "ORDER BY s.created_at, s.mission_id",
+            (automation_id,),
+        ).fetchall()
+        return [{**_sortie_row(r), "state": r["mission_state"]} for r in rows]
     finally:
         con.close()
 

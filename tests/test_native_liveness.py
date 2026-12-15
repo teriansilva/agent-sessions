@@ -2279,3 +2279,12 @@ def test_the_finish_goes_with_no_confirmation(conversation):
             native_ipc.validate_request(
                 journal_tests.request(binding, action="stop", only_finished=True, **extra)
             )
+
+
+def test_the_mcp_wait_covers_a_late_server_and_fits_inside_the_launch_wait():
+    """#2647: on a loaded host Claude spawned a session's last MCP server 12.5 s after its
+    `initialize` answer; at a 10 s settle it was read as agent work and blocked every switch."""
+    from agent_sessions import native_runtime
+
+    assert native_worker.MCP_SETTLE >= 20.0
+    assert native_worker.INIT_TIMEOUT + native_worker.MCP_SETTLE < native_runtime.READY_TIMEOUT

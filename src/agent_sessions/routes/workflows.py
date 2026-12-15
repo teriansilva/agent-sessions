@@ -1,6 +1,7 @@
 """``/api/workflows`` — Workflows (#2603, #2604): pick one, answer a few questions, confirm once.
 
-* ``GET  /api/workflows/definitions`` — the bundled definitions and what each still needs.
+* ``GET  /api/workflows/definitions`` — the bundled definitions and what each still needs. With
+  ``?folder=`` only those that fit that folder (#2624).
 * ``POST /api/workflows/preview`` — what a setup would create and do. Writes nothing.
 * ``POST /api/workflows`` — install (``definition_id, answers, request_id, consent, bound_digest``).
 * ``GET  /api/workflows``, ``GET /api/workflows/{id}`` — installed workflows, their schedule,
@@ -71,8 +72,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             return _err(e)
 
     @app.get(PREFIX + "/definitions")
-    async def workflow_definitions(_user: str = Depends(logged_in)) -> JSONResponse:
-        return await _run(install.definitions)
+    async def workflow_definitions(
+        folder: str | None = None, _user: str = Depends(logged_in)
+    ) -> JSONResponse:
+        return await _run(install.definitions, folder)
 
     @app.post(PREFIX + "/preview")
     async def preview_workflow(

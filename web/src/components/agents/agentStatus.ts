@@ -103,7 +103,7 @@ function installStatus(id: string, data: PluginCatalog | null): Status | null {
     });
   }
   if (row && row.enabled === false && (!candidate || row.candidate === row.active)) {
-    // The way back is setup's Enable step for that generation (#1408 matrix row 4).
+    // The way back is setup's one-button Turn on for that generation (#1408 matrix row 4, #2619).
     return status(
       4,
       "Disabled",
@@ -112,8 +112,9 @@ function installStatus(id: string, data: PluginCatalog | null): Status | null {
     );
   }
   if (row && candidate && (!row.enabled || row.candidate !== row.active)) {
+    // Finish setup (#2619) reopens the one bar on that copy: check it, then turn it on.
     return status(5, "Needs setup", "deg", {
-      label: "Continue setup",
+      label: "Finish setup",
       to: setupPath({ plugin: id, generation: candidate.id }),
     });
   }

@@ -346,6 +346,14 @@ def fence_verdict(plan_id: str) -> str | None:
         return why
     try:
         run = missions.step_run_by_plan(plan_id)
+        # A SORTIE'S AUTOMATION, READ AGAIN AT THE EFFECT (#2221 P3): a pause keeps the standing
+        # consent, so the store's half above still passes; the pause itself refuses here.
+        if run.get("consent_id"):
+            from . import mission_sorties
+
+            held = mission_sorties.launch_hold(run["mission_id"], run["consent_id"])
+            if held is not None:
+                return held
         sid, n = run["specialist_id"], int(run["specialist_version"])
         version = store.version(sid, n)
         current = store.get(sid)

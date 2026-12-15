@@ -452,7 +452,7 @@ def _installed_said(status: int, body: object, x: dict) -> tuple[str, str]:
         return (
             _ops().DONE,
             "Installing now: it downloads the reviewed packages and takes a few minutes. The "
-            "server shows as installed in Library → MCP servers when it is done; run a check "
+            "server shows as installed in Library → Tools when it is done; run a check "
             "then.",
         )
     return _ops()._plain(status, body, "")

@@ -230,8 +230,9 @@ test("security → agents lists the roster's agents and the catalog's, each with
   await userEvent.click(within(newcomer).getByRole("button", { name: /install/i }));
   // The Add-agent flow opens INLINE, fixed on that agent — setup is not left.
   const flow = await screen.findByRole("region", { name: /set up newcomer cli/i });
-  expect(within(flow).getByRole("button", { name: /review installation/i })).toBeInTheDocument();
-  expect(within(flow).queryByRole("combobox")).not.toBeInTheDocument();
+  // #2619: one Install click; no picker (no cards) for an agent fixed by its row.
+  expect(await within(flow).findByRole("button", { name: "Install Newcomer CLI" })).toBeInTheDocument();
+  expect(within(flow).queryByRole("radiogroup")).not.toBeInTheDocument();
   expect(screen.getByRole("heading", { name: /your agents/i })).toBeInTheDocument();
   expect(mockNavigate).not.toHaveBeenCalled();
 });
@@ -804,6 +805,24 @@ test("with no API agent the step says so and goes back to the wizard's own Agent
   expect(within(step).getByText(/One thing is missing/)).toBeInTheDocument();
   await userEvent.click(within(step).getByRole("button", { name: /back to agents/i }));
   expect(screen.getByRole("heading", { name: "Your agents" })).toBeVisible();
+});
+
+test("a Check again that failed says so and keeps the last answer; the next one that answers clears it", async () => {
+  vi.mocked(api.workflowDefinitions)
+    .mockResolvedValueOnce({ definitions: [{ ...REPORT, needs: [NEED_AGENT] }], engines: [] })
+    .mockRejectedValueOnce(new Error("503 unavailable"))
+    .mockResolvedValue({ definitions: [REPORT], engines: [] });
+  renderWizard();
+  const step = await gotoWorkflowStep();
+  await within(step).findByText(NEED_AGENT.title);
+  await userEvent.click(within(step).getByTestId("setup-workflow-recheck"));
+  const alert = await within(step).findByTestId("setup-workflow-recheck-error");
+  expect(alert).toHaveTextContent("Couldn’t check again");
+  expect(alert).toHaveTextContent("503 unavailable");
+  expect(within(step).getByText(NEED_AGENT.title)).toBeInTheDocument();
+  await userEvent.click(within(step).getByTestId("setup-workflow-recheck"));
+  expect(await within(step).findByTestId("workflow-card")).toBeInTheDocument();
+  expect(within(step).queryByTestId("setup-workflow-recheck-error")).toBeNull();
 });
 
 test("with no projects folder nothing is created until the press; the press makes ~/BattleLab, sets it and re-reads", async () => {

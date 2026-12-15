@@ -2245,6 +2245,9 @@ export interface SessionReviewConfig {
 export interface AppConfig {
   /** CSRF token bound to the session cookie; sent as X-CSRF-Token on mutations. */
   csrf: string;
+  /** The product's identity (#2551): name, links, its files. Absent on a server from before it.
+   *  Read through `app/brand.ts` (`useBrand()`), which shape-checks it. */
+  brand?: unknown;
   /** Server hostname (#503), shown in the footer classbar. Absent on older servers. */
   hostname?: string;
   /** Absent on a server from before #891. */

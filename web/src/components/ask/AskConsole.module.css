@@ -116,10 +116,11 @@
 .md p,
 .md ul,
 .md ol,
-.md pre {
+.md pre,
+.md [data-md="table"] {
   margin: 0 0 8px;
 }
-.md :is(p, ul, ol, pre):last-child {
+.md :is(p, ul, ol, pre, [data-md="table"]):last-child {
   margin-bottom: 0;
 }
 .md ul,
@@ -143,6 +144,40 @@
   background: var(--surface-3);
   overflow-x: auto;
   white-space: pre;
+}
+/* A GFM pipe table: the house data table (the import files table's look — mono micro head on
+ * --bg-1, hairline rows) at the answer's own size. The wrapper scrolls sideways, so a wide table
+ * never widens the thread; cells wrap at spaces, and a long unbroken word widens the table (then
+ * scrolls) rather than splitting mid-word into a one-letter column. */
+.md [data-md="table"] {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.md table {
+  border-collapse: collapse;
+  border: 1px solid var(--line);
+  white-space: normal;
+}
+.md th,
+.md td {
+  padding: 4px var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  text-align: left;
+  overflow-wrap: break-word;
+}
+.md th {
+  background: var(--bg-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.md tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 /* A session row carries two ways in, so its title gives up some basis to keep both on the line in

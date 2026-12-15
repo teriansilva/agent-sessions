@@ -13,13 +13,15 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
+from .. import brand_html
+
 
 def register(app: FastAPI, *, web_dist: Path, spa_reserved: tuple[str, ...]) -> None:
     @app.get("/", response_class=HTMLResponse)
     async def index(request: Request) -> Response:
         # React SPA: serve the shell; the app handles auth via /api 401 (login at /login).
         # (The forced-password-change gate is enforced for all routes by middleware below.)
-        return FileResponse(web_dist / "index.html")
+        return brand_html.page_response(web_dist / "index.html")
 
     # SPA history fallback (registered LAST so it never shadows the API/ws/auth routes
     # above). A real built file (sw.js, manifest.webmanifest, favicon…) is served as-is;
@@ -31,4 +33,4 @@ def register(app: FastAPI, *, web_dist: Path, spa_reserved: tuple[str, ...]) -> 
         candidate = (web_dist / spa_path).resolve()
         if spa_path and candidate.is_file() and web_dist.resolve() in candidate.parents:
             return FileResponse(candidate)
-        return FileResponse(web_dist / "index.html")
+        return brand_html.page_response(web_dist / "index.html")

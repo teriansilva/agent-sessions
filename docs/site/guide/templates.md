@@ -48,8 +48,8 @@ is missing.
 ### Variables: values you define once
 
 Some values appear in many templates: a staging host, a repository URL, the command that runs your
-tests. Instead of copying them into each template's field defaults, define them once under the
-**Library → Variables** (`/library/variables`) and use them from any template. Old
+tests. Instead of copying them into each template's field defaults, define them once under
+**Library → Prompt Templates → Variables** (the **Variables** tab, `/library/variables`) and use them from any template. Old
 `/templates?tab=variables` links redirect here.
 
 To use a variable, add a field with the **same name** and set its **Source** to **Library**. A

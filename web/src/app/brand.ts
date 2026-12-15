@@ -1,0 +1,187 @@
+/** The product's identity in the SPA (#2551 W1): what the server's config says (its `brand`), never a literal.
+ *
+ *  The stock build is BattleLab, and `STOCK_BRAND` is exactly what the server sends for it, so an
+ *  install nobody re-branded renders as it always has. A custom brand (a pack or an in-app brand on
+ *  the server) brings its own name, links and files under `/brand/<hash>/`; the bundled BattleLab
+ *  kit is then never shown. Until the server answers, the app paints with the last brand it saw on
+ *  this device (`tr-brand`), so a renamed install never flashes BattleLab's name on a reload.
+ *
+ *  The public viewers (share, reply, artifact) have no config: they read the same identity from the
+ *  page itself, where the server wrote it (`PageBrandProvider`). */
+import { createContext, createElement, useContext, useState, type ReactNode } from "react";
+
+export type BrandLinks = { site: string; docs: string; support: string; source: string };
+
+export type BrandUrls = {
+  icon: string;
+  lockup_dark: string | null;
+  lockup_light: string | null;
+  og: string | null;
+  manifest: string;
+};
+
+/** What the server sends (`brand.Brand.public()` + `brand_html.urls()`). A page's `x-brand` meta
+ *  carries the identity fields only; the rest are optional here for that reason. */
+export type BrandInfo = {
+  name: string;
+  short_name: string;
+  tagline: string;
+  links: BrandLinks;
+  attribution: { based_on: boolean; upstream: string };
+  urls: BrandUrls;
+  hash: string;
+  edition?: string;
+  wording?: string;
+  battlelab_services?: boolean;
+  managed?: boolean;
+  problem?: string;
+};
+
+/** BattleLab as built: the server's answer for a stock install (`brand._BUILTIN`). */
+export const STOCK_BRAND: BrandInfo = {
+  name: "BattleLab",
+  short_name: "BattleLab",
+  tagline: "Command & Code",
+  links: {
+    site: "https://battlelabos.com/",
+    docs: "https://docs.battlelabos.com/",
+    support: "",
+    source: "https://github.com/teriansilva/agent-sessions",
+  },
+  attribution: { based_on: false, upstream: "BattleLab" },
+  urls: {
+    icon: "/favicon.svg",
+    lockup_dark: null,
+    lockup_light: null,
+    og: "/og-image.png",
+    manifest: "/manifest.webmanifest",
+  },
+  hash: "",
+  battlelab_services: true,
+};
+
+/** Whether this is a custom brand: its files are served under `/brand/<hash>/`, and the bundled
+ *  BattleLab kit is never shown. */
+export function isCustom(b: BrandInfo): boolean {
+  return b.urls.manifest.startsWith("/brand/");
+}
+
+/** Whether BattleLab's own extras belong on screen (the creator credit, Buy me a coffee, the
+ *  GitHub issue form): only on BattleLab itself, never on a renamed product. */
+export function isBattleLab(b: BrandInfo): boolean {
+  return !b.attribution.based_on;
+}
+
+// ---- the last brand this device saw ------------------------------------------------------------
+
+const KEY = "tr-brand";
+
+const str = (v: unknown): v is string => typeof v === "string";
+const strOrNull = (v: unknown) => v === null || str(v);
+
+/** A stored brand, shape-checked (localStorage is anyone's to edit); `null` if absent or odd. A
+ *  stored path must be one of the app's own (`/…`), never another origin. */
+export function parseBrand(raw: unknown): BrandInfo | null {
+  if (!raw || typeof raw !== "object") return null;
+  const b = raw as Record<string, unknown>;
+  const links = b.links as Record<string, unknown> | undefined;
+  const urls = b.urls as Record<string, unknown> | undefined;
+  const attr = b.attribution as Record<string, unknown> | undefined;
+  if (!str(b.name) || !str(b.short_name) || !str(b.tagline) || !str(b.hash)) return null;
+  if (!links || !["site", "docs", "support", "source"].every((k) => str(links[k]))) return null;
+  // A page's meta carries `based_on` alone (a renamed page never names its upstream).
+  if (!attr || typeof attr.based_on !== "boolean" || !(attr.upstream === undefined || str(attr.upstream))) return null;
+  if (!urls || !str(urls.icon) || !str(urls.manifest)) return null;
+  if (!strOrNull(urls.lockup_dark) || !strOrNull(urls.lockup_light) || !strOrNull(urls.og)) return null;
+  const own = (u: unknown) => u === null || (str(u) && u.startsWith("/") && !u.startsWith("//"));
+  if (![urls.icon, urls.manifest, urls.lockup_dark, urls.lockup_light, urls.og].every(own)) return null;
+  return { ...b, attribution: { based_on: attr.based_on, upstream: str(attr.upstream) ? attr.upstream : "" } } as unknown as BrandInfo;
+}
+
+export function lastKnownBrand(): BrandInfo | null {
+  try {
+    const raw = localStorage.getItem(KEY);
+    return raw ? parseBrand(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberBrand(b: BrandInfo): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(b));
+  } catch {
+    /* private mode / quota: the next load paints from the server's answer instead */
+  }
+}
+
+// ---- links -------------------------------------------------------------------------------------
+
+/** `path` under the brand's docs, or `null` when the brand has no docs (the link is then hidden). */
+export function docsUrl(b: BrandInfo, path = ""): string | null {
+  if (!b.links.docs) return null;
+  try {
+    return new URL(path, b.links.docs).href;
+  } catch {
+    return null;
+  }
+}
+
+/** A link's host for display ("docs.example.com"), or "" for none / an unparsable one. */
+export function hostOf(url: string | null | undefined): string {
+  if (!url) return "";
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+// ---- context -----------------------------------------------------------------------------------
+
+export const BrandCtx = createContext<BrandInfo | null>(null);
+
+/** The brand to render with. Outside any provider (a unit test, a stand-alone page) it is the stock
+ *  one, as the build ships. */
+export function useBrand(): BrandInfo {
+  return useContext(BrandCtx) ?? STOCK_BRAND;
+}
+
+/** The brand the server wrote into this page (`<meta name="x-brand">`, `brand_html.rebrand`):
+ *  present on every page it serves for a custom brand, absent for the stock one and in the
+ *  service worker's precached copy of the app's shell. Data in an attribute, shape-checked. */
+export function brandFromPage(doc: Document = document): BrandInfo | null {
+  const meta = doc.head?.querySelector<HTMLMetaElement>('meta[name="x-brand"]');
+  if (!meta) return null;
+  try {
+    return parseBrand(JSON.parse(meta.content));
+  } catch {
+    return null;
+  }
+}
+
+/** The public viewers' provider (share, reply, artifact): they have no config, so the page the
+ *  server rendered is the source. No `x-brand` means the stock brand. */
+export function PageBrandProvider({ children }: { children: ReactNode }) {
+  const [brand] = useState<BrandInfo>(() => brandFromPage() ?? STOCK_BRAND);
+  return createElement(BrandCtx.Provider, { value: brand }, children);
+}
+
+// ---- the document head -------------------------------------------------------------------------
+
+let appliedTitle = STOCK_BRAND.name;
+
+/** The app's own head: the title (the stock build's `<title>` names BattleLab, and the service
+ *  worker serves that copy), and the manifest link. The icon is `useFavicon`'s. Only the shell's
+ *  title is replaced (as built, or the name this put there): a route's own title (a pop-out's
+ *  "<session> · <product>") is the route's. */
+export function applyBrandHead(b: BrandInfo, doc: Document = document): void {
+  if ((doc.title === STOCK_BRAND.name || doc.title === appliedTitle) && doc.title !== b.name) {
+    doc.title = b.name;
+  }
+  appliedTitle = b.name;
+  const manifest = doc.head.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+  if (manifest && manifest.getAttribute("href") !== b.urls.manifest) {
+    manifest.setAttribute("href", b.urls.manifest);
+  }
+}

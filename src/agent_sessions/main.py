@@ -26,7 +26,6 @@ from pathlib import Path
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 
 from . import (
     agent_autoupdate,
@@ -41,6 +40,7 @@ from . import (
     automation_loop,
     autosort_loop,
     brand,
+    brand_html,
     clusters_loop,
     engines,
     feed_alerts,
@@ -159,7 +159,7 @@ from .routes.sessions import _WORKING_WINDOW_S as _WORKING_WINDOW_S
 log = logging.getLogger("agent_sessions.main")
 
 _HERE = Path(__file__).parent
-_TEMPLATES = Jinja2Templates(directory=str(_HERE / "templates"))
+_TEMPLATES = brand_html.BrandedTemplates(directory=str(_HERE / "templates"))
 # Server pages read the brand snapshot as `brand()` (#2551 W0): a call, so a later save is seen.
 _TEMPLATES.env.globals["brand"] = brand.current
 _STATIC = _HERE / "static"
@@ -183,7 +183,8 @@ _WEB_DIST = Path(
 # ``p`` = the public share viewer (#1404), served by its own route from ``share.html``.
 # ``r`` = the reply-link viewer (#1956), served by its own route from ``reply.html``.
 _SPA_RESERVED = (
-    "api", "ws", "login", "logout", "healthz", "static", "assets", "link", "p", "r", "artifacts"
+    "api", "ws", "login", "logout", "healthz", "static", "assets", "link", "p", "r", "artifacts",
+    "brand",
 )  # fmt: skip
 
 # New-session reconcile tunables (#127/#315/#2097). Engines that mint their own id (opencode →
@@ -903,7 +904,9 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     async def _force_change_gate(request: Request, call_next):
         if _must_change["v"] and session_uid(cfg, request) is not None:
             path = request.url.path
-            if path not in _CHANGE_ALLOW and not path.startswith(("/static/", "/assets/")):
+            if path not in _CHANGE_ALLOW and not path.startswith(
+                ("/static/", "/assets/", "/brand/")
+            ):
                 if path.startswith(("/api/", "/ws/")):
                     return JSONResponse({"detail": "password change required"}, status_code=403)
                 return RedirectResponse("/change-password", status_code=303)
@@ -1171,6 +1174,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # SPA shell + history fallback. The ``/{spa_path}`` catch-all is registered LAST so it
     # never shadows the API/ws/auth routes above. ``_WEB_DIST`` / ``_SPA_RESERVED`` stay
     # defined here so tests can monkeypatch ``main._WEB_DIST`` before create_app runs.
+    brand_html.register(app)  # #2551 W1: the brand's public files, before the SPA fallback
     spa_routes.register(app, web_dist=_WEB_DIST, spa_reserved=_SPA_RESERVED)
 
     # Added LAST, so it is the outermost layer (#2518): a public upload's body crosses every

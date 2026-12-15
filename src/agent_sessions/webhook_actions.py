@@ -174,6 +174,20 @@ async def _handle_once(
             return await _reject(aid, row, source, fp, label, f"{e}; nothing started", which, entry)
     else:
         slot = f"delivery:{fp}"
+    sortie = None
+    if config["action"]["kind"] == "plugin":
+        # #2221 P3: the item a playbook run is about, from the typed values alone. Its ledger is
+        # read in the admission's own transaction.
+        from .actions import plugins
+
+        try:
+            sortie = await asyncio.to_thread(plugins.admission, config["action"], delivered)
+        except model.AutomationError as e:
+            return await _reject(aid, row, source, fp, label, f"{e}; nothing started", which, entry)
+        if sortie is not None:
+            which = which or sortie["label"]
+            if not once_per and sortie.get("slot"):
+                slot = sortie["slot"]
     res = await asyncio.to_thread(
         store.begin_delivery,
         aid,
@@ -185,6 +199,7 @@ async def _handle_once(
         received_at=received,
         delivery=entry,
         done_key=done_key,
+        sortie=sortie,
     )
     if res.get("stale_config"):
         return True

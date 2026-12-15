@@ -87,6 +87,9 @@ export type NotifySettings = {
   quiet: NotifyQuiet | null;
   cap_per_hour: number;
   include_line: boolean;
+  /** Who reads the copies (#2627 part 2): `room` is a Matrix room with other members, which the
+   *  Commander picked and confirmed. Absent from an older server: read it as `private`. */
+  audience?: "private" | "room";
   since: number | null;
   /** Why the route went back to off by itself. */
   off: {
@@ -107,6 +110,10 @@ export type NotifyBody = {
   quiet: NotifyQuiet | null;
   cap_per_hour: number;
   include_line: boolean;
+  /** Sent only by a Matrix connector's panel (#2627 part 2). `confirm_members` is the number of
+   *  people the page showed for the room; the server switches a room on only if it still holds. */
+  audience?: "private" | "room";
+  confirm_members?: number | null;
 };
 
 /** One copy a route sent, skipped or gave up (#1841): never its text. */
@@ -117,6 +124,8 @@ export type ConnectorDelivery = {
   settled_at: number | null;
   code: string;
   members: { label: string; link: string; sent: boolean; resolved: boolean }[];
+  /** Present on a copy that went to a room with other members (#2627 part 2). */
+  audience?: "room";
 };
 
 export const NOTIFY_CLASS_LABEL: Record<NotifyClass, string> = {

@@ -197,3 +197,69 @@ test("an answer's citations to the manual are links that open in a new tab — n
     ),
   ).toBe(true);
 });
+
+/** HQ's status answers carry GFM pipe tables; every row used to read as a literal `| … |` line.
+ *  The second table is wider than a phone: it scrolls inside its own wrapper, never the thread. */
+const TABLED = [
+  "Forgejo lists **14 open PRs**. **No merges are confirmed.**",
+  "",
+  "| PRs | Subagent status |",
+  "|---|---|",
+  "| #1979, #1971, #1964 | Worker started; waiting for permission in its session. |",
+  "| #1956, #1957 | Launch card awaits your approval. |",
+  "",
+  "| Branch | Head | Checkout |",
+  "|:--|:-:|--:|",
+  "| devopsagent/hq-markdown-tables-with-a-very-long-branch-name | 0918b019 | ~/agentwork/agent-sessions/hq-markdown-tables-with-a-very-long-checkout-path |",
+  "",
+  "Approve the pending launch card.",
+].join("\n");
+
+test("an answer's pipe tables render as tables that scroll inside the answer, never the page", async ({
+  page,
+}) => {
+  await mockShell(page, TABLED);
+  await page.goto("/dashboard");
+  const panel = await openAsk(page);
+  await pickConversation(panel);
+  const answer = panel.getByTestId("ask-answer");
+  await expect(answer).toContainText("Forgejo lists");
+
+  const tables = answer.locator("table");
+  await expect(tables).toHaveCount(2);
+  const first = tables.nth(0);
+  await expect(first.locator("thead th")).toHaveText(["PRs", "Subagent status"]);
+  await expect(first.locator("tbody tr")).toHaveCount(2);
+  await expect(first.locator("tbody tr").nth(1).locator("td")).toHaveText([
+    "#1956, #1957",
+    "Launch card awaits your approval.",
+  ]);
+  // The delimiter's alignment is honoured.
+  await expect(tables.nth(1).locator("th").nth(1)).toHaveCSS("text-align", "center");
+  await expect(tables.nth(1).locator("td").nth(2)).toHaveCSS("text-align", "right");
+
+  // No pipe-table punctuation is left showing.
+  const text = (await answer.textContent()) ?? "";
+  expect(text).not.toContain("|");
+  expect(text).not.toContain("---");
+
+  // A header cell sits beside its neighbour, a body row below the head: laid out as a table.
+  const h0 = (await first.locator("th").nth(0).boundingBox())!;
+  const h1 = (await first.locator("th").nth(1).boundingBox())!;
+  const r0 = (await first.locator("tbody td").nth(0).boundingBox())!;
+  expect(h1.x).toBeGreaterThanOrEqual(h0.x + h0.width - 1);
+  expect(Math.abs(h1.y - h0.y)).toBeLessThan(2);
+  expect(r0.y).toBeGreaterThanOrEqual(h0.y + h0.height - 1);
+
+  // Every table's wrapper stays inside the answer; the page never scrolls sideways.
+  const answerBox = (await answer.boundingBox())!;
+  for (const i of [0, 1]) {
+    const wrap = (await tables.nth(i).locator("xpath=..").boundingBox())!;
+    expect(wrap.x + wrap.width).toBeLessThanOrEqual(answerBox.x + answerBox.width + 1);
+  }
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+});

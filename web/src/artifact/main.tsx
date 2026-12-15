@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "../index.css";
+import { PageBrandProvider } from "../app/brand";
 import { bootPageTheme } from "../theme/applyTheme";
 import { applyMotion, prefersReducedMotion, resolveMotion } from "../theme/motion";
 import { ArtifactViewer } from "./ArtifactViewer";
@@ -15,6 +16,8 @@ bootPageTheme();
 applyMotion(resolveMotion("system", prefersReducedMotion()));
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ArtifactViewer />
+    <PageBrandProvider>
+      <ArtifactViewer />
+    </PageBrandProvider>
   </StrictMode>,
 );

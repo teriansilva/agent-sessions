@@ -31,7 +31,7 @@ export default function Actions() {
   const coming = gallery ? comingCategories(gallery) : [];
   return (
     <main className={`${pb.page} ${lib.page}`} data-testid="actions-page">
-      <LibraryHead section="actions" title="Actions" count={gallery?.actions.length} />
+      <LibraryHead root="Workflows // Automations" section="actions" title="Actions" count={gallery?.actions.length} />
       <p className={lib.intro}>{INTRO}</p>
       <LibraryToolbar
         label="Search actions"

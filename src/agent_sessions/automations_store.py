@@ -34,7 +34,7 @@ from pathlib import Path
 from . import automations as model
 from . import webhook_events
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 #: The claim's refusal when the consent receipt no longer equals the config's scope (a receipt from
 #: before a scope field existed, or a hand edit). Never run; the due check and Run now both flag it
@@ -89,6 +89,21 @@ MISSION_MAY_EXIST = (
     " A mission may have been created before the stop; it is not linked here because that "
     "could not be recorded."
 )
+
+#: A sortie run's step once its mission exists, is planned and is linked (#2221 P3): from here on
+#: the run's outcome is known, whatever happens to the process.
+SORTIE_STEP = "sortie_launched"
+SORTIE_RECOVERED_REASON = "its mission was already started when BattleLab stopped; following it"
+#: Why a delivery starts no sortie although its automation may run (the ledger's three answers).
+SORTIE_BUSY_REASON = "skipped: a run for this item is still going; no second one is started"
+SORTIE_UNKNOWN_REASON = (
+    "skipped: the last run for this item was interrupted and its outcome is unknown; nothing is "
+    "started for it again until you clear it"
+)
+SORTIE_PER_ITEM_REASON = "skipped: this item already had its {n} runs (per item, ever)"
+LEDGER_STATES = ("open", "closed", "unknown")
+#: How many ledger items a read returns (the newest first).
+LEDGER_PAGE = 50
 
 #: The automation queue (#2422). A run that would launch a session while a launch limit is full
 #: (or a webhook delivery over its automation's `max_concurrent`) is ``queued``: no effect yet, its
@@ -435,6 +450,21 @@ def _to_v7(con: sqlite3.Connection) -> None:
     )
 
 
+def _to_v8(con: sqlite3.Connection) -> None:
+    """The sortie ledger (#2221 P3): one row per item a "Run a playbook" automation ran for. See
+    `begin_delivery(sortie=…)` and `_ledger_settle`."""
+    con.execute(
+        "CREATE TABLE automation_ledger (automation_id TEXT NOT NULL, item TEXT NOT NULL, "
+        "label TEXT NOT NULL DEFAULT '', "
+        "state TEXT NOT NULL CHECK(state IN ('open','closed','unknown')), "
+        "sorties INTEGER NOT NULL DEFAULT 0, run_id TEXT NOT NULL DEFAULT '', mission_id TEXT, "
+        "outcome TEXT NOT NULL DEFAULT '', opened_at REAL, closed_at REAL, "
+        "updated_at REAL NOT NULL, told INTEGER NOT NULL DEFAULT 0, "
+        "PRIMARY KEY (automation_id, item))"
+    )
+    con.execute("CREATE INDEX automation_ledger_by_run ON automation_ledger(run_id)")
+
+
 #: ``{from_version: step}`` — each step brings a file from that version to the next.
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _to_v2,
@@ -443,6 +473,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     4: _to_v5,
     5: _to_v6,
     6: _to_v7,
+    7: _to_v8,
 }
 
 
@@ -876,6 +907,7 @@ def delete(aid: str, *, expect_revision: int | None = None) -> None:
             "automation_items",
             "webhook_redecide",
             "automation_receipts",
+            "automation_ledger",
         ):
             con.execute(f"DELETE FROM {table} WHERE automation_id=?", (aid,))  # noqa: S608
         con.execute("DELETE FROM automations WHERE id=?", (aid,))
@@ -1202,6 +1234,9 @@ def finish_run(run_id: str, outcome: str, reason: str = "", *, now: float | None
                 "settled": False,
             }
         _step(con, run_id, outcome, reason)
+        # A sortie's item (#2221 P3) is written back in THIS transaction: the run's end and its
+        # item's ledger state can never disagree.
+        _ledger_settle(con, run_id, outcome, ts)
         return {**_settle(con, r["automation_id"], run_id, outcome), "settled": True}
 
 
@@ -1268,6 +1303,9 @@ def conclude(run_id: str, outcome: str, reason: str) -> dict | None:
             (outcome, reason[:1000], time.time(), run_id),
         )
         _step(con, run_id, outcome, reason)
+        # The sortie's close (#2221 P3): the run's conclusion and its item's ledger state commit
+        # together, or neither does.
+        _ledger_settle(con, run_id, outcome, time.time())
         if outcome in ("ok", "failed"):
             return _settle(con, r["automation_id"], run_id, outcome)
         return None
@@ -1487,6 +1525,24 @@ def recover_interrupted(*, now: float | None = None) -> list[str]:
                     (r["id"], MISSION_PENDING_STEP),
                 ).fetchone()
             )
+            if (
+                r["mission_id"] is not None
+                and con.execute(
+                    "SELECT 1 FROM automation_run_steps WHERE run_id=? AND step=?",
+                    (r["id"], SORTIE_STEP),
+                ).fetchone()
+            ):
+                # A sortie whose launch was RECORDED before the stop (#2221 P3): its mission
+                # exists and is planned, so nothing about it is unknown. The run follows its
+                # mission like any started one, and its item stays open.
+                con.execute(
+                    "UPDATE automation_runs SET state='done', outcome='started', reason=?, "
+                    "finished_at=? WHERE id=?",
+                    (SORTIE_RECOVERED_REASON, ts, r["id"]),
+                )
+                _step(con, r["id"], "started", SORTIE_RECOVERED_REASON)
+                _ledger_settle(con, r["id"], "started", ts)
+                continue
             reason = INTERRUPTED_REASON + (MISSION_MAY_EXIST if pending else "")
             con.execute(
                 "UPDATE automation_runs SET state='done', outcome='interrupted', reason=?, "
@@ -1494,6 +1550,8 @@ def recover_interrupted(*, now: float | None = None) -> list[str]:
                 (reason, ts, r["id"]),
             )
             _step(con, r["id"], "interrupted", reason)
+            # A sortie's item becomes `unknown` with it: never replayed, it asks (#2221 P3).
+            _ledger_settle(con, r["id"], "interrupted", ts)
             ids.append(r["id"])
         return ids
 
@@ -1589,6 +1647,26 @@ def last_runs(aids: list[str]) -> dict[str, dict]:
             aids,
         ).fetchall()
         return {r["automation_id"]: _run(r) for r in rows}
+
+
+def run_steps(run_ids: list[str], steps: tuple[str, ...]) -> dict[str, list[dict]]:
+    """``run id -> its named steps, oldest first`` (``step``, ``detail``, ``at``) for several runs
+    in ONE query. A run records a handful of these, so the read stays small."""
+    if not run_ids or not steps:
+        return {}
+    with _read() as con:
+        rows = con.execute(
+            "SELECT run_id, step, detail, at FROM automation_run_steps "  # noqa: S608
+            f"WHERE run_id IN ({','.join('?' * len(run_ids))}) "
+            f"AND step IN ({','.join('?' * len(steps))}) ORDER BY run_id, seq",
+            (*run_ids, *steps),
+        ).fetchall()
+    out: dict[str, list[dict]] = {}
+    for r in rows:
+        out.setdefault(r["run_id"], []).append(
+            {"step": r["step"], "detail": r["detail"], "at": float(r["at"])}
+        )
+    return out
 
 
 def get_run(run_id: str) -> dict:
@@ -1846,6 +1924,7 @@ def _settle_queued(con, run_id: str, why: str, ts: float) -> None:
         (why, ts, run_id),
     )
     _step(con, run_id, "skipped", why)
+    _ledger_settle(con, run_id, "skipped", ts)
 
 
 def _redecide(con, r: sqlite3.Row, ts: float) -> None:
@@ -2215,6 +2294,7 @@ def expire_queued(*, now: float | None = None, max_wait_s: float | None = None) 
                 (reason, ts, r["id"]),
             )
             _step(con, r["id"], "failed", reason)
+            _ledger_settle(con, r["id"], "failed", ts)
             by_aid.setdefault(r["automation_id"], []).append(r["id"])
         out = []
         for aid, ids in by_aid.items():
@@ -2325,6 +2405,52 @@ def names_for(ids, *, timeout: float = 1.0) -> dict[str, str] | None:
         return None
     finally:
         con.close()
+
+
+def _origins_ro(sql: str, arg: str) -> dict[str, str] | None:
+    """``session key -> automation id`` from ``automation_origins``, through :func:`_read_only`
+    (never `_connect`, for the reasons :func:`launched_session_keys` gives). ``{}`` when the store
+    file does not exist, ``None`` when it cannot be read."""
+    if not db_path().exists():
+        return {}
+    con = _read_only(1.0)
+    if con is None:
+        return None
+    try:
+        return {r[0]: r[1] for r in con.execute(sql, (arg,)).fetchall()}
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+
+
+def launchers_of(keys) -> dict[str, str] | None:
+    """``session key -> the automation that LAUNCHED it`` for those of ``keys`` an automation
+    launched (#2626: a page of reports names where each came from). ONE query, one bound parameter;
+    the cost follows the keys asked (see :func:`launched_among` for the join order). ``None`` =
+    could not tell."""
+    wanted = list(dict.fromkeys(k for k in keys if isinstance(k, str) and k))
+    if not wanted:
+        return {}
+    return _origins_ro(
+        "SELECT o.key, o.automation_id FROM json_each(?) AS j CROSS JOIN automation_origins AS o "
+        "ON o.key = j.value WHERE o.kind = 'session'",
+        json.dumps(wanted),
+    )
+
+
+def launched_by(aids) -> dict[str, str] | None:
+    """``session key -> automation id`` for every session one of ``aids`` launched (#2626: the
+    reports list's source filter). ONE query; it reads the origins once, whatever the number of
+    automations. ``None`` = could not tell."""
+    wanted = list(dict.fromkeys(a for a in aids if isinstance(a, str) and a))
+    if not wanted:
+        return {}
+    return _origins_ro(
+        "SELECT key, automation_id FROM automation_origins WHERE kind = 'session' "
+        "AND automation_id IN (SELECT value FROM json_each(?))",
+        json.dumps(wanted),
+    )
 
 
 def launched_among(keys) -> set[str] | None:
@@ -3017,6 +3143,162 @@ def parked_count(aid: str) -> int:
         )
 
 
+# ---- the sortie ledger (#2221 P3) ----------------------------------------------------------------
+#
+# One row per item a "Run a playbook" automation ran for: `open` while its sortie is going, then
+# `closed` with the outcome, or `unknown` when the run was interrupted before its launch was
+# recorded. Read in the admission's transaction (`begin_delivery(sortie=…)`), written back in the
+# transaction that ends the run (`_ledger_settle`). Server-owned structured state, never memory.
+
+
+def _ledger_row(r: sqlite3.Row) -> dict:
+    return {
+        "item": r["item"],
+        "label": r["label"],
+        "state": r["state"],
+        "sorties": int(r["sorties"]),
+        "run_id": r["run_id"],
+        "mission_id": r["mission_id"],
+        "outcome": r["outcome"],
+        "opened_at": r["opened_at"],
+        "closed_at": r["closed_at"],
+        "updated_at": r["updated_at"],
+    }
+
+
+def _ledger_settle(con, run_id: str, outcome: str, ts: float) -> None:
+    """Write a run's end back to the item it was admitted for. Caller holds the transaction.
+
+    * `started` / `review`: the sortie's mission is going; the item stays `open`, now naming it.
+    * `interrupted`: outcome unknown. The item is `unknown`: nothing starts for it again until
+      the operator clears it, and it is told once.
+    * anything else ends it: `closed`, with that outcome. A run that started nothing through no
+      fault of the item (`skipped`, `stopped`) gives its count back."""
+    led = con.execute(
+        "SELECT * FROM automation_ledger WHERE run_id=? AND state='open'", (run_id,)
+    ).fetchone()
+    if led is None:
+        return
+    key = (led["automation_id"], led["item"])
+    if outcome in ("started", "review"):
+        run = con.execute("SELECT mission_id FROM automation_runs WHERE id=?", (run_id,)).fetchone()
+        con.execute(
+            "UPDATE automation_ledger SET mission_id=?, outcome=?, updated_at=? "
+            "WHERE automation_id=? AND item=?",
+            (run["mission_id"] if run is not None else None, outcome, ts, *key),
+        )
+        return
+    if outcome == "interrupted":
+        con.execute(
+            "UPDATE automation_ledger SET state='unknown', outcome='interrupted', told=0, "
+            "updated_at=? WHERE automation_id=? AND item=?",
+            (ts, *key),
+        )
+        return
+    back = 1 if outcome in ("skipped", "stopped") else 0
+    con.execute(
+        "UPDATE automation_ledger SET state='closed', outcome=?, closed_at=?, updated_at=?, "
+        "sorties=MAX(0, sorties-?) WHERE automation_id=? AND item=?",
+        (outcome, ts, ts, back, *key),
+    )
+
+
+def _ledger_current(con, aid: str, item: str, ts: float) -> sqlite3.Row | None:
+    """The item's row, with an `open` one whose run has ended without a mission going settled
+    first: a backstop for any settle path that did not write it back, so an item can never stay
+    busy behind a run that is over."""
+    led = con.execute(
+        "SELECT * FROM automation_ledger WHERE automation_id=? AND item=?", (aid, item)
+    ).fetchone()
+    if led is None or led["state"] != "open":
+        return led
+    run = con.execute(
+        "SELECT state, outcome FROM automation_runs WHERE id=?", (led["run_id"],)
+    ).fetchone()
+    if run is None:
+        _ledger_settle(con, led["run_id"], "failed", ts)
+    elif run["state"] == "done" and run["outcome"] not in ("started", "review"):
+        _ledger_settle(con, led["run_id"], run["outcome"], ts)
+    else:
+        return led
+    return con.execute(
+        "SELECT * FROM automation_ledger WHERE automation_id=? AND item=?", (aid, item)
+    ).fetchone()
+
+
+def ledger(aid: str, *, limit: int = LEDGER_PAGE) -> list[dict]:
+    """The items this automation ran for, the ones that need the operator first, then the newest."""
+    with _read() as con:
+        return [
+            _ledger_row(r)
+            for r in con.execute(
+                "SELECT * FROM automation_ledger WHERE automation_id=? "
+                "ORDER BY (state='unknown') DESC, (state='open') DESC, updated_at DESC, item "
+                "LIMIT ?",
+                (aid, int(limit)),
+            )
+        ]
+
+
+def ledger_item(aid: str, item: str) -> dict | None:
+    with _read() as con:
+        r = con.execute(
+            "SELECT * FROM automation_ledger WHERE automation_id=? AND item=?", (aid, item)
+        ).fetchone()
+        return None if r is None else _ledger_row(r)
+
+
+def clear_item(aid: str, item: str, *, now: float | None = None) -> dict:
+    """The operator looked at an `unknown` item and allows it again: `closed`, its count kept.
+    Only an `unknown` item is cleared (409 otherwise); 404 for one this automation never ran."""
+    ts = time.time() if now is None else now
+    with _tx() as con:
+        _get(con, aid)
+        r = con.execute(
+            "SELECT * FROM automation_ledger WHERE automation_id=? AND item=?", (aid, item)
+        ).fetchone()
+        if r is None:
+            raise NotFound("item")
+        if r["state"] != "unknown":
+            raise Conflict("this item is not waiting for you")
+        con.execute(
+            "UPDATE automation_ledger SET state='closed', outcome='cleared', closed_at=?, "
+            "updated_at=? WHERE automation_id=? AND item=?",
+            (ts, ts, aid, item),
+        )
+        r = con.execute(
+            "SELECT * FROM automation_ledger WHERE automation_id=? AND item=?", (aid, item)
+        ).fetchone()
+        return _ledger_row(r)
+
+
+def unknown_to_tell() -> list[dict]:
+    """Every `unknown` item nobody was told about yet, with its automation's name."""
+    with _read() as con:
+        return [
+            {**_ledger_row(r), "automation_id": r["automation_id"], "name": r["name"]}
+            for r in con.execute(
+                "SELECT l.*, a.name AS name FROM automation_ledger l JOIN automations a "
+                "ON a.id = l.automation_id WHERE l.state='unknown' AND l.told=0 "
+                "ORDER BY l.updated_at, l.item LIMIT 50"
+            )
+        ]
+
+
+def unknown_told(aid: str, item: str) -> None:
+    with _tx() as con:
+        con.execute(
+            "UPDATE automation_ledger SET told=1 WHERE automation_id=? AND item=? "
+            "AND state='unknown'",
+            (aid, item),
+        )
+
+
+def unknown_key(aid: str, run_id: str) -> str:
+    """The bell row's action id for one unknown item: server-derived, no model text."""
+    return f"automation:{aid}:unknown:{run_id}"
+
+
 def begin_delivery(
     aid: str,
     *,
@@ -3029,6 +3311,7 @@ def begin_delivery(
     received_at: float | None = None,
     delivery: str = "",
     done_key: str = "",
+    sortie: dict | None = None,
 ) -> dict:
     """A generic webhook delivery's admission (#2221 P2) — ONE transaction, before any effect.
 
@@ -3043,7 +3326,13 @@ def begin_delivery(
 
     Recovery (#2481), a delivery that starts a session: a paused automation, or one that needs
     approval, KEEPS it (``queued``, capacity ``paused``, claimed, not counted). ``item``
-    (`webhook_events.item_of`) names the thing it is about, whose newest event this records."""
+    (`webhook_events.item_of`) names the thing it is about, whose newest event this records.
+
+    ``sortie`` (#2221 P3, a "Run a playbook" delivery): ``{item, label, per_item}``. The item's
+    ledger row is read HERE, in the same transaction as the cap and the claim: an item whose
+    sortie is going starts no second (the answer names it under ``sortie``, so the caller can
+    wake it); an ``unknown`` one starts nothing; one that had ``per_item`` sorties is skipped.
+    None of those consumes the claim. An admitted run opens the item and counts it."""
     ts = time.time() if now is None else now
     received = ts if received_at is None else received_at
     with _tx() as con:
@@ -3079,6 +3368,32 @@ def begin_delivery(
             return {"run": None, "claimed": False, "reason": CLOSED_REASON}
         if verdict == "no":
             return {"run": None, "claimed": False, "reason": reason}
+        ledger_answer: dict | None = None
+        if sortie is not None:
+            led = _ledger_current(con, aid, sortie["item"], ts)
+            if led is not None and led["state"] == "open":
+                verdict, reason = "skip", SORTIE_BUSY_REASON
+                ledger_answer = {
+                    "state": "busy",
+                    "run_id": led["run_id"],
+                    "mission_id": led["mission_id"],
+                }
+            elif led is not None and led["state"] == "unknown":
+                verdict, reason = "skip", SORTIE_UNKNOWN_REASON
+                ledger_answer = {"state": "unknown"}
+            elif led is not None and led["sorties"] >= int(sortie["per_item"]):
+                verdict, reason = "skip", SORTIE_PER_ITEM_REASON.format(n=int(led["sorties"]))
+                ledger_answer = {"state": "per_item"}
+            if (
+                ledger_answer is not None
+                and con.execute(
+                    "SELECT 1 FROM automation_runs WHERE automation_id=? AND slot=? "
+                    "AND outcome='skipped' AND reason=? LIMIT 1",
+                    (aid, slot, reason),
+                ).fetchone()
+            ):
+                # The same event for the same answer is recorded once, not per redelivery.
+                return {"run": None, "claimed": False, "reason": reason, "sortie": ledger_answer}
         run_id = uuid.uuid4().hex
         scope = {
             "config": row["config"],
@@ -3143,5 +3458,20 @@ def begin_delivery(
         )
         if queued:
             _step(con, run_id, "kept" if held or capped else "queued", reason)
+        if sortie is not None and (run or queued):
+            # THE ITEM IS OPENED WITH THE CLAIM: one transaction, so two deliveries for one item
+            # can never both be admitted.
+            con.execute(
+                "INSERT INTO automation_ledger (automation_id, item, label, state, sorties, "
+                "run_id, mission_id, outcome, opened_at, closed_at, updated_at, told) "
+                "VALUES (?,?,?,'open',1,?,NULL,'',?,NULL,?,0) "
+                "ON CONFLICT(automation_id, item) DO UPDATE SET label=excluded.label, "
+                "state='open', sorties=automation_ledger.sorties+1, run_id=excluded.run_id, "
+                "mission_id=NULL, outcome='', opened_at=excluded.opened_at, closed_at=NULL, "
+                "updated_at=excluded.updated_at, told=0",
+                (aid, sortie["item"], str(sortie.get("label") or "")[:200], run_id, ts, ts),
+            )
+            ledger_answer = {"state": "opened"}
         got = con.execute("SELECT * FROM automation_runs WHERE id=?", (run_id,)).fetchone()
-        return {"run": _run(got), "claimed": run or queued, "reason": reason}
+        out = {"run": _run(got), "claimed": run or queued, "reason": reason}
+        return {**out, "sortie": ledger_answer} if sortie is not None else out

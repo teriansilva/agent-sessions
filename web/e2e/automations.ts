@@ -112,7 +112,16 @@ export function scopeLines(config: Json): string[] {
           : "Never to a private, local or link-local network address",
       );
     }
-    lines.push("Starts no session and types into none");
+    if (action.plugin === "run_playbook") {
+      // `actions/run_playbook.lines`, shortened to the lines these specs read.
+      lines.push(`Each run starts ONE mission in project ${String(inputs.project_id)}, in /repo`);
+      lines.push(
+        inputs.start === "unattended"
+          ? "Start: unattended. Each run approves this plan itself"
+          : "Start: each run waits for your approval of its plan",
+      );
+      lines.push("Permission bypass: off (a playbook run's agents never bypass)");
+    } else lines.push("Starts no session and types into none");
   } else if (action.kind === "tell_hq") {
     // `automations.describe` for "Tell HQ" (#2221).
     lines.push("Puts a message in your notifications (the bell) and tells HQ an automation reported");

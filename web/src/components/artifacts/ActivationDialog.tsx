@@ -228,7 +228,7 @@ export function SessionActivationDialog({
             <p className={`${styles.note} ${styles.spaced}`}>
               The agent publishes with{" "}
               <span className={styles.mono}>artifact_publish</span>. Every
-              artifact lands in <b>Library → Artifacts</b> and this
+              artifact lands in <b>Workflows → Reports</b> and this
               session&apos;s Artifacts tab.
             </p>
           )}

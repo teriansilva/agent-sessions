@@ -48,6 +48,7 @@ export const ACTIONS_API = "/api/actions";
 /** `GET ?project_id=` — the files a "Run a script" action could pick in a project's folder (#2248
  *  P3): `#!` files inside it, never hidden, never a link. Read-only; the save checks the pick. */
 export const ACTION_SCRIPTS_API = "/api/actions/scripts";
+export const ACTION_PROCEDURES_API = "/api/actions/procedures";
 
 /** `POST` — stop one running HQ turn (#2076). It names the turn, so it can never end another. */
 export const askStopTurnPath = (cid: string, turnId: string) =>

@@ -684,7 +684,7 @@ function Refused({
         {operation === "apply"
           ? "Remove playbook… settles this apply: removal takes back only the files it proves it wrote."
           : operation === "bind"
-            ? "A binding it would set changed meanwhile, and nothing was overwritten. Check this project’s inputs in Library → Variables, then resume again."
+            ? "A binding it would set changed meanwhile, and nothing was overwritten. Check this project’s inputs in Library → Prompt Templates → Variables, then resume again."
             : bound
               ? "Inputs are bound, but nothing is applied. Review the changes again to apply them."
               : "Read the playbook again to see where it stands."}
@@ -822,7 +822,7 @@ function InputsPanel({
         bind it again.
       </p>
       <Link to={VARIABLES_PATH} className={styles.link}>
-        Manage values in Library → Variables <ArrowRight size={13} aria-hidden="true" />
+        Manage values in Library → Prompt Templates → Variables <ArrowRight size={13} aria-hidden="true" />
       </Link>
     </Panel>
   );

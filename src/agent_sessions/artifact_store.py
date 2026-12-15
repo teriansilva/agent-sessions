@@ -45,7 +45,7 @@ import sqlite3
 import stat
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -1411,8 +1411,17 @@ def list_artifacts(
     since: float | None = None,
     cursor: str | None = None,
     limit: int = PAGE_MAX,
+    made_by: Sequence[str] | None = None,
+    not_made_by: Sequence[str] | None = None,
+    owners: dict[str, tuple[str, str]] | None = None,
 ) -> dict:
-    """A page of artifacts, newest first: ``{items, next_cursor, total}``."""
+    """A page of artifacts, newest first: ``{items, next_cursor, total}``.
+
+    ``made_by`` / ``not_made_by`` (#2626) keep only the artifacts whose session is (is not) one of
+    the given session keys. Each is ONE bound parameter whatever its length, and it filters before
+    the page is cut, so ``total`` and the cursor describe the filtered list. ``owners``, when given,
+    is filled with ``artifact id -> (session key, physical key)`` for the page: the keys those
+    filters match on, which the public view leaves out."""
     where, params = ["1=1"], []
     if project:
         where.append("a.project_id=?")
@@ -1427,6 +1436,16 @@ def list_artifacts(
     if mission:
         where.append("a.mission_id=?")
         params.append(mission)
+    for keys, negate in ((made_by, False), (not_made_by, True)):
+        if keys is None:
+            continue
+        among = (
+            "(a.session_key IN (SELECT value FROM json_each(?))"
+            " OR a.phys_key IN (SELECT value FROM json_each(?)))"
+        )
+        where.append(f"NOT {among}" if negate else among)
+        doc = json.dumps(list(keys))
+        params += [doc, doc]
     if kind:
         if kind not in KINDS:
             raise ValueError("bad kind")
@@ -1479,6 +1498,8 @@ def list_artifacts(
         # tag (PNG, PDF…) and the session tab's image tile read it (#1932 P2).
         v["entry"] = r["entry"]
         items.append(v)
+        if owners is not None:
+            owners[r["id"]] = (r["session_key"], r["phys_key"])
     nxt = offset + len(rows)
     return {"items": items, "total": total, "next_cursor": str(nxt) if nxt < total else None}
 

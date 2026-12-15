@@ -5,6 +5,7 @@
  *  not arrived yet (a slow `/api/config`) has no line: no placeholder, no "—"; it appears if it
  *  lands while the boot still runs, and the boot never waits for it. While it runs the shell
  *  carries `booting` (App.css), so its panels power on in sequence. */
+import { useBrand } from "../../app/brand";
 import s from "./BootSequence.module.css";
 
 export function BootSequence({
@@ -18,6 +19,7 @@ export function BootSequence({
   operator: string | null;
   version: string | null;
 }) {
+  const product = useBrand();
   if (!on) return null;
   return (
     <div className={s.boot} aria-hidden="true" data-testid="boot-sequence">
@@ -38,7 +40,7 @@ export function BootSequence({
         )}
         {version && (
           <div className={s.line}>
-            <span className={s.ok}>✓</span> BattleLab // <span className={s.val}>v{version}</span>
+            <span className={s.ok}>✓</span> {product.name} // <span className={s.val}>v{version}</span>
           </div>
         )}
         <div className={s.bar} />

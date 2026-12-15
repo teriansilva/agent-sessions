@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflows mockups</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+button,a,select,input{font-family:inherit;font-size:inherit;line-height:inherit;color:inherit}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0}
+.mhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mhead b{font:600 15px "Liberation Sans",sans-serif}
+.mhead .sp{margin-left:auto}
+.tag{font:600 10px var(--font-mono);letter-spacing:.14em;color:var(--hud-text);border:1px solid var(--hud-dim);padding:2px 6px;text-transform:uppercase;white-space:nowrap}
+.tag.mut{color:var(--text-2);border-color:var(--line-strong)}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--hud-text);margin-top:4px}
+.lead{margin:0;font-size:13px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:color-mix(in srgb,var(--text-1) 5%,var(--bg-1));font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);white-space:nowrap}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.acts .l{margin-right:auto;font-size:12px;color:var(--text-2)}
+a.lnk{color:var(--accent-text);text-decoration:underline;font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.d-up{background:var(--status-up)}.d-deg{background:var(--status-degraded)}.d-draft{background:var(--status-draft)}
+/* rail of setup steps */
+.rail{display:flex;gap:0;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.rail span{padding:10px 14px;font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);border-right:1px solid var(--line)}
+.rail span.done{color:var(--ok-text)}
+.rail span.cur{color:var(--accent-text);box-shadow:inset 0 -2px 0 var(--accent)}
+/* workflow cards */
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.card{background:var(--bg-2);border:1px solid var(--line-strong);padding:12px;display:flex;flex-direction:column;gap:6px;min-height:112px;min-width:0}
+.card.on{border-color:var(--accent)}
+.card.hq{border-style:dashed}
+.card h3{margin:0;font:600 14px "Liberation Sans",sans-serif}
+.card p{margin:0;font-size:12px;color:var(--text-2)}
+.card .meta{margin-top:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font:11px var(--font-mono);color:var(--text-2)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{min-height:44px;display:inline-flex;align-items:center;padding:0 12px;border:1px solid var(--line-strong);font:600 11px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.chip.on{border-color:var(--accent);color:var(--accent-text)}
+/* setup form */
+.q{display:flex;flex-direction:column;gap:4px}
+.q > span{font-size:13px;color:var(--text-1)}
+.q small{font-size:12px;color:var(--text-2)}
+.in{min-height:44px;display:flex;align-items:center;padding:8px 10px;background:var(--bg-2);border:1px solid var(--line-strong);font-size:13px;min-width:0}
+.in.sel::after{content:"▾";margin-left:auto;color:var(--text-2)}
+.in.area{align-items:flex-start;min-height:66px}
+.does{margin:0;padding:10px 12px 10px 28px;border:1px solid var(--line);background:var(--bg-2);font-size:13px;display:flex;flex-direction:column;gap:4px}
+.team{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 12px;align-items:center;border:1px solid var(--line);background:var(--bg-2);padding:10px 12px;font-size:13px}
+.team .r{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.team .a{font:12px var(--font-mono);color:var(--text-1)}
+.team a{white-space:nowrap}
+.adv{display:flex;align-items:center;min-height:44px;font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);border-top:1px solid var(--line)}
+.adv::before{content:"▸";margin-right:8px}
+/* list + detail */
+.wf{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px;background:var(--bg-2);border:1px solid var(--line);align-items:center}
+.wf h3{margin:0;font:600 14px "Liberation Sans",sans-serif;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wf .st{font:11px var(--font-mono);color:var(--text-2)}
+.wf .res{grid-column:1/-1;font-size:13px;color:var(--text-1);border-left:2px solid var(--line-strong);padding-left:8px}
+.wf .res b{font-weight:600}
+.wf.warn .res{border-color:var(--status-degraded)}
+.runs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.run{background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;display:flex;flex-direction:column;gap:4px;min-width:0;font-size:13px}
+.run .t{font:11px var(--font-mono);color:var(--text-2)}
+.steps{display:flex;gap:6px;flex-wrap:wrap}
+.step{padding:3px 8px;border:1px solid var(--line-strong);font:11px var(--font-mono);color:var(--text-2);display:inline-flex;gap:6px;align-items:center}
+.step b{color:var(--text-1);font-weight:600}
+.ok{color:var(--ok-text)}.wn{color:var(--warn-text)}
+.say{align-self:flex-start;max-width:92%;background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;font-size:13px}
+.say.me{align-self:flex-end;border-color:var(--line-strong)}
+
+/* flow graph: nodes joined by arrows; a dashed bracket is the rework edge */
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr);align-items:stretch;row-gap:0}
+.node{border:1px solid var(--line-strong);background:var(--bg-2);padding:8px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.node b{font:600 12px "Liberation Sans",sans-serif}
+.node span{font:11px var(--font-mono);color:var(--text-2);overflow-wrap:anywhere}
+.node em{font:600 10px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;font-style:normal;color:var(--text-2);display:flex;gap:5px;align-items:center;margin-top:2px}
+.node.cur{border-color:var(--text-1)}
+.node.you{border-style:dashed}
+.arr{display:flex;align-items:center;justify-content:center;color:var(--text-2);font:12px var(--font-mono)}
+.arr::before{content:"→"}
+.back{grid-column:5/8;border:1px dashed var(--text-2);border-top:0;height:22px;margin:0 30px;position:relative}
+.back span{position:absolute;left:50%;transform:translateX(-50%);bottom:-9px;background:var(--bg-1);padding:0 6px;font:10px var(--font-mono);color:var(--text-2);white-space:nowrap}
+.flowwrap{display:flex;flex-direction:column;gap:14px;padding-bottom:6px}
+.note{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;padding:10px 12px;background:var(--bg-2);border:1px solid var(--line);align-items:center;font-size:13px}
+.note .src{grid-column:1/-1;font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--hud-text)}
+.note .to{grid-column:1/-1;font:11px var(--font-mono);color:var(--text-2)}
+.mobile .flow{grid-template-columns:minmax(0,1fr)}
+.mobile .arr{height:18px}.mobile .arr::before{content:"↓"}
+.mobile .back{grid-column:1;border:0;height:auto;margin:6px 0 0}
+.mobile .back span{position:static;transform:none;white-space:normal;padding:0}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .cards{grid-template-columns:minmax(0,1fr)}
+.mobile .acts .btn{flex:1 1 auto}
+.mobile .team{grid-template-columns:minmax(0,1fr) auto}
+.mobile .team .r{grid-column:1/-1}
+.mobile .rail span{padding:10px 8px;letter-spacing:.06em}
+</style>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+<style>
+.empty{border:1px dashed var(--line-strong);padding:18px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.empty b{font:600 14px "Liberation Sans",sans-serif}
+.skel{height:64px;background:var(--bg-2);border:1px solid var(--line);display:flex;align-items:center;padding:0 12px;font:11px var(--font-mono);color:var(--text-2)}
+.need{border:1px solid var(--status-degraded);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.need b{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--warn-text)}
+.parts{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:13px}
+.parts li{display:flex;gap:8px;align-items:center}
+</style>
+<style>
+.bar{display:flex;align-items:center;gap:2px;border-bottom:1px solid var(--line);background:var(--bg-0);padding:0 8px;min-height:48px}
+.bar .logo{font:700 12px var(--font-mono);letter-spacing:.14em;color:var(--hud-text);margin-right:10px}
+.tab{min-height:44px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.tab.cur{color:var(--accent-text);box-shadow:inset 0 -2px 0 var(--accent)}
+.tab .ch{font-size:10px}
+.bar .sp{margin-left:auto;display:flex;gap:4px}
+.ic{width:38px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);font:600 11px var(--font-mono);color:var(--text-2)}
+.menu{margin:0 0 0 0;border:1px solid var(--line-strong);background:var(--bg-2);display:flex;flex-direction:column;width:270px}
+.menu .mi{min-height:44px;display:flex;align-items:center;gap:10px;padding:0 12px;font-size:13px;border-bottom:1px solid var(--line)}
+.menu .mi:last-child{border-bottom:0}
+.menu .mi.cur{color:var(--accent-text)}
+.menu .mi small{margin-left:auto;color:var(--text-2);font-size:11px}
+.menu .grp{padding:8px 12px 4px;font:600 10px var(--font-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--text-2);border-bottom:1px solid var(--line)}
+.under{display:flex;gap:24px;align-items:flex-start;padding:0 8px 12px;flex-wrap:wrap}
+.under .col{display:flex;flex-direction:column;gap:6px}
+.pt{display:flex;gap:0;border-bottom:1px solid var(--line)}
+.pt span{min-height:44px;display:inline-flex;align-items:center;padding:0 14px;font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.pt span.cur{color:var(--accent-text);box-shadow:inset 0 -2px 0 var(--accent)}
+.tbl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0;border:1px solid var(--line);font-size:12px}
+.tbl span{padding:8px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.tbl span.h{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.tbl span.m{font-family:var(--font-mono)}
+.sheet{border:1px solid var(--line-strong);background:var(--bg-2);display:flex;flex-direction:column}
+.sheet .grab{height:18px;display:flex;justify-content:center;align-items:center}
+.sheet .grab::before{content:"";width:36px;height:3px;background:var(--line-strong)}
+.mobile .bar{padding:0 4px}
+.mobile .tab{padding:0 6px;letter-spacing:.04em}
+.mobile .tab .tx{display:none}
+.mobile .bar .logo{display:none}
+.mobile .menu{width:100%}
+.mobile .under{padding:0;gap:12px}
+.mobile .pt span{padding:0 9px;letter-spacing:.05em}
+</style>
+</head>
+<body>
+<h1>WORKFLOWS — a section of its own, and a shorter Library</h1>
+<p class="sub">Today Library has 13 entries. Workflows becomes a section of its own with what runs for you and what it is built from; Library keeps six entries of content you store. No page and no data is removed: three pages become tabs, and every address keeps working.</p>
+<div class="board">
+<section><p class="label">1 · THE BAR: FIVE SECTIONS, WORKFLOWS OPEN</p>
+<div class="frame"><div class="bar"><span class="logo">BATTLELAB</span><span class="tab"><span class="tx">Dashboard</span><span class="ic0">▣</span></span><span class="tab"><span class="tx">HQ</span> <span class="ch">▾</span></span><span class="tab"><span class="tx">Sessions</span> <span class="ch">▾</span></span><span class="tab cur"><span class="tx">Workflows</span> <span class="ch">▾</span></span><span class="tab"><span class="tx">Library</span> <span class="ch">▾</span></span><span class="sp"><span class="ic">HQ</span><span class="ic">3</span><span class="ic">MB</span></span></div>
+<div class="body"><div class="under"><div class="col"><p class="label">WORKFLOWS ▾</p>
+<div class="menu"><span class="mi cur"><i class="dot d-up"></i>Workflows<small>yours, add</small></span><span class="mi">Reports<small>what runs produced</small></span><span class="grp">Building blocks</span><span class="mi">Automations<small>+ webhooks</small></span></div></div>
+<div class="col"><p class="label">LIBRARY ▾</p>
+<div class="menu"><span class="mi">Prompt Templates<small>+ variables</small></span><span class="mi">Skills</span><span class="mi">Specialists</span><span class="mi">Playbooks<small>+ mission plans</small></span><span class="mi">Memory</span><span class="mi">Tools<small>MCP servers</small></span></div></div></div>
+<p class="lead">The first entry of a menu is the section's own page, as today. "Building blocks" is a label inside the menu, not a link.</p></div></div></section>
+
+<section><p class="label">2 · PAGES THAT BECOME TABS (the page, its address and its data stay)</p>
+<div class="frame"><div class="mhead"><b>Automations</b><span class="tag mut">Workflows · building blocks</span></div>
+<div class="pt"><span class="cur">Automations</span><span>Webhooks</span></div>
+<div class="body"><p class="lead">A webhook is only ever an automation's trigger. The Actions list has no page of its own any more: it is read inside the automation editor, where a step is chosen. Its address still opens it.</p></div></div>
+<div class="frame" style="margin-top:12px"><div class="mhead"><b>Playbooks</b><span class="tag mut">Library</span></div>
+<div class="pt"><span class="cur">Playbooks</span><span>Mission plans</span><span>Browse gallery</span></div>
+<div class="body"><p class="lead">Mission plans are saved plans of a playbook's procedure; they sit beside the playbooks they came from.</p></div></div>
+<div class="frame" style="margin-top:12px"><div class="mhead"><b>Prompt Templates</b><span class="tag mut">Library</span></div>
+<div class="pt"><span class="cur">Templates</span><span>Variables</span></div>
+<div class="body"><p class="lead">Variables fill templates. Nothing about a variable or a secret value changes.</p></div></div></section>
+
+<section><p class="label">3 · REPORTS (the Artifacts page under its new name, beside what produced it)</p>
+<div class="frame"><div class="mhead"><b>Reports</b><span class="tag mut">Workflows</span><span class="sp"></span><span class="chip on">All</span><span class="chip">From workflows</span><span class="chip">From sessions</span></div><div class="body">
+<div class="wf"><h3>Price watch <span class="tag mut">Revision 14</span></h3><span class="st">today 08:03</span><div class="res">From the workflow <b>Watch a price</b>. <a class="lnk">Open</a> · <a class="lnk">Open workflow</a></div></div>
+<div class="wf"><h3>Speech-to-text report <span class="tag mut">Revision 3</span></h3><span class="st">Mon 07:12</span><div class="res">From the workflow <b>Keep a report up to date</b>. <a class="lnk">Open</a> · <a class="lnk">Open workflow</a></div></div>
+<div class="wf"><h3>Mockups for the setup page</h3><span class="st">Sun 19:40</span><div class="res">From a session in <b>agent-sessions</b>. <a class="lnk">Open</a> · <a class="lnk">Open session</a></div></div>
+<p class="lead">Same list, same sharing rules, same addresses. The filter is new; "Artifacts" stays the word in the API and the agent tools.</p></div></div></section>
+
+<section><p class="label">4 · WHERE EACH ENTRY GOES (addresses stay; a bookmark or a notification link never 404s)</p>
+<div class="frame"><div class="body">
+<div class="tbl"><span class="h">Was</span><span class="h">Opens</span>
+<span class="m">Library → Workflows</span><span>Workflows (same address)</span>
+<span class="m">Library → Artifacts</span><span>Workflows → Reports (same address)</span>
+<span class="m">Library → Automations</span><span>Workflows → Automations (same address)</span>
+<span class="m">Library → Webhooks</span><span>Automations, Webhooks tab</span>
+<span class="m">Library → Actions</span><span>the Actions list, linked from the automation editor</span>
+<span class="m">Library → Mission plans</span><span>Playbooks, Mission plans tab</span>
+<span class="m">Library → Variables</span><span>Prompt Templates, Variables tab</span>
+<span class="m">Library → MCP servers</span><span>Library → Tools (same address)</span></div>
+<p class="lead">Addresses do not change in this step, only where the menu shows them. That keeps every link the server sends (a failed automation, a published report) working without a redirect.</p></div></div></section>
+
+<section><p class="label">5 · PHONE: THE BAR AT 390 PX AND THE WORKFLOWS SHEET</p>
+<div class="frame"><div class="bar"><span class="tab">▣</span><span class="tab">HQ<span class="ch">▾</span></span><span class="tab">SE<span class="ch">▾</span></span><span class="tab cur">WF<span class="ch">▾</span></span><span class="tab">LI<span class="ch">▾</span></span><span class="sp"><span class="ic">HQ</span><span class="ic">3</span><span class="ic">MB</span></span></div>
+<div class="body"><div class="sheet"><span class="grab"></span><div class="menu" style="width:100%;border:0"><span class="mi cur"><i class="dot d-up"></i>Workflows</span><span class="mi">Reports</span><span class="grp">Building blocks</span><span class="mi">Automations</span></div></div>
+<p class="lead">Icons stand for the section's icon; the label is clipped, never removed, as today. A fifth tile with its chevron has to fit at every width from 320 px: the implementation measures the twelve widths the bar is swept at today and sets the tile sizes from that.</p></div></div></section>
+
+<section><p class="label">6 · EMPTY AND FIRST VISIT (the section's own page is the Workflows list)</p>
+<div class="frame"><div class="mhead"><b>Workflows</b><span class="tag mut">Yours</span><span class="sp"></span><span class="btn primary">Add a workflow</span></div><div class="body">
+<div class="empty"><b>No workflows yet</b><span class="lead">A workflow does one job on a schedule and shows you the result. Pick one, answer a few questions, confirm once.</span><span class="btn">Add a workflow</span></div>
+<p class="lead">Automations, playbooks and skills are still there for building your own. Most people never need to open them.</p></div></div></section>
+</div>
+</body>
+</html>

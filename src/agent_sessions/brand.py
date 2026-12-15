@@ -36,6 +36,7 @@ import logging
 import os
 import re
 import stat
+import struct
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -645,6 +646,18 @@ def sniff(data: bytes) -> str | None:
     return None
 
 
+def png_size(data: bytes) -> tuple[int, int] | None:
+    """A PNG's width and height from its IHDR chunk; None when the header is missing, cut short
+    or claims a zero size. Never raises: the loader refuses such a file, and readers that see
+    bytes from elsewhere get None rather than an exception."""
+    if len(data) < 24 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    if data[8:12] != b"\0\0\0\x0d" or data[12:16] != b"IHDR":
+        return None
+    w, h = struct.unpack(">II", data[16:24])
+    return (w, h) if w and h else None
+
+
 def _find(root: Path, stem: str, exts: tuple[str, ...]) -> Path | None:
     hits = [root / f"{stem}{ext}" for ext in exts if (root / f"{stem}{ext}").is_file()]
     if len(hits) > 1:
@@ -675,6 +688,8 @@ def _load_assets(root: Path, *, renamed: bool) -> dict[str, Asset]:
             mime = sniff(raw) or ""
             if mime != "image/png":
                 raise BrandError(role, "is not a PNG image")
+            if png_size(raw) is None:
+                raise BrandError(role, "is a damaged PNG (its size header is missing or cut short)")
             data = raw
         assets[role] = Asset(data, mime, hashlib.sha256(data).hexdigest())
     og = _find(root, OG_STEM, (".png", ".jpg"))
@@ -685,6 +700,8 @@ def _load_assets(root: Path, *, renamed: bool) -> dict[str, Asset]:
         mime = sniff(raw)
         if mime not in ("image/png", "image/jpeg"):
             raise BrandError("og", "is not a PNG or JPEG image")
+        if mime == "image/png" and png_size(raw) is None:
+            raise BrandError("og", "is a damaged PNG (its size header is missing or cut short)")
         assets["og"] = Asset(raw, mime, hashlib.sha256(raw).hexdigest())
     return assets
 

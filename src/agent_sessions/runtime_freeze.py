@@ -482,6 +482,11 @@ async def sweep_once() -> list[str]:
     stopped: list[str] = []
     keys = await asyncio.to_thread(_live_keys)
     for key in sorted(keys):
+        if archive_gate._is_new_placeholder(key.partition(":")[2]):
+            # A console still creating (`new-*`, its id not yet known) has no history, so no
+            # archive state; `parse_key` refuses it. Skipped like any unreadable state, without
+            # a traceback in the journal on every sweep while it runs.
+            continue
         try:
             prov, native = engines.parse_key(key)
             state = await asyncio.to_thread(archive_gate.effective_state, prov, native)

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
+import { useBrand } from "../app/brand";
 import { PublicBar } from "../components/public/PublicBar";
 import { Avatar } from "../components/chat/Avatar";
 import { Atmosphere } from "../components/hud/Atmosphere";
@@ -44,6 +45,7 @@ function hidden(c: ReplyContent): string | null {
  *  link's fragment. The server only ever held ciphertext; the key and any password stay here.
  *  Nothing else of the session exists on this page — no prompt, no other turn, no tool detail. */
 export function ReplyViewer() {
+  const product = useBrand().name;
   // The link is read once: without an id and key there is nothing to fetch.
   const [link] = useState(() => parseLink(window.location));
   const [phase, setPhase] = useState<Phase>(() =>
@@ -208,7 +210,7 @@ export function ReplyViewer() {
           <main className={styles.center}>
             <div className={styles.notice} data-testid="reply-offline">
               <p className={styles.tag}>Can’t open right now</p>
-              <h1 className={styles.h1}>This BattleLab can’t be reached</h1>
+              <h1 className={styles.h1}>This {product} can’t be reached</h1>
               <p className={styles.muted}>Try again in a moment.</p>
             </div>
           </main>
@@ -233,7 +235,7 @@ export function ReplyViewer() {
                 <Markdown text={open.content.reply} />
               </div>
             </article>
-            <p className={own.foot}>Shared from a BattleLab session. Only this reply is visible.</p>
+            <p className={own.foot}>Shared from a {product} session. Only this reply is visible.</p>
           </main>
         )}
       </div>

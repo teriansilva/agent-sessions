@@ -7,6 +7,7 @@
  *  The share cookie is HttpOnly and scoped to `/api/public`, so the browser sends it on these
  *  calls by itself; the visitor's CSRF token comes from the unlock (or `GET /api/public/share`)
  *  answer and is sent on every mutation, as the server's `require_share(send=True)` demands. */
+import { brandFromPage, STOCK_BRAND } from "../app/brand";
 import type { ShareKind, ShareMode } from "../lib/shareFormat";
 
 export interface VisitorShare {
@@ -202,7 +203,7 @@ async function call<T>(
       body,
     });
   } catch {
-    throw new PublicError(0, "Can’t reach this BattleLab right now.");
+    throw new PublicError(0, `Can’t reach this ${(brandFromPage() ?? STOCK_BRAND).name} right now.`);
   }
   let parsed: Record<string, unknown> = {};
   try {

@@ -150,7 +150,6 @@
   color: var(--danger-text);
 }
 
-/* Colour previews: a sidebar row and a map cluster, as they will look. */
 /* The chosen colour, named — the mono read-out under the swatches (#1508). */
 .picked {
   margin: 0;
@@ -166,49 +165,6 @@
 .picked code {
   text-transform: none;
 }
-.previews {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.previewRow,
-.previewCluster {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  min-width: 0;
-  max-width: 100%;
-}
-.previewCluster {
-  border-width: 1px 1px 1px 3px;
-}
-.previewName,
-.previewClusterHead {
-  font-weight: 600;
-  font-size: var(--fs-row);
-  color: var(--text-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.previewClusterHead {
-  font-family: var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  font-size: var(--fs-label);
-}
-.previewMeta {
-  font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--text-3);
-  white-space: nowrap;
-}
 /* A project's colour: a square, as everywhere NIGHTJAR draws one (the projects index, the map). */
 .dot {
   display: inline-block;
@@ -222,37 +178,46 @@
   border: 1px dashed var(--border);
 }
 
-/* Review. */
-.review {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
+/* More options (#2624): everything on the one screen that has a default. The summary is a full
+ * 44 px row; its marker stays, so it reads as something that opens. */
+.more {
   border-top: 1px solid var(--line);
-}
-.review > div {
-  display: grid;
-  grid-template-columns: 90px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
   border-bottom: 1px solid var(--line);
 }
-.review dt {
-  font-family: var(--font-mono);
-  font-size: var(--fs-label);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--text-3);
-}
-.review dd {
-  margin: 0;
-  min-width: 0;
+.more summary {
+  display: list-item;
+  padding: 12px 0;
+  line-height: 20px;
   font-size: var(--fs-row);
   color: var(--text-1);
-  overflow-wrap: anywhere;
+  cursor: pointer;
 }
-.review code {
+.more summary:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.moreBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 0 14px;
+  min-width: 0;
+}
+.sub {
+  margin: 6px 0 0;
   font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+/* The workflow picker after the create: the Workflows cards and setup form, at their own width. */
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
 }
 .edit {
   min-height: 44px;
@@ -510,13 +475,6 @@
   }
   .modes {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .review > div {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .review dt {
-    grid-column: 1 / -1;
-    padding-top: 8px;
   }
   .doneActions > * {
     flex: 1 1 100%;

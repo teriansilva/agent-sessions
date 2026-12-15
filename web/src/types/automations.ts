@@ -127,7 +127,8 @@ export type PluginId =
   | "write_memory"
   | "run_command"
   | "run_script"
-  | "close_session";
+  | "close_session"
+  | "run_playbook";
 export const PLUGIN_IDS: readonly PluginId[] = [
   "send_message",
   "call_webhook",
@@ -138,7 +139,24 @@ export const PLUGIN_IDS: readonly PluginId[] = [
   "run_script",
   // #2489: end the session an automation started for the same item.
   "close_session",
+  // #2221 P3: one mission from a deployed procedure, per run.
+  "run_playbook",
 ];
+
+/** "Run a playbook" (#2221 P3): one item it ran for. `unknown` = its last run was interrupted and
+ *  nothing starts for it again until the operator clears it. */
+export interface LedgerItem {
+  item: string;
+  label: string;
+  state: "open" | "closed" | "unknown";
+  sorties: number;
+  run_id: string;
+  mission_id: string | null;
+  outcome: string;
+  opened_at: number | null;
+  closed_at: number | null;
+  updated_at: number;
+}
 
 /** One element of a run-local action's argument list (#2248 P3): a fixed text (an `option` keeps
  *  the element after it fixed too), or ONE typed value from the delivery filling the whole element. */
@@ -309,6 +327,8 @@ export interface Automation {
   strip: StripDay[];
   /** A webhook automation's delivery facts (never a secret); `null` for any other trigger. */
   webhook?: AutomationWebhook | null;
+  /** "Run a playbook" per item (#2221 P3): the items it ran for; `null` for any other action. */
+  ledger?: LedgerItem[] | null;
   created_at: number;
   updated_at: number;
   /** On a verb / PATCH / enable response: the change was acknowledged but a run already past its

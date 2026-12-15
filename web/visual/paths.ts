@@ -38,8 +38,6 @@ export type VisualPath = {
     | "api-approval"
     | "api-permissions"
     | "playbook-flow"
-    | "project-playbooks"
-    | "project-playbook-inputs"
     | "playbook-step"
     | "playbook-prompts"
     | "gallery-confirm";
@@ -100,20 +98,10 @@ export const VISUAL_PATHS: VisualPath[] = [
   {
     group: "authed",
     path: "/projects/new",
-    name: "new-project-playbooks",
-    description: "New project — shared playbook gallery and explicit No playbook choice",
+    name: "new-project",
+    description: "New project — the one screen: name, folder and More options (#2624)",
     requireAuth: "admin",
-    prepare: "project-playbooks",
-    waitFor: { selector: 'input[type="search"]', timeoutMs: 12000 },
-  },
-  {
-    group: "authed",
-    path: "/projects/new",
-    name: "new-project-playbook-inputs",
-    description: "New project — transient playbook inputs and saved step assignments",
-    requireAuth: "admin",
-    prepare: "project-playbook-inputs",
-    waitFor: { selector: '#wizard-step-heading', timeoutMs: 12000 },
+    waitFor: { selector: '[data-testid="np-more"]', timeoutMs: 12000 },
   },
   {
     group: "authed",

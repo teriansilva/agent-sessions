@@ -336,7 +336,7 @@ async def test_candidate_spawn_refuses_before_service_process_creation(
     with storage.locked("worker", wait=0):
         called = []
 
-        def ownership(prov, native):
+        def ownership(prov, native, **_kwargs):
             called.append(native)
             raise native_ownership.OwnershipError("owned", "synthetic API ownership")
 
@@ -351,3 +351,79 @@ async def test_candidate_spawn_refuses_before_service_process_creation(
             ):
                 pytest.fail("candidate ownership refusal yielded a process")
         assert called == [NATIVE]
+
+
+def _candidate_on_source(source, monkeypatch):
+    """The fixture agent has no native store of its own: give it the (temporary) Codex store's
+    identity, so a reservation on that source applies to the candidate's admission."""
+    real = native_ownership.source_identity
+    monkeypatch.setattr(
+        native_ownership,
+        "source_identity",
+        lambda prov: real(source) if getattr(prov, "engine_id", None) == "fixture" else real(prov),
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("signin", "admitted"),
+    [
+        ({"kind": "cli-subcommand", "subcommand": "login"}, True),
+        ({"kind": "auth-login"}, True),
+        ({"kind": "interactive"}, False),
+    ],
+)
+async def test_a_pending_creation_refuses_only_candidate_processes_that_can_write_history(
+    recipe, signin, admitted, source, monkeypatch
+):
+    """#2620: one stranded creation refused every candidate launch for its source. The `version`
+    probe and a login-subcommand sign-in carry no id and open no conversation, so a PENDING
+    creation does not refuse them. An interactive sign-in (the bare CLI) and a `new` probe under
+    a placeholder still are; a bound history still refuses everything that names it."""
+    recipe["manifest"]["signin"] = signin
+    _candidate_on_source(source, monkeypatch)
+    prov, item = candidate(recipe)
+    reserve(prov)
+    with storage.locked("worker", wait=0):
+        guard = await admission.acquire_candidate_async(prov, "version", item["id"])
+        assert not guard.reason
+        guard.release()
+        with pytest.raises(admission.Refused, match="unresolved API creation"):
+            await admission.acquire_candidate_async(prov, "new", item["id"], f"new-{OTHER}")
+        # A concrete existing history resumes, as before.
+        guard = await admission.acquire_candidate_async(prov, "resume", item["id"], OTHER)
+        guard.release()
+    manager._set_operation(item["id"], "complete")
+    sign, sitem = candidate(recipe, "signin")
+    with storage.locked("worker", wait=0):
+        if admitted:
+            guard = await admission.acquire_candidate_async(sign, "signin", sitem["id"])
+            guard.release()
+        else:
+            with pytest.raises(admission.Refused, match="unresolved API creation"):
+                await admission.acquire_candidate_async(sign, "signin", sitem["id"])
+
+
+@pytest.mark.anyio
+async def test_the_candidate_exception_never_admits_a_bound_history(recipe, source, monkeypatch):
+    _candidate_on_source(source, monkeypatch)
+    prov, item = candidate(recipe)
+    reserve(prov, NATIVE)
+    with storage.locked("worker", wait=0):
+        with pytest.raises(admission.Refused, match="API session"):
+            await admission.acquire_candidate_async(prov, "resume", item["id"], NATIVE)
+        guard = await admission.acquire_candidate_async(prov, "version", item["id"])
+        guard.release()
+
+
+def test_only_no_history_candidate_purposes_skip_the_pending_refusal():
+    def prov(kind):
+        return SimpleNamespace(manifest=SimpleNamespace(signin_kind=kind))
+
+    assert admission._candidate_writes_no_history(prov("interactive"), "version")
+    assert admission._candidate_writes_no_history(prov("cli-subcommand"), "signin")
+    assert admission._candidate_writes_no_history(prov("auth-login"), "signin")
+    assert not admission._candidate_writes_no_history(prov("interactive"), "signin")
+    assert not admission._candidate_writes_no_history(prov("none"), "signin")
+    for purpose in ("new", "resume"):
+        assert not admission._candidate_writes_no_history(prov("cli-subcommand"), purpose)

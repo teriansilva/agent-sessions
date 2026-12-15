@@ -843,3 +843,83 @@ def test_reads_keep_the_short_busy_timeout(state, source, monkeypatch):
     assert seen == [ownership.READ_BUSY_TIMEOUT] * 2
     ownership.reserve(**reservation(source))
     assert seen[-1] == ownership.WRITE_BUSY_TIMEOUT
+
+
+# ---- read cost and hold time (#2647) ---------------------------------------------------------
+
+
+def _bound(source, count):
+    for n in range(count):
+        args = reservation(source)
+        with storage.locked(admission.LOCK):
+            ownership.reserve(**args)
+        bind(args, str(uuid.UUID(int=n + 1)))
+
+
+def test_a_source_pattern_is_compiled_once_not_twice_per_row(state, source, monkeypatch):
+    _bound(source, 5)
+    calls = []
+    real = ownership.compile_id_pattern
+
+    def counting(raw):
+        calls.append(raw)
+        return real(raw)
+
+    monkeypatch.setattr(ownership, "compile_id_pattern", counting)
+    ownership._pattern.cache_clear()
+    snapshot = ownership.source_snapshot(source)
+    ownership.source_snapshot(source)
+    assert len(snapshot.bound_native_ids) == 5
+    assert len(calls) == 1, "one source, one pattern: the grammar walk is not per row"
+
+
+def test_a_refused_pattern_is_refused_on_every_use(monkeypatch):
+    ownership._pattern.cache_clear()
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            ownership._pattern("not anchored")
+
+
+def test_snapshot_rows_are_validated_after_the_read_lock_is_released(state, source, monkeypatch):
+    """A launch's `reserve` must commit while a session-list scan validates rows."""
+    _bound(source, 3)
+    _, db = paths(state)
+    real = ownership._intent
+    commits = []
+
+    def validating(row):
+        # Another writer commits at once: it needs every reader's shared lock released.
+        con = sqlite3.connect(db, timeout=0, isolation_level=None)
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("UPDATE identity SET ledger_id=ledger_id")
+            con.execute("COMMIT")
+            commits.append(True)
+        except sqlite3.OperationalError:
+            commits.append(False)
+        finally:
+            con.close()
+        return real(row)
+
+    monkeypatch.setattr(ownership, "_intent", validating)
+    snapshot = ownership.source_snapshot(source)
+    assert len(snapshot.bound_native_ids) == 3
+    assert commits == [True, True, True]
+
+
+def test_an_unavailable_ledger_logs_its_cause_once_per_window(state, source, monkeypatch, caplog):
+    _bound(source, 1)
+    _, db = paths(state)
+    ownership._LOGGED.clear()
+    holder = sqlite3.connect(db, isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        caplog.set_level("WARNING", logger="agent_sessions.native_ownership")
+        for _ in range(3):
+            rejected("unavailable", ownership.source_snapshot, source)
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    lines = [r.getMessage() for r in caplog.records if r.name == "agent_sessions.native_ownership"]
+    assert lines == ["native ownership ledger unavailable: OperationalError: database is locked"]
+    assert len(ownership.source_snapshot(source).bound_native_ids) == 1

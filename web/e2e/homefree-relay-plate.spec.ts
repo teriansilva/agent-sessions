@@ -239,7 +239,8 @@ async function barControls(page: Page) {
 }
 
 test.describe("the relayed phone bar fits on a sidebar route", () => {
-  for (const width of [320, 344, 360, 390, 412, 441, 460]) {
+  // #2626: five sections. Each relayed band's first and last pixel (359/360, 440/441, 570/571).
+  for (const width of [320, 344, 359, 360, 381, 390, 412, 440, 441, 460, 570, 571]) {
     test(`${width}px: no two controls overlap, all ≥44px tall, no overflow, the relayed tile size`, async ({
       page,
       baseURL,
@@ -258,12 +259,12 @@ test.describe("the relayed phone bar fits on a sidebar route", () => {
       for (const b of m.boxes) expect(b.height, b.name).toBeGreaterThanOrEqual(TOUCH_FLOOR);
       expect(m.boxes[m.boxes.length - 1].right).toBeLessThanOrEqual(m.vw);
       expect(m.scroll).toBeLessThanOrEqual(0);
-      expect(m.tile).toBe(width <= 380 ? "23px" : width <= 440 ? "26px" : "31px");
+      expect(m.tile).toBe(width <= 359 ? "21px" : width <= 440 ? "23px" : width <= 570 ? "26px" : "38px");
     });
   }
 });
 
-test("the first desktop widths fit the plate too (801–880px gives the tabs' padding back)", async ({
+test("the labelled bar fits the plate too (the wordmark, the numerals and some padding go earlier)", async ({
   page,
   baseURL,
 }, info) => {
@@ -271,7 +272,7 @@ test("the first desktop widths fit the plate too (801–880px gives the tabs' pa
   await connectRelayed(page, baseURL);
   await page.getByRole("link", { name: /sessions/i }).first().click();
   await expect(page.locator(".hud-topbar .navToggle")).toBeVisible();
-  for (const width of [801, 820, 860, 881]) {
+  for (const width of [801, 820, 860, 881, 960, 961, 1030, 1031, 1100, 1101, 1200, 1201]) {
     await page.setViewportSize({ width, height: 800 });
     const m = await barControls(page);
     for (let i = 1; i < m.boxes.length; i++)
@@ -290,6 +291,6 @@ test("the plain app has no plate and keeps today's tile size", async ({ page }, 
   await expect(page.getByTestId("relay-plate")).toHaveCount(0);
   if (info.project.name === "mobile") {
     const m = await barControls(page);
-    expect(m.tile).toBe("31px");
+    expect(m.tile).toBe("26px");
   }
 });

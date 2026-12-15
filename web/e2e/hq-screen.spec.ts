@@ -370,7 +370,7 @@ test("a mission, an artifact and a section each open, and the line names each", 
       artifactPath(A1),
       /^Shown: Release notes · artifactOpen$/,
     ],
-    [go("automations"), "", AUTOMATIONS_PATH, /^Shown: Automations · LibraryOpen$/],
+    [go("automations"), "", AUTOMATIONS_PATH, /^Shown: Automations · WorkflowsOpen$/],
     [
       go("settings.security"),
       "",
@@ -610,13 +610,13 @@ test("a reload does not run the directive again, and reads Asked to show with it
   await show(page, s.turnId, d);
   await expect.poll(() => pathOf(page)).toBe(AUTOMATIONS_PATH);
   await settle(page, fake, s, [{ directive: d }]);
-  await expect(await lines(page)).toHaveText(/^Shown: Automations · LibraryOpen$/);
+  await expect(await lines(page)).toHaveText(/^Shown: Automations · WorkflowsOpen$/);
 
   await page.goto(DASHBOARD_PATH); // a full load: this page's memory of the outcome is gone
   const panel = await openAsk(page);
   await pickConversation(panel);
   const line = panel.getByTestId("ask-turn").last().getByTestId("ask-shown");
-  await expect(line).toHaveText(/^Asked to show: Automations · LibraryOpen$/);
+  await expect(line).toHaveText(/^Asked to show: Automations · WorkflowsOpen$/);
   await expect(line).toHaveAttribute("data-kind", "asked");
   // Reading the record back moved nothing.
   await page.waitForTimeout(400);
@@ -644,7 +644,7 @@ test("a second tab open on the same conversation does not move", async ({ page, 
   const panel = await openAsk(other);
   await pickConversation(panel);
   const line = panel.getByTestId("ask-turn").last().getByTestId("ask-shown");
-  await expect(line).toHaveText(/^Asked to show: Automations · LibraryOpen$/);
+  await expect(line).toHaveText(/^Asked to show: Automations · WorkflowsOpen$/);
   await other.waitForTimeout(400);
   expect(pathOf(other)).toBe(DASHBOARD_PATH);
 });

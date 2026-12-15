@@ -12,7 +12,7 @@ with Forgejo, Gitea, GitHub, or anything else that can send a webhook.
 |---|---|---|
 | A reviewer specialist | the reviewing agent: its skills (how to review), its agent, model and effort | Library → Specialists |
 | A prompt template | the first message: "Review {{repo}}#{{pr_number}} at {{head_sha}}" | Library → Templates |
-| A webhook | the address your forge sends pull request events to | Library → Webhooks |
+| A webhook | the address your forge sends pull request events to | Workflows → Automations → Webhooks |
 | An automation | ties them together: which events, which values, which specialist | Automations |
 
 ## 1. The reviewer specialist

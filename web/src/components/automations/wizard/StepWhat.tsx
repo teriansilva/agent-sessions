@@ -41,9 +41,11 @@ import styles from "../automations.module.css";
 import { ActionPicker } from "../../actions/ActionBits";
 import type { useActions } from "../../actions/useActions";
 import { offeredActions } from "../../../lib/actions";
+import { AllActionsLink } from "../../actions/AllActionsLink";
 import { CallWebhookFields } from "../../actions/CallWebhookFields";
 import { PublishArtifactFields } from "../../actions/PublishArtifactFields";
 import { RunLocalFields } from "../../actions/RunLocalFields";
+import { RunPlaybookFields } from "../../actions/RunPlaybookFields";
 import type { ReactNode } from "react";
 import { CloseSessionFields } from "./CloseSessionFields";
 import { Fold, Seg, StepIssues, type StepProps } from "./bits";
@@ -66,6 +68,7 @@ const KNOWN: readonly Kind[] = Object.keys({
   run_command: 1,
   run_script: 1,
   close_session: 1,
+  run_playbook: 1,
 } satisfies Record<Kind, 1>) as Kind[];
 
 export function StepWhat({
@@ -196,7 +199,10 @@ export function StepWhat({
       <p className={styles.hint} data-testid="action-why">
         {hook
           ? "A webhook starts, messages or closes an API session, or tells HQ. Starting a mission from a webhook comes in a later release."
-          : "On a schedule or Run now it can also start a mission, which a webhook can’t."}
+          : "On a schedule or Run now it can also start a mission, which a webhook can’t."}{" "}
+        {/* The Actions page has no menu entry (#2626): this is its way in. A new tab, so the
+            draft in this editor stays where it is. */}
+        <AllActionsLink className={styles.link} />
       </p>
 
       {form.actionKind === "start_mission" && (
@@ -532,6 +538,17 @@ export function StepWhat({
         />
       )}
 
+      {form.actionKind === "run_playbook" && (
+        <RunPlaybookFields
+          form={form}
+          update={update}
+          f={f}
+          listHook={listHook}
+          shape={shape}
+          projects={projects}
+        />
+      )}
+
       {form.actionKind === "call_webhook" && (
         <>
           <CallWebhookFields
@@ -592,6 +609,7 @@ export function StepWhat({
         form.actionKind !== "publish_artifact" &&
         form.actionKind !== "close_session" &&
         form.actionKind !== "run_command" &&
+        form.actionKind !== "run_playbook" &&
         form.actionKind !== "run_script" && (
         <>
           <div className={styles.fields}>

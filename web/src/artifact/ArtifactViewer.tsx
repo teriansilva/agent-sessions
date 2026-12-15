@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useBrand } from "../app/brand";
 import { ago, formatWhen, nowSeconds } from "../lib/shareFormat";
 import { Atmosphere } from "../components/hud/Atmosphere";
 import { Loader } from "../components/hud/Loader";
@@ -51,6 +52,7 @@ export const FRAME_SANDBOX =
  *  header (hiding it is a share option, and this is not a share), and it frames the artifact
  *  under that token. */
 export function ArtifactViewer() {
+  const product = useBrand().name;
   const id = publicIdFromPath(window.location.pathname);
   const own = id ? null : ownTokenFromPath(window.location.pathname);
   const [phase, setPhase] = useState<Phase>(
@@ -102,7 +104,7 @@ export function ArtifactViewer() {
     } catch (e) {
       if (ctl.signal.aborted) return;
       if (e instanceof GoneError) return setPhase({ kind: "unavailable" });
-      let error = "This BattleLab can’t be reached. Try again in a moment.";
+      let error = `This ${product} can’t be reached. Try again in a moment.`;
       if (e instanceof UnlockError) {
         const left = e.triesLeft;
         error = e.paused
@@ -126,8 +128,8 @@ export function ArtifactViewer() {
     (phase.kind === "locked" && !phase.header);
   useEffect(() => {
     if (phase.kind === "loading") return;
-    document.title = open && !open.header ? title : `${title} · BattleLab`;
-  }, [title, open, phase.kind]);
+    document.title = open && !open.header ? title : `${title} · ${product}`;
+  }, [title, open, phase.kind, product]);
 
   return (
     <>
@@ -237,7 +239,7 @@ export function ArtifactViewer() {
                   <p className={styles.tag}>View expired</p>
                   <h1 className={styles.h1}>This view has expired</h1>
                   <p className={styles.muted}>
-                    Open the artifact again from BattleLab.
+                    Open the artifact again from {product}.
                   </p>
                 </>
               ) : (
@@ -258,7 +260,7 @@ export function ArtifactViewer() {
           <main className={styles.center}>
             <div className={styles.notice} data-testid="artifact-offline">
               <p className={styles.tag}>Can’t open right now</p>
-              <h1 className={styles.h1}>This BattleLab can’t be reached</h1>
+              <h1 className={styles.h1}>This {product} can’t be reached</h1>
               <p className={styles.muted}>Try again in a moment.</p>
             </div>
           </main>

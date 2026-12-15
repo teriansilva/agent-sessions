@@ -55,3 +55,67 @@ test("plain text passes through as one paragraph", () => {
     "<p>Which option do you want?</p>",
   );
 });
+
+/** HQ answers carry GFM pipe tables; each row read as a literal `| … |` line. */
+const HQ_TABLE =
+  "Forgejo lists **14 open PRs**. **No merges are confirmed.**\n\n" +
+  "| PRs | Subagent status |\n" +
+  "|---|---|\n" +
+  "| #1979, #1971, #1964 | Worker started; waiting for permission in its session. |\n" +
+  "| #1956, #1957 | Launch card awaits your approval. |\n\n" +
+  "Approve the pending launch card.";
+
+test("a GFM pipe table renders as a table, cells through inlineMarkup", () => {
+  expect(html(HQ_TABLE)).toBe(
+    "<p>Forgejo lists <strong>14 open PRs</strong>. <strong>No merges are confirmed.</strong></p>" +
+      '<div data-md="table"><table>' +
+      "<thead><tr><th>PRs</th><th>Subagent status</th></tr></thead><tbody>" +
+      "<tr><td>#1979, #1971, #1964</td><td>Worker started; waiting for permission in its session.</td></tr>" +
+      "<tr><td>#1956, #1957</td><td>Launch card awaits your approval.</td></tr>" +
+      "</tbody></table></div>" +
+      "<p>Approve the pending launch card.</p>",
+  );
+});
+
+test("outer pipes are optional, alignment is honoured, `\\|` stays a literal pipe", () => {
+  const out = html("a | b | c\n:-- | :-: | --:\n`x\\|y` | **2** | 3");
+  expect(out).toBe(
+    '<div data-md="table"><table><thead><tr>' +
+      '<th style="text-align: left;">a</th><th style="text-align: center;">b</th>' +
+      '<th style="text-align: right;">c</th></tr></thead><tbody><tr>' +
+      '<td style="text-align: left;"><code>x|y</code></td>' +
+      '<td style="text-align: center;"><strong>2</strong></td>' +
+      '<td style="text-align: right;">3</td></tr></tbody></table></div>',
+  );
+});
+
+test("ragged rows are padded or truncated to the header's width", () => {
+  const out = html("| a | b |\n|---|---|\n| 1 |\n| 1 | 2 | 3 |");
+  expect(out).toContain("<tr><td>1</td><td></td></tr><tr><td>1</td><td>2</td></tr>");
+  expect(out).not.toContain(">3<");
+});
+
+test("a table directly under prose opens, and ends at a line without a pipe", () => {
+  expect(html("Here:\n| a |\n|---|\n| 1 |\nAfter")).toBe(
+    "<p>Here:</p>" +
+      '<div data-md="table"><table><thead><tr><th>a</th></tr></thead>' +
+      "<tbody><tr><td>1</td></tr></tbody></table></div><p>After</p>",
+  );
+});
+
+test("pipe lines without a valid delimiter row stay a paragraph", () => {
+  expect(html("| a | b |\n| 1 | 2 |")).toBe("<p>| a | b |\n| 1 | 2 |</p>");
+  // A delimiter with the wrong cell count is no delimiter.
+  expect(html("| a | b |\n|---|\n| 1 | 2 |")).toBe("<p>| a | b |\n|---|\n| 1 | 2 |</p>");
+  expect(html("a | b\n---")).toBe("<p>a | b\n---</p>");
+});
+
+test("markup inside table cells stays literal text — no html sink", () => {
+  const out = html(
+    '| x |\n|---|\n| <img src=x onerror="1"> [y](javascript:alert(1)) <script>1</script> |',
+  );
+  expect(out).not.toContain("<img");
+  expect(out).not.toContain("<a");
+  expect(out).not.toContain("<script");
+  expect(out).toContain("&lt;script&gt;");
+});

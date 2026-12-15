@@ -9,6 +9,12 @@ import { inlineMarkup } from "./inlineMarkup";
  *    `# …` … `###### …`       → <strong> line      ``` fences      → <pre><code>
  *    blank line               → paragraph break    inline          → `inlineMarkup` (bold, italic,
  *                                                                code, links to the docs site)
+ *    GFM pipe table — a `|` header row, then a delimiter row (`|---|:--:|--:|`, one cell per
+ *    header cell), then `|` body rows → <div data-md="table"><table> (thead/tbody, cells through
+ *    `inlineMarkup`, the delimiter's alignment honoured). Outer pipes are optional, `\|` is a
+ *    literal pipe, a ragged row is padded/truncated to the header's width. A `|` line without a
+ *    valid delimiter row under it stays a paragraph. The wrapper scrolls sideways, so a wide table
+ *    never widens the column it sits in.
  *
  *  Same rule as `inlineMarkup` (#744): there is NO html sink — no `dangerouslySetInnerHTML`, no
  *  markdown library — so an image, raw HTML, a link to anywhere but the docs site, or anything
@@ -21,13 +27,58 @@ const BULLET = /^\s*[-*+]\s+(.*)$/;
 const ORDERED = /^\s*(\d{1,9})[.)]\s+(.*)$/;
 const HEADING = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
 const FENCE = /^\s*(```|~~~)/;
+/** A delimiter-row cell: dashes, with an optional colon at either end for alignment. */
+const DELIM_CELL = /^:?-+:?$/;
+
+type Align = "left" | "center" | "right" | null;
 
 type Block =
   | { kind: "p"; lines: string[] }
   | { kind: "h"; text: string }
   | { kind: "ul"; items: string[] }
   | { kind: "ol"; start: number; items: string[] }
-  | { kind: "code"; lines: string[] };
+  | { kind: "code"; lines: string[] }
+  | { kind: "table"; align: Align[]; head: string[]; rows: string[][] };
+
+/** A row's cells: outer pipes dropped, split on every pipe not escaped as `\|` (which becomes a
+ *  literal pipe), each cell trimmed. Null when the line has no unescaped pipe at all. */
+function cells(line: string): string[] | null {
+  const parts: string[] = [];
+  let cur = "";
+  let pipes = 0;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === "\\" && line[i + 1] === "|") {
+      cur += "|";
+      i++;
+    } else if (ch === "|") {
+      parts.push(cur);
+      cur = "";
+      pipes++;
+    } else cur += ch;
+  }
+  if (!pipes) return null;
+  parts.push(cur);
+  if (!parts[0].trim()) parts.shift(); // a leading pipe
+  if (parts.length > 1 && !parts[parts.length - 1].trim()) parts.pop(); // a trailing pipe
+  return parts.map((c) => c.trim());
+}
+
+/** The header + delimiter rows starting at `i`, when they open a table: the header has a pipe, the
+ *  next line is a delimiter row (with a pipe of its own) with exactly as many cells. */
+function tableAt(lines: string[], i: number): { head: string[]; align: Align[] } | null {
+  if (i + 1 >= lines.length) return null;
+  const head = cells(lines[i]);
+  const delim = cells(lines[i + 1]);
+  if (!head || !delim || delim.length !== head.length || !delim.every((c) => DELIM_CELL.test(c)))
+    return null;
+  const align = delim.map((c): Align => {
+    const l = c.startsWith(":");
+    const r = c.endsWith(":");
+    return l && r ? "center" : r ? "right" : l ? "left" : null;
+  });
+  return { head, align };
+}
 
 function parse(text: string): Block[] {
   const blocks: Block[] = [];
@@ -53,6 +104,21 @@ function parse(text: string): Block[] {
     if (heading) {
       blocks.push({ kind: "h", text: heading[1] });
       i++;
+      continue;
+    }
+    const table = tableAt(lines, i);
+    if (table) {
+      const width = table.head.length;
+      const rows: string[][] = [];
+      i += 2;
+      // Body rows run until a blank line, a line with no pipe, or another block's opener.
+      while (i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i])) {
+        const row = cells(lines[i]);
+        if (!row) break;
+        rows.push(Array.from({ length: width }, (_, c) => row[c] ?? ""));
+        i++;
+      }
+      blocks.push({ kind: "table", align: table.align, head: table.head, rows });
       continue;
     }
     const bullet = BULLET.exec(line);
@@ -82,7 +148,8 @@ function parse(text: string): Block[] {
       !FENCE.test(lines[i]) &&
       !HEADING.test(lines[i]) &&
       !BULLET.test(lines[i]) &&
-      !ORDERED.test(lines[i])
+      !ORDERED.test(lines[i]) &&
+      !tableAt(lines, i) // a table directly under a line of prose (no blank between) still opens
     )
       para.push(lines[i++]);
     blocks.push({ kind: "p", lines: para });
@@ -115,6 +182,38 @@ export function blockMarkup(text: string): ReactNode[] {
             ))}
           </ol>
         );
+      case "table": {
+        const style = (c: number) =>
+          b.align[c] ? { textAlign: b.align[c]! } : undefined;
+        return (
+          <div key={key} data-md="table">
+            <table>
+              <thead>
+                <tr>
+                  {b.head.map((h, c) => (
+                    <th key={c} style={style(c)}>
+                      {inlineMarkup(h)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              {b.rows.length ? (
+                <tbody>
+                  {b.rows.map((row, r) => (
+                    <tr key={r}>
+                      {row.map((cell, c) => (
+                        <td key={c} style={style(c)}>
+                          {inlineMarkup(cell)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              ) : null}
+            </table>
+          </div>
+        );
+      }
       case "code":
         return (
           <pre key={key}>

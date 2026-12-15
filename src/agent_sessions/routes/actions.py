@@ -5,6 +5,12 @@ project's folder (#2248 P3): the wizard's script picker. Read-only, and only ins
 outside ``folder_exclusions``; the save checks the pick again and pins its checksum. HQ coverage
 ``never`` (HQ never authors a command or picks a script).
 
+``GET /api/actions/procedures?project_id=`` — what a *Run a playbook* action could run in a
+project (#2221 P3): its deployed procedures, and for each ready one the inputs an item may pick
+and the team the specialist pool gives it now, with the lines a consent to that team would show.
+Read-only; the save checks the team again and pins the plan. HQ coverage ``never`` (HQ never
+authors an unattended start).
+
 Every action's manifest facts (label, category, description, typed inputs and outputs, effect
 class, triggers), what it needs and whether that holds now, and how many automations use it. The
 automation wizard's What step picks from the same list. Login, like `/api/automations`; there is no
@@ -23,6 +29,7 @@ from ..actions import registry
 
 ACTIONS_API = "/api/actions"
 SCRIPTS_API = "/api/actions/scripts"
+PROCEDURES_API = "/api/actions/procedures"
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
 
@@ -40,3 +47,29 @@ def register(app: FastAPI, *, logged_in) -> None:
         except model.AutomationError as e:
             return JSONResponse({"detail": str(e)}, status_code=e.status, headers=_NO_STORE)
         return JSONResponse(body, headers=_NO_STORE)
+
+    @app.get(PROCEDURES_API)
+    async def list_procedures(project_id: str, _user: str = Depends(logged_in)) -> JSONResponse:
+        from .. import mission_sorties
+
+        try:
+            body = await asyncio.to_thread(_procedures, mission_sorties, project_id)
+        except model.AutomationError as e:
+            return JSONResponse({"detail": str(e)}, status_code=e.status, headers=_NO_STORE)
+        return JSONResponse(body, headers=_NO_STORE)
+
+
+def _procedures(sorties, project_id: str) -> dict:
+    from .. import automation_runner, missions
+
+    if not isinstance(project_id, str) or not project_id or len(project_id) > 200:
+        raise model.AutomationError("project_id must be a project id")
+    cwd = model.resolve_mission_cwd(project_id)
+    if cwd.get("missing"):
+        raise model.AutomationError(str(cwd["missing"]), status=404)
+    if not automation_runner.scope_ok(cwd.get("real")):
+        raise model.AutomationError("that project's folder is outside your project folders")
+    try:
+        return sorties.procedures(project_id)
+    except missions.MissionError as e:
+        raise model.AutomationError(str(e), status=e.status) from None

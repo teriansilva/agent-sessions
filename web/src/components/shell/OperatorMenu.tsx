@@ -51,14 +51,14 @@ import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 
 import { api } from "../../lib/api";
-import { DOCS_HOME_URL, newIssueUrl, SOURCE_URL } from "../../lib/links";
+import { hostOf, isBattleLab, useBrand } from "../../app/brand";
+import { newIssueUrl, SOURCE_URL } from "../../lib/links";
 import { settingsPath } from "../../routes/settingsTabs";
 import { AnchoredMenu } from "../ui/AnchoredMenu";
 import help from "./HelpMenu.module.css";
 import styles from "./OperatorMenu.module.css";
 import { operatorInitials } from "./operatorInitials";
 
-const DOCS_HOST = new URL(DOCS_HOME_URL).host;
 const ISSUES_HOST = new URL(SOURCE_URL).host;
 
 export function OperatorMenu({
@@ -99,6 +99,13 @@ export function OperatorMenu({
    *  come back if it fails. */
   avatarSrc?: string | null;
 }) {
+  // The product's own help (#2551 W1): its docs when it has them, BattleLab's issue form only on
+  // BattleLab, a renamed product's support link instead.
+  const product = useBrand();
+  const docsUrl = product.links.docs;
+  const docsHost = hostOf(docsUrl);
+  const stock = isBattleLab(product);
+  const supportUrl = stock ? "" : product.links.support;
   const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
   // Settings returns to wherever it was opened from, as the old top-bar ⚙ did.
   const location = useLocation();
@@ -233,10 +240,11 @@ export function OperatorMenu({
               More to set up
             </button>
           ) : null}
+          {docsHost ? (
           <a
             role="menuitem"
             className={onTour || onMoreSetup ? help.item : `${help.item} ${styles.groupStart}`}
-            href={DOCS_HOME_URL}
+            href={docsUrl}
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Documentation (opens in a new tab)"
@@ -247,12 +255,13 @@ export function OperatorMenu({
             </span>
             <span className={help.label}>
               Documentation
-              <span className={help.sub}>{DOCS_HOST}</span>
+              <span className={help.sub}>{docsHost}</span>
             </span>
             <span className={help.trail} aria-hidden="true">
               <ExternalLink size={13} />
             </span>
           </a>
+          ) : null}
           {onWhatsNew && whatsNewLabel ? (
             <button
               type="button"
@@ -273,6 +282,7 @@ export function OperatorMenu({
           {/* #1742: GitHub's own form, prefilled. The reporter signs in there and sees the whole
               body before submitting it. Opening the link sends that body to GitHub in the URL;
               see `newIssueUrl` for what it carries. */}
+          {stock ? (
           <a
             role="menuitem"
             className={help.item}
@@ -294,6 +304,26 @@ export function OperatorMenu({
               <ExternalLink size={13} />
             </span>
           </a>
+          ) : supportUrl ? (
+          <a
+            role="menuitem"
+            className={help.item}
+            href={supportUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Get support (opens in a new tab)"
+            onClick={close}
+            data-testid="operator-support"
+          >
+            <span className={help.icon} aria-hidden="true">
+              <Bug size={15} />
+            </span>
+            <span className={help.label}>Get support</span>
+            <span className={help.trail} aria-hidden="true">
+              <ExternalLink size={13} />
+            </span>
+          </a>
+          ) : null}
           {signedIn ? (
             <button
               type="button"

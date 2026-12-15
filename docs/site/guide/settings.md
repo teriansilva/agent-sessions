@@ -234,8 +234,10 @@ One row per agent CLI: whether it is **Ready** or needs you (**Needs setup**, **
 available**, **Not installed**, **Unavailable**, **Disabled**, **Retiring**, **Invalid**), the ways
 it can run (Terminal, API, Chat — each links to that agent's page), and what it has spent. When
 something needs you, the row carries the one button for it. **Needs attention** shows only those
-rows; **Add agent** sets up a new one. Its picker offers only the agents this host can install;
-any it can't install are greyed out and listed under it with the reason. The included API
+rows; **Add agent** sets up a new one: pick its card, press **Install**, and one bar runs
+Download · Check · Turn on (a sign-in only if its check needs one). The cards offer only the
+agents this host can install; any it can't install are greyed out and listed under them with the
+reason. A row that is installed but not on yet offers **Finish setup**. The included API
 agents are named there rather than offered; one whose source agent is missing and can't be
 installed here says which agent it needs first. The public catalog is the line under the list; open **Catalog details** for its links, history and the daily check.
 
@@ -262,7 +264,7 @@ session's turn fails because its login ran out, the **Sign in** button under tha
 exactly the account the session uses, right there.
 
 **Providers (OpenCode 2).** OpenCode 2 works with its free built-in models as soon as it is
-added, so **Add agent** has no sign-in step for it. To use your own models and plans, open its page
+added, so **Add agent** never asks it to sign in. To use your own models and plans, open its page
 and press **Connect a provider**: pick one from the list OpenCode 2 itself offers (Anthropic,
 OpenRouter, GitHub Copilot, …), answer the provider's own questions, then either paste an API key
 or press **Start sign-in**. For a sign-in, open the link, enter the code shown, and approve; the

@@ -97,9 +97,33 @@ body.nj-page {
  * amber and its dark glyph. The words are the lockup's direct <path> children — the plate and
  * glyph sit in its <g>. The kit draws them #07080A; the theme's ink is --text-1. */
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme]) .page-brand .brand-lockup > path {
+  :root:not([data-theme]) .page-brand .brand-lockup:not(.brand-custom) > path {
     fill: var(--text-1);
   }
+}
+/* A white-label brand (#2551 W1). Its own lockup is drawn as the partner made it (no recolour
+ * above); with both variants the page shows the one for its ground. Without a lockup, the name is
+ * set in Nightjar's display face, at the lockup's height. */
+.page-brand .brand-on-light {
+  display: none;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .page-brand .brand-on-dark {
+    display: none;
+  }
+  :root:not([data-theme]) .page-brand .brand-on-light {
+    display: block;
+  }
+}
+.page-brand .brand-wordmark {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 28px;
+  letter-spacing: 0.02em;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
 }
 
 .page-callsign {

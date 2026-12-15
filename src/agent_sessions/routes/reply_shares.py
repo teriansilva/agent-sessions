@@ -18,9 +18,9 @@ import re
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from .. import engines, reply_share, share_api, shares, template_secrets
+from .. import brand_html, engines, reply_share, share_api, shares, template_secrets
 from .. import structured_runtime as runtime
 from ..auth import AuthConfig
 from . import shares as shares_routes
@@ -198,4 +198,4 @@ def register(
         if not page.is_file():
             # A build without the viewer bundle: the share viewer's script-free placeholder.
             return HTMLResponse(shares_routes.PLACEHOLDER_PAGE)
-        return FileResponse(page)
+        return brand_html.page_response(page)

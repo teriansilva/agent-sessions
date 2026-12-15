@@ -708,6 +708,29 @@ check that it is yours, which is why the page shows who it is first. Changing th
 token, address or account, a failed test, or saving the recipients without the destination
 switches notifications off, and the page says why.
 
+#### Notifications to a Matrix room with other people
+
+A Matrix connection has a second choice under **Send to**: **A room**. It is never the default.
+Everyone in that room can read the copies, so BattleLab makes you look first:
+
+- You pick one of your **saved rooms**. Each shows how many people are in it now and whether it is
+  encrypted. An encrypted room, and a room the bot has left, can't be picked.
+- You tick the line that says how many people will read ("6 people in #ops will read these
+  notifications"), then **Send to this room**. If someone joined or left since the page read the
+  room, BattleLab refuses and shows the new number; look again and confirm.
+- A copy sent to a room holds what happened, where it came from (the workflow's, mission's or
+  automation's name, or the word "Session") and a link into BattleLab. It never holds a session's
+  title, an agent's words or HQ's line: **Include HQ's line** is not offered for a room. The link
+  shows this BattleLab's address to everyone in the room.
+- Before every message BattleLab reads the room again. If it became encrypted or the bot is no
+  longer in it, nothing is sent. People joining or leaving later do not stop the copies: the page
+  shows the room's count as it is now, each time you open the choice.
+- The room hears nothing from before you confirmed it. Going back to **Only me** is a fresh check
+  of your private room.
+
+Only Matrix has this choice. A Telegram group or channel and mail to addresses that are not your
+own are refused.
+
 **Which, and how many.** Choose the kinds (needs you, mission escalations, automation failures),
 a bundle window (events within it arrive as one message), quiet hours in your own time zone, and
 an hourly limit. A notification skipped by quiet hours or the limit stays in the bell and is never
@@ -722,7 +745,8 @@ lists what was sent and skipped, and HQ → Notifications says where each dispat
 
 Notifications need `AGENT_SESSIONS_ORIGIN` set, because every link starts with it. The API:
 `POST /api/connectors/instances/<id>/notify` with `{enabled, destination_id, classes, window_s,
-quiet, cap_per_hour, include_line}`, and `GET /api/connectors/instances/<id>/deliveries`.
+quiet, cap_per_hour, include_line}` (a Matrix room also takes `audience: "room"` and
+`confirm_members`, the number of people you were shown), and `GET /api/connectors/instances/<id>/deliveries`.
 
 **What happens to the token.** It is stored encrypted, never shown again, and sent only to the
 address you saved it for: over HTTPS (plain HTTP only to this machine itself), or, for the Email

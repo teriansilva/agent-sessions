@@ -63,7 +63,8 @@ import { ConfigProvider } from "./ConfigContext";
 import { ChunkErrorBoundary } from "./ChunkErrorBoundary";
 import { lazyWithReload } from "./lazyWithReload";
 import { useAppVersion } from "./useAppVersion";
-import { useFavicon } from "./useFavicon";
+import { useBrand } from "./brand";
+import { BrandFromConfig } from "./BrandFromConfig";
 import { OverviewPrefsProvider } from "./OverviewPrefsContext";
 import { DashboardRetentionProvider } from "./DashboardRetentionContext";
 import { OverviewSessionsProvider } from "./OverviewSessionsContext";
@@ -252,6 +253,7 @@ const LEGACY_VIEW_KEY = "tr-sidebar-view";
  *  utility surface, not a work section (#1058) — and its toggle stands down with the surface.
  *  The session lives in the URL (/s/:engine/:id); "/" is the new-session landing. */
 function Layout() {
+  const brand = useBrand();
   const [navOpen, setNavOpen] = useState(false);
   const call = useCall();
   // Footer version surface (#661): the running version + the tap-to-reload update chip.
@@ -698,7 +700,7 @@ function Layout() {
               tech; the images are decoration. A phone keeps the mark alone: the sections, HQ, the
               bell and the operator tile need the width (#1058). */}
           <span className="hud-brand">
-            <span className="sr-only">BattleLab</span>
+            <span className="sr-only">{brand.name}</span>
             <BrandMark size={28} themed className="brand-mark" />
             <span className="wm">
               <BrandWordmark height={13} />
@@ -1216,10 +1218,10 @@ export default function App() {
       APP_BASENAME ? { basename: APP_BASENAME } : undefined,
     ),
   );
-  // The tab's icon: relay + unread (#1736). Once, here, for every route.
-  useFavicon();
   return (
     <ConfigProvider>
+      {/* The product's identity (#2551 W1): the brand, the head and the tab's icon. */}
+      <BrandFromConfig>
       {/* The engine roster (#853 P4): every agent-facing surface reads it; loaded once, above
           the router, so a navigation never refetches it. */}
       <EngineRosterProvider>
@@ -1268,6 +1270,7 @@ export default function App() {
         </MotionProvider>
       </ThemeProvider>
       </EngineRosterProvider>
+      </BrandFromConfig>
     </ConfigProvider>
   );
 }

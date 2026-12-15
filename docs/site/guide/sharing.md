@@ -11,7 +11,7 @@ already there.
 
 1. In **Library → Playbooks**, **Skills**, **Specialists** or **Mission plans**, choose **Export**
    on the card you want to share, or **Export** in the bar of the one you have open. The export
-   starts with that item chosen. In **Prompt templates** or **Library → Variables**, choose
+   starts with that item chosen. In **Prompt templates** or **Library → Prompt Templates → Variables**, choose
    **Export…** on the page.
 2. Tick anything else to share. Anything a chosen item needs comes along and is marked **Included**: a
    playbook's role skills, the skills a specialist pins, or the variables a template's fields
@@ -60,7 +60,7 @@ access stay here too.
      project here already uses its name, and a template in the file that uses it follows: its field
      and every `{{api_url}}` in its text become `api_url_2`.
    - **Arrives empty**: a secret (or a variable the file carries no value for). It is created
-     without a value; set it on **Library → Variables** before you send a template that uses it.
+     without a value; set it on **Library → Prompt Templates → Variables** before you send a template that uses it.
    - **Reused**: a skill you imported from a file earlier, with exactly this content, and haven't
      changed since. Nothing is copied; the specialists and playbooks in the file use your copy. A
      skill that only has the same name is never reused: it gets a renamed copy instead.
@@ -87,7 +87,7 @@ access stay here too.
 The result lists each item as **Created** (with an **Open** link), **Refused**, **Failed** or
 **Skipped** (it needed an item that failed). Imported copies carry an **Imported from a file**
 mark. A variable that arrived empty (a secret, or a text variable the file carried no value
-for) offers **Set value**, which opens Library → Variables at it. A reused skill is listed as
+for) offers **Set value**, which opens Library → Prompt Templates → Variables at it. A reused skill is listed as
 **Reused**. An imported specialist is a new specialist at version 1, pinned to the imported or
 reused skills; nothing is started. An imported template is never sent, and an imported variable
 is bound to no project and offered to no agent. Nothing is activated, deployed, launched or made

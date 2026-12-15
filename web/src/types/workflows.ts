@@ -86,6 +86,15 @@ export interface WorkflowResult {
   result_class: "ok" | "failed" | "skipped" | "pending" | string;
   reason: string;
   session_key: string | null;
+  /** Its session is still open: the run is in progress, or waits on a request. */
+  open?: boolean;
+  /** "asked": it asked to use a tool (at `request_at`) and nobody answered yet; "refused": a
+   *  request waited `request_wait_minutes` with no answer and was refused, which stopped the run. */
+  request?: "asked" | "refused" | null;
+  request_at?: number | null;
+  request_wait_minutes?: number;
+  /** Why the duration limit stopped it ("stopped after 45 minutes"), or "". */
+  stopped?: string;
   result: { kind: "report" | "artifact"; text: string } | null;
   artifact?: { id: string; title: string };
 }

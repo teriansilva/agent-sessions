@@ -68,8 +68,6 @@ disposition = "managed"
   return repo;
 }
 
-const next = (page: Page) => page.getByRole("button", { name: "Next", exact: true }).click();
-
 async function journey(page: Page, tag: string) {
   const playbook = `delivery-${tag}`;
   const source = remote(`storefront-${tag}`, playbook);
@@ -80,15 +78,14 @@ async function journey(page: Page, tag: string) {
 
   await page.goto(`http://127.0.0.1:${stack.appPort}/projects/new`);
   await page.getByLabel("Project name").fill(`Storefront ${tag}`);
-  await next(page);
   await page.getByRole("radio", { name: /Clone a repository/ }).check();
   await page.getByLabel("Repository address").fill(source);
   await expect(page.getByLabel("Folder name")).toHaveValue(`storefront-${tag}`);
-  await expect(page.getByTestId("np-folder-preview")).toContainText("cloned at the end");
-  await next(page);
-  await next(page);
-  await next(page);
-  await expect(page.getByRole("heading", { name: "Review and create", exact: true })).toBeVisible();
+  await expect(page.getByTestId("np-folder-preview")).toContainText(
+    "cloned when you create the project",
+  );
+  // One screen (#2624): Create is on it, and there is no Next.
+  await expect(page.getByRole("button", { name: "Next", exact: true })).toHaveCount(0);
 
   // Nothing is written before Create: no folder, no request that changes anything.
   const folder = join(stack.home, `storefront-${tag}`);
@@ -104,8 +101,25 @@ async function journey(page: Page, tag: string) {
   const project = (await response.json()) as { id: string; default_folder: string };
   expect(project.default_folder).toBe(folder);
 
-  await expect(page.getByRole("heading", { name: "Project created", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: `Add a workflow to Storefront ${tag}`, exact: true }),
+  ).toBeVisible();
   await expect(page.getByTestId("np-cloned")).toContainText("branch main");
+  // The picker (#2624), from the REAL server: asked for the cloned folder, it answers with the
+  // bundled workflows (none of them is limited to a kind of folder) and no folder refusal.
+  const fit = await page.request.get(
+    `http://127.0.0.1:${stack.appPort}/api/workflows/definitions?folder=${encodeURIComponent(folder)}`,
+  );
+  expect(fit.status(), await fit.text()).toBe(200);
+  const answer = (await fit.json()) as {
+    folder: string;
+    definitions: { id: string; needs: { code: string }[] }[];
+  };
+  expect(answer.folder).toBe(folder);
+  expect(answer.definitions.length).toBeGreaterThan(0);
+  for (const d of answer.definitions)
+    expect(d.needs.map((n) => n.code)).not.toContain("folder");
+  await expect(page.getByTestId("workflow-card")).toHaveCount(answer.definitions.length);
   // A real clone: the committed files are there, and the remote in its config has no credential.
   expect(readFileSync(join(folder, "README.md"), "utf8")).toBe(`storefront-${tag}\n`);
   expect(readFileSync(join(folder, ".git", "config"), "utf8")).toContain(source);

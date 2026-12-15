@@ -68,7 +68,7 @@ async def _run(fn: Callable, *args):
 _CONFLICTS = frozenset(
     {
         "origin_needs_token", "needs_test", "needs_token", "needs_origin", "too_many", "stale",
-        "recipients_unbound", "not_private", "identity_unchecked",
+        "recipients_unbound", "not_private", "identity_unchecked", "members_changed",
     }
 )  # fmt: skip
 
@@ -207,13 +207,19 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ):
         """A messenger's notify route (#1841): every field validated, refusals in words. On
         pins the destination's identity from a fresh read (Telegram's candidate snapshot, the
-        Matrix room's members) and sets `since` to now."""
+        Matrix room's members) and sets `since` to now. A room audience (#2627 part 2, Matrix
+        only) is switched on only with the member count the page showed."""
         settings = await _run(store.check_notify_body, await _body(request))
         inst = await _run(_instance, iid)
         identity = None
         if settings["enabled"]:
             try:
-                identity = await service.notify_identity(inst, settings["destination"])
+                identity = await service.notify_identity(
+                    inst,
+                    settings["destination"],
+                    settings["audience"],
+                    settings["confirm_members"],
+                )
             except store.Refused as e:
                 raise _BadRequest(str(e), 409 if e.code in _CONFLICTS else 422, e.code) from None
         out = await _run(

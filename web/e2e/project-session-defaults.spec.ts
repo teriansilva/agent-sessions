@@ -121,6 +121,8 @@ async function mockApp(
     if (path.startsWith("/api/missions")) return json({ missions: [], total: 0, next_offset: null, facets: { projects: [], states: [] } });
     if (path.startsWith("/api/sessions")) return json({ sessions: [], next_offset: null, total: 0, facets: { projects: [], engines: [] } });
     if (path.startsWith("/api/folders")) return json({ folders: [] });
+    // The picker after New project (#2624): nothing to offer here.
+    if (path === "/api/workflows/definitions") return json({ definitions: [], engines: [] });
     return json({});
   });
   return state;
@@ -249,14 +251,12 @@ test.describe("New session follows the selected project's defaults (#1508)", () 
 });
 
 test.describe("Setting a project's session defaults (#1508)", () => {
-  test("the wizard's Agent step: model waits for an agent, the review names it, the create carries it", async ({ page }, testInfo) => {
+  test("the wizard's More options: model waits for an agent, the summary names it, the create carries it", async ({ page }, testInfo) => {
     const state = await mockApp(page, { projects: [PLAIN] });
     await page.goto(NEW_PROJECT_PATH);
     await page.getByLabel("Project name").fill("Payments API");
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Start sessions with" })).toBeVisible();
+    await page.getByTestId("np-more").click();
+    await expect(page.getByRole("heading", { name: "New sessions start with" })).toBeVisible();
 
     const editor = page.getByTestId("project-session-defaults");
     await expect(editor.getByTestId("project-defaults-model-needs-agent")).toBeVisible();
@@ -279,12 +279,8 @@ test.describe("Setting a project's session defaults (#1508)", () => {
       }
     }
 
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Choose a playbook" })).toBeVisible();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await expect(page.getByTestId("np-review-launch-defaults")).toHaveText("Codex · gpt-5-codex · ask before acting");
     await page.getByRole("button", { name: "Create project" }).click();
-    await expect(page.getByRole("heading", { name: "Project created" })).toBeVisible();
+    await expect(page.getByTestId("np-created")).toBeVisible();
     expect(state.created).toHaveLength(1);
     expect(state.created[0].launch_defaults).toEqual({ engine: "codex", model: "gpt-5-codex", bypass: false });
   });

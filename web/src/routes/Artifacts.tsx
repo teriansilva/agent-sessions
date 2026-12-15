@@ -25,7 +25,7 @@ import {
 
 import { ApiError, api, isApiTunneled } from "../lib/api";
 import { useIsMobile } from "../lib/useIsMobile";
-import { artifactPath, hostedArtifactPath } from "../lib/routes";
+import { artifactPath, hostedArtifactPath, workflowPath } from "../lib/routes";
 import { appUrl } from "../lib/appBase";
 import { settingsPath } from "./settingsTabs";
 import type {
@@ -33,6 +33,7 @@ import type {
   ArtifactKind,
   ArtifactPage,
   ArtifactSettings,
+  ArtifactSource,
   ArtifactVisibility,
 } from "../types/artifacts";
 import { Callsign, Panel } from "../components/hud/Panel";
@@ -62,6 +63,11 @@ import styles from "../components/artifacts/artifacts.module.css";
 
 type KindF = "all" | ArtifactKind;
 type VisF = "all" | ArtifactVisibility;
+type SourceF = "all" | ArtifactSource;
+const SOURCE_WORDS: Record<ArtifactSource, string> = {
+  workflow: "From workflows",
+  session: "From sessions",
+};
 const message = (e: unknown) =>
   e instanceof ApiError || e instanceof Error
     ? e.message
@@ -76,6 +82,9 @@ export default function Artifacts() {
   const mission = params.get("mission") ?? "";
   const kind = (params.get("kind") as KindF | null) ?? "all";
   const vis = (params.get("visibility") as VisF | null) ?? "all";
+  const sourceParam = params.get("source");
+  const source: SourceF =
+    sourceParam === "workflow" || sourceParam === "session" ? sourceParam : "all";
   const qParam = params.get("q") ?? "";
   const [q, setQ] = useState(qParam);
   const [page, setPage] = useState<ArtifactPage | null>(null);
@@ -120,9 +129,10 @@ export default function Artifacts() {
       mission: mission || undefined,
       kind: kind === "all" ? undefined : kind,
       visibility: vis === "all" ? undefined : vis,
+      source: source === "all" ? undefined : source,
       q: qParam || undefined,
     }),
-    [project, session, mission, kind, vis, qParam],
+    [project, session, mission, kind, vis, source, qParam],
   );
 
   const load = useCallback(() => {
@@ -221,7 +231,8 @@ export default function Artifacts() {
     mission ||
     qParam ||
     kind !== "all" ||
-    vis !== "all"
+    vis !== "all" ||
+    source !== "all"
   );
   const clearAll = () => {
     setQ("");
@@ -235,6 +246,12 @@ export default function Artifacts() {
       key: "visibility",
       label: vis,
       clear: () => setParam("visibility", ""),
+    });
+  if (source !== "all")
+    chips.push({
+      key: "source",
+      label: SOURCE_WORDS[source],
+      clear: () => setParam("source", ""),
     });
   if (kind !== "all")
     chips.push({
@@ -369,15 +386,16 @@ export default function Artifacts() {
         <div>
           <p className={styles.kicker}>
             <span className="nj-notch" aria-hidden="true" />
-            Library <span aria-hidden="true">//</span> <b>Artifacts</b>
+            Workflows <span aria-hidden="true">//</span> <b>Reports</b>
           </p>
-          <h1 className={styles.h1}>Artifacts</h1>
+          <h1 className={styles.h1}>Reports</h1>
         </div>
         <ArtifactsViewTabs value="mine" />
         <div className={styles.headRow}>
           <p className={styles.lede}>
-            Files and static sites your agents published. Each one is a frozen
-            copy at its own link, private to you until you share it.
+            What your workflows and sessions published. A report can be any
+            file or a whole static site (agents call it an artifact). Each one
+            is a frozen copy at its own link, private to you until you share it.
           </p>
           {settings && (
             <div className={styles.totals} data-testid="artifacts-totals">
@@ -506,6 +524,17 @@ export default function Artifacts() {
                 />
               </label>
               {!mobile && selects}
+              {/* Where it came from (#2626): a workflow's run, or a session you ran. */}
+              <Seg<SourceF>
+                label="Source"
+                value={source}
+                onChange={(v) => setParam("source", v)}
+                options={[
+                  { value: "all", label: "All" },
+                  { value: "workflow", label: SOURCE_WORDS.workflow },
+                  { value: "session", label: SOURCE_WORDS.session },
+                ]}
+              />
               <Seg<KindF>
                 label="Kind"
                 value={kind}
@@ -651,6 +680,14 @@ export default function Artifacts() {
                         <p className={styles.why} title={a.why}>
                           {a.why}
                         </p>
+                        {a.workflow && (
+                          <p className={styles.fromWorkflow} data-testid="report-workflow">
+                            From the workflow{" "}
+                            <Link to={workflowPath(a.workflow.id)} title={a.workflow.title}>
+                              {a.workflow.title}
+                            </Link>
+                          </p>
+                        )}
                       </div>
                       {a.provenance ? (
                         <div className={styles.prov} data-testid="artifact-copy-provenance">

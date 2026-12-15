@@ -27,10 +27,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-from .. import auth, engines, presence, public_calls, rooms, share_api, shares, template_secrets
+from .. import (
+    auth,
+    brand_html,
+    engines,
+    presence,
+    public_calls,
+    rooms,
+    share_api,
+    shares,
+    template_secrets,
+)
 from ..auth import AuthConfig, enforce_origin
 
 SHARE_COOKIE = "agent_sessions_share"
@@ -609,7 +619,7 @@ def register(
             # A build without the viewer bundle still answers the URL it hands out — with a plain,
             # script-free page rather than a 404 that reads like a dead link.
             return HTMLResponse(PLACEHOLDER_PAGE)
-        return FileResponse(page)
+        return brand_html.page_response(page)
 
     @app.post("/api/public/unlock")
     async def unlock(request: Request) -> Response:

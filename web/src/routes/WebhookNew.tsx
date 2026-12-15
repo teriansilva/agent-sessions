@@ -88,7 +88,7 @@ export default function WebhookNew() {
           <div className={styles.headText}>
             <span className={`nj-kicker ${styles.kicker}`}>
               <span className="nj-notch" aria-hidden="true" />
-              Library //{" "}
+              Workflows // Automations //{" "}
               <Link className={styles.link} to={WEBHOOKS_PATH}>
                 Webhooks
               </Link>{" "}

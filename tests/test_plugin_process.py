@@ -40,7 +40,9 @@ def vendor(tmp_path, monkeypatch):
     # These tests exercise the real transient-service lifecycle with a synthetic executable.
     # Durable candidate validation has separate admission tests; keep the real launch lock.
     monkeypatch.setattr(admission, "_candidate_provider", lambda *args: None)
-    monkeypatch.setattr("agent_sessions.native_ownership.check_console", lambda *args: None)
+    monkeypatch.setattr(
+        "agent_sessions.native_ownership.check_console", lambda *args, **kwargs: None
+    )
     return prov, binary
 
 

@@ -26,6 +26,10 @@ and no fence of its own: it only decides WHICH step to offer the seam, and when.
   lose theirs; a held or busy step keeps its own; a failed read prunes nothing.
 * **Each step once**: a step that has run, whoever started it, is never offered again (the
   claim's `already_ran` enforces it at the seam).
+* **A sortie** (#2221 P3: a mission an automation's run started unattended) is offered under its
+  standing consent, `Authority("consent", consent_id)`, so the seam's admission and the gate door
+  re-check the consent too (`mission_sorties.authority`). While its automation is paused nothing
+  of it is offered; one that no longer stands has that consent revoked.
 
 Called from the supervisor's fast ring (`mission_supervisor_loop.sweep`), which runs only while
 orchestration is on and autonomy is not `off`. Each mission's launches run as one background task,
@@ -40,7 +44,7 @@ import logging
 import os
 import time
 
-from . import mission_approval, mission_steps, missions
+from . import mission_approval, mission_sorties, mission_steps, missions
 
 log = logging.getLogger(__name__)
 
@@ -128,16 +132,24 @@ def offers_sync(mission_id: str) -> dict:
         return {"approval_id": None, "revision": None, "steps": []}
     view = mission_steps.view_sync(mission_id)
     held = missions.step_holds(mission_id)
+    # A SORTIE (#2221 P3) under the approval its automation's run wrote starts its steps under
+    # its standing CONSENT, never under the approval alone; while its automation is paused or
+    # can't be read, nothing of it is offered in this pass.
+    kind, consent_id, _why = mission_sorties.authority(mission_id, approval["id"])
     steps = [
         {"id": s["id"], "alternates": len((s.get("assignment") or {}).get("alternates") or [])}
         for s in view["steps"]
-        if s["actor"] == "agent"
+        if kind != "hold"
+        and s["actor"] == "agent"
         and s["can_start"]
         and s["id"] not in held
         and not s.get("runner_done")
     ]
     return {
         "approval_id": approval["id"],
+        "authority": (
+            mission_steps.Authority("consent", consent_id) if kind == "consent" else APPROVAL
+        ),
         "title": str(view.get("title") or ""),
         "revision": view["revision"],
         "steps": steps,
@@ -370,12 +382,14 @@ def retract_sync(mission_id: str, *, step_id: str | None = None) -> int:
         return 0
 
 
-async def _start(mission_id: str, step_id: str, revision: int, use, registry) -> dict:
+async def _start(
+    mission_id: str, step_id: str, revision: int, use, registry, *, authority=APPROVAL
+) -> dict:
     return await mission_steps.start_step(
         mission_id,
         step_id,
         revision=revision,
-        authority=APPROVAL,
+        authority=authority,
         admit=mission_approval.admit,
         use=use,
         registry=registry,
@@ -426,7 +440,7 @@ def _record_bound(mission_id: str, step_id: str, e: missions.StepRefused) -> dic
 
 
 async def _offer(
-    mission_id: str, title: str, step: dict, revision: int, registry
+    mission_id: str, title: str, step: dict, revision: int, registry, *, authority=APPROVAL
 ) -> tuple[str, str | None]:
     """Offer one step to the seam: the pick, then (only when its client can't run it) each
     approved alternate in order, each admitted on its own pin. Returns `(outcome, what)`: the
@@ -450,8 +464,24 @@ async def _offer(
             break
         use = uses[i]
         i += 1
+        if authority.kind == "consent":
+            # THE AUTOMATION, READ AGAIN AT THE LAUNCH (#2221 P3): the offers were built from an
+            # earlier read, and a pause committed since keeps the consent in force. Nothing is
+            # refused or notified: the step waits for Resume. The seam's fence asks once more
+            # before the create and before the brief.
+            try:
+                held = await asyncio.to_thread(
+                    mission_sorties.launch_hold, mission_id, authority.consent_id
+                )
+            except Exception:  # noqa: BLE001 — unreadable is not permission
+                held = "its automation could not be read"
+            if held is not None:
+                log.info("mission %s: step %s not offered: %s", mission_id, sid, held)
+                return "wait", None
         try:
-            out = await _start(mission_id, sid, revision, use, registry)
+            # Named only for a sortie, so the approval path's call stays exactly what it was.
+            under = {} if authority == APPROVAL else {"authority": authority}
+            out = await _start(mission_id, sid, revision, use, registry, **under)
         except missions.StepRefused as e:
             last = e
             if e.code == "admission_refused" and first_admission is None:
@@ -522,8 +552,11 @@ async def advance(mission_id: str, registry=None, *, now: float | None = None) -
             out[step["id"]] = "later"
             continue
         try:
+            # Named only for a sortie, so the approval path's call stays exactly what it was.
+            authority = offers.get("authority", APPROVAL)
+            under = {} if authority == APPROVAL else {"authority": authority}
             got, what = await _offer(
-                mission_id, offers["title"], step, offers["revision"], registry
+                mission_id, offers["title"], step, offers["revision"], registry, **under
             )
         except Exception:  # noqa: BLE001 — one step must not stop the others
             log.warning("mission %s: step %s offer failed", mission_id, step["id"], exc_info=True)

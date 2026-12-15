@@ -812,31 +812,40 @@
   border-left-color: color-mix(in srgb, var(--on-accent) 35%, transparent);
 }
 
-/* The numerals are the first thing the row gives back (#1589): measured, the numbered row runs
-   Library ~36px under the corner at 801px and fits at 834px; 960px keeps a margin. */
-@media (max-width: 960px) {
-  .section-nav-ix {
-    display: none;
-  }
-}
-@media (max-width: 1100px) {
-  /* The bar carries four sections (two with a chevron) and three corner controls since #1294. Below
-     a full desktop the decorations give way first: the operator tile's username (the panel repeats
-     it in full the moment it opens) and some of each tab's padding. */
+/* FIVE LABELLED SECTIONS (#2626: Workflows joined, with a fourth chevron). The decorations give
+   way in this order as the bar narrows, each line MEASURED on a sidebar route with a coarse pointer
+   (its 44px list toggle is the widest row): the full row (numerals, 14px padding) needs 1121px;
+   with 10px padding it needs 1021px; without numerals 946px; without the wordmark 847px less the
+   124px the wordmark gives back, which carries it to the 800px line with 20px to spare. */
+@media (max-width: 1140px) {
+  /* Some of each tab's padding first. (The operator tile's username goes at 1100px, its own line.) */
   .section-nav a {
     min-width: 64px;
     padding-inline: 10px;
     gap: 6px;
   }
 }
+@media (max-width: 1030px) {
+  /* Then the numerals (#1589): decoration, `aria-hidden`. */
+  .section-nav-ix {
+    display: none;
+  }
+}
+@media (max-width: 960px) {
+  /* Then the wordmark: the mark alone names the app (its `sr-only` name stays), as on a phone. */
+  .hud-brand .wm {
+    display: none;
+  }
+}
 @media (max-width: 800px) {
   .app {
     grid-template-rows: var(--app-header-height) auto minmax(0, 1fr) var(--app-classbar-height);
   }
-  /* ONE TILE on a phone: every control in the row — the list toggle, the four sections, HQ, the bell
+  /* ONE TILE on a phone: every control in the row — the list toggle, the five sections, HQ, the bell
      and the operator — is the same plate, --tb-tile wide and 44px tall; a sub-menu's chevron adds
      --tb-chev; one gap between them all. Sized here, read by SectionNav, NotificationBell and
-     OperatorMenu, so no control drifts to its own width again. */
+     OperatorMenu, so no control drifts to its own width again. These full sizes fit from 524px
+     (#2626: nine tiles and four chevrons); the narrower bands are below. */
   .hud-topbar {
     --tb-tile: 38px;
     --tb-chev: 24px;
@@ -853,11 +862,8 @@
   .hud-topbar-actions {
     height: auto;
   }
-  /* A phone keeps the MARK alone (#1589): the sections, HQ, the bell and the operator tile need the
-     width. Scaled, never below the kit's 16px minimum. */
-  .hud-brand .wm {
-    display: none;
-  }
+  /* A phone keeps the MARK alone (#1589; the wordmark goes at 960px, above): the sections, HQ, the
+     bell and the operator tile need the width. Scaled, never below the kit's 16px minimum. */
   .hud-brand .brand-mark {
     width: 24px;
     height: 24px;
@@ -975,11 +981,9 @@
   .hud-topbar.hud-topbar {
     padding-inline: 4px;
   }
-  /* #2037: HQ adds a third chevron; seven 27px tiles leave Library clear at 320px.
-     Three classes keep this narrower band above the ≤440px rule. */
+  /* 2px between tiles in this band. Three classes keep it above the ≤440px rule; the tile sizes
+     are that rule's down to 360px and the ≤359px rule's below (#2626). */
   .hud-topbar.hud-topbar.hud-topbar {
-    --tb-tile: 27px;
-    --tb-chev: 16px;
     --tb-gap: 2px;
   }
   /* 320px is the narrowest supported screen and the one width where five entries do NOT fit at
@@ -993,58 +997,94 @@
      The compact sizes themselves live in the ≤440px block below (#1294). */
 }
 
-/* THE COMPACT ROW, up to 440px (#1294). Ask's icon joined the bell in the corner, which grew it
-   by ~36px; at 390–430px (most phones) the 40px tiles then ran Library's chevron under the Ask
-   icon by up to 38px. Measured: these sizes leave room at 320, 375 and 440, and the full sizes
-   leave ~13px at 441. Width is given back, never the 44px height. */
+/* THE COMPACT ROWS (#1294; re-measured for FIVE sections in #2626). Workflows added a tile and a
+   fourth chevron: on a sidebar route the row is nine tiles (the list toggle, five sections, HQ, the
+   bell, the operator) and four chevrons. Measured room for `9 × tile + 4 × chevron` at each band's
+   FIRST pixel, where it is tightest, and what the band uses:
+
+     320px  275px of room   24 / 14  = 272
+     360px  315px           26 / 16  = 298   (the band runs to 440px; its tight pixel is 381px,
+     381px  305px                             where the bar's padding and gaps widen)
+     441px  355px           30 / 20  = 350
+     530px  444px           38 / 24  = 438   (the ≤800px sizes)
+
+   Width is given back, never the 44px height, and no section leaves the row: Dashboard keeps its
+   tile at 320px. */
+@media (max-width: 529px) {
+  /* Two classes: outranks the ≤800px sizes above. */
+  .hud-topbar.hud-topbar {
+    --tb-tile: 30px;
+    --tb-chev: 20px;
+  }
+}
 @media (max-width: 440px) {
   .hud-brand .brand-mark {
     width: 20px;
     height: 20px;
   }
-  /* Two classes: outranks the ≤800px sizes above, and the ≤380px block outranks this. */
   .hud-topbar.hud-topbar {
-    --tb-tile: 31px;
-    --tb-chev: 18px;
+    --tb-tile: 26px;
+    --tb-chev: 16px;
+    --tb-gap: 3px;
   }
   .section-nav a {
     padding-inline: 0;
   }
 }
+@media (max-width: 359px) {
+  /* Four classes: outranks the ≤380px gap rule's three. */
+  .hud-topbar.hud-topbar.hud-topbar.hud-topbar {
+    --tb-tile: 24px;
+    --tb-chev: 14px;
+    --tb-gap: 2px;
+  }
+  /* A 14px chevron holds a 12px glyph with the seam beside it. */
+  .section-nav-chevron svg {
+    width: 12px;
+    height: 12px;
+  }
+}
 
 /* THE RELAYED ROW (#1658). Streamed through the Home Free relay, the connection's plate joins the
-   corner. #2037 adds HQ’s chevron; the eight shared tiles each give another 3px back.
-   Previously, on a sidebar route (the hamburger present) that one tile ran the row 20px over at
-   320, 2px at 344 and 10px at 390 (measured). Only while that plate is in the bar, the shared tiles
-   give width back — 3px each up to 440 (eight tiles, 24px), 4px each at ≤380 where the row was
-   already tightest (3px left it 1.5px short at 320) — and the plain bar keeps the sizes above. Width
-   only: the 44px height is untouched, and nothing leaves the row. The selectors out-weigh the
-   three-class ≤380px rule, so each band's value wins in its own band. */
-@media (max-width: 440px) {
+   corner as a tenth tile, and only while that plate is in the bar the shared tiles give width
+   back. Measured on a sidebar route for `10 × tile + 4 × chevron` (#2626), each band's first pixel:
+
+     320px  273px of room   21 / 14  = 266
+     360px  313px           23 / 16  = 294   (to 440px; tight pixel 381px, 302px)
+     441px  351px           26 / 20  = 340   (to 570px: the ≤800px 38px tiles fit from 566px)
+
+   Width only: the 44px height is untouched, and nothing leaves the row. Each selector out-weighs
+   the plain rule of its band. */
+@media (max-width: 570px) {
   .hud-topbar.hud-topbar.hud-topbar:has([data-relay-plate]) {
     --tb-tile: 26px;
   }
 }
-@media (max-width: 380px) {
-  .hud-topbar.hud-topbar.hud-topbar.hud-topbar:has([data-relay-plate]) {
+@media (max-width: 440px) {
+  .hud-topbar.hud-topbar.hud-topbar:has([data-relay-plate]) {
     --tb-tile: 23px;
   }
 }
-/* The same plate also ran Library's chevron under it just past two band edges (measured on a sidebar
-   route, #1662): at 441–464px, where the phone tiles are back to 38px (23px at 441), and at
-   801–826px, the first desktop widths (24px at 801). The phone band gets 34px tiles; the desktop
-   band takes 4px off each section tab's side padding (four tabs, 32px). */
-@media (min-width: 441px) and (max-width: 480px) {
-  /* HQ’s third chevron needs 14px back at the band’s first pixel (#2037). */
-  .hud-topbar {
-    --tb-tile: 36px;
-  }
-  .hud-topbar.hud-topbar.hud-topbar:has([data-relay-plate]) {
-    --tb-tile: 31px;
+@media (max-width: 359px) {
+  .hud-topbar.hud-topbar.hud-topbar.hud-topbar.hud-topbar:has([data-relay-plate]) {
+    --tb-tile: 21px;
   }
 }
-@media (min-width: 801px) and (max-width: 880px) {
+/* On the labelled bar the same plate costs ~51px at every width (measured, #2626), so with it in
+   the bar each decoration goes earlier: the numerals to 1200px, the wordmark to 1030px, and at
+   801–960px each section tab gives 6px of side padding back. */
+@media (min-width: 801px) and (max-width: 1200px) {
+  .hud-topbar:has([data-relay-plate]) .section-nav-ix {
+    display: none;
+  }
+}
+@media (min-width: 801px) and (max-width: 1030px) {
+  .hud-topbar:has([data-relay-plate]) .hud-brand .wm {
+    display: none;
+  }
+}
+@media (min-width: 801px) and (max-width: 960px) {
   .hud-topbar:has([data-relay-plate]) .section-nav a {
-    padding-inline: 6px;
+    padding-inline: 4px;
   }
 }

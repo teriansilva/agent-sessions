@@ -142,9 +142,9 @@ test("an agent that holds no accounts still offers its setup", async ({ page }) 
   await expect(link).toHaveAttribute("href", "/settings/agents/setup/new?plugin=" + SOURCE.source);
 });
 
-// The waiting copy had already passed verification, so setup opened it at Enable ("Ready to
-// enable", Verify / Enable): its sign-in step led to verification, never to a sign-in. Since #2515
-// the failed turn no longer links here, but the setup wizard's own sign-in step still holds.
+// The waiting copy had already passed verification, so setup once opened it at Enable: its
+// sign-in step led to verification, never to a sign-in. Since #2515 the failed turn no longer links
+// here, but a `step=signin` link still opens the sign-in panel (#2619: "Sign in to …").
 test("setup's sign-in step opens even when the waiting copy is already verified", async ({ page }) => {
   await setup(page);
   const checks = ["binary", "version"];
@@ -164,9 +164,9 @@ test("setup's sign-in step opens even when the waiting copy is already verified"
   const writes: string[] = [];
   page.on("request", (r) => { if (r.method() !== "GET" && r.url().includes("/api/plugins")) writes.push(r.url()); });
   await page.goto(`/settings/agents/setup/new?plugin=${SOURCE.source}&generation=gen-new&step=signin`);
-  await expect(page.getByRole("heading", { name: "Connect your account" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `Sign in to ${LABEL}`, exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start sign-in", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Ready to enable" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: `Finish setting up ${LABEL}` })).toHaveCount(0);
   // Opening it starts nothing: the sign-in begins on the operator's click.
   expect(writes).toEqual([]);
 });

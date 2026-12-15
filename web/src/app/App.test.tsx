@@ -183,6 +183,7 @@ test("the command topbar names every work section, Library last, the map under S
     ["Dashboard", "/dashboard"],
     ["HQ", "/hq"],
     ["Sessions", NEW_SESSION_PATH],
+    ["Workflows", "/workflows"],
     ["Library", "/templates"],
   ]);
   // The map is one click away behind the Sessions chevron.
@@ -442,7 +443,7 @@ test("the New project wizard renders without the session sidebar too (#1187)", a
   const { container } = render(<App />);
   // A lazy route: its chunk is transformed on first import, which on a loaded CI runner can take
   // longer than findBy's 1 s default (a #1640 CI run timed out here with the shell rendered).
-  await screen.findByRole("heading", { name: "Name the project" }, { timeout: 10_000 });
+  await screen.findByRole("heading", { name: "Create a project" }, { timeout: 10_000 });
   const app = container.querySelector(".app") as HTMLElement;
   expect(app).toHaveClass("noSidebar");
   expect(container.querySelector("header .navToggle")).toBeNull();

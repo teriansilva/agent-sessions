@@ -25,3 +25,36 @@
 :global(:root[data-theme="light"]) .onLight.onLight {
   display: inline-block;
 }
+
+/* A custom brand (#2551 W1): its own files at their own ratio, or its name in the display face. */
+.custom {
+  width: auto;
+  max-width: 100%;
+}
+.name {
+  display: inline-block;
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+.customLockup {
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: normal;
+  gap: 4px;
+}
+.row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 0;
+}
+.tagline {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3, var(--text-2));
+}

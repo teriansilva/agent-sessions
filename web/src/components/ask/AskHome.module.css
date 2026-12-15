@@ -452,7 +452,8 @@
 .md p,
 .md ul,
 .md ol,
-.md pre {
+.md pre,
+.md [data-md="table"] {
   margin: 0 0 6px;
 }
 .md > :last-child {
@@ -474,6 +475,36 @@
   border: 1px solid var(--line);
   background: var(--bg-0);
   white-space: pre-wrap;
+}
+/* A GFM pipe table in the last words: hairline cells, mono micro head, scrolling sideways inside
+ * the quote rather than widening the dialog. */
+.md [data-md="table"] {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.md table {
+  border-collapse: collapse;
+  border: 1px solid var(--line);
+  white-space: normal;
+}
+.md th,
+.md td {
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  text-align: left;
+  overflow-wrap: break-word;
+}
+.md th {
+  background: var(--bg-0);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.md tbody tr:last-child td {
+  border-bottom: 0;
 }
 .screen {
   margin: 0;

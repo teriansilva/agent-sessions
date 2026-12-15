@@ -169,6 +169,21 @@ def _candidate_provider(prov, purpose: str, operation_id: str):
         raise Refused("the candidate provider changed")
 
 
+#: Candidate sign-in shapes that run a vendor login subcommand and never open a conversation
+#: (#2620). `interactive` launches the bare CLI, which can write history, so it is not here.
+_NO_HISTORY_SIGNIN = frozenset({"cli-subcommand", "auth-login"})
+
+
+def _candidate_writes_no_history(prov, purpose: str) -> bool:
+    """A candidate process that carries no session id and writes no history (#2620): the
+    `version` probe and a login-subcommand sign-in. Like `acquire_sessionless`, only a pending
+    API creation stops refusing it; it cannot take the unknown history that creation will bind.
+    The `new` / `resume` probes and an interactive sign-in keep the refusal."""
+    if purpose == "version":
+        return True
+    return purpose == "signin" and prov.manifest.signin_kind in _NO_HISTORY_SIGNIN
+
+
 def _acquire_candidate(prov, purpose: str, operation_id: str, native_id: str | None) -> Guard:
     from .. import native_ownership
 
@@ -176,7 +191,8 @@ def _acquire_candidate(prov, purpose: str, operation_id: str, native_id: str | N
     try:
         guard.stack.enter_context(storage.locked(LOCK))
         _candidate_provider(prov, purpose, operation_id)
-        native_ownership.check_console(prov, native_id)
+        no_history = native_id is None and _candidate_writes_no_history(prov, purpose)
+        native_ownership.check_console(prov, native_id, allow_pending=no_history)
     except (OSError, ValueError, KeyError, Refused, provenance.ProvenanceError) as exc:
         guard.release()
         guard.reason = str(exc) if isinstance(exc, Refused) else UNAVAILABLE

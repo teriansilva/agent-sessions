@@ -436,7 +436,7 @@ def test_a_live_decision_is_listed_WHATEVER_the_window(auth_cfg, fake_jsonl, wor
     old = _card("claude:old", flagged=False)
     old["last_activity"] = time.time() - 10 * 86400
 
-    def cards(*, window_days, now=None, working_keys=None):
+    def cards(*, window_days, now=None, working_keys=None, scanned=None):
         return [dict(old)] if window_days is None else []
 
     monkeypatch.setattr(pulse, "build_cards", cards)

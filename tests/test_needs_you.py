@@ -236,7 +236,7 @@ def _login(c, cfg):
 def stubbed(monkeypatch):
     seen: dict = {}
 
-    def cards(*, window_days, now=None, working_keys=None):
+    def cards(*, window_days, now=None, working_keys=None, scanned=None):
         seen["window_days"] = window_days
         return [_card("claude:a", flagged=True, reviewed=10.0), _card("claude:held", flagged=True)]
 
@@ -307,7 +307,7 @@ def _real_ledger_with_live_proposal(expires_at):
 
 @pytest.fixture
 def real_ledger_route(monkeypatch):
-    def cards(*, window_days, now=None, working_keys=None):
+    def cards(*, window_days, now=None, working_keys=None, scanned=None):
         return [_card("claude:a")]  # NOT flagged: only the decision can make it a row
 
     monkeypatch.setattr(pulse, "build_cards", cards)

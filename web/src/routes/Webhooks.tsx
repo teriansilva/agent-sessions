@@ -1,4 +1,4 @@
-/** Library → Webhooks (#2221 frame 1): a simple list. Each webhook is a name, an address and a
+/** Workflows → Automations → Webhooks (a tab of Automations since #2626; #2221 frame 1): a simple list. Each webhook is a name, an address and a
  *  secret that any service which signs its deliveries can use, and any automation can pick. A row
  *  shows its last delivery (LED + time), who uses it, what arrived last and refused unsigned
  *  deliveries; the whole row opens its page. "New webhook" asks for a name only.
@@ -12,7 +12,8 @@ import { ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { Led } from "../components/automations/AutomationBits";
 import { useNowS } from "../components/automations/useAutomations";
 import { useWebhooks } from "../components/webhooks/useWebhooks";
-import { WEBHOOK_NEW_PATH, webhookPath } from "../lib/routes";
+import { LinkTabs } from "../components/ui/LinkTabs";
+import { AUTOMATION_TABS, WEBHOOK_NEW_PATH, WEBHOOKS_PATH, webhookPath } from "../lib/routes";
 import { deliveryTone, lastDeliveryWords, webhookMeta } from "../lib/webhooks";
 import styles from "../components/automations/automations.module.css";
 
@@ -28,7 +29,7 @@ export default function Webhooks() {
             <div className={styles.headText}>
               <span className={`nj-kicker ${styles.kicker}`}>
                 <span className="nj-notch" aria-hidden="true" />
-                Library // <b>Webhooks</b>
+                Workflows // Automations // <b>Webhooks</b>
                 {list && !error && <> // {list.length}</>}
               </span>
               <h1 id="webhooks-title" className={styles.title}>
@@ -45,6 +46,7 @@ export default function Webhooks() {
               </Link>
             </div>
           </div>
+          <LinkTabs label="Automations pages" tabs={AUTOMATION_TABS} here={WEBHOOKS_PATH} />
 
           {error ? (
             <div className={`${styles.notice} ${styles.noticeBad} ${styles.more}`} role="alert" data-testid="webhooks-error">

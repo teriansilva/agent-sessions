@@ -122,7 +122,12 @@ async def run_test(iid: str) -> dict:
     return out
 
 
-async def notify_identity(inst: dict, destination: str) -> dict | None:
+async def notify_identity(
+    inst: dict,
+    destination: str,
+    audience: str = store.AUDIENCE_PRIVATE,
+    confirm_members: int | None = None,
+) -> dict | None:
     """The identity a notify route is pinned to (#1841), read FRESH, without the store lock:
     ``{id, label, member}``, or None when the route is already on to that destination (it keeps
     its pin: re-pinning needs off, then on). `store.set_notify` checks the generation under the
@@ -132,7 +137,13 @@ async def notify_identity(inst: dict, destination: str) -> dict | None:
     (its id is the person's user id; the label is the name and @username Telegram showed).
     Matrix: the room's joined members must be exactly the bot and ONE other user, unencrypted;
     that user is pinned. Mail: the saved address is the identity (BattleLab can't verify who
-    reads it)."""
+    reads it).
+
+    ``audience="room"`` (#2627 part 2, Matrix only; the grant is at `store.room_audience_ok`): the
+    room is read fresh, must be unencrypted with the bot joined, and must hold exactly
+    ``confirm_members`` people: the number the Commander was shown and confirmed. A room that
+    changed since is refused with the new number, never switched on for an audience nobody saw.
+    No single member is pinned (``member`` is ""); the pin says it was made for a room."""
     from .. import notify_routes
 
     rec = next((r for r in inst.get("recipients") or [] if r["id"] == destination), None)
@@ -144,9 +155,37 @@ async def notify_identity(inst: dict, destination: str) -> dict | None:
             "bot, or your own address",
             "not_private",
         )
-    if store.notify_on(inst) and inst["notify"]["destination"] == destination:
+    if (
+        store.notify_on(inst)
+        and inst["notify"]["destination"] == destination
+        and store.notify_audience(inst) == audience
+    ):
         return None
     m = manifest_mod.bundled()[inst["manifest_id"]]
+    if audience == store.AUDIENCE_ROOM:
+        if not store.room_audience_ok(inst, rec):
+            raise store.Refused(
+                "sending to a room with other people is available for a Matrix room only",
+                "not_private",
+            )
+        facts = await matrix.room_facts(_bound(inst), destination)
+        bot = inst["tested"]["login"] if inst["tested"] else ""
+        count, why = notify_routes.matrix_room(facts, bot)
+        if count is None:
+            raise store.Refused(why, "not_private")
+        if confirm_members != count:
+            raise store.Refused(
+                f"That room has {count} {'person' if count == 1 else 'people'} in it now. "
+                "Look at the list again and confirm who will read these notifications.",
+                "members_changed",
+            )
+        return {
+            "id": destination,
+            "label": rec["label"],
+            "member": "",
+            "audience": store.AUDIENCE_ROOM,
+            "members": count,
+        }
     if m.adapter == "telegram-bot":
         snap = candidates.snapshot(inst["id"])
         current = snap["generation"] == inst["generation"]

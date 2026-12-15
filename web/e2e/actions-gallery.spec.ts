@@ -173,23 +173,19 @@ test("a gallery that can't be read says so and reads again on Try again", async 
   await expect.poll(() => actions!.reads()).toBe(before + 1);
 });
 
-test("the Library menu leads to Actions, after Automations", async ({ page }) => {
+test("Actions has no menu entry: its address opens the list and lights Workflows → Automations (#2626)", async ({ page }) => {
   await setup(page);
-  await page.goto(AUTOMATIONS_PATH);
-  if ((await page.locator(".app.navOpen").count()) > 0) await page.keyboard.press("Escape");
-  await page.locator('.hud-topbar [data-testid="section-menu-library"]').click();
-  const menu = page.locator('[data-testid="section-menu-library-panel"]');
-  const labels = await menu.locator("a[data-subsection]").allTextContents();
-  expect(labels.indexOf("Actions")).toBe(labels.indexOf("Automations") + 1);
-  await menu.locator('a[data-subsection="actions"]').click();
-  await expect(page).toHaveURL(new RegExp(`${ACTIONS_PATH}$`));
+  await page.goto(ACTIONS_PATH);
   await expect(cards(page)).toHaveCount(4);
-  // Library is lit, and Actions is the page you are on.
-  await expect(page.locator('.hud-topbar [data-section="library"]')).toHaveAttribute("aria-current", "true");
-  await page.locator('.hud-topbar [data-testid="section-menu-library"]').click();
-  await expect(
-    page.locator('[data-testid="section-menu-library-panel"] a[data-subsection="actions"]'),
-  ).toHaveAttribute("aria-current", "page");
+  await expect(page.locator('.hud-topbar [data-section="workflows"]')).toHaveAttribute("aria-current", "true");
+  await expect(page.locator('.hud-topbar [data-section="library"]')).not.toHaveAttribute("aria-current");
+  if ((await page.locator(".app.navOpen").count()) > 0) await page.keyboard.press("Escape");
+  await page.locator('.hud-topbar [data-testid="section-menu-workflows"]').click();
+  const menu = page.locator('[data-testid="section-menu-workflows-panel"]');
+  await expect(menu.locator("a[data-subsection]")).toHaveText(["Workflows", "Reports", "Automations"]);
+  await expect(menu.locator('a[data-subsection="automations"]')).toHaveAttribute("aria-current", "page");
+  for (const id of ["section-menu-workflows-panel", "section-menu-library-panel"])
+    await expect(page.locator(`[data-testid="${id}"] a[href="${ACTIONS_PATH}"]`)).toHaveCount(0);
 });
 
 // ---- the wizard's What step ---------------------------------------------------------------------
@@ -201,6 +197,15 @@ test("the What step picks each action from the gallery under the trigger that st
   await page.goto(AUTOMATION_NEW_PATH);
   await toStep(page, "What does it do?");
   const group = page.getByTestId("action-kind");
+  // The Actions list has no menu entry (#2626): this link is its way in. A new tab, so the draft
+  // in the editor stays where it is.
+  const all = page.getByTestId("see-all-actions");
+  await expect(all).toHaveText("See all actions");
+  await expect(all).toHaveAttribute("href", ACTIONS_PATH);
+  const [listTab] = await Promise.all([page.waitForEvent("popup"), all.click()]);
+  await expect(listTab).toHaveURL(new RegExp(`${ACTIONS_PATH}$`));
+  await listTab.close();
+  await expect(group).toBeVisible();
   // A schedule: the four it starts, in the gallery's order.
   await expect(group.getByRole("button")).toHaveText([
     /Start a mission/,

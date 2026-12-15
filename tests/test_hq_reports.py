@@ -3484,3 +3484,31 @@ def test_an_option_tap_reaches_an_api_session_as_exactly_one_turn(api_hq, world,
     assert agent_reports.current(K) is None
     assert agent_reports.history(K)[0]["ended_by"] == "answered"
     assert app.answer(rep["id"], 1, key=K).status_code == 409 and len(sent) == 1
+
+
+def test_the_needs_you_list_walks_the_engines_once_per_read(hq, world, monkeypatch):
+    """#2647: the fail-soft list walked every engine twice when a report lay outside the window."""
+    from agent_sessions import engines
+
+    placeholder = "opencode:new-aaaaaaaa-0000-4000-8000-00000000000d"
+    walks, seen = [], []
+    walked = [object()]
+
+    def scan_all(*a, **k):
+        walks.append(1)
+        return walked
+
+    def cards(**k):
+        seen.append(k.get("scanned"))
+        return [dict(_card(placeholder))] if k.get("window_days") is None else []
+
+    monkeypatch.setattr(engines, "scan_all", scan_all)
+    monkeypatch.setattr(pulse, "build_cards", cards)
+    hq["live"].add(placeholder)
+    env = hq_report_broker.launch_env(
+        placeholder, placeholder, engine="opencode", manifest=Manifest()
+    )
+    assert _file(open(env[hq_report_broker.ENV_TOKEN_FILE]).read())["ok"]
+    pulse_routes.build_needs_you(1)
+    assert len(seen) == 2, "the out-of-window report brought in the full read"
+    assert walks == [1] and all(s is walked for s in seen)

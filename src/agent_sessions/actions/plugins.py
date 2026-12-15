@@ -21,7 +21,8 @@ save check, the delivery fill and the run. Nothing else in them names a plugin.
 * ``validate_inputs(inputs, mapped)`` → the stored inputs, STRICT; ``mappable(inputs)`` → the
   input names a delivery may fill (a non-message plugin);
 * ``pins(action)`` → what the run is bound to beyond the config (``None`` for nothing), and
-  ``drift(stored, current)`` → why that changed, or ``""``;
+  ``drift(stored, current)`` → why that changed, ``""`` for the general words, or ``None`` when
+  nothing a run is bound to did;
 * ``target(action, pins)`` (equality fields: the destination, the recipient, the folder) and
   ``data(action)`` (the other disclosed inputs), and ``lines(scope)`` → the consent lines for both;
 * ``check_save(config)`` (raises `AutomationError`), ``fill(action, delivered)`` (a non-message
@@ -63,6 +64,7 @@ def _modules() -> dict[str, ModuleType]:
         close_session,
         publish_artifact,
         run_command,
+        run_playbook,
         run_script,
         send_message,
         write_memory,
@@ -78,6 +80,7 @@ def _modules() -> dict[str, ModuleType]:
             write_memory,
             run_command,
             run_script,
+            run_playbook,
         )
     }
 
@@ -95,6 +98,8 @@ PLUGINS = (
     # #2248 P3: Run locally.
     "run_command",
     "run_script",
+    # #2221 P3: one mission from a deployed procedure, per run (a sortie).
+    "run_playbook",
 )
 
 
@@ -203,6 +208,10 @@ def drift(stored: dict, current: dict) -> str:
         words = module(pid).drift(s or {}, c or {})
     except model.AutomationError:
         words = ""
+    if words is None:
+        # The plugin compared what a run is bound to and found it unchanged (#2221 P3): what
+        # differs is only how the pins are worded.
+        return ""
     return words or "what this action is bound to changed since you approved it"
 
 
@@ -243,6 +252,24 @@ def target_changes(old: dict, new: dict) -> list[str]:
             if w not in out:
                 out.append(w)
     return out or ["a new target"]
+
+
+def starts_sessions(scope: dict) -> str:
+    """The consent's line about sessions for a plugin whose run starts some (#2221 P3: a
+    playbook run's agents), or ``""`` for one that starts none."""
+    try:
+        mod = module((scope.get("target") or {}).get("plugin"))
+    except model.AutomationError:
+        return ""
+    fn = getattr(mod, "starts_sessions", None)
+    return fn(scope) if fn is not None else ""
+
+
+def admission(action: dict, delivered: dict) -> dict | None:
+    """What a delivery's admission must know beyond the claim (#2221 P3: the item a playbook run
+    is about), or None. Raises `AutomationError` when the delivered values name none."""
+    fn = getattr(mod_of(action), "admission", None)
+    return fn(action, delivered) if fn is not None else None
 
 
 def check_save(config: dict) -> None:

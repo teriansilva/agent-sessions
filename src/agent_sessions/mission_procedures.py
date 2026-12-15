@@ -643,16 +643,12 @@ def _after(after: object) -> list[str] | None:
     return list(after)
 
 
-def _apply_from(
-    mission_id: str,
-    now: dict,
-    record: dict,
-    bundle: dict,
-    index: int,
-    picked: dict,
-    after: list[str] | None = None,
-    require_unplanned: bool = False,
-) -> dict:
+def _objective_parts(
+    now: dict, record: dict, bundle: dict, index: int, picked: dict
+) -> tuple[str, dict, list[dict], list[dict], str]:
+    """`(project_id, procedure, inputs, items, reason)` for the procedure at `index` of ONE
+    listing snapshot: what `_apply_from` writes, and what a "Run a playbook" automation builds its
+    plan from before any mission exists (#2221 P3, `mission_sorties.template`). Writes nothing."""
     pid = now["project_id"]
     fid = now["procedures"][index]["flow_id"]
     flow = bundle["flows"][fid]
@@ -689,13 +685,28 @@ def _apply_from(
             inputs.append({"name": n, "source": "deployment", "value": choosable[n]["deployed"]})
         else:
             inputs.append({"name": n, "source": "deployment"})
+    reason = f"applied {record['playbook_id']}@{revision[:12]} · {fid}"
+    return pid, procedure, inputs, items, reason
+
+
+def _apply_from(
+    mission_id: str,
+    now: dict,
+    record: dict,
+    bundle: dict,
+    index: int,
+    picked: dict,
+    after: list[str] | None = None,
+    require_unplanned: bool = False,
+) -> dict:
+    pid, procedure, inputs, items, reason = _objective_parts(now, record, bundle, index, picked)
     return missions.apply_procedure(
         mission_id,
         project_id=pid,
         procedure=procedure,
         inputs=inputs,
         items=items,
-        reason=f"applied {record['playbook_id']}@{revision[:12]} · {fid}",
+        reason=reason,
         primary_project_id=now["primary_project_id"],
         after=after,
         require_unplanned=require_unplanned,

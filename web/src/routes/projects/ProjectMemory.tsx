@@ -180,7 +180,7 @@ function VariablesPanel({ entity }: { entity: ProjectEntity }) {
         </ul>
       )}
       <Link to={VARIABLES_PATH} className={styles.link}>
-        Manage in Library → Variables <ArrowRight size={13} aria-hidden="true" />
+        Manage in Library → Prompt Templates → Variables <ArrowRight size={13} aria-hidden="true" />
       </Link>
     </Panel>
   );
@@ -236,7 +236,7 @@ function McpServersPanel({ entity }: { entity: ProjectEntity }) {
         </ul>
       )}
       <Link to={MCP_PATH} className={styles.link}>
-        Manage in Library → MCP servers <ArrowRight size={13} aria-hidden="true" />
+        Manage in Library → Tools <ArrowRight size={13} aria-hidden="true" />
       </Link>
     </Panel>
   );

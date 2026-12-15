@@ -1670,6 +1670,30 @@ def announce_no_slot(group: dict) -> None:
         log.warning("automation notification for %s failed", key, exc_info=True)
 
 
+def tell_unknown_items() -> None:
+    """ONE bell row per item whose playbook run was interrupted (#2221 P3): its outcome is
+    unknown, nothing is replayed, and nothing starts for it again until the operator clears it.
+    The key is server-derived (`store.unknown_key`); clearing the item retracts the row."""
+    try:
+        items = store.unknown_to_tell()
+    except Exception:  # noqa: BLE001 — asked again next tick
+        log.debug("automations: unknown items not read", exc_info=True)
+        return
+    for it in items:
+        aid = it["automation_id"]
+        try:
+            _announce(
+                f"Automation needs you: {it['name']}",
+                f"A run for {it['label'] or 'one item'} was interrupted and its outcome is "
+                "unknown. Nothing was replayed, and nothing starts for it again until you clear "
+                "it on the automation's page.",
+                store.unknown_key(aid, it["run_id"]),
+            )
+            store.unknown_told(aid, it["item"])
+        except Exception:  # noqa: BLE001 — told on a later tick
+            log.warning("automation %s: unknown item not announced", aid, exc_info=True)
+
+
 def retract(key: str) -> None:
     if key:
         with contextlib.suppress(Exception):
@@ -1766,6 +1790,56 @@ def _open_intents(rid: str) -> list[dict]:
         if isinstance(intent, dict) and intent.get("decision_id") not in settled:
             out.append(intent)
     return out
+
+
+#: A request this sweep saw waiting is no longer pending and was not refused by it: someone
+#: answered it, or its turn ended. Written once per request, so a reader can tell a request that
+#: still waits from one that waited earlier in the run (`request_waits`).
+_SETTLED = "request_settled"
+
+
+def request_waits(steps: list[dict]) -> tuple[float | None, float | None]:
+    """From a run's request steps, oldest first: ``(since when a request still waits, when one was
+    last refused)``. A `request_waiting` step waits until the SAME request has a later outcome:
+    refused, settled otherwise, or `_SETTLED`. The steps are append-only, so "was ever seen
+    waiting" says nothing about now."""
+    open_at: dict[str, float] = {}
+    refused = None
+    for st in steps:
+        step, detail = st["step"], st["detail"]
+        if step == "request_waiting":
+            open_at.setdefault(detail, st["at"])
+        elif step == _SETTLED:
+            open_at.pop(detail, None)
+        elif step in (_REFUSED, _NOT_REFUSED):
+            for mark in [m for m in open_at if detail.startswith(f"{m}: ")]:
+                del open_at[mark]
+            if step == _REFUSED:
+                refused = st["at"]
+    return (min(open_at.values()) if open_at else None), refused
+
+
+async def _settle_answered(run: dict, pending: list) -> None:
+    """Record `_SETTLED` for every request the run was seen waiting on that is no longer pending
+    and has no outcome of its own. A refusal in flight (an intent with no outcome) is left to
+    `_reconcile_refusals`."""
+    rid = run["id"]
+    steps = (await asyncio.to_thread(store.get_run, rid))["steps"]
+    still = {_request_mark(r) for r in pending}
+    in_flight = {i.get("mark") for i in await asyncio.to_thread(_open_intents, rid)}
+    done: set[str] = set()
+    waiting: list[str] = []
+    for st in steps:
+        step, detail = st["step"], st["detail"]
+        if step == "request_waiting" and detail not in waiting:
+            waiting.append(detail)
+        elif step == _SETTLED:
+            done.add(detail)
+        elif step in (_REFUSED, _NOT_REFUSED):
+            done.update(m for m in waiting if detail.startswith(f"{m}: "))
+    for mark in waiting:
+        if mark not in done and mark not in still and mark not in in_flight:
+            await asyncio.to_thread(store.add_step, rid, _SETTLED, mark)
 
 
 async def _record_refused(run: dict, intent: dict) -> None:
@@ -1964,6 +2038,7 @@ async def _close_look(run: dict, *, now: float, ceiling: float, chosen: bool) ->
         return "waiting", "the session could not be read"
     # A refusal accepted before a crash or a lost response is recorded first (#2466).
     await _reconcile_refusals(run, key, list(snap.get("pending_requests") or ()))
+    await _settle_answered(run, list(snap.get("pending_requests") or ()))
     operator_turns = [t for t in snap.get("turns") or [] if t.get("kind") != "agent"]
     if len(operator_turns) > 1 or snap.get("omitted_turns"):
         why = "someone else wrote in the session"

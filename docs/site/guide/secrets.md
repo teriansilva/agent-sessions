@@ -12,7 +12,7 @@ Secrets are **off for agents by default**. A secret reaches an agent only when b
 
 ## Store a secret
 
-Open **Library → Variables** and choose **New secret**. Pick a type:
+Open **Library → Prompt Templates → Variables** and choose **New secret**. Pick a type:
 
 | Type | For | Notes |
 |---|---|---|

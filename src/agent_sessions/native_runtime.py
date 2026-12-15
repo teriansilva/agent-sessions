@@ -2384,66 +2384,97 @@ def _starting_launches() -> tuple[list[tuple[str, str, str, str]], int]:
     return found, unreadable
 
 
-def _stranded_failed_starts() -> tuple[list[tuple[str, str]], int]:
-    """Candidate (engine, session id) pairs for already-settled failed skip-starts (#2096) that
-    still hold an unbound reservation in `native_ownership`, plus unreadable count.
+#: How long the recovery pass waits for a session's lifecycle lock or the shared launch lock
+#: before it skips that reservation until the next pass (#2620). A busy row is retried, never
+#: waited on: one contended session must not stall the pass or delay unrelated launches.
+RECOVERY_LOCK_WAIT = 1.0
 
-    Discovery only: `_recover_failed_start` re-reads and revalidates the record inside
-    `session_lock` before discharging so a concurrent `Start again` keeps its reservation."""
+
+def _reservation_settled(record: object, session_key: str) -> bool:
+    """A record whose unbound reservation can no longer bind (#2620): nothing is running for it
+    and nothing is about to run. Checked once at discovery and again under the session lock.
+
+    * no worker generation remains (each one was proved gone);
+    * no launch is `starting` or `ready`, and no skip start is pending or starting;
+    * it is settled: closed, or its launch or skip start failed (or the start expired or was
+      discarded). A create holds the session lock from reserve to launch, so a settled record
+      seen under that lock has no create in flight.
+
+    An unreadable launch view keeps the reservation. Whether a turn was ever claimed, and whether
+    the intent is still unbound, `_discharge_if_unused` decides from the journal and the ledger."""
+    if not isinstance(record, dict) or not isinstance(record.get("request"), dict):
+        return False
+    if record.get("session_key") != session_key or record.get("workers"):
+        return False
+    # Outside Claude (whose id is chosen at creation) a recorded native id means a worker bound it.
+    if record.get("native_id") is not None and record.get("adapter") != "claude-stream-json":
+        return False
+    view = launch_view(record)
+    if record.get("launch") is not None and view is None:
+        return False  # unreadable: cannot prove nothing is starting
+    if view is not None and view["state"] != FAILED:
+        return False
+    start = _start_state(record)
+    if start in {PENDING, STARTING}:
+        return False
+    return (
+        record.get("closed") is True
+        or (view is not None and view["state"] == FAILED)
+        or start in {FAILED, DISCARDED, EXPIRED}
+    )
+
+
+def _stranded_reservations() -> tuple[list[tuple[str, str]], int]:
+    """Candidate (engine, session id) pairs whose unbound ownership reservation is stranded
+    (#2096, generalised in #2620), plus an unreadable count.
+
+    Discovery starts from the ledger's pending rows (normally none), not from every session
+    record, so the pass stays cheap. It covers a failed skip start, and also a create that
+    failed between reserving and binding and was then closed, which no other path ever released:
+    one such row refused every candidate launch for its source (verification, sign-in and the
+    nightly update check). Discovery only: `_recover_reservation` re-reads and revalidates the
+    record inside `session_lock` before anything is discharged."""
+    try:
+        keys = native_ownership.pending_keys()
+    except native_ownership.OwnershipError:
+        return [], 1
     found, unreadable = [], 0
-    paths = sorted(native_state.root().glob("*.json"))
-    for path in paths:
+    for key in keys:
+        engine, _, session_id = key.partition(":")
+        if not engine or not session_id:
+            continue
         try:
-            record = native_state.read(path)
+            record = native_state.read_session(session_id)
         except (OSError, ValueError, native_state.StateError):
             unreadable += 1
             continue
-        if not isinstance(record, dict) or not isinstance(record.get("request"), dict):
-            continue
-        if not record["request"].get("bypass"):
-            continue
-        if (record.get("start") or {}).get("state") != FAILED:
-            continue
-        view = launch_view(record)
-        if view is None or view["state"] != FAILED:
-            continue
-        if record.get("workers") or record.get("native_id") is not None:
-            continue
-        session_key = str(record.get("session_key", ""))
-        engine, _, session_id = session_key.partition(":")
-        if not engine or session_id != path.stem:
-            continue
-        try:
-            intent = native_ownership.lookup(session_key)
-        except native_ownership.OwnershipError:
-            unreadable += 1
-            continue
-        if intent is not None and intent.native_id is None:
+        if _reservation_settled(record, key):
             found.append((engine, session_id))
     return found, unreadable
 
 
-def _recover_failed_start(engine_id: str, session_id: str) -> bool:
-    """Discharge an unbound reservation left by an already-settled failed skip-start (#2096).
+def _recover_reservation(engine_id: str, session_id: str) -> bool:
+    """Discharge a stranded unbound reservation (#2096, #2620) when it is still provably unused.
 
-    Re-reads and revalidates the record INSIDE `session_lock` before calling
-    `_discharge_if_unused`, so a concurrent `Start again` that moved `start` or `launch` out of
-    `failed` (or added a worker) after the scan is untouched."""
-    with native_state.session_lock(session_id, wait=STOP_TIMEOUT):
-        record = native_state.read_session(session_id)
-        if not isinstance(record, dict) or not isinstance(record.get("request"), dict):
-            return False
-        if not record["request"].get("bypass"):
-            return False
-        if (record.get("start") or {}).get("state") != FAILED:
-            return False
-        view = launch_view(record)
-        if view is None or view["state"] != FAILED:
-            return False
-        if record.get("workers") or record.get("native_id") is not None:
-            return False
-        _discharge_if_unused(engine_id, session_id, record)
-        return True
+    Re-reads and revalidates the record INSIDE `session_lock`, so a concurrent `Start again`, a
+    resume, or a restarted create that changed the record after the scan keeps its reservation.
+    `_discharge_if_unused` then applies #1278's own conditions (no submit in a readable journal,
+    the intent still unbound) under the launch lock. A busy session or launch lock skips the row
+    until the next pass. Returns whether a discharge was attempted."""
+    try:
+        with native_state.session_lock(session_id, wait=RECOVERY_LOCK_WAIT):
+            record = native_state.read_session(session_id)
+            if not isinstance(record, dict) or not _reservation_settled(
+                record, str(record.get("session_key", ""))
+            ):
+                return False
+            if not str(record["session_key"]).startswith(f"{engine_id}:"):
+                return False
+            _discharge_if_unused(engine_id, session_id, record, launch_wait=RECOVERY_LOCK_WAIT)
+            return True
+    except (native_state.StateError, storage.StateError, OSError, ValueError):
+        # A busy lock, or a record that cannot be read: keep the reservation for a later pass.
+        return False
 
 
 def _invocation_live(worker_id: str) -> bool:
@@ -2509,7 +2540,7 @@ async def reconcile_launches(*, periodic: bool = False) -> None:
             log.warning("launch reconciliation could not list API sessions", exc_info=True)
             found, unreadable = [], 1
         try:
-            stranded, stranded_unreadable = await asyncio.to_thread(_stranded_failed_starts)
+            stranded, stranded_unreadable = await asyncio.to_thread(_stranded_reservations)
             unreadable += stranded_unreadable
         except Exception:  # noqa: BLE001 — the state directory itself: the next pass lists again
             log.warning(
@@ -2529,14 +2560,12 @@ async def reconcile_launches(*, periodic: bool = False) -> None:
         for engine_id, session_id in stranded:
             try:
                 await _retrying(
-                    lambda e=engine_id, s=session_id: asyncio.to_thread(
-                        _recover_failed_start, e, s
-                    ),
-                    "failed-start reservation recovery",
+                    lambda e=engine_id, s=session_id: asyncio.to_thread(_recover_reservation, e, s),
+                    "stranded reservation recovery",
                 )
             except Exception:  # noqa: BLE001 — retain reservation for a later periodic pass
                 log.warning(
-                    "failed-start reservation recovery failed for %s:%s",
+                    "stranded reservation recovery failed for %s:%s",
                     engine_id,
                     session_id,
                     exc_info=True,
@@ -5223,10 +5252,13 @@ async def enable_bypass(engine_id: str, session_id: str, *, operation_id: str, u
     await asyncio.to_thread(_enable_bypass_sync, engine_id, session_id, operation_id, user)
 
 
-def _discharge_if_unused(engine_id: str, session_id: str, record: dict) -> None:
+def _discharge_if_unused(
+    engine_id: str, session_id: str, record: dict, *, launch_wait: float = 30
+) -> None:
     """Every generation is proved gone: a creation that never bound and never ran a turn
     releases its reservation (which otherwise holds new console launches for the source).
-    The caller holds the session lifecycle lock."""
+    The caller holds the session lifecycle lock. ``launch_wait`` bounds the wait for the launch
+    lock (the recovery pass skips a busy one instead, #2620)."""
     if record.get("workers"):
         return
     # Claude's native id is chosen at creation, before any bind: on that adapter a record id
@@ -5247,7 +5279,7 @@ def _discharge_if_unused(engine_id: str, session_id: str, record: dict) -> None:
         intent = native_ownership.lookup(record["session_key"])
         if intent is None or intent.native_id is not None:
             return
-        with storage.locked("launch", wait=30):
+        with storage.locked("launch", wait=launch_wait):
             native_ownership.discharge(
                 record["session_key"],
                 operation_id=session_id,

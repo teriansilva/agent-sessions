@@ -38,20 +38,17 @@ section:sessions     ->  guide/sessions                   # Sessions
 sub:sessions         ->  guide/sessions, guide/terminal   # Sessions → Sessions
 sub:map              ->  gap #2250                        # Sessions → Sessions map
 sub:rooms            ->  guide/rooms                      # Sessions → Rooms
+section:workflows    ->  guide/workflows                  # Workflows (opens the workflows list)
+sub:workflows        ->  guide/workflows                  # Workflows → Workflows
+sub:artifacts        ->  gap #2250                        # Workflows → Reports (artifacts)
+sub:automations      ->  guide/automations, guide/webhooks, guide/actions   # Workflows → Automations (tabs: Webhooks; the Actions list)
 section:library      ->  guide/templates                  # Library (opens Prompt Templates)
-sub:workflows        ->  guide/workflows                  # Library → Workflows
-sub:templates        ->  guide/templates                  # Library → Prompt Templates
-sub:variables        ->  guide/templates, guide/secrets   # Library → Variables
-sub:mcp              ->  guide/mcp-servers                # Library → MCP servers
-sub:memory           ->  guide/memory                     # Library → Memory
-sub:artifacts        ->  gap #2250                        # Library → Artifacts
-sub:automations      ->  guide/automations                # Library → Automations
-sub:actions          ->  guide/actions                    # Library → Actions
-sub:webhooks         ->  guide/webhooks                   # Library → Webhooks
+sub:templates        ->  guide/templates, guide/secrets   # Library → Prompt Templates (tab: Variables)
 sub:skills           ->  gap #2250                        # Library → Skills
 sub:specialists      ->  guide/specialists                # Library → Specialists
-sub:playbooks        ->  guide/playbooks, guide/gallery   # Library → Playbooks
-sub:mission-plans    ->  guide/mission-plans              # Library → Mission plans
+sub:playbooks        ->  guide/playbooks, guide/gallery, guide/mission-plans   # Library → Playbooks (tab: Mission plans)
+sub:memory           ->  guide/memory                     # Library → Memory
+sub:mcp              ->  guide/mcp-servers                # Library → Tools (MCP servers)
 ```
 
 ## HQ capability groups

@@ -2590,3 +2590,23 @@ def test_route_settings_need_the_csrf_token(app):
     )
     assert r.status_code in (401, 403)
     assert prefs.get_hq_route()["enabled"] is True
+
+
+def test_a_retention_delete_that_fails_never_fails_the_sweep(monkeypatch):
+    """#2647: a busy memory fence made `GET /api/ask/conversations` answer 500."""
+    from agent_sessions import memory_capture, secretfence
+
+    first, second = ask_store.create(), ask_store.create()
+    _age(first, ask_store.RETENTION_DAYS + 2)
+    _age(second, ask_store.RETENTION_DAYS + 1)
+    calls = []
+
+    def busy(cid):
+        calls.append(cid)
+        if len(calls) == 1:
+            raise secretfence.SecretFenceBusy("held elsewhere")
+
+    monkeypatch.setattr(memory_capture, "invalidate_source", busy)
+    removed = ask_store.sweep()
+    assert len(calls) == 2, "the sweep went on to the next expired conversation"
+    assert removed == [calls[1]]

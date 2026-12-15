@@ -444,7 +444,7 @@ test("a part changed elsewhere is named, and Confirm sends the digest of the lin
     next_run_at: null,
     drift: {
       part: "automation",
-      detail: "Its automation was edited in Library → Automations.",
+      detail: "Its automation was edited in Workflows → Automations.",
       missing: false,
       confirm: true,
       lines: ["Start a session: Claude Code (API), every day at 08:00.", "Permission bypass: ON — unattended, with tool prompts suppressed."],
@@ -454,7 +454,7 @@ test("a part changed elsewhere is named, and Confirm sends the digest of the lin
   const fake = await setup(page, [changed]);
   await page.goto(workflowPath(changed.id));
   const drift = page.getByTestId("workflow-drift");
-  await expect(drift).toContainText("Its automation was edited in Library → Automations.");
+  await expect(drift).toContainText("Its automation was edited in Workflows → Automations.");
   await expect(drift).toContainText("New runs are paused until you confirm");
   await expect(page.getByTestId("workflow-drift-lines")).toContainText("Permission bypass: ON");
   await expect(page.getByTestId("workflow-run")).toBeDisabled();
@@ -541,6 +541,38 @@ test("an open page picks up a finished run and a change made elsewhere without n
   await expect(page.getByTestId("workflow-resume")).toBeVisible();
 });
 
+test("a run that waits on a tool request, and one that was refused, say so with what to do (#2604)", async ({ page }) => {
+  const at = Math.floor(Date.now() / 1000) - 120;
+  const run = { run_id: "r1", at, result_class: "ok", reason: "session started and briefed", session_key: "claude-api:live", result: null, request_wait_minutes: 10 };
+  const asked = workflow({ id: "0001asked0000000", title: "Watch a price", latest: { ...run, open: true, request: "asked", request_at: at + 30 } });
+  const refused = workflow({ id: "0002refused00000", title: "Keep a report up to date", latest: { ...run, open: false, request: "refused", request_at: at + 90 } });
+  const working = workflow({ id: "0003working00000", title: "Watch another price", latest: { ...run, open: true, request: null } });
+  await setup(page, [asked, refused, working]);
+  await page.goto(WORKFLOWS_PATH);
+  const row = (id: string) => page.locator(`[data-testid="workflow-row"][data-id="${id}"]`);
+  await expect(row(asked.id)).toContainText("A run asked to use a tool and waits for your answer.");
+  await expect(row(refused.id)).toContainText("got no answer for 10 minutes and was refused");
+  // A run at work is said to be at work: its outcome is already "ok" while its session is open.
+  await expect(row(working.id)).toContainText("A run is in progress.");
+  await expect(row(working.id)).not.toContainText("finished without a report");
+  await targetsAndOverflow(page, '[data-testid="workflows-page"]');
+
+  await page.goto(workflowPath(asked.id));
+  await expect(page.getByTestId("workflow-result")).toHaveAttribute("data-run", "asked");
+  const help = page.getByTestId("workflow-request-help");
+  await expect(help).toContainText("Open the session to answer.");
+  await expect(help).toContainText("within 10 minutes is refused");
+  await expect(page.getByTestId("workflow-result").getByRole("link", { name: "Open session" })).toHaveAttribute("href", /\/s\/claude-api\/live$/);
+  expect(await contrast(help)).toBeGreaterThanOrEqual(4.5);
+  await targetsAndOverflow(page, '[data-testid="workflow-page"]');
+
+  await page.goto(workflowPath(refused.id));
+  await expect(page.getByTestId("workflow-result")).toHaveAttribute("data-run", "refused");
+  await expect(page.getByTestId("workflow-request-help")).toContainText("Choose Run now while you are here");
+  await expect(page.getByTestId("workflow-request-help")).toContainText("“always” answer");
+  await targetsAndOverflow(page, '[data-testid="workflow-page"]');
+});
+
 test("a failed read is an error with Retry, never the empty state (#2604)", async ({ page }) => {
   const fake = await setup(page, [workflow()]);
   fake.failList = 503;
@@ -558,7 +590,7 @@ for (const theme of ["dark", "light"] as const) {
       id: "aaaa000000000001",
       title: "Keep a report up to date",
       status: "changed",
-      drift: { part: "schedule", detail: "Its schedule was edited in Library → Automations.", missing: false, confirm: false, lines: ["Start a session: Claude Code (API)."], scope_digest: "d" },
+      drift: { part: "schedule", detail: "Its schedule was edited in Workflows → Automations.", missing: false, confirm: false, lines: ["Start a session: Claude Code (API)."], scope_digest: "d" },
     });
     const ok = workflow({
       latest: { run_id: "r", at: Math.floor(Date.now() / 1000) - 600, result_class: "ok", reason: "", session_key: "claude-api:done", result: { kind: "report", text: "3 prices checked, 1 dropped 12 percent." }, artifact: { id: "5449-5592-2107-4372", title: "Price watch" } },

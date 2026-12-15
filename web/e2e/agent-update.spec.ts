@@ -1,8 +1,9 @@
 /** One-click agent Update and Roll back (#1741), in a real browser on desktop and mobile.
  *
  *  Settings → Agents names `installed → available` from `/api/plugins` alone. Update is ONE
- *  confirmation, then the existing operations: install a new generation → verify it with the host's
- *  existing vendor login (no sign-in step) → enable it. A failed verification changes nothing.
+ *  confirmation, then the same one bar as Add agent (#2619): install a new generation → verify it
+ *  with the host's existing vendor login (no sign-in unless the check fails) → turn it on. A failed
+ *  verification changes nothing.
  *  Roll back activates the generation that was active before, through the same `activate`.
  *
  *  Mocked API; the roster is the generated fixture plus one catalog-installed agent. */
@@ -175,18 +176,22 @@ test("Update is one confirmation, then install → verify → enable, with no si
   if (process.env.SHOTS_1741) await page.screenshot({ path: `${process.env.SHOTS_1741}/roster-update-${test.info().project.name}.png`, fullPage: true });
   await update.click();
 
-  // The one confirmation: versions, source, account, running sessions — and what a failure means.
-  await expect(page.getByRole("heading", { name: "Update Sample agent" })).toBeVisible();
+  // The one confirmation: the versions, two lines of what it means; source and check under Details.
+  await expect(page.getByRole("heading", { name: "Update Sample agent", exact: true })).toBeVisible();
   const summary = page.getByRole("region", { name: "Update summary" });
+  await expect(summary.getByRole("heading", { name: "Update Sample agent?" })).toBeVisible();
   await expect(summary.getByTestId("update-versions")).toHaveText("1.2.3 → 1.3.0");
+  await expect(summary).toContainText("Keeps your sign-in. Running sessions stay on 1.2.3 until they restart. If anything fails, nothing changes.");
   await expect(summary).toContainText("registry.npmjs.org · signed catalog cut #41");
-  await expect(summary).toContainText("Keeps this host’s Sample agent sign-in");
-  await expect(summary).toContainText("If verification fails, nothing changes: 1.2.3 stays active.");
+  for (const name of ["Update", "Not now"]) {
+    expect((await summary.getByRole(name === "Update" ? "button" : "link", { name, exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  }
   expect(m.writes).toEqual([]); // opening it changed nothing
   if (process.env.SHOTS_1741) await page.screenshot({ path: `${process.env.SHOTS_1741}/summary-${test.info().project.name}.png`, fullPage: true });
-  await page.getByRole("button", { name: "Update to 1.3.0" }).click();
+  await summary.getByRole("button", { name: "Update", exact: true }).click();
 
-  await expect(page.getByText("Agent enabled.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sample agent is ready" })).toBeVisible();
+  await expect(page.getByText("New sessions use 1.3.0 now. Running sessions keep 1.2.3 until they restart.")).toBeVisible();
   // Exactly the existing operations, in order — and no sign-in: no signin POST, no terminal.
   expect(paths(m)).toEqual([
     "/api/plugins/review", "/api/plugins/install", "/api/plugins/verify", "/api/plugins/activate", "/api/plugins/reload",
@@ -210,14 +215,17 @@ test("a failed verification changes nothing: the old version stays active (#1741
   const m = await mockApp(page, "update", { verify: false });
   const row = await agentRow(page);
   await row.getByRole("link", { name: "Update Sample agent to 1.3.0" }).click();
-  await page.getByRole("button", { name: "Update to 1.3.0" }).click();
-  await expect(page.getByTestId("update-failed")).toContainText("Verification didn’t pass, so nothing changed: 1.2.3 stays active.");
-  // The sign-in is offered now, through the flow's account step — never before.
-  await expect(page.getByTestId("update-failed")).toContainText("Back to account setup");
-  await expect(page.getByRole("button", { name: "Back to account setup" })).toBeVisible();
+  await page.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /Update didn.t finish/ })).toBeVisible();
+  await expect(page.getByTestId("update-failed")).toContainText("Nothing was changed: 1.2.3 stays on.");
+  await expect(page.getByTestId("setup-status")).toContainText("The vendor rejected the request.");
+  // The sign-in is offered now, beside Try again — never before.
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
   expect(paths(m)).toEqual(["/api/plugins/review", "/api/plugins/install", "/api/plugins/verify"]);
   expect(m.data.plugins[0].active).toBe(OLD);
-  await expect(page.getByRole("button", { name: "Enable agent" })).toHaveCount(0);
+  expect(m.sockets).toEqual([]);
+  await expect(page.getByRole("button", { name: /^Turn on|^Finish setup$/ })).toHaveCount(0);
 });
 
 test("Roll back activates the previous generation through the activate operation (#1741)", async ({ page }) => {
@@ -250,20 +258,21 @@ test("the setup wizard's Agents step names the update and runs it inline (#1739/
   const row = dialog.locator(`[data-agent="${AGENT}"]`);
   await expect(row).toContainText("1.2.3 → 1.3.0");
   await row.getByRole("button", { name: `Update: ${AGENT}` }).click();
-  const flow = row.getByRole("region");
+  const flow = row.getByRole("region", { name: "Update summary" });
   await expect(flow.getByTestId("update-versions")).toHaveText("1.2.3 → 1.3.0");
-  await expect(flow.getByRole("button", { name: "Update to 1.3.0" })).toBeVisible();
+  await expect(flow.getByRole("button", { name: "Update", exact: true })).toBeVisible();
+  await expect(flow.getByRole("button", { name: "Not now", exact: true })).toBeVisible();
 });
 
 test("an Update opened before the agent was disabled installs nothing (#1741)", async ({ page }) => {
   const m = await mockApp(page, "update");
   const row = await agentRow(page);
   await row.getByRole("link", { name: "Update Sample agent to 1.3.0" }).click();
-  await expect(page.getByRole("button", { name: "Update to 1.3.0" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Update", exact: true })).toBeVisible();
   // Disabled in another tab while this confirmation was open.
   m.data.plugins[0].enabled = false;
   m.data.roster_revision = "x-disabled";
-  await page.getByRole("button", { name: "Update to 1.3.0" }).click();
+  await page.getByRole("button", { name: "Update", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("This agent changed since the update was shown");
   expect(m.writes).toEqual([]);
   expect(m.data.plugins[0].enabled).toBe(false);
@@ -273,7 +282,9 @@ test("a disable during the update's verification refuses the enable; the agent s
   const m = await mockApp(page, "update", { disableDuringVerify: true });
   const row = await agentRow(page);
   await row.getByRole("link", { name: "Update Sample agent to 1.3.0" }).click();
-  await page.getByRole("button", { name: "Update to 1.3.0" }).click();
+  await page.getByRole("button", { name: "Update", exact: true }).click();
+  // The bar stops red at Turn on, with the server's reason.
+  await expect(page.getByRole("heading", { name: /Update didn.t finish/ })).toBeVisible();
   await expect(page.getByRole("alert")).toContainText("the agent roster changed");
   expect(paths(m)).toEqual(["/api/plugins/review", "/api/plugins/install", "/api/plugins/verify", "/api/plugins/activate"]);
   expect(m.data.plugins[0]).toMatchObject({ enabled: false, active: OLD });
@@ -284,7 +295,7 @@ test("a stale or hand-made update link for a disabled agent offers nothing to co
   m.data.plugins[0].enabled = false;
   await page.goto(`/settings/agents/setup/new?plugin=${AGENT}&update=1`);
   await expect(page.getByTestId("update-unavailable")).toContainText("not enabled on this host");
-  await expect(page.getByRole("button", { name: /^Update to/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Update", exact: true })).toHaveCount(0);
   expect(m.writes).toEqual([]);
 });
 
@@ -322,8 +333,8 @@ test("a same-version update says it changes BattleLab's setup, not the agent's v
     "BattleLab’s setup for Sample agent: BattleLab tools, project memory. The Sample agent program itself stays the same.",
   );
   await expect(summary).toContainText("Runs the updated setup in a separate workspace");
-  await expect(summary).toContainText("If verification fails, nothing changes: the current 1.2.3 setup stays active.");
-  await expect(page.getByRole("button", { name: /^Update to/ })).toHaveCount(0);
+  await expect(summary).toContainText("If anything fails, nothing changes.");
+  await expect(page.getByRole("button", { name: "Update", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Apply setup update" })).toBeVisible();
   if (process.env.SHOTS_SETUP_ONLY) await page.screenshot({ path: `${process.env.SHOTS_SETUP_ONLY}/setup-only-${test.info().project.name}.png`, fullPage: true });
   expect(m.writes).toEqual([]);
@@ -341,7 +352,7 @@ test("an older catalog version is never offered as an Update, and a hand-made li
   await page.goto(`/settings/agents/setup/new?plugin=${AGENT}&update=1`);
   await expect(page.getByTestId("update-unavailable")).toContainText("the catalog’s Sample agent 1.2.3 is older than the installed 1.3.0");
   await expect(page.getByTestId("update-unavailable")).toContainText("use Roll back");
-  await expect(page.getByRole("button", { name: /^Update to/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Update", exact: true })).toHaveCount(0);
   expect(m.writes).toEqual([]);
 });
 
@@ -361,15 +372,15 @@ test("Roll back stays offered beside a newer Update (#1741)", async ({ page }) =
 const activations = (m: { writes: { path: string; body: Record<string, unknown> }[] }) =>
   m.writes.filter((w) => w.path === "/api/plugins/activate").map((w) => w.body);
 
-test("after a refused enable, a manual Enable needs a fresh confirmation against the new state (#1741)", async ({ page }) => {
+test("after a refused turn-on, Try again needs a fresh confirmation against the new state (#1741)", async ({ page }) => {
   const m = await mockApp(page, "update", { disableDuringVerify: true });
   const row = await agentRow(page);
   await row.getByRole("link", { name: "Update Sample agent to 1.3.0" }).click();
-  await page.getByRole("button", { name: "Update to 1.3.0" }).click();
+  await page.getByRole("button", { name: "Update", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("the agent roster changed");
   expect(activations(m)).toHaveLength(1);
-  // The fallback Enable never sends an unconditioned activation: it shows the new state first…
-  await page.getByRole("button", { name: "Enable agent" }).click();
+  // Try again never sends an unconditioned activation: it shows the new state first…
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
   const again = page.getByTestId("update-reconfirm");
   await expect(again).toContainText("was disabled or removed");
   await expect(again).toContainText("re-enables an agent that is disabled");
@@ -378,62 +389,77 @@ test("after a refused enable, a manual Enable needs a fresh confirmation against
   await again.getByRole("button", { name: "Leave it as it is" }).click();
   expect(activations(m)).toHaveLength(1);
   expect(m.data.plugins[0].enabled).toBe(false);
-  // Only an explicit confirmation against the CURRENT state enables, bound to that state.
-  await page.getByRole("button", { name: "Enable agent" }).click();
-  await page.getByTestId("update-reconfirm").getByRole("button", { name: "Enable 1.3.0 anyway" }).click();
-  await expect(page.getByText("Agent enabled.")).toBeVisible();
+  // Only an explicit confirmation against the CURRENT state turns it on, bound to that state.
+  await page.getByRole("button", { name: "Finish setup", exact: true }).click();
+  await page.getByTestId("update-reconfirm").getByRole("button", { name: "Turn on 1.3.0 anyway" }).click();
+  await expect(page.getByRole("heading", { name: "Sample agent is ready" })).toBeVisible();
   expect(activations(m)).toHaveLength(2);
   expect(activations(m)[1]).toMatchObject({ expected_active: OLD, expected_revision: "x-disabled" });
 });
 
-test("a failed verify, a retry, then Enable stays bound to the confirmed update (#1741)", async ({ page }) => {
+test("a failed verify, Try again, then the turn-on stays bound to the confirmed update (#1741)", async ({ page }) => {
   const m = await mockApp(page, "update", { verifyFailsOnce: true });
   const row = await agentRow(page);
   await row.getByRole("link", { name: "Update Sample agent to 1.3.0" }).click();
-  await page.getByRole("button", { name: "Update to 1.3.0" }).click();
-  await expect(page.getByTestId("update-failed")).toContainText("1.2.3 stays active");
-  await page.getByRole("button", { name: "Run verification again" }).click();
-  await page.getByRole("button", { name: "Enable agent" }).click();
-  await expect(page.getByText("Agent enabled.")).toBeVisible();
+  await page.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(page.getByTestId("update-failed")).toContainText("1.2.3 stays on");
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sample agent is ready" })).toBeVisible();
+  expect(paths(m)).toEqual(["/api/plugins/review", "/api/plugins/install", "/api/plugins/verify", "/api/plugins/verify", "/api/plugins/activate", "/api/plugins/reload"]);
   expect(activations(m)).toEqual([expect.objectContaining({ expected_active: OLD, expected_revision: "a-old" })]);
 });
 
-test("a reload after a refused enable never activates on the first click: it asks against the current state (#1741)", async ({ page }) => {
+test("a reload after a refused turn-on never activates on the first click: it asks against the current state (#1741)", async ({ page }) => {
   const m = await mockApp(page, "update", { disableDuringVerify: true });
   const row = await agentRow(page);
   await row.getByRole("link", { name: "Update Sample agent to 1.3.0" }).click();
-  await page.getByRole("button", { name: "Update to 1.3.0" }).click();
+  await page.getByRole("button", { name: "Update", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("the agent roster changed");
   expect(activations(m)).toHaveLength(1);
   // The page reloads: the update's confirmation (this mount's binding) is gone.
   await page.reload();
-  await page.getByRole("button", { name: "Enable agent" }).click();
+  await page.getByRole("button", { name: "Finish setup", exact: true }).click();
   const again = page.getByTestId("update-reconfirm");
   await expect(again).toContainText("Sample agent is disabled on this host (last on 1.2.3)");
   await expect(again).toContainText("re-enables an agent that is disabled");
   expect(activations(m)).toHaveLength(1); // the first click sent nothing
   expect(m.data.plugins[0].enabled).toBe(false);
-  await again.getByRole("button", { name: "Enable 1.3.0 anyway" }).click();
-  await expect(page.getByText("Agent enabled.")).toBeVisible();
+  await again.getByRole("button", { name: "Turn on 1.3.0 anyway" }).click();
+  await expect(page.getByRole("heading", { name: "Sample agent is ready" })).toBeVisible();
   expect(activations(m)).toHaveLength(2);
   expect(activations(m)[1]).toMatchObject({ expected_active: OLD, expected_revision: "x-disabled" });
 });
 
-test("a reload of a verified update for an ENABLED agent also asks before replacing its version (#1741)", async ({ page }) => {
-  const m = await mockApp(page, "update", { verifyFailsOnce: true });
-  const row = await agentRow(page);
-  await row.getByRole("link", { name: "Update Sample agent to 1.3.0" }).click();
-  await page.getByRole("button", { name: "Update to 1.3.0" }).click();
-  await page.getByRole("button", { name: "Run verification again" }).click();
-  await expect(page.getByRole("button", { name: "Enable agent" })).toBeVisible();
-  await page.reload();
-  await page.getByRole("button", { name: "Enable agent" }).click();
+test("a verified update opened for an ENABLED agent asks before replacing its version (#1741)", async ({ page }) => {
+  const m = await mockApp(page, "update");
+  // A verified 1.3.0 waits beside the active 1.2.3 (e.g. a reload after its check passed).
+  const waiting: PluginGeneration = { id: NEW, review: review("1.3.0", NEW_RECIPE, "r-new"), required_checks: CHECKS, verification: null };
+  waiting.verification = passed(waiting.review);
+  m.data.plugins[0].generations = [...m.data.plugins[0].generations!, waiting];
+  m.data.plugins[0].candidate = NEW;
+  await page.goto(`/settings/agents/setup/new?plugin=${AGENT}&generation=${NEW}`);
+  await page.getByRole("button", { name: "Finish setup", exact: true }).click();
   await expect(page.getByTestId("update-reconfirm")).toContainText("Sample agent is on 1.2.3");
   await expect(page.getByTestId("update-reconfirm")).toContainText("replaces it; running sessions keep it");
   expect(activations(m)).toHaveLength(0);
-  await page.getByTestId("update-reconfirm").getByRole("button", { name: "Enable 1.3.0 anyway" }).click();
-  await expect(page.getByText("Agent enabled.")).toBeVisible();
+  await page.getByTestId("update-reconfirm").getByRole("button", { name: "Turn on 1.3.0 anyway" }).click();
+  await expect(page.getByRole("heading", { name: "Sample agent is ready" })).toBeVisible();
   expect(activations(m)).toEqual([expect.objectContaining({ expected_active: OLD, expected_revision: "a-old" })]);
+});
+
+test("update happy path keeps the old version until the new one passes; a failure keeps it on (#2619)", async ({ page }) => {
+  const m = await mockApp(page, "update", { verify: false });
+  await page.goto(`/settings/agents/setup/new?plugin=${AGENT}&update=1`);
+  await page.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /Update didn.t finish/ })).toBeVisible();
+  // The bar stopped red at Check: Download done, Turn on never reached.
+  const bar = page.getByTestId("setup-bar");
+  await expect(bar.getByRole("list", { name: "Phases" }).getByRole("listitem").nth(0)).toHaveAttribute("data-state", "done");
+  await expect(bar.getByRole("list", { name: "Phases" }).getByRole("listitem").nth(1)).toHaveAttribute("data-state", "failed");
+  await expect(bar.getByRole("list", { name: "Phases" }).getByRole("listitem").nth(2)).toHaveAttribute("data-state", "next");
+  expect(activations(m)).toHaveLength(0);
+  expect(m.data.plugins[0]).toMatchObject({ enabled: true, active: OLD });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
 });
 
 test("older history that can't order its versions offers no one-click Roll back, only a choice (#1741)", async ({ page }) => {
@@ -447,9 +473,9 @@ test("older history that can't order its versions offers no one-click Roll back,
   expect((await choice.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
   // The note wraps inside the row: the page never scrolls sideways (found at 412 px).
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
-  // A choice opens that version's own Enable step, which confirms against the current state first.
+  // A choice opens that version's own one-button turn-on, which confirms against the current state first.
   await choice.click();
-  await page.getByRole("button", { name: "Enable agent" }).click();
+  await page.getByRole("button", { name: "Finish setup", exact: true }).click();
   await expect(page.getByTestId("update-reconfirm")).toContainText("Sample agent is on 1.3.0");
   expect(m.writes).toEqual([]);
 });

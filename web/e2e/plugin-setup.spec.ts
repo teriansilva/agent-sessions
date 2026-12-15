@@ -104,13 +104,25 @@ async function fixture(page: Page, staged = false) {
     setInstall: (value: PluginOperation["state"], lost = false) => { installState = value; loseResponse = lost; } };
 }
 const posts = (m: Awaited<ReturnType<typeof fixture>>, suffix: string) => m.writes.filter(w => w.path.endsWith(suffix));
-async function localReview(page: Page) {
+const paths = (m: Awaited<ReturnType<typeof fixture>>) => m.writes.map(w => w.path);
+const CHAIN = ["/api/plugins/review", "/api/plugins/install", "/api/plugins/verify", "/api/plugins/activate", "/api/plugins/reload"];
+const failedHeading = (page: Page) => page.getByRole("heading", { name: /Setup didn.t finish/ });
+const readyHeading = (page: Page) => page.getByRole("heading", { name: "Sample agent is ready" });
+/** #2619: the pick screen's Details holds the local manifest (with its own trust tick). */
+async function localPick(page: Page, trust = true) {
   await page.goto(PATH);
-  await page.getByRole("button", { name: "Local manifest", exact: true }).click();
+  await page.locator("summary", { hasText: "Details" }).click();
   await page.getByLabel("Manifest and recipe JSON").fill(JSON.stringify(REVIEW.entry));
-  await page.getByRole("button", { name: "Review installation" }).click();
-  await expect(page.getByRole("heading", { name: "Review this installation" })).toBeVisible();
+  if (trust) await page.getByRole("checkbox", { name: /I trust this exact/ }).check();
 }
+/** A waiting copy's sign-in panel, as a failed turn's Sign in link opens it. Opening it starts
+ *  nothing; the sign-in begins on Start sign-in. */
+async function signinPanel(page: Page) {
+  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}&step=signin`);
+  await expect(page.getByRole("heading", { name: "Sign in to Sample agent" })).toBeVisible();
+  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+}
+
 async function noOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
@@ -137,33 +149,32 @@ test("gallery adds an agent without changing the live roster or defaults", async
   await page.getByLabel("Search agents").fill("sample");
   await expect(page.getByText("No agents match these filters.")).toBeVisible();
   await line.getByRole("link", { name: "Set up Sample agent" }).click();
-  await expect(page.getByRole("combobox", { name: "Agent", exact: true })).toHaveValue("sample-agent");
+  // #2619: the agent's card is picked, and nothing has been sent.
+  await expect(page.getByRole("radio", { name: /Sample agent/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Install Sample agent" })).toBeEnabled();
   expect(m.writes).toEqual([]);
   await noOverflow(page);
 });
 
-test("local review needs fresh consent and exact source stays untrusted after verification", async ({ page }) => {
+test("a local manifest needs its own fresh trust tick, then one Install runs the whole chain", async ({ page }) => {
   const m = await fixture(page);
-  await localReview(page);
-  await expect(page.getByRole("button", { name: "Install", exact: true })).toBeDisabled();
-  await page.getByRole("checkbox", { name: /I trust this exact/ }).check();
-  await page.getByRole("button", { name: "Back", exact: true }).click();
-  await page.getByRole("button", { name: "Review installation" }).click();
-  await expect(page.getByRole("checkbox", { name: /I trust this exact/ })).not.toBeChecked();
-  await page.getByRole("checkbox", { name: /I trust this exact/ }).check();
-  await page.getByRole("button", { name: "Install", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Connect your account" })).toBeVisible();
-  expect(posts(m, "/install")).toHaveLength(1);
+  await localPick(page, false);
+  const install = page.getByRole("button", { name: "Install from manifest" });
+  const trust = page.getByRole("checkbox", { name: /I trust this exact/ });
+  await expect(install).toBeDisabled();
+  await trust.check();
+  await expect(install).toBeEnabled();
+  // Editing the manifest takes the tick back: it covered the text on screen, not this one.
+  await page.getByLabel("Manifest and recipe JSON").fill(`${JSON.stringify(REVIEW.entry)} `);
+  await expect(trust).not.toBeChecked();
+  await expect(install).toBeDisabled();
+  await trust.check();
+  await install.click();
+  await expect(readyHeading(page)).toBeVisible();
+  expect(paths(m)).toEqual(CHAIN);
   expect(posts(m, "/install")[0].body).toMatchObject({ digest: REVIEW.digest, confirm_local: true });
-  await page.getByRole("button", { name: "Continue to verification" }).click();
-  await expect(page.getByRole("button", { name: "Enable agent" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Verify installation" }).click();
-  await expect(page.getByText(/Its source remains local and untrusted/)).toBeVisible();
   expect(posts(m, "/verify")[0].body).toMatchObject({ confirm_effects: true, generation_id: m.gen.id });
-  await page.getByRole("button", { name: "Enable agent" }).click();
-  await expect(page.getByText(/Agent enabled. Your saved defaults/)).toBeVisible();
-  expect(posts(m, "/activate")).toHaveLength(1);
-  expect(posts(m, "/reload")).toHaveLength(1);
+  expect(posts(m, "/activate")[0].body).toMatchObject({ generation_id: m.gen.id, expected_active: null, expected_revision: null });
   await noOverflow(page);
 });
 
@@ -172,33 +183,165 @@ for (const source of ["bundled", "signed"] as const) test(`a ${source} catalog e
   // The bundled catalog's review comes back `source: "bundled"`; Install stayed disabled for it.
   await page.route("**/api/plugins/review", r => r.fulfill({ json: { ...m.gen.review, source } }));
   await page.goto(PATH);
-  await page.getByRole("combobox", { name: "Agent", exact: true }).selectOption("sample-agent");
-  await page.getByRole("button", { name: "Review installation" }).click();
-  await expect(page.getByRole("heading", { name: "Review this installation" })).toBeVisible();
+  await page.getByRole("radio", { name: /Sample agent/ }).check();
   await expect(page.getByRole("checkbox", { name: /I trust this exact/ })).toHaveCount(0);
-  await page.getByRole("button", { name: "Install", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Connect your account" })).toBeVisible();
+  await page.getByRole("button", { name: "Install Sample agent" }).click();
+  await expect(readyHeading(page)).toBeVisible();
   expect(posts(m, "/install")).toHaveLength(1);
   expect(posts(m, "/install")[0].body).toMatchObject({ digest: REVIEW.digest, confirm_local: false });
 });
 
+test("install happy path: pick → Install → one bar → ready, every activation bound to the roster read at the click (#2619)", async ({ page }) => {
+  const m = await fixture(page);
+  m.data.roster_revision = "rev-at-click";
+  await page.goto(PATH);
+  await expect(page.getByRole("heading", { name: "Add an agent" })).toBeVisible();
+  await page.getByRole("radio", { name: /Sample agent/ }).check();
+  // The access is said beside the button that consents to it; the rest waits under Details.
+  await expect(page.getByTestId("setup-access")).toContainText("runs as your account on this host and can use your files and the network");
+  await page.locator("summary", { hasText: "Details" }).click();
+  await expect(page.locator('dl[aria-label="Source and pinned files"]')).toContainText(REVIEW.digest);
+  m.setInstall("running");
+  await page.getByRole("button", { name: "Install Sample agent" }).click();
+  // The bar: no operation ids, no checks table, three phases and one status line.
+  await expect(page.getByRole("heading", { name: "Installing Sample agent" })).toBeVisible();
+  const bar = page.getByRole("progressbar", { name: "Setting up Sample agent" });
+  await expect(bar).toBeVisible();
+  await expect(page.getByTestId("setup-bar")).toContainText("Download");
+  await expect(page.getByTestId("setup-bar")).toContainText("Turn on");
+  await expect(page.getByTestId("setup-status")).toContainText("Downloading…");
+  await expect(page.getByText(/Operation [0-9a-f-]{36}/)).toHaveCount(0);
+  m.data.operations[0].state = "installed";
+  await expect(readyHeading(page)).toBeVisible();
+  await expect(bar).toHaveAttribute("aria-valuenow", "100");
+  await expect(page.getByRole("link", { name: "Start a session" })).toHaveAttribute("href", "/new");
+  expect(paths(m)).toEqual(CHAIN);
+  expect(posts(m, "/activate")[0].body).toMatchObject({ generation_id: m.gen.id, expected_active: null, expected_revision: "rev-at-click" });
+  expect(m.sockets).toEqual([]);
+  await noOverflow(page);
+});
+
+test("a failed check offers Sign in; once signed in, setup checks and turns on by itself (#2619)", async ({ page }) => {
+  const m = await fixture(page, true);
+  m.setVerify(false);
+  await page.routeWebSocket(/\/ws\/plugins\/signin\//, ws => {
+    m.sockets.push(ws.url());
+    const current = m.data.operations.find(o => ws.url().endsWith(o.id))!;
+    current.state = "running";
+    ws.send(Buffer.from("Open https://example.com/device and enter the code\r\n"));
+    setTimeout(() => { current.state = "complete"; m.setVerify(true); void ws.close({ code: 4409 }); }, 500);
+  });
+  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
+  await expect(page.getByRole("heading", { name: "Finish setting up Sample agent" })).toBeVisible();
+  await page.getByRole("button", { name: "Finish setup", exact: true }).click();
+  await expect(failedHeading(page)).toBeVisible();
+  await expect(page.getByText(/If Sample agent isn’t signed in on this host yet/)).toBeVisible();
+  // The bar stops red at Check, with the failing check's own message.
+  await expect(page.getByTestId("setup-status")).toContainText("Vendor account is unavailable.");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to Sample agent" })).toBeVisible();
+  await expect.poll(() => m.sockets.length).toBe(1);
+  await expect(readyHeading(page)).toBeVisible({ timeout: 10_000 });
+  expect(paths(m)).toEqual(["/api/plugins/verify", "/api/plugins/signin", "/api/plugins/verify", "/api/plugins/activate", "/api/plugins/reload"]);
+  expect(posts(m, "/activate")[0].body).toMatchObject({ generation_id: GEN, expected_active: null, expected_revision: null });
+});
+
+test("a failed check, Try again, passes and turns on (#2619)", async ({ page }) => {
+  const m = await fixture(page, true);
+  m.setVerify(false);
+  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
+  await page.getByRole("button", { name: "Finish setup", exact: true }).click();
+  await expect(failedHeading(page)).toBeVisible();
+  await expect(page.getByText("Nothing was changed. Your sessions and sign-ins are as they were.")).toBeVisible();
+  // Each check and its message, folded.
+  await page.locator("summary", { hasText: "What went wrong" }).click();
+  const resume = page.getByRole("listitem").filter({ hasText: /^resume/ });
+  await expect(resume).toContainText("Failed");
+  await expect(page.getByRole("listitem").filter({ hasText: /^binary/ })).toContainText("Passed");
+  for (const name of ["Try again", "Sign in"]) {
+    expect((await page.getByRole("button", { name, exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  }
+  m.setVerify(true);
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(readyHeading(page)).toBeVisible();
+  expect(paths(m)).toEqual(["/api/plugins/verify", "/api/plugins/verify", "/api/plugins/activate", "/api/plugins/reload"]);
+  await noOverflow(page);
+});
+
+test("a chat agent's failed check offers its endpoint: correct it, Try again, and it turns on (#2619)", async ({ page }) => {
+  const m = await fixture(page, true);
+  m.gen.review.entry.manifest.runtime = { kind: "chat" };
+  m.setVerify(false);
+  let ep = { base_url: "https://wrong.test/v1", model: "sample", api_key_set: true, configured: true,
+    context_window: 32768, max_output_tokens: 4096, request_timeout: null, tools: "none" };
+  const patched: string[] = [];
+  await page.route("**/generations/*/endpoint", r => {
+    if (r.request().method() === "PATCH") {
+      patched.push(new URL(r.request().url()).pathname);
+      const patch = r.request().postDataJSON(); delete patch.api_key;
+      ep = { ...ep, ...patch }; m.gen.verification = null;
+    }
+    return r.fulfill({ json: ep });
+  });
+  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(failedHeading(page)).toBeVisible();
+  // The failed check leaves the endpoint editable right here: Try again alone would repeat it.
+  await expect(page.getByText(/If its endpoint is wrong, correct it below/)).toBeVisible();
+  await page.getByLabel("Base URL").fill("https://right.test/v1");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved — run verification before enabling this installation.")).toBeVisible();
+  expect(patched).toEqual([expect.stringContaining(`/generations/${GEN}/endpoint`)]);
+  m.setVerify(true);
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(readyHeading(page)).toBeVisible();
+  expect(paths(m)).toEqual(["/api/plugins/verify", "/api/plugins/verify", "/api/plugins/activate", "/api/plugins/reload"]);
+  expect(posts(m, "/verify").map(w => w.body.generation_id)).toEqual([GEN, GEN]);
+  expect(ep.base_url).toBe("https://right.test/v1");
+});
+
+test("a disabled agent's own copy whose check fails can sign in again, then checks and turns on (#2619)", async ({ page }) => {
+  const m = await fixture(page, true);
+  // Disabling keeps the active pointer; the server refuses sign-in only while it is also enabled.
+  Object.assign(m.data.plugins[0], { active: GEN, enabled: false });
+  m.setVerify(false);
+  await page.routeWebSocket(/\/ws\/plugins\/signin\//, ws => {
+    m.sockets.push(ws.url());
+    const current = m.data.operations.find(o => ws.url().endsWith(o.id))!;
+    current.state = "running";
+    ws.send(Buffer.from("Open https://example.com/device and enter the code\r\n"));
+    setTimeout(() => { current.state = "complete"; m.setVerify(true); void ws.close({ code: 4409 }); }, 500);
+  });
+  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
+  await page.getByRole("button", { name: "Finish setup", exact: true }).click();
+  await expect(failedHeading(page)).toBeVisible();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to Sample agent" })).toBeVisible();
+  await expect(readyHeading(page)).toBeVisible({ timeout: 10_000 });
+  expect(paths(m)).toEqual(["/api/plugins/verify", "/api/plugins/signin", "/api/plugins/verify", "/api/plugins/activate", "/api/plugins/reload"]);
+  expect(posts(m, "/activate")[0].body).toMatchObject({ generation_id: GEN, expected_active: GEN });
+});
+
 test("lost install response and page reload read the same operation without replay", async ({ page }) => {
   const m = await fixture(page); m.setInstall("running", true);
-  await localReview(page);
-  await page.getByRole("checkbox", { name: /I trust this exact/ }).check();
-  await page.getByRole("button", { name: "Install", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Check operation status" })).toBeVisible();
+  await page.goto(PATH);
+  await page.getByRole("radio", { name: /Sample agent/ }).check();
+  await page.getByRole("button", { name: "Install Sample agent" }).click();
+  await expect(page.getByRole("button", { name: "Check status" })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("heading", { name: "install · running" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Installing Sample agent" })).toBeVisible();
+  await expect(page.getByTestId("setup-status")).toContainText("Downloading…");
   expect(posts(m, "/install")).toHaveLength(1);
-  await page.getByRole("link", { name: "Cancel", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("server operation continues");
+  await page.getByRole("link", { name: "Back to agents", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("nothing is turned on");
   await page.getByRole("button", { name: "Leave setup", exact: true }).click();
   await page.getByRole("link", { name: "View operation" }).click();
-  await expect(page.getByRole("heading", { name: "install · running" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Installing Sample agent" })).toBeVisible();
   m.data.operations[0].state = "installed";
-  await expect(page.getByRole("heading", { name: "Connect your account" })).toBeVisible();
+  // A read-back never continues on its own: Finish setup is the operator's click.
+  await expect(page.getByRole("heading", { name: "Finish setting up Sample agent" })).toBeVisible();
   expect(posts(m, "/install")).toHaveLength(1);
+  expect(posts(m, "/verify")).toHaveLength(0);
 });
 
 test("failed verification cannot enable and reload pins an older generation", async ({ page }) => {
@@ -206,12 +349,12 @@ test("failed verification cannot enable and reload pins an older generation", as
   m.data.plugins[0].generations!.push({ ...generation(), id: "newer-candidate" });
   m.data.plugins[0].candidate = "newer-candidate";
   await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Continue to verification" }).click();
-  await page.getByRole("button", { name: "Verify installation" }).click();
-  await expect(page.getByRole("heading", { name: "verify · failed" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Enable agent" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Finish setup", exact: true }).click();
+  await expect(failedHeading(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Finish setup", exact: true })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "verify · failed" })).toBeVisible();
+  await expect(failedHeading(page)).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("generation")).toBe(GEN);
   expect(posts(m, "/verify")[0].body.generation_id).toBe(GEN);
   expect(posts(m, "/verify")).toHaveLength(1);
   expect(posts(m, "/activate")).toHaveLength(0);
@@ -221,52 +364,59 @@ for (const signinKind of ["cli-subcommand", "auth-login", "interactive"]) {
 test(`temporary ${signinKind} sign-in opens once and closing it never reconnects or persists terminal bytes`, async ({ page }) => {
   const m = await fixture(page, true);
   m.gen.review.entry.manifest.signin = { kind: signinKind };
-  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+  await signinPanel(page);
   await expect.poll(() => m.sockets.length).toBe(1);
-  await page.getByRole("button", { name: "Close sign-in terminal" }).click();
-  await expect(page.getByRole("heading", { name: "signin · interrupted" })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel sign-in" }).click();
+  await expect(failedHeading(page)).toBeVisible();
+  await expect(page.getByTestId("setup-status")).toContainText("Sign-in didn’t finish.");
   await page.reload();
-  await expect(page.getByRole("heading", { name: "signin · interrupted" })).toBeVisible();
+  await expect(failedHeading(page)).toBeVisible();
   expect(m.sockets).toHaveLength(1);
   expect(posts(m, "/signin")).toHaveLength(1);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("ephemeral-secret-marker");
 });
 }
 
-test("an agent whose providers live on its settings page has no Sign in step (#2591)", async ({ page }) => {
+
+test("an agent whose providers live on its settings page is never offered Sign in (#2591)", async ({ page }) => {
   const m = await fixture(page, true);
   delete m.gen.review.entry.manifest.signin;
   m.gen.review.entry.manifest.providers = { kind: "opencode2-serve" };
+  m.setVerify(false);
   await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await expect(page.getByRole("heading", { name: "Verify the installation" })).toBeVisible();
   await expect(page.getByTestId("setup-providers-later")).toContainText("connect providers on its page in Settings → Agents");
-  await expect(page.getByRole("button", { name: "Start sign-in", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Back to account setup" })).toHaveCount(0);
-  // Four steps, Verify the third: the rail (desktop) and the progress line (phone) both lack Sign in.
-  await expect(page.getByText("Step 3 / 4 // Verify")).toHaveCount(1);
-  await page.getByRole("button", { name: "Verify installation" }).click();
-  await expect.poll(() => posts(m, "/verify").length).toBe(1);
+  await page.getByRole("button", { name: "Finish setup", exact: true }).click();
+  await expect(failedHeading(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
+  m.setVerify(true);
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(readyHeading(page)).toBeVisible();
+  await expect(page.getByTestId("setup-providers-later")).toBeVisible();
   expect(posts(m, "/signin")).toHaveLength(0);
+  // No step rail and no step counter: one bar.
+  await expect(page.getByTestId("wizard-progress")).toHaveCount(0);
   await noOverflow(page);
 });
 
-test("an agent with no sign-in command but no providers keeps its Sign in step (#2591)", async ({ page }) => {
+test("an agent with no sign-in command checks with the host's login and is never offered Sign in", async ({ page }) => {
   const m = await fixture(page, true);
   delete m.gen.review.entry.manifest.signin;
-  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await expect(page.getByRole("heading", { name: "Connect your account" })).toBeVisible();
-  await expect(page.getByText("This manifest has no separate sign-in command.")).toBeVisible();
-  await expect(page.getByText("Step 3 / 5 // Sign in")).toHaveCount(1);
+  m.setVerify(false);
+  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}&step=signin`);
+  // Its sign-in link has nothing to open: the same copy, on Finish setup.
+  await expect(page.getByRole("heading", { name: "Finish setting up Sample agent" })).toBeVisible();
+  await page.getByRole("button", { name: "Finish setup", exact: true }).click();
+  await expect(failedHeading(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("setup-providers-later")).toHaveCount(0);
+  expect(posts(m, "/signin")).toHaveLength(0);
 });
 
 test("the sign-in terminal forwards a pasted vendor code as terminal input", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const m = await fixture(page, true);
   m.gen.review.entry.manifest.signin = { kind: "cli-subcommand", subcommand: "login" };
-  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+  await signinPanel(page);
   await expect.poll(() => m.sockets.length).toBe(1);
   // #2106: the terminal is behind "Show as terminal"; the text view is the default.
   await page.getByRole("button", { name: "Show as terminal" }).click();
@@ -298,8 +448,7 @@ test("a failed sign-in keeps the vendor's last screen, opens its link and sends 
       }
     });
   });
-  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+  await signinPanel(page);
   const open = page.getByRole("link", { name: /Sign in at claude\.com/ });
   await expect(open).toHaveAttribute("href", url);
   await expect(open).toHaveAttribute("rel", /noopener/);
@@ -331,8 +480,7 @@ test("a sign-in survives a lost connection: the terminal reattaches and keeps it
     }
     ws.onMessage(msg => { if (typeof msg !== "string") own.push(new TextDecoder().decode(msg as ArrayBuffer)); });
   });
-  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+  await signinPanel(page);
   const terminal = page.getByRole("log", { name: "Sign-in output" });
   await expect(terminal).toContainText("paste the code");
   await expect(terminal).toContainText("Printed while you were away.");
@@ -359,12 +507,11 @@ test("closing the sign-in terminal while it reconnects ends the sign-in on the s
       setTimeout(() => void ws.close({ code: 1001, reason: "going away" }), 300);
     } else void ws.close({ code: 4423 }); // still held elsewhere: the terminal stays between sockets
   });
-  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+  await signinPanel(page);
   await expect(page.getByTestId("signin-reconnecting")).toBeVisible();
   const op = m.data.operations.find(o => o.kind === "signin")!;
   expect(posts(m, "/cancel")).toHaveLength(0);
-  await page.getByRole("button", { name: "Close sign-in terminal" }).click();
+  await page.getByRole("button", { name: "Cancel sign-in" }).click();
   await expect.poll(() => posts(m, "/cancel").map(w => w.path)).toEqual([`/api/plugins/operations/${op.id}/cancel`]);
 });
 
@@ -379,12 +526,11 @@ test("closing the sign-in terminal while a reconnect is still being refused ends
       setTimeout(() => void ws.close({ code: 1001, reason: "going away" }), 300);
     } else setTimeout(() => void ws.close({ code: 4423 }), 10_000); // open, not the owner yet
   });
-  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+  await signinPanel(page);
   await expect.poll(() => n).toBe(2); // the reconnect's socket exists and is not the owner
   const op = m.data.operations.find(o => o.kind === "signin")!;
   expect(posts(m, "/cancel")).toHaveLength(0);
-  await page.getByRole("button", { name: "Close sign-in terminal" }).click();
+  await page.getByRole("button", { name: "Cancel sign-in" }).click();
   await expect.poll(() => posts(m, "/cancel").map(w => w.path)).toEqual([`/api/plugins/operations/${op.id}/cancel`]);
 });
 
@@ -397,12 +543,11 @@ test("a sign-in that ended sends no cancel when its terminal is closed", async (
     current.state = "complete";
     setTimeout(() => void ws.close({ code: 1000 }), 200);
   });
-  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
-  // A completed sign-in moves setup on to verification, which unmounts the terminal; closing it,
-  // where it is still shown, is the same unmount. Neither may cancel a finished operation.
+  await signinPanel(page);
+  // A completed sign-in closes its panel, which unmounts the terminal; cancelling it, where it is
+  // still shown, is the same unmount. Neither may cancel a finished operation.
   await page.waitForTimeout(1500);
-  const close = page.getByRole("button", { name: "Close sign-in terminal" });
+  const close = page.getByRole("button", { name: "Cancel sign-in" });
   if (await close.isVisible()) await close.click();
   await page.waitForTimeout(500);
   expect(posts(m, "/cancel")).toHaveLength(0);
@@ -446,30 +591,30 @@ for (const theme of ["dark", "light"]) {
     await page.getByLabel("Search agents").fill("nothing-matches");
     await expect(page.getByText("No agents match these filters.")).toBeVisible();
     await shot("empty");
-    await localReview(page);
-    await page.getByText("Source and pinned digests").click();
-    await shot("review");
-    await page.getByRole("checkbox", { name: /I trust this exact/ }).check();
+    // #2619: pick → one bar (Download · Check · Turn on) → error / sign in → ready.
+    await page.goto(PATH);
+    await page.getByRole("radio", { name: /Sample agent/ }).check();
+    await page.locator("summary", { hasText: "Details" }).click();
+    await shot("pick");
     m.setInstall("running");
-    await page.getByRole("button", { name: "Install", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "install · running" })).toBeVisible();
+    await page.getByRole("button", { name: "Install Sample agent" }).click();
+    await expect(page.getByRole("heading", { name: "Installing Sample agent" })).toBeVisible();
     await shot("running");
-    m.data.operations[0].state = "installed";
-    await expect(page.getByRole("heading", { name: "Connect your account" })).toBeVisible();
-    await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
-    await expect.poll(() => m.sockets.length).toBe(1);
-    await shot("signin");
-    await page.getByRole("button", { name: "Close sign-in terminal" }).click();
-    await expect(page.getByRole("heading", { name: "signin · interrupted" })).toBeVisible();
-    await page.getByRole("button", { name: "Continue to verification" }).click();
     m.setVerify(false);
-    await page.getByRole("button", { name: "Verify installation" }).click();
-    await expect(page.getByRole("heading", { name: "verify · failed" })).toBeVisible();
+    m.data.operations[0].state = "installed";
+    await expect(failedHeading(page)).toBeVisible();
+    await page.locator("summary", { hasText: "What went wrong" }).click();
     await shot("failure");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect.poll(() => m.sockets.length).toBe(1);
+    await expect(page.getByRole("heading", { name: "Sign in to Sample agent" })).toBeVisible();
+    await shot("signin");
+    await page.getByRole("button", { name: "Cancel sign-in" }).click();
+    await expect(failedHeading(page)).toBeVisible();
     m.setVerify(true);
-    await page.getByRole("button", { name: "Run verification again" }).click();
-    await expect(page.getByRole("button", { name: "Enable agent" })).toBeVisible();
-    await shot("verify");
+    await page.getByRole("button", { name: "Try again", exact: true }).click();
+    await expect(readyHeading(page)).toBeVisible();
+    await shot("ready");
   });
 }
 
@@ -509,50 +654,62 @@ test("setup controls retain touch size, keyboard order and wrapped sources at 32
     await expect(page.getByRole("button", { name, exact: true })).toBeFocused();
   }
   await noOverflow(page);
-  await localReview(page);
-  await expect(page.getByRole("heading", { name: "Review this installation" })).toBeFocused();
-  await page.keyboard.press("Tab");
-  const details = page.getByText("Source and pinned digests", { exact: true });
-  await expect(details).toBeFocused();
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Tab");
-  const consent = page.getByRole("checkbox", { name: /I trust this exact/ });
-  await expect(consent).toBeFocused();
-  const label = consent.locator("..");
-  expect((await label.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  // #2619: the pick screen — a card is one radio, picked from the keyboard; then Details, Install, Cancel.
+  await page.goto(PATH);
+  await expect(page.getByRole("heading", { name: "Add an agent" })).toBeVisible();
+  const radio = page.getByRole("radio", { name: /Sample agent/ });
+  await radio.focus();
   await page.keyboard.press("Space");
-  await expect(consent).toBeChecked();
+  await expect(radio).toBeChecked();
+  const card = radio.locator("..");
+  expect((await card.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  await page.keyboard.press("Tab");
+  const details = page.locator("summary", { hasText: "Details" });
+  await expect(details).toBeFocused();
+  expect((await details.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  await page.keyboard.press("Tab");
+  const install = page.getByRole("button", { name: "Install Sample agent" });
+  await expect(install).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Cancel", exact: true })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Install", exact: true })).toBeFocused();
-  const panel = page.getByRole("region", { name: "Reviewed installation" });
-  expect(await panel.locator("p, dd").evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1))).toBe(true);
+  for (const target of [install, page.getByRole("link", { name: "Cancel", exact: true })]) {
+    const box = (await target.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+    expect(box.x + box.width).toBeLessThanOrEqual(321);
+  }
+  await details.click();
+  expect(await page.locator('dl[aria-label="Source and pinned files"]').locator("dd")
+    .evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1))).toBe(true);
+  await noOverflow(page);
+  // The bar has no motion of its own: nothing animates or transitions in it.
+  await install.click();
+  await expect(readyHeading(page)).toBeVisible();
   expect(await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches)).toBe(true);
-  const progress = page.getByTestId("wizard-progress");
-  expect(await progress.evaluate(node => [node, ...node.querySelectorAll("*")].every(n => {
+  const bar = page.getByTestId("setup-bar");
+  expect(await bar.evaluate(node => [node, ...node.querySelectorAll("*")].every(n => {
     const style = getComputedStyle(n);
     return style.animationName === "none" && style.transitionDuration.split(",").every(v => parseFloat(v) <= .01);
   }))).toBe(true);
+  for (const target of [page.getByRole("link", { name: "Start a session" }), page.getByRole("link", { name: "Back to agents" })]) {
+    expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  }
   await noOverflow(page);
 });
 
-
-test("definite install rejection returns to a fresh review while a lost response retains its ID", async ({ page }) => {
+test("definite install rejection returns to a fresh pick while a lost response retains its ID", async ({ page }) => {
   const m = await fixture(page);
   m.rejectNext("install", "The review expired; review this installation again.");
-  await localReview(page);
-  await page.getByRole("checkbox", { name: /I trust this exact/ }).check();
-  await page.getByRole("button", { name: "Install", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Choose an agent" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Check operation status" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Review installation" }).click();
+  await localPick(page);
+  await page.getByRole("button", { name: "Install from manifest" }).click();
+  await expect(page.getByRole("heading", { name: "Add an agent" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "The review expired" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check status" })).toHaveCount(0);
+  // The trust tick was spent on the refused attempt: a new one needs a fresh tick.
+  await page.locator("summary", { hasText: "Details" }).click();
   await expect(page.getByRole("checkbox", { name: /I trust this exact/ })).not.toBeChecked();
   await page.getByRole("checkbox", { name: /I trust this exact/ }).check();
-  await page.getByRole("button", { name: "Install", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Connect your account" })).toBeVisible();
+  await page.getByRole("button", { name: "Install from manifest" }).click();
+  await expect(readyHeading(page)).toBeVisible();
   expect(posts(m, "/install")).toHaveLength(2);
 });
 
@@ -560,13 +717,13 @@ test("a rejected verification can be retried without leaving setup", async ({ pa
   const m = await fixture(page, true);
   m.rejectNext("verify", "another plugin operation is busy");
   await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Continue to verification" }).click();
-  await page.getByRole("button", { name: "Verify installation" }).click();
-  await expect(page.getByRole("button", { name: "Check operation status" })).toHaveCount(0);
-  // Reconciled generation is still unverified and can be prepared again.
-  await page.getByRole("button", { name: "Continue to verification" }).click();
-  await page.getByRole("button", { name: "Verify installation" }).click();
-  await expect(page.getByRole("button", { name: "Enable agent" })).toBeVisible();
+  await page.getByRole("button", { name: "Finish setup", exact: true }).click();
+  await expect(failedHeading(page)).toBeVisible();
+  await expect(page.getByTestId("setup-status")).toContainText("another plugin operation is busy");
+  await expect(page.getByRole("button", { name: "Check status" })).toHaveCount(0);
+  // The reconciled copy is still unverified: Try again checks it again.
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(readyHeading(page)).toBeVisible();
   expect(posts(m, "/verify")).toHaveLength(2);
 });
 
@@ -647,10 +804,11 @@ for (const kind of ["disable", "remove"] as const) test(`a missing ${kind} requi
   expect(fresh.request_id).not.toBe(previous.request_id);
 });
 
-test("saving a verified candidate endpoint clears the verdict before enable", async ({ page }) => {
+test("saving a verified candidate endpoint clears the verdict before turning on", async ({ page }) => {
   const m = await fixture(page, true);
   m.gen.review.entry.manifest.runtime = { kind: "chat" };
   m.gen.required_checks = ["endpoint"];
+  m.gen.verification = { digest: m.gen.review.digest, checked_at: 2, results: [{ check: "endpoint", passed: true, detail: "Answered." }] };
   let ep = { base_url: "https://one.test/v1", model: "sample", api_key_set: true, configured: true,
     context_window: 32768, max_output_tokens: 4096, request_timeout: null, tools: "none" };
   await page.route("**/generations/*/endpoint", r => {
@@ -661,28 +819,26 @@ test("saving a verified candidate endpoint clears the verdict before enable", as
     return r.fulfill({ json: ep });
   });
   await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Continue to verification" }).click();
-  await page.getByRole("button", { name: "Verify installation" }).click();
-  await expect(page.getByRole("button", { name: "Enable agent" })).toBeVisible();
-  await page.getByRole("button", { name: "Back to account setup" }).click();
+  // Verified: one Finish setup turns it on — unless the endpoint changes first.
+  await expect(page.getByRole("button", { name: "Finish setup", exact: true })).toBeEnabled();
   await page.getByLabel("Base URL").fill("https://two.test/v1");
   await page.getByLabel("API key", { exact: true }).fill("a-new-test-key");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved — run verification before enabling this installation.")).toBeVisible();
-  await page.getByRole("button", { name: "Continue to verification" }).click();
-  await expect(page.getByRole("button", { name: "Enable agent" })).toHaveCount(0);
-  await expect(page.getByText("All required checks passed", { exact: false })).toHaveCount(0);
+  // The saved endpoint needs its own check: Continue runs it before anything turns on.
+  await expect(page.getByRole("button", { name: "Finish setup", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
+  expect(posts(m, "/activate")).toHaveLength(0);
 });
 
-
 for (const staged of [false, true]) {
-  test(`confirmed missing operation on reload recovers ${staged ? "the candidate" : "installation review"}`, async ({ page }) => {
+  test(`confirmed missing operation on reload recovers ${staged ? "the candidate" : "the pick"}`, async ({ page }) => {
     const m = await fixture(page, staged);
     const query = new URLSearchParams({ plugin: "sample-agent", operation: crypto.randomUUID(), ...(staged ? { generation: GEN } : {}) });
     await page.goto(`${PATH}?${query}`);
-    await expect(page.getByRole("button", { name: "Check operation status" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Check status" })).toHaveCount(0);
     await expect.poll(() => new URL(page.url()).searchParams.has("operation")).toBe(false);
-    await expect(page.getByRole("button", { name: staged ? "Continue to verification" : "Review installation" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: staged ? "Try again" : "Install Sample agent", exact: true })).toBeEnabled();
     expect(new URL(page.url()).searchParams.get("generation")).toBe(staged ? GEN : null);
     expect(m.writes).toHaveLength(0);
   });
@@ -703,19 +859,17 @@ for (const kind of ["install", "verify"] as const) {
         json: { detail: confirmedMissing ? "plugin operation not found" : "temporarily unavailable" } });
     });
     if (kind === "install") {
-      await localReview(page);
-      await page.getByRole("checkbox", { name: /I trust this exact/ }).check();
-      await page.getByRole("button", { name: "Install", exact: true }).click();
+      await localPick(page);
+      await page.getByRole("button", { name: "Install from manifest" }).click();
     } else {
       await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-      await page.getByRole("button", { name: "Continue to verification" }).click();
-      await page.getByRole("button", { name: "Verify installation" }).click();
+      await page.getByRole("button", { name: "Finish setup", exact: true }).click();
     }
-    const check = page.getByRole("button", { name: "Check operation status" });
+    const check = page.getByRole("button", { name: "Check status" });
     await expect(check).toBeEnabled();
     const first = new URL(page.url()).searchParams.get("operation");
     await check.click();
-    await expect(page.getByRole("alert")).toContainText("temporarily unavailable");
+    await expect(page.getByRole("alert").filter({ hasText: "temporarily unavailable" })).toBeVisible();
     expect(new URL(page.url()).searchParams.get("operation")).toBe(first);
     await expect(check).toBeEnabled();
     confirmedMissing = true;
@@ -724,18 +878,16 @@ for (const kind of ["install", "verify"] as const) {
     expect(new URL(page.url()).searchParams.has("operation")).toBe(false);
     expect(attempts).toHaveLength(1);
     if (kind === "install") {
-      await page.getByRole("button", { name: "Review installation" }).click();
+      await page.locator("summary", { hasText: "Details" }).click();
       await expect(page.getByRole("checkbox", { name: /I trust this exact/ })).not.toBeChecked();
       await page.getByRole("checkbox", { name: /I trust this exact/ }).check();
-      await page.getByRole("button", { name: "Install", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Connect your account" })).toBeVisible();
+      await page.getByRole("button", { name: "Install from manifest" }).click();
     } else {
       expect(new URL(page.url()).searchParams.get("generation")).toBe(GEN);
-      await page.getByRole("button", { name: "Continue to verification" }).click();
-      await page.getByRole("button", { name: "Verify installation" }).click();
-      await expect(page.getByRole("button", { name: "Enable agent" })).toBeVisible();
-      expect(attempts[1].generation_id).toBe(GEN);
+      await page.getByRole("button", { name: "Try again", exact: true }).click();
     }
+    await expect(readyHeading(page)).toBeVisible();
+    if (kind === "verify") expect(attempts[1].generation_id).toBe(GEN);
     expect(attempts).toHaveLength(2);
     expect(attempts[1].request_id).not.toBe(attempts[0].request_id);
   });
@@ -773,11 +925,11 @@ for (const theme of ["dark", "light"]) {
     await candidatePanel.locator("summary").click();
     // ONE primary action in the header — the worst state's (#1408): the pending candidate.
     const header = page.locator("section", { has: page.getByRole("heading", { name: "Sample agent" }) }).first();
-    await expect(header.getByRole("link", { name: "Continue setup" })).toBeVisible();
+    await expect(header.getByRole("link", { name: "Finish setup" })).toBeVisible();
     // The catalog is the roster's business now, not repeated on every agent.
     await expect(page.getByRole("region", { name: "Public agent catalog" })).toHaveCount(0);
     expect(m.writes).toHaveLength(0);
-    for (const control of [header.getByRole("link", { name: "Continue setup" }), page.getByTestId("agent-menu"), activePanel.locator("summary"), candidatePanel.locator("summary")]) {
+    for (const control of [header.getByRole("link", { name: "Finish setup" }), page.getByTestId("agent-menu"), activePanel.locator("summary"), candidatePanel.locator("summary")]) {
       expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
       expect((await control.boundingBox())!.height).toBeLessThanOrEqual(60);
     }
@@ -794,8 +946,8 @@ for (const theme of ["dark", "light"]) {
     await menu(page, "Remove…");
     await page.keyboard.press("Escape");
     expect(posts(m, "/remove")).toHaveLength(0);
-    await header.getByRole("link", { name: "Continue setup" }).click();
-    await expect(page.getByRole("button", { name: "Continue to verification" })).toBeVisible();
+    await header.getByRole("link", { name: "Finish setup" }).click();
+    await expect(page.getByRole("button", { name: "Finish setup", exact: true })).toBeVisible();
     expect(new URL(page.url()).searchParams.get("generation")).toBe(GEN);
   });
 }
@@ -806,7 +958,7 @@ test("agent detail retains a saved candidate when no live engine exists", async 
   await page.goto("/settings/agents");
   await page.getByRole("link", { name: "Details for Sample agent" }).click();
   await expect(page.getByLabel("Candidate installation").getByTestId("installation-summary")).toContainText("1.2.3");
-  await expect(page.getByRole("link", { name: "Continue setup" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Finish setup" })).toBeVisible();
   await page.getByTestId("agent-menu").click();
   await expect(menuItem(page, "Remove…")).toBeVisible();
 });
@@ -825,26 +977,32 @@ test("an activated API endpoint stays read-only after disabling", async ({ page 
   await expect(page.getByText("This installation’s endpoint is fixed after activation.", { exact: false })).toBeVisible();
   await expect(page.getByLabel("Base URL")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Continue to verification" }).click();
-  await expect(page.getByRole("button", { name: "Verify installation" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
   expect(m.writes).toHaveLength(0);
 });
 
-test("step=signin opens a verified waiting copy at its sign-in step, never the active one", async ({ page }) => {
+test("step=signin opens a verified waiting copy on its sign-in panel, never the active one", async ({ page }) => {
   const m = await fixture(page, true);
   m.gen.verification = { digest: m.gen.review.digest, checked_at: 1790852400,
     results: m.gen.required_checks.map(check => ({ check, passed: true, detail: "Passed." })) };
-  // Plain: a verified copy opens at Enable.
+  // Plain: a verified copy opens on its one Finish setup (turn on).
   await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await expect(page.getByRole("heading", { name: "Ready to enable" })).toBeVisible();
-  // A Sign in link: the same copy opens at its sign-in.
+  await expect(page.getByRole("heading", { name: "Finish setting up Sample agent" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Finish setup", exact: true })).toBeVisible();
+  // A Sign in link: the same copy opens on its sign-in panel, which starts nothing by itself.
   await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}&step=signin`);
-  await expect(page.getByRole("heading", { name: "Connect your account" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Sample agent" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start sign-in", exact: true })).toBeVisible();
-  // Sign-in never runs on the active generation, so the intent is ignored there.
+  // Sign-in never runs on the enabled, active generation, so the intent is ignored there.
   Object.assign(m.data.plugins[0], { active: GEN, enabled: true });
   await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}&step=signin`);
+  await expect(readyHeading(page)).toBeVisible();
   await expect(page.getByRole("button", { name: "Start sign-in", exact: true })).toHaveCount(0);
+  // Disabled, the same generation can sign in again (the server's own rule).
+  m.data.plugins[0].enabled = false;
+  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}&step=signin`);
+  await expect(page.getByRole("heading", { name: "Sign in to Sample agent" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start sign-in", exact: true })).toBeVisible();
   expect(m.writes).toHaveLength(0);
 });
 
@@ -854,9 +1012,9 @@ test("reopening an enabled installation does not offer re-verification", async (
     results: m.gen.required_checks.map(check => ({ check, passed: true, detail: "Passed." })) };
   Object.assign(m.data.plugins[0], { active: GEN, enabled: true });
   await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await expect(page.getByText("Agent enabled. Your saved defaults and budgets are unchanged.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Run verification again" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Back to account setup" })).toHaveCount(0);
+  await expect(readyHeading(page)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Back to agents" })).toBeVisible();
+  for (const name of ["Try again", "Finish setup", "Sign in"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   expect(m.writes).toHaveLength(0);
 });
 
@@ -869,7 +1027,7 @@ for (const kind of ["review", "install", "signin", "verify", "activate"] as cons
     if (kind === "activate") m.gen.verification = { digest: REVIEW.digest, checked_at: 2,
       results: m.gen.required_checks.map(check => ({ check, passed: true, detail: "Passed" })) };
     const target = `${PATH}?plugin=sample-agent&generation=older-candidate`;
-    const current = `${PATH}?plugin=sample-agent${["review", "install"].includes(kind) ? "" : `&generation=${GEN}`}`;
+    const current = `${PATH}?plugin=sample-agent${["review", "install"].includes(kind) ? "" : `&generation=${GEN}`}${kind === "signin" ? "&step=signin" : ""}`;
     await page.addInitScript(({ target, current }) => {
       history.replaceState({ ...history.state, idx: 0 }, "", target);
       history.pushState({ ...history.state, idx: 1 }, "", current);
@@ -888,20 +1046,19 @@ for (const kind of ["review", "install", "signin", "verify", "activate"] as cons
       } });
     });
     await page.goto(current);
-    if (kind === "install") await page.getByRole("button", { name: "Review installation" }).click();
-    if (kind === "verify") await page.getByRole("button", { name: "Continue to verification" }).click();
-    const action = { review: "Review installation", install: "Install", signin: "Start sign-in", verify: "Verify installation", activate: "Enable agent" }[kind];
+    if (kind === "review" || kind === "install") await page.getByRole("radio", { name: /Sample agent/ }).check();
+    const action = { review: "Install Sample agent", install: "Install Sample agent", signin: "Start sign-in", verify: "Finish setup", activate: "Finish setup" }[kind];
     await page.getByRole("button", { name: action, exact: true }).click();
     await expect.poll(() => requested).toBe(true);
     await page.goBack();
     await expect(page).toHaveURL(new RegExp("generation=older-candidate$"));
-    await expect(page.getByRole("heading", { name: "Older installation 1.2.3" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Finish setting up Older installation" })).toBeVisible();
     const response = page.waitForResponse(r => r.url().endsWith(`/api/plugins/${kind}`) && r.request().method() === "POST");
     release(); await response;
-    await expect(page.getByRole("button", { name: "Continue to verification" })).toBeEnabled();
-    await expect(page.getByRole("heading", { name: "Older installation 1.2.3" })).toBeVisible();
-    await expect(page.getByText(/Agent enabled\. Your saved defaults/)).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "Operation status" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Finish setup", exact: true })).toBeEnabled();
+    await expect(page.getByRole("heading", { name: "Finish setting up Older installation" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /is ready$/ })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: /^(Installing|Setting up) / })).toHaveCount(0);
     expect(m.sockets).toEqual([]);
     expect(posts(m, "/reload")).toHaveLength(0);
   });
@@ -938,18 +1095,24 @@ for (const field of ["Base URL", "API key"]) test(`candidate endpoint discards a
 });
 
 
-test("a disabled agent's page leads back to Enable for that generation (#1416 review)", async ({ page }) => {
+test("a disabled agent's page leads back to Turn on for that generation (#1416 review)", async ({ page }) => {
   const m = await fixture(page, true);
   m.gen.verification = { digest: m.gen.review.digest, checked_at: 1790852400,
     results: m.gen.required_checks.map(check => ({ check, passed: true, detail: "ok" })) };
   Object.assign(m.data.plugins[0], { active: GEN, candidate: GEN, enabled: false, generations: [m.gen] });
+  m.data.roster_revision = "rev-disabled";
   await gotoAgent(page);
   await expect(page.getByText("Disabled", { exact: true }).first()).toBeVisible();
   const enable = page.getByRole("link", { name: "Enable", exact: true });
   await expect(enable).toBeVisible();
   await enable.click();
   expect(new URL(page.url()).searchParams.get("generation")).toBe(GEN);
-  await expect(page.getByRole("button", { name: "Enable agent" })).toBeVisible();
+  // One button: preview read first, then an activation bound to the state read at the click.
+  await expect(page.getByRole("heading", { name: "Turn on Sample agent" })).toBeVisible();
+  await page.getByRole("button", { name: "Turn on Sample agent" }).click();
+  await expect(readyHeading(page)).toBeVisible();
+  expect(paths(m)).toEqual(["/api/plugins/activate", "/api/plugins/reload"]);
+  expect(posts(m, "/activate")[0].body).toMatchObject({ generation_id: GEN, expected_active: GEN, expected_revision: "rev-disabled" });
 });
 
 // #2106: Copilot's `copilot login` (and Codex, Gemini) finishes on a LOOPBACK callback on the
@@ -975,8 +1138,7 @@ async function loopbackSignin(page: Page) {
     ws.send(Buffer.from(`\x1b[1mSigning in to GitHub.com...\x1b[0m\r\n\r\nOpen this URL to authorize GitHub Copilot CLI:\r\n${LOOPBACK_URL}\r\n\x1b[2KWaiting for authorization...`));
     ws.onMessage(msg => { if (typeof msg !== "string") typed.push(new TextDecoder().decode(msg as ArrayBuffer)); });
   });
-  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+  await signinPanel(page);
   return { m, typed, callbacks, refuseNext: (detail: string) => { refuse = detail; } };
 }
 
@@ -1050,8 +1212,7 @@ test("a code pasted into the code field still reaches the vendor; a pasted loopb
     ws.send(Buffer.from("? Select a provider\r\n> Anthropic\r\n  OpenAI\r\n"));
     ws.onMessage(msg => { if (typeof msg !== "string") typed.push(new TextDecoder().decode(msg as ArrayBuffer)); });
   });
-  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+  await signinPanel(page);
   await expect(page.getByRole("log", { name: "Sign-in output" })).toContainText("Select a provider");
   // A menu is answered with keys, not by typing escape sequences.
   await page.getByRole("button", { name: "Arrow down" }).click();
@@ -1080,8 +1241,7 @@ test("a device sign-in shows its one-time code up front, the raw output folded",
     m.data.operations.find(o => ws.url().endsWith(o.id))!.state = "running";
     ws.send(Buffer.from("Follow these steps to sign in with ChatGPT:\r\n\r\n1. Open this link in your browser and sign in to your account\r\n   https://auth.openai.com/codex/device\r\n\r\n2. Enter this one-time code (expires in 15 minutes)\r\n   7XQM-2K9PD\r\n"));
   });
-  await page.goto(`${PATH}?plugin=sample-agent&generation=${GEN}`);
-  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+  await signinPanel(page);
   await expect(page.getByRole("link", { name: /Sign in at auth\.openai\.com/ })).toHaveAttribute("href", "https://auth.openai.com/codex/device");
   await expect(page.getByTestId("signin-device-code")).toContainText("7XQM-2K9PD");
   await expect(page.getByRole("log", { name: "Sign-in output" })).toHaveCount(0);

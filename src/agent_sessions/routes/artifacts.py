@@ -54,12 +54,16 @@ from .. import (
     artifact_store,
     artifacts_mcp,
     auth,
+    brand_html,
     repo_store,
     shares,
 )
 from ..auth import AuthConfig, enforce_origin, session_uid
+from ..workflows import reports as workflow_reports
 
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+#: The list's `source` filter (#2626): what a workflow's run published, or everything else.
+SOURCES = ("workflow", "session")
 VIEW_TTL_S = 12 * 3600
 _VIEW_SALT = "agent-sessions:artifact-view"
 
@@ -522,18 +526,39 @@ def register(
     @app.get("/api/artifacts")
     async def artifacts_list(request: Request, _user: str = Depends(logged_in)) -> JSONResponse:
         q = request.query_params
-        try:
-            since = float(q["since"]) if q.get("since") else None
-            out = await asyncio.to_thread(
-                artifact_store.list_artifacts,
+
+        def read() -> dict:
+            # `source` (#2626): only what a workflow's run published, or only the rest. The filter
+            # is applied before the page is cut, and each row's workflow is read for the whole
+            # page in one batch (`workflows/reports.py`).
+            source = q.get("source") or None
+            if source not in (None, *SOURCES):
+                raise ValueError("bad source")
+            keys = workflow_reports.workflow_sessions() if source else None
+            owners: dict[str, tuple[str, str]] = {}
+            out = artifact_store.list_artifacts(
                 project=q.get("project") or None,
                 session=q.get("session") or None,
                 mission=q.get("mission") or None,
                 kind=q.get("kind") or None,
                 visibility=q.get("visibility") or None,
                 q=q.get("q") or None,
-                since=since,
+                since=float(q["since"]) if q.get("since") else None,
                 cursor=q.get("cursor") or None,
+                made_by=keys if source == "workflow" else None,
+                not_made_by=keys if source == "session" else None,
+                owners=owners,
+            )
+            workflow_reports.annotate(out["items"], owners)
+            return out
+
+        try:
+            out = await asyncio.to_thread(read)
+        except workflow_reports.SourceUnknown:
+            return JSONResponse(
+                {"detail": "Couldn't tell which of these came from a workflow. Try again."},
+                status_code=503,
+                headers=_NO_STORE,
             )
         except (ValueError, artifact_store.ArtifactsUnavailable) as e:
             return _fail(e)
@@ -877,7 +902,7 @@ def register(
                 status_code=307,
                 headers=SANDBOX_HEADERS,
             )
-        return FileResponse(page, headers=_VIEWER_HEADERS)
+        return brand_html.page_response(page, headers=_VIEWER_HEADERS)
 
     @app.get("/artifacts/p/{public_id}")
     async def hosted_public_bare(public_id: str) -> Response:
@@ -957,7 +982,7 @@ def register(
                 status_code=303,
                 headers={**SANDBOX_HEADERS, "Cache-Control": "no-store"},
             )
-        return FileResponse(page, headers=_VIEWER_HEADERS)
+        return brand_html.page_response(page, headers=_VIEWER_HEADERS)
 
     @app.get("/artifacts/o/{token}")
     async def own_view_bare(token: str) -> Response:

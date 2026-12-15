@@ -2555,7 +2555,15 @@ def sweep(now: float | None = None) -> list[str]:
                     or memory_capture.retains_source(cid)
                 ):
                     continue
-                delete(cid)
+                try:
+                    delete(cid)
+                except Exception as exc:  # noqa: BLE001 — retention is housekeeping (#2647)
+                    # A busy memory fence (a long import) failed `GET /api/ask/conversations`
+                    # with a 500, because the list runs this sweep first. What a failed delete
+                    # left (files listed, or memory sources whose conversation is gone, which
+                    # retrieval already checks) is finished by a later sweep or never served.
+                    log.warning("ask retention: %s was not fully removed: %s", cid, exc)
+                    continue
         removed.append(cid)
     # Sidecars whose conversation is gone (a crash between deletes, or an operator delete whose
     # cleanup didn't finish) follow it — but only once that ABSENCE is durable. Under the

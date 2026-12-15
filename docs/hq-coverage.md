@@ -283,6 +283,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Automations: duplicate, delete | POST/DELETE /api/automations* | P4 W |
 | Actions (#2248): the gallery — every action automations can take, what it needs and how many use it (read-only) | GET /api/actions | P4 R (HQ's action tools are #2248 P4) |
 | Automations: a "Call a webhook" action's signing secret (make a new one, shown once) (#2248 P2) | POST /api/automations/{aid}/destination-secret | **never** (a credential) |
+| Automations: "Run a playbook" (#2221 P3): what a project could run (its deployed procedures, the team the pool gives each); clear an item whose last run was interrupted | GET /api/actions/procedures, POST /api/automations/{aid}/ledger/clear | **never** (HQ never authors an unattended start, and "its outcome is unknown, start it again" is the operator's own look) |
 | Webhooks (#2221): list, read (field names and types), rename, delete an unused one | GET/PATCH/DELETE /api/webhooks* | P7 R/W |
 | Webhooks (#2221): create, rotate (the secret is shown once) | POST /api/webhooks, POST /api/webhooks/{wid}/rotate | **never** (a credential) |
 | Automations: pause, resume, turn off, run now | POST …/pause, …/resume, …/disable, …/run | P4 W (run now starts agents) |
@@ -379,6 +380,7 @@ POST   /api/2fa/disable                                                         
 POST   /api/2fa/enroll                                                            never  # credentials
 POST   /api/2fa/recovery-codes                                                    never  # credentials
 GET    /api/actions                                                               P4  # read: the action gallery (#2248 P1); HQ's action tools are #2248 P4
+GET    /api/actions/procedures                                                    never  # the Run a playbook picker (#2221 P3): HQ never authors an unattended start
 GET    /api/actions/scripts                                                       never  # the Run a script picker (#2248 P3): HQ never authors a command or picks a script
 PATCH  /api/agents/budgets                                                        P2
 GET    /api/agent-accounts                                                         P2  # read: pools, labels and health, never a path (#1820, HQ is its P5)
@@ -456,6 +458,7 @@ POST   /api/automations/{aid}/pause                                             
 POST   /api/automations/{aid}/resume                                              P4
 POST   /api/automations/{aid}/run                                                 have  # automation.run_now: a card, or HQ's act under starts (#2391)
 POST   /api/automations/{aid}/destination-secret                                  never  # a credential, shown once (#2248 P2)
+POST   /api/automations/{aid}/ledger/clear                                        never  # an item whose playbook run was interrupted: the operator's own look (#2221 P3)
 GET    /api/automations/{aid}/runs                                                P4
 GET    /api/changelog                                                             P6  # read: what a build brought, from the cached changelog (#2013)
 POST   /api/chat/new                                                              P7
@@ -838,6 +841,7 @@ PUT    /api/variables/{vid}/file                                                
 GET    /api/variables/{vid}/access-log                                            #1786  # secret access log (P4 of #1786)
 PUT    /api/variables/{vid}/projects                                              have  # propose_secret bind: adds projects only, never voice (#2163 P2)
 GET    /api/version                                                               n/a  # app shell read
+GET    /brand/{brand_hash}/{name}                                                 n/a  # the brand's public files (logo, icon, manifest; #2551 W1)
 GET    /change-password                                                           never  # identity
 POST   /change-password                                                           never  # identity
 GET    /healthz                                                                   n/a  # diagnostics

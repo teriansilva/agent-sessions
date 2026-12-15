@@ -26,13 +26,32 @@ describe("activeSection", () => {
     ["/dashboard", "ask"],
     // The map is a view OF sessions since #1069: its parent section is Sessions.
     ["/overview", "sessions"],
-    // Library (#1294) owns templates, automations and playbooks — automations keep their
-    // `/mission/...` URL but are NOT the Missions section any more.
+    // Library (#1294) owns templates and playbooks.
     ["/templates", "library"],
     ["/templates/new", "library"],
     ["/templates/tpl_1", "library"],
-    ["/mission/automations", "library"],
-    ["/mission/automations/abc123", "library"],
+    // Workflows (#2626) owns the workflows, their reports and the building blocks. None of these
+    // addresses changed when the entries moved out of Library: the section is the entry's place
+    // in `SECTIONS`, never the path's prefix. Automations keep `/mission/...` and are neither
+    // Missions nor Library.
+    ["/workflows", "workflows"],
+    ["/workflows/new/watch-a-price", "workflows"],
+    ["/workflows/02cdbcc4017e08eb", "workflows"],
+    ["/library/artifacts", "workflows"],
+    ["/library/artifacts/5449-5592-2107-4372", "workflows"],
+    ["/library/artifacts/repos", "workflows"],
+    ["/mission/automations", "workflows"],
+    ["/mission/automations/abc123", "workflows"],
+    ["/mission/automations/abc123/edit", "workflows"],
+    ["/library/webhooks", "workflows"],
+    ["/library/webhooks/new", "workflows"],
+    ["/library/webhooks/0a1b2c3d4e5f6a7b", "workflows"],
+    ["/library/actions", "workflows"],
+    // Pages that became tabs of a Library entry (#2626).
+    ["/library/mission-plans", "library"],
+    ["/library/mission-plans/plan-3fa9c1d2", "library"],
+    ["/library/memory", "library"],
+    ["/library/specialists", "library"],
     ["/library/playbooks", "library"],
     ["/library/gallery", "library"],
     ["/library/gallery/abc", "library"],
@@ -78,7 +97,8 @@ describe("activeSection", () => {
     ["/library/gallery/skillsx", "playbooks"],
     ["/library/skills/my-copy", "skills"],
     ["/library/skillsx", null],
-    ["/library/variables", "variables"],
+    // #2626: Variables is a tab of Prompt Templates.
+    ["/library/variables", "templates"],
     ["/library/variablesx", null],
     // #2163: MCP servers owns its subtree (the wizard and each server's page live under it).
     ["/library/mcp", "mcp"],
@@ -96,16 +116,18 @@ describe("activeSection", () => {
     ["/workflows/new/watch-a-price", "workflows"],
     ["/workflows/02cdbcc4017e08eb", "workflows"],
     ["/workflowsx", null],
-    ["/library/webhooks", "webhooks"],
-    ["/library/webhooks/new", "webhooks"],
-    ["/library/webhooks/0a1b2c3d4e5f6a7b", "webhooks"],
+    // #2626: Webhooks is a tab of Automations, and the Actions list is linked from its editor.
+    ["/library/webhooks", "automations"],
+    ["/library/webhooks/new", "automations"],
+    ["/library/webhooks/0a1b2c3d4e5f6a7b", "automations"],
     ["/library/webhooksx", null],
     // #2248: Actions is one page (no subtree in P1).
-    ["/library/actions", "actions"],
+    ["/library/actions", "automations"],
     ["/library/actions/start_session", null],
     ["/library/actionsx", null],
-    ["/library/mission-plans", "mission-plans"],
-    ["/library/mission-plans/plan-3fa9c1d2", "mission-plans"],
+    // #2626: Mission plans is a tab of Playbooks.
+    ["/library/mission-plans", "playbooks"],
+    ["/library/mission-plans/plan-3fa9c1d2", "playbooks"],
     ["/library/mission-plansx", null],
     ["/mission", "missions"],
     ["/pulse", "missions"],
@@ -136,6 +158,15 @@ describe("activeSection", () => {
 });
 
 describe("SectionNav", () => {
+  test("every entry of every menu lights its own section: the array decides (#2626)", () => {
+    for (const s of SECTIONS)
+      for (const c of s.children ?? []) {
+        if (!c.to) continue; // the session view's target is the last session path
+        expect([c.to, activeSection(c.to)]).toEqual([c.to, s.id]);
+        expect([c.to, activeSubsection(c.to)]).toEqual([c.to, c.id]);
+      }
+  });
+
   test("the bar names every section, Dashboard first and Library last; the map is only in the Sessions menu (#1069, #1294)", () => {
     render(
       <MemoryRouter>
@@ -147,7 +178,7 @@ describe("SectionNav", () => {
       </MemoryRouter>,
     );
     const top = SECTIONS.map((s) => s.label);
-    expect(top).toEqual(["Dashboard", "HQ", "Sessions", "Library"]);
+    expect(top).toEqual(["Dashboard", "HQ", "Sessions", "Workflows", "Library"]);
     const nav = screen.getByTestId("section-nav");
     expect(
       within(nav)
@@ -187,7 +218,7 @@ describe("SectionNav", () => {
     expect(item).toHaveAccessibleName("Notifications, 3 unread");
   });
 
-  test("Library holds Templates, Variables, Memory, Artifacts, Automations, Skills and Playbooks — no separate Gallery (#1294, #1440) and no Checklists (#1653); Dashboard has no menu", async () => {
+  test("Library holds six entries, and no Gallery (#1440), Checklists (#1653) or moved entry (#2626); Dashboard has no menu", async () => {
     render(
       <MemoryRouter>
         <SectionNav
@@ -211,25 +242,68 @@ describe("SectionNav", () => {
     const menu = await screen.findByRole("menu", { name: "Library menu" });
     const items = within(menu).getAllByRole("menuitem");
     expect(items.map((i) => [i.textContent, i.getAttribute("href")])).toEqual([
-      ["Workflows", "/workflows"],
       ["Prompt Templates", "/templates"],
-      ["Variables", "/library/variables"],
-      // #2163: third-party MCP servers, beside the Variables their credentials live in.
-      ["MCP servers", "/library/mcp"],
-      ["Memory", "/library/memory"],
-      // #1932: what agents published, after Memory.
-      ["Artifacts", "/library/artifacts"],
-      ["Automations", "/mission/automations"],
-      // #2248: the actions automations take, right after them.
-      ["Actions", "/library/actions"],
-      // #2221: the webhooks automations pick as their trigger, right after them.
-      ["Webhooks", "/library/webhooks"],
       ["Skills", "/library/skills"],
       ["Specialists", "/library/specialists"],
       ["Playbooks", "/library/playbooks"],
-      ["Mission plans", "/library/mission-plans"],
+      ["Memory", "/library/memory"],
+      // #2163: third-party MCP servers, named Tools in the menu (#2626).
+      ["Tools", "/library/mcp"],
     ]);
-    expect(items[9]).toHaveAttribute("aria-current", "page");
+    expect(items[1]).toHaveAttribute("aria-current", "page");
+    expect(within(menu).queryByTestId("section-menu-group")).toBeNull();
+  });
+
+  test("Workflows holds its list, Reports and, under a 'Building blocks' label that is not a link, Automations (#2626)", async () => {
+    render(
+      <MemoryRouter>
+        <SectionNav
+          active="workflows"
+          activeSub="automations"
+          sessionsPath="/"
+          onNavigate={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    const bar = screen.getByTestId("section-nav");
+    const section = within(bar).getByRole("link", { name: "Workflows" });
+    expect(section).toHaveAttribute("href", "/workflows");
+    expect(section).toHaveAttribute("aria-current", "true");
+    await userEvent.click(within(bar).getByRole("button", { name: "Workflows menu" }));
+    const menu = await screen.findByRole("menu", { name: "Workflows menu" });
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((i) => [i.textContent, i.getAttribute("href")])).toEqual([
+      ["Workflows", "/workflows"],
+      ["Reports", "/library/artifacts"],
+      ["Automations", "/mission/automations"],
+    ]);
+    expect(items[2]).toHaveAttribute("aria-current", "page");
+
+    // The label is text: not a link, not a menu item, not focusable, and it names its group.
+    const label = within(menu).getByTestId("section-menu-group");
+    expect(label).toHaveTextContent("Building blocks");
+    expect(label.tagName).toBe("DIV");
+    expect(label).toHaveAttribute("role", "presentation");
+    expect(label).not.toHaveAttribute("href");
+    expect(label).not.toHaveAttribute("tabindex");
+    expect(label.closest("a")).toBeNull();
+    expect(within(menu).queryByRole("link", { name: "Building blocks" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Building blocks" })).toBeNull();
+    const group = within(menu).getByRole("group", { name: "Building blocks" });
+    expect(within(group).getAllByRole("menuitem")).toEqual([items[2]]);
+
+    // The arrow keys walk the items and pass the label: Reports → Automations → (wraps) Workflows.
+    expect(items[0]).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(items[1]).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(items[2]).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(items[0]).toHaveFocus();
+    await userEvent.keyboard("{End}");
+    expect(items[2]).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(items[1]).toHaveFocus();
   });
 
   test("Sessions points at the last session route, not always at the landing", () => {

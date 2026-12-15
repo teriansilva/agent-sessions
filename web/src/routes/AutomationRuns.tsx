@@ -23,6 +23,7 @@ import {
   StateWord,
 } from "../components/automations/AutomationBits";
 import { useAutomations, useNowS } from "../components/automations/useAutomations";
+import { LedgerPanel } from "../components/automations/LedgerPanel";
 import { useEnableFlow } from "../components/automations/useEnableFlow";
 import { SharedWebhookPanel } from "../components/webhooks/WebhookBits";
 import { useRunPages } from "../components/automations/useRunPages";
@@ -347,6 +348,12 @@ function RunsPage({ id }: { id: string }) {
                   nowS={nowS}
                 />
               )}
+            </div>
+          )}
+
+          {a?.ledger && a.ledger.length > 0 && (
+            <div className={styles.more}>
+              <LedgerPanel id={a.id} items={a.ledger} onChanged={() => void reload()} />
             </div>
           )}
 

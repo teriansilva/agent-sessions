@@ -44,6 +44,9 @@ const ALLOWED_OUTSIDE = new Set([
   "components/public/PublicBar.tsx",
   "components/public/PublicBar.module.css",
   "lib/links.ts",
+  // The product's identity (#2551 W1): read from the page the server rendered (a meta tag),
+  // React context and localStorage only, no network.
+  "app/brand.ts",
   "components/brand/Brand.tsx",
   "components/brand/Brand.module.css",
   "brand/mark-amber.svg",

@@ -10,6 +10,7 @@ import {
   newRequestId,
   parseSchedule,
   resultLine,
+  runState,
   scheduleLine,
   statusWord,
 } from "./workflows";
@@ -107,7 +108,7 @@ describe("a row's words", () => {
     expect(resultLine(wf({ state: "partial", error: "the folder already exists" }))).toBe(
       "the folder already exists",
     );
-    const drift = { part: "schedule", detail: "Its schedule was edited in Library → Automations.", missing: false, confirm: false };
+    const drift = { part: "schedule", detail: "Its schedule was edited in Workflows → Automations.", missing: false, confirm: false };
     expect(resultLine(wf({ drift }))).toBe(drift.detail);
     expect(resultLine(wf({ drift: { ...drift, confirm: true } }))).toMatch(/paused until you confirm/);
     const latest = { run_id: "r", at: 1, reason: "agent refused", session_key: null, result: null };
@@ -117,6 +118,32 @@ describe("a row's words", () => {
     expect(
       resultLine(wf({ latest: { ...latest, result_class: "ok", result: { kind: "report", text: "3 prices, 1 drop" } } })),
     ).toBe("3 prices, 1 drop");
+  });
+
+  it("says what the latest run is doing: at work, waiting on you, refused, or stopped", () => {
+    const latest = { run_id: "r", at: 1, result_class: "ok", reason: "session started and briefed", session_key: "claude-api:x", result: null };
+    // Its outcome is "ok" from the moment it was briefed: only `open` says it is still at work.
+    expect(resultLine(wf({ latest: { ...latest, open: true } }))).toBe("A run is in progress.");
+    expect(runState(wf({ latest: { ...latest, open: true, request: "asked", request_at: 5 } }))).toBe("asked");
+    expect(resultLine(wf({ latest: { ...latest, open: true, request: "asked" } }))).toBe(
+      "A run asked to use a tool and waits for your answer.",
+    );
+    expect(resultLine(wf({ latest: { ...latest, request: "refused", request_wait_minutes: 10 } }))).toBe(
+      "A tool request got no answer for 10 minutes and was refused, so the last run ended without a result.",
+    );
+    expect(resultLine(wf({ latest: { ...latest, stopped: "stopped after 30 minutes" } }))).toBe(
+      "The last run was stopped after 30 minutes, before it finished.",
+    );
+    // A confirmed stop is final, though its session is listed open until the close sweep settles
+    // it and a request it once waited on is still on record.
+    const stopped = { ...latest, open: true, request: "asked" as const, stopped: "stopped after 30 minutes" };
+    expect(runState(wf({ latest: stopped }))).toBe("stopped");
+    expect(resultLine(wf({ latest: stopped }))).toBe("The last run was stopped after 30 minutes, before it finished.");
+    // A run that published its result is that result, whatever it asked for on the way.
+    const done = { ...latest, request: "refused" as const, result: { kind: "report" as const, text: "3 prices" } };
+    expect(resultLine(wf({ latest: done }))).toBe("3 prices");
+    expect(runState(wf({ latest: done }))).toBeNull();
+    expect(resultLine(wf({ latest }))).toBe("The last run finished without a report.");
   });
 
   it("has a word for every status and survives one it does not know", () => {

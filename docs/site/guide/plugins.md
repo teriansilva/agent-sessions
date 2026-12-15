@@ -23,8 +23,10 @@ pinned recipe that you confirm for each install/update. A local source stays **u
 its functional checks pass. Local entries cannot claim a first-party identity. Existing binaries
 can be adopted only with separate confirmation of their absolute path and SHA-256.
 
-An installation stages a disabled candidate and keeps the current generation working. Sign-in,
-verification, enable and roster reload are separate actions. Failed or interrupted work never
+An installation stages a disabled candidate and keeps the current generation working. Your
+**Install**, **Update** or **Finish setup** click is the one explicit action that installs, checks
+(the full verification) and turns the candidate on; a sign-in is a separate step offered only when
+the check needs one. Failed or interrupted work never
 counts as successful verification, and old installed copies, vendor credentials, transcripts,
 saved budgets and defaults are retained when an agent is disabled or removed.
 
@@ -36,21 +38,31 @@ saved defaults stay on the same page. **Refresh catalog** checks the signed rele
 failed refresh shows its error and keeps the installed roster visible.
 
 Choose **Add agent** or a card's **Set up agent** action (**Update** is the one-confirmation update
-described in [the agent catalog](/guide/agent-catalog#updating-an-agent)). Select a catalog
-entry, or paste a local manifest-and-recipe JSON object. The review shows its publisher, source,
-host access, pinned artifact URLs and digests. Local entries require a fresh confirmation;
-adopting an existing executable requires a separate path-and-digest confirmation.
+described in [the agent catalog](/guide/agent-catalog#updating-an-agent)). Pick an agent's card.
+The line under the cards says what it can access (it runs as your account and can use your files
+and the network; its check starts a short test conversation that can contact the vendor and use
+quota). **Details** holds its source, version, publisher and pinned recipe digest, and two
+options: paste a local manifest-and-recipe JSON object (it needs its own **I trust this exact…**
+tick and stays untrusted), or adopt an existing executable by its absolute path (its own tick;
+BattleLab pins its SHA-256 when it installs).
 
-**Install** creates a disabled candidate. The following steps offer a temporary sign-in terminal
-(or API endpoint configuration; none for OpenCode 2, whose providers are set on its page), explain verification's effects, show each check, then offer
-**Enable agent** only after every required check passes. A local publisher remains untrusted
-after verification. Enabling refreshes the roster; it does not change your saved default.
+**Install** shows one bar with three phases — **Download · Check · Turn on** — and one status
+line. Check is the full verification; it runs with the vendor login already on this host. If it
+fails and the agent has a sign-in command, **Sign in** is offered next to **Try again**: sign in
+in the temporary terminal and setup continues by itself. A chat agent asks for its API endpoint
+before its check; OpenCode 2, whose providers are set on its page, never asks for a sign-in. Any
+failure stops the bar where it happened, says why (**What went wrong** lists each check), and
+**Try again** retries from that phase. Turn on reads what it would change first and stops instead
+if an API client needs a newer version or the version would go down. A local publisher remains
+untrusted after its check. Turning on refreshes the roster; it does not change your saved
+default.
 
-The setup URL identifies the exact operation or installed generation. Refreshing the page or
-choosing **View operation** reads that saved state. If an install response is lost, use
-**Check operation status**; returning to the wizard never starts a second install or sign-in.
-Leaving an install/verification page lets its server job continue. Closing a sign-in terminal
-interrupts it, and reconnecting requires an explicit new attempt.
+Keep the page open while the bar runs. Leaving never turns anything on: the agent stays installed
+but off, and its row offers **Finish setup**, which reopens the same bar (one click again). The
+setup URL identifies the exact operation or installed generation. Refreshing the page or choosing
+**View operation** reads that saved state and continues nothing on its own. If an install
+response is lost, use **Check status**; returning never starts a second install or sign-in.
+Closing a sign-in terminal interrupts it, and reconnecting requires an explicit new attempt.
 
 **Disable** and **Remove** ask for confirmation, refuse new work and retain vendor data and
 installed copies. A removed default remains saved and is shown as unavailable. Running sessions
@@ -77,7 +89,8 @@ capture, AI review or retained terminal bytes. The vendor may save its own crede
 the socket interrupts the attempt; start a new attempt explicitly. A systemd user manager is
 required for these bounded terminal operations. There is no uncontained fallback.
 
-Verification requires explicit confirmation of its effects. CLI checks run a fixed test
+Verification requires explicit confirmation of its effects (the Install, Update or Finish setup
+click, whose screen states them). CLI checks run a fixed test
 conversation in a private workspace, may create vendor history, contact the vendor and consume
 quota, and never request permission bypass. A vendor trust/permission prompt can cause a check
 to time out; it is not treated as success or answered with an automatic grant. API-agent checks
@@ -85,7 +98,7 @@ send a fixed message to the saved endpoint; an endpoint change invalidates that 
 All required checks must pass for the exact candidate before it can be enabled.
 
 Sign-in and verification share one private workspace for each candidate. If a CLI asks whether
-to trust that folder, answer it in the explicit sign-in terminal before verification. A retry
+to trust that folder, answer it in the sign-in terminal, then let the check run again. A retry
 creates a fresh test conversation there and resumes that same identity; an older reply cannot
 pass a new check. The workspace and vendor-owned probe history are retained.
 
@@ -129,7 +142,7 @@ be a restriction, and a reader that skipped it would grant what the author meant
 | `[install]` | no | `kind`, `authority`, `package`, `version`, `digest` (`sha256:…`), `entrypoint`, and optional `platform`. A declared platform must match this host. The installer consumes only a pinned reviewed recipe matching these coordinates. Scoped npm entrypoints admit `@scope` only immediately below `node_modules`. |
 | `[signin]` | no | `kind`: `cli-subcommand` takes a closed login `subcommand`; `auth-login` runs fixed `auth login`; `interactive` starts the CLI; `none` offers no sign-in. Executed only by the explicit temporary sign-in operation. |
 | `[accounts]` | no | `kind`: selects a built-in recipe for keeping several logins of this agent apart, each in a home of its own that only the agent's CLI writes. The recipe (the home variable, which entries are private or shared, the sign-in command) is BattleLab's; a manifest only names it. Only for an agent in a terminal. No built-in agent declares one yet. |
-| `[providers]` | no | `kind`: selects a built-in driver that reads and writes the agent's own provider credentials and default model on its page in Settings → Agents (today only `opencode2-serve`, OpenCode 2). Only for an agent in a terminal with a store. An agent with providers and no `[signin]` has no Sign in step in Add agent. |
+| `[providers]` | no | `kind`: selects a built-in driver that reads and writes the agent's own provider credentials and default model on its page in Settings → Agents (today only `opencode2-serve`, OpenCode 2). Only for an agent in a terminal with a store. An agent with providers and no `[signin]` is never offered a sign-in in Add agent. |
 | `[probe]` | no | `kind`, selecting a built-in fixed conversation mode. Absent means `terminal`. No argv, prompt or permission flags may be supplied. Forbidden for `chat`. |
 | `verify` | no | The fixed required checks performed by an explicit verification operation before enable. |
 

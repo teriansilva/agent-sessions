@@ -362,13 +362,13 @@ test("an empty list says so, and the head's New automation is the one way in (#2
   await expect(page.getByTestId("automation-new")).toBeVisible();
 });
 
-test("Library names Automations beside Templates, Variables, Memory, Skills, Specialists and Playbooks", async ({ page }) => {
+test("Workflows names Automations under Building blocks, beside Workflows and Reports (#2626)", async ({ page }) => {
   await mockAutomations(page, { automations: [automation()] });
   await page.goto(AUTOMATIONS_PATH);
   if ((await page.locator(".app.navOpen").count()) > 0) await page.keyboard.press("Escape");
-  await page.locator('.hud-topbar [data-testid="section-menu-library"]').click();
-  const menu = page.locator('[data-testid="section-menu-library-panel"]');
-  await expect(menu.locator("a[data-subsection]")).toHaveText(["Workflows", "Prompt Templates", "Variables", "MCP servers", "Memory", "Artifacts", "Automations", "Actions", "Webhooks", "Skills", "Specialists", "Playbooks", "Mission plans"]);
+  await page.locator('.hud-topbar [data-testid="section-menu-workflows"]').click();
+  const menu = page.locator('[data-testid="section-menu-workflows-panel"]');
+  await expect(menu.locator("a[data-subsection]")).toHaveText(["Workflows", "Reports", "Automations"]);
   await expect(menu.locator('a[data-subsection="automations"]')).toHaveAttribute("aria-current", "page");
 });
 

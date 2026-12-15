@@ -61,7 +61,13 @@ export interface Artifact {
   entry?: string | null;
   /** Set only on a copy from a paired instance's repository (#2347 P2); null or absent else. */
   provenance?: ArtifactProvenance | null;
+  /** The workflow whose run published it (#2626), on the LIST only; null for a session's own.
+   *  Absent on a server from before it. */
+  workflow?: { id: string; title: string } | null;
 }
+
+/** The list's source filter (#2626): what a workflow's run published, or everything else. */
+export type ArtifactSource = "workflow" | "session";
 
 /** A public link's options (#2217), set when the link is made. Omitted = today's link. */
 export interface ArtifactShareOptions {
@@ -102,6 +108,7 @@ export interface ArtifactQuery {
   mission?: string;
   kind?: ArtifactKind;
   visibility?: ArtifactVisibility;
+  source?: ArtifactSource;
   q?: string;
   cursor?: string;
 }

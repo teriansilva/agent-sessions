@@ -314,7 +314,7 @@ sharing a session: the other instance receives the secret's **value**, sealed, a
 it there. Nothing else goes with it. A collection the secret belongs to and a template that uses
 it are not shared.
 
-**On your side (Library → Variables).** A stored secret has **Share…** beside **Edit** once you
+**On your side (Library → Prompt Templates → Variables).** A stored secret has **Share…** beside **Edit** once you
 have a paired instance.
 - **The dialog.** Choose the instance, how long their copy lasts (the lease: 1 hour, 24 hours or
   7 days) and when the share ends (1 day, 7 days or 30 days). Read the warning, then tick *I
@@ -337,7 +337,7 @@ have a paired instance.
   sign-in is never shared: a shared file that later becomes one stops being shared, and the
   peer's copy is deleted.
 
-**On the receiving side (Library → Variables → Shared with you).** You never see the value, and
+**On the receiving side (Library → Prompt Templates → Variables → Shared with you).** You never see the value, and
 the owner's name for the secret does not travel. Each row says which instance shared it, and
 whether the copy is live, lapsed, waiting to be sent again, or refused because of clock skew.
 - **Projects.** Under **Projects** you choose a project and the name the secret has there, then

@@ -359,14 +359,14 @@ test("the Library lists artifacts with kind and visibility, and filters through 
   await expect(page).toHaveURL(/project=p-orbital/);
 });
 
-test("Library → Artifacts sits after Memory and lights Library", async ({
+test("an artifact's page lights Workflows → Reports (#2626)", async ({
   page,
 }) => {
   await mockBase(page);
   await mockArtifacts(page);
   await page.goto(artifactPath(SITE_ID));
   await expect(
-    page.locator('.hud-topbar [data-section="library"]'),
+    page.locator('.hud-topbar [data-section="workflows"]'),
   ).toHaveAttribute("aria-current", "true");
 });
 

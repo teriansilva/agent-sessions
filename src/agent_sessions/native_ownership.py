@@ -11,14 +11,17 @@ need no launch lock. Every process sharing native stores must share the ledger, 
 runtime/lock directories; external SSH CLIs do not honor these locks.
 
 Initialization publishes a durable sentinel before the database. A missing/corrupt initialized
-database is unavailable, never a fresh empty ledger. No release or pending-clear API exists.
+database is unavailable, never a fresh empty ledger. No release or pending-clear API exists;
+`discharge` is the only way an unbound intent goes, under #1278's conditions.
 """
 
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -41,6 +44,11 @@ _APP_KEY = re.compile(r"[a-z][a-z0-9-]{1,23}:[0-9a-f-]{36}")
 _SOURCE_LAYOUTS = frozenset(value[0] for value in kinds.API_SOURCE_KINDS.values())
 _DATABASE_LAYOUTS = frozenset({"opencode-sqlite", "opencode2-sqlite"})
 _UNAVAILABLE = "native history ownership is unavailable; console access was refused"
+
+log = logging.getLogger("agent_sessions.native_ownership")
+#: One journal line per distinct cause per window: a damaged ledger fails every read.
+_LOG_EVERY_S = 30.0
+_LOGGED: dict[str, float] = {}
 
 
 class OwnershipError(RuntimeError):
@@ -83,8 +91,12 @@ def _source_key(layout: str, path: str) -> str:
     return hashlib.sha256(json.dumps([layout, path], separators=(",", ":")).encode()).hexdigest()
 
 
+@functools.lru_cache(maxsize=64)
 def _pattern(value: str):
     # Manifests replace their final '$' with '\\Z' after validating the bounded grammar.
+    # Cached: every ledger row carries its source's pattern and is validated twice per read, and
+    # the grammar walk cost two thirds of a snapshot, held inside the read transaction (#2647).
+    # A refused pattern raises and is not cached, so it is refused again on every use.
     raw = value[:-2] + "$" if value.endswith(r"\Z") else value
     return compile_id_pattern(raw)
 
@@ -336,8 +348,28 @@ def _ledger(*, initialize: bool = False, write: bool = False):
                 yield con
     except OwnershipError:
         raise
-    except (OSError, ValueError, sqlite3.Error, provenance.ProvenanceError, storage.StateError):
+    except (
+        OSError,
+        ValueError,
+        sqlite3.Error,
+        provenance.ProvenanceError,
+        storage.StateError,
+    ) as exc:
+        # The caller only ever learns "unavailable"; the journal keeps the cause, so a refused
+        # launch under load ("database is locked", a busy lock) can be told from damage (#2647).
+        _log_unavailable(exc)
         raise OwnershipError("unavailable", _UNAVAILABLE) from None
+
+
+def _log_unavailable(exc: BaseException) -> None:
+    cause = f"{type(exc).__name__}: {exc}"[:300]
+    now = time.monotonic()
+    if now - _LOGGED.get(cause, -_LOG_EVERY_S) < _LOG_EVERY_S:
+        return
+    if len(_LOGGED) > 256:
+        _LOGGED.clear()
+    _LOGGED[cause] = now
+    log.warning("native ownership ledger unavailable: %s", cause)
 
 
 class _Initializing(Exception):
@@ -747,6 +779,25 @@ def lookup(app_session_key: str) -> Intent | None:
         return None if row is None else _intent(row)
 
 
+def pending_keys() -> list[str]:
+    """The app session key of every unbound creation intent, for recovery discovery only (#2620).
+
+    Read-only. A key is a CANDIDATE: the native runtime re-reads its session under the session
+    lock and discharges through `discharge` alone, under #1278's conditions. Listing the ledger,
+    rather than every session record, keeps the recovery pass's cost bounded by the (normally
+    empty) set of pending rows. An unreadable ledger raises `OwnershipError`.
+    """
+    with _ledger() as con:
+        if con is None:
+            return []
+        rows = con.execute(
+            "SELECT * FROM ownership WHERE native_id IS NULL LIMIT ?", (MAX_RECORDS + 1,)
+        ).fetchall()
+        if len(rows) > MAX_RECORDS:
+            raise OwnershipError("unavailable", _UNAVAILABLE)
+        return [_intent(row).app_session_key for row in rows]
+
+
 def owner_of(source: SourceIdentity, native_id: str) -> str | None:
     """The API session that owns this source's native history, or None (#1405).
 
@@ -779,17 +830,24 @@ def source_snapshot(source: SourceIdentity) -> SourceOwnership:
         rows = con.execute(
             "SELECT * FROM ownership WHERE source_key=? LIMIT ?", (source.key, MAX_RECORDS + 1)
         ).fetchall()
-        if len(rows) > MAX_RECORDS:
-            raise OwnershipError("unavailable", _UNAVAILABLE)
-        intents = [_intent(row) for row in rows]
-        return SourceOwnership(
-            frozenset(i.native_id for i in intents if i.native_id is not None),
-            any(i.native_id is None for i in intents),
-        )
+    # Validated AFTER the read transaction closed (#2647): the rows are already this
+    # transaction's snapshot, and the ledger's own post-read checks have passed. Validating
+    # hundreds of rows inside it kept the shared lock for that whole walk; on a busy app every
+    # session-list scan doing so can starve a launch's `reserve`, whose commit must wait for all
+    # readers (2 s), and the launch then fails "unavailable".
+    if len(rows) > MAX_RECORDS:
+        raise OwnershipError("unavailable", _UNAVAILABLE)
+    intents = [_intent(row) for row in rows]
+    return SourceOwnership(
+        frozenset(i.native_id for i in intents if i.native_id is not None),
+        any(i.native_id is None for i in intents),
+    )
 
 
 def check_console(prov, native_id: str | None = None, *, allow_pending: bool = False) -> None:
-    """Guard under launch admission; only an existing-master attachment may allow pending."""
+    """Guard under launch admission. Only a launch that can write no history may allow pending:
+    an existing-master attachment, a sessionless sign-in or probe, and a candidate's `version`
+    probe or login-subcommand sign-in (#2620)."""
     source = source_identity(prov)
     if source is None:
         return

@@ -7,6 +7,13 @@
  *  a Matrix room of just the bot and them, or the typed address. The page shows that identity and
  *  says what BattleLab can and can't verify. Every refusal is the server's own words.
  *
+ *  **A Matrix connection can send to a room with other people instead (#2627 part 2).** That
+ *  widens who reads the notifications, so it is never the default: "Only me" is. A room is one
+ *  of the saved rooms, shown with how many people are in it NOW (read from the server when the
+ *  choice is opened), and it is switched on only after the Commander ticks the line that says
+ *  how many people will read. That number goes with the save, and the server refuses it when the
+ *  room has changed. HQ's line is not offered for a room. No other connector has this choice.
+ *
  *  **Nothing here changes the bell or the push.** A skipped notification (quiet hours, over the
  *  hourly cap) stays in the bell and is never sent later; the deliveries list says so. */
 import { useCallback, useEffect, useState } from "react";
@@ -22,6 +29,7 @@ import {
   type ConnectorDelivery,
   type ConnectorInstance,
   type NotifyClass,
+  type RecipientCandidate,
 } from "../lib/connectors";
 
 import styles from "./ConnectorsSettings.module.css";
@@ -89,6 +97,46 @@ export function ConnectorNotify({
   const [error, setError] = useState<string | null>(null);
   const [recent, setRecent] = useState<ConnectorDelivery[] | null>(null);
   const [recentError, setRecentError] = useState<string | null>(null);
+  const matrixKind = adapter === "matrix-cs";
+  const [audience, setAudience] = useState<"private" | "room">(
+    matrixKind && n?.audience === "room" ? "room" : "private",
+  );
+  /** The rooms as the server reads them now; `null` until asked, or while it is being read. */
+  const [rooms, setRooms] = useState<RecipientCandidate[] | null>(null);
+  const [roomsError, setRoomsError] = useState<string | null>(null);
+  /** The room and count the Commander ticked: `"<room id>:<count>"`. A changed count unticks. */
+  const [confirmed, setConfirmed] = useState("");
+
+  const loadRooms = useCallback(async () => {
+    setRooms(null);
+    setRoomsError(null);
+    try {
+      const r = await api.connectorCandidates(inst.id);
+      setRooms(r.candidates);
+    } catch (e) {
+      setRoomsError(message(e, "Couldn’t read the rooms."));
+    }
+  }, [inst.id]);
+  const roomsWanted = matrixKind && audience === "room";
+  // Read when the choice is opened, and again each time it is opened: the count shown is the
+  // room's count now, never one remembered from an earlier look.
+  useEffect(() => {
+    if (!roomsWanted) return;
+    let alive = true;
+    api
+      .connectorCandidates(inst.id)
+      .then((r) => {
+        if (!alive) return;
+        setRooms(r.candidates);
+        setRoomsError(null);
+      })
+      .catch((e: unknown) => {
+        if (alive) setRoomsError(message(e, "Couldn’t read the rooms."));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [roomsWanted, inst.id]);
 
   const loadRecent = useCallback(async () => {
     try {
@@ -125,6 +173,29 @@ export function ConnectorNotify({
   const chosen = eligible.find((r) => r.id === dest);
   const pinned =
     n.identity && n.identity.id === dest && n.enabled ? n.identity : null;
+  const room = matrix && audience === "room";
+  const fact = (id: string) => rooms?.find((c) => c.id === id);
+  /** Why a saved room can't be picked now, in words; null when it can. */
+  const roomOff = (id: string): string | null => {
+    if (rooms === null) return null;
+    const f = fact(id);
+    if (!f) return "the bot isn’t in this room any more";
+    if (f.unavailable) return f.unavailable;
+    return typeof f.members === "number"
+      ? null
+      : "its members couldn’t be checked";
+  };
+  const count = room ? fact(dest)?.members : undefined;
+  const people = (c: number) => `${c} ${c === 1 ? "person" : "people"}`;
+  /** Already on, to this room, as a room: nothing new is switched on by a save. */
+  const roomKept =
+    room && !!n.enabled && n.audience === "room" && n.destination === dest;
+  const roomReady =
+    !room ||
+    roomKept ||
+    (typeof count === "number" &&
+      roomOff(dest) === null &&
+      confirmed === `${dest}:${count}`);
   const capN = Number(cap);
   const capOk = Number.isInteger(capN) && capN >= 1 && capN <= 60;
   const canSwitchOn = !!n.enabled || (inst.notify_ok ?? false);
@@ -140,7 +211,15 @@ export function ConnectorNotify({
         window_s: windowS,
         quiet: quietOn ? { from, to, tz } : null,
         cap_per_hour: capN,
-        include_line: includeLine,
+        include_line: room ? false : includeLine,
+        // Only a Matrix connection has the choice, so only it sends the two fields.
+        ...(matrix
+          ? {
+              audience,
+              confirm_members:
+                room && !roomKept && typeof count === "number" ? count : null,
+            }
+          : {}),
       });
       await onChanged();
       await loadRecent();
@@ -183,7 +262,7 @@ export function ConnectorNotify({
         {email
           ? "an address of your own"
           : matrix
-            ? "a room of just you and the bot"
+            ? "a room of just you and the bot, or to a room you pick"
             : "one private chat you own"}
         . The bell and your device notifications don’t change.
       </p>
@@ -211,32 +290,176 @@ export function ConnectorNotify({
         />
         <span>Send notifications here</span>
       </label>
-      <div className={styles.notifyRow}>
-        <label htmlFor={`${inst.id}-notify-dest`}>
-          Send to (one of your saved recipients)
-        </label>
-        <select
-          id={`${inst.id}-notify-dest`}
-          className={settings.aiInput}
-          value={dest}
-          disabled={!idle || eligible.length === 0}
-          onChange={(e) => setDest(e.target.value)}
-          data-testid="connector-notify-destination"
+      {matrix && (
+        <fieldset
+          className={styles.notifySet}
+          data-testid="connector-notify-audience"
         >
-          {eligible.length === 0 && (
-            <option value="">No eligible recipient</option>
+          <legend className={settings.hint}>Send to</legend>
+          <label className={styles.choice}>
+            <input
+              type="radio"
+              name={`${inst.id}-notify-audience`}
+              checked={audience === "private"}
+              disabled={!idle}
+              onChange={() => setAudience("private")}
+            />
+            <span className={styles.choiceTitle}>Only me</span>
+            <span className={styles.choiceText}>
+              A private room with just you and the bot.
+            </span>
+          </label>
+          <label className={styles.choice}>
+            <input
+              type="radio"
+              name={`${inst.id}-notify-audience`}
+              checked={audience === "room"}
+              disabled={!idle}
+              onChange={() => setAudience("room")}
+            />
+            <span className={styles.choiceTitle}>A room</span>
+            <span className={styles.choiceText}>
+              Everyone in the room can read these notifications.
+            </span>
+          </label>
+        </fieldset>
+      )}
+      {room ? (
+        <>
+          <fieldset
+            className={styles.notifySet}
+            data-testid="connector-notify-rooms"
+          >
+            <legend className={settings.hint}>Your saved rooms</legend>
+            {eligible.length === 0 && (
+              <p className={settings.hint}>
+                No saved room yet: save one as a recipient above first.
+              </p>
+            )}
+            {eligible.map((r) => {
+              const why = roomOff(r.id);
+              const f = fact(r.id);
+              return (
+                <label
+                  key={r.id}
+                  className={`${styles.choice} ${why ? styles.choiceOff : ""}`}
+                  data-testid="connector-notify-room"
+                >
+                  <input
+                    type="radio"
+                    name={`${inst.id}-notify-room`}
+                    checked={dest === r.id}
+                    disabled={!idle || why !== null}
+                    onChange={() => setDest(r.id)}
+                  />
+                  <span className={styles.choiceTitle}>{r.label}</span>
+                  <span className={styles.choiceText}>
+                    {rooms === null
+                      ? roomsError
+                        ? "Not read"
+                        : "Reading who is in it…"
+                      : why
+                        ? `${typeof f?.members === "number" ? `${people(f.members)} · ` : ""}${why}, so it can’t be used`
+                        : `${people(f?.members ?? 0)} · not encrypted`}
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+          {roomsError && (
+            <div className={styles.actions}>
+              <p
+                className={settings.err}
+                role="alert"
+                data-testid="connector-notify-rooms-error"
+              >
+                {roomsError}
+              </p>
+              <button
+                type="button"
+                className={settings.secBtn}
+                disabled={!idle}
+                onClick={() => void loadRooms()}
+              >
+                Read the rooms again
+              </button>
+            </div>
           )}
-          {eligible.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.label} · {r.kind === "email" ? "address" : r.kind}
-            </option>
-          ))}
-        </select>
-      </div>
-      {dest && (
-        <p className={settings.hint} data-testid="connector-notify-identity">
-          {identityLine()}
-        </p>
+          <p
+            className={settings.callout}
+            data-testid="connector-notify-room-copy"
+          >
+            A copy sent to a room carries what happened, the source’s kind and
+            name, and a link into BattleLab. It never carries a session’s title,
+            an agent’s words or HQ’s line. The link shows this BattleLab’s
+            address to everyone in the room.
+          </p>
+          {roomKept ? (
+            <p
+              className={settings.hint}
+              data-testid="connector-notify-identity"
+            >
+              Sending to the room “{chosen?.label ?? dest}”
+              {typeof count === "number"
+                ? `: ${people(count)} ${count === 1 ? "is" : "are"} in it now.`
+                : "."}{" "}
+              The room is checked again before every message: if it becomes
+              encrypted or the bot leaves, nothing more is sent.
+            </p>
+          ) : (
+            typeof count === "number" &&
+            roomOff(dest) === null && (
+              <label className={`${settings.aiToggle} ${styles.confirmLine}`}>
+                <input
+                  type="checkbox"
+                  checked={confirmed === `${dest}:${count}`}
+                  disabled={!idle}
+                  onChange={(e) =>
+                    setConfirmed(e.target.checked ? `${dest}:${count}` : "")
+                  }
+                  data-testid="connector-notify-room-confirm"
+                />
+                <span>
+                  {people(count)} in {chosen?.label ?? dest} will read these
+                  notifications
+                </span>
+              </label>
+            )
+          )}
+        </>
+      ) : (
+        <>
+          <div className={styles.notifyRow}>
+            <label htmlFor={`${inst.id}-notify-dest`}>
+              Send to (one of your saved recipients)
+            </label>
+            <select
+              id={`${inst.id}-notify-dest`}
+              className={settings.aiInput}
+              value={dest}
+              disabled={!idle || eligible.length === 0}
+              onChange={(e) => setDest(e.target.value)}
+              data-testid="connector-notify-destination"
+            >
+              {eligible.length === 0 && (
+                <option value="">No eligible recipient</option>
+              )}
+              {eligible.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.label} · {r.kind === "email" ? "address" : r.kind}
+                </option>
+              ))}
+            </select>
+          </div>
+          {dest && (
+            <p
+              className={settings.hint}
+              data-testid="connector-notify-identity"
+            >
+              {identityLine()}
+            </p>
+          )}
+        </>
       )}
       <fieldset className={styles.notifySet}>
         <legend className={settings.hint}>Which notifications</legend>
@@ -314,22 +537,26 @@ export function ConnectorNotify({
         />
         <span>messages an hour</span>
       </div>
-      <label className={settings.aiToggle}>
-        <input
-          type="checkbox"
-          checked={includeLine}
-          disabled={!idle}
-          onChange={(e) => setIncludeLine(e.target.checked)}
-          data-testid="connector-notify-line"
-        />
-        <span>Include HQ’s line</span>
-      </label>
-      <p className={settings.hint}>
-        Off: each message holds only what happened (“Waiting for your approval”)
-        and a link into BattleLab. On: HQ’s one-line note goes too. It is
-        written by your AI from project, mission and automation names, and it
-        leaves BattleLab for {connector}.
-      </p>
+      {!room && (
+        <>
+          <label className={settings.aiToggle}>
+            <input
+              type="checkbox"
+              checked={includeLine}
+              disabled={!idle}
+              onChange={(e) => setIncludeLine(e.target.checked)}
+              data-testid="connector-notify-line"
+            />
+            <span>Include HQ’s line</span>
+          </label>
+          <p className={settings.hint}>
+            Off: each message holds only what happened (“Waiting for your
+            approval”) and a link into BattleLab. On: HQ’s one-line note goes
+            too. It is written by your AI from project, mission and automation
+            names, and it leaves BattleLab for {connector}.
+          </p>
+        </>
+      )}
       <p className={settings.callout}>
         Skipped notifications (quiet hours, over the hourly limit) stay in the
         bell; they are never sent later.{" "}
@@ -351,12 +578,18 @@ export function ConnectorNotify({
           type="button"
           className={settings.secBtn}
           disabled={
-            !idle || !capOk || (enabled && (!dest || classes.size === 0))
+            !idle ||
+            !capOk ||
+            (enabled && (!dest || classes.size === 0 || !roomReady))
           }
           onClick={() => void save()}
           data-testid="connector-notify-save"
         >
-          {working ? "Saving…" : "Save notifications"}
+          {working
+            ? "Saving…"
+            : room && enabled && !roomKept
+              ? "Send to this room"
+              : "Save notifications"}
         </button>
       </div>
       <h4 className={settings.subhead}>Recent</h4>
@@ -389,6 +622,7 @@ export function ConnectorNotify({
                   {" · "}
                   {when(d.at)}
                   {about ? ` · ${about}` : ""}
+                  {d.audience === "room" ? " · to a room" : ""}
                   {detail ? ` · ${detail}` : ""}
                 </span>
               </li>

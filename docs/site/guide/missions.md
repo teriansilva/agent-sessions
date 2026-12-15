@@ -171,7 +171,8 @@ the playbook's own operator steps, still come to you every time.
 - **Standing consent** lets an automation start the mission from your approval without asking
   each time, within the server's scope lines, for 1 to 30 days (7 by default). Any change to the
   plan voids it; you can revoke it at any time. Approving or importing a plan never creates one.
-  No automation uses it yet.
+  The one automation that uses it is an unattended [Run a playbook](/guide/automations#run-a-playbook)
+  run, and only on a BattleLab where unattended runs are released.
 
 HQ cannot approve a plan, give consent or revoke either.
 

@@ -2,7 +2,8 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useBlocker, useLocation, useNavigate } from "react-router-dom";
 import { FileKey, LockKeyhole, Plus, Search, Share2 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
-import { VARIABLES_PATH } from "../lib/routes";
+import { LinkTabs } from "../components/ui/LinkTabs";
+import { TEMPLATE_TABS, VARIABLES_PATH } from "../lib/routes";
 import type { CollectionInput, SharedVariable, SharedVariableInput, SharedVariableUpdate, SharedVariablesResponse, VariableCollection } from "../types/variables";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { VariableForm } from "../components/variables/VariableForm";
@@ -230,12 +231,13 @@ export default function Variables() {
 
   return <div className={styles.page}>
     <header className={styles.head}>
-      <div><div className={`nj-kicker ${styles.eyebrow}`}><span className="nj-notch" aria-hidden="true" />Library // <b>Shared inputs</b></div><h1 ref={titleRef} tabIndex={-1}>Variables & collections</h1></div>
+      <div><div className={`nj-kicker ${styles.eyebrow}`}><span className="nj-notch" aria-hidden="true" />Library // Prompt Templates // <b>Variables</b></div><h1 ref={titleRef} tabIndex={-1}>Variables & collections</h1></div>
       <ShareActions kind="variable" onImported={() => { setShareRound(n => n + 1); void load(); }}>
         <button className={buttons.ghost} disabled={locked || !library || needsMigration || variables.length >= library.limits.variables_max} onClick={() => editVariable(undefined, "secret")}><LockKeyhole size={14} aria-hidden="true" /> New secret</button>
         <button className={buttons.primary} disabled={locked || !library || needsMigration || variables.length >= library.limits.variables_max} onClick={() => editVariable()}><Plus size={14} aria-hidden="true" /> New variable</button>
       </ShareActions>
     </header>
+    <LinkTabs label="Prompt Templates pages" tabs={TEMPLATE_TABS} here={VARIABLES_PATH} />
     <p className={styles.notice}>Reusable definitions and optional global values. Collections organize variables; they do not grant access to secrets or run work. Secrets with <b>Agent access</b> can be requested by agents in the projects that bind them, through the BattleLab secrets tool.</p>
     <SecretChannels />
     {note && <p className={styles.status} role="status">{note}</p>}

@@ -175,5 +175,14 @@ function whatWords(form: EditorForm, projectName: (id: string) => string): strin
       return `${label} · for the same item`;
     case "run_script":
       return form.runScript.trim() ? `${label} · ${form.runScript.trim()}` : label;
+    case "run_playbook":
+      return [
+        label,
+        form.playFlow && `procedure ${form.playFlow}`,
+        form.projectId && `in ${projectName(form.projectId)}`,
+        form.playStart === "unattended" ? "unattended" : "you approve each run",
+      ]
+        .filter(Boolean)
+        .join(" · ");
   }
 }

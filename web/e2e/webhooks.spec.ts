@@ -125,9 +125,9 @@ test("the list: name, last delivery, who uses it, last event, unsigned count; a 
   await expect(row(LEGACY.id).getByTestId("webhook-row-meta")).toContainText(
     "old address · used by Review loop · example-org/shop",
   );
-  // The section lights Library → Webhooks.
+  // The section lights Workflows (#2626: Webhooks is a tab of Automations).
   const bar = page.locator(".hud-topbar");
-  await expect(bar.locator('[data-section="library"]')).toHaveAttribute("aria-current", "true");
+  await expect(bar.locator('[data-section="workflows"]')).toHaveAttribute("aria-current", "true");
   await row(SHOP.id).click();
   await expect(page).toHaveURL(new RegExp(`${webhookPath(SHOP.id)}$`));
 });

@@ -60,11 +60,41 @@ textarea.input { min-height: 180px; resize: vertical; }
   .terminal { height: 280px; }
   .row > button, .row > a { flex: 1 1 auto; }
 }
-/* The flow embedded in the setup wizard (#1739): step chips instead of the shell's rail. */
+/* The flow embedded in the setup wizard (#1739): its heading and the body, no step chips (#2619). */
 .embedded { display: grid; gap: 12px; min-width: 0; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.chips li { padding: 4px 8px; border: 1px solid var(--line); font: 600 var(--fs-micro) var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--text-3); }
-.chips li[data-state="done"] { color: var(--ok-text); border-color: var(--line-strong); }
-.chips li[data-state="current"] { color: var(--accent-text); border-color: var(--accent); }
 .embeddedHeading { margin: 0; font: 700 var(--fs-row) var(--font-display); letter-spacing: .12em; text-transform: uppercase; color: var(--text); }
 .embeddedHeading:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.sub { margin: 0; color: var(--text-2); line-height: 1.5; }
+/* The Add-agent picker's cards (#2619): one radio group, the native radios laid over each card so
+   a tap anywhere picks it and arrow keys move between them. Selected = the accent edge plus the
+   words, never colour alone (design.md, the contact gallery's rule). */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.card { position: relative; display: grid; align-content: start; gap: 4px; min-height: 64px; padding: 12px 14px; background: var(--bg-2); border: 1px solid var(--border); min-width: 0; overflow-wrap: anywhere; cursor: pointer; }
+.card input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.card:hover { border-color: var(--hud-dim); }
+.card:focus-within { outline: 2px solid var(--accent-text); outline-offset: -3px; }
+.cardOn { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.cardOff { cursor: not-allowed; color: var(--text-3); }
+.cardName { font: 600 var(--fs-row) var(--font-mono); letter-spacing: .06em; color: var(--text); }
+.cardOff .cardName { color: var(--text-3); }
+.cardMeta { font-size: var(--fs-meta); color: var(--text-2); }
+.tag { font: 600 var(--fs-micro) var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--text-2); }
+.tagOk { color: var(--ok-text); }
+.tagOn { color: var(--accent-text); }
+/* The one bar (#2619): the nj-gauge track, its phases and one status line. */
+.barHead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.panel .barHead h2 { margin: 0; }
+.barAside { font: var(--fs-meta) var(--font-mono); color: var(--text-2); }
+.gauge { margin: 14px 0 10px; }
+/* Outranks nj-gauge's own lit segment (`.nj-gauge .nj-track > i.on`). */
+.gauge :global(.nj-track) > i.on.cellDone { background: var(--status-up); }
+.gauge :global(.nj-track) > i.on.cellFailed { background: var(--status-down); }
+.phases { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 10px; padding: 0; list-style: none; font: 600 var(--fs-micro) var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--text-3); }
+.phases li[data-state="done"] { color: var(--ok-text); }
+.phases li[data-state="current"] { color: var(--hud-text); }
+.phases li[data-state="failed"] { color: var(--danger-text); }
+.panel .barStatus { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin: 0; font: var(--fs-row) var(--font-mono); color: var(--text); }
+.panel .barStatus[data-failed] { color: var(--danger-text); }
+.barCount { flex: none; font-size: var(--fs-meta); color: var(--text-3); }
+/* The update confirmation's `2.1.330 → 2.1.345`. */
+.panel .versions { font: 600 var(--fs-row) var(--font-mono); letter-spacing: .08em; color: var(--text); }

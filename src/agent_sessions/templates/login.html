@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
-<title>BattleLab — sign in</title>
+<title>{{ brand().name }} — sign in</title>
 <!-- NIGHTJAR (#1596): the app's own palette and primitives, emitted by web/scripts/emit-page-tokens.mjs,
      then this page family's layout. Before sign-in, no telemetry and no classification text. -->
 <link rel="stylesheet" href="/static/nightjar/fonts.css">
@@ -35,7 +35,7 @@
     <div id="qr-signin" class="nj-frame-quiet page-card page-qr" data-next="{{ next }}">
       <p class="nj-callsign page-callsign"><!-- brand:glyph --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 30" class="brand-glyph" aria-hidden="true" focusable="false"><g transform="translate(-14 -17)"><path d="M18 17 L33 32 L18 47" fill="none" stroke="#FFB000" stroke-width="9" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="10"/><rect x="37" y="40" width="13" height="7" fill="#FFB000"/></g></svg><!-- /brand:glyph --> Sign in with your phone</p>
       <div class="qr-tile"><img id="qr-img" alt="Sign-in QR code" width="168" height="168"></div>
-      <p class="page-hint">Open BattleLab on your already-signed-in phone and scan this code — no password needed.</p>
+      <p class="page-hint">Open {{ brand().name }} on your already-signed-in phone and scan this code — no password needed.</p>
       <p id="qr-status"></p>
     </div>
   </div>

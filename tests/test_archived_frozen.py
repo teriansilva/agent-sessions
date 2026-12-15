@@ -652,3 +652,23 @@ async def test_a_turn_in_another_process_is_cancelled_and_settled_before_archive
     finally:
         proc.kill()
         proc.wait()
+
+
+@pytest.mark.anyio
+async def test_the_sweep_skips_a_console_still_creating_without_a_traceback(
+    monkeypatch, terminal_runtime, caplog
+):
+    placeholder = "fakeeng:new-8b893635-084e-48ed-9b1a-65c0d1f8afe0"
+    monkeypatch.setattr(runtime_freeze, "_live_keys", lambda: {placeholder, "fakeeng:a"})
+    parsed = []
+
+    def parse_key(key):
+        parsed.append(key)
+        return FakeProv(), key.partition(":")[2]
+
+    monkeypatch.setattr(engines, "parse_key", parse_key)
+    monkeypatch.setattr(archive_gate, "effective_state", lambda prov, native: "archived")
+    caplog.set_level("WARNING", logger="agent_sessions.runtime_freeze")
+    assert await runtime_freeze.sweep_once() == ["fakeeng:a"]
+    assert parsed == ["fakeeng:a"], "an unresolved console has no archive state to read"
+    assert not [r for r in caplog.records if "could not read" in r.getMessage()]

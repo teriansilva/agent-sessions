@@ -136,3 +136,21 @@ test("the fade boundary is measured in RENDERED text, so markdown syntax never s
   expect([...container.querySelectorAll(".nj-word")].map((n) => n.textContent).join("")).toBe(", and more");
   expect(container.querySelector("strong")).toHaveTextContent("bold");
 });
+
+test("the fade walks a table's cells: only the new row fades, and the caret rides its last cell", () => {
+  const head = "| PR | Status |\n|---|---|\n| #1 | merged |";
+  const before = renderedText(blockMarkup(head));
+  expect(before).toBe("PRStatus#1merged");
+  const { container } = rtlRender(
+    <div>{paintFresh(blockMarkup(`${head}\n| #2 | **open** |`), before.length, true)}</div>,
+  );
+  expect([...container.querySelectorAll(".nj-word")].map((n) => n.textContent).join("")).toBe("#2open");
+  const rows = container.querySelectorAll("tbody tr");
+  expect(rows).toHaveLength(2);
+  expect(rows[0].querySelector(".nj-word")).toBeNull();
+  expect(rows[1].querySelectorAll("td")[1].querySelector("strong .nj-word, .nj-caret")).not.toBeNull();
+  expect(rows[1].querySelectorAll("td")[1].querySelector(".nj-caret")).not.toBeNull();
+  // The structure survives the walk: still one table, header cells intact.
+  expect(container.querySelectorAll("table")).toHaveLength(1);
+  expect([...container.querySelectorAll("th")].map((n) => n.textContent)).toEqual(["PR", "Status"]);
+});

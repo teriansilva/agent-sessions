@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { mockRoster } from "./roster";
 import { NEW_PROJECT_PATH } from "../src/lib/routes";
 import { TOUCH_FLOOR } from "./touchTarget";
+import { PRICE, REPORT, mockWorkflows, type WorkflowFake } from "./workflows";
 
 /** The New project wizard's clone mode (#2519), in a real browser on the desktop AND mobile
  *  projects, with the network mocked so every outcome can be reached: the running state, the
@@ -23,6 +24,8 @@ interface Mocks {
   created: Record<string, unknown>[];
   discovers: number;
   imports: Record<string, unknown>[];
+  /** The workflows API the picker after the create reads (#2624). */
+  workflows: WorkflowFake;
 }
 
 interface Opts {
@@ -65,10 +68,18 @@ const candidate = (dir: string, over: Record<string, unknown> = {}) => {
 };
 
 async function mockApp(page: Page, opts: Opts = {}): Promise<Mocks> {
-  const m: Mocks = { clones: [], statusAsks: [], created: [], discovers: 0, imports: [] };
+  // Reverse registration order: the catch-all first, then everything that answers for real.
+  await page.route("**/api/**", (r) => r.fulfill({ json: {} }));
+  const m: Mocks = {
+    clones: [],
+    statusAsks: [],
+    created: [],
+    discovers: 0,
+    imports: [],
+    workflows: await mockWorkflows(page),
+  };
   const take = <T,>(list: T[] | undefined, n: number, fallback: T): T =>
     list?.length ? list[Math.min(n, list.length - 1)] : fallback;
-  await page.route("**/api/**", (r) => r.fulfill({ json: {} }));
   await page.route("**/api/pulse/notifications**", (r) =>
     r.fulfill({ json: { notifications: [], unread: 0 } }),
   );
@@ -184,28 +195,21 @@ async function mockApp(page: Page, opts: Opts = {}): Promise<Mocks> {
 }
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
-const next = (page: Page) => page.getByRole("button", { name: "Next", exact: true }).click();
 const createBtn = (page: Page) =>
   page.getByRole("button", { name: "Clone and create project", exact: true });
+/** The picker that follows the create (#2624): its heading names the project. */
+const CREATED = "Add a workflow to Storefront";
 
 async function toFolder(page: Page) {
   await page.goto(NEW_PROJECT_PATH);
   await page.getByLabel("Project name").fill("Storefront");
-  await next(page);
-  await expect(heading(page, "Where does it live?")).toBeVisible();
+  await expect(heading(page, "Create a project")).toBeVisible();
 }
 
 async function chooseClone(page: Page, url = "https://example.com/acme/storefront.git") {
   await toFolder(page);
   await page.getByRole("radio", { name: /Clone a repository/ }).check();
   await page.getByLabel("Repository address").fill(url);
-}
-
-async function toReview(page: Page) {
-  await next(page); // colour
-  await next(page); // agent
-  await next(page); // review: Playbook and Inputs are passed over
-  await expect(heading(page, "Review and create")).toBeVisible();
 }
 
 const one = {
@@ -233,12 +237,12 @@ test.describe("New project: clone a repository (#2519)", () => {
     await chooseClone(page);
     // The folder name comes from the address; the parent starts inside the project root.
     await expect(page.getByLabel("Folder name")).toHaveValue("storefront");
-    await expect(page.getByTestId("np-folder-preview")).toContainText("cloned at the end");
+    await expect(page.getByTestId("np-folder-preview")).toContainText("cloned when you create the project");
     await expect(page.getByTestId("np-folder-preview")).toContainText("projects/storefront");
 
-    // An access token is asked for before Next works.
+    // An access token is asked for before Create works.
     await page.getByRole("radio", { name: "Access token", exact: true }).check();
-    await expect(page.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+    await expect(createBtn(page)).toBeDisabled();
     await expect(page.getByTestId("np-clone-problem")).toHaveText("Enter the access token.");
     await page.getByLabel("Username (optional)").fill("acme-bot");
     await page.getByTestId("np-clone-token").fill(TOKEN);
@@ -246,19 +250,16 @@ test.describe("New project: clone a repository (#2519)", () => {
       "type",
       "password",
     );
-    await toReview(page);
-    // The rail has no Playbook or Inputs step in clone mode.
-    await expect(page.getByText("Choose a playbook")).toHaveCount(0);
-    await expect(page.getByTestId("np-review-repository")).toContainText(
-      "example.com/acme/storefront",
+    // The one screen says what Create will do with the repository.
+    await expect(page.getByTestId("np-clone-note")).toContainText(
+      "example.com/acme/storefront is cloned when you create the project",
     );
-    await expect(page.getByTestId("np-review-repository")).toContainText("token typed now");
     // Nothing is written before Create.
     expect(m.clones).toHaveLength(0);
     expect(await page.locator("body").innerText()).not.toContain(TOKEN);
 
     await createBtn(page).click();
-    await expect(heading(page, "Project created")).toBeVisible();
+    await expect(heading(page, CREATED)).toBeVisible();
     expect(m.clones).toHaveLength(1);
     expect(m.clones[0]).toMatchObject({
       url: "https://example.com/acme/storefront.git",
@@ -300,6 +301,27 @@ test.describe("New project: clone a repository (#2519)", () => {
     await expect(page).toHaveURL(/\/projects\/p-new\?tab=playbook&playbook=storefront-delivery$/);
   });
 
+  test("after the clone the picker offers the workflows that fit the cloned folder (#2624)", async ({
+    page,
+  }) => {
+    const m = await mockApp(page, { discover: [one] });
+    m.workflows.unfit = [PRICE.id];
+    await chooseClone(page);
+    await createBtn(page).click();
+    await expect(heading(page, CREATED)).toBeVisible();
+    // Asked for the folder the clone reported; what does not fit it is not offered.
+    await expect(page.getByTestId("workflow-card")).toHaveCount(1);
+    const asks = m.workflows.requests.filter((r) => r.path === "/definitions");
+    expect(asks.map((r) => r.query)).toEqual([
+      `folder=${encodeURIComponent(`${ROOT}/storefront`)}`,
+    ]);
+    await expect(page.getByTestId("workflow-card")).toContainText(REPORT.title);
+    // The repository's own playbook is still offered beside it.
+    await expect(page.getByTestId("np-repo-playbooks")).toContainText(
+      "Playbook found in the repository",
+    );
+  });
+
   test("a saved secret is sent by name, never by value", async ({ page }) => {
     const m = await mockApp(page, {
       secrets: [
@@ -314,10 +336,8 @@ test.describe("New project: clone a repository (#2519)", () => {
     const select = page.getByTestId("np-clone-variable");
     await expect(select.locator("option", { hasText: "stale_token" })).toHaveAttribute("disabled", "");
     await select.selectOption("forge_token");
-    await toReview(page);
-    await expect(page.getByTestId("np-review-repository")).toContainText("token: forge_token");
     await createBtn(page).click();
-    await expect(heading(page, "Project created")).toBeVisible();
+    await expect(heading(page, CREATED)).toBeVisible();
     expect(m.clones[0].auth).toEqual({ kind: "token", variable: "forge_token" });
     await expect(page.getByTestId("np-repo-playbooks")).toContainText("No playbook found");
   });
@@ -327,9 +347,8 @@ test.describe("New project: clone a repository (#2519)", () => {
     await chooseClone(page, "git@example.com:acme/storefront.git");
     await expect(page.getByRole("radio", { name: "SSH key of this machine" })).toBeChecked();
     await expect(page.getByText("Nothing to enter.")).toBeVisible();
-    await toReview(page);
     await createBtn(page).click();
-    await expect(heading(page, "Project created")).toBeVisible();
+    await expect(heading(page, CREATED)).toBeVisible();
     expect(m.clones[0]).not.toHaveProperty("auth");
   });
 
@@ -345,7 +364,7 @@ test.describe("New project: clone a repository (#2519)", () => {
     await expect(page.getByRole("radio", { name: /New folder/ })).toBeChecked();
   });
 
-  test("a refused sign-in names the step that fixes it; the next attempt is a new operation", async ({
+  test("a refused sign-in is fixed on the same screen; the next attempt is a new operation", async ({
     page,
   }) => {
     const failed = (id: string) => ({
@@ -362,19 +381,15 @@ test.describe("New project: clone a repository (#2519)", () => {
     await chooseClone(page);
     await page.getByRole("radio", { name: "Access token", exact: true }).check();
     await page.getByTestId("np-clone-token").fill("wrong-token-value");
-    await toReview(page);
     await createBtn(page).click();
     const alert = page.getByTestId("np-create-error");
     await expect(alert).toContainText("The repository refused the sign-in. Nothing was created.");
     await expect(alert).toContainText("Authentication failed");
     expect(m.created).toHaveLength(0);
-    // Fix the sign-in goes to the Folder step; the corrected token goes out under a NEW id.
-    await alert.getByRole("button", { name: "Fix the sign-in" }).click();
-    await expect(heading(page, "Where does it live?")).toBeVisible();
+    // The sign-in is on the same screen; the corrected token goes out under a NEW id.
     await page.getByTestId("np-clone-token").fill(TOKEN);
-    await toReview(page);
     await createBtn(page).click();
-    await expect(heading(page, "Project created")).toBeVisible();
+    await expect(heading(page, CREATED)).toBeVisible();
     expect(m.clones).toHaveLength(2);
     expect(m.clones[1].operation_id).not.toBe(m.clones[0].operation_id);
     expect(m.created).toHaveLength(1);
@@ -390,8 +405,7 @@ test.describe("New project: clone a repository (#2519)", () => {
         start: [{ status, json: { detail: "the server's reason", kind } }],
       });
       await chooseClone(page);
-      await toReview(page);
-      await createBtn(page).click();
+        await createBtn(page).click();
       await expect(page.getByTestId("np-create-error")).toContainText(words);
       expect(m.created).toHaveLength(0);
       expect(m.statusAsks).toHaveLength(0);
@@ -405,16 +419,14 @@ test.describe("New project: clone a repository (#2519)", () => {
       status: [() => ({ status: 404, json: { detail: "no clone is known under that id" } })],
     });
     await chooseClone(page);
-    await toReview(page);
     await createBtn(page).click();
     const board = page.getByTestId("np-clone-unknown");
     await expect(board).toContainText("its outcome is not known");
     await expect(board).toContainText("will not clone into that folder a second time");
     expect(m.created).toHaveLength(0);
-    // Create is off, and so is Back: the two exits are the board's own.
+    // Create is off: the two exits are the board's own.
     await expect(createBtn(page)).toBeDisabled();
     await board.getByRole("button", { name: "Use it as an existing folder" }).click();
-    await expect(heading(page, "Where does it live?")).toBeVisible();
     await expect(page.getByRole("radio", { name: /Existing folder/ })).toBeChecked();
     await expect(page.getByText("projects/storefront")).toBeVisible();
     expect(m.clones).toHaveLength(1);
@@ -431,13 +443,12 @@ test.describe("New project: clone a repository (#2519)", () => {
       await r.fulfill({ status: 422, json: { detail: "name is too long" } });
     });
     await chooseClone(page);
-    await toReview(page);
     await createBtn(page).click();
     const alert = page.getByTestId("np-create-error");
     await expect(alert).toContainText("name is too long");
     await expect(alert).toContainText("exists and stays where it is");
     await createBtn(page).click();
-    await expect(heading(page, "Project created")).toBeVisible();
+    await expect(heading(page, CREATED)).toBeVisible();
     expect(m.clones).toHaveLength(1);
   });
 
@@ -454,13 +465,12 @@ test.describe("New project: clone a repository (#2519)", () => {
     await chooseClone(page);
     await page.getByRole("radio", { name: "Access token", exact: true }).check();
     await page.getByTestId("np-clone-token").fill(TOKEN);
-    await toReview(page);
     await createBtn(page).click();
     await expect(page.getByTestId("np-create-error")).toContainText("Trying again is safe");
     // The clone used the token and forgot it; Create still works, and does not clone again.
     await expect(createBtn(page)).toBeEnabled();
     await createBtn(page).click();
-    await expect(heading(page, "Project created")).toBeVisible();
+    await expect(heading(page, CREATED)).toBeVisible();
     expect(m.clones).toHaveLength(1);
   });
 
@@ -478,9 +488,8 @@ test.describe("New project: clone a repository (#2519)", () => {
       ],
     });
     await chooseClone(page);
-    await toReview(page);
     await createBtn(page).click();
-    await expect(heading(page, "Project created")).toBeVisible();
+    await expect(heading(page, CREATED)).toBeVisible();
     expect(m.clones).toHaveLength(2);
     expect(m.clones[1].operation_id).toBe(m.clones[0].operation_id);
     await expect(page.getByTestId("np-clone-unknown")).toHaveCount(0);
@@ -493,18 +502,16 @@ test.describe("New project: clone a repository (#2519)", () => {
     await chooseClone(page);
     await page.getByRole("radio", { name: "Access token", exact: true }).check();
     await page.getByTestId("np-clone-token").fill(TOKEN);
-    await toReview(page);
     await createBtn(page).click();
     const board = page.getByTestId("np-clone-unknown");
     await board.getByRole("button", { name: "Change the folder name" }).click();
-    await expect(heading(page, "Where does it live?")).toBeVisible();
     // The token did not outlive the attempt, and the folder is refused until its name changes.
     await expect(page.getByTestId("np-clone-token")).toHaveValue("");
     await page.getByTestId("np-clone-token").fill(TOKEN);
     await expect(page.getByTestId("np-clone-problem")).toContainText("may already have run");
-    await expect(page.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+    await expect(createBtn(page)).toBeDisabled();
     await page.getByLabel("Folder name").fill("storefront-2");
-    await expect(page.getByRole("button", { name: "Next", exact: true })).toBeEnabled();
+    await expect(createBtn(page)).toBeEnabled();
     expect(m.clones).toHaveLength(1);
   });
 
@@ -536,7 +543,6 @@ test.describe("New project: clone a repository (#2519)", () => {
       ],
     });
     await chooseClone(page);
-    await toReview(page);
     await createBtn(page).click();
     const card = page.getByTestId("np-repo-playbooks");
     await expect(card).toContainText("3 playbooks found in the repository");
@@ -559,7 +565,6 @@ test.describe("New project: clone a repository (#2519)", () => {
       discover: [{ status: 503, json: { detail: "looking for a playbook took too long" } }, one],
     });
     await chooseClone(page);
-    await toReview(page);
     await createBtn(page).click();
     const card = page.getByTestId("np-repo-playbooks");
     await expect(card).toContainText("Looking for a playbook did not finish.");
@@ -574,7 +579,6 @@ test.describe("New project: clone a repository (#2519)", () => {
   }) => {
     await mockApp(page, { discover: [one], importUnflushed: true });
     await chooseClone(page);
-    await toReview(page);
     await createBtn(page).click();
     await expect(page.getByTestId("np-repo-unflushed")).toContainText(
       "the disk did not confirm the write",
@@ -585,11 +589,10 @@ test.describe("New project: clone a repository (#2519)", () => {
   test("a refused import leaves the project complete and says so on the card", async ({ page }) => {
     const m = await mockApp(page, { discover: [one], importStatus: 409 });
     await chooseClone(page);
-    await toReview(page);
     await createBtn(page).click();
     const card = page.getByTestId("np-repo-playbooks");
     await expect(card).toContainText("the Library refused it");
-    await expect(heading(page, "Project created")).toBeVisible();
+    await expect(heading(page, CREATED)).toBeVisible();
     expect([m.clones.length, m.created.length]).toEqual([1, 1]);
   });
 

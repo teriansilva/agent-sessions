@@ -485,7 +485,7 @@ test("the project's MCP servers are listed read-only, each linking to its Librar
   expect(within(list).getByTestId("project-mcp-paused")).toHaveTextContent("Disabled");
   // Three are on for the project; the disabled one is listed but not counted.
   expect(screen.getByText("3 enabled")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /Manage in Library → MCP servers/ })).toHaveAttribute("href", "/library/mcp");
+  expect(screen.getByRole("link", { name: /Manage in Library → Tools/ })).toHaveAttribute("href", "/library/mcp");
   // Read-only: no switch or button inside the section.
   expect(within(list).queryByRole("switch")).toBeNull();
   expect(within(list).queryByRole("button")).toBeNull();

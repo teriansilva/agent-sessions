@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "../index.css";
+import { PageBrandProvider } from "../app/brand";
 import { bootPageTheme } from "../theme/applyTheme";
 import { applyMotion, prefersReducedMotion, resolveMotion } from "../theme/motion";
 import { ReplyViewer } from "./ReplyViewer";
@@ -14,6 +15,8 @@ bootPageTheme();
 applyMotion(resolveMotion("system", prefersReducedMotion()));
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ReplyViewer />
+    <PageBrandProvider>
+      <ReplyViewer />
+    </PageBrandProvider>
   </StrictMode>,
 );

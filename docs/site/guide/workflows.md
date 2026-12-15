@@ -16,7 +16,7 @@ Two workflows ship with BattleLab:
 On a fresh install, [first-run setup](/start/first-login#first-run-setup) ends with this same
 form: its last step lists the workflows and sets one up. Afterwards:
 
-1. Open **Library → Workflows → Add a workflow** and pick one.
+1. Open **Workflows → Add a workflow** and pick one.
 2. Answer its questions: what it is about, and how often it should run (every hour, every day or
    every week, at a time you choose).
 3. Read **What it will do**. These lines come from BattleLab, not from the workflow: the folder it
@@ -28,6 +28,12 @@ a result straight away. Clicking twice sets up one workflow, not two.
 
 Under **Advanced** you can choose the agent (when more than one can run unattended) and switch the
 first run off.
+
+## Right after creating a project
+
+**New project** ends in a list of the workflows that fit the new project's folder. A workflow set
+up there runs in that folder, as described under the next heading, and the form does not ask where
+it should run. See [Creating a project](/guide/projects#creating-a-project).
 
 ## In a folder you choose, without a project
 
@@ -58,11 +64,16 @@ until both are there.
 
 ## Tool permissions
 
-A workflow's session **asks before it uses a tool**, like a session you start yourself. An
-unattended run that asks waits for your answer: it shows up under the workflow with **Open
-session**. A question nobody answers within ten minutes is refused for you, and the agent
-carries on without that tool, so a run never waits forever. Start with **Run now** while you are
-there: you see which tools it asks for and can answer them.
+A workflow's session **asks before it uses a tool**, like a session you start yourself. A run
+that asks waits for your answer: the workflow says **A run asked to use a tool and waits for your
+answer**, with **Open session**. A request nobody answers within ten minutes is refused for you
+and the run ends there, usually without a result, so a run never waits forever. The workflow
+then says that a request was refused, and you get one notification.
+
+Both bundled workflows search and read the web, so their first run asks. Start with the first run
+(or **Run now**) while you are there and answer in the session. When a request offers an
+**always** answer for this project, choosing it lets later runs, including the scheduled ones,
+use that tool without asking. That is your choice per tool; BattleLab never makes it for you.
 
 The bundled workflows never switch permission prompts off by themselves.
 
@@ -77,7 +88,7 @@ the run itself. **Run now** starts a run without waiting for the schedule.
 | On | Runs on its schedule. |
 | Paused | You paused it, or it paused itself after several failures in a row. |
 | Failing | The last runs failed. The result line says why. |
-| Changed elsewhere | Its schedule or instructions were edited in **Library → Automations**. |
+| Changed elsewhere | Its schedule or instructions were edited in **Workflows → Automations**. |
 | Needs your confirmation | An edit made elsewhere lets a run do more than you agreed to. New runs wait until you confirm. |
 | Setup not finished | Setup was interrupted. Open it and choose **Continue setup**. |
 
@@ -118,6 +129,21 @@ exists. **Continue setup** picks up where it stopped and creates nothing twice.
 If the restart happened while the first run was starting, BattleLab may not know whether it
 started. It says so and does **not** start it a second time by itself. Check the workflow's runs,
 then choose **Run now** if you want one.
+
+## The Workflows section
+
+**Workflows** is a section of its own in the top bar. Its menu has three entries:
+
+- **Workflows**: this page, the workflows you added.
+- **Reports**: everything your workflows and sessions published. A report can be any file or a
+  whole static site; agents and the API call it an *artifact*. **From workflows** and **From
+  sessions** filter the list by where a report came from, and a report a workflow's run made
+  names that workflow and links to it.
+- Under **Building blocks**, **Automations**: what a workflow is made of. **Webhooks** is a tab of
+  that page, and the list of [actions](/guide/actions) is linked from the automation wizard.
+
+No address changed when these moved out of Library, so bookmarks and the links in notifications
+still open the same pages.
 
 ## How it relates to automations
 

@@ -92,8 +92,13 @@ CONVERSATION_FULL = (
 #: while no turn has run.
 BASELINE_TRIES = 3
 #: The longest readiness waits for the client's local MCP servers to settle (#2479), so that what
-#: they start is in the baseline, and the pause between questions.
-MCP_SETTLE = 10.0
+#: they start is in the baseline, and the pause between questions. The wait ends as soon as none
+#: is still starting, so this only bounds slow servers. At 10 s a loaded host ran out of it
+#: (#2647): Claude spawned a session's last server 12.5 s after `initialize`, after readiness.
+#: Counted as agent work for the worker's whole life, it refused every account/model switch
+#: ("running something") and the idle exit. With `INIT_TIMEOUT` it stays inside the runtime's
+#: `READY_TIMEOUT`.
+MCP_SETTLE = 25.0
 MCP_PROBE_PAUSE = 0.2
 #: The longest a process-only change waits to be journaled (#1724): bounds churn's records.
 INVENTORY_INTERVAL = 300.0

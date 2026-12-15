@@ -763,7 +763,7 @@ async def test_reconcile_launches_recovers_a_settled_failed_skip_start_and_is_id
     native_ownership.check_console(prov)
 
     # Repeated reconciliation is an idempotent no-op.
-    assert native_runtime._stranded_failed_starts() == ([], 0)
+    assert native_runtime._stranded_reservations() == ([], 0)
     await native_runtime.reconcile_launches()
     assert native_ownership.lookup(key) is None
 
@@ -781,8 +781,8 @@ async def test_failed_start_recovery_revalidates_under_session_lock_against_conc
     project,  # noqa: F811
     monkeypatch,
 ):
-    """#2096 (Hermes review): if `_stranded_failed_starts` scans a failed record and a concurrent
-    `Start again` moves the session out of `failed` before `_recover_failed_start` acquires
+    """#2096 (Hermes review): if `_stranded_reservations` scans a failed record and a concurrent
+    `Start again` moves the session out of `failed` before `_recover_reservation` acquires
     `session_lock`, re-reading the record inside the lock leaves the replacement untouched."""
     real = _break_launches(host, monkeypatch)
     real_discharge = native_runtime._discharge_if_unused
@@ -797,17 +797,17 @@ async def test_failed_start_recovery_revalidates_under_session_lock_against_conc
     monkeypatch.setattr(host, "launch", real)
 
     # 1. The scan observes the stranded failed record.
-    stranded, unreadable = native_runtime._stranded_failed_starts()
+    stranded, unreadable = native_runtime._stranded_reservations()
     assert (ENGINES["codex"], op) in stranded and unreadable == 0
 
-    # 2. A concurrent `Start again` runs before `_recover_failed_start` acquires the lock.
+    # 2. A concurrent `Start again` runs before `_recover_reservation` acquires the lock.
     _hold(project)
     await runtime.start_session(key, wait_ready=False)
     assert native_state.read_session(op)["start"]["state"] == "starting"
     assert native_ownership.lookup(key) is not None
 
     # 3. Recovery now runs with the stale scan entry, re-reads inside `session_lock`, and skips.
-    assert native_runtime._recover_failed_start(ENGINES["codex"], op) is False
+    assert native_runtime._recover_reservation(ENGINES["codex"], op) is False
     assert native_ownership.lookup(key) is not None
 
     _release(project)
@@ -846,7 +846,7 @@ async def test_failed_skip_start_retains_reservation_on_every_unsafe_condition(
     await _waiters()
     assert native_state.read_session(op_a)["start"]["state"] == "failed"
     assert native_ownership.lookup(key_a) is not None
-    assert native_runtime._recover_failed_start(ENGINES["codex"], op_a) is False
+    assert native_runtime._recover_reservation(ENGINES["codex"], op_a) is False
     assert native_ownership.lookup(key_a) is not None
 
     monkeypatch.setattr(native_runtime, "_stop_generation_locked", real_stop_gen)
@@ -870,7 +870,7 @@ async def test_failed_skip_start_retains_reservation_on_every_unsafe_condition(
     await runtime.start_session(key_b, wait_ready=False)
     await _waiters()
     assert native_ownership.lookup(key_b) is not None
-    assert native_runtime._recover_failed_start(ENGINES["codex"], op_b) is False
+    assert native_runtime._recover_reservation(ENGINES["codex"], op_b) is False
     monkeypatch.setattr(native_runtime, "_stop_generation_locked", real_stop_gen)
     with native_state.session_lock(op_b):
         rec_b = native_state.read_session(op_b)
@@ -895,7 +895,7 @@ async def test_failed_skip_start_retains_reservation_on_every_unsafe_condition(
     await runtime.start_session(key_c, wait_ready=False)
     await _waiters()
     assert native_ownership.lookup(key_c) is not None
-    assert native_runtime._recover_failed_start(ENGINES["codex"], op_c) is False
+    assert native_runtime._recover_reservation(ENGINES["codex"], op_c) is False
     monkeypatch.setattr(native_runtime, "_stop_generation_locked", real_stop_gen)
     with native_state.session_lock(op_c):
         rec_c = native_state.read_session(op_c)
@@ -936,7 +936,7 @@ async def test_failed_skip_start_retains_reservation_on_every_unsafe_condition(
     await runtime.start_session(key_d, wait_ready=False)
     await _waiters()
     assert native_ownership.lookup(key_d) is not None
-    assert native_runtime._recover_failed_start(ENGINES["codex"], op_d) is True
+    assert native_runtime._recover_reservation(ENGINES["codex"], op_d) is True
     assert native_ownership.lookup(key_d) is not None  # still retained because of the submit claim
     with native_runtime.storage.locked("launch", wait=30):
         native_ownership.discharge(
@@ -960,7 +960,7 @@ async def test_failed_skip_start_retains_reservation_on_every_unsafe_condition(
     await runtime.start_session(key_e, wait_ready=False)
     await _waiters()
     assert native_ownership.lookup(key_e) is not None
-    assert native_runtime._recover_failed_start(ENGINES["codex"], op_e) is True
+    assert native_runtime._recover_reservation(ENGINES["codex"], op_e) is True
     assert native_ownership.lookup(key_e) is not None  # retained on unreadable journal
 
 
@@ -1117,9 +1117,9 @@ async def test_failing_stranded_candidate_does_not_terminate_reconciliation(
     # 2. Create an unrelated `starting` launch in the same pass (as after a restart).
     starting_op, starting_key, _starting_gen = await _starting_after_shutdown(project)
 
-    # 3. Fault-inject `_recover_failed_start` for `stranded_op` so it fails through the entire
+    # 3. Fault-inject `_recover_reservation` for `stranded_op` so it fails through the entire
     #    first pass's retry budget (`_RETRY_DELAYS`), then succeeds on the second periodic pass.
-    real_recover = native_runtime._recover_failed_start
+    real_recover = native_runtime._recover_reservation
     fail_stranded = {"on": True, "attempts": 0, "passes": 0}
 
     def flaky_recover(engine_id: str, session_id: str) -> bool:
@@ -1129,7 +1129,7 @@ async def test_failing_stranded_candidate_does_not_terminate_reconciliation(
         fail_stranded["passes"] += 1
         return real_recover(engine_id, session_id)
 
-    monkeypatch.setattr(native_runtime, "_recover_failed_start", flaky_recover)
+    monkeypatch.setattr(native_runtime, "_recover_reservation", flaky_recover)
 
     periodic = asyncio.create_task(native_runtime.reconcile_launches(periodic=True))
     try:

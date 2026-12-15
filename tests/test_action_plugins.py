@@ -410,7 +410,52 @@ def _plugin_scopes() -> dict[str, dict]:
             "fields": {"repo": "repository.full_name", "number": "pull_request.number"},
         },
     }
+    play = model.validate_config(
+        _config(
+            _plugin(
+                "run_playbook",
+                {
+                    "project_id": "p1",
+                    "flow_id": "review",
+                    "team": {"o1.review": {"id": "reviewer", "version": 2}},
+                    "item": "pull_request",
+                    "variable": "work_branch",
+                    "per_item": 3,
+                },
+                {
+                    "repo": {
+                        "path": "repository.html_url",
+                        "type": "choice",
+                        "choices": ["https://forge.example/org/app"],
+                    },
+                    "number": {"path": "pull_request.number", "type": "number"},
+                },
+            ),
+            trigger=hook_trigger,
+        )
+    )
+    play_pins = {
+        "template": None,
+        "checklist": None,
+        "plugin": {
+            "of": "run_playbook",
+            "cwd": {"path": "/w/shop", "real": "/srv/shop", "dev": 1, "ino": 2},
+            "procedure": {
+                "playbook_id": "review-demo",
+                "playbook": "Review playbook",
+                "revision": "e" * 64,
+                "deployment": ["d-1", 3],
+                "flow_id": "review",
+                "title": "Review a pull request",
+                "digest": "sha256:" + "f" * 64,
+                "targets": "a" * 32,
+            },
+            "plan": {"digest": "sha256:" + "b" * 64, "lines": ["Step o1.review: reviewer v2"]},
+            "within": ["org/app"],
+        },
+    }
     return {
+        "run_playbook": model.scope_of(_scheduled(play), play_pins),
         "close_session": model.scope_of(_scheduled(close), close_pins),
         "run_command": model.scope_of(_scheduled(cmd), cmd_pins),
         "run_script": model.scope_of(_scheduled(script), script_pins),

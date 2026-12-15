@@ -100,6 +100,22 @@ NOTIFY_KEYS = frozenset(
 )  # fmt: skip
 #: The bell classes a route can carry (`hq_dispatch` classes; watches join in P3c).
 NOTIFY_CLASSES = ("needs you", "mission escalation", "automation failed")
+#: WHO READS A ROUTE'S COPIES (#2627 part 2). ``private`` is the rule every route had: one
+#: destination of the Commander's own. ``room`` is a Matrix room with other members, which the
+#: Commander picks and confirms per connection.
+#:
+#: THE GRANT: a room widens who reads notifications. The operator approved exactly this, in
+#: their own comment on issue #2627 (2026-12-15): "notification copies may be sent to a Matrix
+#: room with other members that I pick per connection." Nothing wider is approved: a Telegram
+#: group or channel and mail to other addresses stay refused (`room_audience_ok`).
+#:
+#: The block's ``audience`` key exists ONLY on a room route (value ``"room"``), so a store
+#: without one is byte-for-byte what an older build reads. Off by default: nothing sets it but
+#: `set_notify`, from a body that names the room and the member count the Commander confirmed.
+AUDIENCE_PRIVATE = "private"
+AUDIENCE_ROOM = "room"
+AUDIENCES = (AUDIENCE_PRIVATE, AUDIENCE_ROOM)
+CONFIRM_MEMBERS_MAX = 100_000
 NOTIFY_WINDOWS = (0, 30, 60, 120, 300, 600)
 NOTIFY_WINDOW_DEFAULT = 60
 NOTIFY_CAP_MAX = 60
@@ -383,7 +399,12 @@ def _valid_identity(ident: object) -> bool:
 
 def _valid_notify(inst: dict) -> bool:
     n = inst["notify"]
-    if not isinstance(n, dict) or set(n) != NOTIFY_KEYS:
+    if not isinstance(n, dict) or set(n) - {"audience"} != NOTIFY_KEYS:
+        return False
+    if "audience" in n and not (
+        # Only ever "room", only with a destination, and never with HQ's line.
+        n["audience"] == AUDIENCE_ROOM and n["destination"] and n["include_line"] is False
+    ):
         return False
     on = inst["enabled"].get("notify")
     if not isinstance(n["destination"], str) or len(n["destination"]) > 255:
@@ -828,6 +849,22 @@ def notify_edit_ok(
     return None
 
 
+def notify_audience(inst: dict) -> str:
+    """Who reads this route's copies: ``private`` (one destination of the Commander's own) or
+    ``room`` (a Matrix room with other members, #2627 part 2)."""
+    n = inst.get("notify") or {}
+    return AUDIENCE_ROOM if n.get("audience") == AUDIENCE_ROOM else AUDIENCE_PRIVATE
+
+
+def room_audience_ok(inst: dict, rec: dict) -> bool:
+    """Whether this saved recipient may be a ROOM audience. THE GRANT SITE (#2627 part 2): the
+    operator's own approving comment on that issue covers a Matrix room, picked per connection,
+    and nothing else. A Telegram group or channel and a mail address that is not the Commander's
+    own are NOT approved, so every other adapter is refused here whatever the request says."""
+    m = _bundled().get(inst["manifest_id"])
+    return m is not None and m.adapter == "matrix-cs" and rec["kind"] == "room"
+
+
 def _notify_settle(doc: dict, now: float) -> None:
     """A route goes back to OFF in the same locked write as the change that ends it (#1841)."""
     bundled = _bundled()
@@ -888,6 +925,7 @@ def _public_notify(inst: dict, bundled: dict[str, manifest_mod.Manifest]) -> dic
             "quiet": dict(n["quiet"]) if n["quiet"] else None,
             "cap_per_hour": n["cap_per_hour"],
             "include_line": n["include_line"],
+            "audience": AUDIENCE_ROOM if n.get("audience") == AUDIENCE_ROOM else AUDIENCE_PRIVATE,
             "since": n["since"] or None,
             "off": dict(n["off"]) if n["off"] else None,
         },
@@ -1383,15 +1421,33 @@ def take_send(iid: str, generation: int, recipient_id: str) -> None:
 _NOTIFY_BODY = frozenset(
     {"enabled", "destination_id", "classes", "window_s", "quiet", "cap_per_hour", "include_line"}
 )
+#: A room route's two extra fields (#2627 part 2). A body without them is a private route, as
+#: every body was before, so a page loaded from an older build still saves what it shows.
+_NOTIFY_BODY_ROOM = _NOTIFY_BODY | {"audience", "confirm_members"}
 
 
 def check_notify_body(body: object) -> dict:
     """``POST …/notify``'s body, every field checked, each refusal in words (#1841)."""
-    if not isinstance(body, dict) or set(body) != _NOTIFY_BODY:
+    if not isinstance(body, dict) or set(body) not in (_NOTIFY_BODY, _NOTIFY_BODY_ROOM):
         raise Refused(
             "send exactly {enabled, destination_id, classes, window_s, quiet, cap_per_hour, "
-            "include_line}",
+            "include_line}, and for a room also {audience, confirm_members}",
             "bad_body",
+        )
+    audience = body.get("audience", AUDIENCE_PRIVATE)
+    if not isinstance(audience, str) or audience not in AUDIENCES:
+        raise Refused("audience is private or room", "bad_audience")
+    confirm = body.get("confirm_members")
+    if confirm is not None and not (
+        isinstance(confirm, int)
+        and not isinstance(confirm, bool)
+        and 1 <= confirm <= CONFIRM_MEMBERS_MAX
+    ):
+        raise Refused("confirm_members is the number of people shown for the room", "bad_audience")
+    if audience == AUDIENCE_ROOM and body.get("include_line") is True:
+        raise Refused(
+            "HQ's line is never sent to a room: switch it off, or send only to yourself",
+            "bad_audience",
         )
     if not isinstance(body["enabled"], bool) or not isinstance(body["include_line"], bool):
         raise Refused("enabled and include_line are true or false", "bad_body")
@@ -1429,6 +1485,7 @@ def check_notify_body(body: object) -> dict:
     return {
         "enabled": body["enabled"], "destination": dest, "classes": list(cls), "window_s": w,
         "quiet": q, "cap_per_hour": cap, "include_line": body["include_line"],
+        "audience": audience, "confirm_members": confirm,
     }  # fmt: skip
 
 
@@ -1454,7 +1511,10 @@ def set_notify(iid: str, settings: dict, *, generation: int, identity: dict | No
                 for k in ("classes", "window_s", "quiet", "cap_per_hour", "include_line")
             },
         }
+        audience = settings.get("audience", AUDIENCE_PRIVATE)
         if not settings["enabled"]:
+            if block.get("audience") == AUDIENCE_ROOM:
+                block["include_line"] = False  # a room route never carries HQ's line, on or off
             inst["notify"] = block
             if inst["enabled"].get("notify"):
                 _audit(doc, "disabled", inst, now)
@@ -1483,13 +1543,29 @@ def set_notify(iid: str, settings: dict, *, generation: int, identity: dict | No
                 "the bot, or your own address",
                 "not_private",
             )
+        if audience == AUDIENCE_ROOM:
+            # THE GRANT SITE, under the lock (#2627 part 2; see `room_audience_ok`): Matrix only.
+            if not room_audience_ok(inst, rec):
+                raise Refused(
+                    "sending to a room with other people is available for a Matrix room only",
+                    "not_private",
+                )
+            if settings["include_line"]:
+                raise Refused("HQ's line is never sent to a room", "bad_audience")
         kept = (
             inst["enabled"].get("notify")
             and prev["destination"] == dest
+            and notify_audience(inst) == audience
             and notify_off_reason(inst) is None
         )
         if not kept:
-            if identity is None or identity.get("id") != dest:
+            # A pin is made FOR an audience: one read for a private route can't switch a room
+            # on, and the other way round. Changing the audience is always a fresh pin.
+            if (
+                identity is None
+                or identity.get("id") != dest
+                or identity.get("audience", AUDIENCE_PRIVATE) != audience
+            ):
                 raise Refused("we couldn't check that destination; try again", "identity_unchecked")
             block["identity"] = {
                 "id": dest,
@@ -1498,6 +1574,9 @@ def set_notify(iid: str, settings: dict, *, generation: int, identity: dict | No
             }
             block["since"] = now
         block.update({"destination": dest, "generation": inst["generation"], "off": None})
+        block.pop("audience", None)
+        if audience == AUDIENCE_ROOM:
+            block["audience"] = AUDIENCE_ROOM
         inst["notify"] = block
         if not inst["enabled"].get("notify"):
             _audit(doc, "enabled", inst, now)

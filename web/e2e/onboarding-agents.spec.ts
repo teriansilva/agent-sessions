@@ -1,7 +1,8 @@
 /** Setup installs your agents and starts API-first (#1739), in a real browser on desktop and mobile.
  *
- *  - The wizard's Agents step lists every catalog agent and runs the Add-agent flow INLINE: review,
- *    install, verify and enable a catalog agent without leaving setup, through the same guarded
+ *  - The wizard's Agents step lists every catalog agent and runs the Add-agent flow INLINE: one
+ *    Install click reviews, installs, checks and turns on a catalog agent without leaving setup
+ *    (#2619), through the same guarded
  *    `/api/plugins/*` operations (CSRF on every write) as Settings → Agents — here under
  *    `auth_mode=none`, the relay install's mode.
  *  - New session links to the Add-agent flow.
@@ -52,6 +53,8 @@ interface Opts {
   holdCreate?: boolean;
   /** The install operation's state (`running` = still on the server). */
   installState?: PluginOperation["state"];
+  /** The check passes (default) or fails (then Sign in is offered, when the agent has one). */
+  verify?: boolean;
 }
 
 async function mockApp(page: Page, opts: Opts = {}) {
@@ -134,11 +137,12 @@ async function mockApp(page: Page, opts: Opts = {}) {
       gen.id = id;
       data.plugins = [{ id: AGENT, active: null, candidate: id, enabled: false, generations: [gen] }];
     }
+    const ok = opts.verify ?? true;
     const result = op(id, kind,
-      kind === "install" ? opts.installState ?? "installed" : kind === "signin" ? "ready" : kind === "verify" ? "verified" : "complete");
+      kind === "install" ? opts.installState ?? "installed" : kind === "signin" ? "ready" : kind === "verify" ? ok ? "verified" : "failed" : "complete");
     if (kind === "verify") {
       gen.verification = { digest: gen.review.digest, checked_at: 2,
-        results: gen.required_checks.map((check) => ({ check, passed: true, detail: "Real check passed." })) };
+        results: gen.required_checks.map((check) => ({ check, passed: ok || check !== "new", detail: ok ? "Real check passed." : "Not signed in." })) };
     }
     if (kind === "activate") {
       data.plugins[0].enabled = true;
@@ -196,7 +200,7 @@ async function noHScroll(page: Page) {
   expect(overflow, "page must not scroll horizontally").toBeLessThanOrEqual(1);
 }
 
-test("setup installs and enables a catalog agent inline, through the guarded operations (#1739)", async ({ page }) => {
+test("setup installs and enables a catalog agent inline with one Install click, through the guarded operations (#1739/#2619)", async ({ page }) => {
   const m = await mockApp(page);
   const dialog = await openSetup(page);
   const row = dialog.locator(`[data-agent="${AGENT}"]`);
@@ -211,18 +215,14 @@ test("setup installs and enables a catalog agent inline, through the guarded ope
   await install.click();
 
   const flow = dialog.getByRole("region", { name: "Set up Sample agent" });
-  // Fixed on this agent: no catalog picker, the review comes first.
-  await expect(flow.getByRole("combobox")).toHaveCount(0);
-  await flow.getByRole("button", { name: "Review installation" }).click();
-  await expect(flow.getByRole("heading", { name: "Review this installation" })).toBeVisible();
-  await expect(flow.getByText("Signed source · Example")).toBeVisible();
-  await flow.getByRole("button", { name: "Install", exact: true }).click();
-  await expect(flow.getByRole("heading", { name: "Connect your account" })).toBeVisible();
-  await flow.getByRole("button", { name: "Continue to verification" }).click();
-  await flow.getByRole("button", { name: "Verify installation" }).click();
-  await flow.getByRole("button", { name: "Enable agent" }).click();
+  // Fixed on this agent: no picker; one Install click runs the whole setup.
+  await expect(flow.getByRole("radiogroup")).toHaveCount(0);
+  await expect(flow.getByRole("heading", { name: "Add Sample agent" })).toBeVisible();
+  const go = flow.getByRole("button", { name: "Install Sample agent" });
+  expect((await go.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  await go.click();
 
-  // Enabled: the flow closes, the roster reloads, and the agent is Ready — still in setup.
+  // Turned on: the flow closes, the roster reloads, and the agent is Ready — still in setup.
   await expect(flow).toHaveCount(0);
   await expect(row).toContainText("Ready");
   await expect(dialog.getByRole("heading", { name: "Your agents" })).toBeVisible();
@@ -250,17 +250,18 @@ test("New session links to the Add-agent flow (#1739)", async ({ page }) => {
   expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
   await add.click();
   await expect(page).toHaveURL(/\/settings\/agents\/setup\/new/);
-  await expect(page.getByRole("heading", { name: "Choose an agent" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Add an agent" })).toBeVisible();
 });
 
 test("a live inline sign-in is never closed silently: Close and closing setup ask, Next / Back keep it (#1739)", async ({ page }) => {
-  const m = await mockApp(page, { signin: true });
+  const m = await mockApp(page, { signin: true, verify: false });
   const dialog = await openSetup(page);
   await dialog.locator(`[data-agent="${AGENT}"]`).getByRole("button", { name: "Install: Sample agent" }).click();
   const flow = dialog.getByRole("region", { name: "Set up Sample agent" });
-  await flow.getByRole("button", { name: "Review installation" }).click();
-  await flow.getByRole("button", { name: "Install", exact: true }).click();
-  await flow.getByRole("button", { name: "Start sign-in" }).click();
+  await flow.getByRole("button", { name: "Install Sample agent" }).click();
+  // The check failed: Sign in is offered beside Try again, and starts the sign-in at once.
+  await expect(flow.getByRole("heading", { name: /Setup didn.t finish/ })).toBeVisible();
+  await flow.getByRole("button", { name: "Sign in", exact: true }).click();
   // The live sign-in: its link up front (the raw output folds away behind Details).
   const terminal = flow.getByRole("link", { name: /Sign in at example\.com/ });
   await expect(terminal).toBeVisible();
@@ -302,14 +303,14 @@ test("an install still running on the server keeps its operation across Next / B
   const dialog = await openSetup(page);
   await dialog.locator(`[data-agent="${AGENT}"]`).getByRole("button", { name: "Install: Sample agent" }).click();
   const flow = dialog.getByRole("region", { name: "Set up Sample agent" });
-  await flow.getByRole("button", { name: "Review installation" }).click();
-  await flow.getByRole("button", { name: "Install", exact: true }).click();
-  await expect(flow.getByRole("region", { name: "Operation status" })).toContainText(/install · running/i);
+  await flow.getByRole("button", { name: "Install Sample agent" }).click();
+  await expect(flow.getByRole("heading", { name: "Installing Sample agent" })).toBeVisible();
+  await expect(flow.getByTestId("setup-status")).toContainText("Downloading…");
   await dialog.getByRole("button", { name: /^next$/i }).click();
   await expect(dialog.getByRole("heading", { name: "Set up your AI" })).toBeVisible();
   await dialog.getByRole("button", { name: "Back", exact: true }).click();
   // The same operation, read back — never a second install.
-  await expect(flow.getByRole("region", { name: "Operation status" })).toContainText(/install · running/i);
+  await expect(flow.getByTestId("setup-status")).toContainText("Downloading…");
   expect(m.writes.filter((w) => w.path === "/api/plugins/install")).toHaveLength(1);
 });
 
@@ -328,15 +329,12 @@ test("a failed operation opened from its row retries on THAT agent, never a pick
   m.data.operations[0].error = "download checksum mismatch";
   await row.getByRole("button", { name: "View operation: Sample agent" }).click();
   const flow = dialog.getByRole("region", { name: "Set up Sample agent" });
-  await expect(flow.getByText("download checksum mismatch")).toBeVisible();
-  await flow.getByRole("button", { name: "Review a new attempt" }).click();
-  // Back at the review step — still this agent: no catalog picker, no local manifest.
-  await expect(flow.getByRole("heading", { name: "Choose an agent" })).toBeVisible();
-  await expect(flow.getByRole("combobox")).toHaveCount(0);
-  await expect(flow.getByRole("button", { name: "Local manifest" })).toHaveCount(0);
-  await flow.getByRole("button", { name: "Review installation" }).click();
-  await expect(flow.getByRole("heading", { name: "Review this installation" })).toBeVisible();
-  expect(m.writes.filter((w) => w.path === "/api/plugins/review").map((w) => w.body.plugin_id)).toEqual([AGENT]);
+  await expect(flow.getByTestId("setup-status")).toContainText("download checksum mismatch");
+  await expect(flow.getByRole("radiogroup")).toHaveCount(0);
+  // Try again is a new install of THIS agent — no picker, no local manifest.
+  await flow.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect.poll(() => m.writes.filter((w) => w.path === "/api/plugins/review").map((w) => w.body.plugin_id)).toEqual([AGENT]);
+  await expect(flow.getByLabel("Manifest and recipe JSON")).toHaveCount(0);
 });
 
 test("a grouped API client's failed operation retries that API client, not its console agent (#1739)", async ({ page }) => {
@@ -358,11 +356,10 @@ test("a grouped API client's failed operation retries that API client, not its c
   await expect(row).toContainText("Setting up");
   m.data.operations.at(-1)!.state = "failed";
   await row.getByRole("button", { name: /^View operation: / }).click();
-  const flow = row.getByRole("region");
-  await flow.getByRole("button", { name: "Review a new attempt" }).click();
-  await expect(flow.getByRole("combobox")).toHaveCount(0);
-  await flow.getByRole("button", { name: "Review installation" }).click();
-  await expect(flow.getByRole("heading", { name: "Review this installation" })).toBeVisible();
+  const flow = row.getByRole("region").first();
+  await expect(flow.getByRole("heading", { name: /Setup didn.t finish/ })).toBeVisible();
+  await flow.getByRole("button", { name: "Try again", exact: true }).click();
   // The retry is about the API client the operation was for — never the console agent.
-  expect(m.writes.filter((w) => w.path === "/api/plugins/review").map((w) => w.body.plugin_id)).toEqual(["codex-api"]);
+  await expect.poll(() => m.writes.filter((w) => w.path === "/api/plugins/review").map((w) => w.body.plugin_id)).toEqual(["codex-api"]);
+  await expect(flow.getByRole("radiogroup")).toHaveCount(0);
 });

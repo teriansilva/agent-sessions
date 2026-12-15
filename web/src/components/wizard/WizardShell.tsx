@@ -11,7 +11,8 @@ export interface WizardStep {
 /** THE wizard shell (#1187): one for the app, so the New project wizard, #853 P7's agent install
  *  and #1096's playbook deploy do not each grow their own. It knows steps, not projects:
  *
- *  - a step RAIL on desktop and a progress bar on a phone (≤800 px), both from `steps`;
+ *  - a step RAIL on desktop and a progress bar on a phone (≤800 px), both from `steps` — none at
+ *    all for an empty `steps` (a one-screen flow with its own progress, e.g. Add agent, #2619);
  *  - the step's heading, which takes focus on every step change so a keyboard or screen-reader
  *    operator lands on the new step rather than on a Next button that may no longer exist;
  *  - Back / Next, with Next disabled while the step is invalid;
@@ -95,13 +96,14 @@ export function WizardShell({
 
   const step = steps[current];
   const pct = Math.round(((current + 1) / steps.length) * 100);
+  const railed = steps.length > 0;
 
   return (
     <div className={styles.page}>
-      <div className={wide ? `${styles.frame} ${styles.wide}` : styles.frame}>
+      <div className={`${styles.frame}${wide ? ` ${styles.wide}` : ""}${railed ? "" : ` ${styles.noRail}`}`}>
         <div className={styles.kicker}>{kicker}</div>
 
-        <nav className={styles.rail} aria-label={`${kicker} steps`}>
+        {railed && <nav className={styles.rail} aria-label={`${kicker} steps`}>
           <ol>
             {steps.map((s, i) => {
               const state = i < current ? "done" : i === current ? "current" : "todo";
@@ -135,16 +137,18 @@ export function WizardShell({
               );
             })}
           </ol>
-        </nav>
+        </nav>}
 
-        <div className={styles.progress} data-testid="wizard-progress">
-          <div className={styles.progressText}>
-            Step {current + 1} / {steps.length}{" // "}{step?.label}
+        {railed && (
+          <div className={styles.progress} data-testid="wizard-progress">
+            <div className={styles.progressText}>
+              Step {current + 1} / {steps.length}{" // "}{step?.label}
+            </div>
+            <div className={styles.bar} aria-hidden="true">
+              <div className={styles.fill} style={{ transform: `scaleX(${pct / 100})` }} />
+            </div>
           </div>
-          <div className={styles.bar} aria-hidden="true">
-            <div className={styles.fill} style={{ transform: `scaleX(${pct / 100})` }} />
-          </div>
-        </div>
+        )}
 
         <section className={styles.body} aria-labelledby="wizard-step-heading">
           <h1

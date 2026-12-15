@@ -115,7 +115,7 @@ const WIDTHS = [
   { width: 390, touch: true },
   { width: 320, touch: true },
 ] as const;
-const LABELS = ["Dashboard", "HQ", "Sessions", "Library"];
+const LABELS = ["Dashboard", "HQ", "Sessions", "Workflows", "Library"];
 
 test.describe("the top bar (#1589)", () => {
 
@@ -143,11 +143,12 @@ test.describe("the top bar (#1589)", () => {
         const label = link.locator(".section-nav-label");
         await expect(label).toHaveText(name); // always in the DOM
         const lb = (await label.boundingBox())!;
-        if (width > 960) {
+        if (width > 1030) {
           await expect(ix).toBeVisible();
           expect(lb.width, `${name} label shown at ${width}`).toBeGreaterThan(name === "HQ" ? 10 : 20);
         } else if (width > 800) {
-          // The compact-desktop band (801–960px, #1589): plates and labels, no numerals.
+          // The compact-desktop band (801–1030px; #1589, re-measured for five sections in #2626):
+          // plates and labels, no numerals.
           await expect(ix).toBeHidden();
           expect(lb.width, `${name} label shown at ${width}`).toBeGreaterThan(name === "HQ" ? 10 : 20);
         } else {
@@ -170,7 +171,7 @@ test.describe("the top bar (#1589)", () => {
         expect(corners, `${name} corners at ${width}`).toEqual([true, true]);
       }
 
-      for (const name of ["HQ", "Sessions", "Library"]) {
+      for (const name of ["HQ", "Sessions", "Workflows", "Library"]) {
         const chevron = nav.getByRole("button", { name: `${name} menu` });
         const group = chevron.locator("xpath=ancestor::*[contains(@class,'section-nav-split')][1]");
         await expect(group).toHaveClass(/nj-plate/);
@@ -292,11 +293,12 @@ test.describe("the top bar (#1589)", () => {
   });
 
   for (const theme of ["dark", "light"] as const) {
-    test(`the brand kit's logo, ${theme}: the theme's pair, the mark at every width, the wordmark above 800px`, async ({
+    test(`the brand kit's logo, ${theme}: the theme's pair, the mark at every width, the wordmark above 960px`, async ({
       browser,
     }) => {
       onceOnDesktop();
-      for (const width of [1440, 834, 390, 320]) {
+      // 961 and 960: the wordmark's line since #2626 (the fifth section needs its width below it).
+      for (const width of [1440, 961, 960, 834, 390, 320]) {
         const { ctx, page } = await device(browser, width, width <= 1180, theme);
         await openTerminalSession(page);
         const brand = page.locator(".hud-brand");
@@ -311,7 +313,7 @@ test.describe("the top bar (#1589)", () => {
         expect(mb.width, `mark at ${width}`).toBeGreaterThanOrEqual(16);
         expect(mb.width).toBe(mb.height); // never stretched
         const word = brand.locator("[data-brand-wordmark] img:visible");
-        if (width > 800) {
+        if (width > 960) {
           await expect(word).toHaveCount(1);
           // On dark the word is white + amber; on light it is all black (#07080A).
           const wsvg = await word.evaluate(async (img) => (await fetch((img as HTMLImageElement).src)).text());
@@ -470,14 +472,15 @@ test.describe("the phone row: one tile, one footer line", () => {
         ...(await boxes(".section-nav > a.nj-plate, .section-nav-split > a")),
         ...(await boxes(".hud-topbar-actions .nj-plate")),
       ];
-      expect(tiles, `seven tiles at ${width}`).toHaveLength(7);
+      expect(tiles, `eight tiles at ${width}`).toHaveLength(8); // five sections since #2626
       for (const t of tiles) {
         expect(t.w, `every tile one width at ${width}`).toBeCloseTo(tiles[0].w, 0);
         expect(t.h, `every tile 44px tall at ${width}`).toBeGreaterThanOrEqual(TOUCH_FLOOR);
         expect(t.h).toBeCloseTo(tiles[0].h, 0);
       }
       const chevrons = await boxes(".section-nav-chevron");
-      expect(chevrons).toHaveLength(3);
+      expect(chevrons).toHaveLength(4);
+      expect(chevrons[3].w).toBeCloseTo(chevrons[0].w, 0);
       expect(chevrons[2].w).toBeCloseTo(chevrons[0].w, 0);
       expect(chevrons[1].w).toBeCloseTo(chevrons[0].w, 0);
 

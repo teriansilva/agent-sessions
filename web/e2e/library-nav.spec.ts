@@ -1,9 +1,10 @@
-/** Library: Templates, Variables, Memory, Automations, Skills and Playbooks, under one section.
+/** Library: Prompt Templates, Skills, Specialists, Playbooks, Memory and Tools, under one section.
  *  The public gallery is a view inside Skills and Playbooks, not an entry of its own (#1440).
  *
  *  Library is a split control like Sessions: the label goes to Templates (its first child), and
- *  its chevron opens a menu naming all six. Automations moved here from Missions but kept its
- *  `/mission/...` URL, so on its routes LIBRARY is the section that lights up, not Missions.
+ *  its chevron opens a menu naming all six. Automations live under Workflows since #2626 (see
+ *  `workflows-nav.spec.ts`) and kept their `/mission/...` URL, so on their routes WORKFLOWS is the
+ *  section that lights up, not Missions and not Library.
  *  Checklists were removed (#1653): both of their old addresses land on Playbooks. A real browser, because
  *  the menu is a portalled popover in the top bar and "where am I" is `aria-current` on laid-out
  *  links.
@@ -40,7 +41,7 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test("Library names Templates, Variables, Memory, Artifacts, Automations, Skills and Playbooks; HQ has its own menu", async ({
+test("Library names its six entries; Automations light Workflows, not Missions; HQ has its own menu", async ({
   page,
 }) => {
   await page.goto(MISSION_PATH);
@@ -49,33 +50,23 @@ test("Library names Templates, Variables, Memory, Artifacts, Automations, Skills
   ).toHaveCount(1);
   const menu = await libraryMenu(page);
   await expect(menu.locator("a[data-subsection]")).toHaveText([
-    "Workflows",
     "Prompt Templates",
-    "Variables",
-    "MCP servers",
-    "Memory",
-    "Artifacts",
-    "Automations",
-    "Actions",
-    "Webhooks",
     "Skills",
     "Specialists",
     "Playbooks",
-    "Mission plans",
+    "Memory",
+    "Tools",
   ]);
-  await menu.locator('a[data-subsection="automations"]').click();
-  await expect(page).toHaveURL(new RegExp(`${AUTOMATIONS_PATH}$`));
+  await page.keyboard.press("Escape");
+  await page.goto(AUTOMATIONS_PATH);
   // On a child's route the parent says "you are in here", not "you are exactly here" — and it is
-  // LIBRARY, not Missions, although the URL still starts with /mission.
+  // WORKFLOWS (#2626), not Missions, although the URL still starts with /mission.
   const bar = page.locator(".hud-topbar");
-  await expect(bar.locator('[data-section="library"]')).toHaveAttribute("aria-current", "true");
+  await expect(bar.locator('[data-section="workflows"]')).toHaveAttribute("aria-current", "true");
   await expect(bar.locator('[data-section="mission"]')).not.toHaveAttribute("aria-current");
+  await expect(bar.locator('[data-section="library"]')).not.toHaveAttribute("aria-current");
 
   const again = await libraryMenu(page);
-  await expect(again.locator('a[data-subsection="automations"]')).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
 
   // The label and the menu's first entry go to Templates.
   await again.locator('a[data-subsection="templates"]').click();
@@ -83,20 +74,24 @@ test("Library names Templates, Variables, Memory, Artifacts, Automations, Skills
   await expect(bar.locator('[data-section="library"]')).toHaveAttribute("aria-current", "page");
 });
 
-test("Variables has a Library entry and its own screen", async ({ page }) => {
+test("Variables is a tab of Prompt Templates with its own screen (#2626)", async ({ page }) => {
   await page.route("**/api/variables", (r) => r.fulfill({ json: {
     variables: [], collections: [], migration_required: false,
     limits: { variables_max: 200, collections_max: 100, secret_min: 8, value_max: 10000, name_max: 64 },
   } }));
-  await page.goto(MISSION_PATH);
-  const menu = await libraryMenu(page);
-  await menu.locator('a[data-subsection="variables"]').click();
+  await page.goto(TEMPLATES_PATH);
+  await page
+    .getByRole("navigation", { name: "Prompt Templates pages" })
+    .getByRole("link", { name: "Variables", exact: true })
+    .click();
   await expect(page).toHaveURL(new RegExp(`${VARIABLES_PATH}$`));
   await expect(page.getByRole("heading", { level: 1, name: "Variables & collections" })).toBeVisible();
   await expect(page.getByRole("button", { name: "New variable", exact: true })).toBeEnabled();
-  await expect(page.locator('.hud-topbar [data-section="library"]')).toHaveAttribute("aria-current", "true");
+  // A tab of Prompt Templates is that entry's page, as a template under `/templates/…` is: the
+  // entry (and Library, whose own destination it is) says "page".
+  await expect(page.locator('.hud-topbar [data-section="library"]')).toHaveAttribute("aria-current", "page");
   const again = await libraryMenu(page);
-  await expect(again.locator('a[data-subsection="variables"]')).toHaveAttribute("aria-current", "page");
+  await expect(again.locator('a[data-subsection="templates"]')).toHaveAttribute("aria-current", "page");
 });
 
 test("Playbooks has a Library entry, your playbooks and a Public gallery tab", async ({ page }) => {

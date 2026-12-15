@@ -1,4 +1,5 @@
 import { Users } from "lucide-react";
+import { useBrand } from "../app/brand";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { expiryChip, modeChip, nowSeconds, presentChip } from "../lib/shareFormat";
 import { ApiView } from "./ApiView";
@@ -47,6 +48,7 @@ function mangled(pathname: string): boolean {
 }
 
 export function ShareViewer() {
+  const product = useBrand().name;
   const token = useRef<string | null>(tokenFromPath(window.location.pathname));
   const [broken] = useState(() => mangled(window.location.pathname));
   const lastUnlock = useRef(0);
@@ -240,7 +242,7 @@ export function ShareViewer() {
             >
               <p className={styles.tag}>Password required</p>
               <h1 className={styles.h1}>
-                Someone shared a BattleLab session with you
+                Someone shared a {product} session with you
               </h1>
               <p className={styles.muted}>Enter the password they gave you.</p>
               <label className={styles.label} htmlFor="share-pw">
@@ -377,9 +379,9 @@ export function ShareViewer() {
                 Shared terminal sessions can’t be shown yet
               </h1>
               <p className={styles.muted}>
-                This link is valid, but this BattleLab can’t show a terminal to
+                This link is valid, but this {product} can’t show a terminal to
                 visitors yet. Ask the person who shared it to send a link to an
-                API session instead, or try again after they update BattleLab.
+                API session instead, or try again after they update {product}.
               </p>
             </div>
           </main>

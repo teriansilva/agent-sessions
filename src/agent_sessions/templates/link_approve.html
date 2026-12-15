@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
-<title>BattleLab — approve sign-in</title>
+<title>{{ brand().name }} — approve sign-in</title>
 <!-- NIGHTJAR (#1596): the app's own palette and primitives, emitted by web/scripts/emit-page-tokens.mjs,
      then this page family's layout. Before sign-in, no telemetry and no classification text. -->
 <link rel="stylesheet" href="/static/nightjar/fonts.css">
@@ -20,7 +20,7 @@
   {% if mode == "confirm" %}
     <p class="nj-callsign page-callsign"><span class="nj-notch" aria-hidden="true"></span>Security // <span class="nj-value">Device link</span><span class="nj-meta"><span class="hud-led att" aria-hidden="true"></span></span></p>
     <h1 class="page-title">Approve sign-in on a new device?</h1>
-    <p class="page-lede">A new client is asking to sign in to your BattleLab account using this phone's session.</p>
+    <p class="page-lede">A new client is asking to sign in to your {{ brand().name }} account using this phone's session.</p>
     <dl class="page-facts">
       <dt>Device</dt><dd>{{ requester_ua or "unknown" }}</dd>
       <dt>Address</dt><dd>{{ requester_ip or "unknown" }}</dd>

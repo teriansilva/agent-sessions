@@ -133,7 +133,7 @@ test("HQ comes before Sessions at desktop and mobile widths", async ({ page }) =
   const nav = page.getByTestId("section-nav");
   const order = async () => {
     await expect.poll(() => nav.locator(".section-nav-label").allTextContents())
-      .toEqual(["Dashboard", "HQ", "Sessions", "Library"]);
+      .toEqual(["Dashboard", "HQ", "Sessions", "Workflows", "Library"]);
     const m = (await nav.getByRole("link", { name: "HQ", exact: true }).boundingBox())!;
     const s = (await nav.getByRole("link", { name: "Sessions", exact: true }).boundingBox())!;
     expect(m.x + m.width).toBeLessThanOrEqual(s.x);

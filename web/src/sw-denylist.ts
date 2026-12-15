@@ -40,6 +40,9 @@ export const NAVIGATE_FALLBACK_DENYLIST: RegExp[] = [
   // The webhook addresses (#2221, and #2202's retired `/hooks/a/`): server routes a sender POSTs
   // to. Never a page, so no navigation to one may be answered with the SPA shell.
   /^\/hooks\//,
+  // The brand's public files (#2551 W1): `/brand/<hash>/…`, served by the app from the brand
+  // snapshot. Never a page, so no navigation to one may be answered with the SPA shell.
+  /^\/brand\//,
   /^\/healthz/,
   // The standalone Home Free connect page is its own precached shell — the SPA index.html
   // fallback must not shadow it for browsers already controlled by the app's SW (#27/#558).
@@ -63,6 +66,7 @@ export const SERVER_RENDERED_PATHS: string[] = [
   "/link/approve",
   "/hooks/w/abc123",
   "/hooks/a/abc123",
+  "/brand/0123abcd/lockup_dark.svg",
   "/p/k3Jx9aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789_-",
   "/r/Q3J9AAAAAAAAAAAAAAAAAA",
   "/artifacts/5449-5592-2107-4372/",

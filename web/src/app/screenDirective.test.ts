@@ -130,7 +130,7 @@ describe("the line under the answer", () => {
     );
     expect(one(open("artifact", "1234-5678-1234-5678"))).toBe("Shown: an artifact · artifact");
     expect(one(open("session", S1, "api-rebase"))).toBe("Shown: api-rebase · full screen");
-    expect(one({ op: "go", section: "automations" })).toBe("Shown: Automations · Library");
+    expect(one({ op: "go", section: "automations" })).toBe("Shown: Automations · Workflows");
     expect(one({ op: "go", section: "dashboard" })).toBe("Shown: Dashboard");
     expect(one({ op: "go", section: "settings.security" })).toBe("Shown: Security · Settings");
     expect(one({ op: "map_arrange" }, { state: "done" })).toBe(
