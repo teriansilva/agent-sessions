@@ -8,6 +8,10 @@
   background: var(--bg-2);
 }
 .summary {
+  /* A 44 px row on every pointer: setup's first step measures it (#2624). */
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   cursor: pointer;
   padding: 9px 11px;
   font-size: var(--fs-row);

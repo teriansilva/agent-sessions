@@ -58,6 +58,13 @@
   color: var(--text-1);
   text-decoration: none;
 }
+/* A card that picks in place (first-run setup, #2624) is a button: same face, text from the left. */
+.cardButton {
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
 .card:hover {
   border-color: var(--hud-dim);
 }

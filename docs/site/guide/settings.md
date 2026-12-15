@@ -319,9 +319,9 @@ server-side and apply immediately. See [Update & rollback](/start/update) and
 ### Usage analytics · `analytics` {#usage-analytics}
 
 Whether this install sends the BattleLab team a daily **active-install report**, so they can see how
-many installs are in use. It is **off unless you said yes**: setup asks as its last step before
-Launch, with the box unticked, and an install that existed before this setting starts off and is
-not asked.
+many installs are in use. It is **off unless you said yes**: setup asks on its first step, with neither
+**Share usage analytics** nor **Don't share** picked, and saves a choice only when you make one. An
+install that existed before this setting starts off and is not asked.
 
 When on, the report goes out on days you open BattleLab — at most one per day, with up to three
 delivery attempts — as one request to the team's self-hosted Umami at `analytics.superstatus.io`.

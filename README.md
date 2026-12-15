@@ -39,7 +39,7 @@ end-to-end-encrypted blind relay lets you give orders from a laptop or your phon
 - **HQ — your General on the line.** One front door for the whole operation: ask HQ what needs
   you, have it start or nudge sessions, and follow up on what it started. Answers come from your
   **primary contact** — one of thirteen fictional Generals, a new one every day, or none — shown on
-  the dashboard and at the top of HQ. Pick yours in setup or in Settings.
+  the dashboard and at the top of HQ. Pick yours in Settings → HQ.
 - **A dashboard that greets you.** The start page is the sitrep: what needs you, what's running,
   your missions, recent work, and each agent's quota before its reset.
 - **Every agent, one deck.** A live sidebar of every session across every engine, grouped by

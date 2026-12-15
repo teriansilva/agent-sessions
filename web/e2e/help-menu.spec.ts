@@ -89,6 +89,7 @@ test("the operator menu carries Settings and Help: first item focused, arrows mo
     "Settings",
     "Security & 2FA",
     "Intro tour",
+    "More to set up",
     `Documentation${new URL(DOCS_HOME_URL).host}`,
     "What's new in 0.20",
     // #1742: the last Help item. No Sign out here: this install has no login.
@@ -152,6 +153,7 @@ test("with no release notes bundled, Help has no What's new item and nothing ope
     "Settings",
     "Security & 2FA",
     "Intro tour",
+    "More to set up",
     `Documentation${new URL(DOCS_HOME_URL).host}`,
     `Report an issue${new URL(SOURCE_URL).host}`,
   ]);
@@ -241,46 +243,22 @@ test("measured: 44px rows, and the panel sits inside the viewport under the tile
   expect(m.y).toBeGreaterThanOrEqual(tb.y + tb.height);
 });
 
-test("the setup wizard's Welcome and Launch steps link the docs in a new tab and stay on their step", async ({
+test("the setup wizard's first step links the docs in a new tab and stays on its step", async ({
   page,
 }) => {
   await setup(page, { onboarded: false });
   await mockRoster(page, { only: ["claude"] }); // the manifest-generated roster (#853 P4)
   await page.goto(NEW_SESSION_PATH);
   const wizard = page.getByRole("dialog", { name: "Set up BattleLab" });
-  await expect(wizard.getByRole("heading", { name: "Welcome, Commander." })).toBeVisible();
+  await expect(wizard.getByRole("heading", { name: "Secure your deck" })).toBeVisible();
 
-  const docsButton = wizard.getByRole("link", { name: "Docs (opens in a new tab)" });
-  await expect(docsButton).toHaveAttribute("href", DOCS_HOME_URL);
-  await expect(docsButton).toHaveAttribute("target", "_blank");
-  await expect(docsButton).toHaveAttribute("rel", "noopener noreferrer");
-  const [popup] = await Promise.all([page.waitForEvent("popup"), docsButton.click()]);
-  await popup.waitForLoadState();
-  expect(popup.url()).toBe(DOCS_HOME_URL);
-  await popup.close();
-  await expect(wizard.getByRole("heading", { name: "Welcome, Commander." })).toBeVisible();
-
-  // Walk to the Launch step: every step's forward control, the tour's slides, then Finish tour.
-  await wizard.getByRole("button", { name: /Get started/ }).click();
-  await wizard.getByRole("button", { name: /Skip — continue/ }).click();
-  await wizard.getByRole("button", { name: /^Next/ }).click();
-  await expect(wizard.getByRole("heading", { name: "Sized for this machine." })).toBeVisible();
-  await wizard.getByRole("button", { name: /^Next/ }).click();
-  await wizard.getByRole("button", { name: /I'll do this later/ }).click();
-  await wizard.getByRole("button", { name: /^Next/ }).click();
-  await expect(wizard.getByRole("heading", { name: "The lay of the land" })).toBeVisible();
-  const finish = wizard.getByRole("button", { name: /Finish tour/ });
-  while (!(await finish.isVisible())) await wizard.getByRole("button", { name: /^Next/ }).click();
-  await finish.click();
-  await expect(wizard.getByRole("heading", { name: "Start your first session" })).toBeVisible();
-
-  const docsLink = wizard.getByRole("link", { name: "docs", exact: true });
+  const docsLink = wizard.getByRole("link", { name: new URL(DOCS_HOME_URL).host });
   await expect(docsLink).toHaveAttribute("href", DOCS_HOME_URL);
   await expect(docsLink).toHaveAttribute("target", "_blank");
   await expect(docsLink).toHaveAttribute("rel", "noopener noreferrer");
-  const [popup2] = await Promise.all([page.waitForEvent("popup"), docsLink.click()]);
-  await popup2.waitForLoadState();
-  expect(popup2.url()).toBe(DOCS_HOME_URL);
-  await popup2.close();
-  await expect(wizard.getByRole("heading", { name: "Start your first session" })).toBeVisible();
+  const [popup] = await Promise.all([page.waitForEvent("popup"), docsLink.click()]);
+  await popup.waitForLoadState();
+  expect(popup.url()).toBe(DOCS_HOME_URL);
+  await popup.close();
+  await expect(wizard.getByRole("heading", { name: "Secure your deck" })).toBeVisible();
 });

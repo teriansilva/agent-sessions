@@ -41,6 +41,7 @@ import {
   Bug,
   Compass,
   ExternalLink,
+  ListChecks,
   LogOut,
   Settings as SettingsIcon,
   ShieldCheck,
@@ -66,6 +67,7 @@ export function OperatorMenu({
   align = "end",
   onNavigate,
   onTour,
+  onMoreSetup,
   onWhatsNew,
   whatsNewLabel = null,
   version = null,
@@ -83,6 +85,8 @@ export function OperatorMenu({
   onNavigate: () => void;
   /** Opens the intro tour. Absent ⇒ no tour item. The shell owns the tour; the menu only calls. */
   onTour?: () => void;
+  /** Opens "More to set up" (#2624): the setup steps that left the wizard. Absent ⇒ no item. */
+  onMoreSetup?: () => void;
   /** Opens What's new. Shown only with `whatsNewLabel` (no bundled release notes ⇒ no item). */
   onWhatsNew?: () => void;
   /** `whatsNewLabel()` — e.g. "What's new in 0.20"; `null` when nothing is bundled. */
@@ -212,9 +216,26 @@ export function OperatorMenu({
               Intro tour
             </button>
           ) : null}
+          {onMoreSetup ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={onTour ? help.item : `${help.item} ${styles.groupStart}`}
+              onClick={() => {
+                close();
+                onNavigate();
+                onMoreSetup();
+              }}
+            >
+              <span className={help.icon} aria-hidden="true">
+                <ListChecks size={15} />
+              </span>
+              More to set up
+            </button>
+          ) : null}
           <a
             role="menuitem"
-            className={onTour ? help.item : `${help.item} ${styles.groupStart}`}
+            className={onTour || onMoreSetup ? help.item : `${help.item} ${styles.groupStart}`}
             href={DOCS_HOME_URL}
             target="_blank"
             rel="noopener noreferrer"

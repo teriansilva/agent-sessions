@@ -16,6 +16,46 @@ random password and prints it once. Never pass a password as a command-line argu
 readable by other local users.
 :::
 
+## First-run setup
+
+After the password change, a fresh install opens **setup**. It has four steps and ends in a
+running workflow. Every step can be skipped, and **Skip setup** closes it for good.
+
+| Step | What it asks |
+|---|---|
+| **Secure** | Optional two-factor authentication, and the [usage analytics](/guide/settings#usage-analytics) choice. Neither analytics option is picked for you: choose **Share usage analytics** or **Don't share**, or leave both and nothing is sent. |
+| **Agents** | Install and sign in to the agent CLIs you use. A workflow needs one agent whose API client is signed in. |
+| **AI** | Your own AI endpoint, for HQ, session reviews and auto-sort. A workflow does not need it. |
+| **First workflow** | Pick a [workflow](/guide/workflows), answer its questions, read what it will do, and choose **Set up and run now**. Setup closes and the workflow's page shows its first run. |
+
+If something is missing at the last step, it is fixed there. With no signed-in API agent,
+**Back to Agents** returns to that step. With no projects folder (a fresh install has none),
+**Create ~/BattleLab** makes that folder and sets it as your projects folder, or **Choose a
+folder…** takes one you pick. Nothing is created before you press one of them. Once a projects
+folder is set, the session list shows sessions from that folder and from your projects; change it
+under [HQ → Projects → Folders](/guide/projects).
+
+**Finish without a workflow** ends setup with nothing installed. You can add a workflow later
+under **Library → Workflows**.
+
+### More to set up
+
+Setup used to continue with more steps. They each have a page of their own, and the operator
+menu (top right) lists them under **More to set up**:
+
+| What | Where |
+|---|---|
+| The tour | Operator menu → **Intro tour** |
+| Your HQ contact | **Settings → HQ** |
+| Connecting HQ to your services | **Settings → HQ → Connectors** |
+| A project | **HQ → Projects → New project** |
+| A session of your own | **Sessions → New session** |
+| The session limit for this machine | **Settings → Resources**. BattleLab picks a limit from the machine without being asked. |
+| Usage analytics | **Settings → Usage analytics** |
+
+**Run setup again** in that list (and **Re-run full setup** in the tour) opens the four steps
+again.
+
 ## Two-factor authentication
 
 TOTP 2FA is optional and off until you enroll. `POST /api/2fa/enroll` returns the secret, an
@@ -40,5 +80,5 @@ additionally needs the CSRF token bound to that cookie (`X-CSRF-Token`) **and** 
 `Referer` equal to `AGENT_SESSIONS_ORIGIN`. Those two are enforced even under `AUTH_MODE=none`.
 
 ::: info Verified against
-Commit `218cf3a` — `src/agent_sessions/twofactor.py`; `docs/reference.md § Auth`; `README.md § Security / trust model`.
+Commit `218cf3a` — `src/agent_sessions/twofactor.py`; `web/src/routes/Onboarding.tsx`; `web/src/routes/onboardingSteps.ts`; `web/src/components/onboarding/FirstWorkflowStep.tsx`; `docs/reference.md § Auth`; `README.md § Security / trust model`.
 :::

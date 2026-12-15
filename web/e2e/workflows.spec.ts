@@ -179,6 +179,34 @@ test("a double click on the confirmation creates one workflow (#2604)", async ({
   expect(new Set(ids).size).toBe(1);
 });
 
+test("an install refused for good offers a new setup instead of a dead end (#2624)", async ({ page }) => {
+  const fake = await setup(page);
+  // The first install happens, its answer is lost; the operator then changes an answer.
+  fake.dropInstallAnswers = 1;
+  await page.goto(workflowSetupPath(PRICE.id));
+  await fillPrice(page);
+  await page.getByTestId("workflow-setup-confirm").click();
+  await expect(page.getByTestId("workflow-setup-error")).toBeVisible();
+  await expect(page.getByTestId("workflow-setup-restart")).toHaveCount(0);
+  await page.getByTestId("wf-q-targets").fill("another product entirely");
+  await expect(page.getByTestId("workflow-setup-lines")).toHaveAttribute("data-current", "true");
+  await page.getByTestId("workflow-setup-confirm").click();
+  const error = page.getByTestId("workflow-setup-error");
+  await expect(error).toContainText("already started with other answers");
+  await expect(error).toContainText("listed under Workflows");
+  // A new setup is a new operation: it installs, and the earlier one is left as it is.
+  await page.getByTestId("workflow-setup-restart").click();
+  await expect(error).toHaveCount(0);
+  await expect(page.getByTestId("workflow-setup-lines")).toHaveAttribute("data-current", "true");
+  await page.getByTestId("workflow-setup-confirm").click();
+  await expect(page.getByTestId("workflow-page")).toBeVisible();
+  expect(fake.workflows).toHaveLength(2);
+  const ids = fake.requests.filter((r) => r.method === "POST" && r.path === "").map((r) => r.body!.request_id);
+  expect(ids).toHaveLength(3);
+  expect(ids[1]).toBe(ids[0]);
+  expect(ids[2]).not.toBe(ids[0]);
+});
+
 test("the setup form's focus order is its questions, then Advanced, Back and the confirmation (#2604)", async ({ page }, info) => {
   test.skip(info.project.name === "mobile", "Tab order is a keyboard matter");
   await setup(page);

@@ -1,44 +1,27 @@
 import encodeQR from "@paulmillr/qr";
-import { SessionCapacityFactsRow } from "../components/settings/ResourceLimits";
-import { capacityReason } from "../lib/sessionLimit";
-import type { ResourceSettings } from "../types/resources";
-import {
-  ArrowLeft,
-  ArrowRight,
-  BookOpen,
-  Check,
-  ExternalLink,
-  FolderPlus,
-  ShieldCheck,
-  X,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ShieldCheck, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useConfig, useConfigRefresh } from "../app/config";
 import { api } from "../lib/api";
-import { consentSaveError, saveAnalyticsConsent } from "../lib/analyticsConsent";
-import { DOCS_HOME_URL } from "../lib/links";
-import { EnableLoginDetails } from "../components/EnableLoginDetails";
-import { mintNewSessionId } from "../lib/newSession";
 import {
-  clientChoices,
-  engineInfo,
-  engineLabel,
-  mintsOwnId,
-  useEngineRoster,
-} from "../app/engineRoster";
-import type { Folder, TwoFactorEnrollment } from "../types/api";
+  consentSaveError,
+  saveAnalyticsConsent,
+  settingInEffect,
+} from "../lib/analyticsConsent";
+import { DOCS_HOME_URL } from "../lib/links";
+import { workflowPath } from "../lib/routes";
+import { EnableLoginDetails } from "../components/EnableLoginDetails";
+import { useEngineRoster } from "../app/engineRoster";
+import type { TwoFactorEnrollment } from "../types/api";
 import type { PluginCatalog } from "../types/plugins";
-import { ApiError } from "../lib/api";
-import { createStructuredSession, startCreated } from "../lib/structuredCreate";
-import { openFullScreen } from "../lib/newSessionLaunch";
 import { pluginError } from "../components/plugins/model";
+import { FirstWorkflowStep } from "../components/onboarding/FirstWorkflowStep";
 import { SetupAgents } from "../components/onboarding/SetupAgents";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import styles from "./Onboarding.module.css";
 import { AiEndpointSetup } from "./AiEndpointSetup";
-import { HqContactGallery } from "../components/hq/HqContactGallery";
-import { ConnectHqStep } from "../components/onboarding/ConnectHqStep";
+import { MORE_SETUP, STEP_LABEL, WIZARD_STEPS, type Step as StepId } from "./onboardingSteps";
 import { SlideCounter, SlideDots } from "../components/slideshow/Slideshow";
 import { useSlideshow } from "../components/slideshow/useSlideshow";
 import { newestRelease, whatsNewLabel } from "../whatsnew/due";
@@ -103,34 +86,6 @@ const SLIDES: { img: string; title: string; body: string }[] = [
   },
 ];
 
-const WIZARD_STEPS = [
-  "welcome",
-  "security",
-  "agents",
-  "system",
-  "ai",
-  "contact",
-  "connectors",
-  "project",
-  "tour",
-  "analytics",
-  "launch",
-] as const;
-type Step = (typeof WIZARD_STEPS)[number];
-const STEP_LABEL: Record<Step, string> = {
-  welcome: "Welcome",
-  security: "Secure your deck",
-  agents: "Agents",
-  system: "Your system",
-  ai: "Set up AI",
-  contact: "HQ contact",
-  connectors: "Connect HQ",
-  project: "First project",
-  tour: "Tour",
-  analytics: "Usage analytics",
-  launch: "Launch",
-};
-
 /** Slideshow shared by the wizard's Tour step and the standalone replay (Help). Position, ←/→ and
  *  the dots come from the shared slideshow (#971), which What's new uses too. */
 function Slideshow({
@@ -190,31 +145,31 @@ function Slideshow({
   );
 }
 
-/** First-run onboarding (#463). `mode="wizard"` is the gated setup flow; `mode="tour"` is the
- *  replayable slideshow (from the topbar Help entry). `onClose` dismisses the overlay — the
- *  wizard also persists `onboarded` (via the Launch/Finish/Skip actions) so it never returns. */
+/** First-run onboarding (#463, four steps since #2624). `mode="wizard"` is the gated setup flow;
+ *  `mode="tour"` is the replayable slideshow and `mode="more"` the list of what left the wizard
+ *  (both from the operator menu). `onClose` dismisses the overlay — the wizard also persists
+ *  `onboarded` (on install, Finish and Skip) so it never returns. */
 export function Onboarding({
   mode = "wizard",
   onClose,
   onRerunSetup,
   onWhatsNew,
+  onTour,
 }: {
-  mode?: "wizard" | "tour";
+  mode?: "wizard" | "tour" | "more";
   onClose: () => void;
   onRerunSetup?: () => void;
   /** Tour only (#971): open What's new from the tour's footer. */
   onWhatsNew?: () => void;
+  /** More to set up only: open the tour. */
+  onTour?: () => void;
 }) {
   const config = useConfig();
   const navigate = useNavigate();
-  const [step, setStep] = useState<Step>("welcome");
+  const [step, setStep] = useState<StepId>("security");
   // The Agents step stays mounted once visited (see its render): render-time, like `seeded` below.
   const [agentsSeen, setAgentsSeen] = useState(false);
   if (step === "agents" && !agentsSeen) setAgentsSeen(true);
-  // The SHARED roster decides whether a launch can mint its id (#853 P4, Hermes on #1134): this
-  // wizard's own engine discovery can succeed while the roster is still loading or failed, and a
-  // Launch button that is enabled but cannot mint would do nothing on click. One predicate drives
-  // both the button and the click, and the wait says why.
   const roster = useEngineRoster();
 
   // Agents step (#1739): the agent catalog, read when the wizard opens and after every inline setup.
@@ -268,85 +223,15 @@ export function Onboarding({
         : null,
     [twofaEnroll],
   );
-  // Project + folder.
-  const [folders, setFolders] = useState<Folder[]>([]);
-  const [home, setHome] = useState("");
-  const [cwd, setCwd] = useState("");
-  const [projectName, setProjectName] = useState("");
-  const [newFolder, setNewFolder] = useState("");
-  const [folderErr, setFolderErr] = useState<string | null>(null);
-  // Launch — API first (#1739): a ready API client is preselected and its session is created on the
-  // server; a console client launches a terminal as before; an API client that cannot start is
-  // listed with its reason. ONE rule decides, shared with the rest of the app (`clientChoices`).
-  // Chat clients (an endpoint, #1209) are started from New session, not here.
-  const choices = useMemo(
-    () =>
-      clientChoices(
-        roster.engines,
-        config?.new_session_engines ?? [],
-        config?.unavailable_clients ?? [],
-      ),
-    [roster.engines, config],
-  );
-  const [engineChoice, setEngineChoice] = useState("");
-  // A choice that is no longer startable (the roster changed under it) falls back to the default.
-  const engine =
-    (engineChoice && [...choices.api, ...choices.terminal].includes(engineChoice)
-      ? engineChoice
-      : choices.preselect) ?? "";
-  const launchApi = engineInfo(engine)?.runtime === "api";
-  // Only a client whose adapter maps "Skip permission prompts" can skip (#1339); the server re-checks.
-  const launchCanBypass = !launchApi || engineInfo(engine)?.api?.can_bypass === true;
-  const [launchErr, setLaunchErr] = useState<string | null>(null);
-  // #681: the folder <select> visibly shows its first option, but raw `cwd` stays "" until the
-  // user picks (or a starred default_project seeds it). Derive an effective folder — the first
-  // discovered one as a fallback, exactly like `engine` — so the select value, the launch/create
-  // guards, and the launched payload all agree with what's on screen. An explicit selection
-  // (setCwd) still wins, since a non-empty `cwd` short-circuits the fallback.
-  const effectiveCwd = cwd || folders[0]?.cwd || "";
-  // Skip permission prompts. A choice made on this form is bound to the client it was made for, so
-  // it never carries from a terminal client into an API client. Without one, a terminal launch
-  // skips (the wizard's long-standing default), but an API client FAILS CLOSED exactly like New
-  // session (#1339/#1473): it skips only when a LOADED config says the stored default is on.
-  const [bypassChoice, setBypassChoice] = useState<{ engine: string; value: boolean } | null>(
-    null,
-  );
-  const bypass = launchApi
-    ? launchCanBypass &&
-      (bypassChoice?.engine === engine
-        ? bypassChoice.value
-        : config?.agent_defaults?.bypass === true)
-    : bypassChoice?.engine === engine
-      ? bypassChoice.value
-      : true;
-  const setBypass = (value: boolean) => setBypassChoice({ engine, value });
-  const [busy, setBusy] = useState(false);
-  // Usage analytics (#1009). The step exists only when the server supports it and allows it
-  // (`available` is false under AGENT_SESSIONS_ANALYTICS=0). The toggle is seeded once, below.
+  // Usage analytics (#1009). The choice exists only when the server supports it and allows it
+  // (`available` is false under AGENT_SESSIONS_ANALYTICS=0). `null` = no choice made here: nothing
+  // is preselected on an undecided install, and nothing is saved until one is picked (#2624).
   const refreshConfig = useConfigRefresh();
   const analyticsStep = !!config?.analytics?.available;
   const analyticsDecided = !!config?.analytics?.decided;
-  const [shareAnalytics, setShareAnalytics] = useState(false);
+  const [shareAnalytics, setShareAnalytics] = useState<boolean | null>(null);
   const [analyticsBusy, setAnalyticsBusy] = useState(false);
   const [analyticsErr, setAnalyticsErr] = useState<string | null>(null);
-  // The HQ contact step (#1544) exists only once an AI endpoint is configured: without one there is
-  // no HQ to answer, so a contact would be a face with nothing to say. Live: saving the endpoint in
-  // the AI step refreshes the config, and the rail grows by one.
-  const aiReady = !!config?.ai_review?.configured;
-  const steps = useMemo(
-    () =>
-      WIZARD_STEPS.filter(
-        (s) =>
-          (s !== "analytics" || analyticsStep) &&
-          // Connect HQ (#1880) is HQ's too: without an AI endpoint no HQ reads through a connector.
-          ((s !== "contact" && s !== "connectors") || aiReady),
-      ),
-    [analyticsStep, aiReady],
-  );
-  const afterAi: Step = aiReady ? "contact" : "project";
-  // The endpoint was removed while the contact step was open (Back → AI → Remove key → Next is
-  // not the only way): the step left the rail, so move on rather than render an unlisted step.
-  if ((step === "contact" || step === "connectors") && !aiReady) setStep("project");
   // Each step opens at its top (#1544): the card body is one scroller, and Next sits at the foot of a
   // long step (AI), so the next step would otherwise open scrolled past its own title.
   const paneRef = useRef<HTMLDivElement | null>(null);
@@ -355,48 +240,22 @@ export function Onboarding({
     scroller?.scrollTo?.({ top: 0 });
   }, [step]);
 
-  // Load engine discovery once we reach (or mount on) the wizard.
   useEffect(() => {
-    if (mode !== "wizard") return;
-    let alive = true;
-    loadCatalog();
-    api
-      .folders({ visible: true })
-      .then((r) => alive && setFolders(r.folders))
-      .catch(() => {});
-    api
-      .fsDirs()
-      .then((r) => alive && setHome(r.home))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
+    if (mode === "wizard") loadCatalog();
   }, [mode, loadCatalog]);
 
-  // Seed AI fields + default cwd from config the first time it lands — a render-time
-  // adjustment, not an effect (the "you might not need an effect" pattern, mirroring Pulse's
-  // depth sync). React bails out and re-renders before committing, so there's no cascade.
+  // Seed the analytics choice from config the first time it lands — a render-time adjustment, not
+  // an effect. A stored decision is shown; an undecided install starts with NEITHER option picked,
+  // on a fresh install and on a replay alike (the product owner's call on #1009: never pre-ticked).
   const [seeded, setSeeded] = useState(false);
   if (!seeded && config) {
     setSeeded(true);
-    if (config.default_project) setCwd(config.default_project);
-    // A stored decision wins; undecided starts UNTICKED, on a fresh install and on a replay alike.
-    // The product owner's call on #1009: consent is a box the operator ticks, never one pre-ticked.
     const a = config.analytics;
-    if (a) setShareAnalytics(a.decided && a.enabled);
+    if (a?.decided) setShareAnalytics(a.enabled);
   }
 
-  // A launch in flight belongs to the wizard that is still open (#1739): leaving (Skip, Close, Esc,
-  // Back, unmount) bumps the generation, and a create that answers afterwards opens nothing.
-  const launchGen = useRef(0);
-  useEffect(
-    () => () => {
-      launchGen.current += 1;
-    },
-    [],
-  );
+  // Every way out (Skip, Close, Esc, Finish, an install) records setup as done, then closes.
   const finishNow = useCallback(async () => {
-    launchGen.current += 1;
     try {
       await api.completeOnboarding(newestRelease()?.version);
     } catch {
@@ -444,111 +303,7 @@ export function Onboarding({
     }
   };
 
-  const createFolder = async () => {
-    const name = newFolder.trim();
-    if (!name || !home) return;
-    setFolderErr(null);
-    try {
-      const r = await api.fsMkdir(home, name);
-      setFolders((f) => [
-        { cwd: r.path, label: name },
-        ...f.filter((x) => x.cwd !== r.path),
-      ]);
-      setCwd(r.path);
-      setNewFolder("");
-    } catch {
-      setFolderErr("Couldn't create that folder.");
-    }
-  };
-
-  const goPastProject = async () => {
-    if (projectName.trim() && effectiveCwd) {
-      try {
-        await api.createProject({
-          name: projectName.trim(),
-          folders: [effectiveCwd],
-          default_folder: effectiveCwd,
-        });
-      } catch {
-        /* non-fatal: a name clash / adoption conflict shouldn't block onboarding */
-      }
-    }
-    setStep("tour");
-  };
-
-  // An API client's server mints the id; a console client's id mode must be KNOWN before anything
-  // is minted (#853 P4, #454).
-  const launchReady =
-    !!engine && roster.loaded && (launchApi || mintsOwnId(engine) !== undefined);
-  const launchWait = !roster.loaded
-    ? roster.status === "failed"
-      ? "Couldn’t load the agent list — retrying. Launch becomes available when it loads."
-      : "Loading the agent list…"
-    : !engine
-      ? "No agent can start a session on this host yet. Install one in the Agents step."
-      : !launchApi && mintsOwnId(engine) === undefined
-        ? "This agent isn’t in the loaded agent list, so a session can’t be started for it."
-        : null;
-  const launch = async () => {
-    if (!engine || !effectiveCwd || !launchReady || busy) return;
-    const gen = ++launchGen.current;
-    setBusy(true);
-    setLaunchErr(null);
-    if (launchApi) {
-      // Created FIRST, through New session's own create (#1739): a refused or lost create keeps the
-      // wizard open with its reason and does not complete setup; a guarded retry reuses the same
-      // operation id, so it never makes a second session.
-      const skip = bypass;
-      let key: string;
-      try {
-        // A skip create is started HERE, below, only while this launch is still wanted: a wizard
-        // dismissed during the create must not leave an agent running unattended.
-        key = await createStructuredSession({
-          engine,
-          cwd: effectiveCwd,
-          bypass: skip,
-          start: false,
-        });
-      } catch (e) {
-        if (gen !== launchGen.current) return; // setup was left meanwhile
-        setLaunchErr(
-          (e instanceof ApiError && e.message ? e.message : "Couldn’t start that session.") +
-            (skip && !(e instanceof ApiError && e.status < 500)
-              ? " If it was created, it waits in your session list and runs only if you start it there."
-              : ""),
-        );
-        setBusy(false);
-        return;
-      }
-      // Setup was left while the create ran: the session exists (it waits in the session list),
-      // but nothing completes or opens on behalf of a wizard the operator already dismissed.
-      if (gen !== launchGen.current) return;
-      try {
-        await api.completeOnboarding(newestRelease()?.version);
-      } catch {
-        /* non-fatal */
-      }
-      if (gen !== launchGen.current) return; // …or while setup was being completed
-      if (skip) startCreated(key);
-      onClose();
-      const id = key.slice(key.indexOf(":") + 1);
-      openFullScreen(navigate, { seed: { key, engine, id, title: "New session" } });
-      return;
-    }
-    try {
-      await api.completeOnboarding(newestRelease()?.version);
-    } catch {
-      /* non-fatal */
-    }
-    if (gen !== launchGen.current) return; // setup was left while it was being completed
-    onClose();
-    const id = mintNewSessionId(engine) ?? "";
-    navigate(`/s/${engine}/${id}`, {
-      state: { fresh: { cwd: effectiveCwd, bypass } },
-    });
-  };
-
-  // Standalone slideshow replay (topbar Help) — no setup, no persistence.
+  // Standalone slideshow replay (operator menu) — no setup, no persistence.
   if (mode === "tour") {
     return (
       <Overlay onClose={onClose} title="Tour">
@@ -562,9 +317,84 @@ export function Onboarding({
     );
   }
 
-  const idx = steps.indexOf(step);
+  // What left the wizard (#2624), each a link to its own page. Nothing is saved here.
+  if (mode === "more") {
+    const analytics = config?.analytics;
+    return (
+      <Overlay onClose={onClose} title="More to set up" wide>
+        <div className={styles.pane} data-testid="setup-pane">
+          <Step
+            title="More to set up"
+            desc="None of these is needed for a workflow. Each opens its own page."
+          >
+            <ul className={styles.more} data-testid="more-setup">
+              {MORE_SETUP.filter((m) => m.id !== "analytics" || analytics?.available).map((m) => {
+                const text = (
+                  <>
+                    <span className={styles.moreTitle}>{m.title}</span>
+                    <span className={styles.moreSub}>
+                      {m.id === "analytics" && analytics
+                        ? `Now: ${settingInEffect(analytics)}.`
+                        : m.sub}
+                    </span>
+                    <span className={styles.moreWhere}>
+                      {m.where} <ArrowRight size={13} aria-hidden="true" />
+                    </span>
+                  </>
+                );
+                return (
+                  <li key={m.id}>
+                    {m.to ? (
+                      <Link
+                        className={styles.moreRow}
+                        to={m.to}
+                        onClick={onClose}
+                        data-testid={`more-setup-${m.id}`}
+                      >
+                        {text}
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.moreRow}
+                        onClick={onTour}
+                        data-testid={`more-setup-${m.id}`}
+                      >
+                        {text}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <Foot>
+              {onRerunSetup && (
+                <button type="button" className={styles.ghost} onClick={onRerunSetup}>
+                  Run setup again
+                </button>
+              )}
+              <span className={styles.grow} />
+              <button type="button" className={styles.btn} onClick={onClose}>
+                Close
+              </button>
+            </Foot>
+          </Step>
+        </div>
+      </Overlay>
+    );
+  }
 
-  const saveAnalytics = async () => {
+  const idx = WIZARD_STEPS.indexOf(step);
+
+  /** Leave Secure. A picked analytics option that differs from what is stored is saved first; no
+   *  pick saves nothing, so an undecided install stays undecided (the server treats that as off). */
+  const leaveSecurity = async () => {
+    const a = config?.analytics;
+    const unchanged = a?.decided && a.enabled === shareAnalytics;
+    if (!analyticsStep || shareAnalytics === null || unchanged) {
+      setStep("agents");
+      return;
+    }
     setAnalyticsBusy(true);
     setAnalyticsErr(null);
     const r = await saveAnalyticsConsent(shareAnalytics);
@@ -572,7 +402,7 @@ export function Onboarding({
     if (r.ok) {
       // The refreshed config fetch is also what lets a new install count on its first day.
       refreshConfig();
-      setStep("launch");
+      setStep("agents");
       return;
     }
     setAnalyticsErr(
@@ -581,6 +411,74 @@ export function Onboarding({
         : `${consentSaveError(null)} Check it in Settings → Usage analytics.`,
     );
   };
+
+  const analyticsChoice = analyticsStep && (
+    <fieldset className={styles.choice} data-testid="setup-analytics">
+      <legend className={styles.choiceLegend}>Usage analytics · your choice</legend>
+      <p className={styles.copy}>
+        A daily report that this install is in use, on days you open BattleLab: a random install
+        ID (not derived from this machine, your account or your network), the BattleLab version
+        and your operating system. <b>Never sent</b>: sessions, prompts, code, file or project
+        names, hostnames, account details.
+      </p>
+      {/* Frozen while a save is in flight: the save carries the value captured when Continue
+          was pressed, so an edit made meanwhile would be silently dropped. */}
+      {(
+        [
+          [true, "Share usage analytics"],
+          [false, "Don’t share"],
+        ] as const
+      ).map(([value, label]) => (
+        <label key={label} className={styles.choiceOption}>
+          <input
+            type="radio"
+            name="setup-analytics"
+            checked={shareAnalytics === value}
+            disabled={analyticsBusy}
+            onChange={() => setShareAnalytics(value)}
+          />
+          <span>{label}</span>
+        </label>
+      ))}
+      <details className={styles.choiceMore}>
+        <summary>Where it goes</summary>
+        <p className={styles.copy}>
+          The BattleLab team&apos;s self-hosted Umami server. It uses your IP address to estimate
+          an approximate location and does not store the address; the web server in front of it
+          keeps standard access logs, which include it, for up to 52 days. Up to three delivery
+          attempts a day.
+        </p>
+      </details>
+      <p className={styles.copy}>
+        {analyticsDecided
+          ? "Your current setting stays in effect until you continue."
+          : "Nothing is sent unless you choose Share and continue."}{" "}
+        Change it any time in <b>Settings → Usage analytics</b>.
+      </p>
+      {analyticsErr && (
+        <p className={styles.err} role="alert">
+          {analyticsErr}
+        </p>
+      )}
+    </fieldset>
+  );
+
+  const securityFoot = (
+    <Foot>
+      <button type="button" className={styles.ghost} onClick={finish} disabled={analyticsBusy}>
+        Skip setup
+      </button>
+      <span className={styles.grow} />
+      <button
+        type="button"
+        className={`${styles.pri} shine`}
+        onClick={() => void leaveSecurity()}
+        disabled={analyticsBusy}
+      >
+        {analyticsErr ? "Try again" : "Continue"} <ArrowRight size={14} />
+      </button>
+    </Foot>
+  );
 
   return (
     <Overlay onClose={() => !askLeave && finish()} title="Set up BattleLab" wide>
@@ -605,10 +503,11 @@ export function Onboarding({
       )}
       <nav className={styles.rail} aria-label="Setup steps">
         <span className={styles.railHead}>SETUP</span>
-        {steps.map((s, n) => (
+        {WIZARD_STEPS.map((s, n) => (
           <span
             key={s}
             className={`${styles.step} ${n === idx ? styles.cur : ""} ${n < idx ? styles.done : ""}`}
+            aria-current={n === idx ? "step" : undefined}
           >
             <span className={styles.stepDot}>
               {n < idx ? <Check size={11} /> : n + 1}
@@ -618,64 +517,11 @@ export function Onboarding({
         ))}
       </nav>
 
-      <div className={styles.pane} ref={paneRef}>
-        {step === "welcome" && (
-          <Step
-            title="Welcome, Commander."
-            desc="BattleLab is your command deck. A one-minute briefing, then the deck is yours."
-          >
-            <p className={styles.copy}>
-              We'll check which agents report for duty on this host and connect
-              your AI — a local model works. With AI connected, you pick your HQ
-              contact: the General who briefs you, and can connect HQ to your
-              other services. Then a first project, a short tour, and your first
-              session.
-            </p>
-            <p className={styles.copy}>
-              Installed with streaming (the default)? Your deck is also
-              reachable from any browser via the Connect page — end-to-end
-              encrypted, sessions up to 4 hours.
-            </p>
-            <p className={styles.copy}>
-              Every feature is documented, along with the security model and the
-              CLI and API reference, at{" "}
-              <a href={DOCS_HOME_URL} target="_blank" rel="noopener noreferrer">
-                {new URL(DOCS_HOME_URL).host}
-              </a>
-              .
-            </p>
-            <Foot>
-              <button type="button" className={styles.ghost} onClick={finish}>
-                Skip setup
-              </button>
-              {/* A new tab, so the wizard and its progress stay exactly where they are (#987). */}
-              <a
-                className={styles.ghost}
-                style={{ textDecoration: "none" }}
-                href={DOCS_HOME_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Docs (opens in a new tab)"
-              >
-                <BookOpen size={14} aria-hidden="true" /> Docs{" "}
-                <ExternalLink size={12} aria-hidden="true" />
-              </a>
-              <span className={styles.grow} />
-              <button
-                type="button"
-                className={`${styles.pri} shine`}
-                onClick={() => setStep("security")}
-              >
-                Get started <ArrowRight size={14} />
-              </button>
-            </Foot>
-          </Step>
-        )}
-
+      <div className={styles.pane} ref={paneRef} data-testid="setup-pane">
         {step === "security" && (
           <Step
             title="Secure your deck"
-            desc="This deck launches agents with permission bypass — guard it like SSH."
+            desc="Four short steps, then your first workflow runs. This deck starts agents on your machine — guard it like SSH."
           >
             {loginOff ? (
               <>
@@ -695,23 +541,6 @@ export function Onboarding({
                   </div>
                 </div>
                 <EnableLoginDetails />
-                <Foot>
-                  <span className={styles.grow} />
-                  <button
-                    type="button"
-                    className={styles.btn}
-                    onClick={() => setStep("welcome")}
-                  >
-                    <ArrowLeft size={14} /> Back
-                  </button>
-                  <button
-                    type="button"
-                    className={`${styles.pri} shine`}
-                    onClick={() => setStep("agents")}
-                  >
-                    Skip — continue <ArrowRight size={14} />
-                  </button>
-                </Foot>
               </>
             ) : (
               <>
@@ -779,32 +608,17 @@ export function Onboarding({
                   </div>
                 )}
                 {twofaErr && <p className={styles.err}>{twofaErr}</p>}
-                <Foot>
-                  <button
-                    type="button"
-                    className={styles.ghost}
-                    onClick={() => setStep("agents")}
-                  >
-                    Skip for now
-                  </button>
-                  <span className={styles.grow} />
-                  <button
-                    type="button"
-                    className={styles.btn}
-                    onClick={() => setStep("welcome")}
-                  >
-                    <ArrowLeft size={14} /> Back
-                  </button>
-                  <button
-                    type="button"
-                    className={`${styles.pri} shine`}
-                    onClick={() => setStep("agents")}
-                  >
-                    Continue <ArrowRight size={14} />
-                  </button>
-                </Foot>
               </>
             )}
+            {analyticsChoice}
+            <p className={styles.copy}>
+              Every feature is documented at{" "}
+              <a href={DOCS_HOME_URL} target="_blank" rel="noopener noreferrer">
+                {new URL(DOCS_HOME_URL).host}
+              </a>
+              .
+            </p>
+            {securityFoot}
           </Step>
         )}
 
@@ -814,7 +628,7 @@ export function Onboarding({
           <div hidden={step !== "agents"} data-testid="setup-agents-step">
           <Step
             title="Your agents"
-            desc="BattleLab runs each agent through its API client by default: structured turns, approvals and background work, safe to leave running. Install the agents you use here; their terminal client stays available."
+            desc="Install and sign in to the agents you use. A workflow needs one agent whose API client is signed in; its terminal client stays available."
           >
             <SetupAgents
               roster={roster}
@@ -838,7 +652,7 @@ export function Onboarding({
               <button
                 type="button"
                 className={`${styles.pri} shine`}
-                onClick={() => setStep("system")}
+                onClick={() => setStep("ai")}
               >
                 Next <ArrowRight size={14} />
               </button>
@@ -847,25 +661,17 @@ export function Onboarding({
           </div>
         )}
 
-        {step === "system" && (
-          <SetupSystem
-            onBack={() => setStep("agents")}
-            onNext={() => setStep("ai")}
-            onSkip={finish}
-          />
-        )}
-
         {step === "ai" && (
           <Step
             title="Set up your AI"
-            desc="Your own AI — a local model or any OpenAI-compatible endpoint — powers HQ, session reviews, auto-sort and Missions (beta). Connect it, then pick the model."
+            desc="Your own AI — a local model or any OpenAI-compatible endpoint — powers HQ, session reviews and auto-sort. A workflow does not need it: you can add it later."
           >
             <AiEndpointSetup variant="wizard" />
             <Foot>
               <button
                 type="button"
                 className={styles.ghost}
-                onClick={() => setStep("project")}
+                onClick={() => setStep("workflow")}
               >
                 I'll do this later
               </button>
@@ -873,14 +679,14 @@ export function Onboarding({
               <button
                 type="button"
                 className={styles.btn}
-                onClick={() => setStep("system")}
+                onClick={() => setStep("agents")}
               >
                 <ArrowLeft size={14} /> Back
               </button>
               <button
                 type="button"
                 className={`${styles.pri} shine`}
-                onClick={() => setStep(afterAi)}
+                onClick={() => setStep("workflow")}
               >
                 Next <ArrowRight size={14} />
               </button>
@@ -888,364 +694,16 @@ export function Onboarding({
           </Step>
         )}
 
-        {step === "contact" && (
-          <Step
-            title="Choose your HQ contact"
-            desc="The General who briefs you — HQ answers in their voice. Random brings a new face every day."
-          >
-            <HqContactGallery
-              subheadClass="sr-only"
-              hintClass={styles.copy}
-            />
-            <Foot>
-              <button
-                type="button"
-                className={styles.ghost}
-                onClick={() => setStep("connectors")}
-              >
-                Decide later
-              </button>
-              <span className={styles.grow} />
-              <button
-                type="button"
-                className={styles.btn}
-                onClick={() => setStep("ai")}
-              >
-                <ArrowLeft size={14} /> Back
-              </button>
-              <button
-                type="button"
-                className={`${styles.pri} shine`}
-                onClick={() => setStep("connectors")}
-              >
-                Next <ArrowRight size={14} />
-              </button>
-            </Foot>
-          </Step>
-        )}
-
-        {step === "connectors" && (
-          <Step
-            title="Connect HQ to your services"
-            desc="HQ can look things up in your other services and propose messages you approve. Every connector is optional."
-          >
-            <ConnectHqStep hintClass={styles.copy} />
-            <Foot>
-              <button
-                type="button"
-                className={styles.ghost}
-                onClick={() => setStep("project")}
-              >
-                Skip for now
-              </button>
-              <span className={styles.grow} />
-              <button
-                type="button"
-                className={styles.btn}
-                onClick={() => setStep("contact")}
-              >
-                <ArrowLeft size={14} /> Back
-              </button>
-              <button
-                type="button"
-                className={`${styles.pri} shine`}
-                onClick={() => setStep("project")}
-              >
-                Next <ArrowRight size={14} />
-              </button>
-            </Foot>
-          </Step>
-        )}
-
-        {step === "project" && (
-          <Step
-            title="Create your first project"
-            desc="Your home folder is the root. Start in one, or make a new folder."
-          >
-            <label className={styles.field}>
-              <span>Project name (optional)</span>
-              <input
-                value={projectName}
-                onChange={(e) => setProjectName(e.target.value)}
-                placeholder="BattleLab Ops"
-              />
-            </label>
-            <label className={styles.field}>
-              <span>Launch folder</span>
-              <select
-                value={effectiveCwd}
-                onChange={(e) => setCwd(e.target.value)}
-              >
-                {folders.length === 0 && (
-                  <option value="">no folders found</option>
-                )}
-                {folders.map((f) => (
-                  <option key={f.cwd} value={f.cwd}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className={styles.newFolder}>
-              <input
-                value={newFolder}
-                onChange={(e) => setNewFolder(e.target.value)}
-                placeholder={home ? `new folder under ${home}` : "new folder"}
-                spellCheck={false}
-              />
-              <button
-                type="button"
-                className={styles.btn}
-                onClick={createFolder}
-                disabled={!newFolder.trim() || !home}
-              >
-                <FolderPlus size={14} /> Create
-              </button>
-            </div>
-            {folderErr && <p className={styles.err}>{folderErr}</p>}
-            <Foot>
-              <span className={styles.grow} />
-              <button
-                type="button"
-                className={styles.btn}
-                onClick={() => setStep(aiReady ? "connectors" : "ai")}
-              >
-                <ArrowLeft size={14} /> Back
-              </button>
-              <button
-                type="button"
-                className={`${styles.pri} shine`}
-                onClick={goPastProject}
-              >
-                Next <ArrowRight size={14} />
-              </button>
-            </Foot>
-          </Step>
-        )}
-
-        {step === "tour" && (
-          <Step
-            title="The lay of the land"
-            desc="A 30-second briefing on the main surfaces."
-          >
-            <Slideshow
-              onDone={() => setStep(analyticsStep ? "analytics" : "launch")}
-              doneLabel="Finish tour"
-            />
-          </Step>
-        )}
-
-        {step === "analytics" && (
-          <Step
-            title="Usage analytics"
-            desc="A daily active-install report tells us how many installs are in use. Your call."
-          >
-            <label className={styles.checkbox}>
-              {/* Frozen while a save is in flight: the save carries the value captured when
-                  Continue was pressed, so an edit made meanwhile would be silently dropped. */}
-              <input
-                type="checkbox"
-                checked={shareAnalytics}
-                disabled={analyticsBusy}
-                onChange={(e) => setShareAnalytics(e.target.checked)}
-              />
-              <span>Share usage analytics</span>
-            </label>
-            <p className={styles.copy}>
-              <b>What is sent</b> — a daily active-install report on days you
-              open BattleLab, with up to three delivery attempts:
-            </p>
-            <ul className={`${styles.copy} ${styles.list}`}>
-              <li>
-                a random install ID — not derived from this machine, your
-                account or your network
-              </li>
-              <li>the BattleLab version and your operating system</li>
-            </ul>
-            <p className={styles.copy}>
-              <b>Never sent</b> — sessions, prompts, code, file or project
-              names, hostnames, account details.
-            </p>
-            <p className={styles.copy}>
-              <b>Where</b> — the BattleLab team&apos;s self-hosted Umami server.
-              It uses your IP address to estimate an approximate location and
-              does not store the address; the web server in front of it keeps
-              standard access logs, which include it, for up to 52 days.
-            </p>
-            <p className={styles.copy}>
-              {analyticsDecided
-                ? "Your current setting stays in effect until you continue."
-                : "Nothing is sent unless you tick the box and continue."}{" "}
-              Change it any time in <b>Settings → Usage analytics</b>.
-            </p>
-            {analyticsErr && (
-              <p className={styles.err} role="alert">
-                {analyticsErr}
-              </p>
-            )}
-            <Foot>
-              <span className={styles.grow} />
-              <button
-                type="button"
-                className={styles.btn}
-                onClick={() => setStep("tour")}
-                disabled={analyticsBusy}
-              >
-                <ArrowLeft size={14} /> Back
-              </button>
-              <button
-                type="button"
-                className={`${styles.pri} shine`}
-                onClick={() => void saveAnalytics()}
-                disabled={analyticsBusy}
-              >
-                {analyticsErr ? "Try again" : "Continue"}{" "}
-                <ArrowRight size={14} />
-              </button>
-            </Foot>
-          </Step>
-        )}
-
-        {step === "launch" && (
-          <Step
-            title="Start your first session"
-            desc="Everything's set, Commander — launch into your project."
-          >
-            <div
-              className={styles.clients}
-              role="radiogroup"
-              aria-label="Agent"
-              data-testid="setup-launch-agents"
-            >
-              {choices.api.length > 0 && (
-                <span className={styles.clientGroup}>API · recommended</span>
-              )}
-              {choices.api.map((id) => (
-                <ClientOption
-                  key={id}
-                  id={id}
-                  checked={engine === id}
-                  isDefault={id === choices.preselect}
-                  sub={
-                    engine === id && bypass
-                      ? "Structured session · no approval prompts, no sandbox"
-                      : "Structured session · approvals in the pane"
-                  }
-                  onPick={setEngineChoice}
-                />
-              ))}
-              {/* An API client that cannot start is listed with its reason, never dropped (#1311). */}
-              {choices.unready.map((c) => (
-                <label
-                  key={`unready:${c.id}`}
-                  className={`${styles.client} ${styles.clientOff}`}
-                  data-testid="setup-launch-unready"
-                >
-                  <input type="radio" name="setup-launch-agent" disabled />
-                  <span className={styles.clientText}>
-                    <span className={styles.clientName}>{c.label}</span>
-                    <span className={styles.clientSub}>Not ready: {c.reason}</span>
-                  </span>
-                </label>
-              ))}
-              {choices.terminal.length > 0 && (
-                <span className={styles.clientGroup}>Terminal</span>
-              )}
-              {choices.terminal.map((id) => (
-                <ClientOption
-                  key={id}
-                  id={id}
-                  checked={engine === id}
-                  isDefault={id === choices.preselect}
-                  sub="Runs in a terminal"
-                  onPick={setEngineChoice}
-                />
-              ))}
-            </div>
-            <label className={styles.field}>
-              <span>Folder</span>
-              <select
-                value={effectiveCwd}
-                onChange={(e) => setCwd(e.target.value)}
-              >
-                {folders.length === 0 && (
-                  <option value="">no folder selected</option>
-                )}
-                {folders.map((f) => (
-                  <option key={f.cwd} value={f.cwd}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {launchCanBypass && (
-              <label className={styles.checkbox}>
-                <input
-                  type="checkbox"
-                  checked={bypass}
-                  onChange={(e) => setBypass(e.target.checked)}
-                />
-                <span>Skip permission prompts</span>
-              </label>
-            )}
-            {/* The same disclosure as New session (#1339): for an API client, skipping prompts also
-                drops its sandbox — said before Launch, whether the box was ticked here or by the
-                stored default. */}
-            {launchApi && bypass && (
-              <p className={styles.warn} role="note" data-testid="setup-api-bypass-warning">
-                {engineLabel(engineInfo(engine)?.api?.source ?? engine)} won’t ask before running
-                commands or editing files, and runs without its sandbox. Fixed for this session.
-              </p>
-            )}
-            <p className={styles.copy}>
-              Want to read first? The{" "}
-              <a href={DOCS_HOME_URL} target="_blank" rel="noopener noreferrer">
-                docs
-              </a>{" "}
-              cover every feature — and the operator menu at the top right brings
-              back the tour, the docs and What's new at any time.
-            </p>
-            {launchWait && (
-              <p className={styles.note} role="status">
-                {launchWait}
-              </p>
-            )}
-            {launchErr && (
-              <p className={styles.err} role="alert" data-testid="setup-launch-error">
-                {launchErr}
-              </p>
-            )}
-            <Foot>
-              <button
-                type="button"
-                className={styles.ghost}
-                onClick={finish}
-                disabled={busy}
-              >
-                Finish without launching
-              </button>
-              <span className={styles.grow} />
-              <button
-                type="button"
-                className={styles.btn}
-                onClick={() => {
-                  launchGen.current += 1;
-                  setStep(analyticsStep ? "analytics" : "tour");
-                }}
-                disabled={busy}
-              >
-                <ArrowLeft size={14} /> Back
-              </button>
-              <button
-                type="button"
-                className={`${styles.pri} shine`}
-                onClick={launch}
-                disabled={busy || !engine || !effectiveCwd || !launchReady}
-              >
-                ⮞ Launch session
-              </button>
-            </Foot>
-          </Step>
+        {step === "workflow" && (
+          <FirstWorkflowStep
+            onBack={() => setStep("ai")}
+            onAgents={() => setStep("agents")}
+            onFinish={finish}
+            onInstalled={(wf) => {
+              // The install answered: setup is complete, and its page shows the first run.
+              void finishNow().then(() => navigate(workflowPath(wf.id)));
+            }}
+          />
         )}
       </div>
     </Overlay>
@@ -1332,182 +790,6 @@ function Step({
       <p className={styles.desc}>{desc}</p>
       <div className={styles.stepBody}>{children}</div>
     </div>
-  );
-}
-
-/** One startable client on the Launch step: a radio row named by the roster (#1739). */
-function ClientOption({
-  id,
-  checked,
-  isDefault,
-  sub,
-  onPick,
-}: {
-  id: string;
-  checked: boolean;
-  isDefault: boolean;
-  sub: string;
-  onPick: (id: string) => void;
-}) {
-  return (
-    <label className={styles.client} data-engine={id}>
-      <input
-        type="radio"
-        name="setup-launch-agent"
-        value={id}
-        checked={checked}
-        onChange={() => onPick(id)}
-      />
-      <span className={styles.clientText}>
-        <span className={styles.clientName}>
-          {engineLabel(id)}
-          {isDefault && <span className={styles.clientDefault}>default</span>}
-        </span>
-        <span className={styles.clientSub}>{sub}</span>
-      </span>
-    </label>
-  );
-}
-
-const READ_WAIT_MS = 10_000;
-
-/** "Your system" (#1819): what this host offers, the session limit picked for it, and why. Skipping
- *  setup, or pressing Next untouched, leaves the recommendation in force; only an edit is saved. */
-function SetupSystem({
-  onBack,
-  onNext,
-  onSkip,
-}: {
-  onBack: () => void;
-  onNext: () => void;
-  onSkip: () => void;
-}) {
-  const [settings, setSettings] = useState<ResourceSettings | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let active = true;
-    api
-      .resources()
-      .then((r) => {
-        if (!active) return;
-        setSettings(r.settings);
-        setDraft(String(r.settings.values.max_sessions));
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
-    // A read that never answers must not trap setup behind a disabled Next.
-    const giveUp = setTimeout(() => setFailed(true), READ_WAIT_MS);
-    return () => {
-      active = false;
-      clearTimeout(giveUp);
-    };
-  }, []);
-  const bounds = settings?.bounds.max_sessions;
-  const value = Number(draft);
-  const valid =
-    !!bounds && /^\d+$/.test(draft) && value >= bounds.min && value <= bounds.max;
-  const edited = !!settings && valid && value !== settings.values.max_sessions;
-  const next = async () => {
-    if (!edited) {
-      onNext();
-      return;
-    }
-    setSaving(true);
-    setError("");
-    try {
-      await api.setResources({ max_sessions: value });
-      onNext();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "The limit couldn't be saved.");
-    } finally {
-      setSaving(false);
-    }
-  };
-  const recommended = settings?.recommended.max_sessions;
-  return (
-    <Step
-      title="Sized for this machine."
-      desc="We read this host and picked how many agent sessions can run at once."
-    >
-      {!settings && !failed && (
-        <p className={styles.copy} role="status">
-          Reading this system…
-        </p>
-      )}
-      {failed && !settings && (
-        <p className={styles.copy} role="alert">
-          This system couldn't be read just now. BattleLab still picks a limit from it, and you can
-          see and change that in Settings → Resources.
-        </p>
-      )}
-      {settings && (
-        <>
-          <SessionCapacityFactsRow
-            capacity={settings.capacity}
-            label={settings.sources.max_sessions === "settings" ? "Recommended" : "Sessions"}
-          />
-          <p className={styles.copy} data-testid="setup-system-reason">
-            {capacityReason(settings.capacity)}
-          </p>
-          <p className={styles.copy}>
-            When {settings.values.max_sessions} are running, new sessions and missions are refused
-            until one is archived or ends, or you raise the limit. Subagents inside a session don't
-            count. Nothing running is ever stopped.
-          </p>
-          <label className={`${styles.field} ${styles.limitField}`}>
-            <span>Maximum running sessions</span>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={bounds?.min}
-              max={bounds?.max}
-              step="1"
-              value={draft}
-              disabled={saving}
-              data-testid="setup-system-limit"
-              onChange={(e) => {
-                setDraft(e.target.value);
-                setError("");
-              }}
-            />
-          </label>
-          <p className={styles.copy}>
-            {settings.sources.max_sessions === "settings"
-              ? `You set ${settings.values.max_sessions}. Recommended for this system: ${recommended}.`
-              : `Recommended for this system: ${recommended}.`}{" "}
-            Range: {bounds?.min}–{bounds?.max}. You can change this any time in Settings →
-            Resources.
-          </p>
-        </>
-      )}
-      {error && (
-        <p className={styles.copy} role="alert">
-          {error}
-        </p>
-      )}
-      <Foot>
-        <button type="button" className={styles.ghost} onClick={onSkip}>
-          Skip setup
-        </button>
-        <span className={styles.grow} />
-        <button type="button" className={styles.btn} onClick={onBack}>
-          <ArrowLeft size={14} /> Back
-        </button>
-        <button
-          type="button"
-          className={`${styles.pri} shine`}
-          // Not past the explanation while it is still on its way; a failed read has its own words.
-          disabled={saving || (settings ? !valid : !failed)}
-          onClick={() => void next()}
-        >
-          Next <ArrowRight size={14} />
-        </button>
-      </Foot>
-    </Step>
   );
 }
 

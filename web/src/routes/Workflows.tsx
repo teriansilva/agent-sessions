@@ -8,6 +8,7 @@ import { Play, Plus, RefreshCw } from "lucide-react";
 
 import { Led } from "../components/automations/AutomationBits";
 import { useNowS } from "../components/automations/useAutomations";
+import { WorkflowCards } from "../components/workflows/WorkflowCards";
 import { REFRESH_MS, useRead } from "../components/workflows/useWorkflows";
 import { api } from "../lib/api";
 import { errorWords } from "../lib/automations";
@@ -17,7 +18,6 @@ import {
   WORKFLOWS_PATH,
   artifactPath,
   workflowPath,
-  workflowSetupPath,
 } from "../lib/routes";
 import { resultLine, scheduleLine, statusWord } from "../lib/workflows";
 import type { Workflow, WorkflowDefinitions } from "../types/workflows";
@@ -182,32 +182,7 @@ function Add() {
       </div>
     );
   if (!data) return <p className={`${auto.lede} ${auto.more}`}>Loading…</p>;
-  return (
-    <ul className={styles.cards} aria-label="Workflows to add">
-      {data.definitions.map((d) => {
-        const ready = !(d.needs && d.needs.length);
-        return (
-          <li key={d.id}>
-            <Link
-              className={styles.card}
-              to={workflowSetupPath(d.id)}
-              data-testid="workflow-card"
-              data-id={d.id}
-            >
-              <h2 className={styles.cardTitle}>{d.title}</h2>
-              <p className={styles.cardText}>{d.summary}</p>
-              <span className={styles.cardMeta}>
-                <span className={styles.tag}>{d.runs_as === "mission" ? "Mission" : "Session"}</span>
-                <span className={ready ? auto.wordUp : auto.wordDegraded} data-testid="workflow-card-ready">
-                  {ready ? "Ready to set up" : "Needs setup first"}
-                </span>
-              </span>
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
-  );
+  return <WorkflowCards definitions={data.definitions} />;
 }
 
 export default function Workflows() {

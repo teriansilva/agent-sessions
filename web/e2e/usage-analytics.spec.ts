@@ -1,10 +1,10 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { settingsPath } from "../src/routes/settingsTabs";
 import { NEW_SESSION_PATH } from "../src/lib/routes";
 import { TOUCH_FLOOR } from "./touchTarget";
 
 // #1009: usage-analytics consent, in a real browser on the desktop AND the mobile (Pixel 7)
-// projects. The wizard asks between Tour and Launch; the choice is posted as `analytics_consent`,
+// projects. The wizard asks on its first step (#2624); the choice is posted as `analytics_consent`,
 // config is re-fetched after a successful save (that fetch is what lets a new install count on its
 // first day), and a failed save keeps the step with the setting actually in effect. Settings has
 // the same toggle, and the server's kill switch renders it disabled with the reason.
@@ -76,38 +76,21 @@ async function mockApp(
   return log;
 }
 
-async function walkToAnalyticsStep(dialog: Locator) {
-  await dialog.getByRole("button", { name: /get started/i }).click(); // → security
-  await dialog.getByRole("button", { name: /skip.*continue/i }).click(); // → agents
-  await expect(dialog.getByText("claude", { exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: /^next$/i }).click(); // → your system
-  await dialog.getByRole("button", { name: /^next$/i }).click(); // → ai
-  await dialog.getByRole("button", { name: /^next$/i }).click(); // → project
-  await dialog.getByRole("button", { name: /^next$/i }).click(); // → tour
-  for (let k = 0; k < 12; k++) {
-    const next = dialog.getByRole("button", { name: /^next$/i });
-    if (!(await next.isVisible())) break;
-    await next.click();
-  }
-  await dialog.getByRole("button", { name: /finish tour/i }).click(); // → usage analytics
-  await expect(dialog.getByRole("heading", { name: "Usage analytics" })).toBeVisible();
-}
-
 const UNDECIDED: Analytics = { enabled: false, decided: false, available: true };
 
-test("a fresh install is asked, unticked; ticking posts true and lands on Launch (#1009)", async ({
+test("a fresh install is asked on the first step with nothing picked; Share posts true and moves on (#1009, #2624)", async ({
   page,
 }) => {
   const log = await mockApp(page, { onboarded: false, analytics: UNDECIDED });
   await page.goto(NEW_SESSION_PATH, { waitUntil: "domcontentloaded" });
   const dialog = page.getByRole("dialog", { name: /set up battlelab/i });
-  await expect(dialog).toBeVisible();
-  await walkToAnalyticsStep(dialog);
+  await expect(dialog.getByRole("heading", { name: "Secure your deck" })).toBeVisible();
 
-  const box = dialog.getByRole("checkbox", { name: "Share usage analytics" });
-  await expect(box).not.toBeChecked();
+  const share = dialog.getByRole("radio", { name: "Share usage analytics" });
+  await expect(share).not.toBeChecked();
+  await expect(dialog.getByRole("radio", { name: "Don’t share" })).not.toBeChecked();
   await expect(
-    dialog.getByText("Nothing is sent unless you tick the box and continue.", { exact: false }),
+    dialog.getByText("Nothing is sent unless you choose Share and continue.", { exact: false }),
   ).toBeVisible();
   const cont = dialog.getByRole("button", { name: /^continue/i });
   // The §8 touch floor applies under coarse pointers and at ≤800px — the mobile project.
@@ -116,15 +99,15 @@ test("a fresh install is asked, unticked; ticking posts true and lands on Launch
     expect((await cont.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
   }
 
-  await box.check();
+  await share.check();
   await cont.click();
 
-  await expect(dialog.getByRole("heading", { name: /start your first session/i })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Your agents" })).toBeVisible();
   expect(log.consentBodies).toEqual([{ analytics_consent: true }]);
   await expect.poll(() => log.configAfterSave).toBeGreaterThan(0);
 });
 
-test("continuing without ticking posts a no; a failed save keeps the step and names the setting in effect (#1009)", async ({
+test("continuing with nothing picked posts nothing; a failed save keeps the step and names the setting in effect (#1009, #2624)", async ({
   page,
 }) => {
   const log = await mockApp(page, {
@@ -134,17 +117,22 @@ test("continuing without ticking posts a no; a failed save keeps the step and na
   });
   await page.goto(NEW_SESSION_PATH, { waitUntil: "domcontentloaded" });
   const dialog = page.getByRole("dialog", { name: /set up battlelab/i });
-  await walkToAnalyticsStep(dialog);
 
-  // The default-off path: the box is left alone, so the decision sent is a no.
-  await expect(dialog.getByRole("checkbox", { name: "Share usage analytics" })).not.toBeChecked();
+  // No choice: moving on records no decision, so the install stays undecided (off).
+  await dialog.getByRole("button", { name: /^continue/i }).click();
+  await expect(dialog.getByRole("heading", { name: "Your agents" })).toBeVisible();
+  expect(log.consentBodies).toEqual([]);
+
+  // Back, and an explicit no whose save fails.
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Don’t share" }).check();
   await dialog.getByRole("button", { name: /^continue/i }).click();
   await expect.poll(() => log.consentBodies).toEqual([{ analytics_consent: false }]);
 
   const alert = dialog.getByRole("alert");
   await expect(alert).toBeVisible();
   await expect(alert).toContainText("your previous setting (not set, so off) is still in effect");
-  await expect(dialog.getByRole("heading", { name: "Usage analytics" })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Secure your deck" })).toBeVisible();
   await expect(dialog.getByRole("button", { name: /^try again/i })).toBeVisible();
 });
 

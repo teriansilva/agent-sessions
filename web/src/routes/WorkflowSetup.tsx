@@ -2,8 +2,11 @@
  *  one button. The lines under "What it will do" come from a preview that writes nothing; the
  *  button sends the digest of exactly those lines, so what is confirmed is what was read. A second
  *  click sends the same `request_id` and is the same workflow. When something is missing (no API
- *  agent, no projects folder) the form is replaced by what to fix and where. */
-import { useEffect, useMemo, useRef, useState } from "react";
+ *  agent, no projects folder) the form is replaced by what to fix and where.
+ *
+ *  `WorkflowSetupForm` is the ONE setup form (#2624): first-run setup shows it too, with its own
+ *  Back and its own "what happens after the install". It never gets a second way to install. */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 
@@ -13,11 +16,20 @@ import { useRead } from "../components/workflows/useWorkflows";
 import { ApiError, api } from "../lib/api";
 import { errorWords } from "../lib/automations";
 import { WORKFLOWS_ADD_PATH, workflowPath } from "../lib/routes";
-import { answersBody, initialAnswers, missingAnswers, newRequestId } from "../lib/workflows";
+import {
+  answersBody,
+  forgetRequestId,
+  heldRequestId,
+  initialAnswers,
+  missingAnswers,
+  newRequestId,
+} from "../lib/workflows";
 import type {
+  Workflow,
   WorkflowDefinition,
   WorkflowDefinitions,
   WorkflowEngine,
+  WorkflowNeed,
   WorkflowPreview,
 } from "../types/workflows";
 import auto from "../components/automations/automations.module.css";
@@ -25,9 +37,48 @@ import styles from "../components/workflows/workflows.module.css";
 
 const PREVIEW_DELAY_MS = 350;
 
-function SetupForm({ defn, engines }: { defn: WorkflowDefinition; engines: WorkflowEngine[] }) {
+export function WorkflowSetupForm({
+  defn,
+  engines,
+  onBack,
+  backLabel = "Back",
+  onInstalled,
+  renderNeeds,
+  requestScope,
+}: {
+  defn: WorkflowDefinition;
+  engines: WorkflowEngine[];
+  /** Where Back goes. Without it: the Workflows page's list of workflows to add. */
+  onBack?: () => void;
+  backLabel?: string;
+  /** After the install answered. Without it: open the workflow's page. */
+  onInstalled?: (wf: Workflow) => void;
+  /** How a preview's missing things are shown. Without it: each with a link to its setting.
+   *  `recheck` reads the preview again with the answers as they are: a host that fixes a missing
+   *  thing in place calls it, or the form would keep showing what is no longer missing. */
+  renderNeeds?: (needs: WorkflowNeed[], recheck: () => void) => ReactNode;
+  /** Set by a host that can unmount this form (its own Back, a detour to fix something, leaving
+   *  the flow): the install id is then kept per `requestScope` and workflow until the install
+   *  answers, so a retry after a lost answer is the same workflow and not a second one. */
+  requestScope?: string;
+}) {
   const navigate = useNavigate();
-  const [requestId] = useState(newRequestId);
+  const back = onBack ? (
+    <button type="button" className={auto.ghost} onClick={onBack} data-testid="workflow-setup-back">
+      {backLabel}
+    </button>
+  ) : (
+    <Link className={auto.ghost} to={WORKFLOWS_ADD_PATH}>
+      {backLabel}
+    </Link>
+  );
+  const [requestId, setRequestId] = useState(() =>
+    requestScope ? heldRequestId(requestScope, defn.id) : newRequestId(),
+  );
+  /** The server refused this install for good (it was already started with other answers, its
+   *  folder exists, the limit is reached): the same id would be refused again, so the form offers
+   *  a new one instead of a dead end. */
+  const [refused, setRefused] = useState(false);
   const [values, setValues] = useState(() => initialAnswers(defn));
   const [engine, setEngine] = useState(engines[0]?.id ?? "");
   const [runNow, setRunNow] = useState(defn.first_run);
@@ -35,6 +86,13 @@ function SetupForm({ defn, engines }: { defn: WorkflowDefinition; engines: Workf
   const [previewError, setPreviewError] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** Counts the asks to read the preview again; the count itself means nothing. */
+  const [checks, setChecks] = useState(0);
+  const [rechecking, setRechecking] = useState(false);
+  const recheck = () => {
+    setRechecking(true);
+    setChecks((n) => n + 1);
+  };
   const sending = useRef(false);
 
   const missing = missingAnswers(defn, values);
@@ -59,9 +117,12 @@ function SetupForm({ defn, engines }: { defn: WorkflowDefinition; engines: Workf
         (data) => {
           setPreview({ key, data });
           setPreviewError("");
+          setRechecking(false);
         },
         (e: unknown) => {
-          if (!ctl.signal.aborted) setPreviewError(errorWords(e, "Couldn’t check this setup."));
+          if (ctl.signal.aborted) return;
+          setPreviewError(errorWords(e, "Couldn’t check this setup."));
+          setRechecking(false);
         },
       );
     }, PREVIEW_DELAY_MS);
@@ -69,9 +130,10 @@ function SetupForm({ defn, engines }: { defn: WorkflowDefinition; engines: Workf
       window.clearTimeout(timer);
       ctl.abort();
     };
-    // `key` is `body` as text: the preview is re-read exactly when what would be sent changes.
+    // `key` is `body` as text: the preview is re-read exactly when what would be sent changes, and
+    // when asked (`recheck`): what is missing can be fixed without any answer changing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, complete]);
+  }, [key, complete, checks]);
 
   const current = complete && preview?.key === key ? preview.data : null;
   const shown = preview?.data ?? null;
@@ -82,10 +144,15 @@ function SetupForm({ defn, engines }: { defn: WorkflowDefinition; engines: Workf
     sending.current = true;
     setBusy(true);
     setError("");
+    setRefused(false);
     api
       .installWorkflow({ ...body, consent: true, bound_digest: current.bound_digest })
       .then(
-        (wf) => navigate(workflowPath(wf.id), { replace: true }),
+        (wf) => {
+          if (requestScope) forgetRequestId(requestScope, defn.id);
+          if (onInstalled) onInstalled(wf);
+          else navigate(workflowPath(wf.id), { replace: true });
+        },
         (e: unknown) => {
           const fresh =
             e instanceof ApiError
@@ -95,7 +162,10 @@ function SetupForm({ defn, engines }: { defn: WorkflowDefinition; engines: Workf
             // What it would do changed since it was read: show the new lines, ask again.
             setPreview({ key, data: fresh });
             setError("This changed since you read it. Read it again, then confirm.");
-          } else setError(errorWords(e, "Couldn’t set this workflow up."));
+          } else {
+            setError(errorWords(e, "Couldn’t set this workflow up."));
+            setRefused(e instanceof ApiError && e.status === 409);
+          }
         },
       )
       .finally(() => {
@@ -104,14 +174,33 @@ function SetupForm({ defn, engines }: { defn: WorkflowDefinition; engines: Workf
       });
   };
 
+  const startOver = () => {
+    if (requestScope) forgetRequestId(requestScope, defn.id);
+    setRequestId(requestScope ? heldRequestId(requestScope, defn.id) : newRequestId());
+    setRefused(false);
+    setError("");
+  };
+
   if (needs.length > 0)
     return (
       <>
-        <WorkflowNeeds needs={needs} />
+        {renderNeeds ? renderNeeds(needs, recheck) : <WorkflowNeeds needs={needs} />}
+        {previewError && (
+          <p className={`${auto.hint} ${auto.wordDown}`} role="alert">
+            {previewError}
+          </p>
+        )}
         <div className={`${auto.formActions} ${auto.more}`}>
-          <Link className={auto.ghost} to={WORKFLOWS_ADD_PATH}>
-            Back
-          </Link>
+          {back}
+          <button
+            type="button"
+            className={auto.ghost}
+            onClick={recheck}
+            disabled={rechecking}
+            data-testid="workflow-setup-recheck"
+          >
+            <RefreshCw size={14} aria-hidden="true" /> {rechecking ? "Checking…" : "Check again"}
+          </button>
         </div>
       </>
     );
@@ -207,13 +296,29 @@ function SetupForm({ defn, engines }: { defn: WorkflowDefinition; engines: Workf
       {error && (
         <div className={`${auto.notice} ${auto.noticeBad}`} role="alert" data-testid="workflow-setup-error">
           <span>{error}</span>
+          {refused && (
+            <>
+              <span>
+                A setup that was already started is listed under Workflows, where it can be
+                finished or removed. Starting a new one here leaves it as it is.
+              </span>
+              <div className={auto.noticeRow}>
+                <button
+                  type="button"
+                  className={auto.ghost}
+                  onClick={startOver}
+                  data-testid="workflow-setup-restart"
+                >
+                  Start a new setup
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
 
       <div className={auto.formActions}>
-        <Link className={auto.ghost} to={WORKFLOWS_ADD_PATH}>
-          Back
-        </Link>
+        {back}
         <button
           type="submit"
           className={auto.primary}
@@ -290,7 +395,7 @@ export default function WorkflowSetup() {
               </div>
             </>
           ) : (
-            <SetupForm key={defn.id} defn={defn} engines={data.engines} />
+            <WorkflowSetupForm key={defn.id} defn={defn} engines={data.engines} />
           )}
         </section>
       </div>

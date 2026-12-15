@@ -321,6 +321,8 @@ function Layout() {
   // the install isn't already onboarded. `setupDismissed` hides it immediately on finish/skip
   // (no config refetch needed); the topbar Help entry re-opens the slideshow tour (`tourOpen`).
   const [tourOpen, setTourOpen] = useState(false);
+  // "More to set up" (#2624): the setup steps that left the wizard, from the operator menu.
+  const [moreSetupOpen, setMoreSetupOpen] = useState(false);
   // Re-run the full setup wizard on demand (#675) — from the Help → tour overlay.
   const [wizardReplay, setWizardReplay] = useState(false);
   const [setupDismissed, setSetupDismissed] = useState(false);
@@ -637,7 +639,7 @@ function Layout() {
   );
   const whatsNew = useWhatsNew({
     config,
-    wizardOpen: showSetup || wizardReplay || tourOpen,
+    wizardOpen: showSetup || wizardReplay || tourOpen || moreSetupOpen,
     bundle: whatsNewBundleVersion(version.current),
     server: version.server,
     updateReady: version.updateReady,
@@ -760,6 +762,7 @@ function Layout() {
                 authMode={config?.auth_mode}
                 onNavigate={closeMobileDrawer}
                 onTour={() => setTourOpen(true)}
+                onMoreSetup={() => setMoreSetupOpen(true)}
                 onWhatsNew={whatsNew.open}
                 whatsNewLabel={helpWhatsNew}
                 version={version.displayVersion}
@@ -1113,6 +1116,20 @@ function Layout() {
           onWhatsNew={() => {
             setTourOpen(false);
             whatsNew.open();
+          }}
+        />
+      )}
+      {moreSetupOpen && (
+        <Onboarding
+          mode="more"
+          onClose={() => setMoreSetupOpen(false)}
+          onTour={() => {
+            setMoreSetupOpen(false);
+            setTourOpen(true);
+          }}
+          onRerunSetup={() => {
+            setMoreSetupOpen(false);
+            setWizardReplay(true);
           }}
         />
       )}

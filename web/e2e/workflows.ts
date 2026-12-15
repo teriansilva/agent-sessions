@@ -135,10 +135,15 @@ export interface WorkflowFake {
   requests: { method: string; path: string; body: Json | null }[];
   /** Definitions carry these needs (the "can't be set up yet" state). */
   needs: Json[];
+  /** Needs only a preview reports: the definitions said "ready", then the thing went away. */
+  previewNeeds: Json[];
   /** Fail the next list read with this status. */
   failList: number;
   /** Hold every install this long, so a second click lands while the first is in flight. */
   installDelayMs: number;
+  /** Carry out this many installs and then drop their answers: the install happened, and the
+   *  page never hears of it. */
+  dropInstallAnswers: number;
   /** What a Remove answers for a workflow with a run in progress. */
   activeSession: string | null;
 }
@@ -148,8 +153,10 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
     workflows: initial.map((w) => ({ ...w })),
     requests: [],
     needs: [],
+    previewNeeds: [],
     failList: 0,
     installDelayMs: 0,
+    dropInstallAnswers: 0,
     activeSession: null,
   };
   const byRequest = new Map<string, FakeWorkflow>();
@@ -166,12 +173,13 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
     const now = Math.floor(Date.now() / 1000);
     const preview = (b: Json) => {
       const defn = defs.find((d) => d.id === b.definition_id)!;
-      const ready = fake.needs.length === 0;
+      const needs = [...fake.needs, ...fake.previewNeeds];
+      const ready = needs.length === 0;
       return {
         definition: defn,
         answers: b.answers,
         ready,
-        needs: fake.needs,
+        needs,
         engines: ready ? ENGINES : [],
         run_now: b.run_now !== false,
         ...(ready
@@ -212,6 +220,9 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
         });
       const rid = String(b.request_id);
       let w = byRequest.get(rid);
+      // The same id with other inputs is not the same operation: refused, as the store does.
+      if (w && JSON.stringify(w.answers) !== JSON.stringify(b.answers))
+        return json(409, { detail: "this setup was already started with other answers; start a new one" });
       if (!w) {
         const defn = defs.find((d) => d.id === b.definition_id)!;
         const answers = b.answers as Json;
@@ -231,6 +242,10 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
         });
         byRequest.set(rid, w);
         fake.workflows.push(w);
+      }
+      if (fake.dropInstallAnswers > 0) {
+        fake.dropInstallAnswers -= 1;
+        return route.abort("connectionreset");
       }
       return json(201, w);
     }

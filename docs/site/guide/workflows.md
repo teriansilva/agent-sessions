@@ -13,6 +13,9 @@ Two workflows ship with BattleLab:
 
 ## Set one up
 
+On a fresh install, [first-run setup](/start/first-login#first-run-setup) ends with this same
+form: its last step lists the workflows and sets one up. Afterwards:
+
 1. Open **Library → Workflows → Add a workflow** and pick one.
 2. Answer its questions: what it is about, and how often it should run (every hour, every day or
    every week, at a time you choose).

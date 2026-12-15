@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   answersBody,
+  forgetRequestId,
   formatSchedule,
+  heldRequestId,
   initialAnswers,
   missingAnswers,
   newRequestId,
@@ -120,5 +122,25 @@ describe("a row's words", () => {
   it("has a word for every status and survives one it does not know", () => {
     expect(statusWord("needs_confirm")).toEqual({ word: "Needs your confirmation", tone: "degraded" });
     expect(statusWord("later-thing")).toEqual({ word: "later-thing", tone: "idle" });
+  });
+});
+
+describe("an install id held for a form its host can unmount (#2624)", () => {
+  it("is the same id on every mount for one place and workflow, until the install answers", () => {
+    window.sessionStorage.clear();
+    const first = heldRequestId("first-run", "watch-a-price");
+    expect(first).toMatch(/^wf-[0-9a-f]{24}$/);
+    expect(heldRequestId("first-run", "watch-a-price")).toBe(first);
+    // Another workflow, or the same one somewhere else, is another operation.
+    expect(heldRequestId("first-run", "keep-a-report")).not.toBe(first);
+    expect(heldRequestId("project:/home/u/x", "watch-a-price")).not.toBe(first);
+    forgetRequestId("first-run", "watch-a-price");
+    expect(heldRequestId("first-run", "watch-a-price")).not.toBe(first);
+  });
+
+  it("never hands back a stored value the server would refuse", () => {
+    window.sessionStorage.clear();
+    window.sessionStorage.setItem("bl-workflow-setup:first-run:x", "<script>");
+    expect(heldRequestId("first-run", "x")).toMatch(/^wf-[0-9a-f]{24}$/);
   });
 });

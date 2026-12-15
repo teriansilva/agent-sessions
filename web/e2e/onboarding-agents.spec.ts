@@ -4,8 +4,6 @@
  *    install, verify and enable a catalog agent without leaving setup, through the same guarded
  *    `/api/plugins/*` operations (CSRF on every write) as Settings → Agents — here under
  *    `auth_mode=none`, the relay install's mode.
- *  - The Launch step preselects a ready API client and creates its session through New session's
- *    structured create; a refused create keeps setup open with the server's reason.
  *  - New session links to the Add-agent flow.
  *
  *  Mocked API, the generated roster fixture (`e2e/roster.ts`). */
@@ -187,21 +185,9 @@ async function mockApp(page: Page, opts: Opts = {}) {
 async function openSetup(page: Page) {
   await page.goto(DASHBOARD_PATH, { waitUntil: "domcontentloaded" });
   const dialog = page.getByRole("dialog", { name: /set up battlelab/i });
-  await expect(dialog.getByRole("heading", { name: "Welcome, Commander." })).toBeVisible();
-  await dialog.getByRole("button", { name: /get started/i }).click(); // → security
-  await dialog.getByRole("button", { name: /skip.*continue/i }).click(); // → agents (login off)
+  await expect(dialog.getByRole("heading", { name: "Secure your deck" })).toBeVisible();
+  await dialog.getByRole("button", { name: /^continue/i }).click(); // Secure → agents (login off)
   await expect(dialog.getByText("claude", { exact: true })).toBeVisible();
-  return dialog;
-}
-
-async function toLaunch(page: Page) {
-  const dialog = await openSetup(page);
-  await dialog.getByRole("button", { name: /^next$/i }).click(); // → your system
-  await dialog.getByRole("button", { name: /^next$/i }).click(); // → ai
-  await dialog.getByRole("button", { name: /i'll do this later/i }).click(); // → project
-  await dialog.getByRole("button", { name: /^next$/i }).click(); // → tour
-  await dialog.getByRole("button", { name: /^skip$/i }).click(); // → launch
-  await expect(dialog.getByRole("heading", { name: "Start your first session" })).toBeVisible();
   return dialog;
 }
 
@@ -253,47 +239,6 @@ test("setup installs and enables a catalog agent inline, through the guarded ope
   if (process.env.SHOTS_1739) await page.screenshot({ path: `${process.env.SHOTS_1739}/agents-${test.info().project.name}.png`, fullPage: true });
 });
 
-test("Launch preselects a ready API client and creates its session through the structured create (#1739)", async ({ page }) => {
-  const m = await mockApp(page, { startable: ["claude", "codex-api"], readyApi: ["codex-api"] });
-  const dialog = await toLaunch(page);
-  const picker = dialog.getByRole("radiogroup", { name: "Agent", exact: true });
-  await expect(picker.getByRole("radio", { name: /codex — api/i })).toBeChecked();
-  // The stored default skips: said before Launch (no prompts AND no sandbox), as New session does.
-  await expect(dialog.getByTestId("setup-api-bypass-warning")).toContainText("without its sandbox");
-  // Terminal stays one tap away; an API client that can't start is listed with its reason.
-  await expect(picker.getByRole("radio", { name: /claude code/i })).not.toBeChecked();
-  await expect(picker.getByTestId("setup-launch-unready").first()).toContainText(/not ready: .*or later is required/i);
-  const row = picker.locator("label", { has: page.getByRole("radio", { name: /claude code/i }) });
-  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
-  await noHScroll(page);
-  if (process.env.SHOTS_1739) await page.screenshot({ path: `${process.env.SHOTS_1739}/launch-${test.info().project.name}.png`, fullPage: true });
-
-  await dialog.getByRole("button", { name: /launch session/i }).click();
-  await expect(page).toHaveURL(/\/s\/codex-api\/made-1$/);
-  expect(m.creates).toHaveLength(1);
-  // The stored default skips (config `agent_defaults.bypass: true`): a skip create, then its start.
-  expect(m.creates[0].postDataJSON()).toMatchObject({ engine: "codex-api", cwd: "/home/u/battlelab", bypass: true });
-  await expect.poll(() => m.starts.length).toBe(1);
-  expect(m.prefs.some((p) => p.onboarded === true)).toBe(true);
-});
-
-test("a refused API create keeps setup open with the server's reason, and does not complete setup (#1739)", async ({ page }) => {
-  const m = await mockApp(page, {
-    startable: ["claude", "codex-api"],
-    readyApi: ["codex-api"],
-    create: { status: 409, json: { detail: "codex is signed out" } },
-  });
-  const dialog = await toLaunch(page);
-  await dialog.getByRole("button", { name: /launch session/i }).click();
-  await expect(dialog.getByTestId("setup-launch-error")).toContainText("codex is signed out");
-  await expect(dialog.getByRole("heading", { name: "Start your first session" })).toBeVisible();
-  expect(m.prefs.some((p) => p.onboarded === true)).toBe(false);
-  // Terminal is one tap away.
-  await dialog.getByRole("radio", { name: /claude code/i }).check();
-  await dialog.getByRole("button", { name: /launch session/i }).click();
-  await expect(page).toHaveURL(/\/s\/claude\//);
-});
-
 test("New session links to the Add-agent flow (#1739)", async ({ page }) => {
   await mockApp(page);
   await page.route("**/api/config", (r) =>
@@ -340,7 +285,7 @@ test("a live inline sign-in is never closed silently: Close and closing setup as
 
   // Next and Back move between steps without unmounting the sign-in.
   await dialog.getByRole("button", { name: /^next$/i }).click();
-  await expect(dialog.getByRole("heading", { name: "Sized for this machine." })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Set up your AI" })).toBeVisible();
   await dialog.getByRole("button", { name: "Back", exact: true }).click();
   await expect(terminal).toBeVisible();
   expect(m.sockets).toEqual({ opened: 1, closed: 0 });
@@ -361,26 +306,11 @@ test("an install still running on the server keeps its operation across Next / B
   await flow.getByRole("button", { name: "Install", exact: true }).click();
   await expect(flow.getByRole("region", { name: "Operation status" })).toContainText(/install · running/i);
   await dialog.getByRole("button", { name: /^next$/i }).click();
-  await expect(dialog.getByRole("heading", { name: "Sized for this machine." })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Set up your AI" })).toBeVisible();
   await dialog.getByRole("button", { name: "Back", exact: true }).click();
   // The same operation, read back — never a second install.
   await expect(flow.getByRole("region", { name: "Operation status" })).toContainText(/install · running/i);
   expect(m.writes.filter((w) => w.path === "/api/plugins/install")).toHaveLength(1);
-});
-
-test("a skip create that answers after setup was dismissed is never started and opens nothing (#1739)", async ({ page }) => {
-  const m = await mockApp(page, { startable: ["claude", "codex-api"], readyApi: ["codex-api"], holdCreate: true });
-  const dialog = await toLaunch(page);
-  await dialog.getByRole("button", { name: /launch session/i }).click();
-  await expect.poll(() => m.creates.length).toBe(1);
-  await page.keyboard.press("Escape"); // dismiss setup while the create runs
-  await expect(dialog).toHaveCount(0);
-  m.release();
-  // Give the late answer every chance to act, then prove it did nothing.
-  await page.waitForResponse("**/api/structured/sessions");
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
-  expect(m.starts).toEqual([]);
-  await expect(page).toHaveURL(new RegExp(`${DASHBOARD_PATH}$`));
 });
 
 test("a failed operation opened from its row retries on THAT agent, never a picker for another (#1739)", async ({ page }) => {

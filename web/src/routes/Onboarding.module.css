@@ -199,11 +199,6 @@
   color: var(--text-2);
   line-height: 1.55;
 }
-/* A bulleted list in running copy (#1009's "what is sent"): it continues the paragraph above it. */
-.list {
-  margin-top: 4px;
-  padding-left: 18px;
-}
 .stepBody {
   margin-top: 16px;
 }
@@ -303,36 +298,6 @@
   border-color: var(--hud);
   outline: 2px solid var(--accent-text);
   outline-offset: -3px;
-}
-.newFolder {
-  display: flex;
-  gap: 8px;
-  align-items: stretch;
-  margin: -2px 0 8px;
-}
-.newFolder input {
-  flex: 1;
-  min-width: 0;
-  background: var(--bg-1);
-  color: var(--accent-text);
-  border: 1px dashed var(--line-strong);
-  border-radius: 0;
-  padding: 8px 11px;
-  font: inherit;
-  font-size: var(--fs-meta);
-}
-.checkbox {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--fs-row);
-  color: var(--text-1);
-  cursor: pointer;
-}
-.checkbox input {
-  accent-color: var(--accent);
-  width: 15px;
-  height: 15px;
 }
 .err {
   margin: 4px 0 0;
@@ -484,91 +449,142 @@
   align-items: center;
 }
 
-/* Launch step (#1739): the clients a first session can use, API first. One radio row per client,
-   the whole row its 44px target; the default is marked by the accent edge, never a status colour. */
-.clients {
-  composes: nj-plate from global;
-  --nj-face: var(--bg-2);
-  --nj-edge: var(--line-strong);
+/* The usage analytics choice on the Secure step (#2624): two options, neither picked for you. */
+.choice {
+  margin: 20px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid transparent;
-  margin-bottom: 13px;
-  min-width: 0;
+  gap: 8px;
 }
-.clientGroup {
-  padding: 10px 14px 2px;
+.choice .copy {
+  margin: 0;
+}
+.choiceLegend {
+  padding: 0;
+  margin-bottom: 8px;
   font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  letter-spacing: 0.16em;
+  font-size: var(--fs-label);
+  font-weight: 600;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--text-3);
+  color: var(--hud-text);
 }
-.client {
+.choiceOption {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 52px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--line);
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  font-size: var(--fs-row);
+  color: var(--text-1);
   cursor: pointer;
-  min-width: 0;
 }
-.client:last-child {
-  border-bottom: 0;
+.choiceOption:has(input:checked) {
+  border-color: var(--accent);
 }
-.client input {
+.choiceOption:has(input:focus-visible) {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.choiceOption input {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   accent-color: var(--accent);
 }
-.clientOff {
-  cursor: default;
-  color: var(--text-3);
+.choiceMore summary {
+  /* list-item keeps the disclosure marker; 12 + 20 + 12 is the 44 px row. */
+  display: list-item;
+  padding: 12px 0;
+  line-height: 20px;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  cursor: pointer;
 }
-.clientText {
-  display: flex;
-  flex-direction: column;
+
+/* The picked workflow's form inside the wizard: the Workflows form, in the step's own width. */
+.workflowForm {
   min-width: 0;
 }
-.clientName {
-  display: flex;
-  flex-wrap: wrap;
+.linkBtn {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-family: var(--font-display);
-  font-size: var(--fs-row);
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-.clientOff .clientName {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
   color: var(--text-2);
+  text-decoration: underline;
+  cursor: pointer;
 }
-.clientDefault {
-  font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  letter-spacing: 0.1em;
-  padding: 1px 6px;
-  border: 1px solid var(--accent);
-  color: var(--accent-text);
-}
-.clientSub {
-  font-size: var(--fs-meta);
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-/* The skip disclosure on an API launch (#1739): what the choice turns off, beside the choice. */
-.warn {
-  margin: 0 0 13px;
-  padding: 8px 12px;
-  border-left: 2px solid var(--status-degraded);
-  background: var(--bg-2);
-  font-size: var(--fs-meta);
+.linkBtn:hover {
   color: var(--text-1);
 }
-/* "Your system" (#1819): the limit's field meets the 44 px touch floor on every pointer. */
-.limitField input {
+
+/* More to set up (#2624): the steps that left the wizard, each a row that opens its page. */
+.more {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.moreRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-items: center;
+  width: 100%;
   min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  font: inherit;
+  color: var(--text-1);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.moreRow:hover {
+  border-color: var(--hud-dim);
+}
+.moreRow:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.moreTitle {
+  grid-column: 1;
+  font-size: var(--fs-row);
+}
+.moreSub {
+  grid-column: 1;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.moreWhere {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+@media (max-width: 560px) {
+  .moreRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .moreWhere {
+    grid-column: 1;
+    grid-row: auto;
+  }
 }

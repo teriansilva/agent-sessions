@@ -143,12 +143,9 @@ test("wizard AI setup persists and Settings reflects it live — no reload (#692
   const dialog = page.getByRole("dialog", { name: /set up battlelab/i });
   await expect(dialog).toBeVisible();
 
-  // Walk the wizard to the "Set up your AI" step. (auth_mode:none → the Security step is the
-  // login-off "Skip — continue" variant, not the 2FA "Continue" one.)
-  await dialog.getByRole("button", { name: /get started/i }).click(); // → security
-  await dialog.getByRole("button", { name: /skip.*continue/i }).click(); // → agents
+  // Walk the wizard to the "Set up your AI" step: Secure → Agents → AI (#2624).
+  await dialog.getByRole("button", { name: /^continue/i }).click(); // → agents
   await expect(dialog.getByText("claude", { exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: /^next$/i }).click(); // → your system
   await dialog.getByRole("button", { name: /^next$/i }).click(); // → ai
 
   // Save connection → checked, saved, and the Model field becomes a dropdown from the listing.

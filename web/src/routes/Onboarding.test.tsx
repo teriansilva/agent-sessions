@@ -1,13 +1,15 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
-import type { ResourceSettings } from "../types/resources";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ConfigCtx, ConfigRefreshCtx } from "../app/config";
 import { api, ApiError } from "../lib/api";
-import type { AppConfig, EngineInfo } from "../types/api";
+import type { AppConfig } from "../types/api";
+import type { WorkflowDefinition } from "../types/workflows";
 import { resetHqChoiceStore } from "../components/hq/hqChoiceStore";
+import { allNeeds } from "../components/onboarding/firstWorkflow";
 import { Onboarding } from "./Onboarding";
+import { MORE_SETUP, WIZARD_STEPS } from "./onboardingSteps";
 
 /** The app bundles no release notes (#2013). A test that needs one supplies it the way the e2e
  *  specs do: the unstamped vitest build reads `__BATTLELAB_E2E_RELEASES__` (`bundledReleases`). */
@@ -21,10 +23,19 @@ afterEach(() => {
   delete RELEASE_GLOBAL.__BATTLELAB_E2E_RELEASES__;
 });
 
+// The folder picker needs a browser (e2e covers it); the stub resolves a fixed path.
+vi.mock("../components/FolderPickerModal", () => ({
+  FolderPickerModal: ({ onPick }: { onPick: (p: string) => void }) => (
+    <div role="dialog" aria-label="folder picker">
+      <button type="button" onClick={() => onPick("/home/u/picked")}>
+        stub-pick
+      </button>
+    </div>
+  ),
+}));
+
 vi.mock("../lib/api", () => ({
   api: {
-    resources: vi.fn(() => Promise.reject(new Error("not this test's business"))),
-    setResources: vi.fn(),
     engines: vi.fn(),
     folders: vi.fn(),
     fsDirs: vi.fn(),
@@ -49,9 +60,10 @@ vi.mock("../lib/api", () => ({
     plugins: vi.fn(),
     structuredCreate: vi.fn(),
     structuredStart: vi.fn(),
-    // #1880: the Connect HQ step reads the connector catalog.
-    connectors: vi.fn(async () => ({ catalog: [], instances: [], disclosure: "" })),
-    addConnector: vi.fn(),
+    // #2624: the First workflow step reads the definitions, previews and installs.
+    workflowDefinitions: vi.fn(),
+    previewWorkflow: vi.fn(),
+    installWorkflow: vi.fn(),
   },
   ApiError: class ApiError extends Error {
     status: number;
@@ -69,31 +81,10 @@ vi.mock("react-router-dom", async (importOriginal) => {
   return { ...actual, useNavigate: () => mockNavigate };
 });
 
-// Walk the wizard from Welcome to the Launch step (single-user cfg; one new-session engine).
-async function gotoLaunchStep() {
-  await userEvent.click(screen.getByRole("button", { name: /get started/i })); // → security
-  await userEvent.click(screen.getByRole("button", { name: /^continue$/i })); // → agents
-  await screen.findByText("claude");
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i })); // → your system
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i })); // → ai
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i })); // → project
-}
-async function finishTourToLaunch() {
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i })); // → tour
-  for (let k = 0; k < 12; k++) {
-    const next = screen.queryByRole("button", { name: /^next$/i });
-    if (!next) break;
-    await userEvent.click(next);
-  }
-  await userEvent.click(screen.getByRole("button", { name: /finish tour/i })); // → launch
-}
-
-// Welcome → Security → Connected agents → Set up your AI.
+// Secure → Agents → Set up your AI.
 async function gotoAiStep() {
-  await userEvent.click(screen.getByRole("button", { name: /get started/i })); // → security
   await userEvent.click(screen.getByRole("button", { name: /^continue$/i })); // → agents
   await screen.findByText("claude");
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i })); // → your system
   await userEvent.click(screen.getByRole("button", { name: /^next$/i })); // → ai
 }
 
@@ -142,6 +133,10 @@ beforeEach(() => {
   vi.mocked(api.setPrefs).mockReset().mockResolvedValue({});
   vi.mocked(api.aiReviewModels).mockReset().mockResolvedValue({ models: [] });
   vi.mocked(api.completeOnboarding).mockReset().mockResolvedValue({});
+  vi.mocked(api.workflowDefinitions).mockReset().mockResolvedValue({ definitions: [], engines: [] });
+  vi.mocked(api.previewWorkflow).mockReset();
+  vi.mocked(api.installWorkflow).mockReset();
+  vi.mocked(api.fsMkdir).mockReset();
   vi.mocked(api.setAnalyticsConsent).mockReset();
   vi.mocked(api.plugins)
     .mockReset()
@@ -170,7 +165,7 @@ beforeEach(() => {
     });
 });
 
-test("welcome → security → agents lists the roster's agents and the catalog's, each with its client (#1739)", async () => {
+test("security → agents lists the roster's agents and the catalog's, each with its client (#1739)", async () => {
   vi.mocked(api.plugins).mockResolvedValue({
     feed: { state: "ready", error: null },
     catalog: [
@@ -205,11 +200,7 @@ test("welcome → security → agents lists the roster's agents and the catalog'
     roster_revision: null,
   });
   renderWizard();
-  expect(
-    screen.getByRole("heading", { name: /welcome, commander/i }),
-  ).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: /get started/i }));
-  // #675: the new Security step sits between Welcome and Agents.
+  // #2624: setup opens on Secure; there is no Welcome step before it.
   expect(
     screen.getByRole("heading", { name: /secure your deck/i }),
   ).toBeInTheDocument();
@@ -267,7 +258,6 @@ test("a catalog refresh that fails after a good read withdraws every install act
     .mockResolvedValueOnce(good) // the Agents step, first visit
     .mockRejectedValue(new Error("feed unreachable")); // every later read
   renderWizard();
-  await userEvent.click(screen.getByRole("button", { name: /get started/i }));
   await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
   expect(await screen.findByRole("button", { name: /install: newcomer cli/i })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: /^next$/i })); // → ai
@@ -283,7 +273,6 @@ test("an older catalog read answering after a newer failed one changes nothing (
     .mockReturnValueOnce(new Promise((r) => (older = r)) as never) // the wizard opens: held
     .mockRejectedValue(new Error("feed unreachable")); // the Agents step's newer read fails
   renderWizard();
-  await userEvent.click(screen.getByRole("button", { name: /get started/i }));
   await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
   expect(await screen.findByRole("alert")).toHaveTextContent(/couldn’t load the agent catalog/i);
   await act(async () =>
@@ -312,7 +301,6 @@ test("an older catalog read answering after a newer failed one changes nothing (
 test("the Agents step says when the catalog couldn't load and still lists the host's agents (#1739)", async () => {
   vi.mocked(api.plugins).mockRejectedValue(new Error("feed unreachable"));
   renderWizard();
-  await userEvent.click(screen.getByRole("button", { name: /get started/i }));
   await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
   expect(await screen.findByText("claude")).toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent(/couldn’t load the agent catalog/i);
@@ -321,7 +309,6 @@ test("the Agents step says when the catalog couldn't load and still lists the ho
 
 test("security step: login-off (relay) shows the skip panel + how-to-enable-login, not 2FA", async () => {
   renderWizard(vi.fn(), cfg({ auth_mode: "none" }));
-  await userEvent.click(screen.getByRole("button", { name: /get started/i }));
   expect(screen.getByText(/login is off/i)).toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: /add two-factor/i }),
@@ -334,9 +321,7 @@ test("security step: login-off (relay) shows the skip panel + how-to-enable-logi
         el?.tagName === "CODE" && c.includes("reset-password --prompt"),
     ),
   ).toBeInTheDocument();
-  await userEvent.click(
-    screen.getByRole("button", { name: /skip — continue/i }),
-  );
+  await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
   expect(await screen.findByText("claude")).toBeInTheDocument();
 });
 
@@ -344,7 +329,6 @@ test("security step: a re-run with 2FA already enabled shows it as on, not an en
   // #675 (Hermes): re-enrolling when 2FA is already on needs fresh proof (server 403s), so the
   // replay path must render the enabled state from config instead of offering enrollment.
   renderWizard(vi.fn(), cfg({ two_factor_enabled: true }));
-  await userEvent.click(screen.getByRole("button", { name: /get started/i }));
   expect(
     screen.getByText(/two-factor authentication is on/i),
   ).toBeInTheDocument();
@@ -370,72 +354,6 @@ test("Skip setup covers the bundled release notes, so the dialog never follows t
   await userEvent.click(screen.getByRole("button", { name: /skip setup/i }));
   expect(api.completeOnboarding).toHaveBeenCalledWith("0.20.0");
   expect(onClose).toHaveBeenCalledTimes(1);
-});
-
-test("Launch is enabled and launches with the discovered folder as the fallback (no default_project) — #681", async () => {
-  // Regression: cwd stayed "" (no default_project) while the folder <select> visibly showed the
-  // first folder, so the `!cwd` guard kept "Launch session" disabled. The effective folder now
-  // falls back to the first discovered one, so the button is enabled and launch() uses it.
-  renderWizard();
-  await gotoLaunchStep();
-  // The fallback is already reflected in the project step's Launch-folder select.
-  expect(screen.getByRole("combobox")).toHaveValue("/home/u/battlelab");
-  await finishTourToLaunch();
-  const launchBtn = screen.getByRole("button", { name: /launch session/i });
-  expect(launchBtn).toBeEnabled();
-  await userEvent.click(launchBtn);
-  expect(mockNavigate).toHaveBeenCalledWith(
-    expect.stringMatching(/^\/s\/claude\//),
-    expect.objectContaining({
-      state: { fresh: { cwd: "/home/u/battlelab", bypass: true } },
-    }),
-  );
-});
-
-test("with the SHARED roster unavailable, Launch is disabled and says why — never an enabled no-op (#853 P4)", async () => {
-  // The wizard's own engine discovery succeeds; the roster that decides the id mode has not
-  // loaded. An enabled Launch would click through to nothing (Hermes on #1134).
-  const { markRosterFailed, resetRoster, setRoster, getRoster } = await import(
-    "../app/engineRoster"
-  );
-  const loaded = getRoster().engines;
-  renderWizard();
-  await gotoLaunchStep();
-  await finishTourToLaunch();
-  resetRoster();
-  markRosterFailed();
-  const launchBtn = await screen.findByRole("button", { name: /launch session/i });
-  await waitFor(() => expect(launchBtn).toBeDisabled());
-  expect(screen.getByRole("status")).toHaveTextContent(/Couldn’t load the agent list/);
-  await userEvent.click(launchBtn);
-  expect(mockNavigate).not.toHaveBeenCalled();
-  expect(api.completeOnboarding).not.toHaveBeenCalled();
-  // …and it becomes available the moment the roster lands.
-  act(() => setRoster(loaded));
-  await waitFor(() => expect(launchBtn).toBeEnabled());
-});
-
-test("an explicitly chosen folder wins over the discovered-folder fallback — #681", async () => {
-  vi.mocked(api.folders).mockResolvedValue({
-    folders: [
-      { cwd: "/home/u/battlelab", label: "battlelab" },
-      { cwd: "/home/u/other", label: "other" },
-    ],
-  });
-  renderWizard();
-  await gotoLaunchStep();
-  // Pick the second folder in the project step's Launch-folder select; it must survive to launch.
-  await userEvent.selectOptions(screen.getByRole("combobox"), "/home/u/other");
-  await finishTourToLaunch();
-  await userEvent.click(
-    screen.getByRole("button", { name: /launch session/i }),
-  );
-  expect(mockNavigate).toHaveBeenCalledWith(
-    expect.stringMatching(/^\/s\/claude\//),
-    expect.objectContaining({
-      state: { fresh: { cwd: "/home/u/other", bypass: true } },
-    }),
-  );
 });
 
 // The AI step is the same Endpoint & model component Settings uses (#956), so the wizard cannot
@@ -609,18 +527,7 @@ test("the tour answers the arrow keys (#971)", async () => {
   expect(screen.queryByRole("button", { name: /what's new/i })).not.toBeInTheDocument();
 });
 
-// ---- Usage analytics (#1009) ----------------------------------------------------------------
-
-const UNDECIDED = { enabled: false, decided: false, available: true };
-const ANALYTICS_ON = { enabled: true, decided: true, available: true };
-
-async function gotoAnalyticsStep() {
-  await gotoLaunchStep(); // → project
-  await finishTourToLaunch(); // Finish tour → the analytics step, when the server offers it
-  expect(
-    await screen.findByRole("heading", { name: "Usage analytics" }),
-  ).toBeInTheDocument();
-}
+// ---- Four steps (#2624) -------------------------------------------------------------------------
 
 function railLabels() {
   const rail = screen.getByRole("navigation", { name: "Setup steps" });
@@ -629,453 +536,17 @@ function railLabels() {
     .map((el) => el.textContent?.replace(/^\d+/, "").trim());
 }
 
-test("usage analytics: a fresh install is asked between Tour and Launch, unticked; ticking saves true", async () => {
-  vi.mocked(api.setAnalyticsConsent).mockResolvedValue({ analytics: ANALYTICS_ON });
-  const refresh = vi.fn();
-  renderWizard(vi.fn(), cfg({ analytics: UNDECIDED }), refresh);
-  const labels = railLabels();
-  expect(labels.slice(-3)).toEqual(["Tour", "Usage analytics", "Launch"]);
-  await gotoAnalyticsStep();
-  const box = screen.getByRole("checkbox", { name: "Share usage analytics" });
-  expect(box).not.toBeChecked();
-  expect(
-    screen.getByText(/Nothing is sent unless you tick the box and continue\./),
-  ).toBeInTheDocument();
-  await userEvent.click(box);
-  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
-  expect(api.setAnalyticsConsent).toHaveBeenCalledWith(true);
-  // The refreshed config fetch is what lets the first day count.
-  expect(refresh).toHaveBeenCalled();
-  expect(
-    await screen.findByRole("heading", { name: /start your first session/i }),
-  ).toBeInTheDocument();
-});
-
-test("usage analytics: continuing without ticking records a no", async () => {
-  vi.mocked(api.setAnalyticsConsent).mockResolvedValue({
-    analytics: { enabled: false, decided: true, available: true },
-  });
-  renderWizard(vi.fn(), cfg({ analytics: UNDECIDED }));
-  await gotoAnalyticsStep();
-  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
-  expect(api.setAnalyticsConsent).toHaveBeenCalledWith(false);
-  expect(
-    await screen.findByRole("heading", { name: /start your first session/i }),
-  ).toBeInTheDocument();
-});
-
-test("usage analytics: the choice and Back are frozen while the save is pending, so a late edit cannot be dropped", async () => {
-  let resolveSave: (v: { analytics: typeof ANALYTICS_ON }) => void = () => {};
-  vi.mocked(api.setAnalyticsConsent).mockReturnValue(
-    new Promise((res) => {
-      resolveSave = res;
-    }),
-  );
-  renderWizard(vi.fn(), cfg({ analytics: UNDECIDED }));
-  await gotoAnalyticsStep();
-  const box = screen.getByRole("checkbox", { name: "Share usage analytics" });
-  await userEvent.click(box); // tick
-  await userEvent.click(screen.getByRole("button", { name: /^continue/i })); // POST true, pending
-  expect(box).toBeDisabled();
-  expect(screen.getByRole("button", { name: /back/i })).toBeDisabled();
-  await userEvent.click(box); // an untick attempt while pending does nothing
-  expect(box).toBeChecked();
-  await act(async () => {
-    resolveSave({ analytics: ANALYTICS_ON });
-  });
-  expect(
-    await screen.findByRole("heading", { name: /start your first session/i }),
-  ).toBeInTheDocument();
-  expect(api.setAnalyticsConsent).toHaveBeenCalledTimes(1);
-  expect(api.setAnalyticsConsent).toHaveBeenCalledWith(true);
-});
-
-test("usage analytics: an onboarded operator replaying setup also starts unticked", async () => {
-  renderWizard(vi.fn(), cfg({ onboarded: true, analytics: UNDECIDED }));
-  await gotoAnalyticsStep();
-  expect(
-    screen.getByRole("checkbox", { name: "Share usage analytics" }),
-  ).not.toBeChecked();
-});
-
-test("usage analytics: a stored decision wins, and the closing line says it stays in effect", async () => {
-  renderWizard(vi.fn(), cfg({ analytics: ANALYTICS_ON }));
-  await gotoAnalyticsStep();
-  expect(
-    screen.getByRole("checkbox", { name: "Share usage analytics" }),
-  ).toBeChecked();
-  expect(
-    screen.getByText(/Your current setting stays in effect until you continue\./),
-  ).toBeInTheDocument();
-});
-
-test("usage analytics: the server's kill switch removes the step", async () => {
-  renderWizard(
-    vi.fn(),
-    cfg({ analytics: { enabled: false, decided: false, available: false } }),
-  );
-  expect(railLabels()).not.toContain("Usage analytics");
-  await gotoLaunchStep();
-  await finishTourToLaunch();
-  expect(
-    await screen.findByRole("heading", { name: /start your first session/i }),
-  ).toBeInTheDocument();
-  expect(api.setAnalyticsConsent).not.toHaveBeenCalled();
-});
-
-test("usage analytics: a failed untick on an enabled replay stays, names 'on', and offers Try again", async () => {
-  vi.mocked(api.setAnalyticsConsent).mockRejectedValueOnce(new Error("offline"));
-  vi.mocked(api.config).mockResolvedValue(cfg({ onboarded: true, analytics: ANALYTICS_ON }));
-  renderWizard(vi.fn(), cfg({ onboarded: true, analytics: ANALYTICS_ON }));
-  await gotoAnalyticsStep();
-  const box = screen.getByRole("checkbox", { name: "Share usage analytics" });
-  expect(box).toBeChecked();
-  await userEvent.click(box);
-  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "your previous setting (on) is still in effect",
-  );
-  expect(screen.getByRole("heading", { name: "Usage analytics" })).toBeInTheDocument();
-  // Try again, and this time it lands.
-  vi.mocked(api.setAnalyticsConsent).mockResolvedValueOnce({
-    analytics: { enabled: false, decided: true, available: true },
-  });
-  await userEvent.click(screen.getByRole("button", { name: /^try again/i }));
-  expect(
-    await screen.findByRole("heading", { name: /start your first session/i }),
-  ).toBeInTheDocument();
-});
-
-test("usage analytics: a lost response whose write landed advances", async () => {
-  vi.mocked(api.setAnalyticsConsent).mockRejectedValueOnce(new Error("timeout"));
-  vi.mocked(api.config).mockResolvedValue(cfg({ analytics: ANALYTICS_ON }));
-  renderWizard(vi.fn(), cfg({ analytics: UNDECIDED }));
-  await gotoAnalyticsStep();
-  await userEvent.click(screen.getByRole("checkbox", { name: "Share usage analytics" })); // tick
-  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
-  expect(
-    await screen.findByRole("heading", { name: /start your first session/i }),
-  ).toBeInTheDocument();
-});
-
-test("usage analytics: when the save and the read both fail, the setting is reported unknown", async () => {
-  vi.mocked(api.setAnalyticsConsent).mockRejectedValueOnce(new Error("offline"));
-  vi.mocked(api.config).mockRejectedValueOnce(new Error("offline"));
-  renderWizard(vi.fn(), cfg({ analytics: UNDECIDED }));
-  await gotoAnalyticsStep();
-  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "the current setting couldn't be read",
-  );
-  expect(screen.getByRole("heading", { name: "Usage analytics" })).toBeInTheDocument();
-});
-
-test("usage analytics: skipping setup records no analytics decision", async () => {
-  const onClose = vi.fn();
-  renderWizard(onClose, cfg({ analytics: UNDECIDED }));
-  await userEvent.click(screen.getByRole("button", { name: /skip setup/i }));
-  await waitFor(() => expect(onClose).toHaveBeenCalled());
-  expect(api.completeOnboarding).toHaveBeenCalled();
-  expect(api.setAnalyticsConsent).not.toHaveBeenCalled();
-});
-
-// ---- #1739: API first — a ready API client is preselected and its session is created ----
-
-/** The fixture roster with `id`'s API client READY (present, can start). */
-async function withReadyApi(id: string) {
-  const { setRoster } = await import("../app/engineRoster");
-  const fixture = (await import("../test/roster.fixture.json")).default;
-  setRoster(
-    (fixture.engines as EngineInfo[]).map((e) =>
-      e.id === id
-        ? { ...e, present: true, supports_new: true, api: { ...e.api!, unavailable_reason: null } }
-        : e,
-    ),
-  );
-}
-
-test("Launch preselects a ready API client and creates its session before setup completes (#1739)", async () => {
-  await withReadyApi("codex-api");
-  vi.mocked(api.structuredCreate).mockResolvedValue({ session_key: "codex-api:made-1" } as never);
-  const onClose = renderWizard(vi.fn(), cfg({ new_session_engines: ["claude", "codex-api"] }));
-  await gotoLaunchStep();
-  await finishTourToLaunch();
-  const picker = screen.getByRole("radiogroup", { name: "Agent" });
-  expect(within(picker).getByRole("radio", { name: /codex — api/i })).toBeChecked();
-  // The terminal client stays one tap away; an API client that can't start says why.
-  expect(within(picker).getByRole("radio", { name: /claude code/i })).not.toBeChecked();
-  expect(within(picker).getAllByTestId("setup-launch-unready")[0]).toHaveTextContent(/not ready:/i);
-  await userEvent.click(screen.getByRole("button", { name: /launch session/i }));
-  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/s/codex-api/made-1"));
-  const [engine, cwd, operation] = vi.mocked(api.structuredCreate).mock.calls[0];
-  expect([engine, cwd]).toEqual(["codex-api", "/home/u/battlelab"]);
-  expect(typeof operation).toBe("string");
-  expect(api.completeOnboarding).toHaveBeenCalled();
-  expect(onClose).toHaveBeenCalled();
-  // No stored skip default in the config: an API client FAILS CLOSED, as in New session — a guarded
-  // create, nothing started behind the operator's back (#1339/#1473), and no manual untick needed.
-  expect(vi.mocked(api.structuredCreate).mock.calls[0][4]).toBe(false);
-  expect(api.structuredStart).not.toHaveBeenCalled();
-});
-
-test("an API client skips prompts only when the loaded config's stored default says so (#1739)", async () => {
-  await withReadyApi("codex-api");
-  vi.mocked(api.structuredCreate).mockResolvedValue({ session_key: "codex-api:made-3" } as never);
-  renderWizard(
-    vi.fn(),
-    cfg({ new_session_engines: ["codex-api"], agent_defaults: { bypass: true } } as Partial<AppConfig>),
-  );
-  await gotoLaunchStep();
-  await finishTourToLaunch();
-  expect(screen.getByRole("checkbox", { name: /skip permission prompts/i })).toBeChecked();
-  // Pre-ticked by the stored default, so the consequence is said before Launch — as New session
-  // does — and the client's line no longer promises approvals (Hermes 7265).
-  expect(screen.getByTestId("setup-api-bypass-warning")).toHaveTextContent(/without its sandbox/);
-  expect(screen.getByRole("radio", { name: /codex — api/i }).closest("label")).toHaveTextContent(
-    /no approval prompts, no sandbox/,
-  );
-  await userEvent.click(screen.getByRole("checkbox", { name: /skip permission prompts/i }));
-  expect(screen.queryByTestId("setup-api-bypass-warning")).not.toBeInTheDocument();
-  expect(screen.getByRole("radio", { name: /codex — api/i }).closest("label")).toHaveTextContent(
-    /approvals in the pane/,
-  );
-  await userEvent.click(screen.getByRole("checkbox", { name: /skip permission prompts/i }));
-  await userEvent.click(screen.getByRole("button", { name: /launch session/i }));
-  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/s/codex-api/made-3"));
-  // A skip create: two-phase, started only once the create answered, under its key (#1339).
-  expect(vi.mocked(api.structuredCreate).mock.calls[0][4]).toBe(true);
-  expect(api.structuredStart).toHaveBeenCalledWith("codex-api:made-3");
-});
-
-test("a create that answers after setup was closed opens nothing, starts nothing and completes nothing more (#1739)", async () => {
-  await withReadyApi("codex-api");
-  let answer!: (v: unknown) => void;
-  vi.mocked(api.structuredCreate).mockReturnValue(new Promise((r) => (answer = r)) as never);
-  // A stored skip default: the create is a skip create, which must never start once dismissed.
-  const onClose = renderWizard(
-    vi.fn(),
-    cfg({ new_session_engines: ["codex-api"], agent_defaults: { bypass: true } } as Partial<AppConfig>),
-  );
-  await gotoLaunchStep();
-  await finishTourToLaunch();
-  await userEvent.click(screen.getByRole("button", { name: /launch session/i }));
-  // While it runs, the footer's own ways out are held…
-  expect(screen.getByRole("button", { name: /finish without launching/i })).toBeDisabled();
-  expect(screen.getByRole("button", { name: /back/i })).toBeDisabled();
-  // …and Esc (or ✕) closes setup.
-  await userEvent.keyboard("{Escape}");
-  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-  await act(async () => answer({ session_key: "codex-api:late" }));
-  expect(vi.mocked(api.structuredCreate).mock.calls[0][4]).toBe(true);
-  expect(api.structuredStart).not.toHaveBeenCalled(); // created, left unstarted in the list
-  expect(mockNavigate).not.toHaveBeenCalled();
-  expect(onClose).toHaveBeenCalledTimes(1);
-  expect(api.completeOnboarding).toHaveBeenCalledTimes(1); // the close's own, nothing after
-});
-
-test("closing setup while it is being completed after the create starts and opens nothing (#1739)", async () => {
-  await withReadyApi("codex-api");
-  vi.mocked(api.structuredCreate).mockResolvedValue({ session_key: "codex-api:made-4" } as never);
-  let completed!: (v: unknown) => void;
-  vi.mocked(api.completeOnboarding)
-    .mockReturnValueOnce(new Promise((r) => (completed = r)) as never)
-    .mockResolvedValue({});
-  const onClose = renderWizard(
-    vi.fn(),
-    cfg({ new_session_engines: ["codex-api"], agent_defaults: { bypass: true } } as Partial<AppConfig>),
-  );
-  await gotoLaunchStep();
-  await finishTourToLaunch();
-  await userEvent.click(screen.getByRole("button", { name: /launch session/i }));
-  await waitFor(() => expect(api.completeOnboarding).toHaveBeenCalledTimes(1)); // the launch's
-  await userEvent.keyboard("{Escape}");
-  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-  await act(async () => completed({}));
-  expect(api.structuredStart).not.toHaveBeenCalled();
-  expect(mockNavigate).not.toHaveBeenCalled();
-  expect(onClose).toHaveBeenCalledTimes(1);
-});
-
-test("a refused API create keeps setup open with the server's reason — setup is not completed (#1739)", async () => {
-  await withReadyApi("codex-api");
-  vi.mocked(api.structuredCreate).mockRejectedValue(new ApiError("codex is signed out", 409));
-  const onClose = renderWizard(vi.fn(), cfg({ new_session_engines: ["claude", "codex-api"] }));
-  await gotoLaunchStep();
-  await finishTourToLaunch();
-  await userEvent.click(screen.getByRole("button", { name: /launch session/i }));
-  expect(await screen.findByTestId("setup-launch-error")).toHaveTextContent("codex is signed out");
-  expect(api.completeOnboarding).not.toHaveBeenCalled();
-  expect(onClose).not.toHaveBeenCalled();
-  expect(mockNavigate).not.toHaveBeenCalled();
-  // Terminal is one tap away, and launches as before.
-  await userEvent.click(screen.getByRole("radio", { name: /claude code/i }));
-  await userEvent.click(screen.getByRole("button", { name: /launch session/i }));
-  expect(mockNavigate).toHaveBeenCalledWith(expect.stringMatching(/^\/s\/claude\//), expect.anything());
-});
-
-test("a lost API create answer keeps its operation id, so the retry is the same create (#1739)", async () => {
-  await withReadyApi("codex-api");
-  vi.mocked(api.structuredCreate)
-    .mockRejectedValueOnce(new ApiError("Bad gateway", 502))
-    .mockResolvedValueOnce({ session_key: "codex-api:made-2" } as never);
-  renderWizard(vi.fn(), cfg({ new_session_engines: ["codex-api"], agent_defaults: { bypass: false } } as Partial<AppConfig>));
-  await gotoLaunchStep();
-  await finishTourToLaunch();
-  // Guarded: the stored default is off, so the box starts unticked.
-  expect(screen.getByRole("checkbox", { name: /skip permission prompts/i })).not.toBeChecked();
-  await userEvent.click(screen.getByRole("button", { name: /launch session/i }));
-  await screen.findByTestId("setup-launch-error");
-  await userEvent.click(screen.getByRole("button", { name: /launch session/i }));
-  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/s/codex-api/made-2"));
-  const ids = vi.mocked(api.structuredCreate).mock.calls.map((c) => c[2]);
-  expect(ids[0]).toBe(ids[1]);
-});
-
-test("with no ready API client, the terminal client is preselected and unready API clients are named (#1739)", async () => {
-  renderWizard(vi.fn(), cfg({ new_session_engines: ["codex-api", "claude"] }));
-  await gotoLaunchStep();
-  await finishTourToLaunch();
-  expect(screen.getByRole("radio", { name: /claude code/i })).toBeChecked();
-  expect(screen.getByRole("radiogroup", { name: "Agent" })).toHaveTextContent(
-    /codex 0\.159\.3 or later is required/,
-  );
-  await userEvent.click(screen.getByRole("button", { name: /launch session/i }));
-  expect(api.structuredCreate).not.toHaveBeenCalled();
-  expect(mockNavigate).toHaveBeenCalledWith(expect.stringMatching(/^\/s\/claude\//), expect.anything());
-});
-
-// ---- #1544: the HQ contact step follows the AI endpoint; local presets fill the URL ----
-
-const AI_ON = {
-  enabled: false,
-  base_url: "http://localhost:11434/v1",
-  model: "qwen3",
-  interval_minutes: 5,
-  max_input_chars: 24000,
-  request_timeout: null,
-  api_key_set: true,
-  configured: true,
-};
-
-function rail() {
-  return screen.getByRole("navigation", { name: /setup steps/i });
-}
-
-test("without an AI endpoint there is no HQ contact step: AI → Next lands on the project", async () => {
+test("setup is four steps, with or without an AI endpoint or analytics (#2624)", () => {
   renderWizard();
-  expect(within(rail()).queryByText("HQ contact")).toBeNull();
-  await gotoAiStep();
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  expect(
-    screen.getByRole("heading", { name: /create your first project/i }),
-  ).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: /back/i }));
-  expect(
-    screen.getByRole("heading", { name: /set up your ai/i }),
-  ).toBeInTheDocument();
+  expect(railLabels()).toEqual(["Secure", "Agents", "AI", "First workflow"]);
+  expect(WIZARD_STEPS).toEqual(["security", "agents", "ai", "workflow"]);
 });
 
-test("with an AI endpoint the contact step follows AI, and a pick is written to hq_contact", async () => {
-  vi.mocked(api.setPrefs).mockResolvedValue({ hq_contact_rev: 1 });
-  renderWizard(vi.fn(), cfg({ ai_review: AI_ON, hq_contact: "random" }));
-  expect(within(rail()).getByText("HQ contact")).toBeInTheDocument();
-  await gotoAiStep();
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  expect(
-    screen.getByRole("heading", { name: /choose your hq contact/i }),
-  ).toBeInTheDocument();
-  const gallery = screen.getByRole("radiogroup", {
-    name: /select your primary hq contact/i,
-  });
-  expect(
-    within(gallery).getByRole("radio", { name: /random/i }),
-  ).toHaveAttribute("aria-checked", "true");
-  // Anchored: the Random card reads "Today: <name>", so on a day whose contact is Harlan an
-  // unanchored match finds that card too (date-dependent).
-  await userEvent.click(
-    within(gallery).getByRole("radio", { name: /^general jack harlan/i }),
-  );
-  await waitFor(() =>
-    expect(api.setPrefs).toHaveBeenCalledWith({ hq_contact: "us-man" }),
-  );
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  // #1880: Connect HQ follows the contact.
-  expect(
-    screen.getByRole("heading", { name: /connect hq to your services/i }),
-  ).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  expect(
-    screen.getByRole("heading", { name: /create your first project/i }),
-  ).toBeInTheDocument();
-  // Back from the project returns to Connect HQ, and from there to the contact, not past them.
-  await userEvent.click(screen.getByRole("button", { name: /back/i }));
-  expect(
-    screen.getByRole("heading", { name: /connect hq to your services/i }),
-  ).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: /back/i }));
-  expect(
-    screen.getByRole("heading", { name: /choose your hq contact/i }),
-  ).toBeInTheDocument();
-});
-
-// ---- #1880: Connect HQ follows the contact, only with an AI endpoint, and is always skippable ----
-
-test("without an AI endpoint there is no Connect HQ step", () => {
-  renderWizard(vi.fn(), cfg({}));
-  expect(railLabels()).not.toContain("Connect HQ");
-});
-
-test("with an AI endpoint Connect HQ sits right after the HQ contact", () => {
-  renderWizard(vi.fn(), cfg({ ai_review: AI_ON }));
-  const labels = railLabels();
-  expect(labels[labels.indexOf("HQ contact") + 1]).toBe("Connect HQ");
-});
-
-test("Skip for now leaves Connect HQ without adding a connector", async () => {
-  renderWizard(vi.fn(), cfg({ ai_review: AI_ON }));
-  await gotoAiStep();
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  await userEvent.click(screen.getByRole("button", { name: /decide later/i }));
-  expect(
-    screen.getByRole("heading", { name: /connect hq to your services/i }),
-  ).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: /skip for now/i }));
-  expect(
-    screen.getByRole("heading", { name: /create your first project/i }),
-  ).toBeInTheDocument();
-  expect(api.addConnector).not.toHaveBeenCalled();
-});
-
-test("Decide later skips the contact step without writing a choice", async () => {
-  renderWizard(vi.fn(), cfg({ ai_review: AI_ON }));
-  await gotoAiStep();
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  await userEvent.click(screen.getByRole("button", { name: /decide later/i }));
-  expect(
-    screen.getByRole("heading", { name: /connect hq to your services/i }),
-  ).toBeInTheDocument();
-  expect(api.setPrefs).not.toHaveBeenCalledWith(
-    expect.objectContaining({ hq_contact: expect.anything() }),
-  );
-});
-
-test("the contact step appears as soon as the AI save lands in the config", async () => {
-  const tree = (config: AppConfig) => (
-    <MemoryRouter>
-      <ConfigCtx.Provider value={config}>
-        <Onboarding mode="wizard" onClose={vi.fn()} />
-      </ConfigCtx.Provider>
-    </MemoryRouter>
-  );
-  const { rerender } = render(tree(cfg()));
-  await gotoAiStep();
-  expect(within(rail()).queryByText("HQ contact")).toBeNull();
-  rerender(tree(cfg({ ai_review: AI_ON })));
-  expect(within(rail()).getByText("HQ contact")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  expect(
-    screen.getByRole("heading", { name: /choose your hq contact/i }),
-  ).toBeInTheDocument();
+test("every step that left the wizard is listed with a page of its own (#2624)", () => {
+  expect(MORE_SETUP.map((m) => m.id)).toEqual([
+    "tour", "contact", "connectors", "project", "session", "system", "analytics",
+  ]);
+  for (const m of MORE_SETUP) if (m.id !== "tour") expect(m.to).toMatch(/^\//);
 });
 
 test("a local preset fills the Base URL draft and saves nothing", async () => {
@@ -1099,155 +570,479 @@ test("a local preset fills the Base URL draft and saves nothing", async () => {
   expect(api.testAiEndpoint).not.toHaveBeenCalled();
 });
 
-test("an endpoint removed while the contact step is open moves on, and the stored choice is untouched", async () => {
-  const tree = (config: AppConfig) => (
-    <MemoryRouter>
-      <ConfigCtx.Provider value={config}>
-        <Onboarding mode="wizard" onClose={vi.fn()} />
-      </ConfigCtx.Provider>
-    </MemoryRouter>
-  );
-  const { rerender } = render(tree(cfg({ ai_review: AI_ON, hq_contact: "europe-woman" })));
-  await gotoAiStep();
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
+// ---- Usage analytics (#1009): a choice on the Secure step, never preselected (#2624) ----------
+
+const UNDECIDED = { enabled: false, decided: false, available: true };
+const ANALYTICS_ON = { enabled: true, decided: true, available: true };
+const share = () => screen.getByRole("radio", { name: "Share usage analytics" });
+const dontShare = () => screen.getByRole("radio", { name: "Don’t share" });
+const onAgents = () => screen.findByText("claude");
+
+test("usage analytics: a fresh install has neither option picked; picking Share saves true", async () => {
+  vi.mocked(api.setAnalyticsConsent).mockResolvedValue({ analytics: ANALYTICS_ON });
+  const refresh = vi.fn();
+  renderWizard(vi.fn(), cfg({ analytics: UNDECIDED }), refresh);
+  expect(share()).not.toBeChecked();
+  expect(dontShare()).not.toBeChecked();
   expect(
-    screen.getByRole("heading", { name: /choose your hq contact/i }),
+    screen.getByText(/Nothing is sent unless you choose Share and continue\./),
   ).toBeInTheDocument();
-  rerender(
-    tree(
-      cfg({
-        ai_review: { ...AI_ON, api_key_set: false, configured: false },
-        hq_contact: "europe-woman",
-      }),
-    ),
-  );
-  expect(
-    await screen.findByRole("heading", { name: /create your first project/i }),
-  ).toBeInTheDocument();
-  expect(within(rail()).queryByText("HQ contact")).toBeNull();
-  expect(api.setPrefs).not.toHaveBeenCalledWith(
-    expect.objectContaining({ hq_contact: expect.anything() }),
-  );
+  await userEvent.click(share());
+  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
+  expect(api.setAnalyticsConsent).toHaveBeenCalledWith(true);
+  // The refreshed config fetch is what lets the first day count.
+  expect(refresh).toHaveBeenCalled();
+  expect(await onAgents()).toBeInTheDocument();
 });
 
-test("an endpoint removed while Connect HQ is open moves on to the project, and the step leaves the rail (#1880)", async () => {
-  const tree = (config: AppConfig) => (
-    <MemoryRouter>
-      <ConfigCtx.Provider value={config}>
-        <Onboarding mode="wizard" onClose={vi.fn()} />
-      </ConfigCtx.Provider>
-    </MemoryRouter>
-  );
-  const { rerender } = render(tree(cfg({ ai_review: AI_ON })));
-  await gotoAiStep();
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  expect(
-    screen.getByRole("heading", { name: /connect hq to your services/i }),
-  ).toBeInTheDocument();
-  rerender(tree(cfg({ ai_review: { ...AI_ON, api_key_set: false, configured: false } })));
-  expect(
-    await screen.findByRole("heading", { name: /create your first project/i }),
-  ).toBeInTheDocument();
-  expect(within(rail()).queryByText("Connect HQ")).toBeNull();
-  expect(api.addConnector).not.toHaveBeenCalled();
+test("usage analytics: continuing without a choice saves nothing, so the install stays undecided", async () => {
+  renderWizard(vi.fn(), cfg({ analytics: UNDECIDED }));
+  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
+  expect(await onAgents()).toBeInTheDocument();
+  expect(api.setAnalyticsConsent).not.toHaveBeenCalled();
 });
 
-// ---- "Your system" (#1819) --------------------------------------------------------------------
-
-const systemSettings = (over: Partial<ResourceSettings> = {}) =>
-  ({
-    values: { max_sessions: 28 },
-    recommended: { max_sessions: 28 },
-    bounds: { max_sessions: { min: 1, max: 256 } },
-    sources: { max_sessions: "recommended" },
-    capacity: {
-      memory_bytes: 32 * 1024 ** 3,
-      cpus: 8,
-      reserved_bytes: 3.2 * 1024 ** 3,
-      by_memory: 28,
-      by_cpu: 48,
-      limited_by: "memory",
-      recommended: 28,
-    },
-    running: 0,
-    ...over,
-  }) as unknown as ResourceSettings;
-
-async function gotoSystemStep(settings = systemSettings()) {
-  vi.mocked(api.resources).mockResolvedValue({ settings });
-  renderWizard();
-  await userEvent.click(screen.getByRole("button", { name: /get started/i }));
-  await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
-  await screen.findByText("claude");
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  await screen.findByTestId("setup-system-reason");
-}
-
-test("setup explains the limit it picked: the machine, the number and the reason", async () => {
-  await gotoSystemStep();
-  expect(screen.getByTestId("session-capacity-facts")).toHaveTextContent("8");
-  expect(screen.getByTestId("session-capacity-facts")).toHaveTextContent("32 GiB");
-  expect(screen.getByTestId("session-capacity-facts")).toHaveTextContent("28");
-  expect(screen.getByTestId("setup-system-reason")).toHaveTextContent(
-    "Memory sets this limit: 1 GiB per session, after keeping 3 GiB for the system. CPUs alone would allow 48",
-  );
-  expect(screen.getByText(/When 28 are running/)).toHaveTextContent("Subagents");
+test("usage analytics: Don’t share records a no", async () => {
+  vi.mocked(api.setAnalyticsConsent).mockResolvedValue({
+    analytics: { enabled: false, decided: true, available: true },
+  });
+  renderWizard(vi.fn(), cfg({ analytics: UNDECIDED }));
+  await userEvent.click(dontShare());
+  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
+  expect(api.setAnalyticsConsent).toHaveBeenCalledWith(false);
+  expect(await onAgents()).toBeInTheDocument();
 });
 
-test("Next without an edit saves nothing: the limit keeps following the recommendation", async () => {
-  await gotoSystemStep();
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  await screen.findByText("Set up your AI");
-  expect(api.setResources).not.toHaveBeenCalled();
-});
-
-test("an edited limit is saved, and an out-of-range one can't leave the step", async () => {
-  vi.mocked(api.setResources).mockResolvedValue({ settings: systemSettings() });
-  await gotoSystemStep();
-  const input = screen.getByTestId("setup-system-limit");
-  await userEvent.clear(input);
-  await userEvent.type(input, "999");
-  expect(screen.getByRole("button", { name: /^next$/i })).toBeDisabled();
-  await userEvent.clear(input);
-  await userEvent.type(input, "12");
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  await screen.findByText("Set up your AI");
-  expect(api.setResources).toHaveBeenCalledWith({ max_sessions: 12 });
-});
-
-test("a re-run shows the saved limit next to the recommendation", async () => {
-  await gotoSystemStep(
-    systemSettings({
-      values: { max_sessions: 60 } as ResourceSettings["values"],
-      sources: { max_sessions: "settings" } as ResourceSettings["sources"],
+test("usage analytics: the choice and the exits are frozen while the save is pending, so a late edit cannot be dropped", async () => {
+  let resolveSave: (v: { analytics: typeof ANALYTICS_ON }) => void = () => {};
+  vi.mocked(api.setAnalyticsConsent).mockReturnValue(
+    new Promise((res) => {
+      resolveSave = res;
     }),
   );
-  expect(screen.getByTestId("setup-system-limit")).toHaveValue(60);
-  expect(screen.getByText(/You set 60\. Recommended for this system: 28\./)).toBeInTheDocument();
+  renderWizard(vi.fn(), cfg({ analytics: UNDECIDED }));
+  await userEvent.click(share());
+  await userEvent.click(screen.getByRole("button", { name: /^continue/i })); // POST true, pending
+  expect(share()).toBeDisabled();
+  expect(dontShare()).toBeDisabled();
+  expect(screen.getByRole("button", { name: /skip setup/i })).toBeDisabled();
+  await userEvent.click(dontShare()); // an edit attempt while pending does nothing
+  expect(share()).toBeChecked();
+  await act(async () => {
+    resolveSave({ analytics: ANALYTICS_ON });
+  });
+  expect(await onAgents()).toBeInTheDocument();
+  expect(api.setAnalyticsConsent).toHaveBeenCalledTimes(1);
+  expect(api.setAnalyticsConsent).toHaveBeenCalledWith(true);
 });
 
-test("Next waits for the explanation, and a read that never answers doesn't trap setup", async () => {
-  vi.mocked(api.resources).mockReturnValue(new Promise(() => {}));
-  renderWizard();
-  await userEvent.click(screen.getByRole("button", { name: /get started/i }));
-  await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
-  await screen.findByText("claude");
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  expect(screen.getByText("Reading this system…")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /^next$/i })).toBeDisabled();
-  await screen.findByRole("alert", undefined, { timeout: 12_000 });
-  expect(screen.getByRole("button", { name: /^next$/i })).toBeEnabled();
-}, 20_000);
+test("usage analytics: an onboarded operator replaying setup also starts with nothing picked", () => {
+  renderWizard(vi.fn(), cfg({ onboarded: true, analytics: UNDECIDED }));
+  expect(share()).not.toBeChecked();
+  expect(dontShare()).not.toBeChecked();
+});
 
-test("an unreadable answer never traps setup", async () => {
-  vi.mocked(api.resources).mockRejectedValue(new Error("no"));
+test("usage analytics: a stored decision is shown, is not saved again, and the closing line says it stays in effect", async () => {
+  renderWizard(vi.fn(), cfg({ analytics: ANALYTICS_ON }));
+  expect(share()).toBeChecked();
+  expect(
+    screen.getByText(/Your current setting stays in effect until you continue\./),
+  ).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
+  expect(await onAgents()).toBeInTheDocument();
+  expect(api.setAnalyticsConsent).not.toHaveBeenCalled();
+});
+
+test("usage analytics: the server's kill switch removes the choice", async () => {
+  renderWizard(
+    vi.fn(),
+    cfg({ analytics: { enabled: false, decided: false, available: false } }),
+  );
+  expect(screen.queryByRole("radio", { name: "Share usage analytics" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
+  expect(await onAgents()).toBeInTheDocument();
+  expect(api.setAnalyticsConsent).not.toHaveBeenCalled();
+});
+
+test("usage analytics: a failed switch to Don’t share on an enabled replay stays, names 'on', and offers Try again", async () => {
+  vi.mocked(api.setAnalyticsConsent).mockRejectedValueOnce(new Error("offline"));
+  vi.mocked(api.config).mockResolvedValue(cfg({ onboarded: true, analytics: ANALYTICS_ON }));
+  renderWizard(vi.fn(), cfg({ onboarded: true, analytics: ANALYTICS_ON }));
+  expect(share()).toBeChecked();
+  await userEvent.click(dontShare());
+  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "your previous setting (on) is still in effect",
+  );
+  expect(screen.getByRole("heading", { name: "Secure your deck" })).toBeInTheDocument();
+  // Try again, and this time it lands.
+  vi.mocked(api.setAnalyticsConsent).mockResolvedValueOnce({
+    analytics: { enabled: false, decided: true, available: true },
+  });
+  await userEvent.click(screen.getByRole("button", { name: /^try again/i }));
+  expect(await onAgents()).toBeInTheDocument();
+});
+
+test("usage analytics: a lost response whose write landed advances", async () => {
+  vi.mocked(api.setAnalyticsConsent).mockRejectedValueOnce(new Error("timeout"));
+  vi.mocked(api.config).mockResolvedValue(cfg({ analytics: ANALYTICS_ON }));
+  renderWizard(vi.fn(), cfg({ analytics: UNDECIDED }));
+  await userEvent.click(share());
+  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
+  expect(await onAgents()).toBeInTheDocument();
+});
+
+test("usage analytics: when the save and the read both fail, the setting is reported unknown", async () => {
+  vi.mocked(api.setAnalyticsConsent).mockRejectedValueOnce(new Error("offline"));
+  vi.mocked(api.config).mockRejectedValueOnce(new Error("offline"));
+  renderWizard(vi.fn(), cfg({ analytics: UNDECIDED }));
+  await userEvent.click(dontShare());
+  await userEvent.click(screen.getByRole("button", { name: /^continue/i }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "the current setting couldn't be read",
+  );
+  expect(screen.getByRole("heading", { name: "Secure your deck" })).toBeInTheDocument();
+});
+
+test("usage analytics: skipping setup records no analytics decision", async () => {
+  const onClose = vi.fn();
+  renderWizard(onClose, cfg({ analytics: UNDECIDED }));
+  await userEvent.click(screen.getByRole("button", { name: /skip setup/i }));
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  expect(api.completeOnboarding).toHaveBeenCalled();
+  expect(api.setAnalyticsConsent).not.toHaveBeenCalled();
+});
+
+// ---- First workflow (#2624): the Workflows cards, form and installer, inside setup -------------
+
+const REPORT: WorkflowDefinition = {
+  id: "keep-a-report-up-to-date",
+  title: "Keep a report up to date",
+  summary: "Researches a topic on the web on a schedule and updates one report with sources.",
+  category: "research",
+  runs_as: "session",
+  first_run: true,
+  questions: [{ name: "topic", type: "text", label: "What is the report about?", required: true }],
+  limits: { max_runs_per_day: 4, pause_after_failures: 3, max_run_minutes: 45 },
+};
+const ENGINES = [{ id: "claude-api", label: "Claude Code (API)" }];
+const NEED_AGENT = {
+  code: "api_agent",
+  title: "Needs an API agent that can start unattended",
+  detail: "No signed-in agent can run a workflow yet.",
+  fix: "agents",
+};
+const NEED_ROOT = {
+  code: "project_root",
+  title: "Needs a place for projects",
+  detail: "BattleLab has no projects folder configured.",
+  fix: "project_roots",
+};
+
+async function gotoWorkflowStep() {
+  await gotoAiStep();
+  await userEvent.click(screen.getByRole("button", { name: /i'll do this later/i }));
+  return screen.findByTestId("setup-workflow-step");
+}
+
+test("the last step lists the workflows, and a picked one installs through the one installer, completes setup and opens its page", async () => {
+  vi.mocked(api.workflowDefinitions).mockResolvedValue({ definitions: [REPORT], engines: ENGINES });
+  vi.mocked(api.previewWorkflow).mockImplementation(async (body) => ({
+    definition: REPORT,
+    answers: body.answers,
+    ready: true,
+    needs: [],
+    engines: ENGINES,
+    run_now: true,
+    lines: ["Create a project “Keep a report up to date”.", "Run once now, then on its schedule."],
+    bound_digest: "digest-1",
+  }));
+  vi.mocked(api.installWorkflow).mockResolvedValue({ id: "wf-1" } as never);
+  const onClose = renderWizard();
+  const step = await gotoWorkflowStep();
+  await userEvent.click(await within(step).findByRole("button", { name: /keep a report up to date/i }));
+  expect(screen.getByRole("heading", { name: "Keep a report up to date" })).toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText(/what is the report about/i), "Heat pumps");
+  const confirm = screen.getByRole("button", { name: "Set up and run now" });
+  await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 3000 });
+  expect(api.completeOnboarding).not.toHaveBeenCalled();
+  await userEvent.click(confirm);
+  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/workflows/wf-1"));
+  expect(api.installWorkflow).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.installWorkflow).mock.calls[0][0]).toMatchObject({
+    definition_id: REPORT.id,
+    answers: { topic: "Heat pumps" },
+    consent: true,
+    bound_digest: "digest-1",
+    run_now: true,
+  });
+  expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test("Other workflows returns to the cards, and Finish without a workflow completes setup with no install", async () => {
+  vi.mocked(api.workflowDefinitions).mockResolvedValue({ definitions: [REPORT], engines: ENGINES });
+  const onClose = renderWizard();
+  const step = await gotoWorkflowStep();
+  await userEvent.click(await within(step).findByRole("button", { name: /keep a report up to date/i }));
+  await userEvent.click(screen.getByRole("button", { name: "Other workflows" }));
+  expect(screen.getByRole("heading", { name: "Your first workflow" })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Finish without a workflow" }));
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
+  expect(api.installWorkflow).not.toHaveBeenCalled();
+});
+
+test("with no API agent the step says so and goes back to the wizard's own Agents step", async () => {
+  vi.mocked(api.workflowDefinitions).mockResolvedValue({
+    definitions: [{ ...REPORT, needs: [NEED_AGENT] }],
+    engines: [],
+  });
   renderWizard();
-  await userEvent.click(screen.getByRole("button", { name: /get started/i }));
-  await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
-  await screen.findByText("claude");
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  await screen.findByRole("alert");
-  await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
-  await screen.findByText("Set up your AI");
+  const step = await gotoWorkflowStep();
+  expect(await within(step).findByText(NEED_AGENT.title)).toBeInTheDocument();
+  expect(within(step).getByText(/One thing is missing/)).toBeInTheDocument();
+  await userEvent.click(within(step).getByRole("button", { name: /back to agents/i }));
+  expect(screen.getByRole("heading", { name: "Your agents" })).toBeVisible();
+});
+
+test("with no projects folder nothing is created until the press; the press makes ~/BattleLab, sets it and re-reads", async () => {
+  vi.mocked(api.workflowDefinitions)
+    .mockResolvedValueOnce({ definitions: [{ ...REPORT, needs: [NEED_ROOT] }], engines: ENGINES })
+    .mockResolvedValue({ definitions: [REPORT], engines: ENGINES });
+  vi.mocked(api.fsMkdir).mockResolvedValue({ path: "/home/u/BattleLab" });
+  const refresh = vi.fn();
+  renderWizard(vi.fn(), cfg(), refresh);
+  const step = await gotoWorkflowStep();
+  const make = await within(step).findByRole("button", { name: "Create ~/BattleLab" });
+  expect(within(step).getByText(/the session list shows sessions from that folder/)).toBeInTheDocument();
+  expect(api.fsMkdir).not.toHaveBeenCalled();
+  expect(api.setPrefs).not.toHaveBeenCalled();
+  await userEvent.click(make);
+  await waitFor(() =>
+    expect(api.setPrefs).toHaveBeenCalledWith({ project_roots: ["/home/u/BattleLab"] }),
+  );
+  expect(api.fsMkdir).toHaveBeenCalledWith("/home/u", "BattleLab");
+  expect(refresh).toHaveBeenCalled();
+  // Re-read: the need is gone and the cards are there.
+  expect(await within(step).findByRole("button", { name: /keep a report up to date/i })).toBeInTheDocument();
+});
+
+test("a projects folder that can't be set says why and changes nothing else", async () => {
+  vi.mocked(api.workflowDefinitions).mockResolvedValue({
+    definitions: [{ ...REPORT, needs: [NEED_ROOT] }],
+    engines: ENGINES,
+  });
+  vi.mocked(api.fsMkdir).mockRejectedValue(new ApiError("outside your home directory", 403));
+  renderWizard();
+  const step = await gotoWorkflowStep();
+  await userEvent.click(await within(step).findByRole("button", { name: "Create ~/BattleLab" }));
+  expect(await within(step).findByRole("alert")).toHaveTextContent("outside your home directory");
+  expect(api.setPrefs).not.toHaveBeenCalled();
+});
+
+test("a press that made the folder but could not save it says so; pressing again is safe and adds to what is configured", async () => {
+  vi.mocked(api.workflowDefinitions)
+    .mockResolvedValueOnce({ definitions: [{ ...REPORT, needs: [NEED_ROOT] }], engines: ENGINES })
+    .mockResolvedValue({ definitions: [REPORT], engines: ENGINES });
+  vi.mocked(api.fsMkdir).mockResolvedValue({ path: "/home/u/BattleLab" });
+  vi.mocked(api.setPrefs).mockRejectedValueOnce(new ApiError("prefs are busy", 503));
+  // A root set on another page since the need was read: it must survive the press.
+  renderWizard(vi.fn(), { ...cfg(), project_roots: ["/home/u/work"] });
+  const step = await gotoWorkflowStep();
+  const make = await within(step).findByRole("button", { name: "Create ~/BattleLab" });
+  await userEvent.click(make);
+  expect(await within(step).findByRole("alert")).toHaveTextContent("prefs are busy");
+  expect(api.workflowDefinitions).toHaveBeenCalledTimes(1);
+  await userEvent.click(within(step).getByRole("button", { name: "Create ~/BattleLab" }));
+  expect(await within(step).findByRole("button", { name: /keep a report up to date/i })).toBeInTheDocument();
+  expect(api.fsMkdir).toHaveBeenCalledTimes(2);
+  expect(api.setPrefs).toHaveBeenLastCalledWith({
+    project_roots: ["/home/u/work", "/home/u/BattleLab"],
+  });
+});
+
+const READY = async (body: { answers: unknown }) =>
+  ({
+    definition: REPORT,
+    answers: body.answers,
+    ready: true,
+    needs: [],
+    engines: ENGINES,
+    run_now: true,
+    lines: ["Run once now, then on its schedule."],
+    bound_digest: "digest-1",
+  }) as never;
+
+async function fillAndConfirm(step: HTMLElement) {
+  await userEvent.click(await within(step).findByRole("button", { name: /keep a report up to date/i }));
+  await userEvent.type(screen.getByLabelText(/what is the report about/i), "Heat pumps");
+  const confirm = screen.getByRole("button", { name: "Set up and run now" });
+  await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 3000 });
+  await userEvent.click(confirm);
+}
+
+// The definitions said "ready" and the PREVIEW then found the projects folder missing (it went
+// away between the two reads). Fixing it in place must read the preview again, with the answers
+// kept: the definitions alone do not change what the form shows.
+for (const how of ["Create ~/BattleLab", "Choose a folder…"] as const)
+  test(`a need only the preview found is gone after the in-place fix (${how}), answers kept`, async () => {
+    window.sessionStorage.clear();
+    vi.mocked(api.workflowDefinitions).mockResolvedValue({ definitions: [REPORT], engines: ENGINES });
+    let fixed = false;
+    vi.mocked(api.previewWorkflow).mockImplementation(async (body) =>
+      fixed
+        ? READY(body)
+        : ({
+            definition: REPORT,
+            answers: body.answers,
+            ready: false,
+            needs: [NEED_ROOT],
+            engines: ENGINES,
+            run_now: true,
+          } as never),
+    );
+    vi.mocked(api.fsMkdir).mockResolvedValue({ path: "/home/u/BattleLab" });
+    vi.mocked(api.setPrefs).mockImplementation(async () => {
+      fixed = true;
+      return {};
+    });
+    renderWizard();
+    const step = await gotoWorkflowStep();
+    await userEvent.click(await within(step).findByRole("button", { name: /keep a report up to date/i }));
+    await userEvent.type(screen.getByLabelText(/what is the report about/i), "Heat pumps");
+    const fix = await within(step).findByRole("button", { name: how }, { timeout: 3000 });
+    expect(screen.queryByRole("button", { name: "Set up and run now" })).toBeNull();
+    const before = vi.mocked(api.previewWorkflow).mock.calls.length;
+    await userEvent.click(fix);
+    if (how === "Choose a folder…") await userEvent.click(screen.getByRole("button", { name: "stub-pick" }));
+    const confirm = await screen.findByRole("button", { name: "Set up and run now" }, { timeout: 3000 });
+    await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 3000 });
+    expect(vi.mocked(api.previewWorkflow).mock.calls.length).toBeGreaterThan(before);
+    expect(api.setPrefs).toHaveBeenCalledWith({
+      project_roots: [how === "Create ~/BattleLab" ? "/home/u/BattleLab" : "/home/u/picked"],
+    });
+    // The answer typed before the fix is still there, and is what the new preview was asked for.
+    expect(screen.getByLabelText(/what is the report about/i)).toHaveValue("Heat pumps");
+    expect(vi.mocked(api.previewWorkflow).mock.calls.at(-1)?.[0].answers).toEqual({ topic: "Heat pumps" });
+  });
+
+test("the form's own Check again reads the preview again when something was fixed elsewhere", async () => {
+  window.sessionStorage.clear();
+  vi.mocked(api.workflowDefinitions).mockResolvedValue({ definitions: [REPORT], engines: ENGINES });
+  let fixed = false;
+  vi.mocked(api.previewWorkflow).mockImplementation(async (body) =>
+    fixed
+      ? READY(body)
+      : ({ definition: REPORT, answers: body.answers, ready: false, needs: [NEED_AGENT], engines: [], run_now: true } as never),
+  );
+  renderWizard();
+  const step = await gotoWorkflowStep();
+  await userEvent.click(await within(step).findByRole("button", { name: /keep a report up to date/i }));
+  await userEvent.type(screen.getByLabelText(/what is the report about/i), "Heat pumps");
+  const again = await screen.findByTestId("workflow-setup-recheck", undefined, { timeout: 3000 });
+  fixed = true;
+  await userEvent.click(again);
+  expect(await screen.findByRole("button", { name: "Set up and run now" }, { timeout: 3000 })).toBeInTheDocument();
+  expect(screen.getByLabelText(/what is the report about/i)).toHaveValue("Heat pumps");
+});
+
+test("an install whose answer was lost is the SAME install after Back, a detour to Agents and a second try", async () => {
+  window.sessionStorage.clear();
+  vi.mocked(api.workflowDefinitions).mockResolvedValue({ definitions: [REPORT], engines: ENGINES });
+  vi.mocked(api.previewWorkflow).mockImplementation(READY);
+  vi.mocked(api.installWorkflow)
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValue({ id: "wf-1" } as never);
+  renderWizard();
+  let step = await gotoWorkflowStep();
+  await fillAndConfirm(step);
+  expect(await screen.findByTestId("workflow-setup-error")).toBeInTheDocument();
+  expect(api.completeOnboarding).not.toHaveBeenCalled();
+  // Leave the form every way the wizard offers: the cards, then a whole other step.
+  await userEvent.click(screen.getByRole("button", { name: "Other workflows" }));
+  await userEvent.click(within(step).getByRole("button", { name: /back/i }));
+  await userEvent.click(screen.getByRole("button", { name: /i'll do this later/i }));
+  step = await screen.findByTestId("setup-workflow-step");
+  await fillAndConfirm(step);
+  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/workflows/wf-1"));
+  const ids = vi.mocked(api.installWorkflow).mock.calls.map((c) => c[0].request_id);
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).toBe(ids[0]);
+  // It answered: the next setup of this workflow here is a new operation.
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+test("an install followed by a failed save of “setup is done” still opens the workflow, once", async () => {
+  window.sessionStorage.clear();
+  vi.mocked(api.workflowDefinitions).mockResolvedValue({ definitions: [REPORT], engines: ENGINES });
+  vi.mocked(api.previewWorkflow).mockImplementation(READY);
+  vi.mocked(api.installWorkflow).mockResolvedValue({ id: "wf-1" } as never);
+  vi.mocked(api.completeOnboarding).mockRejectedValueOnce(new Error("offline"));
+  const onClose = renderWizard();
+  await fillAndConfirm(await gotoWorkflowStep());
+  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/workflows/wf-1"));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(api.installWorkflow).toHaveBeenCalledTimes(1);
+});
+
+test("a failed read of the workflows says so, offers Retry and still lets setup finish", async () => {
+  vi.mocked(api.workflowDefinitions)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({ definitions: [REPORT], engines: ENGINES });
+  renderWizard();
+  const step = await gotoWorkflowStep();
+  expect(await within(step).findByRole("alert")).toHaveTextContent("Couldn’t load the workflows");
+  expect(within(step).getByRole("button", { name: "Finish without a workflow" })).toBeEnabled();
+  await userEvent.click(within(step).getByRole("button", { name: /retry/i }));
+  expect(await within(step).findByRole("button", { name: /keep a report up to date/i })).toBeInTheDocument();
+});
+
+test("allNeeds lists each missing thing once, in the order first seen", () => {
+  expect(
+    allNeeds([
+      { ...REPORT, needs: [NEED_ROOT] },
+      { ...REPORT, id: "b", needs: [NEED_AGENT, NEED_ROOT] },
+    ]).map((n) => n.code),
+  ).toEqual(["project_root", "api_agent"]);
+  expect(allNeeds([REPORT])).toEqual([]);
+});
+
+// ---- More to set up (#2624) ---------------------------------------------------------------------
+
+function renderMore(props: Partial<Parameters<typeof Onboarding>[0]> = {}, config = cfg()) {
+  const onClose = vi.fn();
+  render(
+    <MemoryRouter>
+      <ConfigCtx.Provider value={config}>
+        <Onboarding mode="more" onClose={onClose} {...props} />
+      </ConfigCtx.Provider>
+    </MemoryRouter>,
+  );
+  return onClose;
+}
+
+test("More to set up links every step that left the wizard to its page, and closes on the way", async () => {
+  const onClose = renderMore({}, cfg({ analytics: UNDECIDED }));
+  const list = screen.getByTestId("more-setup");
+  for (const m of MORE_SETUP.filter((x) => x.to)) {
+    expect(within(list).getByRole("link", { name: new RegExp(m.title) })).toHaveAttribute("href", m.to!);
+  }
+  expect(within(list).getByRole("link", { name: /usage analytics/i })).toHaveTextContent(
+    "Now: not set, so off.",
+  );
+  await userEvent.click(within(list).getByRole("link", { name: /create a project/i }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(api.completeOnboarding).not.toHaveBeenCalled();
+});
+
+test("More to set up opens the tour and can run setup again; analytics is not listed when the server has it off", async () => {
+  const onTour = vi.fn();
+  const onRerunSetup = vi.fn();
+  renderMore({ onTour, onRerunSetup });
+  expect(screen.queryByRole("link", { name: /usage analytics/i })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /take the tour/i }));
+  expect(onTour).toHaveBeenCalledTimes(1);
+  await userEvent.click(screen.getByRole("button", { name: "Run setup again" }));
+  expect(onRerunSetup).toHaveBeenCalledTimes(1);
 });

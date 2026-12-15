@@ -245,9 +245,8 @@ test("the setup wizard's Agents step names the update and runs it inline (#1739/
   await mockApp(page, "update", { onboarded: false });
   await page.goto(DASHBOARD_PATH, { waitUntil: "domcontentloaded" });
   const dialog = page.getByRole("dialog", { name: /set up battlelab/i });
-  await expect(dialog.getByRole("heading", { name: "Welcome, Commander." })).toBeVisible();
-  await dialog.getByRole("button", { name: /get started/i }).click();
-  await dialog.getByRole("button", { name: /skip.*continue/i }).click();
+  await expect(dialog.getByRole("heading", { name: "Secure your deck" })).toBeVisible();
+  await dialog.getByRole("button", { name: /^continue/i }).click();
   const row = dialog.locator(`[data-agent="${AGENT}"]`);
   await expect(row).toContainText("1.2.3 → 1.3.0");
   await row.getByRole("button", { name: `Update: ${AGENT}` }).click();

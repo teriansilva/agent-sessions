@@ -98,6 +98,36 @@ export function newRequestId(): string {
   return `wf-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
+const HELD_PREFIX = "bl-workflow-setup:";
+const VALID_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** The install id of a setup form shown INSIDE another flow (#2624), kept for the tab under
+ *  `scope` + definition. Such a form is unmounted by its host's own Back, by a detour to fix a
+ *  missing thing and by leaving the flow; with a new id on every mount, an install whose answer
+ *  was lost would be posted again as a second workflow. The same id is the same operation to the
+ *  server, so the retry rejoins it. The id is no secret; storage that fails means a per-mount id. */
+export function heldRequestId(scope: string, definitionId: string): string {
+  const key = `${HELD_PREFIX}${scope}:${definitionId}`;
+  try {
+    const held = window.sessionStorage.getItem(key);
+    if (held && VALID_ID.test(held)) return held;
+    const made = newRequestId();
+    window.sessionStorage.setItem(key, made);
+    return made;
+  } catch {
+    return newRequestId();
+  }
+}
+
+/** The install answered: the next setup of this workflow in this place is a new operation. */
+export function forgetRequestId(scope: string, definitionId: string): void {
+  try {
+    window.sessionStorage.removeItem(`${HELD_PREFIX}${scope}:${definitionId}`);
+  } catch {
+    /* nothing was held */
+  }
+}
+
 const STATUS: Record<WorkflowStatus, { word: string; tone: Tone }> = {
   on: { word: "On", tone: "up" },
   off: { word: "Off", tone: "idle" },
