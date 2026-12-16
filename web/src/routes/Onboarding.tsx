@@ -1,6 +1,6 @@
 import encodeQR from "@paulmillr/qr";
-import { ArrowLeft, ArrowRight, Check, ShieldCheck, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, ShieldCheck } from "lucide-react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useConfig, useConfigRefresh } from "../app/config";
 import { api } from "../lib/api";
@@ -21,12 +21,17 @@ import { SetupAgents } from "../components/onboarding/SetupAgents";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import styles from "./Onboarding.module.css";
 import { AiEndpointSetup } from "./AiEndpointSetup";
-import { MORE_SETUP, STEP_LABEL, WIZARD_STEPS, type Step as StepId } from "./onboardingSteps";
+import { MORE_SETUP, STEP_LABEL, wizardSteps, type Step as StepId } from "./onboardingSteps";
 import { SlideCounter, SlideDots } from "../components/slideshow/Slideshow";
 import { useSlideshow } from "../components/slideshow/useSlideshow";
 import { newestRelease, whatsNewLabel } from "../whatsnew/due";
-import { BrandMark } from "../components/brand/Brand";
-import { isCustom, useBrand } from "../app/brand";
+import { useBrand } from "../app/brand";
+import { lazyWithReload } from "../app/lazyWithReload";
+import { Foot, Overlay, Step } from "../components/onboarding/chrome";
+import { useRailFollows } from "../components/onboarding/useRailFollows";
+
+// White-label only (#2636): a stock install never loads the brand step.
+const SetupBrandStep = lazyWithReload(() => import("../components/brand/SetupBrandStep"), "setup-brand-step");
 
 /** Slideshow tour slides (#1544): real captures of the app (`web/visual/promo/capture.mjs`), plus
  *  two drawn slides for surfaces a capture can't show (the relay, Settings). The copy is the durable
@@ -168,6 +173,11 @@ export function Onboarding({
   const config = useConfig();
   const navigate = useNavigate();
   const [step, setStep] = useState<StepId>("security");
+  // A white-label install's setup carries "Your brand" right after Secure (#2636).
+  const edition = useBrand().edition;
+  const whiteLabel = edition === "whitelabel";
+  const steps = wizardSteps(edition);
+  const afterSecurity: StepId = whiteLabel ? "brand" : "agents";
   // The Agents step stays mounted once visited (see its render): render-time, like `seeded` below.
   const [agentsSeen, setAgentsSeen] = useState(false);
   if (step === "agents" && !agentsSeen) setAgentsSeen(true);
@@ -236,6 +246,9 @@ export function Onboarding({
   // Each step opens at its top (#1544): the card body is one scroller, and Next sits at the foot of a
   // long step (AI), so the next step would otherwise open scrolled past its own title.
   const paneRef = useRef<HTMLDivElement | null>(null);
+  // Five steps on a white-label install: the phone's sideways rail keeps the current one in sight.
+  const railRef = useRef<HTMLElement | null>(null);
+  useRailFollows(railRef, step);
   useEffect(() => {
     const scroller = paneRef.current?.closest(`.${styles.cardBody}`);
     scroller?.scrollTo?.({ top: 0 });
@@ -258,12 +271,14 @@ export function Onboarding({
   // Every way out (Skip, Close, Esc, Finish, an install) records setup as done, then closes.
   const finishNow = useCallback(async () => {
     try {
-      await api.completeOnboarding(newestRelease()?.version);
+      // Any way out of a white-label setup acknowledges "Make it yours" too (#2636): its brand
+      // step was offered here, so the standalone wizard must not follow straight after.
+      await api.completeOnboarding(newestRelease()?.version, whiteLabel);
     } catch {
       /* non-fatal — the gate also infers; a retry happens on the next config load */
     }
     onClose();
-  }, [onClose]);
+  }, [onClose, whiteLabel]);
   // An inline sign-in terminal is live in the Agents step: closing setup would close it and
   // interrupt the vendor's sign-in, so every way of closing asks first.
   const [signinLive, setSigninLive] = useState(false);
@@ -385,7 +400,7 @@ export function Onboarding({
     );
   }
 
-  const idx = WIZARD_STEPS.indexOf(step);
+  const idx = steps.indexOf(step);
 
   /** Leave Secure. A picked analytics option that differs from what is stored is saved first; no
    *  pick saves nothing, so an undecided install stays undecided (the server treats that as off). */
@@ -393,7 +408,7 @@ export function Onboarding({
     const a = config?.analytics;
     const unchanged = a?.decided && a.enabled === shareAnalytics;
     if (!analyticsStep || shareAnalytics === null || unchanged) {
-      setStep("agents");
+      setStep(afterSecurity);
       return;
     }
     setAnalyticsBusy(true);
@@ -403,7 +418,7 @@ export function Onboarding({
     if (r.ok) {
       // The refreshed config fetch is also what lets a new install count on its first day.
       refreshConfig();
-      setStep("agents");
+      setStep(afterSecurity);
       return;
     }
     setAnalyticsErr(
@@ -502,9 +517,9 @@ export function Onboarding({
           </p>
         </ConfirmDialog>
       )}
-      <nav className={styles.rail} aria-label="Setup steps">
+      <nav className={styles.rail} aria-label="Setup steps" ref={railRef}>
         <span className={styles.railHead}>SETUP</span>
-        {WIZARD_STEPS.map((s, n) => (
+        {steps.map((s, n) => (
           <span
             key={s}
             className={`${styles.step} ${n === idx ? styles.cur : ""} ${n < idx ? styles.done : ""}`}
@@ -522,7 +537,7 @@ export function Onboarding({
         {step === "security" && (
           <Step
             title="Secure your deck"
-            desc="Four short steps, then your first workflow runs. This deck starts agents on your machine — guard it like SSH."
+            desc={`${whiteLabel ? "Five" : "Four"} short steps, then your first workflow runs. This deck starts agents on your machine — guard it like SSH.`}
           >
             {loginOff ? (
               <>
@@ -623,6 +638,16 @@ export function Onboarding({
           </Step>
         )}
 
+        {step === "brand" && (
+          <Suspense fallback={null}>
+            <SetupBrandStep
+              onBack={() => setStep("security")}
+              onNext={() => setStep("agents")}
+              onSettings={finish}
+            />
+          </Suspense>
+        )}
+
         {/* Kept mounted (hidden) once visited: an inline setup keeps its operation, its polling and
             any sign-in terminal across Next / Back (#1739). */}
         {agentsSeen && (
@@ -646,7 +671,7 @@ export function Onboarding({
               <button
                 type="button"
                 className={styles.btn}
-                onClick={() => setStep("security")}
+                onClick={() => setStep(whiteLabel ? "brand" : "security")}
               >
                 <ArrowLeft size={14} /> Back
               </button>
@@ -709,96 +734,4 @@ export function Onboarding({
       </div>
     </Overlay>
   );
-}
-
-function Overlay({
-  children,
-  onClose,
-  title,
-  wide,
-}: {
-  children: React.ReactNode;
-  onClose: () => void;
-  title: string;
-  wide?: boolean;
-}) {
-  const product = useBrand();
-  // Esc closes (skips) the overlay.
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  }, [onClose]);
-  // Focus moves INTO the overlay (#987). A frame late on purpose: opened from the Help menu in the
-  // phone drawer, the menu and the drawer close in the same commit and each restores its trigger a
-  // frame later — a synchronous focus here would be undone by those restores. This frame is queued
-  // after theirs, so it runs after them; and it leaves focus alone if it already arrived inside.
-  const cardRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const id = requestAnimationFrame(() => {
-      const card = cardRef.current;
-      if (card && !card.contains(document.activeElement)) card.focus();
-    });
-    return () => cancelAnimationFrame(id);
-  }, []);
-  return (
-    <div
-      className={styles.scrim}
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
-    >
-      <div
-        ref={cardRef}
-        tabIndex={-1}
-        className={`${styles.card} ${wide ? styles.wide : ""}`}
-      >
-        <header className={styles.bar}>
-          <span className={styles.brand}>
-            <BrandMark size={18} />
-            {/* One flex item: the bar's gap belongs between the mark and the word, not inside it. */}
-            {isCustom(product) ? (
-              <span data-testid="onboarding-brand">{product.name.toUpperCase()}</span>
-            ) : (
-              <span>
-                BATTLE<b>LAB</b>
-              </span>
-            )}
-          </span>
-          <span className={styles.barTag}>{title.toUpperCase()}</span>
-          <button
-            type="button"
-            className={styles.x}
-            aria-label="Close"
-            onClick={onClose}
-          >
-            <X size={16} />
-          </button>
-        </header>
-        <div className={styles.cardBody}>{children}</div>
-      </div>
-    </div>
-  );
-}
-
-function Step({
-  title,
-  desc,
-  children,
-}: {
-  title: string;
-  desc: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className={styles.stepPane}>
-      <h2 className={styles.h2}>{title}</h2>
-      <p className={styles.desc}>{desc}</p>
-      <div className={styles.stepBody}>{children}</div>
-    </div>
-  );
-}
-
-function Foot({ children }: { children: React.ReactNode }) {
-  return <div className={styles.footRow}>{children}</div>;
 }

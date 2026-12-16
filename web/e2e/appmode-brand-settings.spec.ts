@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { settingsPath } from "../src/routes/settingsTabs";
 import { PY_STACK_AVAILABLE } from "./appmode";
 import { HOOK_TIMEOUT_MS } from "./harness";
-import { PASSWORD, USER, startApp, type App } from "./servedPages";
+import { PASSWORD, USER, WIZARD_SEEN, startApp, type App } from "./servedPages";
 
 // #2551 W2: Settings → Brand against the REAL app (white-label edition, no pack). The operator
 // renames the deck, uploads a mark and sets an accent, and Save applies it in the saving tab at once
@@ -24,7 +24,11 @@ let app: App;
 
 test.beforeAll(async () => {
   test.info().setTimeout(HOOK_TIMEOUT_MS);
-  app = await startApp({ env: () => ({ AGENT_SESSIONS_EDITION: "whitelabel" }) });
+  app = await startApp({
+    env: () => ({ AGENT_SESSIONS_EDITION: "whitelabel" }),
+    // These tests drive Settings; "Make it yours" (#2636) is acknowledged so it doesn't cover them.
+    prefs: WIZARD_SEEN,
+  });
 });
 test.afterAll(async () => {
   await app?.stop();

@@ -6,7 +6,7 @@ import { DASHBOARD_PATH } from "../src/lib/routes";
 import { settingsPath } from "../src/routes/settingsTabs";
 import { PY_STACK_AVAILABLE } from "./appmode";
 import { HOOK_TIMEOUT_MS } from "./harness";
-import { PASSWORD, USER, startApp, type App } from "./servedPages";
+import { PASSWORD, USER, WIZARD_SEEN, startApp, type App } from "./servedPages";
 
 // #2634 W3: HQ's contacts against the REAL app (white-label edition, no pack). The operator creates
 // a contact with a portrait in Settings → HQ → Contacts, chooses it, and turns the Generals off: the
@@ -23,7 +23,11 @@ let app: App;
 
 test.beforeAll(async () => {
   test.info().setTimeout(HOOK_TIMEOUT_MS);
-  app = await startApp({ env: () => ({ AGENT_SESSIONS_EDITION: "whitelabel" }) });
+  app = await startApp({
+    env: () => ({ AGENT_SESSIONS_EDITION: "whitelabel" }),
+    // These tests drive Settings; "Make it yours" (#2636) is acknowledged so it doesn't cover them.
+    prefs: WIZARD_SEEN,
+  });
 });
 test.afterAll(async () => {
   await app?.stop();

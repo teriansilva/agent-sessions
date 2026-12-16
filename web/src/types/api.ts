@@ -2270,6 +2270,9 @@ export interface AppConfig {
   /** What's new (#971): the newest release whose notes were dismissed, `null` until then. Absent
    *  on a server from before #971 — and an absent key means "not due", so the dialog stays shut. */
   whats_new_seen?: string | null;
+  /** White-label "Make it yours" (#2636): true on a white-label install until the wizard is
+   *  acknowledged (Done, Later, close, or the first-run brand step). Absent ⇒ not due. */
+  brand_wizard_due?: boolean;
   /** Usage analytics (#1009): the operator's decision, and whether this server allows it at all
    *  (`available` is false under `AGENT_SESSIONS_ANALYTICS=0`). Absent on an older server. */
   analytics?: AnalyticsState;

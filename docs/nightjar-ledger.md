@@ -38,6 +38,8 @@ the same list.
 | `app/App.css` | css | 4 | done | route:dashboard route:new-session route:boot popup:session-row-menu headers:topbar headers:topbar-menu headers:hq-views | sector fade-in (Full), boot power-on, ≤800px drawer slide-in + backdrop |
 | `components/brand/Brand.module.css` | css | 4 | done | route:settings-about popup:whats-new popup:tour headers:topbar | none: the brand kit's logo (#1590) is a still image |
 | `components/brand/BrandSettings.module.css` | css | 11 | todo |  |  |
+| `components/brand/BrandQuick.module.css` | css | 11 | todo | no sweep id yet: `e2e/appmode-brand-wizard.spec.ts` drives the quick brand form desktop + mobile (#2636) | none of its own: swatches and the logo drop light in the chrome without a transition |
+| `components/brand/BrandWizard.module.css` | css | 11 | todo | no sweep id yet: `e2e/appmode-brand-wizard.spec.ts` drives the "Make it yours" wizard desktop + mobile (#2636) | the setup overlay's (`routes/Onboarding.module.css`): deploy-in, scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
 | `components/hq/HqContactsEditor.module.css` | css | 11 | todo |  |  |
 | `components/rooms/rooms.module.css` | css | 12 | todo |  |  |
 | `components/call/call.module.css` | css | 4 | done | popup:hq-call | the call panel fades in (Full), none in Reduced/Off; LEDs carry the call state (steady outside Full); no other motion |
@@ -271,6 +273,7 @@ the same list.
 | `components/ui/AnchoredMenu.tsx` | popup | 3 | done | popup:operator-menu popup:dashboard-new | appear (fade, no rise), ≤800px bottom sheet slide-up + scrim, row tint transition |
 | `routes/NewSessionLanding.tsx` | popup | 6 | done | route:new-session newsession:loading newsession:list-failed newsession:no-folder newsession:no-project newsession:many newsession:api | route sector fade (App); tile lock-on (one-shot `nj-glitch-step` as a tile is chosen, Full only); Start press glitch (`.shine`, Full only); `nj-skeleton` scan band on the loading rows (Full only); edge and fill transitions at `--t-fast`; nothing moves in Off |
 | `routes/Onboarding.tsx` | popup | 4 | done | popup:tour | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
+| `components/onboarding/chrome.tsx` | popup | 4 | done | popup:tour | the setup overlay's frame, moved out of `routes/Onboarding.tsx` (#2636): deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
 | `routes/RenameProjectModal.tsx` | popup | 3 | done | popup:rename-project | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
 | `whatsnew/WhatsNewDialog.tsx` | popup | 4 | done | popup:whats-new | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
 | `components/pulse/MissionHeaderActions.tsx` | popup | 3 | done | popup:unarchive popup:mission-overflow popup:mission-confirm-abandon popup:mission-confirm-archive popup:mission-confirm-failed | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |

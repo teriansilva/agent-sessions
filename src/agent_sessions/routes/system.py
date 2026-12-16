@@ -223,6 +223,8 @@ def _preflight_prefs(payload: dict) -> None:
         raise bad("onboarded must be a boolean")
     if "analytics_consent" in payload and not isinstance(payload["analytics_consent"], bool):
         raise bad("analytics_consent must be a boolean")
+    if "brand_wizard_seen" in payload and payload["brand_wizard_seen"] is not True:
+        raise bad("brand_wizard_seen must be true")
     if "hq_reports" in payload and not isinstance(payload["hq_reports"], bool):
         raise bad("hq_reports must be a boolean")
     if "hq_route" in payload:
@@ -769,6 +771,10 @@ def register(
                 # The edition and the brand (#2551 W0): identity, links and switches from the
                 # snapshot, never its files; `battlelab_services` false: BattleLab-run features off.
                 "brand": {**brand.current().public(), "urls": brand_html.urls(brand.current())},
+                # "Make it yours" (#2636): due on a white-label install until acknowledged. From the
+                # snapshot and one pref, so a stock or acknowledged install pays nothing for it.
+                "brand_wizard_due": brand.current().edition == brand.WHITELABEL
+                and prefs.get_brand_wizard_seen() is None,
                 # Usage analytics (#1009): the decision and whether this server allows it at all.
                 # Never the install id or the day's budget.
                 "analytics": analytics.public_state(),
@@ -1278,6 +1284,13 @@ def register(
             if not isinstance(v, bool):
                 raise HTTPException(status_code=422, detail="onboarded must be a boolean")
             out["onboarded"] = prefs.set_onboarded(v)
+        if "brand_wizard_seen" in payload:
+            # White-label "Make it yours" (#2636): acknowledged by Done, Later, close or the
+            # first-run brand step. Only `true`: the server records when; there is no un-seeing
+            # (the operator menu replays it without touching the pref).
+            if payload["brand_wizard_seen"] is not True:
+                raise HTTPException(status_code=422, detail="brand_wizard_seen must be true")
+            out["brand_wizard_seen"] = prefs.set_brand_wizard_seen()
         if "analytics_consent" in payload:
             # Usage analytics (#1009): the operator's own decision, from the wizard or Settings.
             # A JSON boolean only — `1`, "true" and null are not a decision anyone made.

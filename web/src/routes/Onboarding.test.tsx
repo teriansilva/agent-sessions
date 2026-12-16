@@ -2,7 +2,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { ConfigCtx, ConfigRefreshCtx } from "../app/config";
+import { BrandCtx, STOCK_BRAND } from "../app/brand";
+import { ConfigCtx, ConfigRefreshCtx, ConfigReloadCtx } from "../app/config";
+import type { BrandEditor } from "../types/brandEditor";
 import { api, ApiError } from "../lib/api";
 import type { AppConfig } from "../types/api";
 import type { WorkflowDefinition } from "../types/workflows";
@@ -64,6 +66,10 @@ vi.mock("../lib/api", () => ({
     workflowDefinitions: vi.fn(),
     previewWorkflow: vi.fn(),
     installWorkflow: vi.fn(),
+    // #2636: the white-label "Your brand" step reads, previews and saves the brand.
+    brandEditor: vi.fn(),
+    brandPreview: vi.fn(),
+    saveBrand: vi.fn(),
   },
   ApiError: class ApiError extends Error {
     status: number;
@@ -345,7 +351,7 @@ test("Skip setup persists onboarded and closes the wizard", async () => {
   await userEvent.click(screen.getByRole("button", { name: /skip setup/i }));
   expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
   // No release notes are bundled (#2013), so there is nothing for setup to cover.
-  expect(api.completeOnboarding).toHaveBeenCalledWith(undefined);
+  expect(api.completeOnboarding).toHaveBeenCalledWith(undefined, false);
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
@@ -353,7 +359,7 @@ test("Skip setup covers the bundled release notes, so the dialog never follows t
   withRelease();
   const onClose = renderWizard();
   await userEvent.click(screen.getByRole("button", { name: /skip setup/i }));
-  expect(api.completeOnboarding).toHaveBeenCalledWith("0.20.0");
+  expect(api.completeOnboarding).toHaveBeenCalledWith("0.20.0", false);
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
@@ -1064,4 +1070,154 @@ test("More to set up opens the tour and can run setup again; analytics is not li
   expect(onTour).toHaveBeenCalledTimes(1);
   await userEvent.click(screen.getByRole("button", { name: "Run setup again" }));
   expect(onRerunSetup).toHaveBeenCalledTimes(1);
+});
+
+// ---- White-label setup (#2636): "Your brand" right after Secure ----------------------------------
+
+const WL_BRAND = { ...STOCK_BRAND, edition: "whitelabel" };
+
+function brandEditor(over: Partial<BrandEditor["document"]> = {}): BrandEditor {
+  const file = { present: false, source: null, type: null, bytes: 0, beneath: false };
+  return {
+    document: {
+      id: "",
+      name: "BattleLab",
+      short_name: "BattleLab",
+      tagline: "Command & Code",
+      links: { site: "https://battlelabos.com/", docs: "", support: "", source_url: "https://github.com/teriansilva/agent-sessions" },
+      wording: { style: "battlelab" },
+      hq: { generals: true, default_contact: "" },
+      ...over,
+    },
+    files: { lockup_dark: file, lockup_light: file, mark: file, og: file },
+    editable: true,
+    managed: false,
+    pack_id: "",
+    layers: [],
+    problem: "",
+    limits: {
+      name_max: 40, tagline_max: 80, svg_max_bytes: 262144, raster_max_bytes: 2097152,
+      brand_max_bytes: 8388608, import_max_bytes: 8388608, import_max_entries: 64,
+    },
+  };
+}
+
+function renderWhiteLabel(onClose = vi.fn(), reload = vi.fn(async () => true)) {
+  render(
+    <MemoryRouter>
+      <BrandCtx.Provider value={WL_BRAND}>
+        <ConfigReloadCtx.Provider value={reload}>
+          <ConfigRefreshCtx.Provider value={vi.fn()}>
+            <ConfigCtx.Provider value={cfg()}>
+              <Onboarding mode="wizard" onClose={onClose} />
+            </ConfigCtx.Provider>
+          </ConfigRefreshCtx.Provider>
+        </ConfigReloadCtx.Provider>
+      </BrandCtx.Provider>
+    </MemoryRouter>,
+  );
+  return { onClose, reload };
+}
+
+function brandMocks(ed = brandEditor()) {
+  vi.mocked(api.brandEditor).mockReset().mockResolvedValue(ed);
+  vi.mocked(api.brandPreview).mockReset().mockResolvedValue({ problem: null, themes: { dark: null, light: null }, generated_icon: "" });
+  vi.mocked(api.saveBrand).mockReset();
+}
+
+test("a white-label setup is five steps, Your brand right after Secure (#2636)", async () => {
+  brandMocks();
+  renderWhiteLabel();
+  expect(railLabels()).toEqual(["Secure", "Your brand", "Agents", "AI", "First workflow"]);
+  await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+  expect(await screen.findByRole("heading", { name: "Your brand" })).toBeInTheDocument();
+  expect(await screen.findByLabelText("Product name")).toHaveValue("BattleLab");
+  // Skip moves on without saving; Agents' Back returns to the brand step.
+  await userEvent.click(screen.getByRole("button", { name: /^skip$/i }));
+  expect(await screen.findByText("claude")).toBeInTheDocument();
+  expect(api.saveBrand).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: /back/i }));
+  expect(await screen.findByRole("heading", { name: "Your brand" })).toBeInTheDocument();
+});
+
+test("the stock setup never offers the brand step or reads the brand (#2636)", async () => {
+  brandMocks();
+  renderWizard();
+  await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+  expect(await screen.findByText("claude")).toBeInTheDocument();
+  expect(api.brandEditor).not.toHaveBeenCalled();
+});
+
+test("any way out of a white-label setup acknowledges Make it yours in the same write (#2636)", async () => {
+  brandMocks();
+  const { onClose } = renderWhiteLabel();
+  await userEvent.click(screen.getByRole("button", { name: /skip setup/i }));
+  expect(api.completeOnboarding).toHaveBeenCalledWith(undefined, true);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test("a refused brand save keeps the draft and stays; a fixed one saves and moves on (#2636)", async () => {
+  brandMocks();
+  const refusal = Object.assign(new ApiError("refused", 422), {
+    record: { field: "links.source_url", message: "is required once the name is not BattleLab" },
+  });
+  const { reload } = renderWhiteLabel();
+  await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+  const name = await screen.findByLabelText("Product name");
+  await userEvent.clear(name);
+  await userEvent.type(name, "Northwind Ops");
+  // Renamed: the Source field appears, emptied (a renamed brand starts from a neutral base).
+  const source = screen.getByRole("textbox", { name: /source code/i });
+  expect(source).toHaveValue("");
+  vi.mocked(api.saveBrand).mockRejectedValueOnce(refusal);
+  await userEvent.click(screen.getByTestId("setup-brand-next"));
+  expect(await screen.findByText(/Source code is required once the name is not BattleLab/)).toBeInTheDocument();
+  expect(screen.getByLabelText("Product name")).toHaveValue("Northwind Ops");
+  expect(screen.getByRole("heading", { name: "Your brand" })).toBeInTheDocument();
+  expect(reload).not.toHaveBeenCalled();
+
+  const saved = brandEditor({ name: "Northwind Ops", short_name: "", links: { site: "", docs: "", support: "", source_url: "https://e.test/src" } });
+  vi.mocked(api.saveBrand).mockResolvedValueOnce({ brand: {}, editor: saved });
+  await userEvent.type(source, "https://e.test/src");
+  await userEvent.click(screen.getByTestId("setup-brand-next"));
+  expect(await screen.findByText("claude")).toBeInTheDocument();
+  const [doc, files, remove] = vi.mocked(api.saveBrand).mock.calls[1];
+  expect(doc).toMatchObject({ name: "Northwind Ops", links: { source_url: "https://e.test/src" } });
+  expect(files).toEqual({});
+  expect(remove).toEqual([]);
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+// ---- A managed pack's brand step goes on (Hermes review 9864) ----
+
+const managedBrand = (): BrandEditor => ({
+  ...brandEditor({ name: "Northwind Ops", short_name: "Northwind", links: { site: "", docs: "", support: "", source_url: "https://e.test/src" } }),
+  editable: false,
+  managed: true,
+  pack_id: "northwind-ops",
+});
+
+test("a managed pack: the brand step is read-only and Next goes on without a write (#2636)", async () => {
+  brandMocks(managedBrand());
+  renderWhiteLabel();
+  await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+  expect(await screen.findByTestId("brand-quick-managed")).toBeInTheDocument();
+  await userEvent.click(screen.getByTestId("setup-brand-next"));
+  expect(await screen.findByText("claude")).toBeInTheDocument();
+  expect(api.saveBrand).not.toHaveBeenCalled();
+});
+
+test("the lock appearing during setup: the first Next shows the guidance, the next one goes on (#2636)", async () => {
+  brandMocks();
+  renderWhiteLabel();
+  await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+  await userEvent.type(await screen.findByLabelText("Short name"), "!");
+  vi.mocked(api.saveBrand).mockRejectedValueOnce(new ApiError("managed", 409));
+  vi.mocked(api.brandEditor).mockResolvedValueOnce(managedBrand());
+  await userEvent.click(screen.getByTestId("setup-brand-next"));
+  expect(await screen.findByTestId("brand-quick-managed")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Your brand" })).toBeInTheDocument();
+  await userEvent.click(screen.getByTestId("setup-brand-next"));
+  expect(await screen.findByText("claude")).toBeInTheDocument();
+  expect(api.saveBrand).toHaveBeenCalledTimes(1);
 });

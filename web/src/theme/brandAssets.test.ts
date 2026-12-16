@@ -170,7 +170,10 @@ describe("the old marks are gone from the surfaces #1590 owns", () => {
   });
 
   test("the SPA surfaces show the kit's logo through the shared components", () => {
-    expect(read("web/src/routes/Onboarding.tsx")).toContain("<BrandMark");
+    // The setup overlay's bar (first-run setup, the tour, the white-label wizard) lives in the
+    // shared onboarding chrome (#2636).
+    expect(read("web/src/routes/Onboarding.tsx")).toContain("<Overlay");
+    expect(read("web/src/components/onboarding/chrome.tsx")).toContain("<BrandMark");
     // The public pages' one header (#2068) carries the mark; the session, reply and artifact
     // viewers all wear it.
     expect(read("web/src/components/public/PublicBar.tsx")).toContain("<BrandMark");

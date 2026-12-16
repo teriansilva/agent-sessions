@@ -856,6 +856,24 @@ def release_tuple(value: object) -> tuple[int, int, int] | None:
     return (major, minor, patch)
 
 
+def get_brand_wizard_seen(path: Path | None = None) -> str | None:
+    """When the white-label "Make it yours" wizard was acknowledged (#2636): Done, Later, close,
+    or the first-run setup's brand step. An ISO UTC timestamp, or ``None`` when never."""
+    v = _load(path or _default_path()).get("brand_wizard_seen")
+    return v if isinstance(v, str) and v else None
+
+
+def set_brand_wizard_seen(path: Path | None = None) -> str:
+    """Acknowledge the wizard; returns the timestamp KEPT. The first acknowledgement stands (a
+    replay or a second device acknowledging again changes nothing), under ``_mutate``'s lock."""
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+
+    def keep_first(stored: object) -> object:
+        return stored if isinstance(stored, str) and stored else now
+
+    return _mutate("brand_wizard_seen", keep_first, path)  # type: ignore[return-value]
+
+
 def get_whats_new_seen(path: Path | None = None) -> str | None:
     """The newest release whose What's new slides were dismissed, or ``None`` when never (or when
     the stored value is not a release version)."""

@@ -6,7 +6,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { settingsPath } from "../src/routes/settingsTabs";
 import { PY_STACK_AVAILABLE } from "./appmode";
 import { HOOK_TIMEOUT_MS } from "./harness";
-import { PASSWORD, USER, startApp, type App } from "./servedPages";
+import { PASSWORD, USER, WIZARD_SEEN, startApp, type App } from "./servedPages";
 
 // #2551 W2 (#2659 review): a brand pack holds a mark and the operator saved their own over it.
 // Removing the in-app mark brings the pack's back on Save, so the unsaved preview must show the
@@ -39,6 +39,8 @@ test.beforeAll(async () => {
   test.info().setTimeout(HOOK_TIMEOUT_MS);
   app = await startApp({
     env: (home) => ({ AGENT_SESSIONS_EDITION: "whitelabel", AGENT_SESSIONS_BRAND_DIR: writePack(home) }),
+    // These tests drive Settings; "Make it yours" (#2636) is acknowledged so it doesn't cover them.
+    prefs: WIZARD_SEEN,
   });
 });
 test.afterAll(async () => {

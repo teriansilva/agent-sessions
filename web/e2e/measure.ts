@@ -16,10 +16,12 @@ export async function targetsAndOverflow(page: Page, root: string) {
       if (!r.width || !r.height || getComputedStyle(el).visibility === "hidden") continue;
       // A link inside a sentence is running text, not a target of its own.
       if (el.tagName === "A" && el.closest("p")) continue;
-      // A checkbox or radio is hit through its 44 px label row.
-      if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
+      // A checkbox or radio is hit through its 44 px label row, and so is a switch inside a label
+      // (a label activates the button it holds).
+      const inLabelSwitch = el.getAttribute("role") === "switch" && !!el.closest("label");
+      if (inLabelSwitch || (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio"))) {
         const row = el.closest("label")!.getBoundingClientRect();
-        if (row.height < 43.99) small.push(`${el.type} row ${Math.round(row.height)}`);
+        if (row.height < 43.99) small.push(`${inLabelSwitch ? "switch" : (el as HTMLInputElement).type} row ${Math.round(row.height)}`);
         continue;
       }
       if (r.height < 43.99 || (el.tagName === "BUTTON" && r.width < 43.99))

@@ -43,6 +43,7 @@ import {
   ExternalLink,
   ListChecks,
   LogOut,
+  Palette,
   Settings as SettingsIcon,
   ShieldCheck,
   Sparkles,
@@ -68,6 +69,7 @@ export function OperatorMenu({
   onNavigate,
   onTour,
   onMoreSetup,
+  onMakeItYours,
   onWhatsNew,
   whatsNewLabel = null,
   version = null,
@@ -87,6 +89,8 @@ export function OperatorMenu({
   onTour?: () => void;
   /** Opens "More to set up" (#2624): the setup steps that left the wizard. Absent ⇒ no item. */
   onMoreSetup?: () => void;
+  /** Replays "Make it yours" (#2636): white-label installs only. Absent ⇒ no item. */
+  onMakeItYours?: () => void;
   /** Opens What's new. Shown only with `whatsNewLabel` (no bundled release notes ⇒ no item). */
   onWhatsNew?: () => void;
   /** `whatsNewLabel()` — e.g. "What's new in 0.20"; `null` when nothing is bundled. */
@@ -240,10 +244,28 @@ export function OperatorMenu({
               More to set up
             </button>
           ) : null}
+          {onMakeItYours ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={onTour || onMoreSetup ? help.item : `${help.item} ${styles.groupStart}`}
+              onClick={() => {
+                close();
+                onNavigate();
+                onMakeItYours();
+              }}
+              data-testid="operator-make-it-yours"
+            >
+              <span className={help.icon} aria-hidden="true">
+                <Palette size={15} />
+              </span>
+              Make it yours
+            </button>
+          ) : null}
           {docsHost ? (
           <a
             role="menuitem"
-            className={onTour || onMoreSetup ? help.item : `${help.item} ${styles.groupStart}`}
+            className={onTour || onMoreSetup || onMakeItYours ? help.item : `${help.item} ${styles.groupStart}`}
             href={docsUrl}
             target="_blank"
             rel="noopener noreferrer"

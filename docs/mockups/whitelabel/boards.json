@@ -222,9 +222,46 @@
   ]
  },
  {
+  "id": "wl-wizard-states",
+  "title": "White-label edition · \"Make it yours\" wizard · states",
+  "sub": "#2551 W5 · save refused (draft kept, no advance) · managed pack = read-only guidance · colours with the live verdict · HQ contacts = the Settings editor · not-yet-available step · Done summary",
+  "rows": [
+   [
+    {
+     "file": "wl-wizard-states.html",
+     "query": "theme=dark",
+     "width": 1280,
+     "label": "DARK · DESKTOP 1280"
+    },
+    {
+     "file": "wl-wizard-states.html",
+     "query": "theme=dark",
+     "width": 390,
+     "label": "DARK · PHONE 390 · FOLDED IN 3 COLUMNS",
+     "split": 3
+    }
+   ],
+   [
+    {
+     "file": "wl-wizard-states.html",
+     "query": "theme=light",
+     "width": 1280,
+     "label": "LIGHT · DESKTOP 1280"
+    },
+    {
+     "file": "wl-wizard-states.html",
+     "query": "theme=light",
+     "width": 390,
+     "label": "LIGHT · PHONE 390 · FOLDED IN 3 COLUMNS",
+     "split": 3
+    }
+   ]
+  ]
+ },
+ {
   "id": "wl-onboard-step",
   "title": "White-label edition · \"Your brand\" step in the main onboarding",
-  "sub": "#2551 · new step 6 between Set up AI and HQ contact · compact name, logo and accent · renamed, so the required Source link appears · more in Settings → Brand",
+  "sub": "#2551 W5 · step 2 of 5, right after Secure (white-label edition only) · compact name, logo and accent · renamed, so the required Source link appears · more in Settings → Brand",
   "rows": [
    [
     {

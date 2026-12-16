@@ -1,7 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { createServer } from "node:net";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { killGroupsAndWait, removeTree, withTempHome, STARTUP_BUDGET_MS } from "./harness";
@@ -55,11 +55,16 @@ function cleanEnv(): Record<string, string> {
   ) as Record<string, string>;
 }
 
+/** Prefs for a white-label app whose "Make it yours" wizard (#2636) was already acknowledged. */
+export const WIZARD_SEEN = { brand_wizard_seen: "2026-01-01T00:00:00+00:00" };
+
 export async function startApp(
   opts: {
     forcePasswordChange?: boolean;
     /** Added to the app's environment, after the home is made (e.g. a brand pack in it, #2551). */
     env?: (home: string) => Record<string, string>;
+    /** The prefs file the app starts with (e.g. the white-label wizard already acknowledged). */
+    prefs?: Record<string, unknown>;
   } = {},
 ): Promise<App> {
   const procs: ChildProcess[] = [];
@@ -67,6 +72,10 @@ export async function startApp(
     "bl-served-",
     async (home) => {
       writeFileSync(join(home, "env"), `AGENT_SESSIONS_USERNAME=${USER}\n`);
+      if (opts.prefs) {
+        mkdirSync(join(home, ".config", "agent-sessions"), { recursive: true });
+        writeFileSync(join(home, ".config", "agent-sessions", "prefs.json"), JSON.stringify(opts.prefs));
+      }
       const port = await freePort();
       const base = `http://127.0.0.1:${port}`;
       let out = "";

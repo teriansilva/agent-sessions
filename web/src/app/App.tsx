@@ -137,6 +137,7 @@ import {
 } from "../lib/routes";
 import { SETTINGS_PATH } from "../routes/settingsTabs";
 import { BrandMark, BrandWordmark } from "../components/brand/Brand";
+import { useBrandWizardGate } from "../components/brand/brandWizardGate";
 import { OperatorMenu } from "../components/shell/OperatorMenu";
 import { useOperatorAvatarSrc } from "../lib/operatorAvatar";
 import { RelayChip } from "../components/shell/RelayChip";
@@ -156,6 +157,8 @@ import {
 const Overview = lazyWithReload(() => import("../routes/Overview"), "overview");
 const HqPage = lazyWithReload(() => import("../components/hq/HqPage"), "hq-page");
 const NightjarGallery = lazyWithReload(() => import("../routes/NightjarGallery"), "nightjar-gallery");
+// White-label only (#2636): loaded when "Make it yours" is due or replayed, never on a stock install.
+const BrandWizard = lazyWithReload(() => import("../components/brand/BrandWizard"), "brand-wizard");
 // Pulse — the AI-curated recent-work overview (#441 Phase 5). Lazy like Overview so its
 // page code stays out of the main bundle until opened.
 const MissionControl = lazyWithReload(() => import("../routes/Pulse"), "pulse");
@@ -641,9 +644,16 @@ function Layout() {
     },
     [refreshConfig],
   );
+  // "Make it yours" (#2636): once on a white-label install, after any setup, replayable.
+  const brandWizard = useBrandWizardGate({
+    config,
+    setupOpen: showSetup || wizardReplay,
+    setupClosedHere: setupDismissed,
+    refreshConfig,
+  });
   const whatsNew = useWhatsNew({
     config,
-    wizardOpen: showSetup || wizardReplay || tourOpen || moreSetupOpen,
+    wizardOpen: showSetup || wizardReplay || tourOpen || moreSetupOpen || brandWizard.open,
     bundle: whatsNewBundleVersion(version.current),
     server: version.server,
     updateReady: version.updateReady,
@@ -767,6 +777,7 @@ function Layout() {
                 onNavigate={closeMobileDrawer}
                 onTour={() => setTourOpen(true)}
                 onMoreSetup={() => setMoreSetupOpen(true)}
+                onMakeItYours={brand.edition === "whitelabel" ? brandWizard.replay : undefined}
                 onWhatsNew={whatsNew.open}
                 whatsNewLabel={helpWhatsNew}
                 version={version.displayVersion}
@@ -1136,6 +1147,13 @@ function Layout() {
             setWizardReplay(true);
           }}
         />
+      )}
+      {brandWizard.open && (
+        <ChunkErrorBoundary>
+          <Suspense fallback={null}>
+            <BrandWizard onClose={brandWizard.close} />
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
       {/* Portalled to <body>; mounted on its first open and kept (#1294). */}
       <AskSidebar />

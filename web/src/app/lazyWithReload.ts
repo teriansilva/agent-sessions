@@ -29,7 +29,10 @@ function isChunkLoadError(e: unknown): boolean {
   );
 }
 
-export function lazyWithReload<T extends { default: ComponentType<unknown> }>(
+// `any` props, as React's own `lazy` takes them: the component keeps its real prop types (a lazy
+// overlay with an `onClose`), which `unknown` would erase.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function lazyWithReload<T extends { default: ComponentType<any> }>(
   factory: () => Promise<T>,
   key: string,
 ) {

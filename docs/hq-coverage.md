@@ -1085,6 +1085,7 @@ ai_review.thinking              P2
 analytics_consent               never  # consent is the operator's own act
 api_look                        P2
 auto_sort                       P2
+brand_wizard_seen               n/a  # "Make it yours" acknowledged (#2636), an onboarding flag
 clusters                        P2  # session clusters on/off, the agent tool, the interval; both directions (#1997)
 compose_default                 P2
 default_project                 n/a  # legacy onboarding prefill

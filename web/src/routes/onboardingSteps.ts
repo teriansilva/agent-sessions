@@ -5,13 +5,21 @@ import { settingsPath } from "./settingsTabs";
  *  contact, Connect HQ, a first project, the tour, launching a session) is listed by
  *  `MORE_SETUP`: each kept its own page. */
 export const WIZARD_STEPS = ["security", "agents", "ai", "workflow"] as const;
-export type Step = (typeof WIZARD_STEPS)[number];
+/** A white-label install's setup (#2636) adds "Your brand" right after Secure. */
+export const WHITELABEL_WIZARD_STEPS = ["security", "brand", "agents", "ai", "workflow"] as const;
+export type Step = (typeof WHITELABEL_WIZARD_STEPS)[number];
 export const STEP_LABEL: Record<Step, string> = {
   security: "Secure",
+  brand: "Your brand",
   agents: "Agents",
   ai: "AI",
   workflow: "First workflow",
 };
+
+/** The setup's steps in this edition. */
+export function wizardSteps(edition: string | undefined): readonly Step[] {
+  return edition === "whitelabel" ? WHITELABEL_WIZARD_STEPS : WIZARD_STEPS;
+}
 
 /** The steps that left the wizard, each with the page it lives on. `to: null` is the tour, which
  *  is an overlay of its own. One list: the overlay renders it and the tests walk it. */

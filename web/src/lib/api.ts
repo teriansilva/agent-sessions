@@ -2489,11 +2489,17 @@ export const api = {
   },
   /** First-run onboarding (#463): mark the wizard complete (or skipped) so it never shows
    *  again. Persists `onboarded: true` via the prefs store. CSRF-guarded. */
-  completeOnboarding: (whatsNewSeen?: string) =>
-    postJson<Record<string, unknown>>(
-      "/api/prefs",
-      whatsNewSeen ? { onboarded: true, whats_new_seen: whatsNewSeen } : { onboarded: true },
-    ),
+  completeOnboarding: (whatsNewSeen?: string, brandWizardSeen = false) =>
+    postJson<Record<string, unknown>>("/api/prefs", {
+      onboarded: true,
+      ...(whatsNewSeen ? { whats_new_seen: whatsNewSeen } : {}),
+      // A white-label install's setup carries the brand step (#2636): closing setup, by any way
+      // out, acknowledges "Make it yours" in the same write.
+      ...(brandWizardSeen ? { brand_wizard_seen: true } : {}),
+    }),
+  /** "Make it yours" (#2636): acknowledge the white-label wizard. The server keeps the first
+   *  acknowledgement's time. */
+  ackBrandWizard: () => postJson<Record<string, unknown>>("/api/prefs", { brand_wizard_seen: true }),
   /** Usage analytics (#1009): record the operator's decision. The response is the stored state. */
   setAnalyticsConsent: (value: boolean) =>
     postJson<{ analytics: AnalyticsState }>("/api/prefs", {
