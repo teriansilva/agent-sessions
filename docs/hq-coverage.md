@@ -1119,5 +1119,7 @@ term_font_family                P2
 term_font_size                  P2
 term_scheme                     P2
 theme                           P2
+ui_language                     P2
+ui_language_effective           n/a  # the browser reports the language `auto` resolved to (#2614)
 whats_new_seen                  n/a  # onboarding flag
 ```

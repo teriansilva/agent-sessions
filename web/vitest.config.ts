@@ -1,10 +1,12 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
+import { i18nCatalogs } from "./src/lib/i18n/catalogPlugin";
 
 // Unit + component tests (vitest + jsdom + RTL). The Playwright e2e specs in
 // e2e/ are excluded — they run via `npm run test:e2e`, not here.
 export default defineConfig({
-  plugins: [react()],
+  // Tests read the catalogs as the app ships them: compiled (#2614).
+  plugins: [i18nCatalogs(), react()],
   // Tests run as an unstamped build (#661) — the hook accepts an injected version where a
   // test needs a stamped one. The PWA plugin's virtual module doesn't exist under vitest,
   // so it resolves to a no-op stub.

@@ -29,6 +29,7 @@ import {
   lazyOnlyPackages,
   type Lockfile,
 } from "./src/pwaLazyChunks";
+import { i18nCatalogs } from "./src/lib/i18n/catalogPlugin";
 
 // #2114: packages only a lazy feature (Mermaid) needs. Their chunks are written under
 // LAZY_CHUNK_DIR, which the precache ignores (src/pwaLazyChunks.ts says why).
@@ -125,6 +126,8 @@ export default defineConfig({
     },
   },
   plugins: [
+    // The UI catalogs ship compiled (#2614): the message compiler stays at build time.
+    i18nCatalogs(),
     react(),
     VitePWA({
       registerType: "autoUpdate",

@@ -100,6 +100,9 @@ agent_sessions = [
     "static/*.js", "static/nightjar/*.css", "static/nightjar/fonts/*.woff2",
     # Calling HQ (#1397 P4): the hash-locked lock files `voice setup` installs from.
     "voice_locks/*.txt", "voice_locks/*.in",
+    # The UI languages (#2614): the shipped list and the catalogs the server renders from, copied
+    # from web/src/locales by web/scripts/emit-locales.mjs.
+    "locales/*.json", "locales/*/*.json",
 ]
 
 [tool.pytest.ini_options]

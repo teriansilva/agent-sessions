@@ -5,14 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && node scripts/emit-page-tokens.mjs && vite build && vite build --config vite.config.artifact-md.ts",
+    "build": "tsc -b && node scripts/emit-page-tokens.mjs && node scripts/emit-locales.mjs && vite build && vite build --config vite.config.artifact-md.ts",
     "build:connect": "vite build --config vite.config.connect.ts",
     "lint": "eslint .",
     "preview": "vite preview",
     "test:e2e": "playwright test",
     "visual": "playwright test e2e/visual.spec.ts --project=desktop",
     "test": "vitest run",
-    "emit:page-tokens": "node scripts/emit-page-tokens.mjs"
+    "emit:page-tokens": "node scripts/emit-page-tokens.mjs",
+    "emit:locales": "node scripts/emit-locales.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.0",
@@ -30,6 +31,8 @@
     "@dnd-kit/core": "6.3.1",
     "@dnd-kit/sortable": "10.0.0",
     "@lezer/highlight": "1.2.3",
+    "@lingui/core": "6.13.0",
+    "@lingui/react": "6.13.0",
     "@noble/curves": "^2.2.0",
     "@noble/hashes": "2.2.0",
     "@paulmillr/qr": "^0.2.1",
@@ -49,6 +52,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@lingui/message-utils": "6.13.0",
+    "@messageformat/parser": "5.2.0",
     "@playwright/test": "^1.60.0",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",

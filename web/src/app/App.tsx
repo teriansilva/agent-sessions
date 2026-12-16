@@ -53,6 +53,8 @@ import { TermSchemeProvider } from "../theme/TermSchemeProvider";
 import { ApiLookProvider } from "../theme/ApiLookProvider";
 import { TermSizeProvider } from "../theme/TermSizeProvider";
 import { ThemeProvider } from "../theme/ThemeProvider";
+import { LanguageProvider } from "../lib/i18n/LanguageProvider";
+import { retryIncompleteLanguage } from "../lib/i18n/runtime";
 import { MotionProvider } from "../theme/MotionProvider";
 import { useIsMobile } from "../lib/useIsMobile";
 import { SectionStateContext } from "./sectionState";
@@ -1218,8 +1220,13 @@ export default function App() {
       APP_BASENAME ? { basename: APP_BASENAME } : undefined,
     ),
   );
+  // A language whose catalogs loaded incompletely (offline, or gone after an upgrade) shows English
+  // for what's missing and is tried again on the next navigation (#2614).
+  useEffect(() => router.subscribe(retryIncompleteLanguage), [router]);
   return (
     <ConfigProvider>
+      {/* The UI language (#2614), above everything that renders text. */}
+      <LanguageProvider>
       {/* The product's identity (#2551 W1): the brand, the head and the tab's icon. */}
       <BrandFromConfig>
       {/* The engine roster (#853 P4): every agent-facing surface reads it; loaded once, above
@@ -1271,6 +1278,7 @@ export default function App() {
       </ThemeProvider>
       </EngineRosterProvider>
       </BrandFromConfig>
+      </LanguageProvider>
     </ConfigProvider>
   );
 }

@@ -2273,6 +2273,11 @@ export interface AppConfig {
   /** Usage analytics (#1009): the operator's decision, and whether this server allows it at all
    *  (`available` is false under `AGENT_SESSIONS_ANALYTICS=0`). Absent on an older server. */
   analytics?: AnalyticsState;
+  /** The instance's UI language (#2614): `auto` (follow the browser) or a shipped code. Absent on
+   *  older servers (English). */
+  ui_language?: string;
+  /** What the operator's app last resolved `auto` to, or null before any has reported. */
+  ui_language_effective?: string | null;
   /** Per-user UI theme id (dark|light); applied at load. Absent on older servers. */
   theme?: string;
   /** The primary HQ contact (#1525): a contact id from the roster (`GET /api/hq/contacts`), "random" (a

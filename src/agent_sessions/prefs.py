@@ -442,6 +442,58 @@ def set_theme(theme: str, path: Path | None = None) -> str:
     return _set("theme", coerce_theme(theme), path)
 
 
+def get_ui_language(path: Path | None = None) -> str:
+    """The instance's UI language (#2614): ``auto`` or a shipped code. Unset or invalid reads as
+    English, the strictly safer default for an install the installer never seeded (a fresh
+    install is seeded ``auto``, an upgrade ``en``)."""
+    from . import i18n
+
+    v = _load(path or _default_path()).get("ui_language")
+    return v if i18n.is_choice(v) else i18n.SOURCE
+
+
+def set_ui_language(value: object, path: Path | None = None) -> str:
+    """Persist the UI language; ``ValueError`` on anything but ``auto`` or a shipped code."""
+    from . import i18n
+
+    if not i18n.is_choice(value):
+        raise ValueError("unknown language")
+    return _set("ui_language", value, path)
+
+
+def seed_ui_language(value: str, path: Path | None = None) -> str:
+    """The installer's seed (#2614): write ``value`` only when no ``ui_language`` is stored, under
+    one lock, and return what is stored afterwards. A stored choice is never replaced."""
+    from . import i18n
+
+    if not i18n.is_choice(value):
+        raise ValueError("unknown language")
+    _absent = object()
+
+    def keep(stored: object) -> object:
+        return value if stored is _absent else stored
+
+    kept = _mutate("ui_language", keep, path, absent=_absent)
+    return kept if i18n.is_choice(kept) else i18n.SOURCE  # type: ignore[return-value]
+
+
+def get_ui_language_effective(path: Path | None = None) -> str | None:
+    """What the operator's signed-in app last resolved ``auto`` to (#2614), or ``None``."""
+    from . import i18n
+
+    v = _load(path or _default_path()).get("ui_language_effective")
+    return v if i18n.is_shipped(v) else None
+
+
+def set_ui_language_effective(value: object, path: Path | None = None) -> str:
+    """Record the app's resolved language; ``ValueError`` unless it is a shipped code."""
+    from . import i18n
+
+    if not i18n.is_shipped(value):
+        raise ValueError("unknown language")
+    return _set("ui_language_effective", value, path)
+
+
 def get_compose_default(path: Path | None = None) -> str:
     """The persisted compose-default mode (auto|open|collapsed), or the default when unset."""
     return coerce_compose_default(_load(path or _default_path()).get("compose_default"))

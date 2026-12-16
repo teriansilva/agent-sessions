@@ -1678,6 +1678,26 @@ prefs.get_onboarded() is None and prefs.set_onboarded(sys.argv[1] == "True")' "$
   fi
 }
 
+seed_ui_language() {
+  # The UI language (#2614). A fresh install starts at `auto` (the onboarding preselects the
+  # browser's language); an upgrade is pinned to English, so no running operator sees the UI
+  # switch language under them. Idempotent: only writes when the pref is unset, through the app's
+  # own prefs writer (same path rules as seed_onboarding above).
+  _py="$CURRENT/venv/bin/python"
+  [ -x "$_py" ] || return 0
+  _pref="$(sed -n 's/^AGENT_SESSIONS_PREFS=//p' "$ENVF" 2>/dev/null | tail -1)"
+  _pref="${_pref:-${AGENT_SESSIONS_PREFS:-}}"
+  _lang=en; [ "${FRESH:-0}" = 1 ] && _lang=auto
+  _seed='import sys
+from agent_sessions import prefs
+prefs.seed_ui_language(sys.argv[1])'
+  if [ -n "$_pref" ]; then
+    AGENT_SESSIONS_PREFS="$_pref" "$_py" -c "$_seed" "$_lang" 2>/dev/null || true
+  else
+    "$_py" -c "$_seed" "$_lang" 2>/dev/null || true
+  fi
+}
+
 main() {
   # Maintenance flags first: they act on an existing install and exit without building
   # anything (#612). A no-flag invocation falls straight through to the install path.
@@ -1733,6 +1753,7 @@ main() {
   # re-runs on every upgrade so newly-installed engines are picked up).
   "$CURRENT/venv/bin/agent-sessions" doctor --env "$ENVF" >/dev/null 2>&1 || true
   seed_onboarding            # #675: fresh install ⇒ show the setup wizard; upgrade ⇒ leave it
+  seed_ui_language           # #2614: fresh install ⇒ auto; upgrade ⇒ en (never switch under them)
   migrate_legacy_autoupdate  # retire the systemd timer → in-app setting BEFORE the service (re)starts
   manage_service "$prev_target"
   version="$("$CURRENT/venv/bin/agent-sessions" version 2>/dev/null || echo '?')"

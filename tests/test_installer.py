@@ -525,6 +525,18 @@ def test_install_sh_seeds_onboarding_pref():
     assert "get_onboarded() is None" in s
 
 
+def test_install_sh_seeds_the_ui_language():
+    # #2614: a fresh install starts at `auto` (the onboarding preselects the browser's language);
+    # an upgrade is pinned to English so no running operator sees the UI switch language. The
+    # seed goes through the app's own writer, which only writes when nothing is stored.
+    s = INSTALL_SH.read_text()
+    body = s[s.index("seed_ui_language() {") :]
+    body = body[: body.index("\n}\n")]
+    assert '_lang=en; [ "${FRESH:-0}" = 1 ] && _lang=auto' in body
+    assert "prefs.seed_ui_language(sys.argv[1])" in body
+    assert "\n  seed_ui_language " in s
+
+
 def test_install_sh_never_seeds_takeover_flag():
     # #434: AGENT_SESSIONS_TAKEOVER is an EXPERIMENTAL, staging-only flag. The installer must
     # never write it (so a fresh OR migrated customer install defaults to OFF) — an accidental
@@ -635,6 +647,8 @@ def test_installer_end_to_end(tmp_path):
     prefs_file = tmp_path / "prefs.json"
     assert prefs_file.exists(), "installer did not seed the onboarding pref"
     assert json.loads(prefs_file.read_text()).get("onboarded") is False
+    # #2614: and starts the UI language at `auto`.
+    assert json.loads(prefs_file.read_text()).get("ui_language") == "auto"
 
     # Env: 0600, holds the hash + secret, NO plaintext password persisted.
     envf = home / "env"
@@ -672,6 +686,12 @@ def test_installer_end_to_end(tmp_path):
     stubs["AGENT_SESSIONS_CODEX_BIN"].unlink()
     env.pop("AGENT_SESSIONS_CODEX_BIN")
 
+    # #2614: an install from before the language pref existed has none; the upgrade below must
+    # pin it to English rather than follow the browser.
+    seeded = json.loads(prefs_file.read_text())
+    seeded.pop("ui_language")
+    prefs_file.write_text(json.dumps(seeded))
+
     # Re-run = idempotent upgrade: keeps the env (no new password printed) and keeps the
     # prior release dir for rollback; `current` points at the new one.
     r2 = subprocess.run(
@@ -688,6 +708,7 @@ def test_installer_end_to_end(tmp_path):
     # #675: the re-run is an upgrade — it must NOT flip the already-seeded pref (only writes
     # when unset), so the fresh install's onboarded=false is preserved, not reset to true.
     assert json.loads(prefs_file.read_text()).get("onboarded") is False
+    assert json.loads(prefs_file.read_text()).get("ui_language") == "en"
 
 
 @pytest.mark.timeout(660)  # one install.sh run, bounded below by its own 600 s

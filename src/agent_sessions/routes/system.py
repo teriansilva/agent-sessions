@@ -23,6 +23,7 @@ from .. import (
     changelog_feed,
     engines,
     handoff,
+    i18n,
     mission_directions,
     mission_forge,
     missions,
@@ -110,6 +111,10 @@ def _preflight_prefs(payload: dict) -> None:
         raise bad("save session defaults separately from other preferences")
     if "theme" in payload and payload["theme"] not in prefs.THEMES:
         raise bad("unknown theme")
+    if "ui_language" in payload and not i18n.is_choice(payload["ui_language"]):
+        raise bad("unknown ui_language")
+    if "ui_language_effective" in payload and not i18n.is_shipped(payload["ui_language_effective"]):
+        raise bad("unknown ui_language_effective")
     if "agent_defaults" in payload:
         err = prefs.validate_agent_defaults_patch(payload["agent_defaults"])
         if err is not None:
@@ -789,6 +794,11 @@ def register(
                 # Per-user UI theme (#109). The SPA applies this at load so a non-default
                 # choice carries across devices; localStorage is the device cache.
                 "theme": prefs.get_theme(),
+                # The instance's UI language (#2614): `auto` | a shipped code, and what the
+                # operator's app last resolved `auto` to (null until one reports). The SPA
+                # applies it at load; localStorage only picks the first paint.
+                "ui_language": prefs.get_ui_language(),
+                "ui_language_effective": prefs.get_ui_language_effective(),
                 # What a NEW session starts with (#853 P4): the default engine (or null) and the
                 # permission-bypass default. Starting values only; the form may still differ.
                 "agent_defaults": prefs.get_agent_defaults(),
@@ -1018,6 +1028,22 @@ def register(
             if payload["theme"] not in prefs.THEMES:
                 raise HTTPException(status_code=422, detail="unknown theme")
             out["theme"] = prefs.set_theme(payload["theme"])
+        if "ui_language" in payload:
+            # The instance's UI language (#2614): `auto` or a shipped code.
+            try:
+                out["ui_language"] = prefs.set_ui_language(payload["ui_language"])
+            except ValueError:
+                raise HTTPException(status_code=422, detail="unknown ui_language") from None
+        if "ui_language_effective" in payload:
+            # What the operator's own signed-in app resolved `auto` to (#2614): the language of
+            # unattended work. Only this logged-in route writes it; public pages never report.
+            try:
+                out["ui_language_effective"] = prefs.set_ui_language_effective(
+                    payload["ui_language_effective"]
+                )
+            except ValueError:
+                detail = "unknown ui_language_effective"
+                raise HTTPException(status_code=422, detail=detail) from None
         if "agent_defaults" in payload:
             # #853 P4: the default engine + permission-bypass default for NEW sessions — and,
             # since #1215, the bypass grant mission launches take. A bypass change commits inside

@@ -2435,6 +2435,12 @@ export const api = {
   /** Persist the UI theme server-side (per-user, across devices). CSRF-guarded. */
   setTheme: (theme: string) =>
     postJson<{ theme: string }>("/api/prefs", { theme }),
+  /** The instance's UI language (#2614): `auto` or a shipped code. CSRF-guarded. */
+  setUiLanguage: (choice: string) =>
+    postJson<{ ui_language: string }>("/api/prefs", { ui_language: choice }),
+  /** What this signed-in app resolved `auto` to (#2614): the language unattended work uses. */
+  reportUiLanguage: (language: string) =>
+    postJson<{ ui_language_effective: string }>("/api/prefs", { ui_language_effective: language }),
   /** Persist the brand accent (#rrggbb) server-side, per-user (#211 Phase 2). CSRF-guarded. */
   setAccent: (accent: string) =>
     postJson<{ accent: string }>("/api/prefs", { accent }),

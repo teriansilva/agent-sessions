@@ -1,0 +1,1826 @@
+{
+ "en": [
+  {
+   "n": 0,
+   "category": "other",
+   "number": "0"
+  },
+  {
+   "n": 1,
+   "category": "one",
+   "number": "1"
+  },
+  {
+   "n": 2,
+   "category": "other",
+   "number": "2"
+  },
+  {
+   "n": 3,
+   "category": "other",
+   "number": "3"
+  },
+  {
+   "n": 4,
+   "category": "other",
+   "number": "4"
+  },
+  {
+   "n": 5,
+   "category": "other",
+   "number": "5"
+  },
+  {
+   "n": 10,
+   "category": "other",
+   "number": "10"
+  },
+  {
+   "n": 11,
+   "category": "other",
+   "number": "11"
+  },
+  {
+   "n": 12,
+   "category": "other",
+   "number": "12"
+  },
+  {
+   "n": 14,
+   "category": "other",
+   "number": "14"
+  },
+  {
+   "n": 21,
+   "category": "other",
+   "number": "21"
+  },
+  {
+   "n": 22,
+   "category": "other",
+   "number": "22"
+  },
+  {
+   "n": 25,
+   "category": "other",
+   "number": "25"
+  },
+  {
+   "n": 100,
+   "category": "other",
+   "number": "100"
+  },
+  {
+   "n": 101,
+   "category": "other",
+   "number": "101"
+  },
+  {
+   "n": 102,
+   "category": "other",
+   "number": "102"
+  },
+  {
+   "n": 112,
+   "category": "other",
+   "number": "112"
+  },
+  {
+   "n": 1000,
+   "category": "other",
+   "number": "1,000"
+  },
+  {
+   "n": 10000,
+   "category": "other",
+   "number": "10,000"
+  },
+  {
+   "n": 1000000,
+   "category": "other",
+   "number": "1,000,000"
+  },
+  {
+   "n": 1500000,
+   "category": "other",
+   "number": "1,500,000"
+  },
+  {
+   "n": 2000000,
+   "category": "other",
+   "number": "2,000,000"
+  },
+  {
+   "n": 0.5,
+   "category": "other",
+   "number": "0.5"
+  },
+  {
+   "n": 1.5,
+   "category": "other",
+   "number": "1.5"
+  },
+  {
+   "n": 2.5,
+   "category": "other",
+   "number": "2.5"
+  },
+  {
+   "n": 0.001,
+   "category": "other",
+   "number": "0.001"
+  },
+  {
+   "n": 0.0005,
+   "category": "other",
+   "number": "0.001"
+  },
+  {
+   "n": 1.0005,
+   "category": "other",
+   "number": "1.001"
+  },
+  {
+   "n": 1234.5678,
+   "category": "other",
+   "number": "1,234.568"
+  },
+  {
+   "n": 12345.6789,
+   "category": "other",
+   "number": "12,345.679"
+  }
+ ],
+ "de": [
+  {
+   "n": 0,
+   "category": "other",
+   "number": "0"
+  },
+  {
+   "n": 1,
+   "category": "one",
+   "number": "1"
+  },
+  {
+   "n": 2,
+   "category": "other",
+   "number": "2"
+  },
+  {
+   "n": 3,
+   "category": "other",
+   "number": "3"
+  },
+  {
+   "n": 4,
+   "category": "other",
+   "number": "4"
+  },
+  {
+   "n": 5,
+   "category": "other",
+   "number": "5"
+  },
+  {
+   "n": 10,
+   "category": "other",
+   "number": "10"
+  },
+  {
+   "n": 11,
+   "category": "other",
+   "number": "11"
+  },
+  {
+   "n": 12,
+   "category": "other",
+   "number": "12"
+  },
+  {
+   "n": 14,
+   "category": "other",
+   "number": "14"
+  },
+  {
+   "n": 21,
+   "category": "other",
+   "number": "21"
+  },
+  {
+   "n": 22,
+   "category": "other",
+   "number": "22"
+  },
+  {
+   "n": 25,
+   "category": "other",
+   "number": "25"
+  },
+  {
+   "n": 100,
+   "category": "other",
+   "number": "100"
+  },
+  {
+   "n": 101,
+   "category": "other",
+   "number": "101"
+  },
+  {
+   "n": 102,
+   "category": "other",
+   "number": "102"
+  },
+  {
+   "n": 112,
+   "category": "other",
+   "number": "112"
+  },
+  {
+   "n": 1000,
+   "category": "other",
+   "number": "1.000"
+  },
+  {
+   "n": 10000,
+   "category": "other",
+   "number": "10.000"
+  },
+  {
+   "n": 1000000,
+   "category": "other",
+   "number": "1.000.000"
+  },
+  {
+   "n": 1500000,
+   "category": "other",
+   "number": "1.500.000"
+  },
+  {
+   "n": 2000000,
+   "category": "other",
+   "number": "2.000.000"
+  },
+  {
+   "n": 0.5,
+   "category": "other",
+   "number": "0,5"
+  },
+  {
+   "n": 1.5,
+   "category": "other",
+   "number": "1,5"
+  },
+  {
+   "n": 2.5,
+   "category": "other",
+   "number": "2,5"
+  },
+  {
+   "n": 0.001,
+   "category": "other",
+   "number": "0,001"
+  },
+  {
+   "n": 0.0005,
+   "category": "other",
+   "number": "0,001"
+  },
+  {
+   "n": 1.0005,
+   "category": "other",
+   "number": "1,001"
+  },
+  {
+   "n": 1234.5678,
+   "category": "other",
+   "number": "1.234,568"
+  },
+  {
+   "n": 12345.6789,
+   "category": "other",
+   "number": "12.345,679"
+  }
+ ],
+ "fr": [
+  {
+   "n": 0,
+   "category": "one",
+   "number": "0"
+  },
+  {
+   "n": 1,
+   "category": "one",
+   "number": "1"
+  },
+  {
+   "n": 2,
+   "category": "other",
+   "number": "2"
+  },
+  {
+   "n": 3,
+   "category": "other",
+   "number": "3"
+  },
+  {
+   "n": 4,
+   "category": "other",
+   "number": "4"
+  },
+  {
+   "n": 5,
+   "category": "other",
+   "number": "5"
+  },
+  {
+   "n": 10,
+   "category": "other",
+   "number": "10"
+  },
+  {
+   "n": 11,
+   "category": "other",
+   "number": "11"
+  },
+  {
+   "n": 12,
+   "category": "other",
+   "number": "12"
+  },
+  {
+   "n": 14,
+   "category": "other",
+   "number": "14"
+  },
+  {
+   "n": 21,
+   "category": "other",
+   "number": "21"
+  },
+  {
+   "n": 22,
+   "category": "other",
+   "number": "22"
+  },
+  {
+   "n": 25,
+   "category": "other",
+   "number": "25"
+  },
+  {
+   "n": 100,
+   "category": "other",
+   "number": "100"
+  },
+  {
+   "n": 101,
+   "category": "other",
+   "number": "101"
+  },
+  {
+   "n": 102,
+   "category": "other",
+   "number": "102"
+  },
+  {
+   "n": 112,
+   "category": "other",
+   "number": "112"
+  },
+  {
+   "n": 1000,
+   "category": "other",
+   "number": "1 000"
+  },
+  {
+   "n": 10000,
+   "category": "other",
+   "number": "10 000"
+  },
+  {
+   "n": 1000000,
+   "category": "many",
+   "number": "1 000 000"
+  },
+  {
+   "n": 1500000,
+   "category": "other",
+   "number": "1 500 000"
+  },
+  {
+   "n": 2000000,
+   "category": "many",
+   "number": "2 000 000"
+  },
+  {
+   "n": 0.5,
+   "category": "one",
+   "number": "0,5"
+  },
+  {
+   "n": 1.5,
+   "category": "one",
+   "number": "1,5"
+  },
+  {
+   "n": 2.5,
+   "category": "other",
+   "number": "2,5"
+  },
+  {
+   "n": 0.001,
+   "category": "one",
+   "number": "0,001"
+  },
+  {
+   "n": 0.0005,
+   "category": "one",
+   "number": "0,001"
+  },
+  {
+   "n": 1.0005,
+   "category": "one",
+   "number": "1,001"
+  },
+  {
+   "n": 1234.5678,
+   "category": "other",
+   "number": "1 234,568"
+  },
+  {
+   "n": 12345.6789,
+   "category": "other",
+   "number": "12 345,679"
+  }
+ ],
+ "es": [
+  {
+   "n": 0,
+   "category": "other",
+   "number": "0"
+  },
+  {
+   "n": 1,
+   "category": "one",
+   "number": "1"
+  },
+  {
+   "n": 2,
+   "category": "other",
+   "number": "2"
+  },
+  {
+   "n": 3,
+   "category": "other",
+   "number": "3"
+  },
+  {
+   "n": 4,
+   "category": "other",
+   "number": "4"
+  },
+  {
+   "n": 5,
+   "category": "other",
+   "number": "5"
+  },
+  {
+   "n": 10,
+   "category": "other",
+   "number": "10"
+  },
+  {
+   "n": 11,
+   "category": "other",
+   "number": "11"
+  },
+  {
+   "n": 12,
+   "category": "other",
+   "number": "12"
+  },
+  {
+   "n": 14,
+   "category": "other",
+   "number": "14"
+  },
+  {
+   "n": 21,
+   "category": "other",
+   "number": "21"
+  },
+  {
+   "n": 22,
+   "category": "other",
+   "number": "22"
+  },
+  {
+   "n": 25,
+   "category": "other",
+   "number": "25"
+  },
+  {
+   "n": 100,
+   "category": "other",
+   "number": "100"
+  },
+  {
+   "n": 101,
+   "category": "other",
+   "number": "101"
+  },
+  {
+   "n": 102,
+   "category": "other",
+   "number": "102"
+  },
+  {
+   "n": 112,
+   "category": "other",
+   "number": "112"
+  },
+  {
+   "n": 1000,
+   "category": "other",
+   "number": "1000"
+  },
+  {
+   "n": 10000,
+   "category": "other",
+   "number": "10.000"
+  },
+  {
+   "n": 1000000,
+   "category": "many",
+   "number": "1.000.000"
+  },
+  {
+   "n": 1500000,
+   "category": "other",
+   "number": "1.500.000"
+  },
+  {
+   "n": 2000000,
+   "category": "many",
+   "number": "2.000.000"
+  },
+  {
+   "n": 0.5,
+   "category": "other",
+   "number": "0,5"
+  },
+  {
+   "n": 1.5,
+   "category": "other",
+   "number": "1,5"
+  },
+  {
+   "n": 2.5,
+   "category": "other",
+   "number": "2,5"
+  },
+  {
+   "n": 0.001,
+   "category": "other",
+   "number": "0,001"
+  },
+  {
+   "n": 0.0005,
+   "category": "other",
+   "number": "0,001"
+  },
+  {
+   "n": 1.0005,
+   "category": "other",
+   "number": "1,001"
+  },
+  {
+   "n": 1234.5678,
+   "category": "other",
+   "number": "1234,568"
+  },
+  {
+   "n": 12345.6789,
+   "category": "other",
+   "number": "12.345,679"
+  }
+ ],
+ "it": [
+  {
+   "n": 0,
+   "category": "other",
+   "number": "0"
+  },
+  {
+   "n": 1,
+   "category": "one",
+   "number": "1"
+  },
+  {
+   "n": 2,
+   "category": "other",
+   "number": "2"
+  },
+  {
+   "n": 3,
+   "category": "other",
+   "number": "3"
+  },
+  {
+   "n": 4,
+   "category": "other",
+   "number": "4"
+  },
+  {
+   "n": 5,
+   "category": "other",
+   "number": "5"
+  },
+  {
+   "n": 10,
+   "category": "other",
+   "number": "10"
+  },
+  {
+   "n": 11,
+   "category": "other",
+   "number": "11"
+  },
+  {
+   "n": 12,
+   "category": "other",
+   "number": "12"
+  },
+  {
+   "n": 14,
+   "category": "other",
+   "number": "14"
+  },
+  {
+   "n": 21,
+   "category": "other",
+   "number": "21"
+  },
+  {
+   "n": 22,
+   "category": "other",
+   "number": "22"
+  },
+  {
+   "n": 25,
+   "category": "other",
+   "number": "25"
+  },
+  {
+   "n": 100,
+   "category": "other",
+   "number": "100"
+  },
+  {
+   "n": 101,
+   "category": "other",
+   "number": "101"
+  },
+  {
+   "n": 102,
+   "category": "other",
+   "number": "102"
+  },
+  {
+   "n": 112,
+   "category": "other",
+   "number": "112"
+  },
+  {
+   "n": 1000,
+   "category": "other",
+   "number": "1000"
+  },
+  {
+   "n": 10000,
+   "category": "other",
+   "number": "10.000"
+  },
+  {
+   "n": 1000000,
+   "category": "many",
+   "number": "1.000.000"
+  },
+  {
+   "n": 1500000,
+   "category": "other",
+   "number": "1.500.000"
+  },
+  {
+   "n": 2000000,
+   "category": "many",
+   "number": "2.000.000"
+  },
+  {
+   "n": 0.5,
+   "category": "other",
+   "number": "0,5"
+  },
+  {
+   "n": 1.5,
+   "category": "other",
+   "number": "1,5"
+  },
+  {
+   "n": 2.5,
+   "category": "other",
+   "number": "2,5"
+  },
+  {
+   "n": 0.001,
+   "category": "other",
+   "number": "0,001"
+  },
+  {
+   "n": 0.0005,
+   "category": "other",
+   "number": "0,001"
+  },
+  {
+   "n": 1.0005,
+   "category": "other",
+   "number": "1,001"
+  },
+  {
+   "n": 1234.5678,
+   "category": "other",
+   "number": "1234,568"
+  },
+  {
+   "n": 12345.6789,
+   "category": "other",
+   "number": "12.345,679"
+  }
+ ],
+ "pt-BR": [
+  {
+   "n": 0,
+   "category": "one",
+   "number": "0"
+  },
+  {
+   "n": 1,
+   "category": "one",
+   "number": "1"
+  },
+  {
+   "n": 2,
+   "category": "other",
+   "number": "2"
+  },
+  {
+   "n": 3,
+   "category": "other",
+   "number": "3"
+  },
+  {
+   "n": 4,
+   "category": "other",
+   "number": "4"
+  },
+  {
+   "n": 5,
+   "category": "other",
+   "number": "5"
+  },
+  {
+   "n": 10,
+   "category": "other",
+   "number": "10"
+  },
+  {
+   "n": 11,
+   "category": "other",
+   "number": "11"
+  },
+  {
+   "n": 12,
+   "category": "other",
+   "number": "12"
+  },
+  {
+   "n": 14,
+   "category": "other",
+   "number": "14"
+  },
+  {
+   "n": 21,
+   "category": "other",
+   "number": "21"
+  },
+  {
+   "n": 22,
+   "category": "other",
+   "number": "22"
+  },
+  {
+   "n": 25,
+   "category": "other",
+   "number": "25"
+  },
+  {
+   "n": 100,
+   "category": "other",
+   "number": "100"
+  },
+  {
+   "n": 101,
+   "category": "other",
+   "number": "101"
+  },
+  {
+   "n": 102,
+   "category": "other",
+   "number": "102"
+  },
+  {
+   "n": 112,
+   "category": "other",
+   "number": "112"
+  },
+  {
+   "n": 1000,
+   "category": "other",
+   "number": "1.000"
+  },
+  {
+   "n": 10000,
+   "category": "other",
+   "number": "10.000"
+  },
+  {
+   "n": 1000000,
+   "category": "many",
+   "number": "1.000.000"
+  },
+  {
+   "n": 1500000,
+   "category": "other",
+   "number": "1.500.000"
+  },
+  {
+   "n": 2000000,
+   "category": "many",
+   "number": "2.000.000"
+  },
+  {
+   "n": 0.5,
+   "category": "one",
+   "number": "0,5"
+  },
+  {
+   "n": 1.5,
+   "category": "one",
+   "number": "1,5"
+  },
+  {
+   "n": 2.5,
+   "category": "other",
+   "number": "2,5"
+  },
+  {
+   "n": 0.001,
+   "category": "one",
+   "number": "0,001"
+  },
+  {
+   "n": 0.0005,
+   "category": "one",
+   "number": "0,001"
+  },
+  {
+   "n": 1.0005,
+   "category": "one",
+   "number": "1,001"
+  },
+  {
+   "n": 1234.5678,
+   "category": "other",
+   "number": "1.234,568"
+  },
+  {
+   "n": 12345.6789,
+   "category": "other",
+   "number": "12.345,679"
+  }
+ ],
+ "nl": [
+  {
+   "n": 0,
+   "category": "other",
+   "number": "0"
+  },
+  {
+   "n": 1,
+   "category": "one",
+   "number": "1"
+  },
+  {
+   "n": 2,
+   "category": "other",
+   "number": "2"
+  },
+  {
+   "n": 3,
+   "category": "other",
+   "number": "3"
+  },
+  {
+   "n": 4,
+   "category": "other",
+   "number": "4"
+  },
+  {
+   "n": 5,
+   "category": "other",
+   "number": "5"
+  },
+  {
+   "n": 10,
+   "category": "other",
+   "number": "10"
+  },
+  {
+   "n": 11,
+   "category": "other",
+   "number": "11"
+  },
+  {
+   "n": 12,
+   "category": "other",
+   "number": "12"
+  },
+  {
+   "n": 14,
+   "category": "other",
+   "number": "14"
+  },
+  {
+   "n": 21,
+   "category": "other",
+   "number": "21"
+  },
+  {
+   "n": 22,
+   "category": "other",
+   "number": "22"
+  },
+  {
+   "n": 25,
+   "category": "other",
+   "number": "25"
+  },
+  {
+   "n": 100,
+   "category": "other",
+   "number": "100"
+  },
+  {
+   "n": 101,
+   "category": "other",
+   "number": "101"
+  },
+  {
+   "n": 102,
+   "category": "other",
+   "number": "102"
+  },
+  {
+   "n": 112,
+   "category": "other",
+   "number": "112"
+  },
+  {
+   "n": 1000,
+   "category": "other",
+   "number": "1.000"
+  },
+  {
+   "n": 10000,
+   "category": "other",
+   "number": "10.000"
+  },
+  {
+   "n": 1000000,
+   "category": "other",
+   "number": "1.000.000"
+  },
+  {
+   "n": 1500000,
+   "category": "other",
+   "number": "1.500.000"
+  },
+  {
+   "n": 2000000,
+   "category": "other",
+   "number": "2.000.000"
+  },
+  {
+   "n": 0.5,
+   "category": "other",
+   "number": "0,5"
+  },
+  {
+   "n": 1.5,
+   "category": "other",
+   "number": "1,5"
+  },
+  {
+   "n": 2.5,
+   "category": "other",
+   "number": "2,5"
+  },
+  {
+   "n": 0.001,
+   "category": "other",
+   "number": "0,001"
+  },
+  {
+   "n": 0.0005,
+   "category": "other",
+   "number": "0,001"
+  },
+  {
+   "n": 1.0005,
+   "category": "other",
+   "number": "1,001"
+  },
+  {
+   "n": 1234.5678,
+   "category": "other",
+   "number": "1.234,568"
+  },
+  {
+   "n": 12345.6789,
+   "category": "other",
+   "number": "12.345,679"
+  }
+ ],
+ "pl": [
+  {
+   "n": 0,
+   "category": "many",
+   "number": "0"
+  },
+  {
+   "n": 1,
+   "category": "one",
+   "number": "1"
+  },
+  {
+   "n": 2,
+   "category": "few",
+   "number": "2"
+  },
+  {
+   "n": 3,
+   "category": "few",
+   "number": "3"
+  },
+  {
+   "n": 4,
+   "category": "few",
+   "number": "4"
+  },
+  {
+   "n": 5,
+   "category": "many",
+   "number": "5"
+  },
+  {
+   "n": 10,
+   "category": "many",
+   "number": "10"
+  },
+  {
+   "n": 11,
+   "category": "many",
+   "number": "11"
+  },
+  {
+   "n": 12,
+   "category": "many",
+   "number": "12"
+  },
+  {
+   "n": 14,
+   "category": "many",
+   "number": "14"
+  },
+  {
+   "n": 21,
+   "category": "many",
+   "number": "21"
+  },
+  {
+   "n": 22,
+   "category": "few",
+   "number": "22"
+  },
+  {
+   "n": 25,
+   "category": "many",
+   "number": "25"
+  },
+  {
+   "n": 100,
+   "category": "many",
+   "number": "100"
+  },
+  {
+   "n": 101,
+   "category": "many",
+   "number": "101"
+  },
+  {
+   "n": 102,
+   "category": "few",
+   "number": "102"
+  },
+  {
+   "n": 112,
+   "category": "many",
+   "number": "112"
+  },
+  {
+   "n": 1000,
+   "category": "many",
+   "number": "1000"
+  },
+  {
+   "n": 10000,
+   "category": "many",
+   "number": "10 000"
+  },
+  {
+   "n": 1000000,
+   "category": "many",
+   "number": "1 000 000"
+  },
+  {
+   "n": 1500000,
+   "category": "many",
+   "number": "1 500 000"
+  },
+  {
+   "n": 2000000,
+   "category": "many",
+   "number": "2 000 000"
+  },
+  {
+   "n": 0.5,
+   "category": "other",
+   "number": "0,5"
+  },
+  {
+   "n": 1.5,
+   "category": "other",
+   "number": "1,5"
+  },
+  {
+   "n": 2.5,
+   "category": "other",
+   "number": "2,5"
+  },
+  {
+   "n": 0.001,
+   "category": "other",
+   "number": "0,001"
+  },
+  {
+   "n": 0.0005,
+   "category": "other",
+   "number": "0,001"
+  },
+  {
+   "n": 1.0005,
+   "category": "other",
+   "number": "1,001"
+  },
+  {
+   "n": 1234.5678,
+   "category": "other",
+   "number": "1234,568"
+  },
+  {
+   "n": 12345.6789,
+   "category": "other",
+   "number": "12 345,679"
+  }
+ ],
+ "tr": [
+  {
+   "n": 0,
+   "category": "other",
+   "number": "0"
+  },
+  {
+   "n": 1,
+   "category": "one",
+   "number": "1"
+  },
+  {
+   "n": 2,
+   "category": "other",
+   "number": "2"
+  },
+  {
+   "n": 3,
+   "category": "other",
+   "number": "3"
+  },
+  {
+   "n": 4,
+   "category": "other",
+   "number": "4"
+  },
+  {
+   "n": 5,
+   "category": "other",
+   "number": "5"
+  },
+  {
+   "n": 10,
+   "category": "other",
+   "number": "10"
+  },
+  {
+   "n": 11,
+   "category": "other",
+   "number": "11"
+  },
+  {
+   "n": 12,
+   "category": "other",
+   "number": "12"
+  },
+  {
+   "n": 14,
+   "category": "other",
+   "number": "14"
+  },
+  {
+   "n": 21,
+   "category": "other",
+   "number": "21"
+  },
+  {
+   "n": 22,
+   "category": "other",
+   "number": "22"
+  },
+  {
+   "n": 25,
+   "category": "other",
+   "number": "25"
+  },
+  {
+   "n": 100,
+   "category": "other",
+   "number": "100"
+  },
+  {
+   "n": 101,
+   "category": "other",
+   "number": "101"
+  },
+  {
+   "n": 102,
+   "category": "other",
+   "number": "102"
+  },
+  {
+   "n": 112,
+   "category": "other",
+   "number": "112"
+  },
+  {
+   "n": 1000,
+   "category": "other",
+   "number": "1.000"
+  },
+  {
+   "n": 10000,
+   "category": "other",
+   "number": "10.000"
+  },
+  {
+   "n": 1000000,
+   "category": "other",
+   "number": "1.000.000"
+  },
+  {
+   "n": 1500000,
+   "category": "other",
+   "number": "1.500.000"
+  },
+  {
+   "n": 2000000,
+   "category": "other",
+   "number": "2.000.000"
+  },
+  {
+   "n": 0.5,
+   "category": "other",
+   "number": "0,5"
+  },
+  {
+   "n": 1.5,
+   "category": "other",
+   "number": "1,5"
+  },
+  {
+   "n": 2.5,
+   "category": "other",
+   "number": "2,5"
+  },
+  {
+   "n": 0.001,
+   "category": "other",
+   "number": "0,001"
+  },
+  {
+   "n": 0.0005,
+   "category": "other",
+   "number": "0,001"
+  },
+  {
+   "n": 1.0005,
+   "category": "other",
+   "number": "1,001"
+  },
+  {
+   "n": 1234.5678,
+   "category": "other",
+   "number": "1.234,568"
+  },
+  {
+   "n": 12345.6789,
+   "category": "other",
+   "number": "12.345,679"
+  }
+ ],
+ "ja": [
+  {
+   "n": 0,
+   "category": "other",
+   "number": "0"
+  },
+  {
+   "n": 1,
+   "category": "other",
+   "number": "1"
+  },
+  {
+   "n": 2,
+   "category": "other",
+   "number": "2"
+  },
+  {
+   "n": 3,
+   "category": "other",
+   "number": "3"
+  },
+  {
+   "n": 4,
+   "category": "other",
+   "number": "4"
+  },
+  {
+   "n": 5,
+   "category": "other",
+   "number": "5"
+  },
+  {
+   "n": 10,
+   "category": "other",
+   "number": "10"
+  },
+  {
+   "n": 11,
+   "category": "other",
+   "number": "11"
+  },
+  {
+   "n": 12,
+   "category": "other",
+   "number": "12"
+  },
+  {
+   "n": 14,
+   "category": "other",
+   "number": "14"
+  },
+  {
+   "n": 21,
+   "category": "other",
+   "number": "21"
+  },
+  {
+   "n": 22,
+   "category": "other",
+   "number": "22"
+  },
+  {
+   "n": 25,
+   "category": "other",
+   "number": "25"
+  },
+  {
+   "n": 100,
+   "category": "other",
+   "number": "100"
+  },
+  {
+   "n": 101,
+   "category": "other",
+   "number": "101"
+  },
+  {
+   "n": 102,
+   "category": "other",
+   "number": "102"
+  },
+  {
+   "n": 112,
+   "category": "other",
+   "number": "112"
+  },
+  {
+   "n": 1000,
+   "category": "other",
+   "number": "1,000"
+  },
+  {
+   "n": 10000,
+   "category": "other",
+   "number": "10,000"
+  },
+  {
+   "n": 1000000,
+   "category": "other",
+   "number": "1,000,000"
+  },
+  {
+   "n": 1500000,
+   "category": "other",
+   "number": "1,500,000"
+  },
+  {
+   "n": 2000000,
+   "category": "other",
+   "number": "2,000,000"
+  },
+  {
+   "n": 0.5,
+   "category": "other",
+   "number": "0.5"
+  },
+  {
+   "n": 1.5,
+   "category": "other",
+   "number": "1.5"
+  },
+  {
+   "n": 2.5,
+   "category": "other",
+   "number": "2.5"
+  },
+  {
+   "n": 0.001,
+   "category": "other",
+   "number": "0.001"
+  },
+  {
+   "n": 0.0005,
+   "category": "other",
+   "number": "0.001"
+  },
+  {
+   "n": 1.0005,
+   "category": "other",
+   "number": "1.001"
+  },
+  {
+   "n": 1234.5678,
+   "category": "other",
+   "number": "1,234.568"
+  },
+  {
+   "n": 12345.6789,
+   "category": "other",
+   "number": "12,345.679"
+  }
+ ],
+ "zh": [
+  {
+   "n": 0,
+   "category": "other",
+   "number": "0"
+  },
+  {
+   "n": 1,
+   "category": "other",
+   "number": "1"
+  },
+  {
+   "n": 2,
+   "category": "other",
+   "number": "2"
+  },
+  {
+   "n": 3,
+   "category": "other",
+   "number": "3"
+  },
+  {
+   "n": 4,
+   "category": "other",
+   "number": "4"
+  },
+  {
+   "n": 5,
+   "category": "other",
+   "number": "5"
+  },
+  {
+   "n": 10,
+   "category": "other",
+   "number": "10"
+  },
+  {
+   "n": 11,
+   "category": "other",
+   "number": "11"
+  },
+  {
+   "n": 12,
+   "category": "other",
+   "number": "12"
+  },
+  {
+   "n": 14,
+   "category": "other",
+   "number": "14"
+  },
+  {
+   "n": 21,
+   "category": "other",
+   "number": "21"
+  },
+  {
+   "n": 22,
+   "category": "other",
+   "number": "22"
+  },
+  {
+   "n": 25,
+   "category": "other",
+   "number": "25"
+  },
+  {
+   "n": 100,
+   "category": "other",
+   "number": "100"
+  },
+  {
+   "n": 101,
+   "category": "other",
+   "number": "101"
+  },
+  {
+   "n": 102,
+   "category": "other",
+   "number": "102"
+  },
+  {
+   "n": 112,
+   "category": "other",
+   "number": "112"
+  },
+  {
+   "n": 1000,
+   "category": "other",
+   "number": "1,000"
+  },
+  {
+   "n": 10000,
+   "category": "other",
+   "number": "10,000"
+  },
+  {
+   "n": 1000000,
+   "category": "other",
+   "number": "1,000,000"
+  },
+  {
+   "n": 1500000,
+   "category": "other",
+   "number": "1,500,000"
+  },
+  {
+   "n": 2000000,
+   "category": "other",
+   "number": "2,000,000"
+  },
+  {
+   "n": 0.5,
+   "category": "other",
+   "number": "0.5"
+  },
+  {
+   "n": 1.5,
+   "category": "other",
+   "number": "1.5"
+  },
+  {
+   "n": 2.5,
+   "category": "other",
+   "number": "2.5"
+  },
+  {
+   "n": 0.001,
+   "category": "other",
+   "number": "0.001"
+  },
+  {
+   "n": 0.0005,
+   "category": "other",
+   "number": "0.001"
+  },
+  {
+   "n": 1.0005,
+   "category": "other",
+   "number": "1.001"
+  },
+  {
+   "n": 1234.5678,
+   "category": "other",
+   "number": "1,234.568"
+  },
+  {
+   "n": 12345.6789,
+   "category": "other",
+   "number": "12,345.679"
+  }
+ ],
+ "ko": [
+  {
+   "n": 0,
+   "category": "other",
+   "number": "0"
+  },
+  {
+   "n": 1,
+   "category": "other",
+   "number": "1"
+  },
+  {
+   "n": 2,
+   "category": "other",
+   "number": "2"
+  },
+  {
+   "n": 3,
+   "category": "other",
+   "number": "3"
+  },
+  {
+   "n": 4,
+   "category": "other",
+   "number": "4"
+  },
+  {
+   "n": 5,
+   "category": "other",
+   "number": "5"
+  },
+  {
+   "n": 10,
+   "category": "other",
+   "number": "10"
+  },
+  {
+   "n": 11,
+   "category": "other",
+   "number": "11"
+  },
+  {
+   "n": 12,
+   "category": "other",
+   "number": "12"
+  },
+  {
+   "n": 14,
+   "category": "other",
+   "number": "14"
+  },
+  {
+   "n": 21,
+   "category": "other",
+   "number": "21"
+  },
+  {
+   "n": 22,
+   "category": "other",
+   "number": "22"
+  },
+  {
+   "n": 25,
+   "category": "other",
+   "number": "25"
+  },
+  {
+   "n": 100,
+   "category": "other",
+   "number": "100"
+  },
+  {
+   "n": 101,
+   "category": "other",
+   "number": "101"
+  },
+  {
+   "n": 102,
+   "category": "other",
+   "number": "102"
+  },
+  {
+   "n": 112,
+   "category": "other",
+   "number": "112"
+  },
+  {
+   "n": 1000,
+   "category": "other",
+   "number": "1,000"
+  },
+  {
+   "n": 10000,
+   "category": "other",
+   "number": "10,000"
+  },
+  {
+   "n": 1000000,
+   "category": "other",
+   "number": "1,000,000"
+  },
+  {
+   "n": 1500000,
+   "category": "other",
+   "number": "1,500,000"
+  },
+  {
+   "n": 2000000,
+   "category": "other",
+   "number": "2,000,000"
+  },
+  {
+   "n": 0.5,
+   "category": "other",
+   "number": "0.5"
+  },
+  {
+   "n": 1.5,
+   "category": "other",
+   "number": "1.5"
+  },
+  {
+   "n": 2.5,
+   "category": "other",
+   "number": "2.5"
+  },
+  {
+   "n": 0.001,
+   "category": "other",
+   "number": "0.001"
+  },
+  {
+   "n": 0.0005,
+   "category": "other",
+   "number": "0.001"
+  },
+  {
+   "n": 1.0005,
+   "category": "other",
+   "number": "1.001"
+  },
+  {
+   "n": 1234.5678,
+   "category": "other",
+   "number": "1,234.568"
+  },
+  {
+   "n": 12345.6789,
+   "category": "other",
+   "number": "12,345.679"
+  }
+ ]
+}

@@ -49,6 +49,7 @@ from . import (
     hq_dispatch,
     hq_report_broker,
     hq_tasks,
+    i18n,
     lineage_attribution,
     mcp_updates,
     memory,
@@ -165,6 +166,11 @@ _HERE = Path(__file__).parent
 _TEMPLATES = brand_html.BrandedTemplates(directory=str(_HERE / "templates"))
 # Server pages read the brand snapshot as `brand()` (#2551 W0): a call, so a later save is seen.
 _TEMPLATES.env.globals["brand"] = brand.current
+# …and their language as `page_lang(request)` (#2614): the operator's explicit choice, else the
+# visitor's Accept-Language among the shipped languages, else English.
+_TEMPLATES.env.globals["page_lang"] = lambda request: i18n.page_language(
+    request.headers.get("accept-language")
+)
 _STATIC = _HERE / "static"
 #: Requests the roster middleware does not pin (#2413): the two static mounts and the liveness
 #: probes, none of which reads engine state. Exact paths and mount prefixes only.

@@ -9,6 +9,7 @@ import { initSWUpdates } from "./app/swUpdate";
 import { HandoffStub } from "./components/links/HandoffStub";
 import { isStandalone, peekBootEntry } from "./lib/bootEntry";
 import { offerLink } from "./lib/linkHandoff";
+import { bootLanguage } from "./lib/i18n/boot";
 
 // Re-apply the device-cached theme, accent and motion mode in case the inline pre-paint script in
 // index.html was stripped (e.g. a strict CSP). No-op when it already ran (same values).
@@ -20,13 +21,19 @@ bootMotion();
 // (vite.config sets injectRegister: null) so a long-lived tab actually notices releases.
 void initSWUpdates();
 
+// The UI language (#2614): `<html lang>` from the device cache, and a cached non-English language
+// loaded before the first render (bounded), so the app doesn't paint in English first.
+const languageReady = bootLanguage();
+
 const root = createRoot(document.getElementById("root")!);
-const renderApp = () =>
+const paintApp = () =>
   root.render(
     <StrictMode>
       <App />
     </StrictMode>,
   );
+// English (the default, and every test) renders synchronously, as before.
+const renderApp = () => (languageReady ? void languageReady.then(paintApp) : paintApp());
 
 // A tab opened ON a session or mission link first offers it to a BattleLab tab that is already
 // open (#1232), and becomes a short "opened there" page when one takes it. The installed app
