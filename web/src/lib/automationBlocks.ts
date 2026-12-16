@@ -9,6 +9,7 @@ import {
   specialistPath,
   webhookPath,
 } from "./routes";
+import { formatDate } from "./i18n/format";
 import type { Automation, AutomationBlock, AutomationMadeFrom } from "../types/automations";
 
 /** Where a block is opened. `null` for a plain folder: it has no page of its own. */
@@ -32,7 +33,7 @@ export function blockPath(b: AutomationBlock): string | null {
 }
 
 export function madeFromWords(m: AutomationMadeFrom): string {
-  const day = new Date(m.at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const day = formatDate(m.at * 1000, { day: "numeric", month: "short", year: "numeric" });
   return `the workflow gallery item “${m.title}”, on ${day}`;
 }
 

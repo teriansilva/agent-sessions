@@ -1,4 +1,4 @@
-/** "Used by N automations" on a prompt template's editor (#2653).
+/** The automations that send a prompt template, named on its editor (#2653).
  *
  *  An automation pins the template it sends (its text and its saved revision). After a save, that
  *  automation refuses its next run and asks for approval again, showing the new text. That is the
@@ -11,6 +11,7 @@ import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
 import { automationPath } from "../../lib/routes";
 import { automationsUsing } from "../../lib/automationBlocks";
+import { formatNumber } from "../../lib/i18n/format";
 import type { Automation } from "../../types/automations";
 import styles from "../../routes/Templates.module.css";
 
@@ -34,9 +35,9 @@ export function TemplateUsedBy({ templateId }: { templateId: string }) {
   if (!users.length) return null;
   return (
     <div className={styles.usedBy} role="note" data-testid="template-used-by">
-      <strong>{users.length === 1 ? "Used by 1 automation" : `Used by ${users.length} automations`}</strong>
+      <strong>Automations that send this template: {formatNumber(users.length)}</strong>
       <span>
-        After you save a change, {users.length === 1 ? "it waits" : "each waits"} for your approval before its next run. It shows
+        After you save a change, every automation listed here waits for your approval before its next run. It shows
         you the new text and you approve it there.
       </span>
       <span className={styles.usedByLinks}>

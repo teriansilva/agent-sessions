@@ -45,7 +45,7 @@ describe("TemplateUsedBy (#2653)", () => {
       </MemoryRouter>,
     );
     const note = await screen.findByTestId("template-used-by");
-    expect(note.textContent).toContain("Used by 2 automations");
+    expect(note.textContent).toContain("Automations that send this template: 2");
     expect(note.textContent).toContain("approval before its next run");
     expect(screen.getByRole("link", { name: "Automation a" }).getAttribute("href")).toBe("/mission/automations/a");
   });

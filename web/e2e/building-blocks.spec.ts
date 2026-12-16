@@ -160,7 +160,7 @@ test("the prompt template's editor names the automation a save will hold up, and
   await page.goto(`/templates/${TEMPLATE.id}`);
   const note = page.getByTestId("template-used-by");
   await expect(note).toBeVisible();
-  await expect(note).toContainText("Used by 1 automation");
+  await expect(note).toContainText("Automations that send this template: 1");
   await expect(note).toContainText("waits for your approval before its next run");
   const link = note.getByRole("link", { name: "Keep a report up to date" });
   await expect(link).toHaveAttribute("href", automationPath("a1"));
