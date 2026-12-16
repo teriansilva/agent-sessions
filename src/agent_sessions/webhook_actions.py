@@ -143,6 +143,13 @@ async def _handle_once(
         )
         if got:
             automation_queue.wake()
+    if config["action"]["kind"] == "plugin":
+        from .actions import plugins as _plugins
+
+        if _plugins.wake_only(config["action"], payload):
+            # A WAKE-ONLY EVENT (#2221 P3), whatever the trigger's own conditions say about it:
+            # it never reaches the admission, so it can start nothing.
+            return await _wake_only(aid, config, payload, source, fp, label)
     if not webhook_events.matches(config["trigger"].get("when") or [], payload):
         if item is not None:
             # An event it doesn't act on still says its item closed or reopened (#2481).
@@ -203,6 +210,13 @@ async def _handle_once(
     )
     if res.get("stale_config"):
         return True
+    busy = res.get("sortie") or {}
+    if busy.get("state") == "busy":
+        # An event for an item whose run is going (#2221 P3): no second run, and that run's
+        # mission reads its evidence again.
+        from . import mission_sorties
+
+        mission_sorties.wake(busy.get("mission_id"))
     # THE ADMISSION COMMITTED: start it first. Anything after is display.
     run = res.get("run")
     if run is not None and run["state"] == "dispatching":
@@ -213,6 +227,42 @@ async def _handle_once(
         automation_queue.queued()
         automation_queue.wake()
     await _note(aid, label, res.get("reason") or "started")
+    return False
+
+
+WOKE = "woke the run going for this item; started nothing"
+WAKE_NONE = "a wake-only event, and no run is going for this item; started nothing"
+
+
+async def _wake_only(
+    aid: str, config: dict, payload: dict, source: str, fp: str, label: str
+) -> bool:
+    """A delivery its action's `wake_when` holds for: wake the run going for its item, if one is.
+    It claims nothing, counts nothing and starts nothing; it is in the history once."""
+    from . import mission_sorties
+    from .actions import plugins
+
+    which, said = "", WAKE_NONE
+    try:
+        delivered = webhook_events.extract(model.mapping_of(config["action"]), payload)
+        about = await asyncio.to_thread(plugins.admission, config["action"], delivered)
+    except (webhook_events.ValueRejected, model.AutomationError) as e:
+        # Not a refused run: a wake-only event that names no item of this automation is nothing.
+        about, said = None, f"a wake-only event that names no item ({e}); started nothing"
+    if about is not None:
+        which = about["label"]
+        got = await asyncio.to_thread(mission_sorties.wake_item, aid, about["item"])
+        if got != "none":
+            said = WOKE
+    await asyncio.to_thread(
+        store.record_ignored,
+        aid,
+        slot=f"ignored:{fp}",
+        reason=said,
+        inputs={"event": label, **({"item": which} if which else {})},
+        source=source,
+    )
+    await _note(aid, label, said)
     return False
 
 

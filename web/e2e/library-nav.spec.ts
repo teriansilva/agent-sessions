@@ -1,8 +1,8 @@
-/** Library: Prompt Templates, Skills, Specialists, Playbooks, Memory and Tools, under one section.
+/** Library: Prompt Templates, Skills, Specialists, Playbooks, Memory, Reports and Tools, under one section.
  *  The public gallery is a view inside Skills and Playbooks, not an entry of its own (#1440).
  *
  *  Library is a split control like Sessions: the label goes to Templates (its first child), and
- *  its chevron opens a menu naming all six. Automations live under Workflows since #2626 (see
+ *  its chevron opens a menu naming all seven. Automations live under Workflows since #2626 (see
  *  `workflows-nav.spec.ts`) and kept their `/mission/...` URL, so on their routes WORKFLOWS is the
  *  section that lights up, not Missions and not Library.
  *  Checklists were removed (#1653): both of their old addresses land on Playbooks. A real browser, because
@@ -41,7 +41,7 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test("Library names its six entries; Automations light Workflows, not Missions; HQ has its own menu", async ({
+test("Library names its seven entries; Automations light Workflows, not Missions; HQ has its own menu", async ({
   page,
 }) => {
   await page.goto(MISSION_PATH);
@@ -55,6 +55,7 @@ test("Library names its six entries; Automations light Workflows, not Missions; 
     "Specialists",
     "Playbooks",
     "Memory",
+    "Reports",
     "Tools",
   ]);
   await page.keyboard.press("Escape");

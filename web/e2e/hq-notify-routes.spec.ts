@@ -420,11 +420,36 @@ test("Matrix: a room that changed since the page read it is refused in the serve
   await n.getByTestId("connector-notify-enabled").check();
   await roomCard(n, "#ops:example.org").getByRole("radio").check();
   await n.getByRole("checkbox", { name: /6 people in #ops:example.org will read/ }).check();
+    const reads = srv.roomReads;
+  // What the server reads now: a seventh person joined.
+  srv.rooms = FACTS.map((f) => (f.id === "!ops:example.org" ? { ...f, members: 7 } : f));
   await n.getByTestId("connector-notify-save").click();
   await expect(n.getByTestId("connector-notify-error")).toContainText(
     "That room has 7 people in it now.",
   );
   expect(srv.inst.notify.enabled).toBe(false);
+  // The page reads the rooms again by itself, drops the old tick and asks about the new count.
+  await expect.poll(() => srv.roomReads).toBe(reads + 1);
+  await expect(roomCard(n, "#ops:example.org")).toContainText("7 people · not encrypted");
+  const again = n.getByRole("checkbox", { name: /7 people in #ops:example.org will read/ });
+  await expect(again).not.toBeChecked();
+  await expect(n.getByTestId("connector-notify-save")).toBeDisabled();
+  srv.refuse = null;
+  await again.check();
+  await n.getByTestId("connector-notify-save").click();
+  await expect.poll(() => srv.posts.at(-1)?.confirm_members).toBe(7);
+  await checks(page, page.getByTestId("connector-notify"));
+});
+
+test("Matrix: the rooms can be read again at any time", async ({ page }) => {
+  const srv = await mock(page, inst("matrix", { recipients: ROOMS }));
+  srv.rooms = FACTS;
+  const n = await open(page);
+  await audience(n, "A room").check();
+  await expect(roomCard(n, "#ops:example.org")).toContainText("6 people");
+  srv.rooms = FACTS.map((f) => (f.id === "!ops:example.org" ? { ...f, members: 9 } : f));
+  await n.getByTestId("connector-notify-rooms-refresh").click();
+  await expect(roomCard(n, "#ops:example.org")).toContainText("9 people · not encrypted");
 });
 
 test("Matrix: rooms that can't be read can't be picked, and can be read again", async ({ page }) => {

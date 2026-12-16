@@ -1,6 +1,6 @@
 """Run a playbook (#2221 P3): each run starts ONE mission from a deployed procedure — a sortie.
 
-``inputs = {project_id, flow_id, team, start, item?, variable?, per_item?}``:
+``inputs = {project_id, flow_id, team, start, close?, item?, variable?, per_item?, wake_when?}``:
 
 * ``project_id`` / ``flow_id`` — one deployed, ready procedure of one project. Never the delivery's
   choice.
@@ -19,6 +19,16 @@
 * ``variable`` — a choosable input of the procedure (#1076, a ``branch`` argument's variable) the
   item's pull request picks: the server finds that number among the open pull requests of the
   reviewed repository and takes its head branch. No text of the delivery reaches the plan.
+
+* ``wake_when`` — conditions on a delivery (the trigger's own closed grammar). A delivery they
+  hold for is WAKE-ONLY: it never starts a run, whatever the trigger's conditions say. When a run
+  is going for its item, that run's mission gets an early supervisor pass, which reads its
+  evidence again; otherwise nothing happens. An event for an item whose run is going (a new
+  push) wakes it the same way.
+* ``close`` — ``"operator"`` (the default): a finished mission waits in review for the operator.
+  ``"routine"``: the mission closes itself once it is in review with every gate met, every step
+  done and nothing waiting for the operator, while this automation's consent stands
+  (`mission_sorties.routine_close`).
 
 Pinned at consent: the project's folder, the deployed procedure (playbook, revision, deployment,
 flow digest, reviewed targets) and #1951's pins of the plan with this team (their digest and the
@@ -64,8 +74,21 @@ TARGET_WORDS = {
     "repos": "the repositories an item may come from changed",
     "within": "the repository the procedure was reviewed for changed",
     "per_item": "a different number of runs per item",
+    "wake_when": "which events only wake a run",
+    "close": "who closes each mission",
 }
-_INPUTS = {"project_id", "flow_id", "team", "start", "item", "variable", "per_item"}
+_INPUTS = {
+    "project_id",
+    "flow_id",
+    "team",
+    "start",
+    "close",
+    "item",
+    "variable",
+    "per_item",
+    "wake_when",
+}
+CLOSES = ("operator", "routine")
 _MAPPED = {"repo", "number", "revision"}
 _ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
 TEAM_MAX = 32
@@ -107,11 +130,17 @@ def validate_inputs(inputs: dict, mapped: dict) -> dict:
     if start not in sorties.STARTS:
         raise model.AutomationError(f"start must be one of {list(sorties.STARTS)}")
     out: dict = {"project_id": pid, "flow_id": fid, "team": _team(inputs["team"]), "start": start}
+    close = inputs.get("close")
+    if close is not None:
+        if close not in CLOSES:
+            raise model.AutomationError(f"close must be one of {list(CLOSES)}")
+        if close == "routine":
+            out["close"] = close  # the default is stored as absent: older records read the same
     item = inputs.get("item")
     if item is None:
         if mapped:
             raise model.AutomationError("from_delivery names an item: say which kind (item)")
-        for name in ("variable", "per_item"):
+        for name in ("variable", "per_item", "wake_when"):
             if inputs.get(name) is not None:
                 raise model.AutomationError(f"{name} goes with an item")
         return out
@@ -146,6 +175,17 @@ def validate_inputs(inputs: dict, mapped: dict) -> dict:
         if item != "pull_request":
             raise model.AutomationError("only a pull request picks an input (a branch)")
         out["variable"] = variable
+    wake = inputs.get("wake_when")
+    if wake is not None:
+        from .. import webhook_events
+
+        try:
+            conditions = webhook_events.validate_conditions(wake)
+        except webhook_events.EventError as e:
+            raise model.AutomationError(f"wake_when: {e}") from None
+        if not conditions:
+            raise model.AutomationError("wake_when needs at least one condition (or leave it out)")
+        out["wake_when"] = conditions
     return out
 
 
@@ -251,6 +291,8 @@ def target(action: dict, pins_: dict) -> dict:
         "repos": _repos(action) if inp.get("item") else None,
         "within": pin.get("within"),
         "per_item": inp.get("per_item"),
+        **({"wake_when": inp["wake_when"]} if inp.get("wake_when") else {}),
+        **({"close": inp["close"]} if inp.get("close") else {}),
     }
 
 
@@ -316,6 +358,27 @@ def lines(scope: dict) -> list[str]:
             + (", ".join(str(r) for r in within) if isinstance(within, list) else str(within))
             + ". No text of the delivery reaches the plan"
         )
+    if t.get("wake_when") is not None:
+        from .. import webhook_events
+
+        wake = t.get("wake_when")
+        try:
+            said = "; ".join(webhook_events.describe_condition(c) for c in wake)
+        except Exception:  # noqa: BLE001 — a scope this build can't word is shown as it is
+            said = json.dumps(wake, sort_keys=True)
+        out.append(
+            "An event these hold for only wakes the run going for its item (its mission reads "
+            f"its evidence again) and never starts one: {said}"
+        )
+    if t.get("close") is not None:
+        out.append(
+            "ROUTINE CLOSE: a mission closes itself, without asking you, once it is in review "
+            "with every gate met, every step done and nothing waiting for you"
+            if t.get("close") == "routine"
+            else f"Close: {t.get('close')}"
+        )
+    else:
+        out.append("A finished mission waits in review; you close it")
     out.append(
         "Its agents never skip tool prompts: a request no saved rule allows waits for you. "
         "Nothing here merges or deploys; a playbook's operator steps stay yours"
@@ -388,6 +451,14 @@ def admission(action: dict, delivered: dict) -> dict | None:
         blob = json.dumps([key, delivered["revision"]], separators=(",", ":"))
         out["slot"] = "sortie:" + hashlib.sha256(blob.encode()).hexdigest()
     return out
+
+
+def wake_only(action: dict, payload: object) -> bool:
+    """Whether this delivery is one that only wakes (`wake_when` holds): it never starts a run."""
+    from .. import webhook_events
+
+    wake = action["inputs"].get("wake_when")
+    return bool(wake) and webhook_events.matches(wake, payload)
 
 
 # ---- the run ------------------------------------------------------------------------------------

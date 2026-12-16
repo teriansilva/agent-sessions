@@ -132,18 +132,19 @@ then choose **Run now** if you want one.
 
 ## The Workflows section
 
-**Workflows** is a section of its own in the top bar. Its menu has three entries:
+**Workflows** is a section of its own in the top bar. Its menu has two entries:
 
 - **Workflows**: this page, the workflows you added.
-- **Reports**: everything your workflows and sessions published. A report can be any file or a
-  whole static site; agents and the API call it an *artifact*. **From workflows** and **From
-  sessions** filter the list by where a report came from, and a report a workflow's run made
-  names that workflow and links to it.
-- Under **Building blocks**, **Automations**: what a workflow is made of. **Webhooks** is a tab of
-  that page, and the list of [actions](/guide/actions) is linked from the automation wizard.
+- **Automations**: what a workflow is made of. **Webhooks** is a tab of that page, and the list
+  of [actions](/guide/actions) is linked from the automation wizard.
 
-No address changed when these moved out of Library, so bookmarks and the links in notifications
-still open the same pages.
+What a workflow's run published is under **Library → Reports**, with everything your sessions
+published. A report can be any file or a whole static site; agents and the API call it an
+*artifact*. **From workflows** and **From sessions** filter the list by where a report came from,
+and a report a workflow's run made names that workflow and links to it.
+
+No address changed when Automations moved out of Library, so bookmarks and the links in
+notifications still open the same pages.
 
 ## How it relates to automations
 

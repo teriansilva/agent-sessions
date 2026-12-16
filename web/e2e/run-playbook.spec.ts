@@ -190,6 +190,41 @@ test("from a webhook: one pull request per run, named by three typed fields of t
   });
 });
 
+test("wake-only events and a mission that closes itself: both chosen, both saved", async ({ page }) => {
+  const fake = await setup(page);
+  await page.goto(AUTOMATION_NEW_PATH);
+  await page.getByTestId("trigger-kind").getByRole("button", { name: /When a webhook delivers/ }).click();
+  await page.getByTestId("trigger-webhook").selectOption(SHOP.id);
+  await pickProcedure(page);
+  // You close it, unless you say otherwise; the other choice warns what it means.
+  await expect(page.getByTestId("play-close-what")).toContainText("waits in review until you close it");
+  await page.getByTestId("play-close").getByRole("button", { name: "It closes itself" }).click();
+  await expect(page.getByTestId("play-close-what")).toContainText("A finished mission closes without asking you");
+  await expect(page.getByTestId("play-close-what")).toContainText("such as a merge");
+  await page.getByTestId("play-item").getByRole("button", { name: "One pull request" }).click();
+  await page.getByTestId("play-repos").fill("https://forge.example/org/app");
+  const wake = page.getByTestId("play-wake");
+  await wake.locator("summary").click();
+  await wake.getByTestId("play-wake-add").click();
+  // A row without a field holds the step.
+  await expect(page.getByText("Wake-only condition 1: pick a field of the delivery").first()).toBeVisible();
+  await wake.getByTestId("cond-path").fill("review.state");
+  await expect(page.getByText("Wake-only condition 1")).toHaveCount(0);
+  await expect(wake.locator("summary")).toHaveText("Events that only wake a run (1)");
+  await animationsSettled(page);
+  await targetsAndOverflow(page, "main");
+  for (const el of [
+    page.getByTestId("play-close-what").locator("strong"),
+    page.getByTestId("play-close-what").locator("span"),
+    wake.locator("summary"),
+  ])
+    expect(await contrast(el), `${await el.textContent()}`).toBeGreaterThanOrEqual(4.5);
+  await save(page, "Review every PR");
+  const action = created(fake).action as { inputs: Json };
+  expect(action.inputs.close).toBe("routine");
+  expect(action.inputs.wake_when).toEqual([{ path: "review.state", op: "exists" }]);
+});
+
 test("released: unattended warns, and the Limits step holds until the run has an end", async ({ page }) => {
   const fake = await setup(page, { unattended: true });
   await page.goto(AUTOMATION_NEW_PATH);

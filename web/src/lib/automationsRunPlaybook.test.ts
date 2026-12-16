@@ -15,6 +15,8 @@ import {
   type EditorForm,
 } from "./automations";
 
+type PluginShape = { inputs: Record<string, unknown> };
+
 const TEAM = { "o1.fix": { id: "fixer", version: 1 }, "o1.review": { id: "reviewer", version: 3 } };
 
 function form(over: Partial<EditorForm>): EditorForm {
@@ -95,6 +97,42 @@ describe("run_playbook", () => {
     expect(f.playTeam).toEqual(TEAM);
     expect(f.playRepos).toBe("https://forge.example/org/app\nhttps://forge.example/org/site");
     expect(formAction(f)).toEqual(action);
+  });
+
+  it("sends who closes only when the mission closes itself, and the wake-only conditions", () => {
+    expect((formAction(form({ playClose: "operator" })) as PluginShape).inputs).not.toHaveProperty("close");
+    expect((formAction(form({ playClose: "routine" })) as PluginShape).inputs.close).toBe("routine");
+    const wake = [
+      { path: "review.state", op: "exists" as const, values: [] },
+      { path: "action", op: "is" as const, values: [{ text: "reviewed", type: "text" as const }] },
+    ];
+    const a = formAction(hooked({ playWake: wake, playClose: "routine" })) as PluginShape;
+    expect(a.inputs.wake_when).toEqual([
+      { path: "review.state", op: "exists" },
+      { path: "action", op: "is", value: "reviewed" },
+    ]);
+    // …and both read back.
+    const stored = {
+      name: "n",
+      trigger: { kind: "webhook", webhook_id: "0a1b2c3d4e5f6a7b" },
+      action: a,
+      policy: null,
+    } as unknown as Automation;
+    const f = formFromAutomation(stored, "UTC");
+    expect(f.playClose).toBe("routine");
+    expect(formAction(f)).toEqual(a);
+    // No item, no wake: there is nothing a wake could be about.
+    expect((formAction(form({ playWake: wake })) as PluginShape).inputs).not.toHaveProperty("wake_when");
+    expect(withTrigger(hooked({ playWake: wake }), "manual").playWake).toEqual([]);
+  });
+
+  it("holds the step for a wake-only condition that names no field or has no value", () => {
+    const bad = hooked({ playWake: [{ path: "", op: "exists", values: [] }] });
+    expect(stepProblems(bad).what).toContain(
+      "Wake-only condition 1: pick a field of the delivery (like pull_request.draft)",
+    );
+    const empty = hooked({ playWake: [{ path: "action", op: "is", values: [] }] });
+    expect(stepProblems(empty).what).toContain("Wake-only condition 1: give it a value");
   });
 
   it("a trigger that is not a webhook runs for no item", () => {

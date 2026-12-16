@@ -347,7 +347,8 @@ const VALUE_TYPE_WORDS: Record<ConditionValueType, string> = {
   yes_no: "yes / no",
 };
 
-function ConditionRow({
+/** One condition on a field of the delivery. Exported for the playbook run's wake-only events. */
+export function ConditionRow({
   i,
   c,
   f,

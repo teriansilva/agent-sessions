@@ -40,7 +40,6 @@ sub:map              ->  gap #2250                        # Sessions → Session
 sub:rooms            ->  guide/rooms                      # Sessions → Rooms
 section:workflows    ->  guide/workflows                  # Workflows (opens the workflows list)
 sub:workflows        ->  guide/workflows                  # Workflows → Workflows
-sub:artifacts        ->  gap #2250                        # Workflows → Reports (artifacts)
 sub:automations      ->  guide/automations, guide/webhooks, guide/actions   # Workflows → Automations (tabs: Webhooks; the Actions list)
 section:library      ->  guide/templates                  # Library (opens Prompt Templates)
 sub:templates        ->  guide/templates, guide/secrets   # Library → Prompt Templates (tab: Variables)
@@ -48,6 +47,7 @@ sub:skills           ->  gap #2250                        # Library → Skills
 sub:specialists      ->  guide/specialists                # Library → Specialists
 sub:playbooks        ->  guide/playbooks, guide/gallery, guide/mission-plans   # Library → Playbooks (tab: Mission plans)
 sub:memory           ->  guide/memory                     # Library → Memory
+sub:artifacts        ->  gap #2250                        # Library → Reports (artifacts)
 sub:mcp              ->  guide/mcp-servers                # Library → Tools (MCP servers)
 ```
 

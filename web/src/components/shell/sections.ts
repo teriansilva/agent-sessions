@@ -74,9 +74,9 @@ import {
 export type SectionId = "ask" | "sessions" | "mission" | "workflows" | "library";
 
 /** An entry inside a section's sub-menu: Sessions has the session view, its map and rooms (#2527);
- *  Workflows has the workflows, their reports and automations; Library has templates, skills,
- *  specialists, playbooks, memory and tools (#2626). Skills and Playbooks each hold their own
- *  Browse gallery view (#1440).
+ *  Workflows has the workflows and automations; Library has templates, skills, specialists,
+ *  playbooks, memory, reports and tools (#2626). Skills and Playbooks each hold their own Browse
+ *  gallery view (#1440).
  *
  *  Variables, webhooks, actions and mission plans are pages WITHOUT an entry since #2626: each is
  *  a tab of (or a link from) the entry `activeSubsection` answers for its path. */
@@ -107,9 +107,6 @@ export interface Subsection {
   /** A live count the sub-menu draws beside the label (#2146): `notifications` is the bell's
    *  unread count, from the same store the badge reads. */
   count?: "notifications";
-  /** A heading the sub-menu draws ABOVE this entry (#2626): it starts a group ("Building
-   *  blocks"). Text, never a link and never a menu item, so the arrow keys pass it. */
-  group?: string;
 }
 
 export interface Section {
@@ -156,10 +153,10 @@ export const SECTIONS: Section[] = [
       { id: "rooms", label: "Rooms", Icon: MessagesSquare, to: ROOMS_PATH },
     ],
   },
-  // WORKFLOWS (#2626, the operator's D7 on #2603): what runs for you, what it produced, and the
-  // one building block most people ever open. Automations keep their `/mission/...` URL (the
-  // server links automation-failure notifications to `automationPath()`) and Reports keep
-  // `/library/artifacts`: an entry's section is its place in this array, never its prefix.
+  // WORKFLOWS (#2626, the operator's D7 on #2603): what runs for you, and the automations behind
+  // it, side by side. Automations keep their `/mission/...` URL (the server links
+  // automation-failure notifications to `automationPath()`): an entry's section is its place in
+  // this array, never its prefix.
   {
     id: "workflows",
     label: "Workflows",
@@ -167,18 +164,12 @@ export const SECTIONS: Section[] = [
     to: WORKFLOWS_PATH,
     children: [
       { id: "workflows", label: "Workflows", Icon: Repeat, to: WORKFLOWS_PATH },
-      // What agents PUBLISHED (#1932): files and static sites at a stable link. "Artifacts" in the
-      // API, the agent tools and the URL; "Reports" here.
-      { id: "artifacts", label: "Reports", Icon: Package, to: ARTIFACTS_PATH },
       // Webhooks are a tab of this page, and Actions a link from its editor.
-      {
-        id: "automations", label: "Automations", Icon: CalendarClock, to: AUTOMATIONS_PATH,
-        group: "Building blocks",
-      },
+      { id: "automations", label: "Automations", Icon: CalendarClock, to: AUTOMATIONS_PATH },
     ],
   },
-  // LIBRARY (#1294): content you store. Six entries since #2626. Variables are a tab of Prompt
-  // Templates and Mission plans a tab of Playbooks. (Checklists were removed in #1653.)
+  // LIBRARY (#1294): content you store. Seven entries. Variables are a tab of Prompt Templates
+  // and Mission plans a tab of Playbooks (#2626). (Checklists were removed in #1653.)
   {
     id: "library",
     label: "Library",
@@ -190,6 +181,9 @@ export const SECTIONS: Section[] = [
       { id: "specialists", label: "Specialists", Icon: UsersRound, to: SPECIALISTS_PATH },
       { id: "playbooks", label: "Playbooks", Icon: Workflow, to: PLAYBOOKS_PATH },
       { id: "memory", label: "Memory", Icon: Brain, to: MEMORY_PATH },
+      // What agents PUBLISHED (#1932): files and static sites at a stable link. "Artifacts" in the
+      // API, the agent tools and the URL; "Reports" here.
+      { id: "artifacts", label: "Reports", Icon: Package, to: ARTIFACTS_PATH },
       // #2163: third-party MCP servers. "Tools" in the menu and the page title (#2626).
       { id: "mcp", label: "Tools", Icon: Plug, to: MCP_PATH },
     ],

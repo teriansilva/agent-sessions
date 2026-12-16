@@ -362,13 +362,14 @@ test("an empty list says so, and the head's New automation is the one way in (#2
   await expect(page.getByTestId("automation-new")).toBeVisible();
 });
 
-test("Workflows names Automations under Building blocks, beside Workflows and Reports (#2626)", async ({ page }) => {
+test("Workflows names Automations directly beside Workflows, with no heading (#2626)", async ({ page }) => {
   await mockAutomations(page, { automations: [automation()] });
   await page.goto(AUTOMATIONS_PATH);
   if ((await page.locator(".app.navOpen").count()) > 0) await page.keyboard.press("Escape");
   await page.locator('.hud-topbar [data-testid="section-menu-workflows"]').click();
   const menu = page.locator('[data-testid="section-menu-workflows-panel"]');
-  await expect(menu.locator("a[data-subsection]")).toHaveText(["Workflows", "Reports", "Automations"]);
+  await expect(menu.locator("a[data-subsection]")).toHaveText(["Workflows", "Automations"]);
+  await expect(menu).not.toContainText("Building blocks");
   await expect(menu.locator('a[data-subsection="automations"]')).toHaveAttribute("aria-current", "page");
 });
 

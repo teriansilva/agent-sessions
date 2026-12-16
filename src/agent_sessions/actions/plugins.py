@@ -272,6 +272,13 @@ def admission(action: dict, delivered: dict) -> dict | None:
     return fn(action, delivered) if fn is not None else None
 
 
+def wake_only(action: dict, payload: object) -> bool:
+    """Whether this delivery only wakes what is already going and never starts a run (#2221 P3:
+    a playbook run's `wake_when`). False for every plugin without the notion."""
+    fn = getattr(mod_of(action), "wake_only", None)
+    return bool(fn(action, payload)) if fn is not None else False
+
+
 def check_save(config: dict) -> None:
     mod_of(config["action"]).check_save(config)
 

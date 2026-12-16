@@ -13,9 +13,10 @@ and a different specialist from the one who implemented). No step names an agent
 specialist from your pool fills each role when a mission runs.
 Edit the evidence, dependencies and maximum rework rounds in the step inspector, then save.
 
-**Available now:** browse, duplicate, edit and save the bundle. Saving does not execute its flow.
-Automatic step dispatch and review/fix transitions are still being implemented. The checklist
-and run order are a reusable specification; they do not authorize background actions.
+**Saving does not execute its flow**, and neither saving nor deploying the bundle authorizes a
+background action. A mission runs it once you apply the procedure and approve that mission's plan. An
+automation can start such a mission for you (the action "Run a playbook"); by default each of
+those missions still waits for your approval of its plan.
 
 ## Configure the real workflow
 

@@ -146,7 +146,7 @@ export function ArtifactsTab({
       <span>
         Every artifact from every session:{" "}
         <Link className={styles.link} to={ARTIFACTS_PATH}>
-          Workflows → Reports
+          Library → Reports
         </Link>
       </span>
     </div>

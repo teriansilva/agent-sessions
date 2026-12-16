@@ -63,6 +63,10 @@ def lock_path() -> Path:
     return p.with_name(p.name + ".owner.lock")
 
 
+#: A run whose mission closed itself under its automation's routine-close consent (#2221 P3).
+ROUTINE_CLOSED = "mission done (closed under its routine-close consent)"
+
+
 class Scheduler:
     """One app instance's scheduler. ``tick`` is the whole due check, callable from tests."""
 
@@ -304,11 +308,43 @@ class Scheduler:
                     outcome, reason = "failed", f"mission {state}"
                 elif state == "review":
                     outcome, reason = "review", "mission is waiting for your review"
+                    if await self._routine_close(run):
+                        outcome, reason = "ok", ROUTINE_CLOSED
                 else:
                     continue
             res = await asyncio.to_thread(store.conclude, run["id"], outcome, reason)
             if res:
                 await asyncio.to_thread(runner.notify, res)
+
+    async def _routine_close(self, run: dict) -> bool:
+        """A sortie in review closes itself only under its automation's routine-close consent
+        (#2221 P3, `mission_sorties.routine_close`): inside the mission's write fence, like the
+        operator's own close. Anything else leaves it in review. Never raises."""
+        action = ((run.get("scope") or {}).get("config") or {}).get("action") or {}
+        if (
+            action.get("plugin") != "run_playbook"
+            or (action.get("inputs") or {}).get("close") != "routine"
+        ):
+            return False
+        from . import mission_fence, mission_rework, mission_shelf_git, mission_sorties
+
+        mid = run["mission_id"]
+        try:
+            closed, why = await mission_fence.fenced_write(
+                mid, lambda: mission_sorties.routine_close(run)
+            )
+        except Exception:  # noqa: BLE001 — it stays in review; tried again next tick
+            log.debug("automations: routine close of %s failed", mid, exc_info=True)
+            return False
+        if not closed:
+            log.debug("automations: mission %s stays in review (%s)", mid, why)
+            return False
+        # What the operator's own close does after the write (`routes/missions`).
+        with contextlib.suppress(Exception):
+            mission_shelf_git.collect_soon(mid)
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(mission_rework.retract_sync, mid)
+        return True
 
     async def _recover(self, now: float) -> None:
         """Deliveries left in the inbox, then runs that never had their effect (#2481). BEFORE the

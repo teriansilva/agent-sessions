@@ -836,6 +836,21 @@ def get(aid: str) -> dict:
         return _get(con, aid)
 
 
+@contextlib.contextmanager
+def standing(aid: str):
+    """Hold this store's WRITE lock and yield the automation as it is under it (#2221 P3).
+
+    Every way an operator withdraws an automation's authority (pause, turn off, edit, approve
+    again, delete) and every pause the app writes itself is a write to this store, so none of them
+    can commit while the block runs: each either committed before it (and the row yielded here
+    says so) or waits until it is over. A caller does the ONE short write that authority allows
+    inside the block and nothing else; nothing inside may write this store. Raises
+    :class:`NotFound` for a deleted automation; a peer holding the lock longer than the busy
+    timeout is `sqlite3.OperationalError`, as for any write."""
+    with _tx() as con:
+        yield _get(con, aid)
+
+
 def list_all() -> list[dict]:
     with _read() as con:
         return [_row(r) for r in con.execute("SELECT * FROM automations ORDER BY created_at")]

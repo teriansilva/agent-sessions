@@ -10,18 +10,23 @@ import { useEffect, useState } from "react";
 
 import { api } from "../../lib/api";
 import {
+  CONDITIONS_MAX,
   errorWords,
   PLAY_PATHS,
   PLAY_PER_ITEM_MAX,
   PLAY_UNATTENDED_DAYS,
+  type ConditionDraft,
   type EditorForm,
+  type PlayClose,
   type PlayItem,
   type PlayStart,
 } from "../../lib/automations";
 import type { ActionProcedures } from "../../types/actions";
 import type { ShapeField } from "../../types/webhooks";
 import styles from "../automations/automations.module.css";
+import { ConditionRow } from "../automations/wizard/StepEvents";
 import { Fold, Seg } from "../automations/wizard/bits";
+import w from "../automations/wizard/wizard.module.css";
 
 type Update = (fn: (f: EditorForm) => EditorForm) => void;
 
@@ -46,6 +51,8 @@ export function RunPlaybookFields({
     error: "",
   });
   const [planOpen, setPlanOpen] = useState(false);
+  const [wakeOpen, setWakeOpen] = useState<boolean | null>(null);
+  const setWake = (playWake: ConditionDraft[]) => update((x) => ({ ...x, playWake }));
   const projectId = form.projectId;
   useEffect(() => {
     if (!projectId) return;
@@ -245,6 +252,34 @@ export function RunPlaybookFields({
         )}
       </div>
 
+      <div className={`${styles.field} ${styles.full}`}>
+        <span className={styles.label}>Who closes each mission</span>
+        <Seg<PlayClose>
+          label="Who closes each mission"
+          value={form.playClose}
+          onChange={(v) => update((x) => ({ ...x, playClose: v }))}
+          testId="play-close"
+          options={[
+            { value: "operator", label: "You close it" },
+            { value: "routine", label: "It closes itself" },
+          ]}
+        />
+        {form.playClose === "operator" ? (
+          <p className={styles.hint} data-testid="play-close-what">
+            A finished mission waits in review until you close it.
+          </p>
+        ) : (
+          <p className={`${styles.notice} ${styles.noticeWarn}`} role="status" data-testid="play-close-what">
+            <strong>A finished mission closes without asking you</strong>
+            <span>
+              Only once it is in review with every check met, every step of its plan done and nothing waiting
+              for you, and only while this automation is on and unchanged. Anything else stays in review for
+              you. A step the playbook gives to you (such as a merge) keeps it open until you have done it.
+            </span>
+          </p>
+        )}
+      </div>
+
       {listHook && (
         <div className={`${styles.field} ${styles.full}`}>
           <span className={styles.label}>Each run is about</span>
@@ -386,13 +421,66 @@ export function RunPlaybookFields({
               </p>
             </div>
           )}
+          <div className={`${styles.field} ${styles.full}`} data-testid="play-wake">
+            <Fold
+              summary={
+                form.playWake.length
+                  ? `Events that only wake a run (${form.playWake.length})`
+                  : "Events that only wake a run"
+              }
+              open={wakeOpen ?? form.playWake.length > 0}
+              onToggle={setWakeOpen}
+              testId="play-wake-fold"
+            >
+              <p className={styles.hint}>
+                An event all of these hold for never starts a run, whatever step 2 says. If a run is going
+                for its item, that run’s mission reads its evidence again (a review that just arrived, a
+                check that just finished); otherwise nothing happens. An event for an item whose run is
+                going wakes it the same way, with or without these.
+              </p>
+              <datalist id={f("wake-shape")}>
+                {shape.map((x) => (
+                  <option key={x.path} value={x.path}>
+                    {x.type}
+                  </option>
+                ))}
+              </datalist>
+              {form.playWake.map((c, i) => (
+                <ConditionRow
+                  key={i}
+                  i={i}
+                  c={c}
+                  f={(name) => f(`wake-${name}`)}
+                  shape={shape}
+                  onChange={(patch) => setWake(form.playWake.map((x, j) => (j === i ? { ...x, ...patch } : x)))}
+                  onRemove={() => setWake(form.playWake.filter((_, j) => j !== i))}
+                />
+              ))}
+              <div className={w.actions}>
+                <button
+                  type="button"
+                  className={styles.ghost}
+                  disabled={form.playWake.length >= CONDITIONS_MAX}
+                  onClick={() =>
+                    setWake([
+                      ...form.playWake,
+                      { path: "", op: "exists", values: [{ text: "", type: "text", unset: true }] },
+                    ])
+                  }
+                  data-testid="play-wake-add"
+                >
+                  Add a condition
+                </button>
+              </div>
+            </Fold>
+          </div>
         </>
       )}
 
       <p className={`${styles.hint} ${styles.full}`} data-testid="run-playbook-what">
         A run that is interrupted before its mission is known is never started again on its own: its item waits
-        for you. The mission’s agents never skip tool prompts, and the playbook’s operator steps (such as a merge)
-        stay yours.
+        for you. The mission’s agents never skip tool prompts, nothing here merges or deploys, and the playbook’s
+        operator steps (such as a merge) stay yours.
       </p>
     </div>
   );

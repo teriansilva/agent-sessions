@@ -98,7 +98,7 @@ MEANING: dict[str, str] = {
     # Shared repositories (#2347 P1).
     "unknown_repository": (
         "there is no repository with that name or id on this BattleLab, so nothing was done. "
-        "Ask the operator for the repository's name (Workflows → Reports → Repositories)"
+        "Ask the operator for the repository's name (Library → Reports → Repositories)"
     ),
     "peer_repository_needs_host": (
         "no repository here has that name, and a paired instance's repository is published to "

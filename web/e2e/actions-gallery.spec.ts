@@ -182,7 +182,7 @@ test("Actions has no menu entry: its address opens the list and lights Workflows
   if ((await page.locator(".app.navOpen").count()) > 0) await page.keyboard.press("Escape");
   await page.locator('.hud-topbar [data-testid="section-menu-workflows"]').click();
   const menu = page.locator('[data-testid="section-menu-workflows-panel"]');
-  await expect(menu.locator("a[data-subsection]")).toHaveText(["Workflows", "Reports", "Automations"]);
+  await expect(menu.locator("a[data-subsection]")).toHaveText(["Workflows", "Automations"]);
   await expect(menu.locator('a[data-subsection="automations"]')).toHaveAttribute("aria-current", "page");
   for (const id of ["section-menu-workflows-panel", "section-menu-library-panel"])
     await expect(page.locator(`[data-testid="${id}"] a[href="${ACTIONS_PATH}"]`)).toHaveCount(0);

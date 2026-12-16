@@ -87,7 +87,7 @@ export const SCREEN_SECTIONS: Record<string, ScreenSection> = {
   // The names are the server's and stay; the labels follow the menu (#2626).
   variables: { label: "Variables", group: "Library", to: VARIABLES_PATH },
   memory: { label: "Memory", group: "Library", to: MEMORY_PATH },
-  artifacts: { label: "Reports", group: "Workflows", to: ARTIFACTS_PATH },
+  artifacts: { label: "Reports", group: "Library", to: ARTIFACTS_PATH },
   automations: { label: "Automations", group: "Workflows", to: AUTOMATIONS_PATH },
   skills: { label: "Skills", group: "Library", to: SKILLS_PATH },
   specialists: { label: "Specialists", group: "Library", to: SPECIALISTS_PATH },

@@ -5,7 +5,7 @@ Update the hashes when changing a shipped example. Installed-wheel tests pin the
 
 FILES = {
     "forgejo-workflow": {
-        "README.md": "2a24a654a4a78c961252781384a2d909ac5366238e7ffba9f60cd7a75e0f4c35",
+        "README.md": "8bc045539e140a04f1fdd49aa23d723806f8866f343d10cb74a63d29b08399ec",
         "flows/issue-to-live.toml": (
             "4f38a33a97506642ad10ae6395b853ca14cbc0eb1f29f0afcbd69f6eef5bb090"
         ),

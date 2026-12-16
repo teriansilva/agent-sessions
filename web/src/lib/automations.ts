@@ -638,8 +638,13 @@ export interface EditorForm {
   playRevisionPath: string;
   playVariable: string;
   playPerItem: number;
+  /** Events that only wake the run going for their item, and never start one. */
+  playWake: ConditionDraft[];
+  /** Who closes each run's mission: you (the default), or the mission itself once it is finished. */
+  playClose: PlayClose;
 }
 
+export type PlayClose = "operator" | "routine";
 export type PlayStart = "approval" | "unattended";
 export type PlayItem = "" | "pull_request" | "issue";
 export const PLAY_PER_ITEM_DEFAULT = 4;
@@ -829,6 +834,8 @@ export function blankForm(tz: string): EditorForm {
     playRevisionPath: PLAY_PATHS.pull_request.revision,
     playVariable: "",
     playPerItem: PLAY_PER_ITEM_DEFAULT,
+    playWake: [],
+    playClose: "operator",
   };
 }
 
@@ -856,6 +863,7 @@ export function withTrigger(
   if (f.actionKind === "close_session") next.actionKind = "start_session";
   // A playbook run per item needs a delivery too (#2221 P3): without one it runs for no item.
   next.playItem = "";
+  next.playWake = [];
   return next;
 }
 
@@ -945,6 +953,8 @@ export function formFromAutomation(a: Automation, tz: string): EditorForm {
       f.playItem = i.item === "pull_request" || i.item === "issue" ? i.item : "";
       f.playVariable = String(i.variable ?? "");
       f.playPerItem = Number(i.per_item ?? PLAY_PER_ITEM_DEFAULT);
+      f.playClose = i.close === "routine" ? "routine" : "operator";
+      f.playWake = ((i.wake_when ?? []) as WebhookCondition[]).map(conditionDraft);
       if (f.playItem) {
         f.playRepos = (m.repo?.choices ?? []).join("\n");
         f.playRepoPath = m.repo?.path ?? "";
@@ -1100,11 +1110,14 @@ function formPlugin(f: EditorForm, plugin: PluginId): PluginAction {
       team: f.playTeam,
       start: f.playStart,
     };
+    // The default is stored as absent, as the server stores it.
+    if (f.playClose === "routine") inputs.close = "routine";
     const out: PluginAction = { kind: "plugin", plugin, version: 1, inputs };
     if (!fromListHook(f) || !f.playItem) return out;
     inputs.item = f.playItem;
     inputs.per_item = f.playPerItem;
     if (f.playItem === "pull_request" && f.playVariable) inputs.variable = f.playVariable;
+    if (f.playWake.length) inputs.wake_when = f.playWake.map(conditionBody);
     const mapped: Record<string, DeliveryMapping> = {
       repo: { path: f.playRepoPath.trim(), type: "choice", choices: playRepos(f) },
       number: { path: f.playNumberPath.trim(), type: "number" },
@@ -1429,15 +1442,11 @@ export function oncePerProblems(paths: readonly string[]): string[] {
   return out;
 }
 
-function eventsProblems(f: EditorForm): string[] {
-  if (!fromListHook(f)) return [];
+/** What holds a list of conditions (the trigger's, and a playbook run's wake-only ones). */
+function conditionProblems(list: ConditionDraft[], word: string): string[] {
   const out: string[] = [];
-  out.push(...oncePerProblems(f.oncePer));
-  out.push(...reviewProblems(f));
-  if (f.when.length > CONDITIONS_MAX)
-    out.push(`At most ${CONDITIONS_MAX} conditions`);
-  f.when.forEach((c, i) => {
-    const what = `Condition ${i + 1}`;
+  list.forEach((c, i) => {
+    const what = `${word} ${i + 1}`;
     if (!validPath(c.path)) {
       out.push(`${what}: pick a field of the delivery (like pull_request.draft)`);
       return;
@@ -1470,6 +1479,17 @@ function eventsProblems(f: EditorForm): string[] {
   return out;
 }
 
+function eventsProblems(f: EditorForm): string[] {
+  if (!fromListHook(f)) return [];
+  const out: string[] = [];
+  out.push(...oncePerProblems(f.oncePer));
+  out.push(...reviewProblems(f));
+  if (f.when.length > CONDITIONS_MAX)
+    out.push(`At most ${CONDITIONS_MAX} conditions`);
+  out.push(...conditionProblems(f.when, "Condition"));
+  return out;
+}
+
 /** "Run a playbook" (#2221 P3): what the form must hold before the server is asked. The server's
  *  own check at save is the authority for the procedure, the team and the release of unattended. */
 /** An unattended playbook run needs an end the standing consent can carry (server:
@@ -1498,6 +1518,8 @@ function playProblems(f: EditorForm): string[] {
     out.push("Revision: pick a field of the delivery, or leave it empty");
   if (!Number.isInteger(f.playPerItem) || f.playPerItem < 1 || f.playPerItem > PLAY_PER_ITEM_MAX)
     out.push(`Runs per item: a whole number from 1 to ${PLAY_PER_ITEM_MAX}`);
+  if (f.playWake.length > CONDITIONS_MAX) out.push(`At most ${CONDITIONS_MAX} wake-only conditions`);
+  out.push(...conditionProblems(f.playWake, "Wake-only condition"));
   return out;
 }
 

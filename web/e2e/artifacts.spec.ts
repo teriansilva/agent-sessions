@@ -359,15 +359,16 @@ test("the Library lists artifacts with kind and visibility, and filters through 
   await expect(page).toHaveURL(/project=p-orbital/);
 });
 
-test("an artifact's page lights Workflows → Reports (#2626)", async ({
+test("an artifact's page lights Library → Reports", async ({
   page,
 }) => {
   await mockBase(page);
   await mockArtifacts(page);
   await page.goto(artifactPath(SITE_ID));
   await expect(
-    page.locator('.hud-topbar [data-section="workflows"]'),
+    page.locator('.hud-topbar [data-section="library"]'),
   ).toHaveAttribute("aria-current", "true");
+  await expect(page.locator('.hud-topbar [data-section="workflows"]')).not.toHaveAttribute("aria-current");
 });
 
 // ---------------------------------------------------------------------------------- the detail

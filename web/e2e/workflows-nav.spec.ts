@@ -1,13 +1,13 @@
-/** Workflows is a section of its own, and Library holds six (#2626), in a real browser on desktop
+/** Workflows is a section of its own, and Library holds seven (#2626), in a real browser on desktop
  *  and phone, both themes.
  *
  *  Entries moved between menus and three pages became tabs, but NO address changed: the section a
  *  path lights is its entry's place in `sections.ts`, never its prefix. So this spec walks both
  *  ways. From the menus: every moved entry is reachable from its new place and lights it. From the
  *  addresses: every old address (a bookmark, a link the server sends in a notification, an HQ
- *  screen directive's route) still opens its page and lights the new place. The Workflows menu's
- *  "Building blocks" is a label, not an entry: the arrow keys pass it. Reports is the artifacts
- *  page with a source filter and, on a row a workflow's run made, that workflow's name linking to
+ *  screen directive's route) still opens its page and lights the new place. The Workflows menu
+ *  is two plain entries, Workflows and Automations, with no heading. Reports is the artifacts
+ *  page, an entry of Library, with a source filter and, on a row a workflow's run made, that workflow's name linking to
  *  it. Every tab holds 44 px, nothing clips at phone width, and the new text meets AA.
  *
  *  The bar's own geometry with five sections (every swept width, the tile sizes per band) is
@@ -214,7 +214,7 @@ async function tabsFit(page: Page, strip: Locator) {
   ).toBeLessThanOrEqual(0);
 }
 
-test("the bar has five sections; Workflows opens its list, and its menu holds Workflows, Reports and, under a label, Automations", async ({
+test("the bar has five sections; Workflows opens its list, and its menu is Workflows and Automations, plain entries with no heading", async ({
   page,
 }) => {
   await setup(page);
@@ -229,47 +229,28 @@ test("the bar has five sections; Workflows opens its list, and its menu holds Wo
   await expectLit(page, "workflows", "Workflows", true);
 
   const panel = await openMenu(page, "workflows");
-  await expect(panel.getByRole("menuitem")).toHaveText(["Workflows", "Reports", "Automations"]);
-  // "Building blocks" is text between the entries: no link, no menu item, no tab stop.
-  const label = panel.getByTestId("section-menu-group");
-  await expect(label).toHaveText("Building blocks");
-  expect(await label.evaluate((el) => [el.tagName, el.getAttribute("role"), el.tabIndex, !!el.closest("a")])).toEqual([
-    "DIV",
-    "presentation",
-    -1,
-    false,
-  ]);
-  await expect(panel.getByRole("link", { name: "Building blocks" })).toHaveCount(0);
-  await expect(panel.getByRole("group", { name: "Building blocks" }).getByRole("menuitem")).toHaveText(["Automations"]);
-  // It sits between Reports and Automations, and every entry is a 44 px row inside the viewport.
-  const y = async (l: Locator) => (await l.boundingBox())!.y;
-  expect(await y(label)).toBeGreaterThan(await y(panel.getByRole("menuitem", { name: "Reports" })));
-  expect(await y(label)).toBeLessThan(await y(panel.getByRole("menuitem", { name: "Automations" })));
+  await expect(panel.getByRole("menuitem")).toHaveText(["Workflows", "Automations"]);
+  // Automations sits directly under Workflows: no heading and no group, nothing between the rows.
+  await expect(panel).not.toContainText("Building blocks");
+  await expect(panel.getByRole("group")).toHaveCount(0);
+  const rows = await Promise.all((await panel.getByRole("menuitem").all()).map(async (i) => (await i.boundingBox())!));
+  expect(Math.abs(rows[1].y - (rows[0].y + rows[0].height)), "Automations touches Workflows").toBeLessThanOrEqual(1);
+  expect(Math.abs(rows[1].x - rows[0].x), "on the same level").toBeLessThanOrEqual(0.5);
   const vw = page.viewportSize()!.width;
-  for (const item of await panel.getByRole("menuitem").all()) {
-    const b = (await item.boundingBox())!;
+  for (const b of rows) {
     expect(b.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
     expect(b.x).toBeGreaterThanOrEqual(0);
     expect(b.x + b.width).toBeLessThanOrEqual(vw);
   }
-  const lb = (await label.boundingBox())!;
-  expect(lb.x).toBeGreaterThanOrEqual(0);
-  expect(lb.x + lb.width).toBeLessThanOrEqual(vw);
-
-  // Reports, from the menu.
-  await panel.getByRole("menuitem", { name: "Reports" }).click();
-  await expect(page).toHaveURL(new RegExp(`${ARTIFACTS_PATH}$`));
-  await expect(page.getByRole("heading", { level: 1, name: "Reports" })).toBeVisible();
-  await expectLit(page, "workflows", "Reports", false);
 
   // Automations, from the menu: its `/mission/...` address, and Workflows lit (not HQ's Missions).
-  await (await openMenu(page, "workflows")).getByRole("menuitem", { name: "Automations" }).click();
+  await panel.getByRole("menuitem", { name: "Automations" }).click();
   await expect(page).toHaveURL(new RegExp(`${AUTOMATIONS_PATH}$`));
   await expect(page.getByRole("heading", { level: 1, name: "Automations" })).toBeVisible();
   await expectLit(page, "workflows", "Automations", false);
 });
 
-test("Library holds six entries, Tools is the MCP servers page, and nothing that moved is left in it", async ({
+test("Library holds seven entries: Reports is back between Memory and Tools and lights Library; Tools is the MCP servers page", async ({
   page,
 }) => {
   await setup(page);
@@ -281,24 +262,41 @@ test("Library holds six entries, Tools is the MCP servers page, and nothing that
     "Specialists",
     "Playbooks",
     "Memory",
+    "Reports",
     "Tools",
   ]);
-  await expect(panel.getByTestId("section-menu-group")).toHaveCount(0);
   expect(await panel.getByRole("menuitem").evaluateAll((els) => els.map((e) => e.getAttribute("href")))).toEqual([
     TEMPLATES_PATH,
     SKILLS_PATH,
     SPECIALISTS_PATH,
     PLAYBOOKS_PATH,
     MEMORY_PATH,
+    ARTIFACTS_PATH,
     MCP_PATH,
   ]);
-  await panel.getByRole("menuitem", { name: "Tools" }).click();
+  const vw = page.viewportSize()!.width;
+  const vh = page.viewportSize()!.height;
+  for (const item of await panel.getByRole("menuitem").all()) {
+    const b = (await item.boundingBox())!;
+    expect(b.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+    expect(b.x).toBeGreaterThanOrEqual(0);
+    expect(b.x + b.width).toBeLessThanOrEqual(vw);
+    expect(b.y + b.height, "the seventh row is still on screen").toBeLessThanOrEqual(vh);
+  }
+  // Reports, from the Library menu: the artifacts page, and Library lit (not Workflows).
+  await panel.getByRole("menuitem", { name: "Reports" }).click();
+  await expect(page).toHaveURL(new RegExp(`${ARTIFACTS_PATH}$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Reports" })).toBeVisible();
+  await expectLit(page, "library", "Reports", false);
+  await expect(bar(page).locator('[data-section="workflows"]')).not.toHaveAttribute("aria-current");
+
+  await (await openMenu(page, "library")).getByRole("menuitem", { name: "Tools" }).click();
   await expect(page).toHaveURL(new RegExp(`${MCP_PATH}$`));
   await expect(page.getByRole("heading", { level: 1, name: "Tools" })).toBeVisible();
   await expectLit(page, "library", "Tools", false);
 });
 
-test("the sub-menus work from the keyboard, and the arrow keys pass the group label", async ({ page }) => {
+test("the sub-menus work from the keyboard", async ({ page }) => {
   await setup(page);
   await page.goto(TEMPLATES_PATH);
   if ((await page.locator(".app.navOpen").count()) > 0) await page.keyboard.press("Escape");
@@ -310,16 +308,11 @@ test("the sub-menus work from the keyboard, and the arrow keys pass the group la
   const item = (name: string) => panel.getByRole("menuitem", { name, exact: true });
   await expect(item("Workflows")).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await expect(item("Reports")).toBeFocused();
-  // The label sits between these two in the DOM; focus goes straight past it.
-  await page.keyboard.press("ArrowDown");
   await expect(item("Automations")).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(item("Workflows")).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(item("Automations")).toBeFocused();
-  await page.keyboard.press("ArrowUp");
-  await expect(item("Reports")).toBeFocused();
   await page.keyboard.press("Home");
   await expect(item("Workflows")).toBeFocused();
   await page.keyboard.press("End");
@@ -406,9 +399,9 @@ const OLD_ADDRESSES: [string, string, "workflows" | "library", string, boolean][
   // path, what is on the page, the lit section, the menu entry that says "page", is it the section's own page
   [WORKFLOWS_PATH, '[data-testid="workflows-page"]', "workflows", "Workflows", true],
   [workflowPath(String(WF.id)), '[data-testid="workflow-page"]', "workflows", "Workflows", true],
-  [ARTIFACTS_PATH, '[data-testid="artifacts-page"]', "workflows", "Reports", false],
-  [artifactPath(RUN_ID), ".hud-topbar", "workflows", "Reports", false],
-  [ARTIFACT_REPOS_PATH, '[data-testid="artifact-repos-page"]', "workflows", "Reports", false],
+  [ARTIFACTS_PATH, '[data-testid="artifacts-page"]', "library", "Reports", false],
+  [artifactPath(RUN_ID), ".hud-topbar", "library", "Reports", false],
+  [ARTIFACT_REPOS_PATH, '[data-testid="artifact-repos-page"]', "library", "Reports", false],
   [AUTOMATIONS_PATH, '[data-testid="automations-page"]', "workflows", "Automations", false],
   [AUTOMATION_NEW_PATH, ".hud-topbar", "workflows", "Automations", false],
   [automationPath("0a1b2c3d4e5f6a7b"), ".hud-topbar", "workflows", "Automations", false],
@@ -503,7 +496,7 @@ test("Reports: the source filter asks the server, and a workflow's report names 
 });
 
 for (const theme of ["dark", "light"] as const) {
-  test(`the new text meets AA: the menu's group label, the tabs and a report's workflow line — ${theme}`, async ({
+  test(`the new text meets AA: the menu's entries, the tabs and a report's workflow line — ${theme}`, async ({
     page,
   }, info) => {
     await page.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
@@ -518,7 +511,6 @@ for (const theme of ["dark", "light"] as const) {
 
     const panel = await openMenu(page, "workflows");
     await animationsSettled(page);
-    expect(await contrast(panel.getByTestId("section-menu-group")), "the group label").toBeGreaterThanOrEqual(4.5);
     for (const item of await panel.getByRole("menuitem").all())
       expect(await contrast(item), `menu entry ${await item.textContent()}`).toBeGreaterThanOrEqual(4.5);
     await page.screenshot({ path: info.outputPath(`impl-menu-${info.project.name}-${theme}.png`) });

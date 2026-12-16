@@ -225,6 +225,13 @@ export function ConnectorNotify({
       await loadRecent();
     } catch (e) {
       setError(message(e, "Couldn’t save the notifications."));
+      if (room && !roomKept) {
+        // A refused room is a room that may have changed (someone joined, it became encrypted):
+        // the tick is for a count that no longer holds, so it goes, and the rooms are read
+        // again. The Commander confirms what the page shows now.
+        setConfirmed("");
+        void loadRooms();
+      }
     } finally {
       setWorking(false);
     }
@@ -367,24 +374,25 @@ export function ConnectorNotify({
             })}
           </fieldset>
           {roomsError && (
-            <div className={styles.actions}>
-              <p
-                className={settings.err}
-                role="alert"
-                data-testid="connector-notify-rooms-error"
-              >
-                {roomsError}
-              </p>
-              <button
-                type="button"
-                className={settings.secBtn}
-                disabled={!idle}
-                onClick={() => void loadRooms()}
-              >
-                Read the rooms again
-              </button>
-            </div>
+            <p
+              className={settings.err}
+              role="alert"
+              data-testid="connector-notify-rooms-error"
+            >
+              {roomsError}
+            </p>
           )}
+          <div className={styles.actions}>
+            <button
+              type="button"
+              className={settings.secBtn}
+              disabled={!idle || (rooms === null && !roomsError)}
+              onClick={() => void loadRooms()}
+              data-testid="connector-notify-rooms-refresh"
+            >
+              Read the rooms again
+            </button>
+          </div>
           <p
             className={settings.callout}
             data-testid="connector-notify-room-copy"

@@ -3876,8 +3876,13 @@ def set_state(
     detail: str = "",
     now: float | None = None,
     path: Path | None = None,
+    guard=None,
 ) -> dict:
     """Compare-and-set the lifecycle column, with its ``state`` event, in one transaction.
+
+    ``guard(con, row)``, when given, runs inside that transaction before the write and refuses
+    the move by raising `MissionError` (#2221 P3: a routine close re-reads the gates on the
+    connection that is about to close the mission).
 
     ``UPDATE … WHERE id=? AND state=?``: **a zero rowcount is a lost race, not a retry.** A state
     read before an ``await`` cannot be trusted after it — the lesson the ledger's
@@ -3936,6 +3941,8 @@ def set_state(
                     f"(abandon it instead)",
                     status=409,
                 )
+            if guard is not None:
+                guard(con, row)
             # THE ADOPTED PATH'S GUARD (#889). `planned -> running` exists so a session the
             # operator started themselves can be tracked without inventing a dispatch — so it
             # means nothing unless the mission actually holds one. Checked INSIDE the transaction
@@ -6518,6 +6525,55 @@ def gates_settled(rows) -> bool:
     """
     gates, unmet = gate_tally(rows)
     return gates > 0 and unmet == 0
+
+
+#: The detail on the `state` event of a mission its automation closed (#2221 P3).
+ROUTINE_CLOSE_DETAIL = "closed by its automation's routine-close consent: every gate is met"
+
+
+def close_routine(mission_id: str, *, now: float | None = None, path: Path | None = None) -> dict:
+    """`review -> done` for a sortie under its automation's routine-close consent (#2221 P3).
+
+    The gates are re-read in the closing transaction with the board's own predicate
+    (`gates_settled`): a gate that went red, a mission that checks nothing, or one with a gate a
+    judge settled (not waived) is a 409 and the mission stays in review for the operator. WHO
+    may call this is `mission_sorties.routine_close`'s business; this function only refuses a
+    mission that is not finished."""
+
+    def settled(con, _row) -> None:
+        rows = con.execute(
+            "SELECT * FROM mission_objectives WHERE mission_id=? ORDER BY ord ASC", (mission_id,)
+        ).fetchall()
+        owner = con.execute("SELECT project_id FROM missions WHERE id=?", (mission_id,)).fetchone()
+        parsed = [_objective_row(r, owner["project_id"] if owner else None) for r in rows]
+        if not gates_settled(parsed):
+            raise MissionError(
+                f"mission {mission_id}: not every gate is met; it stays in review", status=409
+            )
+        # A JUDGED gate is the supervisor's reading, and the most it may do is propose review
+        # (`docs/invariants/mission-judge.md`): a mission that has one is the operator's to close.
+        if any(
+            int(o.get("gate") or 0)
+            and o.get("state") != "waived"
+            and canonical_probe(str(o.get("probe") or "")) == "supervisor_judged"
+            for o in parsed
+        ):
+            raise MissionError(
+                f"mission {mission_id}: one of its gates is settled by a judge's reading, not "
+                "by a check; it stays in review for you",
+                status=409,
+            )
+
+    return set_state(
+        mission_id,
+        "review",
+        "done",
+        outcome="done",
+        detail=ROUTINE_CLOSE_DETAIL,
+        now=now,
+        path=path,
+        guard=settled,
+    )
 
 
 def _apply_answer_con(

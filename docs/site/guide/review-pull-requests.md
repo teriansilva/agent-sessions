@@ -114,3 +114,30 @@ once.
     specialist for the next review and keeps your session list clean.
 
   Both are part of what you approve.
+
+## With a playbook instead of one session
+
+The steps above start one reviewing session per pull request. If your review is a
+[playbook](/guide/playbooks) procedure with several steps (review, fix, review again), use the
+automation action **Run a playbook** instead. Each pull request then gets one
+[mission](/guide/missions) with the team and the plan you approved.
+
+1. **Deploy the playbook** in the project and make sure your [specialist](/guide/specialists)
+   pool has someone for each agent step.
+2. **Make the automation.** *When*: your webhook. *Which events*: the events that should start
+   a review, such as a pull request being opened or pushed to. *What*: **Run a playbook**, the
+   project and the procedure. The wizard shows the team and what each run's plan covers.
+3. **Say what a run is about.** Choose **One pull request**, write the repository's web address
+   (for example `https://forge.example/owner/name`), and keep the suggested fields for the
+   repository address, the number and the revision. If the procedure has a branch input, let the
+   pull request pick it.
+4. **Add the events that only wake a run**, for example a submitted review: a condition on
+   `review.state` *is present*. They never start a review; they make a mission that is already
+   going look again sooner.
+5. **Enable it.** The consent shows the whole plan. Each pull request's mission then waits for
+   your approval on its card in Missions, unless unattended runs are released on your BattleLab
+   and you chose them.
+
+One pull request has one mission going at a time. A push while it runs wakes it and starts no
+second one; *Runs per item, ever* caps how many missions one pull request can have in total. See
+[Run a playbook](/guide/automations#run-a-playbook) for every option.

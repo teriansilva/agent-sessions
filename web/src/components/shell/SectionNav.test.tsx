@@ -30,16 +30,16 @@ describe("activeSection", () => {
     ["/templates", "library"],
     ["/templates/new", "library"],
     ["/templates/tpl_1", "library"],
-    // Workflows (#2626) owns the workflows, their reports and the building blocks. None of these
+    // Workflows (#2626) owns the workflows and the automations. None of these
     // addresses changed when the entries moved out of Library: the section is the entry's place
     // in `SECTIONS`, never the path's prefix. Automations keep `/mission/...` and are neither
     // Missions nor Library.
     ["/workflows", "workflows"],
     ["/workflows/new/watch-a-price", "workflows"],
     ["/workflows/02cdbcc4017e08eb", "workflows"],
-    ["/library/artifacts", "workflows"],
-    ["/library/artifacts/5449-5592-2107-4372", "workflows"],
-    ["/library/artifacts/repos", "workflows"],
+    ["/library/artifacts", "library"],
+    ["/library/artifacts/5449-5592-2107-4372", "library"],
+    ["/library/artifacts/repos", "library"],
     ["/mission/automations", "workflows"],
     ["/mission/automations/abc123", "workflows"],
     ["/mission/automations/abc123/edit", "workflows"],
@@ -218,7 +218,7 @@ describe("SectionNav", () => {
     expect(item).toHaveAccessibleName("Notifications, 3 unread");
   });
 
-  test("Library holds six entries, and no Gallery (#1440), Checklists (#1653) or moved entry (#2626); Dashboard has no menu", async () => {
+  test("Library holds seven entries, Reports among them, and no Gallery (#1440), Checklists (#1653) or moved entry (#2626); Dashboard has no menu", async () => {
     render(
       <MemoryRouter>
         <SectionNav
@@ -247,14 +247,15 @@ describe("SectionNav", () => {
       ["Specialists", "/library/specialists"],
       ["Playbooks", "/library/playbooks"],
       ["Memory", "/library/memory"],
+      // The artifacts page, named Reports (#2626): back in Library.
+      ["Reports", "/library/artifacts"],
       // #2163: third-party MCP servers, named Tools in the menu (#2626).
       ["Tools", "/library/mcp"],
     ]);
     expect(items[1]).toHaveAttribute("aria-current", "page");
-    expect(within(menu).queryByTestId("section-menu-group")).toBeNull();
   });
 
-  test("Workflows holds its list, Reports and, under a 'Building blocks' label that is not a link, Automations (#2626)", async () => {
+  test("Workflows holds its list and Automations, two plain entries with no heading between them", async () => {
     render(
       <MemoryRouter>
         <SectionNav
@@ -274,36 +275,19 @@ describe("SectionNav", () => {
     const items = within(menu).getAllByRole("menuitem");
     expect(items.map((i) => [i.textContent, i.getAttribute("href")])).toEqual([
       ["Workflows", "/workflows"],
-      ["Reports", "/library/artifacts"],
       ["Automations", "/mission/automations"],
     ]);
-    expect(items[2]).toHaveAttribute("aria-current", "page");
+    expect(items[1]).toHaveAttribute("aria-current", "page");
+    // Automations sits directly beside Workflows: no heading, no group around it.
+    expect(menu).not.toHaveTextContent("Building blocks");
+    expect(within(menu).queryByRole("group")).toBeNull();
+    expect(items[1].parentElement).toBe(items[0].parentElement);
 
-    // The label is text: not a link, not a menu item, not focusable, and it names its group.
-    const label = within(menu).getByTestId("section-menu-group");
-    expect(label).toHaveTextContent("Building blocks");
-    expect(label.tagName).toBe("DIV");
-    expect(label).toHaveAttribute("role", "presentation");
-    expect(label).not.toHaveAttribute("href");
-    expect(label).not.toHaveAttribute("tabindex");
-    expect(label.closest("a")).toBeNull();
-    expect(within(menu).queryByRole("link", { name: "Building blocks" })).toBeNull();
-    expect(within(menu).queryByRole("menuitem", { name: "Building blocks" })).toBeNull();
-    const group = within(menu).getByRole("group", { name: "Building blocks" });
-    expect(within(group).getAllByRole("menuitem")).toEqual([items[2]]);
-
-    // The arrow keys walk the items and pass the label: Reports → Automations → (wraps) Workflows.
     expect(items[0]).toHaveFocus();
     await userEvent.keyboard("{ArrowDown}");
     expect(items[1]).toHaveFocus();
     await userEvent.keyboard("{ArrowDown}");
-    expect(items[2]).toHaveFocus();
-    await userEvent.keyboard("{ArrowDown}");
     expect(items[0]).toHaveFocus();
-    await userEvent.keyboard("{End}");
-    expect(items[2]).toHaveFocus();
-    await userEvent.keyboard("{ArrowUp}");
-    expect(items[1]).toHaveFocus();
   });
 
   test("Sessions points at the last session route, not always at the landing", () => {

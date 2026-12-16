@@ -5,7 +5,7 @@ assets, test reports, release builds, anything you want to keep together under o
 item in it is a frozen **revision**, exactly like an artifact's, so a repository never changes
 under you: adding a new version adds a new revision.
 
-Open **Workflows → Reports → Repositories**. The tab beside **My artifacts** lists the
+Open **Library → Reports → Repositories**. The tab beside **My artifacts** lists the
 repositories hosted on this BattleLab, each with its number of items and the storage it uses.
 
 A repository lives on the BattleLab that hosts it. You can give a **paired BattleLab** (see

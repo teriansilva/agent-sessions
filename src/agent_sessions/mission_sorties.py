@@ -616,16 +616,22 @@ def automation_state(
     scope is no longer the one with digest `given`, the one this sortie was started under: any
     edit, and any new approval); `unknown` (its store can't answer: fail closed for this pass,
     revoke nothing)."""
-    from . import automations as model
     from . import automations_store as store
 
-    ts = time.time() if now is None else now
     try:
         row = store.get(automation_id)
     except store.NotFound:
         return "revoked", "its automation was deleted"
     except Exception:  # noqa: BLE001 — unreadable now is not a withdrawal
         return "unknown", "its automation could not be read"
+    return _state_of(row, given, time.time() if now is None else now)
+
+
+def _state_of(row: dict, given: str | None, ts: float) -> tuple[str, str]:
+    """`automation_state` of one automation row as it was read (by `store.get`, or under the
+    store's write lock by `store.standing`)."""
+    from . import automations as model
+
     config = row["config"]
     if config is None:
         return "revoked", "its automation can't be read any more"
@@ -760,6 +766,137 @@ def sync_authority(automation_id: str) -> int:
     return n
 
 
+# ---- a wake: an event for an item whose run is going ---------------------------------------------
+
+#: At most one wake per mission in this many seconds: a burst of events is one early pass.
+WAKE_GAP_S = 60.0
+_WAKES_MAX = 1024
+_woken: dict[str, float] = {}
+
+
+def wake(mission_id: str | None, *, now: float | None = None) -> bool:
+    """Ask for an early supervisor pass on a sortie's mission, at most once per `WAKE_GAP_S`.
+    True when it was asked. The pass is the ordinary one, with every gate it always had: it reads
+    the mission's evidence again. A wake decides nothing and starts nothing. Never raises."""
+    if not mission_id:
+        return False
+    t = time.monotonic() if now is None else now
+    last = _woken.get(mission_id)
+    if last is not None and t - last < WAKE_GAP_S:
+        return False
+    if len(_woken) >= _WAKES_MAX:
+        for mid in [m for m, at in _woken.items() if t - at >= WAKE_GAP_S]:
+            _woken.pop(mid, None)
+        if len(_woken) >= _WAKES_MAX:
+            return False  # bounded: the ordinary sweep reads it anyway
+    _woken[mission_id] = t
+    try:
+        from . import mission_supervisor_loop
+
+        mission_supervisor_loop.request_early_pass(mission_id)
+    except Exception:  # noqa: BLE001 — a lost wake is read at the next sweep
+        log.debug("sortie %s: wake not asked", mission_id, exc_info=True)
+        return False
+    return True
+
+
+def wake_item(automation_id: str, item: str) -> str:
+    """Wake the run going for `item` of THIS automation, if one is. `"woke"`, `"recent"` (asked
+    within the gap already), or `"none"` (no run is going for it: nothing happens). The ledger
+    row is keyed by the automation and the full item identity, so an issue and a pull request
+    with one number, one repository on two origins, and two automations on one webhook never
+    wake each other's missions. Blocking."""
+    from . import automations_store as store
+
+    try:
+        row = store.ledger_item(automation_id, item)
+    except Exception:  # noqa: BLE001 — unreadable now: nothing is woken
+        return "none"
+    if row is None or row["state"] != "open" or not row["mission_id"]:
+        return "none"
+    return "woke" if wake(row["mission_id"]) else "recent"
+
+
+# ---- a routine close ----------------------------------------------------------------------------
+
+
+def routine_close(run: dict, *, now: float | None = None) -> tuple[bool, str]:
+    """Close the mission of `run` (an automation run in `review`) under its automation's
+    routine-close consent: `(closed, why not)`. BLOCKING; the caller holds the mission's write
+    fence.
+
+    Every one of these holds, read here and now, or nothing is closed and the mission waits in
+    review for the operator:
+
+    * the run's own consented scope says `close: routine` for this plugin;
+    * the mission is this run's sortie;
+    * the automation still stands under THAT scope (`automation_state` = `ok`: on, not paused,
+      not expired, not edited or approved again since the run started);
+    * nothing is waiting for the operator on the mission (`derive_needs_you`);
+    * every step of the plan is done (an operator step the playbook keeps, such as a merge,
+      that has not been done keeps the mission open);
+    * and, in the closing transaction, every gate is met and none of them is a judge's reading
+      (`missions.close_routine`).
+
+    The automation's standing is read twice: first, so a withdrawn one costs nothing, and again
+    under the automations store's write lock with the close written inside it, so a pause, an
+    edit or a delete that lands while the reads above run can never be followed by the close."""
+    mid = run.get("mission_id")
+    scope = run.get("scope") or {}
+    action = (scope.get("config") or {}).get("action") or {}
+    inputs = action.get("inputs") or {}
+    if not mid or action.get("plugin") != "run_playbook" or inputs.get("close") != "routine":
+        return False, "its consent has no routine close"
+    consented = scope.get("consented_scope")
+    target = (consented or {}).get("target") or {}
+    if target.get("plugin") != "run_playbook" or target.get("close") != "routine":
+        return False, "the consent this run started under has no routine close"
+    row = missions.sortie(mid)
+    if (
+        row is None
+        or row["run_id"] != run.get("id")
+        or row["automation_id"] != run.get("automation_id")
+    ):
+        return False, "the mission is not this run's"
+    given = mission_approval.digest(consented)
+    state, why = automation_state(run["automation_id"], given, now=now)
+    if state != "ok":
+        return False, why
+    needs = (missions.derive_needs_you([mid]) or {}).get(mid) or {}
+    if needs.get("needs_you"):
+        return False, "something on the mission is waiting for you"
+    from . import mission_steps
+
+    view = mission_steps.view_sync(mid)
+    if view.get("mission_state") != "review":
+        return False, "the mission is not in review"
+    pending = [s["id"] for s in view.get("steps") or [] if s.get("derived") != "done"]
+    if not view.get("steps") or pending:
+        return False, "not every step of its plan is done"
+    # The mutation boundary. The reads above took time, and a pause, an edit or a delete may have
+    # committed meanwhile; the mission's fence does not order those. So the authority is read
+    # AGAIN under the automations store's write lock and the close is written while it is held:
+    # a withdrawal either committed before this read (nothing closes) or waits until the mission
+    # is closed. Whether the sortie waits for approval or runs unattended makes no difference.
+    from . import automations_store as store
+
+    try:
+        with store.standing(run["automation_id"]) as held:
+            state, why = _state_of(held, given, time.time() if now is None else now)
+            if state != "ok":
+                return False, why
+            missions.close_routine(mid)
+    except missions.MissionError as e:
+        return False, str(e)
+    except store.NotFound:
+        return False, "its automation was deleted"
+    except Exception:  # noqa: BLE001 — its store can't answer now: nothing closes in this pass
+        log.debug("sortie %s: routine close could not hold its automation", mid, exc_info=True)
+        return False, "its automation could not be read"
+    log.info("sortie %s: closed under its automation's routine-close consent", mid)
+    return True, ""
+
+
 __all__ = [
     "ITEM_KINDS",
     "NOT_RELEASED",
@@ -776,8 +913,11 @@ __all__ = [
     "open_unattended",
     "parse_repo",
     "procedures",
+    "routine_close",
     "sync_authority",
     "template",
     "unattended_released",
     "variables",
+    "wake",
+    "wake_item",
 ]

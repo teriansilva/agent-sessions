@@ -141,6 +141,21 @@ branch variable can take the pull request's head branch: BattleLab looks the num
 among the open pull requests of the repository the procedure was reviewed for, so no text from
 the delivery reaches the plan.
 
+**Events that only wake a run.** Some events should never start a run but matter to one that
+is going: a review that was just submitted, a check that just finished. Under *Events that only
+wake a run* you add conditions for them. An event they all hold for starts nothing, whatever
+step 2 says. If a run is going for its item, that run's mission looks at its evidence again a
+little sooner than it would have; if none is, nothing happens. A new push to an item whose run
+is going wakes it the same way.
+
+**Who closes each mission.** A finished mission waits in review until you close it. Choose **It
+closes itself** and the mission closes without asking you, but only once it is in review with
+every check met, every step of its plan done and nothing waiting for you, and only while the
+automation is on and unchanged since that run started. A step the playbook gives to you, such
+as a merge, keeps the mission open until you have done it. A mission one of whose checks is a
+judgment by HQ rather than a check that can be measured always waits for you. You can reopen a
+mission that closed itself.
+
 The automation's page lists the **Items** it ran for. If a run was interrupted before BattleLab
 knew how far it got, its item says so and nothing is started for it again, by a retry or by a
 new event, until you have looked and press **Allow it again**.

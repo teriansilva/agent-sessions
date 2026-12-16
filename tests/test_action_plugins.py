@@ -421,6 +421,8 @@ def _plugin_scopes() -> dict[str, dict]:
                     "item": "pull_request",
                     "variable": "work_branch",
                     "per_item": 3,
+                    "close": "routine",
+                    "wake_when": [{"path": "review.state", "op": "is", "value": "approved"}],
                 },
                 {
                     "repo": {
