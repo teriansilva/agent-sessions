@@ -802,6 +802,7 @@ def test_a_v7_automations_store_gains_the_ledger_in_place(tmp_path, monkeypatch)
     )["id"]  # fmt: skip
     con = sqlite3.connect(store.db_path())
     con.execute("DROP TABLE automation_ledger")
+    con.execute("ALTER TABLE automations DROP COLUMN made_from")  # a v7 file has no such column
     con.execute("PRAGMA user_version=7")
     con.commit()
     con.close()
@@ -809,7 +810,7 @@ def test_a_v7_automations_store_gains_the_ledger_in_place(tmp_path, monkeypatch)
     assert store.get(aid)["name"] == "n"
     assert store.ledger(aid) == []
     con = sqlite3.connect(store.db_path())
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 8
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION >= 8
     con.close()
 
 

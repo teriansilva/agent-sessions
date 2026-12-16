@@ -13,6 +13,7 @@ vi.mock("../lib/api", async () => {
     ...actual,
     api: {
       templates: vi.fn(),
+      automations: vi.fn(() => Promise.resolve({ automations: [] })),
       templateVariables: vi.fn(() => Promise.resolve({ variables: [], limits: {} })),
       createTemplate: vi.fn(),
       updateTemplate: vi.fn(),

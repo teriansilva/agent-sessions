@@ -131,3 +131,14 @@ describe("compileCatalog", () => {
     expect(() => compileCatalog({ a: { b: "c" } }, "f")).toThrow(/"a" is not a string/);
   });
 });
+
+describe("the pseudo-locale", () => {
+  test("takes over and holds against later language choices", async () => {
+    const { activatePseudoLocale } = await import("./runtime");
+    await activatePseudoLocale();
+    expect(i18n.locale).toBe("en-XA");
+    expect(document.documentElement.lang).toBe("en-XA");
+    await activateLanguage("en");
+    expect(i18n.locale).toBe("en-XA");
+  });
+});

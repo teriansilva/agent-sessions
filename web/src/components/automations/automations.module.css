@@ -1034,6 +1034,60 @@ textarea.control {
   margin-top: 10px;
 }
 
+/* --- building blocks (#2653): one row per object the automation uses, each with its link ------- */
+.madeFrom {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.blocks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+}
+.block {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr) auto;
+  gap: 2px var(--sp-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+.block:first-child {
+  border-top: 0;
+}
+.blockKind {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--hud-text);
+}
+.blockName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.blockDetail {
+  display: block;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.blockGone {
+  font-size: var(--fs-meta);
+  color: var(--warn-text);
+}
+@media (max-width: 800px) {
+  .block {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .blockKind {
+    grid-column: 1 / -1;
+  }
+}
+
 /* --- ≤800px: one column, the rows become cards ------------------------------------------------- */
 @media (max-width: 800px) {
   .page {

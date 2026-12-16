@@ -500,6 +500,30 @@ test("changing an answer shows what it will do, then saves with that digest; pau
   await expect(page.getByTestId("workflow-page")).toHaveAttribute("data-status", "on");
 });
 
+test("a workflow links its automation and its prompt template, and a form that no longer fits says where to change it (#2653)", async ({ page }) => {
+  const tid = "wf-0123456789abcdef";
+  await setup(page, [workflow({ template_id: tid, change_here: false })]);
+  await page.goto(workflowPath("02cdbcc4017e08eb"));
+  const blocks = page.getByTestId("workflow-blocks");
+  await expect(blocks.getByRole("link", { name: "Open prompt template" })).toHaveAttribute("href", `/templates/${tid}`);
+  await expect(blocks.getByRole("link", { name: "Open automation" })).toHaveAttribute(
+    "href",
+    "/mission/automations/7ffec9a6d0214521",
+  );
+  await expect(blocks).toContainText("waits for your approval before its next run");
+  // The form that would overwrite what was done in the automation's editor is not offered.
+  await expect(page.getByTestId("workflow-change-elsewhere")).toContainText("no longer fits this form");
+  await expect(page.getByTestId("workflow-change-save")).toHaveCount(0);
+  await targetsAndOverflow(page, '[data-testid="workflow-page"]');
+});
+
+test("a workflow set up before templates shows no blocks and keeps its Change form (#2653)", async ({ page }) => {
+  await setup(page, [workflow({ template_id: null })]);
+  await page.goto(workflowPath("02cdbcc4017e08eb"));
+  await expect(page.getByTestId("workflow-change-save")).toBeVisible();
+  await expect(page.getByTestId("workflow-blocks")).toHaveCount(0);
+});
+
 test("Remove says what goes and what stays, and leaves a running session alone (#2604)", async ({ page }) => {
   const running = workflow({
     latest: { run_id: "r1", at: Math.floor(Date.now() / 1000) - 60, result_class: "pending", reason: "", session_key: "claude-api:live", result: null },
@@ -539,6 +563,32 @@ test("an open page picks up a finished run and a change made elsewhere without n
   w.next_run_at = null;
   await expect(page.getByTestId("workflow-page")).toHaveAttribute("data-status", "paused", { timeout: 20_000 });
   await expect(page.getByTestId("workflow-resume")).toBeVisible();
+});
+
+test("a run whose agent stopped with an error says so, with what the agent said (#2604)", async ({ page }) => {
+  const at = Math.floor(Date.now() / 1000) - 120;
+  const said = "You've hit your weekly limit · resets Dec 17, 1am (Europe/Bucharest)";
+  const failed = workflow({
+    id: "0004failed000000",
+    title: "Keep a report up to date",
+    // As the server sends it: the run is "ok" (its session was started), and still listed open.
+    latest: { run_id: "r1", at, result_class: "ok", reason: "session started and briefed", session_key: "claude-api:live", result: null, open: true, agent_error: said },
+  });
+  await setup(page, [failed]);
+  await page.goto(WORKFLOWS_PATH);
+  const row = page.locator(`[data-testid="workflow-row"][data-id="${failed.id}"]`);
+  await expect(row).toContainText("The last run made no report: its agent stopped with an error.");
+  await expect(row).toContainText(said);
+  await expect(row).not.toContainText("in progress");
+  await targetsAndOverflow(page, '[data-testid="workflows-page"]');
+
+  await page.goto(workflowPath(failed.id));
+  await expect(page.getByTestId("workflow-result")).toHaveAttribute("data-run", "failed");
+  await expect(page.getByTestId("workflow-result")).toContainText(said);
+  const help = page.getByTestId("workflow-failed-help");
+  await expect(help).toContainText("choose Run now");
+  expect(await contrast(help)).toBeGreaterThanOrEqual(4.5);
+  await targetsAndOverflow(page, '[data-testid="workflow-page"]');
 });
 
 test("a run that waits on a tool request, and one that was refused, say so with what to do (#2604)", async ({ page }) => {

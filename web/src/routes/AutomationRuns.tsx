@@ -23,6 +23,7 @@ import {
   StateWord,
 } from "../components/automations/AutomationBits";
 import { useAutomations, useNowS } from "../components/automations/useAutomations";
+import { BuildingBlocks } from "../components/automations/BuildingBlocks";
 import { LedgerPanel } from "../components/automations/LedgerPanel";
 import { useEnableFlow } from "../components/automations/useEnableFlow";
 import { SharedWebhookPanel } from "../components/webhooks/WebhookBits";
@@ -329,6 +330,12 @@ function RunsPage({ id }: { id: string }) {
                   Retry
                 </button>
               </div>
+            </div>
+          )}
+
+          {a && (
+            <div className={styles.more}>
+              <BuildingBlocks blocks={a.blocks ?? []} madeFrom={a.made_from} />
             </div>
           )}
 

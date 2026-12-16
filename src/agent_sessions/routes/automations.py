@@ -31,8 +31,8 @@ import time
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from .. import automation_blocks, automation_loop, automation_runner
 from .. import automation_effect_lock as effect_lock
-from .. import automation_loop, automation_runner
 from .. import automations as model
 from .. import automations_store as store
 
@@ -155,8 +155,9 @@ def _state(row: dict, now: float, next_run) -> str:
     return "enabled"
 
 
-def public(row: dict, *, now: float | None = None) -> dict:
-    """What a client may read. BLOCKING (reads the store and templates)."""
+def public(row: dict, *, now: float | None = None, seen: dict | None = None) -> dict:
+    """What a client may read. BLOCKING (reads the store and templates). ``seen`` is the block
+    list's shared reads when many rows are made public at once (`automation_blocks.blocks_of`)."""
     ts = time.time() if now is None else now
     config = row["config"]
     tz = model.trigger_tz(config) if config else None
@@ -231,6 +232,10 @@ def public(row: dict, *, now: float | None = None) -> dict:
         # "Run a playbook" per item (#2221 P3): the items it ran for, the ones that need the
         # operator first. None for every other automation.
         "ledger": _ledger(row["id"], config),
+        # #2653: the workflow gallery item whose setup created it (null for one you built), and
+        # the ordinary objects it uses, each linked from its page.
+        "made_from": row.get("made_from"),
+        "blocks": automation_blocks.blocks_of(row, seen),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -352,11 +357,11 @@ def public_run(r: dict) -> dict:
 # ---- operations (blocking; each runs off the event loop) ----------------------------------------
 
 
-def _create(body: dict, *, aid: str | None = None) -> dict:
+def _create(body: dict, *, aid: str | None = None, made_from: dict | None = None) -> dict:
     now = time.time()
     config = model.validate_config(body, now=now)
     automation_runner.check_save(config)
-    row = store.create(config, model.compute_pins(config), now=now, aid=aid)
+    row = store.create(config, model.compute_pins(config), now=now, aid=aid, made_from=made_from)
     return _with_new_secret(public(row), row["id"], config)
 
 
@@ -583,8 +588,9 @@ def _unattended_engines() -> list[dict]:
 
 def _list() -> dict:
     sched = automation_loop.SCHEDULER
+    seen: dict = {}  # the block lists' shared reads: projects once, each specialist once (#2653)
     return {
-        "automations": [public(r) for r in store.list_all()],
+        "automations": [public(r, seen=seen) for r in store.list_all()],
         # The automation queue (#2422): steps waiting for a free launch slot, across all of them.
         "queue": {"length": store.queue_length()},
         "engines": _unattended_engines(),

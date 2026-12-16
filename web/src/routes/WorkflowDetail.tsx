@@ -19,7 +19,7 @@ import { REFRESH_MS, useRead } from "../components/workflows/useWorkflows";
 import { ApiError, api } from "../lib/api";
 import { errorWords } from "../lib/automations";
 import { sessionPathFromKey } from "../lib/format";
-import { WORKFLOWS_PATH, artifactPath, automationPath } from "../lib/routes";
+import { TEMPLATES_PATH, WORKFLOWS_PATH, artifactPath, automationPath } from "../lib/routes";
 import { answersBody, initialAnswers, missingAnswers, resultLine, runState, scheduleLine, statusWord } from "../lib/workflows";
 import type { Workflow, WorkflowChangePreview, WorkflowRemoved } from "../types/workflows";
 import auto from "../components/automations/automations.module.css";
@@ -424,6 +424,12 @@ export default function WorkflowDetail() {
                       later runs use that tool without asking.
                     </p>
                   )}
+                  {state === "failed" && (
+                    <p className={auto.hint} data-testid="workflow-failed-help">
+                      Once the agent can work again (after a usage limit resets, or after you
+                      sign it in again), choose Run now. The next scheduled run starts either way.
+                    </p>
+                  )}
                   <p className={auto.hint}>
                     {w.files ? (
                       <span data-testid="workflow-where">
@@ -443,10 +449,42 @@ export default function WorkflowDetail() {
                 </div>
               )}
 
+              {ready && w.template_id && w.automation_id && (
+                <div className={auto.field} data-testid="workflow-blocks">
+                  <h2 className={styles.sub}>Building blocks</h2>
+                  <p className={auto.hint}>
+                    This workflow is an automation and a prompt template. Each is yours to change in its own place. After
+                    you save a change to the template, the automation waits for your approval before its next run.
+                  </p>
+                  <div className={auto.formActions}>
+                    <Link className={auto.ghost} to={automationPath(w.automation_id)}>
+                      Open automation
+                    </Link>
+                    <Link className={auto.ghost} to={`${TEMPLATES_PATH}/${encodeURIComponent(w.template_id)}`}>
+                      Open prompt template
+                    </Link>
+                  </div>
+                </div>
+              )}
+
               {ready && w.definition && !drift && (
                 <div className={auto.field}>
                   <h2 className={styles.sub}>Change</h2>
-                  <ChangeForm key={JSON.stringify(w.answers)} w={w} onSaved={set} />
+                  {w.change_here === false ? (
+                    <p className={auto.hint} data-testid="workflow-change-elsewhere">
+                      It was changed in its own editors and no longer fits this form. Change it in{" "}
+                      {w.automation_id ? (
+                        <Link className={styles.inlineLink} to={automationPath(w.automation_id)}>
+                          its automation
+                        </Link>
+                      ) : (
+                        "its automation"
+                      )}
+                      .
+                    </p>
+                  ) : (
+                    <ChangeForm key={JSON.stringify(w.answers)} w={w} onSaved={set} />
+                  )}
                 </div>
               )}
 

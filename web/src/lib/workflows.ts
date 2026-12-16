@@ -171,6 +171,10 @@ export function resultLine(w: Workflow): string {
   if (state === "refused")
     return `A tool request got no answer for ${l.request_wait_minutes ?? 10} minutes and was refused, so the last run ended without a result.`;
   if (state === "stopped") return `The last run was ${l.stopped}, before it finished.`;
+  if (state === "failed")
+    return l.agent_error
+      ? `The last run made no report: its agent stopped with an error. It said: “${l.agent_error}”`
+      : "The last run made no report: its agent stopped with an error.";
   if (l.result) return l.result.text;
   if (l.result_class === "failed") return `The last run failed: ${l.reason || "no reason given"}`;
   if (l.result_class === "skipped") return `The last run was skipped: ${l.reason || "no reason given"}`;
@@ -180,13 +184,15 @@ export function resultLine(w: Workflow): string {
 /** What the latest run is doing beyond its outcome. A run's outcome is "ok" from the moment its
  *  session was briefed, so only the server's `open` says it is still at work, and only its
  *  `request` says it waits on you or ended because nobody answered. */
-export function runState(w: Workflow): "asked" | "running" | "refused" | "stopped" | null {
+export function runState(w: Workflow): "asked" | "running" | "refused" | "stopped" | "failed" | null {
   const l = w.latest;
   if (!l) return null;
   if (l.result_class === "pending") return "running";
   // A confirmed stop is final. Its session can still be listed as open until the close sweep
   // settles it, so it is checked first.
   if (l.stopped && !l.result) return "stopped";
+  // So is a brief its agent failed on: nothing more comes of that run.
+  if (typeof l.agent_error === "string" && !l.result) return "failed";
   if (l.open) return l.request === "asked" ? "asked" : "running";
   if (l.result) return null;
   return l.request === "refused" ? "refused" : null;

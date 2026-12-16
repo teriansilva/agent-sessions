@@ -14,6 +14,7 @@ import { LibraryShareDialog } from "../components/librarySharing/lazySheets";
 import { MirrorNote } from "../components/librarySharing/MirrorNote";
 import { mirrorOf, useLibraryShared } from "../components/librarySharing/useLibraryShared";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
+import { TemplateUsedBy } from "../components/templates/TemplateUsedBy";
 import { UploadImage } from "../components/templates/UploadImage";
 import { api, ApiError } from "../lib/api";
 import {
@@ -534,6 +535,7 @@ function TemplateEditorFor() {
 
       {mirror && <MirrorNote kind="template" mirror={mirror} />}
       {note && <p className={styles.note}>{note}</p>}
+      {!isNew && id && <TemplateUsedBy templateId={id} />}
       {error && (
         <p className={styles.err} role="alert">
           {error}

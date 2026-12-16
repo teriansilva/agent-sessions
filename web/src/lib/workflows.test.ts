@@ -139,6 +139,17 @@ describe("a row's words", () => {
     const stopped = { ...latest, open: true, request: "asked" as const, stopped: "stopped after 30 minutes" };
     expect(runState(wf({ latest: stopped }))).toBe("stopped");
     expect(resultLine(wf({ latest: stopped }))).toBe("The last run was stopped after 30 minutes, before it finished.");
+    // Its agent stopped with an error (a usage limit): said with the agent's own line, and
+    // final even while the session is still listed open.
+    const failed = { ...latest, open: true, agent_error: "You've hit your weekly limit" };
+    expect(runState(wf({ latest: failed }))).toBe("failed");
+    expect(resultLine(wf({ latest: failed }))).toBe(
+      "The last run made no report: its agent stopped with an error. It said: “You've hit your weekly limit”",
+    );
+    expect(resultLine(wf({ latest: { ...latest, agent_error: "" } }))).toBe(
+      "The last run made no report: its agent stopped with an error.",
+    );
+    expect(runState(wf({ latest: { ...latest, agent_error: null } }))).toBeNull();
     // A run that published its result is that result, whatever it asked for on the way.
     const done = { ...latest, request: "refused" as const, result: { kind: "report" as const, text: "3 prices" } };
     expect(resultLine(wf({ latest: done }))).toBe("3 prices");

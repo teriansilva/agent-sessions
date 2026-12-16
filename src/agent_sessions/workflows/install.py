@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import fcntl
 import hashlib
 import json
@@ -41,6 +42,7 @@ import time
 
 from .. import automation_runner, automations_store, project_dirs, projects, sessionlock
 from .. import automations as model
+from .. import templates as tstore
 from . import manifest, notices, store
 
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
@@ -82,6 +84,12 @@ def automation_id(wid: str) -> str:
     return hashlib.sha256(f"automation:{wid}".encode()).hexdigest()[:16]
 
 
+def template_id(wid: str) -> str:
+    """The id this install gives its prompt template (#2653). Derived from the operation, like
+    the automation's, so a retry after a crash finds the template it made."""
+    return "wf-" + hashlib.sha256(f"template:{wid}".encode()).hexdigest()[:16]
+
+
 def _slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "workflow"
 
@@ -108,6 +116,78 @@ file in this folder (for example `report.md`), use the subfolder `{files}/` inst
 when it is missing. You may read the other files in the current folder. Do not create, change or
 delete anything outside `{files}/`.
 """
+
+
+# ---- the blocks an install creates (#2653) ------------------------------------------------------
+
+#: What an optional question's variable holds when the operator left it empty. It is the
+#: template field's DEFAULT, so the automation stores no value for it and the template's editor
+#: shows where the words come from.
+NOT_GIVEN = "(none given)"
+
+
+def _template(defn: manifest.Definition, files: str = "") -> dict:
+    """The prompt template a workflow's instructions are saved as: the definition's text with its
+    ``{{slots}}`` left in, and one field per question that is not the schedule. The answers are
+    NOT in it: they are the automation's values for these fields, so both stay editable where
+    they always are."""
+    # A definition may write `{{ name }}`; a template's token has no spaces.
+    body = manifest.SLOT_RE.sub(lambda m: "{{" + m.group(1) + "}}", defn.instructions)
+    if files:
+        body += _SHARED_FOLDER.format(files=files)
+    return {
+        "name": defn.title,
+        "description": f"Made by the workflow gallery for “{defn.title}”. An automation runs "
+        "with this text; after you save a change it asks for your approval before its next run.",
+        "tags": ["workflow"],
+        "body": body,
+        "fields": [
+            {
+                "name": q.name,
+                # A question may be longer than a template field's label may be.
+                "label": q.label[: tstore.LABEL_MAX],
+                "required": q.required,
+                "default": "" if q.required else NOT_GIVEN,
+            }
+            for q in defn.questions
+            if q.type != "schedule"
+        ],
+    }
+
+
+def _values(defn: manifest.Definition, answers: dict) -> dict:
+    """The automation's values for the template's fields, from the answers. A list answer is
+    written as the bullet list the instructions always showed; an empty optional answer is left
+    out, so the field's default applies."""
+    out = {}
+    for q in defn.questions:
+        if q.type == "schedule":
+            continue
+        value = answers.get(q.name)
+        if isinstance(value, list):
+            value = "\n".join(f"- {v}" for v in value)
+        if value:
+            out[q.name] = value
+    return out
+
+
+def _fits_values(defn: manifest.Definition, answers: dict) -> None:
+    """Refuse an answer the automation could not hold as a template value, in the form's words.
+    A list answer is one value once joined, and a value has a size limit of its own."""
+    labels = {q.name: q.label for q in defn.questions}
+    for name, value in _values(defn, answers).items():
+        if len(value) > model.VALUE_MAX:
+            raise WorkflowError(
+                f"“{labels[name]}” is too long: {len(value)} characters, "
+                f"at most {model.VALUE_MAX} in all",
+                422,
+            )
+
+
+def _uses_template(wf: dict) -> bool:
+    """Whether this install saves its instructions as a prompt template. An install begun before
+    #2653 carries the text it rendered from; one begun since keeps none on its record."""
+    return not wf["instructions"]
 
 
 # ---- what a definition needs --------------------------------------------------------------------
@@ -246,10 +326,16 @@ def _body(
     folder: str,
     limits: dict,
     files: str = "",
+    tid: str = "",
 ) -> dict:
-    text = manifest.render(instructions, defn, answers)
-    if files:
-        text += _SHARED_FOLDER.format(files=files)
+    if tid:
+        # #2653: the message is the install's prompt template and the answers are its values.
+        message: dict = {"template_id": tid, "values": _values(defn, answers)}
+    else:
+        text = manifest.render(instructions, defn, answers)
+        if files:
+            text += _SHARED_FOLDER.format(files=files)
+        message = {"text": text}
     return {
         "name": defn.title,
         "trigger": {
@@ -265,7 +351,7 @@ def _body(
             # Off unless the bundled definition asks for it, which needs the operator's own
             # recorded approval for that definition (#2604). No bundled definition asks today.
             "bypass": bool(defn.unattended_tools),
-            "message": {"text": text},
+            "message": message,
             "close_when_done": True,
         },
         "policy": {
@@ -286,15 +372,44 @@ def _wf_body(wf: dict, defn: manifest.Definition, answers: dict | None = None) -
         wf["folder"],
         wf["limits"],
         _files_of(wf),
+        template_id(wf["id"]) if _uses_template(wf) else "",
     )
 
 
-def _scope(body: dict) -> tuple[dict, dict, list[str], str]:
-    """``(config, scope, lines, digest)`` for an automation body, without saving anything."""
+def _wf_template(wf: dict, defn: manifest.Definition) -> dict:
+    return _template(defn, _files_of(wf))
+
+
+def _scope(body: dict, template: dict | None = None) -> tuple[dict, dict, list[str], str]:
+    """``(config, scope, lines, digest)`` for an automation body, without saving anything.
+
+    ``template`` is the prompt template the message WILL be, before the install saved it. The
+    scope then pins that content, so it equals the automation's own scope once the template is
+    saved as given; a template that exists already is read as it is and ``template`` is unused."""
     r = _routes()
     try:
         config = model.validate_config(body, now=time.time())
         pins = model.compute_pins(config)
+        preview = None
+        if template is not None and (pins.get("template") or {}).get("missing"):
+            try:
+                t = tstore.validate(template)
+            except tstore.TemplateError as e:
+                raise WorkflowError(f"the instructions can't be saved: {e}", 409) from None
+            message = config["action"]["message"]
+            pins = {
+                **pins,
+                "template": {
+                    "id": message["template_id"],
+                    "digest": model.template_digest(t),
+                    "library": {},
+                    "name": t["name"],
+                },
+            }
+            preview = t["body"]
+            for f in t["fields"]:
+                value = message["values"].get(f["name"], f["default"])
+                preview = preview.replace("{{" + f["name"] + "}}", value)
         if (pins.get("cwd") or {}).get("missing"):
             # Before the install made it, the folder is pinned as the path it WILL have. The
             # consent then matches the automation's own scope once the folder exists, and a
@@ -304,6 +419,8 @@ def _scope(body: dict) -> tuple[dict, dict, list[str], str]:
         scope = model.scope_of(config, pins)
     except (model.AutomationError, model.PinsUnavailable) as e:
         raise WorkflowError(str(e), getattr(e, "status", 400)) from None
+    if preview is not None:
+        return config, scope, model.describe(scope, preview), r.scope_digest(scope)
     return config, scope, r.scope_lines(scope, config), r.scope_digest(scope)
 
 
@@ -328,6 +445,7 @@ def _resolve(body: dict) -> dict:
         answers = manifest.resolve_answers(defn, body.get("answers", {}))
     except manifest.AnswerError as e:
         raise WorkflowError(str(e), 422) from None
+    _fits_values(defn, answers)
     run_now = body.get("run_now", defn.first_run)
     if not isinstance(run_now, bool):
         raise WorkflowError("run_now must be true or false")
@@ -387,8 +505,10 @@ def _resolve(body: dict) -> dict:
             f"Create no project. Use the folder {folder}.",
             f"Keep this workflow’s own files in {files}/ inside it.",
         ]
-    automation = _body(defn, answers, defn.instructions, engine, folder, defn.limits, files)
-    config, _scope_, lines, scope_digest = _scope(automation)
+    tid = template_id(wid)
+    template = _template(defn, files)
+    automation = _body(defn, answers, defn.instructions, engine, folder, defn.limits, files, tid)
+    config, _scope_, lines, scope_digest = _scope(automation, template)
     if chosen is not None:
         # The folder is where the session starts, not a confinement.
         lines = [*lines, "A tool you allow can reach files outside this folder."]
@@ -400,8 +520,10 @@ def _resolve(body: dict) -> dict:
         automation=automation,
         config=config,
         scope_digest=scope_digest,
+        blocks=_planned_blocks(defn, automation, template, tid, folder, chosen),
         lines=[
             *where,
+            f"Save the instructions as the prompt template “{template['name']}”.",
             *lines,
             _limit_line(defn.limits),
             *(["Run once now, then on its schedule."] if out["run_now"] else []),
@@ -416,8 +538,42 @@ def _resolve(body: dict) -> dict:
             scope_digest,
             out["run_now"],
             *_chosen(chosen),
+            {"template": tid},
         ),
     )
+    return out
+
+
+def _planned_blocks(
+    defn: manifest.Definition,
+    automation: dict,
+    template: dict,
+    tid: str,
+    folder: str,
+    chosen: str | None,
+) -> list[dict]:
+    """The ordinary objects this setup creates or uses, in the order the page lists them. Each
+    names its kind, what it will be called, one line about it and whether it is new."""
+    fields = ", ".join(f["name"] for f in template["fields"])
+    out = [
+        {
+            "kind": "automation",
+            "name": automation["name"],
+            "detail": "Starts one session per run, on its schedule, with the template below.",
+            "new": True,
+        },
+        {
+            "kind": "template",
+            "id": tid,
+            "name": template["name"],
+            "detail": f"The instructions. Variables: {fields}." if fields else "The instructions.",
+            "new": True,
+        },
+    ]
+    if chosen is None:
+        out.append({"kind": "project", "name": defn.title, "detail": folder, "new": True})
+    else:
+        out.append({"kind": "folder", "name": folder, "detail": "Yours already.", "new": False})
     return out
 
 
@@ -456,6 +612,7 @@ def _preview_public(res: dict) -> dict:
             folder=res["folder"],
             files=res["files"] or None,
             lines=res["lines"],
+            blocks=res["blocks"],
             bound_digest=res["bound_digest"],
         )
     return out
@@ -520,6 +677,18 @@ def _own_automation(wf: dict) -> dict | None:
     return None
 
 
+def _made_from(wf: dict) -> dict:
+    """What the automation's row says about where it came from (`automations.made_from`)."""
+    return {
+        "kind": "workflow_gallery",
+        "item": wf["definition_id"],
+        "title": wf["title"],
+        "item_digest": wf["definition_digest"],
+        "install": wf["id"],
+        "at": wf["created_at"],
+    }
+
+
 def _config_digest(row: dict) -> str:
     return _digest(row.get("config"))
 
@@ -579,12 +748,30 @@ def _steps(wid: str) -> dict:
             wf = store.update(wid, project_id=pid)
             store.done(wid, "project", pid)
 
+        # 2b. The instructions, as a prompt template (#2653): found again by the id this install
+        # chose for it. An install begun before then keeps its text on the automation.
+        if not _uses_template(wf):
+            store.skip(wid, "template")
+        elif journal.get("template", {}).get("state") != "done":
+            tid = template_id(wid)
+            store.intend(wid, "template")
+            try:
+                tstore.get_template(tid)
+            except tstore.TemplateNotFound:
+                tstore.create_template(_wf_template(wf, defn), tid=tid)
+            _crash_point("template:created")
+            store.done(wid, "template", tid)
+
         # 3. The automation: found again by the id this install chose for it.
         if journal.get("automation", {}).get("state") != "done":
             store.intend(wid, "automation")
             row = _own_automation(wf)
             if row is None:
-                made = r._create(_wf_body(wf, defn), aid=automation_id(wid))
+                made = r._create(
+                    _wf_body(wf, defn),
+                    aid=automation_id(wid),
+                    made_from=_made_from(wf) if _uses_template(wf) else None,
+                )
                 row = automations_store.get(made["id"])
             _crash_point("automation:created")
             wf = store.update(wid, automation_id=row["id"], config_digest=_config_digest(row))
@@ -611,7 +798,12 @@ def _steps(wid: str) -> dict:
         automations_store.StoreError,
         projects.ProjectError,
         project_dirs.ProjectDirError,
+        tstore.TemplateError,
+        tstore.TemplateConflict,
+        tstore.TemplateStoreUnsupported,
     ) as e:
+        # A template library this build can't read is a reason too, never a setup left
+        # "installing" with nothing said.
         return store.update(wid, state="partial", error=str(e)[:300])
     if not wf["run_now"]:
         return store.update(wid, state="ready")
@@ -718,7 +910,8 @@ async def install(body: dict, registry) -> dict:
                 "definition_digest": defn.digest,
                 "title": defn.title,
                 "answers": res["answers"],
-                "instructions": defn.instructions,
+                # None kept (#2653): the text is the prompt template the install creates.
+                "instructions": "",
                 "engine": res["engine"],
                 "limits": defn.limits,
                 "run_now": res["run_now"],
@@ -744,7 +937,8 @@ async def continue_install(wid: str, registry) -> dict:
 _STEP_LABELS = {
     "folder": "Project folder",
     "project": "Project",
-    "automation": "Schedule and instructions",
+    "template": "Prompt template",
+    "automation": "Automation",
     "enable": "Schedule switched on",
     "first_run": "First run",
 }
@@ -754,6 +948,8 @@ def _parts(wf: dict, journal: dict) -> list[dict]:
     out = []
     for step in store.STEPS:
         if step == "first_run" and not wf["run_now"]:
+            continue
+        if step == "template" and not _uses_template(wf):
             continue
         st = journal.get(step)
         if st and st["state"] == "skipped":
@@ -828,6 +1024,7 @@ def _next_run(row: dict | None, now: float) -> float | None:
 #: The run steps the close sweep writes about a tool request nobody answered (#2466): the first
 #: time it saw the request, and the refusal after `REQUEST_DECLINE_AFTER_S`.
 _REQUEST_STEPS = ("request_waiting", "request_declined", "request_not_refused", "request_settled")
+_STATE_STEPS = (*_REQUEST_STEPS, automation_runner.BRIEF_FAILED)
 
 
 def _run_states(runs: list[dict]) -> dict[str, dict]:
@@ -845,7 +1042,7 @@ def _run_states(runs: list[dict]) -> dict[str, dict]:
         return {}
     try:
         open_ids = {r["id"] for r in automations_store.runs_to_close()}
-        steps = automations_store.run_steps(ids, _REQUEST_STEPS)
+        steps = automations_store.run_steps(ids, _STATE_STEPS)
         stops = store.stop_details(ids)
     except Exception:  # noqa: BLE001 — a result line is never worth failing the list over
         return {}
@@ -859,11 +1056,14 @@ def _run_states(runs: list[dict]) -> dict[str, dict]:
             request, at = "refused", refused
         else:
             request, at = None, None
+        failed = [s for s in steps.get(rid, []) if s["step"] == automation_runner.BRIEF_FAILED]
         out[rid] = {
             "open": rid in open_ids,
             "request": request,
             "request_at": at,
             "stopped": stopped,
+            # The agent stopped with an error before finishing: what it said, or None.
+            "failed": failed[-1]["detail"] if failed else None,
         }
     return out
 
@@ -888,6 +1088,10 @@ def _result(run: dict | None, notes: dict, artifacts: dict, states: dict) -> dic
         "request_wait_minutes": int(automation_runner.REQUEST_DECLINE_AFTER_S // 60),
         # Why the duration sweep stopped it ("stopped after 45 minutes"), or "".
         "stopped": state.get("stopped") or "",
+        # Its agent stopped with an error before finishing the task (a usage limit, a lost
+        # sign-in): what its client said, as one line of untrusted text ("" when it said
+        # nothing), or None when that did not happen.
+        "agent_error": state.get("failed"),
     }
     key = run["session_key"]
     if run["result_class"] != "ok" or not key:
@@ -926,6 +1130,8 @@ def _public(
         "engine": wf["engine"],
         "project_id": wf["project_id"],
         "automation_id": wf["automation_id"] if row is not None else None,
+        # The prompt template its instructions are (#2653); null for an install from before.
+        "template_id": template_id(wf["id"]) if _uses_template(wf) else None,
         "folder": wf["folder"],
         # Where its own files are when it shares its folder (relative to it); null otherwise.
         "files": _files_of(wf) or None,
@@ -939,7 +1145,16 @@ def _public(
         "created_at": wf["created_at"],
     }
     if detail:
-        out["answers"] = wf["answers"]
+        # A template-backed install's answers are read from its automation (#2653): the record's
+        # copy is what was typed at setup, and the automation's editor may have moved on.
+        if _uses_template(wf):
+            now_answers = _answers_now(wf, row, defn)
+        elif row is not None and row.get("config") and not _form_fits(row["config"]):
+            now_answers = None  # another kind of automation now: its own editor changes it
+        else:
+            now_answers = wf["answers"]
+        out["answers"] = wf["answers"] if now_answers is None else now_answers
+        out["change_here"] = now_answers is not None
         out["definition"] = defn.public() if defn else None
         out["parts"] = _parts(wf, store.steps(wf["id"]))
         out["in_progress"] = wf["state"] == "installing" and _held(wf["id"])
@@ -1024,6 +1239,78 @@ def one(wid: str) -> dict:
 # ---- change, confirm, pause, run, remove ---------------------------------------------------------
 
 
+#: Said when an install's Change form can no longer show its automation (#2653).
+EDIT_THERE = (
+    "It was changed in its own editors and no longer fits this form. Change it in "
+    "Workflows → Automations and Library → Prompt Templates."
+)
+
+
+def _schedule_answer(trigger: dict) -> str | None:
+    """The schedule answer a cadence reads as, or None for one the form cannot show."""
+    if trigger.get("kind") != "schedule":
+        return None
+    c = trigger.get("cadence") or {}
+    if c.get("kind") == "daily" and isinstance(c.get("time"), str):
+        return f"daily {c['time']}"
+    if c.get("kind") == "weekly" and isinstance(c.get("time"), str):
+        days = c.get("days") or []
+        return f"weekly {days[0]} {c['time']}" if len(days) == 1 else None
+    if c.get("kind") == "interval" and c.get("every") == 1 and c.get("unit") == "hours":
+        return "hourly"
+    return None
+
+
+def _form_fits(config: dict | None) -> bool:
+    """Whether the Change form can write into this automation without replacing what it does: a
+    session started on a schedule is all the form knows. Another action kind (Tell HQ, send to a
+    session, a playbook) or another trigger kind is changed in the automation's own editor."""
+    if not config:
+        return False
+    action, trigger = config.get("action") or {}, config.get("trigger") or {}
+    return action.get("kind") == "start_session" and trigger.get("kind") == "schedule"
+
+
+def _answers_now(wf: dict, row: dict | None, defn: manifest.Definition | None) -> dict | None:
+    """The answers the AUTOMATION holds now, read back from its values and schedule (#2653).
+
+    A template-backed install keeps its answers on the automation, where the operator edits them;
+    the record's copy is only what was typed at setup. None when the automation no longer maps to
+    this workflow's form: another template, a schedule the form cannot show, or a value the form
+    could not have written."""
+    if row is None or defn is None or not _form_fits(row.get("config")):
+        return None
+    config = row["config"]
+    msg = config["action"].get("message") or {}
+    if msg.get("template_id") != template_id(wf["id"]) or msg.get("from_delivery"):
+        return None
+    values = msg.get("values") or {}
+    raw: dict = {}
+    for q in defn.questions:
+        if q.type == "schedule":
+            when = _schedule_answer(config["trigger"])
+            if when is None:
+                return None
+            raw[q.name] = when
+            continue
+        value = values.get(q.name, "")
+        if q.type == "lines":
+            lines = value.split("\n") if value else []
+            if any(not ln.startswith("- ") for ln in lines):
+                return None
+            raw[q.name] = [ln[2:] for ln in lines]
+        else:
+            raw[q.name] = value
+    if set(values) - {q.name for q in defn.questions}:
+        return None
+    try:
+        answers = manifest.resolve_answers(defn, raw)
+    except manifest.AnswerError:
+        return None
+    # Only a set of answers that writes back exactly what is there is "the same thing".
+    return answers if _values(defn, answers) == values else None
+
+
 def _ready(wid: str) -> tuple[dict, dict, manifest.Definition]:
     wf = store.get(wid)
     if wf["state"] != "ready":
@@ -1038,13 +1325,37 @@ def _ready(wid: str) -> tuple[dict, dict, manifest.Definition]:
     return wf, row, defn
 
 
+def _proposal(config: dict, built: dict) -> dict:
+    """What Change saves: the automation AS IT IS NOW, with only what the answers write replaced:
+    the message (its values, for a template-backed install) and the schedule's cadence (#2653).
+    Everything else set in the automation's own editor stays: keeping the session open, the
+    folder, the engine, the specialist, the time zone. A trigger or action of another kind than
+    the form writes is never replaced: it is refused with ``EDIT_THERE`` (409), so a Tell HQ
+    automation can never become a session launch through this form."""
+    if not _form_fits(config):
+        raise WorkflowError(EDIT_THERE, 409)
+    trigger = copy.deepcopy(config["trigger"])
+    trigger["cadence"] = built["trigger"]["cadence"]
+    action = copy.deepcopy(config["action"])
+    if "template_id" in built["action"]["message"]:
+        action["message"] = {**action["message"], "values": built["action"]["message"]["values"]}
+    else:
+        action["message"] = built["action"]["message"]
+    return {**copy.deepcopy(config), "trigger": trigger, "action": action}
+
+
 def _change(wid: str, body: dict) -> dict:
     wf, row, defn = _ready(wid)
+    if _uses_template(wf) and _answers_now(wf, row, defn) is None:
+        # The automation is the truth (#2653). This form could only overwrite what was done there.
+        raise WorkflowError(EDIT_THERE, 409)
     try:
         answers = manifest.resolve_answers(defn, body.get("answers", {}))
     except manifest.AnswerError as e:
         raise WorkflowError(str(e), 422) from None
-    automation = _wf_body(wf, defn, answers)
+    if _uses_template(wf):
+        _fits_values(defn, answers)
+    automation = _proposal(row["config"], _wf_body(wf, defn, answers))
     _config, _scope_, lines, scope_digest = _scope(automation)
     return {
         "wf": wf,
@@ -1053,7 +1364,15 @@ def _change(wid: str, body: dict) -> dict:
         "automation": automation,
         "scope_digest": scope_digest,
         "lines": [*lines, _limit_line(wf["limits"])],
-        "bound_digest": _digest(wid, answers, wf["instructions"], scope_digest, row["revision"]),
+        "bound_digest": _digest(
+            wid,
+            answers,
+            wf["instructions"],
+            automation["trigger"],
+            automation["action"],
+            scope_digest,
+            row["revision"],
+        ),
     }
 
 

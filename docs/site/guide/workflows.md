@@ -11,6 +11,32 @@ Two workflows ship with BattleLab:
 | **Keep a report up to date** | Researches a topic on the web and updates one report with its sources. |
 | **Watch a price** | Checks products or pages, keeps the price history and marks price drops in its report. |
 
+## What a workflow is made of
+
+A workflow is not a thing of its own. Setting one up creates ordinary building blocks, each in
+the place where you would have made it yourself:
+
+| Block | Where it is | What it holds |
+|---|---|---|
+| An **automation** | Workflows → Automations | The schedule, the agent, the folder, the limits and your answers (as the values it sends). |
+| A **prompt template** | Library → Prompt Templates | The instructions, with one variable per question. |
+| A **project** with its folder | Projects | Where the agent works. Not created when you choose a folder yourself. |
+
+Both shipped workflows are exactly these blocks: an automation on a schedule and a prompt
+template. Neither needs a specialist or a skill, so none is created.
+
+Everything is yours to change afterwards. The workflow's page links to its automation and its
+prompt template, and the automation's own page lists every block it uses under **Building
+blocks**, each with **Open**. That list is shown for an automation you built by hand too.
+
+**Editing the prompt template:** open it in Library → Prompt Templates and save. The automation
+that uses it then waits for your approval before its next run: it shows you the new text, and
+you approve it on the workflow's page (**Needs your confirmation**) or on the automation's. The
+template's editor says which automations a save concerns.
+
+A workflow you set up before this existed keeps its instructions as text on its automation. It
+runs and changes as before.
+
 ## Set one up
 
 On a fresh install, [first-run setup](/start/first-login#first-run-setup) ends with this same
@@ -61,6 +87,14 @@ workflow's page then reads "Runs in … (no project)". Remove keeps the folder a
 
 When one is missing, the setup page says which and links to where you fix it. Nothing is created
 until both are there.
+
+## When the agent cannot work
+
+A run can start and get nowhere: the agent has used up its plan's limit, or it is signed out. The
+workflow then says **The last run made no report: its agent stopped with an error**, quotes the
+line the agent gave (for a usage limit, that line says when it resets), and you get one
+notification. Nothing is retried on its own before the next scheduled run; choose **Run now**
+once the agent can work again.
 
 ## Tool permissions
 
@@ -115,9 +149,12 @@ Tokens per run are not limited. The limits of a workflow are those of its
 Open a workflow to change it.
 
 - **Change** its answers. BattleLab shows what it will do after the change; **Save change**
-  applies exactly that.
+  applies exactly that. The form shows what the automation holds now, so a value or a schedule
+  you changed in the automation's editor is what you see here. If you changed the automation in
+  a way this form can't show (another prompt template, a schedule with several days), the form
+  is replaced by a link to the automation: change it there.
 - **Pause** stops new runs until you **Resume**.
-- **Remove workflow** deletes its schedule and instructions, so no new run starts. Its project,
+- **Remove workflow** deletes its automation, so no new run starts. Its prompt template, project,
   folder, files, sessions and reports are **kept**. A run in progress is not stopped: open its
   session to stop it.
 
@@ -148,7 +185,8 @@ notifications still open the same pages.
 
 ## How it relates to automations
 
-A workflow is a project (or a folder you chose) plus one [automation](/guide/automations) that starts a session with the
-workflow's instructions. You can open that automation and edit it like any other; the workflow
-then shows **Changed elsewhere** and names the part. Workflows exist so that you don't have to
+A workflow is a project (or a folder you chose), a [prompt template](/guide/templates) and one
+[automation](/guide/automations) that starts a session with that template. You can open the
+automation and edit it like any other; the workflow then shows **Changed elsewhere** and names
+the part. The automation's page says **Made from** the workflow gallery item it came from. Workflows exist so that you don't have to
 build the automation yourself.

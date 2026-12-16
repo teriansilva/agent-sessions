@@ -34,7 +34,7 @@ SCHEMA_VERSION = 2
 WORKFLOWS_MAX = 100
 
 STATES = ("installing", "ready", "partial", "removed")
-STEPS = ("folder", "project", "automation", "enable", "first_run")
+STEPS = ("folder", "project", "template", "automation", "enable", "first_run")
 
 _SCHEMA = """
 CREATE TABLE workflows (

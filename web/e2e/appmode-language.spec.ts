@@ -82,3 +82,22 @@ for (const seeded of ["auto", "en"] as const) {
     });
   });
 }
+
+test.describe("the pseudo-locale switch the language sweep uses", () => {
+  let app: App;
+  test.beforeAll(async () => {
+    test.info().setTimeout(HOOK_TIMEOUT_MS);
+    app = await startApp({ env: (home) => (seedPrefs(home, { onboarded: true, ui_language: "en" }), {}) });
+  });
+  test.afterAll(async () => {
+    await app?.stop();
+  });
+
+  test("boots the app in en-XA and keeps it there after the instance's language arrives", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("tr-pseudo-locale", "en-XA"));
+    await signIn(page, app);
+    await expect(page.locator("html")).toHaveAttribute("lang", "en-XA");
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en-XA");
+  });
+});

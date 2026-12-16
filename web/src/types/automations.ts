@@ -329,6 +329,10 @@ export interface Automation {
   webhook?: AutomationWebhook | null;
   /** "Run a playbook" per item (#2221 P3): the items it ran for; `null` for any other action. */
   ledger?: LedgerItem[] | null;
+  /** #2653: the workflow gallery item whose setup created it; `null` for one you built. */
+  made_from?: AutomationMadeFrom | null;
+  /** #2653: the ordinary objects it uses, derived from its settings on every read. */
+  blocks?: AutomationBlock[];
   created_at: number;
   updated_at: number;
   /** On a verb / PATCH / enable response: the change was acknowledged but a run already past its
@@ -408,4 +412,23 @@ export interface ConsentRequired {
   scope?: Record<string, unknown>;
   scope_lines?: string[];
   scope_digest?: string;
+}
+
+/** One building block of an automation (#2653): an object with its own page and editor. */
+export interface AutomationBlock {
+  kind: "template" | "specialist" | "skill" | "playbook" | "webhook" | "project" | "folder";
+  id: string;
+  name: string;
+  detail: string;
+  /** It could not be read, or it no longer exists. Still listed, by its id. */
+  missing?: boolean;
+}
+
+/** Where an automation came from (#2653). Written once by the setup that created it. */
+export interface AutomationMadeFrom {
+  kind: "workflow_gallery" | string;
+  item: string;
+  title: string;
+  install: string;
+  at: number;
 }

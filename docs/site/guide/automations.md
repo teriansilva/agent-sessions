@@ -1,7 +1,8 @@
 # Automations
 
-An **automation** does one thing for you without you starting it: on a schedule, when you press
-**Run now**, or when a [webhook](/guide/webhooks) delivers an event. It can start a session, send a
+An **automation** does one thing for you without you starting it. What decides when it runs is
+its trigger: a schedule, you pressing **Run now**, or a [webhook](/guide/webhooks) delivering an
+event. It can start a session, send a
 message to a session, tell HQ, run a playbook, or (on a schedule or Run now) start a mission.
 
 You find them in **Workflows → Automations**; **Webhooks** is a tab of the same page. Every automation is created and changed in the same
@@ -207,6 +208,15 @@ the delivery is kept, and nothing counts as a failure.
 **Next** waits until the step is complete and says what is missing. **Back** keeps your answers. On
 a computer you can also jump to any step you have completed from the list on the left. If you leave
 with unsaved changes, BattleLab asks first.
+
+## Building blocks
+
+An automation's page lists the things it is put together from, each with
+**Open**: the [prompt template](/guide/templates) it sends with the values it fills in, the
+specialist it runs as and that specialist's skills, the playbook it runs, its webhook, and its
+project or folder. The list is read from the automation's own settings every time, so it is
+there for any automation. One that a [workflow](/guide/workflows) set up also says **Made from**
+that workflow gallery item. A block that was deleted is still named, without a link.
 
 ## Running and history
 

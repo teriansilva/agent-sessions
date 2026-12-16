@@ -841,3 +841,16 @@ def test_the_mission_read_never_waits_for_the_schema_lock_or_migrates(monkeypatc
     # A store without the tables (or not a database) is unknown, never an error.
     missing.write_bytes(b"this is not a database")
     assert REAL_MEMBERS([PLAIN], path=missing) is None
+
+
+@pytest.mark.anyio
+async def test_a_run_whose_agent_failed_is_announced_once_in_fixed_words(world):
+    out = await _install()
+    wf = store.get(out["id"])
+    assert notices.failed(wf, "r9") is not None
+    assert notices.failed(wf, "r9") is None  # the same run: once
+    row = _row(f"workflow:{out['id']}:failed:")
+    assert row["title"] == "Workflow run failed: Watch a price"
+    assert row["reason"].startswith("Its agent stopped with an error before finishing")
+    assert row["source"]["kind"] == "workflow"
+    assert len(world["sent"]) == 1

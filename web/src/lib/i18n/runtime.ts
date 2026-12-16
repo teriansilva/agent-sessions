@@ -57,6 +57,11 @@ export async function loadLanguage(
   return { messages: namespaced(ok), complete: settled.every((r) => r.status === "fulfilled") };
 }
 
+/** The real-browser sweep's switch (#2614 L0): set to `en-XA` in localStorage, the app boots in
+ *  the pseudo-locale and stays there. Read only at boot; the module it loads is lazy. */
+export const PSEUDO_STORAGE_KEY = "tr-pseudo-locale";
+let pseudoActive = false;
+
 let wanted = SOURCE_LANGUAGE;
 let generation = 0;
 const complete = new Set<string>([SOURCE_LANGUAGE]);
@@ -75,6 +80,7 @@ export async function activateLanguage(
   lang: string,
   files?: Record<string, () => Promise<Catalog>>,
 ): Promise<void> {
+  if (pseudoActive) return;
   wanted = lang;
   const mine = ++generation;
   if (complete.has(lang)) {
@@ -92,7 +98,17 @@ export async function activateLanguage(
 
 /** Try the wanted language again when its last load was incomplete. Cheap otherwise. */
 export function retryIncompleteLanguage(): void {
-  if (!complete.has(wanted)) void activateLanguage(wanted);
+  if (!pseudoActive && !complete.has(wanted)) void activateLanguage(wanted);
+}
+
+/** Switch to the pseudo-locale for the rest of this page's life (the sweep's mode). */
+export async function activatePseudoLocale(): Promise<void> {
+  const { PSEUDO_LOCALE, pseudoCatalog } = await import("./pseudo");
+  pseudoActive = true;
+  generation++;
+  i18n.load(PSEUDO_LOCALE, pseudoCatalog(ENGLISH));
+  i18n.activate(PSEUDO_LOCALE);
+  setHtmlLang(PSEUDO_LOCALE);
 }
 
 let neutral = false;
@@ -118,6 +134,7 @@ export function t(id: string, values?: Record<string, unknown>): string {
 /** Test seam: back to English, nothing cached, neutral off. */
 export function resetI18nForTests(): void {
   generation++;
+  pseudoActive = false;
   wanted = SOURCE_LANGUAGE;
   complete.clear();
   complete.add(SOURCE_LANGUAGE);

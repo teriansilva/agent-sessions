@@ -95,6 +95,9 @@ export interface WorkflowResult {
   request_wait_minutes?: number;
   /** Why the duration limit stopped it ("stopped after 45 minutes"), or "". */
   stopped?: string;
+  /** Its agent stopped with an error before finishing (a usage limit, a lost sign-in): what its
+   *  client said, one line, possibly empty. `null`/absent when that did not happen. */
+  agent_error?: string | null;
   result: { kind: "report" | "artifact"; text: string } | null;
   artifact?: { id: string; title: string };
 }
@@ -137,8 +140,12 @@ export interface Workflow {
   drift: WorkflowDrift | null;
   limits: WorkflowLimits;
   created_at: number;
+  /** #2653: the prompt template its instructions are; null for one set up before then. */
+  template_id?: string | null;
   // detail only
   answers?: WorkflowAnswers;
+  /** #2653: false when its automation was changed in a way this page's Change form cannot show. */
+  change_here?: boolean;
   definition?: WorkflowDefinition | null;
   parts?: WorkflowPart[];
   in_progress?: boolean;

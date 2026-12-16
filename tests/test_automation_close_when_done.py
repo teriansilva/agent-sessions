@@ -24,6 +24,7 @@ from agent_sessions import (
 from agent_sessions import automations as model
 from agent_sessions import automations_store as store
 from agent_sessions.routes import sessions as session_routes
+from agent_sessions.workflows.store import sources_for as _REAL_SOURCES_FOR
 
 KEY = "claude-api:11111111-2222-3333-4444-555555555555"
 
@@ -894,4 +895,227 @@ async def test_a_stopped_run_never_waits_on_a_request_even_while_its_session_is_
         "request": None,
         "request_at": None,
         "stopped": "stopped after 30 minutes",
+        "failed": None,
     }
+
+
+# ---- the brief's own turn failed (a usage limit, a lost sign-in) --------------------------------
+
+
+SAID = "You've hit your weekly limit · resets Dec 17, 1am"
+
+
+@pytest.fixture
+def failed_brief(world, monkeypatch, tmp_path):
+    """The brief's one turn failed; the run belongs to a workflow; the bell is the real store
+    (in this test's own folder), and a write to it can be made to fail."""
+    from agent_sessions import notifications
+
+    monkeypatch.setenv("AGENT_SESSIONS_NOTIFICATIONS", str(tmp_path / "notifications.json"))
+    world["snap"] = {
+        "state": "failed",
+        "turns": [{**_turn("failed"), "reply": SAID + "\n" + "x" * 400}],
+        "pending_requests": [],
+        "revision": 3,
+    }
+    from agent_sessions.workflows import store as wstore
+
+    wf = {
+        "id": "0835c3f40c686421",
+        "title": "Keep a report up to date",
+        "state": "installed",
+        "automation_id": "a1",
+    }
+    world["wf_unreadable"] = 0
+
+    def sources_for(wids, aids, *, timeout=1.0):
+        if world["wf_unreadable"]:
+            world["wf_unreadable"] -= 1
+            return None  # its documented "can't be read in time"
+        return [wf] if "a1" in aids else []
+
+    monkeypatch.setattr(wstore, "sources_for", sources_for)
+    world["bell_fails"] = 0
+    world["pushes"] = 0
+    real_add = notifications.add
+
+    def add(**kw):
+        if world["bell_fails"]:
+            world["bell_fails"] -= 1
+            raise OSError("the bell's file could not be written")
+        return real_add(**kw)
+
+    monkeypatch.setattr(notifications, "add", add)
+    monkeypatch.setattr(notifications, "list_subscriptions", lambda *a, **k: [{"endpoint": "x"}])
+
+    def fanout(rec, *a, **k):
+        world["pushes"] += 1
+        return {}
+
+    monkeypatch.setattr(notifications, "fanout", fanout)
+    world["rows"] = lambda: [
+        r
+        for r in notifications.listing()["notifications"]
+        if str(r.get("action_id") or "").startswith(f"workflow:{wf['id']}:failed:")
+    ]
+    return world
+
+
+@pytest.mark.anyio
+async def test_a_brief_its_agent_failed_on_is_recorded_once_and_announced_once(
+    failed_brief, monkeypatch
+):
+    from agent_sessions.workflows import install
+
+    monkeypatch.setattr(install.store, "stop_details", lambda ids: {})
+
+    run = _run()
+    assert await automation_runner.close_if_done(run) == "closed"  # it is still closed when done
+    await automation_runner.close_if_done(run)
+    steps = [s for s in store.get_run(run["id"])["steps"] if s["step"] == "brief_failed"]
+    assert len(steps) == 1
+    # One bounded line of what its client said.
+    assert steps[0]["detail"].startswith(SAID + " xxx") and len(steps[0]["detail"]) <= 240
+    assert len(failed_brief["rows"]()) == 1 and failed_brief["pushes"] == 1
+    assert _steps(run["id"]).count("brief_failed_noticed") == 1
+
+    assert install._run_states([run])[run["id"]]["failed"] == steps[0]["detail"]
+
+
+@pytest.mark.anyio
+async def test_a_failed_notice_keeps_the_session_open_until_a_later_look_announces_it(
+    failed_brief,
+):
+    """Review 9818: the close settles the run and no sweep looks at it again, so a notice that
+    failed to land must hold the close back, not be lost behind it."""
+    failed_brief["bell_fails"] = 2
+    run = _run()
+    assert await automation_runner.close_if_done(run) == "waiting"
+    assert await automation_runner.close_if_done(run) == "waiting"
+    assert failed_brief["archived"] == [] and failed_brief["rows"]() == []
+    assert [r["id"] for r in store.runs_to_close()] == [run["id"]]  # still looked at
+    assert await automation_runner.close_if_done(run) == "closed"
+    assert len(failed_brief["rows"]()) == 1 and failed_brief["pushes"] == 1
+    assert _steps(run["id"]).count("brief_failed") == 1
+
+
+@pytest.mark.anyio
+async def test_a_restart_after_the_step_but_before_the_notice_announces_it_once(failed_brief):
+    run = _run()
+    # The previous process recorded the failure and stopped before the bell write.
+    store.add_step(run["id"], "brief_failed", SAID)
+    assert await automation_runner.close_if_done(run) == "closed"
+    assert len(failed_brief["rows"]()) == 1 and failed_brief["pushes"] == 1
+    # The bell row landed and its receipt did not (a crash between the two): the tombstone
+    # answers, the receipt is repaired, and nothing is announced twice.
+    with store._tx() as con:
+        con.execute(
+            "DELETE FROM automation_run_steps WHERE run_id=? AND step='brief_failed_noticed'",
+            (run["id"],),
+        )
+    assert await automation_runner._note_failed_brief(run, {"reply": SAID}) is True
+    assert len(failed_brief["rows"]()) == 1 and failed_brief["pushes"] == 1
+    assert "brief_failed_noticed" in _steps(run["id"])
+
+
+@pytest.mark.anyio
+async def test_an_unreadable_receipt_inside_the_bell_write_keeps_the_session_open(
+    failed_brief, monkeypatch
+):
+    """Review 9860: `notifications.add` returns normally, writing nothing, when the receipt it is
+    handed can't be read. That is not an announcement; the run waits, and the next look announces
+    it once."""
+    real_has_step = store.has_step
+    inner = {"fail": 1, "calls": 0}
+
+    def has_step(rid, step):
+        if step == "brief_failed_noticed":
+            inner["calls"] += 1
+            # The 2nd read of a look is the one inside the bell's lock (the 1st is the precheck).
+            if inner["calls"] == 2 and inner["fail"]:
+                inner["fail"] -= 1
+                raise OSError("the automation store can't be read")
+        return real_has_step(rid, step)
+
+    monkeypatch.setattr(store, "has_step", has_step)
+    run = _run()
+    assert await automation_runner.close_if_done(run) == "waiting"
+    assert failed_brief["archived"] == [] and failed_brief["rows"]() == []
+    assert [r["id"] for r in store.runs_to_close()] == [run["id"]]
+    assert await automation_runner.close_if_done(run) == "closed"
+    assert len(failed_brief["rows"]()) == 1 and failed_brief["pushes"] == 1
+    assert _steps(run["id"]).count("brief_failed_noticed") == 1
+
+
+@pytest.mark.anyio
+async def test_a_lost_receipt_write_keeps_the_session_open_and_repairs_it_once(
+    failed_brief, monkeypatch
+):
+    """The bell row lands and its receipt write fails: the run waits, and the next look repairs
+    the receipt from the bell's tombstone without a second row or push."""
+    real_add_step = store.add_step
+    lost = {"n": 1}
+
+    def add_step(rid, step, detail="", **kw):
+        if step == "brief_failed_noticed" and lost["n"]:
+            lost["n"] -= 1
+            raise OSError("the receipt could not be written")
+        return real_add_step(rid, step, detail, **kw)
+
+    monkeypatch.setattr(store, "add_step", add_step)
+    run = _run()
+    assert await automation_runner.close_if_done(run) == "waiting"
+    assert len(failed_brief["rows"]()) == 1 and failed_brief["pushes"] == 1
+    assert await automation_runner.close_if_done(run) == "closed"
+    assert len(failed_brief["rows"]()) == 1 and failed_brief["pushes"] == 1
+    assert _steps(run["id"]).count("brief_failed_noticed") == 1
+
+
+@pytest.mark.anyio
+async def test_a_failed_brief_of_a_plain_automation_is_recorded_and_closed(
+    failed_brief, monkeypatch
+):
+    from agent_sessions.workflows import store as wstore
+
+    # The real read: no workflow owns this automation (the store has never been written).
+    monkeypatch.setattr(wstore, "sources_for", _REAL_SOURCES_FOR)
+    run = _run()
+    assert await automation_runner.close_if_done(run) == "closed"
+    assert "brief_failed" in _steps(run["id"]) and failed_brief["rows"]() == []
+
+
+@pytest.mark.anyio
+async def test_an_unreadable_workflows_store_keeps_the_session_open_until_it_reads(failed_brief):
+    """Review 9853: "can't read who owns it" is not "nobody owns it". Closing on it settled the run
+    with no notice and no later look; the close waits instead, and the next readable look
+    announces it once."""
+    failed_brief["wf_unreadable"] = 1
+    run = _run()
+    assert await automation_runner.close_if_done(run) == "waiting"
+    assert failed_brief["archived"] == [] and failed_brief["rows"]() == []
+    assert "brief_failed_noticed" not in _steps(run["id"])
+    assert [r["id"] for r in store.runs_to_close()] == [run["id"]]
+    assert await automation_runner.close_if_done(run) == "closed"
+    assert len(failed_brief["rows"]()) == 1 and failed_brief["pushes"] == 1
+    assert _steps(run["id"]).count("brief_failed_noticed") == 1
+
+
+def test_the_owner_read_is_unknown_only_when_the_store_cannot_be_read(tmp_path, monkeypatch):
+    """The real `sources_for`: a missing store is an authoritative "none"; a file that is not a
+    database is unknown, and the owner read raises rather than answering "none"."""
+    monkeypatch.setenv("AGENT_SESSIONS_WORKFLOWS_DB", str(tmp_path / "workflows.db"))
+    assert automation_runner._owning_workflow("a1") is None
+    (tmp_path / "workflows.db").write_bytes(b"not a database" * 100)
+    with pytest.raises(RuntimeError):
+        automation_runner._owning_workflow("a1")
+
+
+@pytest.mark.anyio
+async def test_a_brief_that_completed_is_never_recorded_as_failed(world, monkeypatch):
+    from agent_sessions.workflows import install
+
+    run = _run()
+    assert await automation_runner.close_if_done(run) == "closed"
+    assert "brief_failed" not in _steps(run["id"])
+    monkeypatch.setattr(install.store, "stop_details", lambda ids: {})
+    assert install._run_states([run])[run["id"]]["failed"] is None

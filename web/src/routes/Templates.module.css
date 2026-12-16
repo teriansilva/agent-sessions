@@ -81,6 +81,33 @@
   color: var(--warn-text);
   border-left: 2px solid var(--status-degraded);
 }
+/* #2653: the automations that send this template, said before a save pauses them. */
+.usedBy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-meta);
+  border: 1px solid var(--line-strong);
+  border-left: 2px solid var(--status-degraded);
+}
+.usedBy strong {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--warn-text);
+}
+.usedByLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.usedByLinks a {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* A failed read or a refused write: the `nj-error` edge. */
 .err {
   margin: 0 0 var(--sp-3);

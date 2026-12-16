@@ -1842,6 +1842,83 @@ async def _settle_answered(run: dict, pending: list) -> None:
             await asyncio.to_thread(store.add_step, rid, _SETTLED, mark)
 
 
+#: The brief's own turn ended in a failure (the agent's client refused it or stopped with an
+#: error: a usage limit, a lost sign-in, a crash). Recorded once per run. The run's outcome stays
+#: ``ok`` (the session WAS started and briefed), so this step is what tells a page that nothing
+#: came of it.
+BRIEF_FAILED = "brief_failed"
+_FAILED_SAID_MAX = 240
+
+
+def _said(turn: dict) -> str:
+    """What the failed turn's client said, as one bounded line. It is text from outside (an
+    agent's or its provider's words): shown as text, never interpreted."""
+    text = " ".join(str(turn.get("reply") or turn.get("reason") or "").split())
+    return text if len(text) <= _FAILED_SAID_MAX else text[: _FAILED_SAID_MAX - 1] + "…"
+
+
+#: The receipt that a failed brief's workflow notice is on the bell (`notifications.add`'s
+#: ``recorded`` / ``after``). Until it exists the session is not closed, so a later look retries.
+_FAILED_NOTICED = "brief_failed_noticed"
+
+
+def _owning_workflow(aid: str) -> dict | None:
+    """The workflow that owns automation ``aid``, or ``None`` only when the workflows store says
+    it has none. Raises when the store can't be read: an unknown owner is not an absent one, and
+    reading it as absent would close the run with its notice never sent (review 9853). Not
+    `notify_source.workflow_of_automation` or `_workflow`: both read "unknown" as "none"."""
+    if not aid:
+        return None
+    from .workflows import store as wstore
+
+    rows = wstore.sources_for([], [aid], timeout=_OWNER_READ_S)
+    if rows is None:
+        raise RuntimeError("the workflows store can't be read")
+    return next((w for w in rows if w.get("automation_id") == aid), None)
+
+
+#: How long one look waits for the workflows store before it tries again on the next look.
+_OWNER_READ_S = 5.0
+
+
+async def _note_failed_brief(run: dict, turn: dict) -> bool:
+    """Record that the brief failed, once, and announce it for its workflow, once.
+
+    Returns True when nothing is owed any more: the failure is recorded and, for a workflow's
+    run, its receipt says the notice is on the bell. Returns False after any failure, and the
+    caller then keeps the session open, so the next look tries again: the close settles the run
+    and no sweep looks at a settled run, so closing first could lose the notice for good.
+
+    The notice is announced ``once`` with the run step `_FAILED_NOTICED` as its durable receipt,
+    written in the bell's own write (`notifications.add`, ``recorded`` / ``after``): a retry after
+    a crash, a lost write or two looks at once ends with one row and one push."""
+    rid = run["id"]
+    try:
+        if not await asyncio.to_thread(store.has_step, rid, BRIEF_FAILED):
+            await asyncio.to_thread(store.add_step, rid, BRIEF_FAILED, _said(turn))
+        if await asyncio.to_thread(store.has_step, rid, _FAILED_NOTICED):
+            return True
+        wf = await asyncio.to_thread(_owning_workflow, str(run.get("automation_id") or ""))
+        if wf is None:
+            return True
+        from .workflows import notices
+
+        await asyncio.to_thread(
+            notices.failed,
+            wf,
+            rid,
+            recorded=lambda: store.has_step(rid, _FAILED_NOTICED),
+            after=lambda: store.add_step(rid, _FAILED_NOTICED, ""),
+        )
+        # Only the receipt proves the notice is on the bell. `notifications.add` returns normally
+        # when it could not read the receipt (it writes nothing then) and when the receipt write
+        # after the bell row failed (review 9860): both leave it missing, and the run waits.
+        return await asyncio.to_thread(store.has_step, rid, _FAILED_NOTICED)
+    except Exception:  # noqa: BLE001 — kept open; the next look tries again
+        log.warning("automations: the failed brief of %s is not announced yet", rid, exc_info=True)
+        return False
+
+
 async def _record_refused(run: dict, intent: dict) -> None:
     """A refusal the worker accepted: the bell (idempotent on its own, `once`), then its step."""
     mins = int(REQUEST_DECLINE_AFTER_S // 60)
@@ -2044,6 +2121,12 @@ async def _close_look(run: dict, *, now: float, ceiling: float, chosen: bool) ->
         why = "someone else wrote in the session"
         await asyncio.to_thread(store.settle_close, rid, "session_left_open", why)
         return "left_open", why
+    if (
+        len(operator_turns) == 1
+        and operator_turns[0].get("state") == "failed"
+        and not await _note_failed_brief(run, operator_turns[0])
+    ):
+        return "waiting", "its failed run is not announced yet"
     if snap.get("pending_requests") and len(operator_turns) == 1:
         if chosen:
             await _decline_unanswered(

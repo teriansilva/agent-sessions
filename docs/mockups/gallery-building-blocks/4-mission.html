@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflow gallery over building blocks</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<link rel="stylesheet" href="mock.css">
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+</head>
+<body>
+<h1>4 · A WORKFLOW WHOSE BLOCK IS A PLAYBOOK — its runs are missions, shown in Missions</h1>
+<p class="sub">Nothing multi-agent is rebuilt. The workflow sets up one automation with the existing action "Run a playbook". Steps, agents, rework rounds and progress belong to the mission page; the automation only links there.</p>
+<div class="board">
+<section><p class="label">A · SETTING UP "REVIEWED RESEARCH BRIEF"</p>
+<div class="frame"><div class="mhead"><b>Reviewed research brief</b><span class="tag">Runs as a mission</span></div><div class="body">
+<div class="sec">Your answers</div>
+<label class="q"><span>Which project?</span><div class="in sel">Market notes</div><small>The playbook "Research brief" is deployed there. Kept as the automation's project.</small></label>
+<label class="q"><span>How often should it run?</span><div class="in sel">On the 1st of every month at 08:00</div><small>Kept as the automation's schedule.</small></label>
+<div class="sec">What this sets up</div>
+<ul class="blocks">
+<li><span class="k">Automation</span><span class="n">Reviewed research brief<small>Monthly on the 1st, 08:00 · runs a playbook: one mission per run</small></span><span class="st">new</span></li>
+</ul>
+<div class="sec">What it uses (yours already; nothing is copied)</div>
+<ul class="blocks">
+<li><span class="k">Playbook</span><span class="n">Research brief<small>procedure "Question to reviewed brief" · the question and the audience are set in the playbook</small></span><a class="btn" href="#">Open playbook</a></li>
+<li><span class="k">Specialist</span><span class="n">Researcher, version 3<small>step "Draft with evidence" · skill research-with-citations</small></span><a class="btn" href="#">Open specialist</a></li>
+<li><span class="k">Specialist</span><span class="n">Reviewer, version 2<small>step "Review independently" · skill research-review</small></span><a class="btn" href="#">Open specialist</a></li>
+</ul>
+<div class="steps"><span class="step you"><b>You</b> agree on the question</span>→<span class="step"><b>Researcher</b> drafts</span>→<span class="step"><b>Reviewer</b> reviews, up to 3 rounds back</span>→<span class="step you"><b>You</b> accept</span></div>
+<div class="note info"><b class="h">Who approves each run</b><span>You do. Each run prepares the mission and its plan, then waits for your approval on the mission's card in Missions. Missions that start without your approval are not available on this BattleLab.</span></div>
+<div class="acts"><a class="btn" href="#">Back</a><a class="btn primary" href="#">Set up</a></div>
+</div></div></section>
+
+<section><p class="label">B · THE AUTOMATION AFTER A RUN — it points at the mission and shows nothing of it</p>
+<div class="frame"><div class="mhead"><span class="crumb">AUTOMATIONS</span><b>Reviewed research brief</b><span class="tag"><span class="dot d-up"></span> On</span><span class="tag mut">Made from the gallery</span></div><div class="body">
+<div class="sec">Building blocks</div>
+<ul class="blocks">
+<li><span class="k">Playbook</span><span class="n">Research brief<small>in the project Market notes</small></span><a class="btn" href="#">Open playbook</a></li>
+<li><span class="k">Specialists</span><span class="n">Researcher v3, Reviewer v2<small>the team you approved</small></span><a class="btn" href="#">Open specialists</a></li>
+</ul>
+<div class="sec">Runs</div>
+<div class="run"><span class="dot d-draft"></span><span>Mission prepared. It waits for your approval.</span><span class="t">1 Jan 08:00</span><span class="g acts"><a class="btn primary" href="#">Open mission</a></span></div>
+<div class="run"><span class="dot d-up"></span><span>Mission closed: brief accepted.</span><span class="t">1 Dec 08:00</span><span class="g acts"><a class="btn" href="#">Open mission</a></span></div>
+<p class="lead">Steps, agents and progress are on the mission page.</p>
+</div></div>
+
+<p class="label" style="margin-top:20px">C · MISSIONS → THE MISSION (existing page, unchanged)</p>
+<div class="frame"><div class="mhead"><span class="crumb">MISSIONS</span><b>Reviewed research brief · 1 Jan</b><span class="tag mut">Auto · Reviewed research brief</span></div><div class="body">
+<div class="note info"><b class="h">Plan waits for your approval</b><span>4 steps · Researcher v3, Reviewer v2 · no agent starts before you approve.</span><span class="acts" style="justify-content:flex-start"><a class="btn primary" href="#">Approve plan</a><a class="btn" href="#">Open plan</a></span></div>
+</div></div></section>
+</div>
+</body>
+</html>

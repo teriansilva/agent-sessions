@@ -34,7 +34,7 @@ from pathlib import Path
 from . import automations as model
 from . import webhook_events
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 #: The claim's refusal when the consent receipt no longer equals the config's scope (a receipt from
 #: before a scope field existed, or a hand edit). Never run; the due check and Run now both flag it
@@ -465,6 +465,13 @@ def _to_v8(con: sqlite3.Connection) -> None:
     con.execute("CREATE INDEX automation_ledger_by_run ON automation_ledger(run_id)")
 
 
+def _to_v9(con: sqlite3.Connection) -> None:
+    """Where an automation came from (#2653): the workflow gallery item whose setup created it.
+    Server-written and outside ``config``, so it is no part of the consent scope. NULL for an
+    automation the operator built."""
+    con.execute("ALTER TABLE automations ADD COLUMN made_from TEXT")
+
+
 #: ``{from_version: step}`` — each step brings a file from that version to the next.
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _to_v2,
@@ -474,6 +481,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     5: _to_v6,
     6: _to_v7,
     7: _to_v8,
+    8: _to_v9,
 }
 
 
@@ -731,6 +739,7 @@ def _row(r: sqlite3.Row) -> dict:
         "consecutive_failures": int(r["consecutive_failures"]),
         "failure_episode": r["failure_episode"] or "",
         "check_note": r["check_note"] or "",
+        "made_from": _loads(r["made_from"], None),
         "created_at": r["created_at"],
         "updated_at": r["updated_at"],
     }
@@ -808,9 +817,18 @@ def source_of(aid: str, config: dict | None) -> str | None:
 _AID_RE = re.compile(r"^[0-9a-f]{16}$")
 
 
-def create(config: dict, pins: dict, *, now: float | None = None, aid: str | None = None) -> dict:
+def create(
+    config: dict,
+    pins: dict,
+    *,
+    now: float | None = None,
+    aid: str | None = None,
+    made_from: dict | None = None,
+) -> dict:
     """``aid`` lets a caller choose the id, so it can find what it created after a crash (a
-    workflow install, #2610). An id that exists is refused: the caller looks first."""
+    workflow install, #2610). An id that exists is refused: the caller looks first.
+
+    ``made_from`` names the gallery item whose setup creates it (#2653), written once here."""
     ts = time.time() if now is None else now
     if aid is None:
         aid = uuid.uuid4().hex[:16]
@@ -824,9 +842,17 @@ def create(config: dict, pins: dict, *, now: float | None = None, aid: str | Non
         if n >= AUTOMATIONS_MAX:
             raise StoreError(f"at most {AUTOMATIONS_MAX} automations", status=409)
         con.execute(
-            "INSERT INTO automations (id, name, config, pins, revision, created_at, updated_at) "
-            "VALUES (?,?,?,?,1,?,?)",
-            (aid, config["name"], json.dumps(config), json.dumps(pins), ts, ts),
+            "INSERT INTO automations (id, name, config, pins, revision, made_from, created_at, "
+            "updated_at) VALUES (?,?,?,?,1,?,?,?)",
+            (
+                aid,
+                config["name"],
+                json.dumps(config),
+                json.dumps(pins),
+                json.dumps(made_from) if made_from else None,
+                ts,
+                ts,
+            ),
         )
         return _get(con, aid)
 
@@ -1606,6 +1632,17 @@ def set_check_note(aid: str, note: str) -> None:
     Written WITHOUT a revision bump: it is an observation, not an edit."""
     with _tx() as con:
         con.execute("UPDATE automations SET check_note=? WHERE id=?", (note[:500], aid))
+
+
+def set_made_from(aid: str, made_from: dict) -> bool:
+    """Record where an existing automation came from (#2653), once: a row that already names an
+    origin keeps it. No revision bump, it is not an edit. True when this call wrote it."""
+    with _tx() as con:
+        cur = con.execute(
+            "UPDATE automations SET made_from=? WHERE id=? AND made_from IS NULL",
+            (json.dumps(made_from), aid),
+        )
+        return cur.rowcount == 1
 
 
 # ---- reads --------------------------------------------------------------------------------------

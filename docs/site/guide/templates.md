@@ -238,6 +238,11 @@ C0 control other than tab and line feed, DEL, or a C1 control. Carriage returns 
 CRLF and a lone CR become LF before the check. An escape character inside a paste can end the paste
 early and turn the rest into key presses, so it is rejected and named rather than silently stripped.
 
+**Used by automations.** When an [automation](/guide/automations) sends this template, the
+editor says so above the form and links to it. An automation is approved for one exact text, so
+after you save a change it waits for your approval before its next run and shows you the new
+text there. Nothing else stops working: the template stays yours to edit.
+
 If the template was changed somewhere else after you opened it — another tab, another device — the
 save is refused with **Changed elsewhere**: **Reload theirs**, or **Overwrite** with yours. Leaving
 the editor with unsaved changes asks first (**Keep editing** / **Discard and leave**).

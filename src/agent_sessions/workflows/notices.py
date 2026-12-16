@@ -1,4 +1,4 @@
-"""A workflow's own notifications (#2627, epic #2603 P7): paused, stopped, finished.
+"""A workflow's own notifications (#2627, epic #2603 P7): paused, stopped, failed, finished.
 
 A workflow is one automation, and its failure is announced by the automation's own failure
 episode (`automation_runner.notify`), which names the workflow. This module adds the three things
@@ -8,6 +8,9 @@ an automation does not say:
   episode; taken back at the next successful run.
 - ``stopped``: the duration sweep stopped a run at its time limit. One push while no stop notice
   of this workflow is open; taken back when a later run finishes.
+- ``failed``: the run's session was started, and its agent stopped with an error before doing
+  the work (a usage limit, a lost sign-in). The automation counts that run as started, so its
+  own failure episode never fires. One push per run.
 - ``finished``: a run's session filed a ``done`` report. Never a push; replaced by the next one.
 
 **Fixed words and the workflow's name.** Nothing an agent wrote reaches a row: a ``done`` report
@@ -148,6 +151,28 @@ def stopped(wf: dict, run_id: str, detail: str) -> dict | None:
         push=True,
         recorded=lambda: store.stop_noticed(run_id),
         after=lambda: store.mark_stop_noticed(run_id),
+    )
+
+
+def failed(wf: dict, run_id: str, *, recorded=None, after=None) -> dict | None:
+    """The run's agent stopped with an error before finishing its task. Fixed words: what the
+    agent said stays on the run and is shown on the workflow's page.
+
+    **Raises when the bell can't be read or written**, like `stopped`: the close sweep keeps the
+    session open and calls again until this returns. Announced ``once`` per run; ``recorded`` /
+    ``after`` are the caller's durable receipt, written in the bell's own write."""
+    if not run_id:
+        return None
+    return _add(
+        wf,
+        "failed",
+        run_id,
+        "Workflow run failed",
+        "Its agent stopped with an error before finishing, so this run made no report. "
+        "Open the workflow to see what it said.",
+        push=True,
+        recorded=recorded,
+        after=after,
     )
 
 

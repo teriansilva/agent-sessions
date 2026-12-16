@@ -17,6 +17,7 @@ import pytest
 
 from agent_sessions import automation_runner, automations, prefs, projects
 from agent_sessions import automations_store as astore
+from agent_sessions import templates as tstore
 from agent_sessions.routes import automations as aroutes
 from agent_sessions.workflows import install, manifest, store
 
@@ -310,7 +311,80 @@ async def test_install_creates_one_project_one_automation_and_launches_once(worl
     (proj,) = projects.load().values()
     assert out["folder"] in proj.folders
     assert len(world["spawned"]) == 1
-    assert "gpu 5080" in row["config"]["action"]["message"]["text"]
+    # #2653: the instructions are an ordinary prompt template and the answers are the
+    # automation's values for its fields. No rendered copy exists anywhere.
+    message = row["config"]["action"]["message"]
+    assert message["template_id"] == out["template_id"] == install.template_id(out["id"])
+    assert message["values"] == {
+        "targets": "- https://shop.example/gpu\n- gpu 5080",
+        "drop": "5 percent or more",
+    }
+    t = tstore.get_template(out["template_id"])
+    assert t["name"] == "Watch a price" and "{{targets}}" in t["body"]
+    assert [f["name"] for f in t["fields"]] == ["targets", "drop"]
+    assert row["made_from"]["item"] == PRICE and row["made_from"]["install"] == out["id"]
+    assert store.get(out["id"])["instructions"] == ""
+
+
+@pytest.mark.anyio
+async def test_the_installed_template_is_edited_like_any_other_and_the_automation_asks_again(
+    world,
+):
+    """The template is the operator's: its own store saves an edit, and the automation that pins
+    it reports the drift its next run will refuse on (`automations.pins_drift`)."""
+    out = await _install(run_now=False)
+    t = tstore.get_template(out["template_id"])
+    edited = {k: t[k] for k in ("name", "description", "tags", "fields", "images")}
+    tstore.update_template(t["id"], {**edited, "body": t["body"] + "\nBe brief."}, t["updated_at"])
+    row = astore.get(out["automation_id"])
+    drift = automations.pins_drift(row["pins"], automations.compute_pins(row["config"]))
+    assert "template was edited" in drift
+
+
+@pytest.mark.anyio
+async def test_an_optional_answer_left_empty_is_the_template_fields_default(world):
+    out = await _install(definition=REPORT, run_now=False)
+    row = astore.get(out["automation_id"])
+    assert row["config"]["action"]["message"]["values"] == {"topic": "Real-time speech-to-text"}
+    focus = next(
+        f for f in tstore.get_template(out["template_id"])["fields"] if f["name"] == "focus"
+    )
+    assert focus["default"] == install.NOT_GIVEN and focus["required"] is False
+
+
+@pytest.mark.anyio
+async def test_an_install_begun_before_templates_finishes_with_its_text(world):
+    """A record that carries its instructions was begun by a build before #2653. It is finished
+    as it was confirmed: the rendered text on the automation, no template, no origin stamp."""
+    body = _req(run_now=False)
+    res = install._resolve(body)
+    d = res["definition"]
+    old = install._body(d, res["answers"], d.instructions, ENGINE, res["folder"], d.limits)
+    _config, _scope, _lines, digest = install._scope(old)
+    store.begin(
+        {
+            "id": res["id"],
+            "request_id": res["request_id"],
+            "inputs_digest": res["inputs_digest"],
+            "definition_id": PRICE,
+            "definition_digest": d.digest,
+            "title": d.title,
+            "answers": res["answers"],
+            "instructions": d.instructions,
+            "engine": ENGINE,
+            "limits": d.limits,
+            "run_now": False,
+            "root": res["root"],
+            "folder": res["folder"],
+            "scope_digest": digest,
+        }
+    )
+    out = await install.continue_install(res["id"], None)
+    assert out["state"] == "ready" and out["template_id"] is None
+    (row,) = _automations()
+    assert "gpu 5080" in row["config"]["action"]["message"]["text"] and row["made_from"] is None
+    assert tstore.list_templates() == []
+    assert "template" not in {p["step"] for p in out["parts"]}
 
 
 @pytest.mark.anyio
@@ -346,7 +420,7 @@ class _Crash(BaseException):
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "point",
-    ["folder:created", "project:created", "automation:created", "enable:done"],
+    ["folder:created", "project:created", "template:created", "automation:created", "enable:done"],
 )
 async def test_a_crash_after_a_target_committed_adopts_that_object(world, monkeypatch, point):
     def crash(name):
@@ -363,6 +437,7 @@ async def test_a_crash_after_a_target_committed_adopts_that_object(world, monkey
     assert out["state"] == "ready", out
     assert len(_automations()) == 1 and len(projects.load()) == 1
     assert len(list(world["root"].iterdir())) == 1
+    assert [t["id"] for t in tstore.list_templates()] == [out["template_id"]]
     assert len(world["spawned"]) == 1 and out["first_run"] == "started"
 
 
@@ -416,7 +491,7 @@ async def test_a_living_parked_worker_keeps_the_lock_and_a_dead_one_releases_it(
             "definition_digest": res["definition"].digest,
             "title": res["definition"].title,
             "answers": res["answers"],
-            "instructions": res["definition"].instructions,
+            "instructions": "",
             "engine": ENGINE,
             "limits": res["definition"].limits,
             "run_now": True,
@@ -532,12 +607,30 @@ def test_a_project_of_its_own_renders_and_binds_exactly_what_it_did_before_the_c
     pv = install.preview(_req())
     res = install._resolve(_req())
     d = res["definition"]
-    assert res["automation"]["action"]["message"]["text"] == manifest.render(
-        d.instructions, d, res["answers"]
-    )
+    tid = install.template_id(res["id"])
+    assert res["automation"]["action"]["message"] == {
+        "template_id": tid,
+        "values": {
+            "targets": "- https://shop.example/gpu\n- gpu 5080",
+            "drop": "5 percent or more",
+        },
+    }
+    assert install._template(d)["body"] == d.instructions
     assert pv["project"]["folder"] == pv["folder"] and pv["files"] is None
+    assert [(b["kind"], b["new"]) for b in pv["blocks"]] == [
+        ("automation", True),
+        ("template", True),
+        ("project", True),
+    ]
     assert res["bound_digest"] == install._digest(
-        d.digest, res["answers"], d.instructions, ENGINE, res["folder"], res["scope_digest"], True
+        d.digest,
+        res["answers"],
+        d.instructions,
+        ENGINE,
+        res["folder"],
+        res["scope_digest"],
+        True,
+        {"template": tid},
     )
 
 
@@ -586,12 +679,13 @@ async def test_a_chosen_folder_gets_no_project_and_only_the_workflows_automation
     assert os.listdir(shared) == ["notes.md"]  # the install creates nothing in it
     ours = astore.get(out["automation_id"])
     assert ours["id"] == install.automation_id(out["id"]) != mine["id"]
-    text = ours["config"]["action"]["message"]["text"]
+    text = tstore.get_template(ours["config"]["action"]["message"]["template_id"])["body"]
     assert f"use the subfolder `{out['files']}/`" in text
     assert ours["config"]["action"]["folder"] == shared
     assert {p["step"]: p["state"] for p in out["parts"]} == {
         "folder": "skipped",
         "project": "skipped",
+        "template": "done",
         "automation": "done",
         "enable": "done",
         "first_run": "done",
@@ -681,7 +775,7 @@ async def test_an_install_made_before_the_chosen_id_is_still_found_by_its_own_fo
             raise _Crash()
 
     old_create = aroutes._create
-    monkeypatch.setattr(aroutes, "_create", lambda body, aid=None: old_create(body))
+    monkeypatch.setattr(aroutes, "_create", lambda body, aid=None, **_kw: old_create(body))
     monkeypatch.setattr(install, "_crash_point", crash)
     with pytest.raises(_Crash):
         await _install(run_now=False)
@@ -838,7 +932,7 @@ async def test_changing_an_answer_goes_through_a_preview_and_a_confirmation(worl
     )
     row = astore.get(out["automation_id"])
     assert row["config"]["trigger"]["cadence"] == {"kind": "interval", "every": 1, "unit": "hours"}
-    assert "only this" in row["config"]["action"]["message"]["text"]
+    assert row["config"]["action"]["message"]["values"]["targets"] == "- only this"
     assert got["drift"] is None and got["answers"]["targets"] == ["only this"]
 
 
@@ -1269,3 +1363,214 @@ def test_a_page_of_reports_reads_its_sources_in_one_batch(auth_cfg, world, monke
     assert len(page["items"]) == 100
     assert [len(v) for v in calls.values()] == [1, 1, 2]
     assert per_row == []
+
+
+# ---- #2653: the automation is the truth for a template-backed install ---------------------------
+
+
+def _patch_consented(aid: str, edit: dict) -> None:
+    """An edit made in the automation's own editor, with the consent it asks for when it widens."""
+    row = astore.get(aid)
+    edit = {"revision": row["revision"], **edit}
+    try:
+        aroutes._patch(aid, edit)
+    except automations.AutomationError as widened:
+        aroutes._patch(
+            aid, {**edit, "consent": True, "scope_digest": widened.extra["scope_digest"]}
+        )
+
+
+@pytest.mark.anyio
+async def test_the_change_form_reads_the_automation_and_never_brings_a_stale_answer_back(world):
+    """Values and schedule edited in the automation's editor are what the old Change form shows
+    and starts from. The record's copy of the setup answers is never written back over them."""
+    out = await _install(run_now=False)
+    row = astore.get(out["automation_id"])
+    action = row["config"]["action"]
+    message = {**action["message"], "values": {"targets": "- edited there", "drop": "Any drop"}}
+    _patch_consented(
+        row["id"],
+        {
+            "action": {**action, "message": message},
+            "trigger": {**row["config"]["trigger"], "cadence": {"kind": "daily", "time": "21:15"}},
+        },
+    )
+    got = install.one(out["id"])
+    assert got["change_here"] is True
+    assert got["answers"] == {
+        "targets": ["edited there"],
+        "when": "daily 21:15",
+        "drop": "Any drop",
+    }
+    assert store.get(out["id"])["answers"]["targets"] != ["edited there"]  # the stale copy
+    install.confirm(out["id"], {"scope_digest": got["drift"]["scope_digest"]})
+    # The old client's Change, sending the form it was given back with one field changed.
+    new = {**got["answers"], "when": "hourly"}
+    pv = install.preview_change(out["id"], {"answers": new})
+    install.change(out["id"], {"answers": new, "consent": True, "bound_digest": pv["bound_digest"]})
+    after = astore.get(out["automation_id"])["config"]
+    assert after["action"]["message"]["values"] == {"targets": "- edited there", "drop": "Any drop"}
+    assert after["trigger"]["cadence"] == {"kind": "interval", "every": 1, "unit": "hours"}
+
+
+@pytest.mark.anyio
+async def test_a_change_keeps_every_setting_made_in_the_automations_own_editor(world):
+    """Change writes only the answers: the template's values and the schedule's cadence. Settings
+    edited on the automation itself (keep the session open, folder, time zone) survive it."""
+    out = await _install(run_now=False)
+    row = astore.get(out["automation_id"])
+    action, trigger = row["config"]["action"], row["config"]["trigger"]
+    assert action["close_when_done"] is True
+    other = world["root"] / "elsewhere"
+    other.mkdir()
+    tz = "Pacific/Chatham" if trigger["tz"] != "Pacific/Chatham" else "Asia/Tokyo"
+    kept = {k: v for k, v in action.items() if k != "close_when_done"}
+    _patch_consented(
+        row["id"],
+        {"action": {**kept, "folder": str(other)}, "trigger": {**trigger, "tz": tz}},
+    )
+    edited = astore.get(row["id"])["config"]
+    got = install.one(out["id"])
+    install.confirm(out["id"], {"scope_digest": got["drift"]["scope_digest"]})
+    new = {**got["answers"], "when": "daily 06:30"}
+    pv = install.preview_change(out["id"], {"answers": new})
+    install.change(out["id"], {"answers": new, "consent": True, "bound_digest": pv["bound_digest"]})
+    after = astore.get(row["id"])["config"]
+    assert "close_when_done" not in after["action"]
+    assert after["action"] == edited["action"]
+    assert after["trigger"] == {**edited["trigger"], "cadence": {"kind": "daily", "time": "06:30"}}
+    assert install.one(out["id"])["status"] != "needs_confirm"
+
+
+async def _text_install() -> dict:
+    """An install begun by a build before #2653: its automation carries the rendered text."""
+    res = install._resolve(_req(run_now=False))
+    d = res["definition"]
+    old = install._body(d, res["answers"], d.instructions, ENGINE, res["folder"], d.limits)
+    _config, _scope, _lines, digest = install._scope(old)
+    store.begin(
+        {
+            **{k: res[k] for k in ("id", "request_id", "inputs_digest", "answers", "root")},
+            **{"folder": res["folder"], "scope_digest": digest, "run_now": False},
+            "definition_id": PRICE,
+            "definition_digest": d.digest,
+            "title": d.title,
+            "instructions": d.instructions,
+            "engine": ENGINE,
+            "limits": d.limits,
+        }
+    )
+    return await install.continue_install(res["id"], None)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["tell_hq", "send_to_session"])
+@pytest.mark.parametrize("made", ["template", "text"])
+async def test_an_automation_of_another_kind_is_never_turned_back_into_a_session(world, kind, made):
+    """Turned into Tell HQ or a send to a session in its own editor, with the same message, the
+    automation no longer fits the form: Change refuses and writes nothing, so it can never become
+    a scheduled agent launch again."""
+    out = await (_install(run_now=False) if made == "template" else _text_install())
+    row = astore.get(out["automation_id"])
+    message = row["config"]["action"]["message"]
+    action = {"kind": kind, "message": message}
+    if kind == "send_to_session":
+        action["session_key"] = "claude:0a1b2c3d-0000-4000-8000-000000000001"
+    _patch_consented(row["id"], {"action": action})
+    got = install.one(out["id"])
+    assert got["change_here"] is False
+    if got["drift"]:
+        install.confirm(out["id"], {"scope_digest": got["drift"]["scope_digest"]})
+    before = astore.get(row["id"])
+    assert before["config"]["action"]["kind"] == kind
+    answers = {**got["answers"], "when": "daily 06:30"}
+    with pytest.raises(install.WorkflowError) as refused:
+        install.preview_change(out["id"], {"answers": answers})
+    assert refused.value.status == 409 and "own editors" in str(refused.value)
+    with pytest.raises(install.WorkflowError) as refused:
+        install.change(out["id"], {"answers": answers, "consent": True, "bound_digest": "x"})
+    assert refused.value.status == 409
+    assert astore.get(row["id"])["config"] == before["config"]
+
+
+@pytest.mark.anyio
+async def test_change_and_confirm_never_rewrite_an_edited_template(world):
+    out = await _install(run_now=False)
+    t = tstore.get_template(out["template_id"])
+    edited = {k: t[k] for k in ("name", "description", "tags", "fields", "images")}
+    tstore.update_template(t["id"], {**edited, "body": t["body"] + "\nBe brief."}, t["updated_at"])
+    row = astore.get(out["automation_id"])
+    astore.flag_reapproval(row["id"], "the template was edited", observed_revision=row["revision"])
+    got = install.one(out["id"])
+    assert got["status"] == "needs_confirm"
+    assert any("Be brief." in line for line in got["drift"]["lines"])  # the consent shows the edit
+    install.confirm(out["id"], {"scope_digest": got["drift"]["scope_digest"]})
+    new = {"targets": ["only this"], "when": "hourly"}
+    pv = install.preview_change(out["id"], {"answers": new})
+    install.change(out["id"], {"answers": new, "consent": True, "bound_digest": pv["bound_digest"]})
+    assert tstore.get_template(t["id"])["body"].endswith("Be brief.")
+    assert not astore.get(row["id"])["needs_reapproval"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("how", ["schedule", "value", "template"])
+async def test_an_automation_the_form_cannot_show_is_changed_in_its_own_editor(world, how):
+    out = await _install(run_now=False)
+    row = astore.get(out["automation_id"])
+    action, trigger = row["config"]["action"], row["config"]["trigger"]
+    if how == "schedule":
+        cadence = {"kind": "weekly", "days": ["mon", "thu"], "time": "08:00"}
+        edit = {"trigger": {**trigger, "cadence": cadence}}
+    elif how == "value":
+        message = {**action["message"], "values": {"targets": "no bullets", "drop": "Any drop"}}
+        edit = {"action": {**action, "message": message}}
+    else:
+        other = tstore.create_template(
+            {"name": "Mine", "body": "Do {{targets}}", "fields": [{"name": "targets"}]}
+        )
+        message = {"template_id": other["id"], "values": {"targets": "x"}}
+        edit = {"action": {**action, "message": message}}
+    _patch_consented(row["id"], edit)
+    got = install.one(out["id"])
+    assert got["change_here"] is False
+    install.confirm(out["id"], {"scope_digest": got["drift"]["scope_digest"]})
+    before = astore.get(row["id"])
+    with pytest.raises(install.WorkflowError) as refused:
+        install.preview_change(out["id"], {"answers": {"targets": ["a"], "when": "hourly"}})
+    assert refused.value.status == 409 and "own editors" in str(refused.value)
+    with pytest.raises(install.WorkflowError):
+        install.change(
+            out["id"], {"answers": {"targets": ["a"]}, "consent": True, "bound_digest": "x"}
+        )
+    assert astore.get(row["id"])["config"] == before["config"]
+
+
+def test_a_list_answer_too_long_for_one_template_value_is_refused_in_the_forms_words():
+    """Joined, a list answer is one value of the automation, which has a size limit of its own."""
+    lines = [f"https://shop.example/{i:02d}/" + "x" * 270 for i in range(20)]
+    with pytest.raises(install.WorkflowError) as e:
+        install.preview(_req(answers={"targets": lines}))
+    assert e.value.status == 422
+    assert "“What should I watch?” is too long" in str(e.value) and "4000" in str(e.value)
+    assert install.preview(_req(answers={"targets": lines[:10]}))["ready"] is True
+
+
+def test_a_definition_with_spaced_slots_and_a_long_label_still_makes_a_template(monkeypatch):
+    label = "A question whose label is longer than a template field may carry, " + "x" * 10
+    data = _TOML.replace(b'label = "Topic?"', f'label = "{label}"'.encode())
+    d = manifest.parse(data, b"About {{ topic }}.\n")
+    t = tstore.validate(install._template(d))
+    assert "{{topic}}" in t["body"] and "{{ topic }}" not in t["body"]
+    assert t["fields"][0]["label"] == label[: tstore.LABEL_MAX]
+
+
+@pytest.mark.anyio
+async def test_an_unreadable_template_library_leaves_the_setup_unfinished_with_the_reason(
+    monkeypatch,
+):
+    def refuse(*a, **k):
+        raise tstore.TemplateStoreUnsupported("the template library is from a newer BattleLab")
+
+    monkeypatch.setattr(tstore, "create_template", refuse)
+    out = await _install(run_now=False)
+    assert out["state"] == "partial" and "newer BattleLab" in out["error"]
