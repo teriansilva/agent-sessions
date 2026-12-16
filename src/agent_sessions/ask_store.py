@@ -439,11 +439,12 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
             if not valid_turn_id(answers):
                 raise ValueError("malformed question id")
             out["answers"] = answers
-        # Who answers this turn (#1525): a known HQ contact id or "off", resolved by the route.
-        # Stored on the turn so an earlier answer keeps its speaker after the operator switches.
+        # Who answers this turn (#1525): a contact id or "off", resolved by the route. Stored on
+        # the turn so an earlier answer keeps its speaker after the operator switches. A contact id
+        # by its SHAPE (#2634): a record outlives a hidden General or a removed brand contact.
         contact = rec.get("contact")
         if contact is not None:
-            if not isinstance(contact, str) or contact not in (*hq_contacts.IDS, hq_contacts.OFF):
+            if not (hq_contacts.is_contact_id(contact) or contact == hq_contacts.OFF):
                 raise ValueError("unknown HQ contact")
             out["contact"] = contact
         # How the question arrived (#1397): absent = typed; a call turn says so. Only known

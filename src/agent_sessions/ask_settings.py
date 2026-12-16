@@ -245,9 +245,7 @@ def _appearance() -> dict:
         {
             "theme": _member(prefs.get_theme(), prefs.THEMES),
             "accent": accent if isinstance(accent, str) and _ACCENT_RE.match(accent) else None,
-            "hq_contact": _member(
-                prefs.get_hq_contact(), (*hq_contacts.IDS, hq_contacts.OFF, "random")
-            ),
+            "hq_contact": _member(prefs.get_hq_contact(), hq_contacts.pref_values()),
             "terminal_font_size": _int(prefs.get_term_font_size(), 6, 40),
         }
     )

@@ -27,7 +27,8 @@ import { useAskPanel } from "../ask/askPanel";
 import { formatElapsed } from "../ask/askProcess";
 import { askStepLabel, type AskStep } from "../ask/askStep";
 import { Avatar } from "../chat/Avatar";
-import { contactById } from "../hq/contacts";
+import { contactById, EMPTY_ROSTER } from "../hq/contacts";
+import { useHqRoster } from "../hq/hqRoster";
 import { HqPortrait } from "../hq/HqPortrait";
 import b from "../ui/actionButton.module.css";
 import { AudioSheet } from "./AudioSheet";
@@ -101,7 +102,7 @@ function CallPanel() {
   const call = useCall();
   const { snap, caps, captionsOn } = call;
   const { openAsk } = useAskPanel();
-  const contact = contactById(snap.contact);
+  const contact = contactById(useHqRoster() ?? EMPTY_ROSTER, snap.contact);
   const party = snap.party;
   const live = callActive(snap);
   const now = useTick(live);
@@ -611,7 +612,7 @@ function continueInTextLive(
 function CallBar() {
   const call = useCall();
   const { snap } = call;
-  const contact = contactById(snap.contact);
+  const contact = contactById(useHqRoster() ?? EMPTY_ROSTER, snap.contact);
   const now = useTick(snap.phase === "connected");
   const openRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -683,7 +684,7 @@ function CallBar() {
 /** The shell renders this once, in the call bar's row. */
 export function CallLayer() {
   const { snap, minimized } = useCall();
-  const contact = contactById(snap.contact);
+  const contact = contactById(useHqRoster() ?? EMPTY_ROSTER, snap.contact);
   const announce = phaseAnnouncement(snap, contact?.name ?? "");
   const showPanel = snap.phase !== "idle" && !(minimized && callActive(snap));
   const showBar = minimized && callActive(snap);

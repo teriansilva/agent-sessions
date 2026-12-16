@@ -994,7 +994,7 @@ def _persona(contact: str) -> list[dict]:
     for ``off`` (plain HQ). An exact registry string, as on every HQ turn."""
     from . import hq_contacts, prompts
 
-    if contact not in hq_contacts.IDS:
+    if not hq_contacts.known(contact):
         return []
     return [{"role": "system", "content": prompts.effective(hq_contacts.prompt_id(contact))}]
 
@@ -1011,7 +1011,7 @@ def _speaker(now: float) -> str:
 def _contact_name(contact: str) -> str:
     from . import hq_contacts
 
-    return hq_contacts.get(contact).name if contact in hq_contacts.IDS else "HQ"
+    return hq_contacts.get(contact).name if hq_contacts.known(contact) else "HQ"
 
 
 def _one_line(content: object) -> str | None:

@@ -44,7 +44,14 @@ ROUTE = "/brand"
 BRAND_META = "x-brand"
 #: The brand's accent override sheet under ``/brand/<hash>/`` (``brand_accent.sheet``).
 ACCENT_SHEET = "accent.css"
-EXT = {"image/svg+xml": "svg", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+EXT = {
+    "image/svg+xml": "svg",
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "video/webm": "webm",
+    "video/mp4": "mp4",
+}
 
 #: Nightjar's defaults, the base every brand keeps (the accent is the brand's when it sets one).
 DEFAULT_ACCENT = "#FFB000"
@@ -370,7 +377,20 @@ def public_identity(b: _brand.Brand) -> dict[str, Any]:
     }
 
 
+def contact_media_url(b: _brand.Brand, contact_id: str, kind: str) -> str | None:
+    """Where a brand contact's ``portrait`` or ``loop`` is served (W3), or None without one."""
+    a = b.assets.get(_brand.contact_asset(contact_id, kind))
+    if a is None:
+        return None
+    return f"{ROUTE}/{b.hash}/{_brand.contact_asset(contact_id, kind)}.{EXT[a.mime]}"
+
+
 def register(app: FastAPI) -> None:
+    @app.get(ROUTE + "/{brand_hash}/" + _brand.HQ_DIR + "/{contact_id}/{name}")
+    async def brand_contact_file(brand_hash: str, contact_id: str, name: str) -> Response:
+        """A brand contact's portrait or loop (W3): the same exact-name lookup."""
+        return await brand_file(brand_hash, f"{_brand.HQ_DIR}/{contact_id}/{name}")
+
     @app.get(ROUTE + "/{brand_hash}/{name}")
     async def brand_file(brand_hash: str, name: str) -> Response:
         b = _brand.current()

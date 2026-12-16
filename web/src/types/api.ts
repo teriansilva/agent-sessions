@@ -442,6 +442,8 @@ export interface PromptEntry {
   value: string;
   default: string;
   is_default: boolean;
+  /** A brand contact's personality (#2634): shown here, edited only in Settings → HQ → Contacts. */
+  read_only?: boolean;
 }
 
 /** AI auto-sort config (#424 Phase 6) — the PUBLIC view from /api/config. Opt-in; reuses the
@@ -2273,7 +2275,7 @@ export interface AppConfig {
   analytics?: AnalyticsState;
   /** Per-user UI theme id (dark|light); applied at load. Absent on older servers. */
   theme?: string;
-  /** The primary HQ contact (#1525): a contact id from `components/hq/contacts.ts`, "random" (a
+  /** The primary HQ contact (#1525): a contact id from the roster (`GET /api/hq/contacts`), "random" (a
    *  new contact every day) or "off". Absent on older servers (→ "random"). */
   hq_contact?: string;
   /** The server's write revision of `hq_contact` (#1525): orders a client's own write against this

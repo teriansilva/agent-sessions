@@ -17,6 +17,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { BrandCtx, STOCK_BRAND, useBrand, type BrandInfo } from "../../app/brand";
 import { useConfigReload } from "../../app/config";
 import { ApiError, api } from "../../lib/api";
+import { withSubject } from "../../lib/fieldSentence";
 import {
   BRAND_ROLES,
   type BrandDocument,
@@ -103,11 +104,9 @@ function draftBrand(
   };
 }
 
-/** The server words a refusal as a predicate ("is required when …"); the field's label is its
- *  subject, so the line under the field reads as a sentence. */
+/** A refusal under its field, as a sentence with the field as its subject. */
 function subjectOf(label: ReactNode, error: string): string {
-  if (typeof label !== "string" || !/^[a-z]/.test(error)) return error;
-  return `${label.replace(/\s*\(.*\)$/, "")} ${error}`;
+  return typeof label === "string" ? withSubject(label, error) : error;
 }
 
 /** The identity a renamed brand must not inherit from BattleLab: the server starts a renamed

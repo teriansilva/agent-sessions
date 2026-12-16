@@ -31,6 +31,11 @@
 .mission .led {
   background: var(--status-draft);
 }
+/* Properties → Session's hint under the chip, for a session you drive that HQ never drove. */
+.hint {
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
 .bar {
   display: flex;
   flex-wrap: wrap;

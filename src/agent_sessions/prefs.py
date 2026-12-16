@@ -496,6 +496,12 @@ def _hq_rev(raw: object) -> int:
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0 else 0
 
 
+def get_hq_contact_raw(path: Path | None = None) -> object:
+    """The stored ``hq_contact`` as written, before :func:`hq_contacts.coerce_pref` (#2634): what
+    tells "Off" from "Off, because the chosen contact was removed"."""
+    return _load(path or _default_path()).get("hq_contact")
+
+
 def get_hq_contact_rev(path: Path | None = None) -> int:
     """How many times the HQ contact has been written: the server's ORDER of those writes, so a
     client can tell whether a config it read is at least as new as a write it made (#1525)."""

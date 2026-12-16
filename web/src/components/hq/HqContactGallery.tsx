@@ -1,5 +1,5 @@
 /** Settings → AI → HQ → "Select your primary HQ contact" (#1525): Random first (the default),
- *  then every contact in `contacts.ts`, then Off. A radio group of cards (arrow keys move and select,
+ *  then every contact in the roster (`GET /api/hq/contacts`, #2634), then Off. A radio group of cards (arrow keys move and select,
  *  one Tab stop); the selected card plays its loop, the others show posters. Saved to the
  *  `hq_contact` pref, so the choice follows the operator to every device. */
 import { EyeOff, Shuffle } from "lucide-react";
@@ -8,8 +8,8 @@ import { useLocation } from "react-router-dom";
 
 import { useConfigReload } from "../../app/config";
 import { onRadioGroupKeyDown, rovingTabIndex } from "../../lib/radioArrows";
-import { CONTACTS, contactForDay, type HqChoice } from "./contacts";
-import { HqPortrait } from "./HqPortrait";
+import { contactForDay, type HqChoice, type HqRoster } from "./contacts";
+import { HqPlaceholder, HqPortrait } from "./HqPortrait";
 import { pickHqChoice, retryHqChoiceRefresh, useHqChoiceState } from "./hqChoiceStore";
 import { HQ_GALLERY_ANCHOR } from "./PrimaryContact";
 import { useHqContact, useContactDay } from "./useHqContact";
@@ -21,11 +21,13 @@ interface Card {
   region: string;
 }
 
-const CARDS: Card[] = [
-  { key: "random", name: "Random", region: "A new contact every day" },
-  ...CONTACTS.map((c) => ({ key: c.id, name: c.name, region: c.region })),
-  { key: "off", name: "Off", region: "No portrait" },
-];
+function cards(roster: HqRoster): Card[] {
+  return [
+    { key: "random", name: "Random", region: "A new contact every day" },
+    ...roster.contacts.map((c) => ({ key: c.id, name: c.name, region: c.role })),
+    { key: "off", name: "Off", region: "No portrait" },
+  ];
+}
 
 export function HqContactGallery({
   subheadClass,
@@ -34,9 +36,9 @@ export function HqContactGallery({
   subheadClass: string;
   hintClass: string;
 }) {
-  const { choice: stored } = useHqContact();
+  const { choice: stored, roster, ready } = useHqContact();
   const reload = useConfigReload();
-  const today = contactForDay(useContactDay());
+  const today = contactForDay(useContactDay(), roster);
   // The pick in flight lives in the app-wide store (`hqChoiceStore`), so it outlives this gallery:
   // the latest pick shows at once, then what the server accepted, then the config (Hermes on #1535).
   const { pending, persisted, problem } = useHqChoiceState();
@@ -62,9 +64,16 @@ export function HqContactGallery({
         Select your primary HQ contact
       </h3>
       <p className={hintClass}>
-        The General at the top of the HQ panel and on the dashboard. Your choice follows you to
-        every device.
+        {roster.generals && roster.contacts.every((c) => c.builtin)
+          ? "The General at the top of the HQ panel and on the dashboard."
+          : "The contact at the top of the HQ panel and on the dashboard."}{" "}
+        Your choice follows you to every device.
       </p>
+      {ready && roster.chosenRemoved && choice === "off" ? (
+        <p className={hintClass} data-testid="hq-contact-removed">
+          Off (the chosen contact was removed).
+        </p>
+      ) : null}
       <div
         className={s.gallery}
         role="radiogroup"
@@ -72,9 +81,9 @@ export function HqContactGallery({
         onKeyDown={onRadioGroupKeyDown}
         data-testid="hq-gallery"
       >
-        {CARDS.map((c, i) => {
+        {(ready ? cards(roster) : []).map((c, i) => {
           const on = choice === c.key;
-          const contact = CONTACTS.find((x) => x.id === c.key);
+          const contact = roster.contacts.find((x) => x.id === c.key);
           return (
             <button
               key={c.key}
@@ -91,19 +100,23 @@ export function HqContactGallery({
                 {contact ? (
                   on ? (
                     <HqPortrait contact={contact} playing className={s.thumbMedia} />
-                  ) : (
+                  ) : contact.poster ? (
                     <img className={s.thumbMedia} src={contact.poster} alt="" aria-hidden="true" />
+                  ) : (
+                    <HqPlaceholder className={s.thumbMedia} />
                   )
                 ) : c.key === "random" ? (
                   <>
                     <Shuffle size={26} strokeWidth={1.75} aria-hidden="true" />
-                    <img
-                      className={s.today}
-                      src={today.poster}
-                      alt=""
-                      aria-hidden="true"
-                      data-testid="hq-random-today"
-                    />
+                    {today?.poster ? (
+                      <img
+                        className={s.today}
+                        src={today.poster}
+                        alt=""
+                        aria-hidden="true"
+                        data-testid="hq-random-today"
+                      />
+                    ) : null}
                   </>
                 ) : (
                   <EyeOff size={26} strokeWidth={1.75} aria-hidden="true" />
@@ -114,7 +127,7 @@ export function HqContactGallery({
                 <span className={s.region}>{c.region}</span>
                 {c.key === "random" ? (
                   <span className={s.region} data-testid="hq-random-pick">
-                    Today: {today.name}
+                    {today ? `Today: ${today.name}` : "Nobody to pick from"}
                   </span>
                 ) : null}
                 {on ? (

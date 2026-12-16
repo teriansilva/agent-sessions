@@ -1,6 +1,7 @@
 /** Who drives an API session (#2397): HQ (from one of its conversations), you, a mission, or a
- *  room the session is a bot in (#2527). The chip sits in the session's header; the bar above the
- *  composer says what typing does and offers Hand back to HQ. Server facts only
+ *  room the session is a bot in (#2527). The chip sits in Properties → Session; the bar above the
+ *  composer says what typing does and offers Hand back to HQ, and is silent when you simply drive
+ *  (its "Ask HQ to take it over" hint sits under the chip instead). Server facts only
  *  (`snapshot.driver`, and the session row's `room` stamp for which room); the words are authored
  *  here. A room on a paired instance (#2597) opens as that host's room. */
 import { useState } from "react";
@@ -98,6 +99,17 @@ export function DriverChip({ driver, room }: { driver?: StructuredDriver; room?:
   );
 }
 
+/** Properties → Session's line under the Driving chip, for a session you drive that HQ never
+ *  drove: the hint the bar above the composer used to carry. */
+export function DriverHint({ driver }: { driver?: StructuredDriver }) {
+  if (driver?.who !== "commander" || driver.can_hand_back) return null;
+  return (
+    <span className={s.hint} data-testid="structured-driver-hint">
+      Ask HQ to take it over.
+    </span>
+  );
+}
+
 const clock = (ts?: number | null) =>
   ts ? new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 
@@ -118,6 +130,9 @@ export function DriverBar({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!driver || driver.who === "unknown") return null;
+  // A session you drive and HQ never drove: nothing to say above the composer, since typing just
+  // sends. Its "Ask HQ to take it over" hint lives in Properties → Session (DriverHint).
+  if (driver.who === "commander" && !driver.can_hand_back && !error) return null;
   const handBack = async () => {
     if (busy || driver.generation == null) return;
     setBusy(true);
@@ -165,7 +180,8 @@ export function DriverBar({
     const at = clock(driver.since);
     text = `You took over${at ? ` at ${at}` : ""}. HQ reads it but does not send.`;
   } else {
-    text = "You’re driving. Ask HQ to take it over.";
+    // Only after a failed Hand back moved the driver here: the error below says what happened.
+    text = "You’re driving.";
   }
   return (
     <div className={s.bar} data-testid="structured-driver-bar" data-who={driver.who} role="note">

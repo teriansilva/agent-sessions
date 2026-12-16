@@ -6,7 +6,7 @@ import type { ReactElement } from "react";
 
 import { MotionProvider } from "../../theme/MotionProvider";
 import { useMotion } from "../../theme/motionStore";
-import { CONTACTS } from "./contacts";
+import { GENERALS as CONTACTS } from "../../test/hqRoster";
 import { HqPortrait } from "./HqPortrait";
 
 const lupu = CONTACTS.find((c) => c.id === "romania-woman")!;

@@ -21,6 +21,8 @@
   .crow .role { font-size: var(--fs-row); color: var(--text-2); }
   .crow .voice { display: flex; align-items: center; gap: 6px; margin-top: 4px; font: 400 var(--fs-meta) / 1.3 var(--font-mono); color: var(--text-3); }
   .crow .acts { display: flex; gap: 6px; }
+  .crow .mv { padding: 4px 10px; }
+  .crow .mv[aria-disabled="true"] { opacity: 0.4; }
   .def { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: var(--sp-4); align-items: end; margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
   .newrow { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin-top: var(--sp-3); }
   .count { font: 400 var(--fs-meta) / 1.3 var(--font-mono); color: var(--text-2); letter-spacing: 0.04em; }
@@ -31,6 +33,7 @@
     .crow { grid-template-columns: 48px minmax(0, 1fr); }
     .crow .acts { grid-column: 1 / -1; }
     .crow .acts .bg { flex: 1; }
+    .crow .acts .mv { flex: 0 0 44px; }
     .def { grid-template-columns: minmax(0, 1fr); }
     .newrow .bg { flex: 1 0 100%; }
   }
@@ -64,17 +67,17 @@
           <div class="crow nj-plate">
             <img class="face" src="sample-photo-mia.svg" alt="">
             <span class="who"><div class="nm">Mia Keller</div><div class="role">Operations assistant</div><div class="voice"><i data-i="volume-2" class="sm"></i>Katja · de-DE · Calm · 1.0×</div></span>
-            <span class="acts"><span class="bg compact nj-plate"><i data-i="pencil" class="sm"></i>Edit</span><span class="bg bd compact nj-plate">Remove</span></span>
+            <span class="acts"><span class="bg compact nj-plate mv" role="button" aria-label="Move Mia Keller up" aria-disabled="true"><i data-i="arrow-up" class="sm"></i></span><span class="bg compact nj-plate mv" role="button" aria-label="Move Mia Keller down"><i data-i="arrow-down" class="sm"></i></span><span class="bg compact nj-plate"><i data-i="pencil" class="sm"></i>Edit</span><span class="bg bd compact nj-plate">Remove</span></span>
           </div>
           <div class="crow nj-plate">
             <img class="face" src="placeholder-portrait.svg" alt="">
             <span class="who"><div class="nm">Sam</div><div class="role">Project coordinator</div><div class="voice"><i data-i="volume-2" class="sm"></i>Man (fallback) · Neutral · 1.1×</div></span>
-            <span class="acts"><span class="bg compact nj-plate"><i data-i="pencil" class="sm"></i>Edit</span><span class="bg bd compact nj-plate">Remove</span></span>
+            <span class="acts"><span class="bg compact nj-plate mv" role="button" aria-label="Move Sam up"><i data-i="arrow-up" class="sm"></i></span><span class="bg compact nj-plate mv" role="button" aria-label="Move Sam down" aria-disabled="true"><i data-i="arrow-down" class="sm"></i></span><span class="bg compact nj-plate"><i data-i="pencil" class="sm"></i>Edit</span><span class="bg bd compact nj-plate">Remove</span></span>
           </div>
         </div>
         <div class="newrow">
           <span class="bg nj-plate"><i data-i="plus" class="sm"></i>New contact</span>
-          <span class="count">GALLERY // 2 YOURS + 13 GENERALS</span>
+          <span class="count">GALLERY // 2 YOURS + 13 GENERALS · ↑↓ SETS THE ORDER</span>
         </div>
         <div class="def">
           <label class="fld"><span class="nj-label">Default contact</span>

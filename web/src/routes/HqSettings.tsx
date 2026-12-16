@@ -2,7 +2,9 @@
  * anchors. A hash jump is local navigation, so it never unmounts another editor with a save pending. */
 import { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { useBrand } from "../app/brand";
 import { HqContactGallery } from "../components/hq/HqContactGallery";
+import { HqContactsEditor } from "../components/hq/HqContactsEditor";
 import { ConnectorsSettings } from "./ConnectorsSettings";
 import { ForgeSettings } from "./ForgeSettings";
 import { HqAuthoritySettings } from "./HqAuthoritySettings";
@@ -25,6 +27,8 @@ const GROUPS = [
 
 export function HqSettings() {
   const { hash } = useLocation();
+  // The brand's own contacts and the Generals switch (#2634): the white-label edition only.
+  const ownContacts = useBrand().edition === "whitelabel";
   useEffect(() => {
     if (!hash) return;
     const frame = requestAnimationFrame(() => {
@@ -36,11 +40,19 @@ export function HqSettings() {
     <>
       <nav className={styles.hqGroups} aria-label="HQ settings groups">
         {GROUPS.map(([id, label]) => (
-          <Link className={styles.secBtnGhost} to={settingsPath("ai-hq", id)} key={id}>{label}</Link>
+          <Link className={styles.secBtnGhost} to={settingsPath("ai-hq", id)} key={id}>
+            {id === "hq-contact" && ownContacts ? "Contacts" : label}
+          </Link>
         ))}
       </nav>
       <HqAuthoritySettings />
       <section className={styles.section} aria-labelledby="hq-contact-h">
+        {ownContacts ? (
+          <>
+            <h2 id="hq-contacts-h">Contacts</h2>
+            <HqContactsEditor />
+          </>
+        ) : null}
         <HqContactGallery subheadClass={styles.subhead} hintClass={styles.hint} />
       </section>
       <HqModelsSettings />

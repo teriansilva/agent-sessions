@@ -11,7 +11,9 @@
 import { ChevronDown, ChevronUp, Play, Plus, RotateCcw, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { CONTACTS, type HqContact } from "../components/hq/contacts";
+import { EMPTY_ROSTER, shortName, type HqContact } from "../components/hq/contacts";
+import { useHqRoster } from "../components/hq/hqRoster";
+import { HqPlaceholder } from "../components/hq/HqPortrait";
 import b from "../components/ui/actionButton.module.css";
 import { api, ApiError } from "../lib/api";
 import type { ContactDefaults, ContactVoice, VoiceSettings, VoiceSettingsPatch } from "../types/voice";
@@ -24,7 +26,6 @@ const SPEEDS = [0.75, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.2, 1.35, 1.5];
 const LANGUAGE_VOICES_MAX = 12;
 
 const speedWord = (n: number) => `${Number(n.toFixed(2))}×`;
-const shortName = (c: HqContact) => `General ${c.name.split(" ").at(-1)}`;
 
 /** A profile with only the fields that are set, or null when nothing is (= the defaults). */
 /** One queued change to a General's profile, applied to the profile it lands on. */
@@ -193,7 +194,7 @@ function ContactRow({
   const previewVoice = typed && !(voiceMissing && typed === saved?.voice) ? typed : undefined;
   return (
     <li className={`${h.prow} ${styleList.length ? "" : h.noStyle}`} data-testid="hq-calls-contact" data-contact={c.id} data-custom={custom}>
-      <img className={h.ppic} src={c.poster} alt="" />
+      {c.poster ? <img className={h.ppic} src={c.poster} alt="" /> : <HqPlaceholder className={h.ppic} />}
       <div className={h.pname}>
         <b>{c.name}</b>
         <span data-testid="hq-calls-contact-kind">{custom ? "Custom" : "Default"}</span>
@@ -446,6 +447,8 @@ export function HqCallsProfiles({
   unsavedRead?: boolean;
 }) {
   const listed = voicesListed ?? voiceList.length > 0;
+  const roster = useHqRoster() ?? EMPTY_ROSTER;
+  const onlyGenerals = roster.contacts.every((c) => c.builtin);
   const [langErr, setLangErr] = useState<string | null>(null);
   const previewLanguages = settings.preview_languages ?? ["en"];
   const previewable = new Set(previewLanguages);
@@ -512,9 +515,11 @@ export function HqCallsProfiles({
       </section>
 
       <section className={styles.section} aria-labelledby="hq-calls-generals-h">
-        <h2 id="hq-calls-generals-h">Each General's voice</h2>
+        <h2 id="hq-calls-generals-h">
+          {onlyGenerals ? "Each General's voice" : "Each contact's voice"}
+        </h2>
         <p className={styles.hint}>
-          Each General starts with a style that fits them. Add a voice for another language and it
+          {onlyGenerals ? "Each General" : "Each contact"} starts with a style that fits them. Add a voice for another language and it
           speaks while the call is in that language. Accents come only from voices that have them
           natively — never an imitation.
         </p>
@@ -525,8 +530,12 @@ export function HqCallsProfiles({
           </p>
         ) : null}
         <ul className={h.plist} data-testid="hq-calls-contacts">
-          {CONTACTS.map((c) => {
-            const def = settings.contact_defaults?.[c.id] ?? { group: c.id.endsWith("-man") ? "man" : "woman", style: "neutral", speed: 1 };
+          {roster.contacts.map((c) => {
+            const def = settings.contact_defaults?.[c.id] ?? {
+              group: c.voiceGroup,
+              style: c.callStyle,
+              speed: c.callSpeed,
+            };
             return (
               <ContactRow
                 key={c.id}

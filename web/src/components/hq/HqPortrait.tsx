@@ -8,8 +8,12 @@
  *  - A loop that fails to load (both sources) falls back to the poster, so a missing file never
  *    leaves an empty frame.
  *
- *  `data-state` says which of these is on screen, for tests: `playing`, `paused`, `still` or
- *  `failed`. */
+ *  - A brand contact (#2634) may have no loop (its portrait is the still) or no portrait at all
+ *    (the neutral placeholder: a figure on Nightjar's plate).
+ *
+ *  `data-state` says which of these is on screen, for tests: `playing`, `paused`, `still`,
+ *  `failed` or `placeholder`. */
+import { UserRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useMotion } from "../../theme/motionStore";
@@ -24,6 +28,29 @@ function useDocumentVisible(): boolean {
     return () => document.removeEventListener("visibilitychange", on);
   }, []);
   return visible;
+}
+
+/** A contact without a portrait (#2634): a neutral figure on Nightjar's plate, decorative. */
+export function HqPlaceholder({
+  className = "",
+  testId,
+  contactId,
+}: {
+  className?: string;
+  testId?: string;
+  contactId?: string;
+}) {
+  return (
+    <span
+      className={`${s.portrait} ${s.placeholder} ${className}`}
+      aria-hidden="true"
+      data-testid={testId}
+      data-state="placeholder"
+      data-contact={contactId}
+    >
+      <UserRound strokeWidth={1.5} />
+    </span>
+  );
 }
 
 export function HqPortrait({
@@ -71,7 +98,11 @@ export function HqPortrait({
   }, [contact.id, reduce, failed]);
 
   const frame = `${s.portrait} ${className}`;
-  if (reduce || failed) {
+  const noLoop = !contact.webm && !contact.mp4;
+  if (reduce || failed || noLoop) {
+    if (!contact.poster) {
+      return <HqPlaceholder className={className} testId={testId} contactId={contact.id} />;
+    }
     return (
       <img
         className={frame}
@@ -80,7 +111,7 @@ export function HqPortrait({
         aria-hidden="true"
         draggable={false}
         data-testid={testId}
-        data-state={reduce ? "still" : "failed"}
+        data-state={reduce || noLoop ? "still" : "failed"}
         data-contact={contact.id}
       />
     );
@@ -90,7 +121,7 @@ export function HqPortrait({
       key={contact.id}
       ref={videoRef}
       className={frame}
-      poster={contact.poster}
+      poster={contact.poster ?? undefined}
       muted
       loop
       playsInline
@@ -103,8 +134,14 @@ export function HqPortrait({
       data-state={run ? "playing" : "paused"}
       data-contact={contact.id}
     >
-      <source src={contact.webm} type="video/webm" />
-      <source ref={lastSourceRef} src={contact.mp4} type="video/mp4" />
+      {contact.webm ? (
+        <source
+          ref={contact.mp4 ? undefined : lastSourceRef}
+          src={contact.webm}
+          type="video/webm"
+        />
+      ) : null}
+      {contact.mp4 ? <source ref={lastSourceRef} src={contact.mp4} type="video/mp4" /> : null}
     </video>
   );
 }

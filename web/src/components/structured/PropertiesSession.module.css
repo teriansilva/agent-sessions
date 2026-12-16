@@ -80,6 +80,9 @@
  * whole rather than clipping the conversation's name. */
 .driver {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
   min-width: 0;
 }
 .driver > * {

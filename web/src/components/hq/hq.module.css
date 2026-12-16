@@ -8,3 +8,15 @@
   border-radius: 0;
   background: var(--bg-2);
 }
+
+/* A contact without a portrait (#2634): a neutral figure on the plate, sized by the frame. */
+.placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+}
+
+.placeholder svg {
+  width: 56%;
+  height: 56%;
+}

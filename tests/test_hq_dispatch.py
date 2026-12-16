@@ -416,12 +416,10 @@ def test_not_set_up_settles_failed_with_no_request(ep):
 # ---- the contact --------------------------------------------------------------------------------
 
 
-def test_the_servers_perm_equals_the_clients():
-    ts = (ROOT / "web" / "src" / "components" / "hq" / "contacts.ts").read_text()
-    m = re.search(r"export const PERM: readonly string\[\] = \[(.*?)\];", ts, re.S)
-    assert m
-    assert tuple(re.findall(r'"([a-z-]+)"', m.group(1))) == hq_contacts.PERM
+def test_the_perm_is_a_permutation_of_the_generals():
+    # The client reads it from `GET /api/hq/contacts` (`cycle`), so there is no second copy.
     assert sorted(hq_contacts.PERM) == sorted(hq_contacts.IDS)
+    assert hq_contacts.random_cycle(hq_contacts.IDS) == hq_contacts.PERM
 
 
 def test_random_is_the_days_contact():

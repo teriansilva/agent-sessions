@@ -51,6 +51,12 @@
   object-fit: cover;
   border: 0;
 }
+/* The no-portrait placeholder keeps its own centring (hq.module.css `.placeholder`), which the
+ * block display above would otherwise override. */
+.thumbMedia.thumbMedia[data-state="placeholder"] {
+  display: grid;
+  place-items: center;
+}
 .glyph {
   display: grid;
   place-items: center;

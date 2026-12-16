@@ -39,7 +39,7 @@ import stat
 import struct
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from urllib.parse import urlsplit
@@ -97,6 +97,28 @@ SVG_MAX_DEPTH = 32
 RASTER_MAX_BYTES = 2 * 1024 * 1024
 #: Everything a brand may carry, files included (W3 portraits count against it too).
 BRAND_MAX_BYTES = 40 * 1024 * 1024
+
+#: HQ contacts the brand brings (#2634 W3), beside or instead of the Generals.
+CONTACTS_MAX = 12
+CONTACT_NAME_MAX = NAME_MAX
+CONTACT_ROLE_MAX = 60
+PERSONALITY_MAX = 2000
+CONTACT_VOICE_MAX = 120
+#: The call voice's speaking speed, the same window the call settings allow.
+CALL_SPEED_MIN, CALL_SPEED_MAX = 0.75, 1.5
+#: A portrait is a still (no SVG: nothing a browser could run); the loop a short video.
+PORTRAIT_MAX_BYTES = RASTER_MAX_BYTES
+LOOP_MAX_BYTES = 8 * 1024 * 1024
+PORTRAIT_TYPES: Mapping[str, str] = MappingProxyType(
+    {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+)
+LOOP_TYPES: Mapping[str, str] = MappingProxyType({"video/webm": "webm", "video/mp4": "mp4"})
+#: A contact's media, by kind: the stem of its file in ``hq/<id>/`` and what it may be.
+CONTACT_MEDIA: Mapping[str, tuple[Mapping[str, str], int]] = MappingProxyType(
+    {"portrait": (PORTRAIT_TYPES, PORTRAIT_MAX_BYTES), "loop": (LOOP_TYPES, LOOP_MAX_BYTES)}
+)
+#: The directory a layer keeps its contacts' media in.
+HQ_DIR = "hq"
 
 #: The :func:`kit_fingerprint` of every file of BattleLab's own logo kit (``web/src/brand/*.svg``).
 #: A renamed brand may not carry one of them (TRADEMARK.md). Pinned against the files by
@@ -156,6 +178,28 @@ class Asset:
 
 
 @dataclass(frozen=True)
+class HqContact:
+    """One HQ contact the brand brings (W3). Its media are ``Brand.assets`` entries keyed
+    :func:`contact_asset`; its personality is the operator's own text, which ``hq_contacts`` wraps
+    in the fixed persona frame."""
+
+    id: str
+    name: str
+    role: str
+    personality: str
+    #: ``woman`` or ``man``: the call voice when ``voice`` is unset or the TTS server lacks it.
+    voice_group: str
+    voice: str
+    call_style: str
+    call_speed: float
+
+
+def contact_asset(contact_id: str, kind: str) -> str:
+    """The ``Brand.assets`` key of a contact's ``portrait`` or ``loop``."""
+    return f"{HQ_DIR}/{contact_id}/{kind}"
+
+
+@dataclass(frozen=True)
 class Brand:
     edition: str
     id: str
@@ -170,6 +214,8 @@ class Brand:
     wording: str
     hq_generals: bool
     hq_default_contact: str
+    #: The brand's own contacts, in the saved order (W3). Empty in the ``battlelab`` edition.
+    hq_contacts: tuple[HqContact, ...]
     managed: bool
     #: Kit role (and ``og``) → the validated file. Empty for the built-in brand (its kit ships in
     #: the build) and for a brand that brought none.
@@ -179,6 +225,11 @@ class Brand:
     #: A stored in-app brand that failed to load (the field and why), else "".
     problem: str = ""
     hash: str = field(default="")
+    #: Contact id → where it comes from: ``pack``, ``state`` (made in the app) or ``override`` (a
+    #: pack contact with in-app changes). Kept with the snapshot so the Contacts editor never
+    #: re-reads a layer to tell (#2551's request-path gate). Not part of ``hash``: it follows from
+    #: the documents, and serves nothing.
+    hq_sources: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
     @property
     def renamed(self) -> bool:
@@ -258,7 +309,53 @@ def _compose(upper: list[dict]) -> dict:
     for d in upper:
         over = _merge(over, d)
     base = _BUILTIN if over.get("name", BUILTIN_NAME) == BUILTIN_NAME else _NEUTRAL
-    return _merge(base, over)
+    out = _merge(base, over)
+    contacts = _merge_contacts(upper)
+    if contacts is not None:
+        out["hq"] = {k: v for k, v in out["hq"].items() if k != "order"}
+        out["hq"]["contacts"] = contacts
+    return out
+
+
+def _merge_contacts(upper: list[dict]) -> list | None:
+    """The layers' ``[[hq.contacts]]`` merged BY ID, later layers winning field by field (an
+    in-app edit of a pack's contact is an override of that id), then put in the topmost
+    ``hq.order``: listed ids first, the rest as they first appeared. None when no layer has any.
+    A malformed entry is passed through for :func:`_validate_doc` to name."""
+    merged: dict[str, object] = {}
+    loose: list = []
+    order: object = None
+    seen = False
+    for d in upper:
+        hq = d.get("hq")
+        if not isinstance(hq, dict):
+            continue
+        if "order" in hq:
+            order = hq["order"]
+        if "contacts" not in hq:
+            continue
+        seen = True
+        entries = hq["contacts"]
+        if not isinstance(entries, list):
+            return entries  # type: ignore[return-value]  # the validator says what is wrong
+        ids = [c.get("id") for c in entries if isinstance(c, dict)]
+        dup = next((i for i in ids if isinstance(i, str) and ids.count(i) > 1), None)
+        if dup is not None:
+            raise BrandError("hq.contacts", f"lists {dup} twice")
+        for c in entries:
+            cid = c.get("id") if isinstance(c, dict) else None
+            if not isinstance(cid, str):
+                loose.append(c)
+                continue
+            prev = merged.get(cid)
+            merged[cid] = {**prev, **c} if isinstance(prev, dict) else dict(c)
+    if not seen:
+        return None
+    first = (
+        [i for i in order if isinstance(i, str) and i in merged] if isinstance(order, list) else []
+    )
+    rest = [i for i in merged if i not in first]
+    return [merged[i] for i in dict.fromkeys([*first, *rest])] + loose
 
 
 # --------------------------------------------------------------------------------------------
@@ -267,6 +364,11 @@ def _compose(upper: list[dict]) -> dict:
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 _ID = re.compile(rf"^[a-z0-9][a-z0-9-]{{0,{ID_MAX - 1}}}$")
 _CONTACT = re.compile(r"^(off|random|[a-z0-9][a-z0-9-]{0,63})$")
+#: A brand contact's id: ``c-`` and a slug, so it can never be a General's.
+CONTACT_ID = re.compile(rf"^c-[a-z0-9][a-z0-9-]{{0,{ID_MAX - 3}}}$")
+_STYLE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
+#: Personality text: newlines are fine, other control characters are not.
+_PERSONA_CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
 _REPO = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
 
@@ -434,7 +536,7 @@ def _validate_doc(doc: dict) -> dict:
     out["wording"] = style
 
     hq = _table("hq", doc.get("hq"))
-    _unknown("hq", hq, ("generals", "default_contact"))
+    _unknown("hq", hq, ("generals", "default_contact", "contacts", "order"))
     generals = hq.get("generals", True)
     if not isinstance(generals, bool):
         raise BrandError("hq.generals", "must be true or false")
@@ -443,6 +545,7 @@ def _validate_doc(doc: dict) -> dict:
     if not isinstance(contact, str) or not _CONTACT.match(contact):
         raise BrandError("hq.default_contact", "must be off, random or a contact id")
     out["hq_default_contact"] = contact
+    out["hq_contacts"] = _validate_contacts(hq.get("contacts"))
 
     attribution = _table("attribution", doc.get("attribution"))
     _unknown("attribution", attribution, ("based_on",))
@@ -454,6 +557,75 @@ def _validate_doc(doc: dict) -> dict:
             "links.source_url", "is required when the name is not BattleLab (AGPL-3.0 §13)"
         )
     return out
+
+
+_CONTACT_KEYS = (
+    "id",
+    "name",
+    "role",
+    "personality",
+    "voice_group",
+    "voice",
+    "call_style",
+    "call_speed",
+)
+
+
+def _validate_contacts(raw: object) -> tuple[HqContact, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(isinstance(c, dict) for c in raw):
+        raise BrandError("hq.contacts", "must be a list of contacts")
+    if len(raw) > CONTACTS_MAX:
+        raise BrandError("hq.contacts", f"may hold at most {CONTACTS_MAX} contacts")
+    out: list[HqContact] = []
+    for c in raw:
+        cid = c.get("id")
+        if not isinstance(cid, str) or not CONTACT_ID.match(cid):
+            raise BrandError("hq.contacts.id", "must be c- and lowercase letters, digits, dashes")
+        name = f"hq.contacts.{cid}"
+        _unknown(name, c, _CONTACT_KEYS)
+        personality = c.get("personality", "")
+        if not isinstance(personality, str) or not personality.strip():
+            raise BrandError(f"{name}.personality", "is required")
+        personality = personality.strip()
+        if len(personality) > PERSONALITY_MAX:
+            raise BrandError(f"{name}.personality", f"is longer than {PERSONALITY_MAX} characters")
+        if _PERSONA_CONTROL.search(personality):
+            raise BrandError(f"{name}.personality", "may not contain control characters")
+        group = c.get("voice_group", "woman")
+        if group not in ("woman", "man"):
+            raise BrandError(f"{name}.voice_group", "must be woman or man")
+        voice = c.get("voice", "")
+        if not isinstance(voice, str) or len(voice) > CONTACT_VOICE_MAX or _CONTROL.search(voice):
+            raise BrandError(f"{name}.voice", "must be a voice name")
+        style = c.get("call_style", "neutral")
+        if not isinstance(style, str) or not _STYLE.match(style):
+            raise BrandError(f"{name}.call_style", "must be a speaking style name")
+        speed = c.get("call_speed", 1.0)
+        if (
+            not isinstance(speed, int | float)
+            or isinstance(speed, bool)
+            or not CALL_SPEED_MIN <= speed <= CALL_SPEED_MAX
+        ):
+            raise BrandError(
+                f"{name}.call_speed", f"must be between {CALL_SPEED_MIN} and {CALL_SPEED_MAX}"
+            )
+        out.append(
+            HqContact(
+                id=cid,
+                name=_text(f"{name}.name", c.get("name"), CONTACT_NAME_MAX, required=True),
+                role=_text(f"{name}.role", c.get("role"), CONTACT_ROLE_MAX, required=False),
+                personality=personality,
+                voice_group=group,
+                voice=voice.strip(),
+                call_style=style,
+                call_speed=float(speed),
+            )
+        )
+    if len({c.id for c in out}) != len(out):
+        raise BrandError("hq.contacts", "lists a contact twice")
+    return tuple(out)
 
 
 # --------------------------------------------------------------------------------------------
@@ -671,6 +843,49 @@ def _find(root: Path, stem: str, exts: tuple[str, ...]) -> Path | None:
     return hits[0] if hits else None
 
 
+def _load_contact_media(root: Path, contact_ids: frozenset[str]) -> dict[str, Asset]:
+    """A layer's ``hq/<id>/portrait.*`` and ``hq/<id>/loop.*``: sniffed, capped, and only for a
+    contact the brand has."""
+    hq = root / HQ_DIR
+    if not hq.exists():
+        return {}
+    if not hq.is_dir():
+        raise BrandError(HQ_DIR, "must be a folder")
+    assets: dict[str, Asset] = {}
+    for d in sorted(hq.iterdir()):
+        if not d.is_dir() or d.name not in contact_ids:
+            raise BrandError(f"{HQ_DIR}/{d.name}", "is not one of the brand's contacts")
+        stems = {
+            f"{kind}.{ext}"
+            for kind, (types, _cap) in CONTACT_MEDIA.items()
+            for ext in types.values()
+        }
+        for f in d.iterdir():
+            if f.name not in stems or not f.is_file():
+                raise BrandError(
+                    f"{HQ_DIR}/{d.name}/{f.name}", "is not a contact's portrait or loop"
+                )
+        for kind, (types, cap) in CONTACT_MEDIA.items():
+            field_name = f"hq.contacts.{d.name}.{kind}"
+            path = _find(d, kind, tuple("." + e for e in types.values()))
+            if path is None:
+                continue
+            raw = path.read_bytes()
+            if len(raw) > cap:
+                raise BrandError(field_name, f"is larger than {cap // (1024 * 1024)} MB")
+            mime = sniff(raw)
+            if mime not in types or types[mime] != path.suffix[1:]:
+                raise BrandError(
+                    field_name, f"is not a {' or '.join(e.upper() for e in types.values())} file"
+                )
+            if mime == "image/png" and png_size(raw) is None:
+                raise BrandError(
+                    field_name, "is a damaged PNG (its size header is missing or cut short)"
+                )
+            assets[contact_asset(d.name, kind)] = Asset(raw, mime, hashlib.sha256(raw).hexdigest())
+    return assets
+
+
 def _load_assets(root: Path, *, renamed: bool) -> dict[str, Asset]:
     assets: dict[str, Asset] = {}
     for role, (stem, lo, hi) in KIT_ROLES.items():
@@ -793,7 +1008,12 @@ def edition(environ: Mapping[str, str] | None = None) -> str:
 def _hash(values: dict, assets: Mapping[str, Asset], ed: str) -> str:
     doc = {
         "edition": ed,
-        **{k: v for k, v in values.items() if k not in ("links", "endpoints", "colors")},
+        **{
+            k: v
+            for k, v in values.items()
+            if k not in ("links", "endpoints", "colors", "hq_contacts")
+        },
+        "hq_contacts": [asdict(c) for c in values["hq_contacts"]],
         "links": values["links"].__dict__,
         "endpoints": dict(values["endpoints"]),
         "colors": {t: dict(v) for t, v in values["colors"].items()},
@@ -807,11 +1027,19 @@ def _build(
 ) -> Brand:
     values = _validate_doc(doc)
     renamed = values["name"] != BUILTIN_NAME
+    if ed == BATTLELAB:
+        values["hq_generals"] = True  # the Generals are always on in the stock edition
+        values["hq_contacts"] = ()  # and are its only contacts
+    contact_ids = frozenset(c.id for c in values["hq_contacts"])
     assets: dict[str, Asset] = {}
     for root in roots:  # later layers' files win role by role
         assets.update(_load_assets(root, renamed=renamed))
-    if ed == BATTLELAB:
-        values["hq_generals"] = True  # the Generals are always on in the stock edition
+        assets.update(_load_contact_media(root, contact_ids))
+    # The one whole-brand cap (#2551): the kit, the link preview and every contact's media.
+    if sum(len(a.data) for a in assets.values()) > BRAND_MAX_BYTES:
+        raise BrandError(
+            "brand", f"its files add up to more than {BRAND_MAX_BYTES // (1024 * 1024)} MB"
+        )
     return Brand(
         edition=ed,
         assets=MappingProxyType(assets),
@@ -853,6 +1081,7 @@ def lower_layers(environ: Mapping[str, str] | None = None) -> Lower:
         roots.append(root)
         docs.append(pack_doc)
     base = _build(ed, _compose(docs), tuple(layers), roots)  # an invalid pack raises: refuse start
+    base = replace(base, hq_sources=MappingProxyType({c.id: "pack" for c in base.hq_contacts}))
     return Lower(ed, tuple(layers), tuple(roots), tuple(docs), base)
 
 
@@ -872,12 +1101,24 @@ def with_state(lower: Lower, root: Path) -> Brand:
         # Only the pack decides whether it manages the brand: an in-app save or an imported
         # pack can neither unlock a managed pack nor lock the instance.
         raise BrandError("managed", "can only be set by the brand pack")
-    return _build(
+    b = _build(
         lower.edition,
         _compose([*lower.docs, state_doc]),
         (*lower.layers, "state"),
         [*lower.roots, root],
     )
+    pack = set(lower.brand.hq_sources)
+    hq = state_doc.get("hq")
+    own = {
+        c.get("id")
+        for c in ((hq.get("contacts") or []) if isinstance(hq, dict) else [])
+        if isinstance(c, dict)
+    }
+    sources = {
+        c.id: ("override" if c.id in own else "pack") if c.id in pack else "state"
+        for c in b.hq_contacts
+    }
+    return replace(b, hq_sources=MappingProxyType(sources))
 
 
 def load(environ: Mapping[str, str] | None = None) -> Brand:
@@ -901,9 +1142,7 @@ def load(environ: Mapping[str, str] | None = None) -> Brand:
         log.error(
             "brand: the saved brand in %s did not load (%s); using the layers below", sdir, why
         )
-        return _build(
-            lower.edition, _compose(list(lower.docs)), lower.layers, list(lower.roots), problem=why
-        )
+        return replace(base, problem=why)
 
 
 _current: Brand | None = None

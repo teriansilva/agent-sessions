@@ -7,10 +7,13 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ConfigCtx, ConfigReloadCtx } from "../../app/config";
 import { api } from "../../lib/api";
 import type { AppConfig } from "../../types/api";
-import { CONTACTS, contactForDay } from "./contacts";
+import { GENERALS as CONTACTS, STOCK_HQ_ROSTER } from "../../test/hqRoster";
+import { contactForDay as pick } from "./contacts";
 import { HqContactGallery } from "./HqContactGallery";
 import { resetHqChoiceStore } from "./hqChoiceStore";
 import { useHqContact } from "./useHqContact";
+
+const contactForDay = (now: Date) => pick(now, STOCK_HQ_ROSTER)!;
 
 vi.mock("../../lib/api", async () => {
   const actual = await vi.importActual<typeof import("../../lib/api")>("../../lib/api");

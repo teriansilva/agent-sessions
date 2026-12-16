@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useConfigRefresh } from "../app/config";
 import { api, ApiError } from "../lib/api";
 import type { PromptEntry } from "../types/api";
+import { settingsPath } from "./settingsTabs";
 import styles from "./Settings.module.css";
 
 /** The hash that deep-links one row: /settings/ai-review#prompt-session_recap. */
@@ -189,7 +191,16 @@ export function PromptsSettings() {
                   )}
                 </button>
 
-                {expanded && (
+                {expanded && p.read_only ? (
+                  <div id={`prompt-body-${p.id}`} data-testid="prompt-read-only">
+                    <p className={styles.promptLockLabel}>
+                      This personality is edited in{" "}
+                      <Link to={settingsPath("ai-hq", "hq-contact")}>Settings → HQ → Contacts</Link>
+                    </p>
+                    <p className={styles.promptLocked}>{p.value}</p>
+                  </div>
+                ) : null}
+                {expanded && !p.read_only && (
                   <div id={`prompt-body-${p.id}`}>
                     <p className={styles.promptContract}>must return {p.contract}</p>
                     <label className={styles.aiFieldLabel} htmlFor={`prompt-ta-${p.id}`}>

@@ -1434,10 +1434,11 @@ class Call:
             await self.say(voice_session.BACK_LINE, kind="greeting")  # back from a session
             return
         self.hq_greeted = True
-        name = ""
+        who = ""
         with contextlib.suppress(KeyError):
-            name = hq_contacts.get(self.contact).name.split()[-1]
-        who = f"General {name} " if name else ""
+            c = hq_contacts.get(self.contact)
+            # A General by rank and surname; a brand's own contact (#2634) by the name it was given.
+            who = f"General {c.name.split()[-1]} " if c.builtin else f"{c.name} "
         await self.say(f"HQ, {who}speaking. Go ahead, Commander.", kind="greeting")
 
     async def on_played(self, say_id: object) -> None:

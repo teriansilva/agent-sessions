@@ -41,6 +41,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             registry.get(pid)
         except registry.UnknownPromptError:
             raise HTTPException(status_code=404, detail="unknown prompt") from None
+        if registry.is_contact_owned(pid):
+            # One owner per personality (#2634): managed pack or not, never through this route.
+            raise HTTPException(
+                status_code=409, detail="edit this personality in Settings → HQ → Contacts"
+            )
         try:
             payload = await request.json()
         except Exception:

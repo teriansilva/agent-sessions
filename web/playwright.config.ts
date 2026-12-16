@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { HQ_ROSTER_CACHE_KEY, hqRosterCacheValue } from "./e2e/hqRoster";
 import { RUNTIME_HINTS_KEY, runtimeHintsValue } from "./e2e/roster";
 
 /** E2E + mobile harness (#64). The whole point: prove touch scroll, reconnect-
@@ -80,6 +81,9 @@ export default defineConfig({
           localStorage: [
             { name: "battlelab.linkOpenMode", value: "fullscreen" },
             { name: RUNTIME_HINTS_KEY, value: runtimeHintsValue() },
+            // The roster a returning browser holds for the stock brand (#2634): HQ's face shows
+            // before `GET /api/hq/contacts` answers, as it does for an operator.
+            { name: HQ_ROSTER_CACHE_KEY, value: hqRosterCacheValue() },
           ],
         },
       ],

@@ -9,12 +9,25 @@ registry strings, the guarded one last. Nothing operator- or model-authored ente
 the operator edits its text on the Prompts page like any prompt.
 
 The client's gallery (``web/src/components/hq/contacts.ts``) carries only assets and names, keyed
-by the same ids; a test pins the two id sets equal. This module imports nothing from the app, so
-``prompts`` (the registry) and ``prefs`` (the ``hq_contact`` pref) can both read it.
+by the same ids; a test pins the two id sets equal. This module imports nothing from the app at
+import time (``brand`` and ``brand_store`` only inside functions), so ``prompts`` (the registry)
+and ``prefs`` (the ``hq_contact`` pref) can both read it.
+
+**The roster (#2634 W3).** The Generals are a package: in the white-label edition the brand can
+switch them off (``[hq] generals = false``) and bring contacts of its own (``[[hq.contacts]]``,
+ids ``c-<slug>``). :func:`roster` is the ONE list of who may answer, in order: the Generals when
+on, then the brand's contacts. Every lookup here (:func:`get`, :func:`prompt_id`,
+:func:`resolve`, :func:`coerce_pref`, :func:`speaker`) reads it, so a hidden or removed contact
+is simply not there: a turn or a pref naming it answers as Off. ``CONTACTS``/``IDS`` stay the
+Generals alone (the registry's static personas, the client's assets). A brand contact's
+personality is the operator's text in the same fixed frame (``_TEMPLATE``); its owner is the
+brand state, written only through :func:`save_contacts`.
 """
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 #: What a turn or the pref says when no contact speaks: plain HQ, no persona message.
@@ -65,6 +78,10 @@ class Contact:
     #: for them (named after them), then a distinct English Kokoro voice for the bundled speech
     #: server. A call uses the first one the TTS server LISTS, else the group voice.
     call_voices: tuple[str, ...] = ()
+    #: A brand contact's role line (W3); the Generals have none.
+    role: str = ""
+    #: One of the Generals (the package), or a contact the brand brought.
+    builtin: bool = True
 
     @property
     def prompt_id(self) -> str:
@@ -279,7 +296,8 @@ CONTACTS: tuple[Contact, ...] = (
 )
 
 _BY_ID: dict[str, Contact] = {c.id: c for c in CONTACTS}
-#: The contact ids, in gallery order — the set the client's ``contacts.ts`` must equal.
+#: The GENERALS' ids, in gallery order — the set the client's ``contacts.ts`` must equal. Who may
+#: answer right now is :func:`roster`.
 IDS: tuple[str, ...] = tuple(c.id for c in CONTACTS)
 #: Every registered persona prompt id, in the same order.
 PROMPT_IDS: tuple[str, ...] = tuple(c.prompt_id for c in CONTACTS)
@@ -289,28 +307,116 @@ VOICE_GROUPS: tuple[str, ...] = ("woman", "man")
 PREF_VALUES: tuple[str, ...] = (*IDS, RANDOM, OFF)
 
 
+#: A brand contact's id (``brand.CONTACT_ID``), repeated here so this module stays import-free.
+_CUSTOM_ID = re.compile(r"^c-[a-z0-9][a-z0-9-]{0,37}$")
+
+#: The New contact form's starting personality (#2551, the operator's neutral base). ``{name}``
+#: and ``{user}`` are filled in when it is sent; the operator may rewrite every word.
+DEFAULT_PERSONALITY = (
+    "You are {name}, a calm and capable assistant for {user}. You are friendly, direct and "
+    "precise. You say what you know, what you infer and what you are unsure of. You keep answers "
+    "short unless asked for more detail, and you never invent facts, people or results."
+)
+#: Who ``{user}`` names. The frame around every persona still says "the Commander"; both become
+#: the wording style's in W4.
+_USER = "the Commander"
+
+
+def _custom(c) -> Contact:
+    character = c.personality.replace("{name}", c.name).replace("{user}", _USER)
+    return Contact(
+        id=c.id,
+        name=c.name,
+        character=character,
+        voice_group=c.voice_group,
+        call_style=c.call_style,
+        call_speed=c.call_speed,
+        call_voices=(c.voice,) if c.voice else (),
+        role=c.role,
+        builtin=False,
+    )
+
+
+def _brand():
+    from . import brand
+
+    return brand.current()
+
+
+def roster(b=None) -> tuple[Contact, ...]:
+    """Who may answer, in order: the Generals when the brand has them on, then its own contacts.
+    Empty means HQ is Off. The ``battlelab`` edition is always exactly the Generals."""
+    b = b or _brand()
+    return (*(CONTACTS if b.hq_generals else ()), *(_custom(c) for c in b.hq_contacts))
+
+
+def _by_id() -> dict[str, Contact]:
+    return {c.id: c for c in roster()}
+
+
+def roster_ids() -> tuple[str, ...]:
+    return tuple(c.id for c in roster())
+
+
+def known(contact_id: object) -> bool:
+    """Whether ``contact_id`` is someone in the roster now."""
+    return isinstance(contact_id, str) and contact_id in _by_id()
+
+
+def is_contact_id(value: object) -> bool:
+    """Whether ``value`` has the SHAPE of a contact id (a General's or ``c-<slug>``), present in
+    the roster or not: stored records and per-contact settings keep theirs while a contact is
+    hidden, so turning the Generals back on loses nothing."""
+    return isinstance(value, str) and (value in _GENERALS or bool(_CUSTOM_ID.match(value)))
+
+
+def pref_values() -> tuple[str, ...]:
+    """What the ``hq_contact`` pref may be set to now."""
+    return (*roster_ids(), RANDOM, OFF)
+
+
 def get(contact_id: str) -> Contact:
-    """The contact for ``contact_id``. Raises ``KeyError`` for anything else, ``off`` included."""
-    return _BY_ID[contact_id]
+    """The contact for ``contact_id`` in the roster. Raises ``KeyError`` for anything else, ``off``,
+    a hidden General and a removed contact included."""
+    return _by_id()[contact_id]
 
 
 def prompt_id(contact_id: str) -> str:
     """The registered persona prompt for a contact — the ONLY argument a call site hands
     ``prompts.effective`` for a persona (the registry checker pins this function by name). Raises
-    ``KeyError`` for ``off`` or an unknown id: there is no persona to send, never a fallback."""
-    return _BY_ID[contact_id].prompt_id
+    ``KeyError`` for ``off`` or an id that isn't in the roster: there is no persona to send,
+    never a fallback."""
+    return get(contact_id).prompt_id
 
 
 def resolve(value: object) -> str:
-    """A turn's speaker: a known contact id, else ``off``. Unknown, removed, ``random`` and
-    non-string values all read as ``off`` — never free text."""
-    return value if isinstance(value, str) and value in _BY_ID else OFF
+    """A turn's speaker: a contact in the roster, else ``off``. Unknown, removed, hidden,
+    ``random`` and non-string values all read as ``off`` — never free text."""
+    return value if known(value) else OFF
+
+
+def default_pref() -> str:
+    """The choice while the operator has made none: the brand's ``[hq] default_contact`` (a
+    pack's, or ``random`` as BattleLab ships). A default naming someone not in the roster reads
+    as ``off`` in the white-label edition, for the same reason a removed choice does."""
+    b = _brand()
+    want = b.hq_default_contact
+    if want in (RANDOM, OFF) or known(want):
+        return want
+    return OFF if b.edition != "battlelab" else DEFAULT_PREF
 
 
 def coerce_pref(value: object) -> str:
-    """The ``hq_contact`` pref as read: a contact id, ``random`` or ``off``; anything else (an
-    unknown or removed id, a non-string) reads as the default."""
-    return value if isinstance(value, str) and value in PREF_VALUES else DEFAULT_PREF
+    """The ``hq_contact`` pref as read: a contact id, ``random`` or ``off``. A value that isn't
+    a contact id at all (nothing stored yet included) reads as the brand's default
+    (:func:`default_pref`). A contact id that left the roster reads as the default in the
+    ``battlelab`` edition and as ``off`` in the white-label one: there, the operator removed or
+    hid them, and another contact must never answer in their place."""
+    if value in (RANDOM, OFF) or known(value):
+        return value  # type: ignore[return-value]
+    if is_contact_id(value) and _brand().edition != "battlelab":
+        return OFF
+    return default_pref()
 
 
 #: Random's cycle (#1837): the SAME fixed permutation as the client's ``PERM``
@@ -338,6 +444,7 @@ PERM: tuple[str, ...] = (
 )
 
 DAY_S = 86400
+_GENERALS = frozenset(IDS)
 
 
 def utc_day_number(ts: float) -> int:
@@ -346,9 +453,36 @@ def utc_day_number(ts: float) -> int:
     return int(ts // DAY_S)
 
 
-def contact_for_day(day: int) -> str:
-    """Random's pick for UTC day number ``day`` (the client's ``contactForDay``)."""
-    return PERM[day % len(PERM)]
+def random_cycle(ids: tuple[str, ...] | None = None) -> tuple[str, ...]:
+    """The order Random walks the roster ``ids`` in (default: :func:`roster_ids`), one contact per
+    UTC day. The Generals alone keep their fixed permutation; any other roster cycles in its saved
+    order. ``GET /api/hq/contacts`` sends it, so the client never keeps a list of its own."""
+    ids = roster_ids() if ids is None else ids
+    return PERM if ids == IDS else ids
+
+
+def contact_for_day(day: int, ids: tuple[str, ...] | None = None) -> str:
+    """Random's pick for UTC day number ``day`` (the client's ``contactForDay``) over the roster
+    ``ids`` (default: :func:`roster_ids`); an empty roster is ``off``."""
+    cycle = random_cycle(ids)
+    return cycle[day % len(cycle)] if cycle else OFF
+
+
+#: Where each General is from: the gallery's line under the name (the Generals have no role).
+REGIONS: dict[str, str] = {
+    "asia": "Asia",
+    "europe": "Europe",
+    "russia": "Russia",
+    "us": "US",
+    "africa": "Africa",
+    "southamerica": "South America",
+    "romania": "Romania",
+}
+
+
+def region(contact_id: str) -> str:
+    """A General's region (``asia-woman`` → ``Asia``); empty for anything else."""
+    return REGIONS.get(contact_id.split("-", 1)[0], "") if contact_id in _GENERALS else ""
 
 
 def speaker(pref: str, now: float) -> str:
@@ -357,3 +491,175 @@ def speaker(pref: str, now: float) -> str:
     if pref == RANDOM:
         return contact_for_day(utc_day_number(now))
     return resolve(pref)
+
+
+# --------------------------------------------------------------------------------------------
+# Writing the brand's contacts (W3): ONE mutation service, through the brand's save transaction.
+
+
+class ContactError(ValueError):
+    """A contacts write that can't apply (unknown id, a pack's contact, the cap): ``field`` and
+    ``message`` as a brand validation error has them, and the HTTP ``status`` to answer with."""
+
+    def __init__(self, field_name: str, message: str, status: int = 422) -> None:
+        super().__init__(f"{field_name}: {message}")
+        self.field = field_name
+        self.message = message
+        self.status = status
+
+
+#: The editable fields of a contact (a create or a patch); the id is the server's.
+FIELDS = ("name", "role", "personality", "voice_group", "voice", "call_style", "call_speed")
+
+
+def _slug(name: str) -> str:
+    out = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return (out or "contact")[:24].strip("-") or "contact"
+
+
+def new_id(name: str, taken: set[str]) -> str:
+    """A fresh ``c-<slug>`` for a contact called ``name`` that isn't in ``taken``."""
+    base = "c-" + _slug(name)
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}-{n}" in taken:
+        n += 1
+    return f"{base}-{n}"
+
+
+def state_contacts(doc: dict) -> list[dict]:
+    hq = doc.get("hq") if isinstance(doc.get("hq"), dict) else {}
+    entries = hq.get("contacts")
+    return [dict(c) for c in entries if isinstance(c, dict)] if isinstance(entries, list) else []
+
+
+def _with_contacts(doc: dict, contacts: list[dict], order: list[str] | None = None) -> dict:
+    hq = dict(doc.get("hq") or {})
+    if contacts:
+        hq["contacts"] = contacts
+    else:
+        hq.pop("contacts", None)
+    if order is not None:
+        hq["order"] = order
+    if isinstance(hq.get("order"), list):
+        # Ids only; the loader skips one the brand no longer has. Empty means the default order.
+        hq["order"] = [i for i in hq["order"] if isinstance(i, str)]
+        if not hq["order"]:
+            hq.pop("order")
+    return {**doc, "hq": hq}
+
+
+def _clean_fields(fields: dict) -> dict:
+    extra = sorted(set(fields) - set(FIELDS))
+    if extra:
+        raise ContactError(extra[0], "is not a contact field")
+    return dict(fields)
+
+
+def save_contacts(change: Callable[[dict, list[dict], tuple[str, ...]], tuple[dict, dict]]):
+    """THE writer of the brand's contacts: the Contacts routes, W5's wizard step and (through
+    ``brand_store.read_pack``) an import all end in ``brand_store``'s one transaction.
+    ``change(doc, own, pack_ids)`` gets the state document, its own ``[[hq.contacts]]`` entries
+    and the ids the pack brings, and returns ``(new document, media files)``. Raises
+    ``brand.BrandError`` (invalid), ``brand_store.Managed`` (managed pack) or
+    :class:`ContactError`; on any of them nothing changed."""
+    from . import brand_store
+
+    def run(doc: dict, lower) -> tuple[dict, dict]:
+        pack_ids = tuple(c.id for c in lower.brand.hq_contacts)
+        return change(doc, state_contacts(doc), pack_ids)
+
+    return brand_store.update(run)
+
+
+def create(fields: dict, media: dict[str, bytes | None] | None = None):
+    """A new brand contact (its id the server's), last in the order. Returns ``(Saved, id)``."""
+    fields = _clean_fields(fields)
+    made: list[str] = []
+
+    def change(doc, own, pack_ids):
+        from . import brand
+
+        taken = {c["id"] for c in own} | set(pack_ids)
+        if len(taken) >= brand.CONTACTS_MAX:
+            raise ContactError("hq.contacts", f"may hold at most {brand.CONTACTS_MAX} contacts")
+        cid = new_id(str(fields.get("name") or ""), taken)
+        made.append(cid)
+        entry = {"id": cid, **fields}
+        files = {brand.contact_asset(cid, k): v for k, v in (media or {}).items()}
+        return _with_contacts(doc, [*own, entry]), files
+
+    saved = save_contacts(change)
+    return saved, made[0]
+
+
+def patch(contact_id: str, fields: dict, media: dict[str, bytes | None] | None = None):
+    """Change a brand contact. A pack's contact gets an in-app override of the fields named."""
+    fields = _clean_fields(fields)
+
+    def change(doc, own, pack_ids):
+        from . import brand
+
+        ids = [c["id"] for c in own]
+        if contact_id not in ids and contact_id not in pack_ids:
+            raise ContactError("contact", "is not one of the brand's contacts", 404)
+        if contact_id in ids:
+            own = [{**c, **fields} if c["id"] == contact_id else c for c in own]
+        else:
+            own = [*own, {"id": contact_id, **fields}]
+        files = {brand.contact_asset(contact_id, k): v for k, v in (media or {}).items()}
+        return _with_contacts(doc, own), files
+
+    return save_contacts(change)
+
+
+def delete(contact_id: str):
+    """Remove a contact the app made, or a pack contact's in-app changes (Reset to pack). A pack's
+    own contact can't be removed here (409): the pack is its owner."""
+
+    def change(doc, own, pack_ids):
+        from . import brand
+
+        ids = [c["id"] for c in own]
+        if contact_id not in ids:
+            if contact_id in pack_ids:
+                raise ContactError(
+                    "contact", "comes from the brand pack; it can't be removed here", 409
+                )
+            raise ContactError("contact", "is not one of the brand's contacts", 404)
+        own = [c for c in own if c["id"] != contact_id]
+        files = {brand.contact_asset(contact_id, k): None for k in brand.CONTACT_MEDIA}
+        order = doc.get("hq", {}).get("order") if isinstance(doc.get("hq"), dict) else None
+        if isinstance(order, list):
+            order = [i for i in order if i != contact_id]
+        return _with_contacts(doc, own, order if isinstance(order, list) else None), files
+
+    return save_contacts(change)
+
+
+def reorder(ids: list[str]):
+    """The brand contacts' order: exactly the brand's contact ids, each once."""
+    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+        raise ContactError("order", "must list contact ids")
+
+    def change(doc, own, pack_ids):
+        have = {c["id"] for c in own} | set(pack_ids)
+        if len(set(ids)) != len(ids) or set(ids) != have:
+            raise ContactError("order", "must list each of the brand's contacts once")
+        return _with_contacts(doc, own, list(ids)), {}
+
+    return save_contacts(change)
+
+
+def set_generals(on: bool):
+    """Turn the Generals package on or off. Nothing is deleted either way."""
+    if not isinstance(on, bool):
+        raise ContactError("generals", "must be true or false")
+
+    def change(doc, own, pack_ids):
+        hq = dict(doc.get("hq") or {})
+        hq["generals"] = on
+        return {**doc, "hq": hq}, {}
+
+    return save_contacts(change)

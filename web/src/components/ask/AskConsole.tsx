@@ -159,7 +159,8 @@ import {
   shownThrough as shownThroughOf,
   type AskQueueState,
 } from "./askQueue";
-import { contactById } from "../hq/contacts";
+import { contactById, EMPTY_ROSTER, type HqRoster } from "../hq/contacts";
+import { useHqRoster } from "../hq/hqRoster";
 import { announceHqTasks } from "../hq/tasks/hqTasksStore";
 import { HqTasksStrip } from "../hq/tasks/HqTasksStrip";
 import { HqPortrait } from "../hq/HqPortrait";
@@ -334,15 +335,15 @@ async function discardWithRetry(
   }
 }
 
-function speakerName(id: string): string {
-  return contactById(id)?.name ?? "HQ";
+function speakerName(roster: HqRoster, id: string): string {
+  return contactById(roster, id)?.name ?? "HQ";
 }
 
 function AnswerHead({ contact }: { contact: string }) {
-  const who = contactById(contact);
+  const who = contactById(useHqRoster() ?? EMPTY_ROSTER, contact);
   return (
     <div className={`${styles.eventHead} ${a.label} ${a.speaker}`} data-testid="ask-speaker">
-      {who ? (
+      {who?.poster ? (
         <img
           className={a.speakerPoster}
           src={who.poster}
@@ -501,7 +502,7 @@ export function AskConsole({
   const [followSince, setFollowSince] = useState<Record<string, number>>({});
   const [followsUnknown, setFollowsUnknown] = useState(false);
   // The ONE resolver the header, the dashboard card and a turn's `contact` share (#1525).
-  const { contact, wire: contactWire } = useHqContact();
+  const { contact, wire: contactWire, roster: hqRoster } = useHqContact();
   // Read at send time: a send callback made before a switch must still say who answers now.
   const contactRef = useRef(contactWire);
   useEffect(() => {
@@ -2211,7 +2212,7 @@ export function AskConsole({
                 ) : (
                 <article
                   className={`${styles.event} ${a.answer}`}
-                  aria-label={`Answer from ${speakerName(t.contact)}`}
+                  aria-label={`Answer from ${speakerName(hqRoster, t.contact)}`}
                   aria-busy={t.pending}
                   data-speaker={t.contact}
                 >

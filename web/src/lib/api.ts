@@ -22,6 +22,7 @@ import type {
   BrandRole,
   BrandSaved,
 } from "../types/brandEditor";
+import type { ContactFields, ContactMedia, ContactsEditor, ContactsSaved } from "../types/hqContacts";
 import type {
   Debrief,
   ShelfDiffFile,
@@ -739,7 +740,11 @@ async function mutateJson<T>(
 
 /** Settings → Brand's writes (#2551 W2): multipart, and a refusal keeps the server's whole
  *  `detail` (`{field, message}`, or an import's `reasons`) on the error's `record`. */
-async function brandForm(method: "PUT" | "POST", path: string, form: FormData): Promise<BrandSaved> {
+async function brandForm<T extends { install_error?: string } = BrandSaved>(
+  method: "PUT" | "POST" | "PATCH",
+  path: string,
+  form: FormData,
+): Promise<T> {
   await csrfReady();
   const r = await apiFetch(path, {
     method,
@@ -766,9 +771,9 @@ async function brandForm(method: "PUT" | "POST", path: string, form: FormData): 
   }
   // A 500 that carries `install_error` committed on disk (the next start loads it): the page
   // shows it as such rather than as a failed save.
-  if (!r.ok && !(body as BrandSaved | null)?.install_error)
+  if (!r.ok && !(body as T | null)?.install_error)
     throw new ApiError(r.status, `${method} ${path} → ${r.status}`);
-  return body as BrandSaved;
+  return body as T;
 }
 
 function saveBrand(
@@ -780,6 +785,22 @@ function saveBrand(
   form.append("document", JSON.stringify({ ...doc, remove }));
   for (const [role, blob] of Object.entries(files)) if (blob) form.append(role, blob, role);
   return brandForm("PUT", "/api/brand", form);
+}
+
+/** Settings → AI → HQ → Contacts (#2634 W3): a contact create or edit, multipart like the brand's
+ *  writes. `media` holds the files to upload; `remove` the media to drop. */
+function saveContact(
+  id: string | null,
+  fields: Partial<ContactFields>,
+  media: Partial<Record<ContactMedia, Blob>>,
+  remove: ContactMedia[] = [],
+): Promise<ContactsSaved> {
+  const form = new FormData();
+  form.append("document", JSON.stringify({ ...fields, remove }));
+  for (const [kind, blob] of Object.entries(media)) if (blob) form.append(kind, blob, kind);
+  return id === null
+    ? brandForm<ContactsSaved>("POST", "/api/hq/contacts", form)
+    : brandForm<ContactsSaved>("PATCH", `/api/hq/contacts/${encodeURIComponent(id)}`, form);
 }
 
 function importBrand(pack: Blob): Promise<BrandSaved> {
@@ -1342,6 +1363,15 @@ export const api = {
     mutateJson<BrandPreview>("POST", "/api/brand/preview", doc, signal),
   saveBrand,
   importBrand,
+  /** HQ's roster (#2634 W3): who may answer, in order, with their media and Random's cycle. */
+  hqContacts: () => getJson<unknown>("/api/hq/contacts"),
+  hqContactsEditor: () => getJson<ContactsEditor>("/api/hq/contacts/editor"),
+  saveContact,
+  deleteContact: (id: string) =>
+    mutateJson<ContactsSaved>("DELETE", `/api/hq/contacts/${encodeURIComponent(id)}`),
+  orderContacts: (ids: string[]) => mutateJson<ContactsSaved>("POST", "/api/hq/contacts/order", { ids }),
+  setGenerals: (enabled: boolean) =>
+    mutateJson<ContactsSaved>("PUT", "/api/hq/contacts/generals", { enabled }),
   exportBrand: (signal?: AbortSignal) => fetchBlob("/api/brand/export", signal),
   /** The file the layers below the in-app brand hold for a role (a pack's): what a removal
    *  reveals. Through the fetch seam, like the avatar, so app mode reaches it too. */

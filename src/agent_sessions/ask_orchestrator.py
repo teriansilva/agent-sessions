@@ -602,6 +602,10 @@ class _Turn:
     memory_snapshot: dict | None = field(default_factory=ask_memory.snapshot)
     #: Who answers (#1525): a known HQ contact id, or ``off`` for plain HQ (no persona).
     contact: str = hq_contacts.OFF
+    #: The contact's persona message as ADMITTED (#2634), empty for Off: what every request of
+    #: this turn sends, whatever happens to the contact meanwhile (see ``_persona``). ``None``
+    #: until admission (``_new_turn``); a turn built without it resolves the contact as it reads.
+    persona_messages: tuple[dict, ...] | None = None
     #: How the question arrived (#1397): ``None`` typed, ``"call"`` spoken on a call. A call turn
     #: adds the registered ``hq_call`` prompt (spoken-style answers); nothing else changes.
     via: str | None = None
@@ -8115,7 +8119,7 @@ def _dropped_for_language(records: list[dict], turn_id: str) -> bool:
 def speaker_label(contact: str) -> str:
     """The label an earlier answer from another speaker opens with: a contact's own name, never
     text from the conversation. Plain HQ (``off``) is named as such."""
-    name = hq_contacts.get(contact).name if contact in hq_contacts.IDS else "HQ, with no contact"
+    name = hq_contacts.get(contact).name if hq_contacts.known(contact) else "HQ, with no contact"
     return f"[Answered by {name}]"
 
 
@@ -8906,17 +8910,30 @@ def _handover(turn: _Turn, switched: bool) -> list[dict]:
     under — that they are not HQ's. After the persona, BEFORE the guarded prompt."""
     if not switched:
         return []
-    if turn.contact not in hq_contacts.IDS:
+    if not _persona(turn):
         return [{"role": "system", "content": prompts.effective("hq_handover_plain")}]
     return [{"role": "system", "content": prompts.effective("hq_handover")}]
 
 
 def _persona(turn: _Turn) -> list[dict]:
-    """The contact's persona as its own system message, or nothing for ``off`` (#1525). An exact
-    registry string: the outbound check holds as it is, and it goes BEFORE the guarded prompt."""
-    if turn.contact not in hq_contacts.IDS:
+    """The contact's persona as its own system message, or nothing for ``off`` (#1525). The
+    text the turn was ADMITTED with (#2634): an exact registry string then, and still accepted by
+    the outbound check if the contact is edited or removed mid-turn (``review.admitted``). It
+    goes BEFORE the guarded prompt."""
+    if turn.persona_messages is None:
+        return _admit_persona(turn.contact)
+    return [dict(m) for m in turn.persona_messages]
+
+
+def _admit_persona(contact: str) -> list[dict]:
+    """The persona message a turn speaks with, resolved ONCE at admission: nothing for Off or a
+    contact no longer in the roster."""
+    if not hq_contacts.known(contact):
         return []
-    return [{"role": "system", "content": prompts.effective(hq_contacts.prompt_id(turn.contact))}]
+    try:
+        return [{"role": "system", "content": prompts.effective(hq_contacts.prompt_id(contact))}]
+    except KeyError:  # left the roster between the two reads
+        return []
 
 
 #: A model's tool-call special tokens written out as plain text — DeepSeek's `<｜DSML｜…>` and
@@ -10476,6 +10493,7 @@ async def _new_turn(
         create_card=create_card,
     )
     turn.progress = lambda ev: _emit(turn, ev)
+    turn.persona_messages = tuple(await asyncio.to_thread(_admit_persona, contact))
     turn.tainted = bool(descriptors) or await asyncio.to_thread(_history_tainted, cid, turn_id)
     if descriptors:
         hq_taint.mark(cid)  # #2398 §6: a shared file is untrusted text a sibling task must see
@@ -10523,7 +10541,13 @@ def _history_tainted(cid: str, turn_id: str) -> bool:
 def _launch(turn: _Turn, lock_fd: int) -> asyncio.Task:
     """The turn's own task, holding the turn lock ``lock_fd``, registered as the conversation's
     running turn. The caller holds the conversation lock."""
-    task = asyncio.get_running_loop().create_task(_settle(turn, lock_fd), name=f"ask:{turn.cid}")
+    # The task runs with the persona it was admitted with (#2634): `review._post_chat` accepts
+    # that exact text for this turn even if the contact changes before a request goes out.
+    ctx = contextvars.copy_context()
+    ctx.run(review.admit, *(m["content"] for m in turn.persona_messages or ()))
+    task = asyncio.get_running_loop().create_task(
+        _settle(turn, lock_fd), name=f"ask:{turn.cid}", context=ctx
+    )
     _RUNNING[turn.cid] = _Running(turn.turn_id, task, turn=turn, lock_fd=lock_fd)
 
     def _done(t: asyncio.Task) -> None:

@@ -150,6 +150,43 @@
   ]
  },
  {
+  "id": "wl-contacts-states",
+  "title": "White-label edition · Settings → HQ → Contacts · states",
+  "sub": "#2551 W3 · managed · validation error · empty roster = Off · upload refused · removed default = Off",
+  "rows": [
+   [
+    {
+     "file": "wl-contacts-states.html",
+     "query": "theme=dark",
+     "width": 1280,
+     "label": "DARK · DESKTOP 1280"
+    },
+    {
+     "file": "wl-contacts-states.html",
+     "query": "theme=dark",
+     "width": 390,
+     "label": "DARK · PHONE 390 · FOLDED IN 2 COLUMNS",
+     "split": 2
+    }
+   ],
+   [
+    {
+     "file": "wl-contacts-states.html",
+     "query": "theme=light",
+     "width": 1280,
+     "label": "LIGHT · DESKTOP 1280"
+    },
+    {
+     "file": "wl-contacts-states.html",
+     "query": "theme=light",
+     "width": 390,
+     "label": "LIGHT · PHONE 390 · FOLDED IN 2 COLUMNS",
+     "split": 2
+    }
+   ]
+  ]
+ },
+ {
   "id": "wl-wizard",
   "title": "White-label edition · \"Make it yours\" wizard",
   "sub": "#2551 · shown once after install, replayable from the operator menu · Welcome (still stock BattleLab) and Wording (step 5, the partner brand already applied)",

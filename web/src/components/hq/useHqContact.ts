@@ -1,15 +1,19 @@
 import { useEffect, useState } from "react";
 
+import { useBrand } from "../../app/brand";
 import { useConfig } from "../../app/config";
 import { noteHqConfig, useHqChoiceState } from "./hqChoiceStore";
 import {
   coerceHqChoice,
+  EMPTY_ROSTER,
   msToUtcMidnight,
   resolveHqContact,
   utcDayNumber,
   type HqChoice,
   type HqContact,
+  type HqRoster,
 } from "./contacts";
+import { useHqRoster } from "./hqRoster";
 
 /** Random's day (the UTC day, `contacts.ts`'s day contract), which moves at UTC midnight: a timer to
  *  the next one, re-checked whenever the tab comes back (a sleeping laptop's timer fires late, or
@@ -45,7 +49,8 @@ function sameDay(a: Date, b: Date): boolean {
 }
 
 export interface HqContactState {
-  /** False until /api/config has loaded: nothing is shown yet, so Off never flashes a face. */
+  /** False until /api/config and the roster have loaded: nothing is shown yet, so Off never
+   *  flashes a face. */
   ready: boolean;
   /** The stored choice, coerced: an id, "random" or "off". */
   choice: HqChoice;
@@ -53,19 +58,25 @@ export interface HqContactState {
   contact: HqContact | null;
   /** What a turn request carries (`contact`): the contact's id, or "off". */
   wire: string;
+  /** The roster (`GET /api/hq/contacts`); empty until it has loaded. */
+  roster: HqRoster;
 }
 
 /** The ONE resolver for the HQ header, the dashboard card and a turn's `contact`, so all three
- *  always name the same General (#1525). */
+ *  always name the same contact (#1525). */
 export function useHqContact(): HqContactState {
   const cfg = useConfig();
+  const loaded = useHqRoster();
+  const roster = loaded ?? EMPTY_ROSTER;
+  const { edition } = useBrand();
   // A choice the server accepted that no config read has confirmed yet wins (`hqChoiceStore`).
   const { persisted } = useHqChoiceState();
   // Every config this app applies reconciles the store: the server's newer word retires an
   // unconfirmed local choice.
   useEffect(() => noteHqConfig(cfg), [cfg]);
-  const choice = coerceHqChoice(persisted ?? cfg?.hq_contact);
+  const choice = coerceHqChoice(persisted ?? cfg?.hq_contact, roster, edition);
   const day = useContactDay();
-  const contact = cfg ? resolveHqContact(choice, day) : null;
-  return { ready: cfg !== null, choice, contact, wire: contact ? contact.id : "off" };
+  const ready = cfg !== null && loaded !== null;
+  const contact = ready ? resolveHqContact(choice, day, roster) : null;
+  return { ready, choice, contact, wire: contact ? contact.id : "off", roster };
 }

@@ -119,6 +119,7 @@ from .routes import handoff as handoff_routes
 from .routes import history as history_routes
 from .routes import hooks as hooks_routes
 from .routes import hq_authority as hq_authority_routes
+from .routes import hq_contacts as hq_contacts_routes
 from .routes import hq_dispatches as hq_dispatches_routes
 from .routes import link as link_routes
 from .routes import maintenance as maintenance_routes
@@ -986,6 +987,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     maintenance_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     # Settings → Brand (#2551 W2).
     brand_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
+    hq_contacts_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
 
     # Paged transcript history for scroll-up lazy-load (#348 Phase 3). GET-only (no CSRF
     # surface); additive — the ws attach payload + delta-resume contract are untouched.

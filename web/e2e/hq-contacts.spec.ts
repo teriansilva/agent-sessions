@@ -5,18 +5,19 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { pickConversation } from "./askSidebar";
 
-import { CONTACTS, contactForDay } from "../src/components/hq/contacts";
 import { DASHBOARD_PATH, NEW_SESSION_PATH } from "../src/lib/routes";
 import { settingsPath } from "../src/routes/settingsTabs";
 import { ASK_STREAM, fulfillAsk, mockAskConversations } from "./askStream";
+import { contactForDay, contactName, mockHqRoster } from "./hqRoster";
 import { TOUCH_FLOOR } from "./touchTarget";
 
-const name = (id: string) => CONTACTS.find((c) => c.id === id)!.name;
+const name = contactName;
 
 /** The shell, with a STATEFUL `hq_contact`: a prefs write changes what the next config read says. */
 async function mockShell(page: Page, hqContact: string) {
   const state = { hq_contact: hqContact, rev: 0, writes: [] as unknown[] };
   await page.route("**/api/**", (r) => r.fulfill({ json: {} }));
+  await mockHqRoster(page);
   await page.route("**/api/config", (r) =>
     r.fulfill({
       json: {

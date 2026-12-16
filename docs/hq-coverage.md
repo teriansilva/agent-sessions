@@ -151,6 +151,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Motion, link-open mode | localStorage | device |
 | Brand (white-label edition, #2551 W2): name, logo kit, accent, links, link preview, wording; import and export | GET/PUT /api/brand, POST /api/brand/preview, GET /api/brand/beneath/{role}, GET /api/brand/export, POST /api/brand/import | **never** writes (the instance's public identity and its AGPL source link stay the operator's own act); reads n/a |
 | HQ contact | POST /api/prefs `hq_contact` | P2 W |
+| HQ's contacts (white-label edition, #2634 W3): the Generals package, the brand's own contacts and their personalities, order | GET /api/hq/contacts(/editor), POST/PATCH/DELETE /api/hq/contacts(/{id}), POST /api/hq/contacts/order, PUT /api/hq/contacts/generals | **never** writes (who HQ is and what it says about itself stays the operator's act); reads n/a |
 | Sessions can report to HQ (#1882) | POST /api/prefs `hq_reports` | P2 W off only (turning it on gives new launches a capability: never) |
 | HQ's Authority (#2390): presets, Ask / Act per class | GET/PUT /api/hq/authority | **never** (locked: HQ never changes its own authority, in either direction) |
 | What HQ did on its own (#2390) | GET /api/hq/acts | have (`list_acts`) |
@@ -849,6 +850,14 @@ GET    /api/brand/beneath/{role}                                                
 GET    /api/brand/export                                                          n/a  # a download of the brand pack (#2551 W2)
 POST   /api/brand/import                                                          never  # replaces the instance's public identity, as PUT (#2551 W2)
 GET    /brand/{brand_hash}/{name}                                                 n/a  # the brand's public files (logo, icon, manifest; #2551 W1)
+GET    /brand/{brand_hash}/hq/{contact_id}/{name}                                 n/a  # a brand contact's portrait or loop (#2634 W3)
+GET    /api/hq/contacts                                                           n/a  # HQ's own roster: who answers, read server-side (#2634 W3)
+GET    /api/hq/contacts/editor                                                    n/a  # Settings → HQ → Contacts' editor (#2634 W3)
+POST   /api/hq/contacts                                                           never  # HQ's contacts and their personalities: the operator's own act (#2634 W3)
+PATCH  /api/hq/contacts/{contact_id}                                              never  # who HQ is, as Contacts (#2634 W3)
+DELETE /api/hq/contacts/{contact_id}                                              never  # who HQ is, as Contacts (#2634 W3)
+POST   /api/hq/contacts/order                                                     never  # who HQ is, as Contacts (#2634 W3)
+PUT    /api/hq/contacts/generals                                                  never  # the Generals package on or off (#2634 W3)
 GET    /change-password                                                           never  # identity
 POST   /change-password                                                           never  # identity
 GET    /healthz                                                                   n/a  # diagnostics

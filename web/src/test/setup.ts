@@ -2,7 +2,9 @@ import "@testing-library/jest-dom";
 import { beforeEach } from "vitest";
 
 import { setRoster } from "../app/engineRoster";
+import { primeHqRoster } from "../components/hq/hqRosterStore";
 import type { EngineInfo } from "../types/api";
+import hqRoster from "./hqRoster.fixture.json";
 import fixture from "./roster.fixture.json";
 
 // Every test renders agents from the roster GENERATED from the manifests (#853 P4) —
@@ -10,4 +12,8 @@ import fixture from "./roster.fixture.json";
 // unusual roster calls `resetRoster()` / `setRoster(...)` itself.
 beforeEach(() => {
   setRoster(fixture.engines as EngineInfo[], fixture.problems);
+  // HQ's roster (#2634 W3) is the server's; every test starts from the stock one it serves
+  // (generated, pinned by `tests/test_web_hq_roster_fixture.py`). A test about another roster
+  // primes its own.
+  primeHqRoster(hqRoster);
 });

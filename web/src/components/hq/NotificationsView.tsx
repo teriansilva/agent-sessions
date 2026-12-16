@@ -44,7 +44,8 @@ import {
   useNotifications,
 } from "../pulse/notificationsStore";
 import bell from "../pulse/NotificationBell.module.css";
-import { CONTACTS } from "./contacts";
+import { EMPTY_ROSTER } from "./contacts";
+import { useHqRoster } from "./hqRoster";
 import { DISPATCH_POLL_MS, nextDispatchRead } from "./dispatchReads";
 import nv from "./Notifications.module.css";
 
@@ -191,6 +192,7 @@ export function NotificationsView({
   const [extras, setExtras] = useState<Record<string, Extra>>({});
   const [filter, setFilter] = useState<FeedFilter>("all");
   const [arming, setArming] = useState(false);
+  const roster = useHqRoster() ?? EMPTY_ROSTER;
 
   // Entering the view is opening the bell: a fresh read, nothing marked read.
   useEffect(() => {
@@ -416,7 +418,7 @@ export function NotificationsView({
       );
     const isLinked = linkedItem !== null && i.id === linked;
     const rec = recs.find((d) => d.id === i.id) ?? null;
-    const portrait = CONTACTS.find((c) => c.name === i.head.contact) ?? null;
+    const portrait = roster.contacts.find((c) => c.name === i.head.contact && c.poster) ?? null;
     const words = `${i.head.count} ${i.head.count === 1 ? "event" : "events"}`;
     const panel = (
       <section
@@ -432,7 +434,7 @@ export function NotificationsView({
             {portrait ? (
               <img
                 className={nv.portrait}
-                src={portrait.poster}
+                src={portrait.poster ?? undefined}
                 alt=""
                 aria-hidden="true"
               />

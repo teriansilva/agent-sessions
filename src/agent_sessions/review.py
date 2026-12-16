@@ -1531,6 +1531,20 @@ async def post_chat_response(
         raise _transport_error(e, cfg, subject="the endpoint") from None
 
 
+#: System texts a running HQ turn was ADMITTED with (#2634): its contact's persona as it was
+#: when the turn started. Set once in the turn task's own context (``ask_orchestrator._launch``),
+#: so a contact edited or removed mid-turn never fails the running turn; the next turn reads the
+#: roster afresh. Only ever a string ``prompts.effective`` returned at admission.
+_ADMITTED: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar(
+    "review_admitted", default=frozenset()
+)
+
+
+def admit(*texts: str) -> None:
+    """Accept ``texts`` (a turn's admitted persona) for the rest of the current context."""
+    _ADMITTED.set(frozenset(t for t in texts if t))
+
+
 def _assert_registered_system_prompts(messages: list[dict]) -> None:
     """Every system message leaving this process comes from the prompt registry (#824).
 
@@ -1548,8 +1562,9 @@ def _assert_registered_system_prompts(messages: list[dict]) -> None:
     if not system:
         return
     allowed = prompts.effective_set()
+    admitted = _ADMITTED.get()
     for content in system:
-        if content not in allowed:
+        if content not in allowed and content not in admitted:
             raise ReviewError(
                 "refusing to send a system prompt that did not come from the registry — "
                 "every system message must be prompts.effective('<id>') (#824)"

@@ -244,7 +244,10 @@ def _preflight_prefs(payload: dict) -> None:
 
 
 def _known_hq_contact(value: object) -> bool:
-    return isinstance(value, str) and value in prefs.HQ_CONTACT_VALUES
+    """A contact in the roster now (#2634: a brand's own contacts included), random or off."""
+    from .. import hq_contacts
+
+    return isinstance(value, str) and value in hq_contacts.pref_values()
 
 
 def _require_onboarded_for_whats_new(payload: dict) -> None:

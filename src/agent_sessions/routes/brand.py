@@ -70,6 +70,13 @@ def _document(raw: object) -> tuple[dict, list[str]]:
     remove = doc.pop("remove", [])
     if not (isinstance(remove, list) and all(r in brand_store.ROLE_FILES for r in remove)):
         raise HTTPException(status_code=422, detail="remove lists brand file roles")
+    hq = doc.get("hq")
+    if isinstance(hq, dict) and ("contacts" in hq or "order" in hq):
+        # One owner per contact (#2634): HQ → Contacts. A brand save keeps them as they are.
+        raise HTTPException(
+            status_code=422,
+            detail={"field": "hq.contacts", "message": "edit contacts in Settings → HQ → Contacts"},
+        )
     return doc, remove
 
 

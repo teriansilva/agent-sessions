@@ -224,7 +224,8 @@ def coerce(raw: object) -> dict:
     contacts = raw.get("contacts")
     if isinstance(contacts, dict):
         for cid, prof in contacts.items():
-            if cid in hq_contacts.IDS and isinstance(prof, dict):
+            # By the id's shape (#2634): a hidden contact keeps its voice for when it is back.
+            if hq_contacts.is_contact_id(cid) and isinstance(prof, dict):
                 clean = _coerce_profile(prof)
                 if clean:
                     out["contacts"][cid] = clean
@@ -388,7 +389,7 @@ def public(path: Path | None = None) -> dict:
             "style": c.call_style,
             "speed": c.call_speed,
         }
-        for c in hq_contacts.CONTACTS
+        for c in hq_contacts.roster()
     }
     out["preview_languages"] = list(PREVIEW_CONTACT_LINES)
     return out
@@ -454,7 +455,7 @@ def validate(patch: object) -> None:
             raise SettingsError(f"{k} must be a list of short strings")
     if "contacts" in patch:
         c = patch["contacts"]
-        if not isinstance(c, dict) or set(c) - set(hq_contacts.IDS):
+        if not isinstance(c, dict) or not all(hq_contacts.is_contact_id(k) for k in c):
             raise SettingsError("contacts must map HQ contact ids to profiles")
         for cid, prof in c.items():
             if prof is None:

@@ -274,7 +274,7 @@ def register(
         language = None
         if contact is not None:
             # A contact's own profile (#1397 P3), in a FIXED line naming them.
-            if contact not in hq_contacts.IDS:
+            if not hq_contacts.known(contact):
                 return JSONResponse({"detail": "unknown contact"}, status_code=422)
             prof = hq_calls_settings.profile(block, contact)
             group = hq_contacts.get(contact).voice_group or "woman"

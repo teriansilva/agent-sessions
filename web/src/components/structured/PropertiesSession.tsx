@@ -18,7 +18,7 @@ import { presenceTitle } from "../../lib/shareFormat";
 import type { Session, StructuredSnapshot } from "../../types/api";
 import { Callsign } from "../hud/Panel";
 import { recapSteps, useSessionBrief } from "../terminal/useSessionBrief";
-import { DriverChip } from "./DriverBanner";
+import { DriverChip, DriverHint } from "./DriverBanner";
 import { SessionSwitch } from "./SessionSwitch";
 import styles from "./PropertiesSession.module.css";
 
@@ -154,6 +154,7 @@ export function PropertiesSession({
             {driver && driver.who !== "unknown" ? (
               <span className={styles.driver}>
                 <DriverChip driver={driver} room={row?.room} />
+                <DriverHint driver={driver} />
               </span>
             ) : (
               <span className={styles.quiet}>Not reported</span>

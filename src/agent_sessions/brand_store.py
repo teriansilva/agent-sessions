@@ -60,8 +60,27 @@ ROLE_FILES: Mapping[str, tuple[str, ...]] = {
     "og": (f"{brand.OG_STEM}.png", f"{brand.OG_STEM}.jpg"),
 }
 FILE_NAMES: frozenset[str] = frozenset(n for names in ROLE_FILES.values() for n in names)
-#: Directories a pack may contain (W3 adds ``hq/``).
-DIR_NAMES: frozenset[str] = frozenset({"kit"})
+#: Directories a pack may contain besides each contact's ``hq/<id>/``.
+DIR_NAMES: frozenset[str] = frozenset({"kit", brand.HQ_DIR})
+
+
+def contact_files(key: str) -> tuple[str, ...] | None:
+    """The file names that can hold the contact media ``key`` (``hq/<id>/portrait``, as
+    :func:`brand.contact_asset` makes it), or None when ``key`` is not one."""
+    parts = key.split("/")
+    if len(parts) != 3 or parts[0] != brand.HQ_DIR or not brand.CONTACT_ID.match(parts[1]):
+        return None
+    kind = brand.CONTACT_MEDIA.get(parts[2])
+    if kind is None:
+        return None
+    return tuple(f"{key}.{ext}" for ext in kind[0].values())
+
+
+def _role_files(key: str) -> tuple[str, ...]:
+    names = ROLE_FILES.get(key) or contact_files(key)
+    if names is None:
+        raise brand.BrandError(key, "is not a brand file")
+    return names
 
 
 class Managed(Exception):
@@ -97,16 +116,23 @@ def limits() -> dict[str, int]:
         "brand_max_bytes": brand.BRAND_MAX_BYTES,
         "import_max_bytes": IMPORT_MAX_BYTES,
         "import_max_entries": IMPORT_MAX_ENTRIES,
+        "contacts_max": brand.CONTACTS_MAX,
+        "contact_name_max": brand.CONTACT_NAME_MAX,
+        "contact_role_max": brand.CONTACT_ROLE_MAX,
+        "personality_max": brand.PERSONALITY_MAX,
+        "portrait_max_bytes": brand.PORTRAIT_MAX_BYTES,
+        "loop_max_bytes": brand.LOOP_MAX_BYTES,
+        "call_speed_min": brand.CALL_SPEED_MIN,  # type: ignore[dict-item]
+        "call_speed_max": brand.CALL_SPEED_MAX,  # type: ignore[dict-item]
     }
 
 
 # --------------------------------------------------------------------------------------------
-# The document as TOML: a closed schema (strings, booleans, tables two deep), so a few lines of
-# writer, not a dependency. A string is a TOML basic string: UTF-8 as it is, with only the
-# backslash, the quote and the control characters escaped. (JSON's ``\uXXXX`` is not enough: it
-# writes a character outside the BMP, an emoji, as two surrogate escapes, which TOML refuses.)
-
-_TABLES = ("links", "endpoints", "wording", "hq", "attribution")
+# The document as TOML: a closed schema (strings, numbers, booleans, lists of strings, tables two
+# deep and ``[[hq.contacts]]``), so a few lines of writer, not a dependency. A string is a TOML
+# basic string: UTF-8 as it is, with only the backslash, the quote and the control characters
+# escaped. (JSON's ``\uXXXX`` is not enough: it writes a character outside the BMP, an emoji, as
+# two surrogate escapes, which TOML refuses.)
 
 
 def _value(v: object) -> str:
@@ -114,6 +140,12 @@ def _value(v: object) -> str:
         return "true" if v else "false"
     if isinstance(v, str):
         return _basic_string(v)
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float) and v == v and v not in (float("inf"), float("-inf")):
+        return repr(v)
+    if isinstance(v, list) and all(isinstance(x, str) for x in v):
+        return "[" + ", ".join(_basic_string(x) for x in v) + "]"
     raise brand.BrandError("document", f"unsupported value {type(v).__name__}")
 
 
@@ -164,13 +196,37 @@ def to_toml(doc: Mapping[str, object]) -> str:
         if not isinstance(table, Mapping):
             raise brand.BrandError(name, "must be a table")
         lines += ["", f"[{name}]"]
-        lines += [f"{_key(k)} = {_value(v)}" for k, v in table.items()]
+        arrays: list[tuple[str, list]] = []
+        for k, v in table.items():
+            if isinstance(v, list) and v and all(isinstance(x, Mapping) for x in v):
+                arrays.append((f"{name}.{_key(k)}", v))
+            else:
+                lines.append(f"{_key(k)} = {_value(v)}")
+        for aname, entries in arrays:
+            for entry in entries:
+                lines += ["", f"[[{aname}]]"]
+                lines += [f"{_key(k)} = {_value(v)}" for k, v in entry.items()]
     return "\n".join(lines) + "\n"
 
 
-def document(b: brand.Brand) -> dict:
+def contact_document(c: brand.HqContact) -> dict:
+    """One contact as its ``[[hq.contacts]]`` entry."""
+    return {
+        "id": c.id,
+        "name": c.name,
+        "role": c.role,
+        "personality": c.personality,
+        "voice_group": c.voice_group,
+        "voice": c.voice,
+        "call_style": c.call_style,
+        "call_speed": c.call_speed,
+    }
+
+
+def document(b: brand.Brand, *, contacts: bool = False) -> dict:
     """``b`` as a complete ``brand.toml`` document (export, and the form's starting values).
-    Never ``managed``: that belongs to the pack alone."""
+    Never ``managed``: that belongs to the pack alone. ``contacts`` adds ``[[hq.contacts]]``
+    (export): Settings → Brand never carries them, HQ → Contacts owns them."""
     doc: dict = {
         "id": b.id,
         "name": b.name,
@@ -181,6 +237,8 @@ def document(b: brand.Brand) -> dict:
         "wording": {"style": b.wording},
         "hq": {"generals": b.hq_generals, "default_contact": b.hq_default_contact},
     }
+    if contacts and b.hq_contacts:
+        doc["hq"]["contacts"] = [contact_document(c) for c in b.hq_contacts]
     colors = {t: dict(v) for t, v in b.colors.items() if v}
     if colors:
         doc["colors"] = colors
@@ -254,6 +312,21 @@ def recover(sdir: Path | None = None) -> None:
                 shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
 
 
+def _file_name(role: str, data: bytes) -> str:
+    """Where ``data`` for the kit role or contact media key ``role`` is written."""
+    if contact_files(role) is None:
+        return _kit_name(role, data)
+    kind = role.rsplit("/", 1)[1]
+    types, _cap = brand.CONTACT_MEDIA[kind]
+    ext = types.get(brand.sniff(data) or "")
+    if ext is None:
+        allowed = " or ".join(e.upper() for e in types.values())
+        raise brand.BrandError(
+            f"hq.contacts.{role.split('/')[1]}.{kind}", f"is not a {allowed} file"
+        )
+    return f"{role}.{ext}"
+
+
 def _kit_name(role: str, data: bytes) -> str:
     """The file a role's bytes go to, by what they are (the loader then checks them fully)."""
     mime = brand.sniff(data)
@@ -281,6 +354,103 @@ def _check_lower(lower: brand.Lower) -> None:
         raise Managed(lower.brand.id)
 
 
+def state_document(active: Path | None) -> dict:
+    """The active state layer's own document ({} when nothing was saved)."""
+    if active is None:
+        return {}
+    try:
+        return tomllib.loads((active / DOC).read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        raise brand.BrandError("state", f"the saved brand does not read ({e})") from None
+
+
+def _contact_ids(doc: Mapping[str, object]) -> set[str]:
+    hq = doc.get("hq")
+    entries = hq.get("contacts") if isinstance(hq, Mapping) else None
+    if not isinstance(entries, list):
+        return set()
+    return {c["id"] for c in entries if isinstance(c, Mapping) and isinstance(c.get("id"), str)}
+
+
+def _active_root(sdir: Path) -> Path | None:
+    """The active state layer for a write. A damaged pointer reads as none: the editor showed no
+    in-app files and asked for a save, so that save is the repair. It writes a whole new layer and
+    a good pointer; start-up's recover() then retires the older snapshots like any replaced one."""
+    try:
+        return brand.state_root(sdir)
+    except brand.BrandError:
+        return None
+
+
+def _commit(
+    lower: brand.Lower,
+    sdir: Path,
+    active: Path | None,
+    doc: Mapping[str, object],
+    files: Mapping[str, bytes | None],
+    *,
+    replace: bool,
+) -> Saved:
+    """Steps 1–6 of the module docstring. The caller holds the lock."""
+    snaps = sdir / brand.SNAPSHOTS
+    snaps.mkdir(mode=0o700, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=snaps))
+    try:
+        stage.chmod(0o700)
+        (stage / "kit").mkdir(mode=0o700)
+        if active is not None and not replace:
+            for name in FILE_NAMES:
+                if (active / name).is_file():
+                    shutil.copyfile(active / name, stage / name)
+            if (active / brand.HQ_DIR).is_dir():
+                shutil.copytree(active / brand.HQ_DIR, stage / brand.HQ_DIR)
+        for role, data in files.items():
+            names = _role_files(role)
+            for name in names:
+                (stage / name).unlink(missing_ok=True)
+            if data is not None:
+                target_name = _file_name(role, data)
+                (stage / target_name).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                (stage / target_name).write_bytes(data)
+        # A contact that is gone takes its media with it (its own, or this layer's override).
+        keep = _contact_ids(doc) | {c.id for c in lower.brand.hq_contacts}
+        hq = stage / brand.HQ_DIR
+        if hq.is_dir():
+            for d in hq.iterdir():
+                if d.name not in keep or not any(d.iterdir()):
+                    shutil.rmtree(d)
+            if not any(hq.iterdir()):
+                hq.rmdir()
+        (stage / DOC).write_text(to_toml(doc), encoding="utf-8")
+        candidate = brand.with_state(lower, stage)
+        name = _digest(stage)
+        target = snaps / name
+        if active == target:
+            shutil.rmtree(stage)
+            return Saved(candidate)  # unchanged: nothing to swap, nothing to delete
+        _fsync_tree(stage)
+        if target.exists():
+            shutil.rmtree(target)  # a stray from an interrupted save, never the active one
+        os.rename(stage, target)
+        _fsync(snaps)
+        _write_pointer(sdir, name)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    # Committed. The snapshot was built from the stage's bytes, which the target holds.
+    saved = Saved(candidate)
+    try:
+        brand.install(candidate)
+    except Exception as e:  # noqa: BLE001 - reported to the caller; the next start loads it
+        saved = Saved(candidate, install_error=str(e) or type(e).__name__)
+    if active is not None and active.parent == snaps:
+        shutil.rmtree(active, ignore_errors=True)
+    elif active == sdir:
+        for p in _legacy_files(sdir):
+            p.unlink(missing_ok=True)
+    return saved
+
+
 def save(
     doc: Mapping[str, object],
     files: Mapping[str, bytes | None] | None = None,
@@ -292,70 +462,57 @@ def save(
 
     ``files`` maps a role (``lockup_dark``, ``lockup_light``, ``mark``, ``og``) to its new bytes,
     or to None to remove the in-app file for it. Roles not named carry over from the active state
-    layer, unless ``replace`` (an import: the archive is the whole layer). Raises
-    :class:`brand.BrandError` for an invalid candidate and :class:`Managed` under a managed pack;
-    either way nothing changed."""
+    layer, unless ``replace`` (an import: the archive is the whole layer). So do the HQ contacts
+    (``hq.contacts``, ``hq.order`` and their media) when ``doc`` doesn't name them: they are
+    :func:`update`'s, through ``hq_contacts``. Raises :class:`brand.BrandError` for an invalid
+    candidate and :class:`Managed` under a managed pack; either way nothing changed."""
     files = files or {}
     lower = brand.lower_layers(environ)
     _check_lower(lower)
     sdir = brand.state_dir()
     with _locked(sdir):
-        snaps = sdir / brand.SNAPSHOTS
-        snaps.mkdir(mode=0o700, exist_ok=True)
-        try:
-            active = brand.state_root(sdir)
-        except brand.BrandError:
-            # A damaged pointer: the editor showed no in-app files and asked for a save, so this
-            # save is the repair. It writes a whole new layer and a good pointer; start-up's
-            # recover() then retires the older snapshots like any replaced one.
-            active = None
-        stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=snaps))
-        try:
-            stage.chmod(0o700)
-            (stage / "kit").mkdir(mode=0o700)
-            if active is not None and not replace:
-                for name in FILE_NAMES:
-                    if (active / name).is_file():
-                        shutil.copyfile(active / name, stage / name)
-            for role, data in files.items():
-                if role not in ROLE_FILES:
-                    raise brand.BrandError(role, "is not a brand file")
-                for name in ROLE_FILES[role]:
-                    (stage / name).unlink(missing_ok=True)
-                if data is not None:
-                    (stage / _kit_name(role, data)).write_bytes(data)
-            (stage / DOC).write_text(to_toml(doc), encoding="utf-8")
-            candidate = brand.with_state(lower, stage)
-            name = _digest(stage)
-            target = snaps / name
-            if active == target:
-                shutil.rmtree(stage)
-                return Saved(candidate)  # unchanged: nothing to swap, nothing to delete
-            _fsync_tree(stage)
-            if target.exists():
-                shutil.rmtree(target)  # a stray from an interrupted save, never the active one
-            os.rename(stage, target)
-            _fsync(snaps)
-            _write_pointer(sdir, name)
-        except BaseException:
-            shutil.rmtree(stage, ignore_errors=True)
-            raise
-        # Committed. The snapshot was built from the stage's bytes, which the target holds.
-        saved = Saved(candidate)
-        try:
-            brand.install(candidate)
-        except Exception as e:  # noqa: BLE001 - reported to the caller; the next start loads it
-            saved = Saved(candidate, install_error=str(e) or type(e).__name__)
-        if active is not None and active.parent == snaps:
-            shutil.rmtree(active, ignore_errors=True)
-        elif active == sdir:
-            for p in _legacy_files(sdir):
-                p.unlink(missing_ok=True)
-        return saved
+        active = _active_root(sdir)
+        if not replace and active is not None:
+            hq_in = doc.get("hq")
+            if not (isinstance(hq_in, Mapping) and ("contacts" in hq_in or "order" in hq_in)):
+                kept = state_document(active).get("hq")
+                if isinstance(kept, dict):
+                    carried = {k: kept[k] for k in ("contacts", "order") if k in kept}
+                    if carried:
+                        doc = {
+                            **doc,
+                            "hq": {**(hq_in if isinstance(hq_in, Mapping) else {}), **carried},
+                        }
+        return _commit(lower, sdir, active, doc, files, replace=replace)
+
+
+def update(
+    change,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> Saved:
+    """A read-modify-write of the state layer in ONE locked transaction: ``change(doc, lower)``
+    gets the active state document (a copy; ``{}`` when nothing is saved) and the layers below,
+    and returns ``(new document, files)`` for :func:`save`'s commit. A concurrent save can't land
+    between the read and the write. Raises as :func:`save` does, and whatever ``change`` raises."""
+    lower = brand.lower_layers(environ)
+    _check_lower(lower)
+    sdir = brand.state_dir()
+    with _locked(sdir):
+        active = _active_root(sdir)
+        doc, files = change(state_document(active), lower)
+        return _commit(lower, sdir, active, doc, files, replace=False)
 
 
 # --------------------------------------------------------------------------------------------
 # Import and export: the pack format as a .zip.
+
+
+def _contact_entry(name: str) -> str | None:
+    """The contact media key a pack entry holds (``hq/<id>/<kind>``), or None."""
+    key, dot, _ext = name.rpartition(".")
+    names = contact_files(key) if dot else None
+    return key if names is not None and name in names else None
 
 
 def _entry_cap(name: str) -> int:
@@ -363,7 +520,17 @@ def _entry_cap(name: str) -> int:
         return DOC_MAX_BYTES
     if name.endswith(".svg"):
         return brand.SVG_MAX_BYTES
+    key = _contact_entry(name)
+    if key is not None:
+        return brand.CONTACT_MEDIA[key.rsplit("/", 1)[1]][1]
     return brand.RASTER_MAX_BYTES
+
+
+def _pack_dir(name: str) -> bool:
+    parts = name.rstrip("/").split("/")
+    if len(parts) == 1:
+        return parts[0] in DIR_NAMES
+    return len(parts) == 2 and parts[0] == brand.HQ_DIR and bool(brand.CONTACT_ID.match(parts[1]))
 
 
 def read_pack(data: bytes) -> tuple[dict, dict[str, bytes | None]]:
@@ -398,13 +565,13 @@ def read_pack(data: bytes) -> tuple[dict, dict[str, bytes | None]]:
             reasons.append(f"{name} is not a regular file")
             continue
         if info.is_dir():
-            if name.rstrip("/") not in DIR_NAMES:
+            if not _pack_dir(name):
                 reasons.append(f"{name} is not a folder a brand pack has")
             continue
         if posixpath.normpath(name) != name:
             reasons.append(f"{name} is not a normalised path")
             continue
-        if name != DOC and name not in FILE_NAMES:
+        if name != DOC and name not in FILE_NAMES and _contact_entry(name) is None:
             reasons.append(f"{name} is not a file a brand pack has")
             continue
         if name in seen:
@@ -451,11 +618,27 @@ def read_pack(data: bytes) -> tuple[dict, dict[str, bytes | None]]:
         if len(present) > 1:
             raise Refused([f"{' and '.join(present)} both hold the {role}; keep one"])
         files[role] = contents[present[0]] if present else None
+    media: dict[str, list[str]] = {}
+    for name in contents:
+        key = _contact_entry(name)
+        if key is not None:
+            media.setdefault(key, []).append(name)
+    for key, present in sorted(media.items()):
+        if len(present) > 1:
+            raise Refused([f"{' and '.join(sorted(present))} both hold one file; keep one"])
+        files[key] = contents[present[0]]
     return doc, files
 
 
 def _ext(mime: str) -> str:
-    return {"image/svg+xml": ".svg", "image/png": ".png", "image/jpeg": ".jpg"}[mime]
+    return {
+        "image/svg+xml": ".svg",
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/webp": ".webp",
+        "video/webm": ".webm",
+        "video/mp4": ".mp4",
+    }[mime]
 
 
 def export(b: brand.Brand) -> bytes:
@@ -470,9 +653,12 @@ def export(b: brand.Brand) -> bytes:
             info.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(info, body)
 
-        put(DOC, to_toml(document(b)).encode("utf-8"))
+        put(DOC, to_toml(document(b, contacts=True)).encode("utf-8"))
         for role, asset in sorted(b.assets.items()):
-            stem = brand.OG_STEM if role == "og" else brand.KIT_ROLES[role][0]
+            if contact_files(role) is not None:
+                stem = role
+            else:
+                stem = brand.OG_STEM if role == "og" else brand.KIT_ROLES[role][0]
             put(stem + _ext(asset.mime), asset.data)
     return buf.getvalue()
 

@@ -183,7 +183,7 @@ async function open(page: Page, theme: "dark" | "light") {
   await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
 }
 
-/** Who drives it, as the bar above the composer says (always shown). */
+/** Who drives it, as the bar above the composer says (absent when you simply drive). */
 const driverBar = (page: Page) => page.getByTestId("structured-driver-bar");
 
 /** The driver chip: in Properties → Session (#2567), no longer in the head. */
@@ -268,11 +268,15 @@ for (const theme of ["dark", "light"] as const) {
       await noSidewaysScroll(page);
     });
 
-    test("a session HQ never drove offers no Hand back: Ask HQ to take it over", async ({ page }) => {
+    test("a session HQ never drove: no bar above the composer, Ask HQ to take it over in Properties", async ({ page }) => {
       await mockApp(page, NEVER);
       await open(page, theme);
-      await expect(driverBar(page)).toHaveAttribute("data-who", "commander");
-      await expect(driverBar(page)).toContainText("Ask HQ to take it over");
+      const chip = await driverChip(page);
+      await expect(chip).toHaveAttribute("data-who", "commander");
+      await expect(page.getByTestId("api-rail").getByTestId("structured-driver-hint")).toHaveText(
+        "Ask HQ to take it over.",
+      );
+      await expect(driverBar(page)).toHaveCount(0);
       await expect(page.getByTestId("structured-hand-back")).toHaveCount(0);
       await noSidewaysScroll(page);
     });

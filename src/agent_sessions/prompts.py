@@ -1881,12 +1881,53 @@ class UnknownPromptError(KeyError):
     """Raised for an id that is not in the registry (→ 404 at the route)."""
 
 
+class ContactOwnedError(Exception):
+    """A brand contact's persona (#2634): Settings → HQ → Contacts is its only editor (→ 409)."""
+
+
+#: A brand contact's persona id: declared at RUNTIME from the roster (``hq_contacts.roster``),
+#: never stored in prefs. Its text is the brand state's, through the same fixed persona frame.
+CONTACT_PROMPT_PREFIX = hq_contacts.PROMPT_PREFIX + "c_"
+
+
+def is_contact_owned(pid: str) -> bool:
+    """Whether ``pid`` names a brand contact's persona, which only HQ → Contacts may edit."""
+    return pid.startswith(CONTACT_PROMPT_PREFIX)
+
+
+def _contact_prompt(c: hq_contacts.Contact) -> Prompt:
+    return Prompt(
+        id=c.prompt_id,
+        group="HQ contacts",
+        label=c.name,
+        description=f"Who {c.name} is, as written in Settings → HQ → Contacts, the only place "
+        "it is edited. Facts, tools and proposals follow the HQ conversation prompt, which is "
+        "always sent after this one.",
+        contract="free text — a character, sent before the HQ conversation prompt",
+        default=c.persona,
+        max_chars=len(c.persona),
+        block="",
+        field="",
+    )
+
+
+def _contact_prompts() -> tuple[Prompt, ...]:
+    """The roster's brand contacts' personas, as declared right now."""
+    return tuple(_contact_prompt(c) for c in hq_contacts.roster() if not c.builtin)
+
+
 def get(pid: str) -> Prompt:
-    """The declaration for ``pid``. Raises ``UnknownPromptError`` for anything else."""
+    """The declaration for ``pid``: a registered prompt, or a brand contact's persona while the
+    contact is in the roster. Raises ``UnknownPromptError`` for anything else."""
     try:
         return _BY_ID[pid]
     except KeyError:
-        raise UnknownPromptError(pid) from None
+        pass
+    if is_contact_owned(pid):
+        for p in _contact_prompts():
+            if p.id == pid:
+                return p
+    raise UnknownPromptError(pid)
 
 
 def editable(pid: str, path: Path | None = None) -> str:
@@ -1901,6 +1942,8 @@ def editable(pid: str, path: Path | None = None) -> str:
     default, and the clause appears in exactly one place: the read-only block.
     """
     p = get(pid)
+    if not p.block:
+        return p.default  # a brand contact's persona: the brand state is its storage
     block = prefs._load(path or prefs._default_path()).get(p.block)
     return _resolve(p, block.get(p.field) if isinstance(block, dict) else None)
 
@@ -1954,6 +1997,8 @@ def set_value(pid: str, value: str, path: Path | None = None) -> str:
     ``ai_review`` and ``orchestrator`` are exactly that case.
     """
     p = get(pid)
+    if not p.block:
+        raise ContactOwnedError(pid)
     # Normalize on the way in as well as the way out, so storage never carries a clause the
     # operator cannot see or delete in the editor.
     text = _strip_locked(p, value)
@@ -1990,6 +2035,8 @@ def effective_set(path: Path | None = None) -> frozenset[str]:
     out = set()
     for p in REGISTRY:
         out.add(_with_locked(p, stored(p)))
+    for p in _contact_prompts():  # the enabled roster's brand contacts (#2634)
+        out.add(_with_locked(p, p.default))
     return frozenset(out)
 
 
@@ -2000,7 +2047,7 @@ def catalog(path: Path | None = None) -> list[dict]:
     renders it read-only beneath the editor, and a client that echoed it back would have it
     stripped again by ``effective()`` regardless. The storage binding is not exposed.
     """
-    return [entry(p.id, path) for p in REGISTRY]
+    return [entry(p.id, path) for p in (*REGISTRY, *_contact_prompts())]
 
 
 def entry(pid: str, path: Path | None = None) -> dict:
@@ -2022,4 +2069,6 @@ def entry(pid: str, path: Path | None = None) -> dict:
         "value": value,
         "default": p.default,
         "is_default": value == p.default,
+        # A brand contact's persona (#2634) is shown, never edited here: HQ → Contacts owns it.
+        **({} if p.block else {"read_only": True}),
     }

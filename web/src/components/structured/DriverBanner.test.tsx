@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { expect, test } from "vitest";
 
 import type { StructuredDriver } from "../../types/api";
-import { DriverBar, DriverChip } from "./DriverBanner";
+import { DriverBar, DriverChip, DriverHint } from "./DriverBanner";
 
 const RID = "0123456789abcdef0123456789abcdef";
 // A real peer id: lowercase base32 (federation/identity.peer_id), never hex. "a".repeat(32)
@@ -42,4 +42,26 @@ test("a bot in a paired instance's room links to that host's room", () => {
     "href",
     `/rooms/peer/${PEER}/${RID}`,
   );
+});
+
+// The plain "you drive it, HQ never did" case says nothing above the composer: its hint sits in
+// Properties → Session under the chip.
+const mine = { who: "commander", generation: 1, can_hand_back: false } as StructuredDriver;
+
+test("a session you drive that HQ never drove shows no bar above the composer", () => {
+  render(
+    <MemoryRouter>
+      <DriverBar sessionKey="claude-api:1" driver={mine} onChanged={() => undefined} />
+    </MemoryRouter>,
+  );
+  expect(screen.queryByTestId("structured-driver-bar")).toBeNull();
+});
+
+test("its Ask HQ to take it over hint renders in Properties, and only for that case", () => {
+  const { rerender } = render(<DriverHint driver={mine} />);
+  expect(screen.getByTestId("structured-driver-hint")).toHaveTextContent("Ask HQ to take it over.");
+  rerender(<DriverHint driver={{ ...mine, can_hand_back: true }} />);
+  expect(screen.queryByTestId("structured-driver-hint")).toBeNull();
+  rerender(<DriverHint driver={driver} />);
+  expect(screen.queryByTestId("structured-driver-hint")).toBeNull();
 });

@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
   promptPath,
   SETTINGS_SECTIONS,
+  sectionInEdition,
   settingsPath,
 } from "../src/routes/settingsTabs";
 import { TOUCH_FLOOR } from "./touchTarget";
@@ -27,6 +28,10 @@ const CHAT_INSTRUCT = {
   default: "INSTRUCT PROMPT",
   is_default: true,
 };
+
+// The config mock names no edition: the stock nav, which leaves out the white-label-only
+// sections (Brand, #2551 W2).
+const STOCK_LABELS = SETTINGS_SECTIONS.filter((s) => sectionInEdition(s.id, undefined)).map((s) => s.label);
 
 async function mockSettings(page: Page) {
   await page.route("**/api/config", (r) =>
@@ -89,7 +94,7 @@ test.describe("desktop", () => {
 
     const nav = settingsNav(page);
     await expect(nav.getByRole("link")).toHaveText(
-      SETTINGS_SECTIONS.map((s) => s.label),
+      STOCK_LABELS,
     );
 
     const defaults = nav.getByRole("link", {
@@ -191,7 +196,7 @@ test.describe("phone", () => {
     await expect(page).toHaveURL(urlOf(settingsPath()));
 
     const rows = settingsNav(page).getByRole("link");
-    await expect(rows).toHaveText(SETTINGS_SECTIONS.map((s) => s.label));
+    await expect(rows).toHaveText(STOCK_LABELS);
     for (const row of await rows.all()) {
       const box = (await row.boundingBox())!;
       expect(box.height, await row.textContent()).toBeGreaterThanOrEqual(TOUCH_FLOOR);

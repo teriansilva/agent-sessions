@@ -3,7 +3,7 @@
 What is pinned here (the turn itself — persona first, guarded prompt last, through the real
 outbound guard — is in `tests/test_ask_orchestrator.py`):
 
-* **the set** — the 13 ids and names, and the client's gallery (`contacts.ts`) names the same ids;
+* **the set** — the 13 ids and names, and the roster the client reads (`GET /api/hq/contacts`);
 * **the characters are registry entries** — `hq_contacts.prompt_id` returns only a registered
   `hq_persona_*` id and raises for anything else (the registry checker trusts exactly that), and
   each default carries the person-not-archetype, no-stereotype, backstory-fence and facts rules
@@ -15,19 +15,13 @@ outbound guard — is in `tests/test_ask_orchestrator.py`):
 from __future__ import annotations
 
 import json
-import re
 import sys
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from agent_sessions import hq_contacts, prefs, prompts
 from agent_sessions.main import create_app
-
-CLIENT_MANIFEST = (
-    Path(__file__).resolve().parents[1] / "web" / "src" / "components" / "hq" / "contacts.ts"
-)
 
 NAMES = {
     "asia-woman": "General Hana Seo",
@@ -134,18 +128,15 @@ def test_resolve_keeps_a_known_contact(contact):
     assert hq_contacts.resolve(contact) == contact
 
 
-def _client_ids(src: str) -> list[str]:
-    # Entries are written `contact("<id>", "<name>", …)` or as objects with `id: "<id>"`.
-    return re.findall(r'(?:\bcontact\(\s*|\bid:\s*)"([a-z][a-z-]*)"', src)
+def test_the_roster_names_the_generals_for_the_client():
+    """The client keeps no list of its own (#2634): ``GET /api/hq/contacts`` is the gallery's
+    source, so the stock roster is exactly the 13 Generals, each with its region."""
+    from agent_sessions.routes import hq_contacts as routes
 
-
-def test_server_and_client_name_the_same_contacts():
-    if not CLIENT_MANIFEST.exists():
-        pytest.skip("web/src/components/hq/contacts.ts is not in this tree yet")
-    ids = _client_ids(CLIENT_MANIFEST.read_text())
-    assert ids, "no contact ids found in contacts.ts — has its entry shape changed?"
-    assert len(ids) == len(set(ids))
-    assert set(ids) == set(hq_contacts.IDS)
+    view = routes.roster_view()
+    assert [c["id"] for c in view["contacts"]] == list(hq_contacts.IDS)
+    assert all(c["role"] and c["builtin"] for c in view["contacts"])
+    assert view["cycle"] == list(hq_contacts.PERM)
 
 
 # ---- the pref ---------------------------------------------------------------------------------
