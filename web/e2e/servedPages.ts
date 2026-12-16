@@ -21,6 +21,8 @@ export const PASSWORD = "correct horse battery";
 export interface App {
   base: string;
   home: string;
+  /** The app's own environment, for a seeding script that must write what the app serves. */
+  env: Record<string, string>;
   logs: () => string;
   stop: () => Promise<void>;
 }
@@ -53,7 +55,13 @@ function cleanEnv(): Record<string, string> {
   ) as Record<string, string>;
 }
 
-export async function startApp(opts: { forcePasswordChange?: boolean } = {}): Promise<App> {
+export async function startApp(
+  opts: {
+    forcePasswordChange?: boolean;
+    /** Added to the app's environment, after the home is made (e.g. a brand pack in it, #2551). */
+    env?: (home: string) => Record<string, string>;
+  } = {},
+): Promise<App> {
   const procs: ChildProcess[] = [];
   return withTempHome(
     "bl-served-",
@@ -62,26 +70,28 @@ export async function startApp(opts: { forcePasswordChange?: boolean } = {}): Pr
       const port = await freePort();
       const base = `http://127.0.0.1:${port}`;
       let out = "";
+      const env: Record<string, string> = {
+        ...cleanEnv(),
+        HOME: home,
+        AGENT_SESSIONS_HOME: home,
+        AGENT_SESSIONS_FS_ROOT: home,
+        AGENT_SESSIONS_RUNTIME_DIR: join(home, "rt"),
+        AGENT_SESSIONS_USERNAME: USER,
+        AGENT_SESSIONS_PASSWORD_HASH: passwordHash(),
+        AGENT_SESSIONS_SECRET_KEY: "served-pages-secret-".padEnd(64, "0"),
+        AGENT_SESSIONS_ORIGIN: base,
+        AGENT_SESSIONS_2FA_FILE: join(home, "2fa.json"),
+        AGENT_SESSIONS_ENV_FILE: join(home, "env"),
+        AGENT_SESSIONS_METADATA: join(home, "metadata.json"),
+        AGENT_SESSIONS_PROJECTS: join(home, "projects.json"),
+        AGENT_SESSIONS_FORCE_PASSWORD_CHANGE: opts.forcePasswordChange ? "1" : "0",
+        PYTHONUNBUFFERED: "1",
+        ...(opts.env?.(home) ?? {}),
+      };
       const app = spawn("uv", ["run", "agent-sessions", "serve", "--host", "127.0.0.1", "--port", String(port)], {
         cwd: REPO_ROOT,
         detached: true, // its own process group: `uv run` execs a child the group kill must reach
-        env: {
-          ...cleanEnv(),
-          HOME: home,
-          AGENT_SESSIONS_HOME: home,
-          AGENT_SESSIONS_FS_ROOT: home,
-          AGENT_SESSIONS_RUNTIME_DIR: join(home, "rt"),
-          AGENT_SESSIONS_USERNAME: USER,
-          AGENT_SESSIONS_PASSWORD_HASH: passwordHash(),
-          AGENT_SESSIONS_SECRET_KEY: "served-pages-secret-".padEnd(64, "0"),
-          AGENT_SESSIONS_ORIGIN: base,
-          AGENT_SESSIONS_2FA_FILE: join(home, "2fa.json"),
-          AGENT_SESSIONS_ENV_FILE: join(home, "env"),
-          AGENT_SESSIONS_METADATA: join(home, "metadata.json"),
-          AGENT_SESSIONS_PROJECTS: join(home, "projects.json"),
-          AGENT_SESSIONS_FORCE_PASSWORD_CHANGE: opts.forcePasswordChange ? "1" : "0",
-          PYTHONUNBUFFERED: "1",
-        },
+        env,
       });
       procs.push(app);
       app.on("error", (e) => (out += `spawn error: ${String(e)}\n`));
@@ -101,6 +111,7 @@ export async function startApp(opts: { forcePasswordChange?: boolean } = {}): Pr
       return {
         base,
         home,
+        env,
         logs: () => out,
         stop: async () => {
           await killGroupsAndWait(procs);
