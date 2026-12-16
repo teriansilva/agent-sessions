@@ -761,6 +761,27 @@ def state_dir() -> Path:
     return Path.home() / ".config" / "agent-sessions" / "brand"
 
 
+#: The state dir's layout since W2 (``brand_store`` writes it): ``brand.d/<digest>/`` holds one
+#: saved brand each, and the pointer file names the active one. Replacing the pointer is the save.
+POINTER = "brand.current"
+SNAPSHOTS = "brand.d"
+_SNAPSHOT_NAME = re.compile(r"^[0-9a-f]{16}$")
+
+
+def state_root(sdir: Path) -> Path | None:
+    """The active in-app brand's directory, or None when nothing was saved. Follows the pointer;
+    without one, the W0 layout (``brand.toml`` directly in the state dir) is read as before."""
+    try:
+        name = (sdir / POINTER).read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return sdir if (sdir / "brand.toml").exists() else None
+    except (OSError, UnicodeDecodeError) as e:
+        raise BrandError("state", f"{POINTER} is unreadable ({e})") from None
+    if not _SNAPSHOT_NAME.match(name):
+        raise BrandError("state", f"{POINTER} does not name a saved brand")
+    return sdir / SNAPSHOTS / name
+
+
 def edition(environ: Mapping[str, str] | None = None) -> str:
     env = os.environ if environ is None else environ
     value = (env.get(EDITION_ENV) or BATTLELAB).strip().lower()
@@ -801,9 +822,21 @@ def _build(
     )
 
 
-def load(environ: Mapping[str, str] | None = None) -> Brand:
-    """The brand for ``environ`` (default: the process environment). Raises :class:`BrandError`
-    for an invalid edition or pack, never for a stored in-app brand (see the module docstring)."""
+@dataclass(frozen=True)
+class Lower:
+    """The layers below the in-app state: what a save builds on."""
+
+    edition: str
+    layers: tuple[str, ...]
+    roots: tuple[Path, ...]
+    docs: tuple[dict, ...]
+    #: The brand of these layers alone.
+    brand: Brand
+
+
+def lower_layers(environ: Mapping[str, str] | None = None) -> Lower:
+    """The built-in and pack layers for ``environ``. Raises :class:`BrandError` for an invalid
+    edition or pack."""
     env = os.environ if environ is None else environ
     ed = edition(env)
     pack_dir = (env.get(BRAND_DIR_ENV) or "").strip()
@@ -812,8 +845,7 @@ def load(environ: Mapping[str, str] | None = None) -> Brand:
             raise BrandError(
                 "edition", f"{BRAND_DIR_ENV} is set: a brand pack needs {EDITION_ENV}=whitelabel"
             )
-        return _build(ed, _BUILTIN, ("builtin",), [])
-
+        return Lower(ed, ("builtin",), (), (), _build(ed, _BUILTIN, ("builtin",), []))
     layers, roots, docs = ["builtin"], [], []
     if pack_dir:
         pack_doc, root = _read_layer("pack", Path(pack_dir))
@@ -821,26 +853,57 @@ def load(environ: Mapping[str, str] | None = None) -> Brand:
         roots.append(root)
         docs.append(pack_doc)
     base = _build(ed, _compose(docs), tuple(layers), roots)  # an invalid pack raises: refuse start
+    return Lower(ed, tuple(layers), tuple(roots), tuple(docs), base)
 
+
+def check_document(lower: Lower, doc: dict) -> dict:
+    """The values ``doc`` gives as the state document over ``lower``, files aside (Settings →
+    Brand's live verdict). Raises :class:`BrandError` as a save would."""
+    if "managed" in doc:
+        raise BrandError("managed", "can only be set by the brand pack")
+    return _validate_doc(_compose([*lower.docs, doc]))
+
+
+def with_state(lower: Lower, root: Path) -> Brand:
+    """``lower`` with ``root`` as the in-app state layer, checked strictly: raises
+    :class:`BrandError` for anything wrong with it."""
+    state_doc, root = _read_layer("state", root)
+    if "managed" in state_doc:
+        # Only the pack decides whether it manages the brand: an in-app save or an imported
+        # pack can neither unlock a managed pack nor lock the instance.
+        raise BrandError("managed", "can only be set by the brand pack")
+    return _build(
+        lower.edition,
+        _compose([*lower.docs, state_doc]),
+        (*lower.layers, "state"),
+        [*lower.roots, root],
+    )
+
+
+def load(environ: Mapping[str, str] | None = None) -> Brand:
+    """The brand for ``environ`` (default: the process environment). Raises :class:`BrandError`
+    for an invalid edition or pack, never for a stored in-app brand (see the module docstring)."""
+    lower = lower_layers(environ)
+    base = lower.brand
+    if lower.edition == BATTLELAB:
+        return base
     sdir = state_dir()
-    if not (sdir / "brand.toml").exists():
-        return base
-    if base.managed:
-        log.warning("brand: the pack is managed; ignoring in-app edits in %s", sdir)
-        return base
     try:
-        state_doc, root = _read_layer("state", sdir)
-        if "managed" in state_doc:
-            # Only the pack decides whether it manages the brand: an in-app save or an imported
-            # pack can neither unlock a managed pack nor lock the instance.
-            raise BrandError("managed", "can only be set by the brand pack")
-        return _build(ed, _compose([*docs, state_doc]), (*layers, "state"), [*roots, root])
+        root = state_root(sdir)
+        if root is None:
+            return base
+        if base.managed:
+            log.warning("brand: the pack is managed; ignoring in-app edits in %s", sdir)
+            return base
+        return with_state(lower, root)
     except (BrandError, OSError) as e:
         why = f"{e.field}: {e.message}" if isinstance(e, BrandError) else str(e)
         log.error(
             "brand: the saved brand in %s did not load (%s); using the layers below", sdir, why
         )
-        return _build(ed, _compose(docs), tuple(layers), roots, problem=why)
+        return _build(
+            lower.edition, _compose(list(lower.docs)), lower.layers, list(lower.roots), problem=why
+        )
 
 
 _current: Brand | None = None
@@ -861,8 +924,14 @@ def current() -> Brand:
     return _current
 
 
+def install(snapshot: Brand) -> None:
+    """Make ``snapshot`` the running brand (a W2 save, after its pointer swap)."""
+    global _current
+    _current = snapshot
+
+
 def reset() -> None:
-    """Forget the snapshot (tests; a later W2 save installs a new one through :func:`init`)."""
+    """Forget the snapshot (tests)."""
     global _current
     _current = None
 

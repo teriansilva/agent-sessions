@@ -16,6 +16,13 @@ import type {
 } from "../types/missionPlans";
 import type { ApiLook } from "../theme/apiLook";
 import type {
+  BrandDocument,
+  BrandEditor,
+  BrandPreview,
+  BrandRole,
+  BrandSaved,
+} from "../types/brandEditor";
+import type {
   Debrief,
   ShelfDiffFile,
   ShelfItem,
@@ -730,6 +737,57 @@ async function mutateJson<T>(
   return (await r.json()) as T;
 }
 
+/** Settings → Brand's writes (#2551 W2): multipart, and a refusal keeps the server's whole
+ *  `detail` (`{field, message}`, or an import's `reasons`) on the error's `record`. */
+async function brandForm(method: "PUT" | "POST", path: string, form: FormData): Promise<BrandSaved> {
+  await csrfReady();
+  const r = await apiFetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: { "X-CSRF-Token": csrfToken },
+    body: form,
+  });
+  if (r.status === 401 || r.status === 403) await authGate(r);
+  let body: unknown = null;
+  try {
+    body = await r.json();
+  } catch {
+    /* a non-JSON body: the status says enough */
+  }
+  if (!r.ok && r.status !== 500) {
+    const detail = (body as { detail?: unknown } | null)?.detail;
+    const message =
+      typeof detail === "string"
+        ? detail
+        : typeof (detail as { message?: unknown } | undefined)?.message === "string"
+          ? (detail as { message: string }).message
+          : `${method} ${path} → ${r.status}`;
+    throw new ApiError(r.status, message, detail);
+  }
+  // A 500 that carries `install_error` committed on disk (the next start loads it): the page
+  // shows it as such rather than as a failed save.
+  if (!r.ok && !(body as BrandSaved | null)?.install_error)
+    throw new ApiError(r.status, `${method} ${path} → ${r.status}`);
+  return body as BrandSaved;
+}
+
+function saveBrand(
+  doc: BrandDocument,
+  files: Partial<Record<BrandRole, Blob>>,
+  remove: BrandRole[],
+): Promise<BrandSaved> {
+  const form = new FormData();
+  form.append("document", JSON.stringify({ ...doc, remove }));
+  for (const [role, blob] of Object.entries(files)) if (blob) form.append(role, blob, role);
+  return brandForm("PUT", "/api/brand", form);
+}
+
+function importBrand(pack: Blob): Promise<BrandSaved> {
+  const form = new FormData();
+  form.append("file", pack, "brand.zip");
+  return brandForm("POST", "/api/brand/import", form);
+}
+
 /** `POST /api/profile/avatar` (#1931): the image as a multipart `file` part — the shape every
  *  upload here uses. A raw `image/*` body was refused by an edge WAF (OWASP CRS 920420) before it
  *  reached the app; multipart passes, and goes through the Home Free tunnel like any upload. */
@@ -1277,6 +1335,17 @@ export function currentCsrfToken(): string {
 export const api = {
   /** The operator's avatar (#1931). */
   uploadAvatar,
+  /** Settings → Brand (#2551 W2). */
+  brandEditor: () => getJson<BrandEditor>("/api/brand"),
+  /** The verdict Save would give on unsaved values, and each theme's accent family. */
+  brandPreview: (doc: BrandDocument, signal?: AbortSignal) =>
+    mutateJson<BrandPreview>("POST", "/api/brand/preview", doc, signal),
+  saveBrand,
+  importBrand,
+  exportBrand: (signal?: AbortSignal) => fetchBlob("/api/brand/export", signal),
+  /** The file the layers below the in-app brand hold for a role (a pack's): what a removal
+   *  reveals. Through the fetch seam, like the avatar, so app mode reaches it too. */
+  brandBeneath: (role: string, signal?: AbortSignal) => fetchBlob(`/api/brand/beneath/${enc(role)}`, signal),
   /** The avatar's bytes through the fetch seam (the Home Free tunnel in app mode), never an
    *  `<img src>` on the page's own origin — which over the relay is the relay's. */
   avatarBlob: (version: string, signal?: AbortSignal) =>

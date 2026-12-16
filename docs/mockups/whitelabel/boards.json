@@ -37,6 +37,43 @@
   ]
  },
  {
+  "id": "wl-brand-states",
+  "title": "White-label edition · Settings → Brand · states",
+  "sub": "#2551 W2 · managed · validation error · upload refused · Source on rename · import refused · short phone, save bar pinned",
+  "rows": [
+   [
+    {
+     "file": "wl-brand-states.html",
+     "query": "theme=dark",
+     "width": 1280,
+     "label": "DARK · DESKTOP 1280"
+    },
+    {
+     "file": "wl-brand-states.html",
+     "query": "theme=dark",
+     "width": 390,
+     "label": "DARK · PHONE 390 · FOLDED IN 2 COLUMNS",
+     "split": 2
+    }
+   ],
+   [
+    {
+     "file": "wl-brand-states.html",
+     "query": "theme=light",
+     "width": 1280,
+     "label": "LIGHT · DESKTOP 1280"
+    },
+    {
+     "file": "wl-brand.html",
+     "query": "theme=light&pin=1",
+     "width": 390,
+     "height": 640,
+     "label": "LIGHT · SHORT PHONE 390×640 · SAVE BAR PINNED"
+    }
+   ]
+  ]
+ },
+ {
   "id": "wl-contacts",
   "title": "White-label edition · Settings → HQ → Contacts",
   "sub": "#2551 · the Generals package on/off · your own contacts · default contact",

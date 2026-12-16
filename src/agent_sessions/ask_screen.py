@@ -78,6 +78,7 @@ APP_SECTIONS = (
 #: pinned by the same test). A section name is `settings.<id>`.
 SETTINGS_PAGES = (
     "profile",
+    "brand",  # white-label edition only (#2551 W2)
     "session-defaults",
     "appearance",
     "terminal-appearance",

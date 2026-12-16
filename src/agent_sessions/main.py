@@ -41,6 +41,7 @@ from . import (
     autosort_loop,
     brand,
     brand_html,
+    brand_store,
     clusters_loop,
     engines,
     feed_alerts,
@@ -106,6 +107,7 @@ from .routes import artifacts as artifacts_routes
 from .routes import ask as ask_routes
 from .routes import auth as auth_routes
 from .routes import automations as automations_routes
+from .routes import brand as brand_routes
 from .routes import chat as chat_routes
 from .routes import clusters as clusters_routes
 from .routes import federation as federation_routes
@@ -310,6 +312,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     cfg = cfg or AuthConfig.from_env()
     # The edition and the brand (#2551 W0), validated and frozen once. An invalid pack raises
     # here, so the service refuses to start and names the field rather than serve a half-brand.
+    brand_store.recover()  # an interrupted Settings → Brand save leaves a stray directory (W2)
     brand.init()
     # Shared project memory (#1441): the app itself never carries the memory variables, so no
     # child — a launch, an auth preflight, a provider probe — can inherit a stale or foreign path.
@@ -981,6 +984,8 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # Settings → Maintenance (#993): cache prune + bulk mission archival. Registered BEFORE
     # missions_routes so `/api/missions/archive-older` is matched ahead of `/api/missions/{id}`.
     maintenance_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
+    # Settings → Brand (#2551 W2).
+    brand_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
 
     # Paged transcript history for scroll-up lazy-load (#348 Phase 3). GET-only (no CSRF
     # surface); additive — the ws attach payload + delta-resume contract are untouched.

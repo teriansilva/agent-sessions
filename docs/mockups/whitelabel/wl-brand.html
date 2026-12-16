@@ -30,6 +30,14 @@
   .og { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--sp-3); align-items: center; }
   .og-img { aspect-ratio: 1200 / 630; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 14px; background: var(--bg-1); border: 1px solid var(--line-strong); border-top: 2px solid var(--hud); }
   .og-img img { height: 18px; align-self: flex-start; }
+  .og-img.none { align-items: center; border: 1px dashed var(--line-strong); color: var(--text-3); }
+  .seg2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+  .opt-card { --nj-face: var(--bg-2); --nj-edge: var(--line-strong); display: grid; gap: 4px; padding: 10px 12px; }
+  .opt-card.on { --nj-edge: var(--hud); }
+  .opt-card .t { display: flex; align-items: center; gap: 8px; font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .opt-card .t i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line-strong); }
+  .opt-card.on .t i { border: 4px solid var(--accent); }
+  .opt-card p { margin: 0; font-size: var(--fs-meta); line-height: 1.45; color: var(--text-2); }
   .og-img span { font: 600 var(--fs-micro) / 1.2 var(--font-display); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-2); }
   .savebar { --nj-face: var(--bg-1); display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; max-width: 1100px; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--hud); background: var(--bg-1); }
   .savebar .state { font: 400 var(--fs-meta) / 1.3 var(--font-mono); color: var(--text-2); letter-spacing: 0.06em; }
@@ -64,12 +72,15 @@
     .accent-row .contrast { grid-column: 1 / -1; }
     .og { grid-template-columns: minmax(0, 1fr); }
     .og-img { max-width: 260px; }
+    .seg2 { grid-template-columns: minmax(0, 1fr); }
     .savebar { padding: var(--sp-3); }
     .savebar .bp { flex: 1 0 100%; order: -1; }
     .savebar .bg { flex: 1; }
     .savebar .state { flex: 1 0 100%; order: -2; }
     .savebar .grow { display: none; }
   }
+  /* The app pins the save bar to the viewport's bottom; ?pin shows it in a viewport-sized panel. */
+  .pin .savebar { position: sticky; bottom: 0; z-index: 2; }
 </style>
 </head>
 <body>
@@ -87,14 +98,14 @@
             <p class="hint">How this deck introduces itself: the top bar, the tab title, sign-in, notifications and the app installed on a phone. The design stays NIGHTJAR; only these settings change.</p>
             <div class="grid2">
               <label class="fld"><span class="nj-label">Product name</span><input class="nj-field" value="Northwind Ops"></label>
-              <label class="fld"><span class="nj-label">Short name</span><input class="nj-field" value="Northwind"><span class="nj-hint">Phone home screen and narrow tabs. 12 characters at most.</span></label>
+              <label class="fld"><span class="nj-label">Short name</span><input class="nj-field" value="Northwind"><span class="nj-hint">Phone home screen and narrow tabs. Up to 48 characters; phones cut home-screen names at about 12.</span></label>
               <label class="fld" style="grid-column: 1 / -1"><span class="nj-label">Tagline <span class="opt">// optional</span></span><input class="nj-field" value="Operations, under control."></label>
             </div>
           </section>
 
           <section class="section nj-frame">
             <h2>Logo</h2>
-            <p class="hint">SVG or PNG, ≤256 KB each. Your files are shown as they are: never recoloured, rounded or stretched.</p>
+            <p class="hint">SVG up to 256 KB or PNG up to 2 MB each. Your files are shown as they are: never recoloured, rounded or stretched.</p>
             <div class="stack">
               <div class="asset">
                 <span class="thumb" data-theme-scope="dark"><img src="nw-lockup-dark.svg" alt=""></span>
@@ -148,11 +159,20 @@
           <section class="section nj-frame">
             <h2>Link preview image <span class="meta">OPTIONAL</span></h2>
             <div class="og">
-              <span class="og-img" data-theme-scope="dark"><img src="nw-lockup-dark.svg" alt=""><span>Operations, under control.</span></span>
+              <span class="og-img none"><i data-i="image"></i><span>No preview image</span></span>
               <span class="stack">
-                <span class="nj-hint">Shown when someone shares a link to this deck. PNG, 1200 × 630. Without one, the card shown here is made from your logo and tagline.</span>
+                <span class="nj-hint">Shown when someone shares a link to this deck. PNG or JPEG, 1200 × 630, up to 2 MB. Without one, shared links show your name and tagline with no image.</span>
                 <span class="foot"><span class="bg compact nj-plate"><i data-i="upload" class="sm"></i>Upload image</span></span>
               </span>
+            </div>
+          </section>
+
+          <section class="section nj-frame">
+            <h2>Wording</h2>
+            <p class="hint">How the app and HQ talk. Applies in every language.</p>
+            <div class="seg2" role="radiogroup" aria-label="Wording style">
+              <span class="opt-card nj-plate" role="radio" aria-checked="false"><span class="t"><i></i>BattleLab</span><p>Commander, Generals, deck: the command-centre voice.</p></span>
+              <span class="opt-card nj-plate on" role="radio" aria-checked="true"><span class="t"><i></i>Neutral</span><p>Your name, contacts, workspace: plain words, no military terms.</p></span>
             </div>
           </section>
 
@@ -188,13 +208,14 @@
         <span class="bg nj-plate"><i data-i="file-up" class="sm"></i>Import brand pack</span>
         <span class="bg nj-plate"><i data-i="file-down" class="sm"></i>Export brand pack</span>
         <span class="grow"></span>
-        <span class="state">2 UNSAVED CHANGES</span>
+        <span class="state">3 UNSAVED CHANGES</span>
         <span class="bp nj-plate">Save</span>
       </div>
     </main>
   </div>
   <footer data-footer></footer>
 </div>
+<script>if (new URLSearchParams(location.search).has("pin")) document.documentElement.classList.add("pin");</script>
 <script src="mock.js"></script>
 </body>
 </html>

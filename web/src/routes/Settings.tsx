@@ -31,6 +31,7 @@ import {
 } from "react-router-dom";
 import { useConfig, useConfigRefresh } from "../app/config";
 import { ProfileSettings } from "./ProfileSettings";
+import { BrandSettings } from "../components/brand/BrandSettings";
 import { EnableLoginDetails } from "../components/EnableLoginDetails";
 import { api, ApiError } from "../lib/api";
 import {
@@ -75,6 +76,7 @@ import {
   SETTINGS_SECTIONS,
   settingsGroup,
   settingsPath,
+  sectionInEdition,
   settingsSection,
   type SettingsGroupId,
   type SettingsSectionId,
@@ -122,8 +124,10 @@ const contactAddr = () => `${CONTACT_USER}@${CONTACT_DOMAIN}`;
 
 /** One group's sections, in registry order. A group holding a single section of the same name
  *  (About) renders without a group label — "ABOUT / About" would say the same word twice. */
-function groupSections(group: SettingsGroupId) {
-  const items = SETTINGS_SECTIONS.filter((s) => s.group === group);
+function groupSections(group: SettingsGroupId, edition: string | undefined) {
+  const items = SETTINGS_SECTIONS.filter(
+    (s) => s.group === group && sectionInEdition(s.id, edition),
+  );
   const label = settingsGroup(group).label;
   const showLabel = !(items.length === 1 && items[0].label === label);
   return { items, label, showLabel };
@@ -157,10 +161,11 @@ function SettingsNav({
   agentId?: string | null;
 }) {
   const location = useLocation();
+  const edition = useBrand().edition;
   return (
     <nav className={styles.nav} aria-label="Settings">
       {SETTINGS_GROUPS.map((g) => {
-        const { items, label, showLabel } = groupSections(g.id);
+        const { items, label, showLabel } = groupSections(g.id, edition);
         return (
           <div key={g.id} className={styles.navGroup}>
             {showLabel && (
@@ -222,6 +227,7 @@ function IndexEndpointMeta() {
  *  the grouped list and each section opens full-width with a back link to it. */
 function SettingsIndex({ returnTo }: { returnTo: string }) {
   const location = useLocation();
+  const edition = useBrand().edition;
   return (
     <div className={styles.wrap}>
       <header className={styles.head}>
@@ -236,7 +242,7 @@ function SettingsIndex({ returnTo }: { returnTo: string }) {
       </header>
       <nav className={styles.index} aria-label="Settings">
         {SETTINGS_GROUPS.map((g) => {
-          const { items, label, showLabel } = groupSections(g.id);
+          const { items, label, showLabel } = groupSections(g.id, edition);
           return (
             <div key={g.id} className={styles.indexGroup}>
               {showLabel && (
@@ -1698,6 +1704,7 @@ export function Settings() {
           {crumb} // <b>{agentId ? engineLabel(agentId) : meta.label}</b>
         </p>
         {section === "profile" && <ProfileSettings />}
+        {section === "brand" && <BrandSettings />}
         {section === "appearance" && <AppearanceInterface />}
 
         {section === "terminal-appearance" && <AppearanceTerminal />}

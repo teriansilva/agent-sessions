@@ -149,6 +149,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Session defaults: compose default, list order | POST /api/prefs | P2 W |
 | Theme, accent, terminal scheme / font / size, API look | POST /api/prefs (+ localStorage) | P2 W (server value; another device's stored choice wins there, as today) |
 | Motion, link-open mode | localStorage | device |
+| Brand (white-label edition, #2551 W2): name, logo kit, accent, links, link preview, wording; import and export | GET/PUT /api/brand, POST /api/brand/preview, GET /api/brand/beneath/{role}, GET /api/brand/export, POST /api/brand/import | **never** writes (the instance's public identity and its AGPL source link stay the operator's own act); reads n/a |
 | HQ contact | POST /api/prefs `hq_contact` | P2 W |
 | Sessions can report to HQ (#1882) | POST /api/prefs `hq_reports` | P2 W off only (turning it on gives new launches a capability: never) |
 | HQ's Authority (#2390): presets, Ask / Act per class | GET/PUT /api/hq/authority | **never** (locked: HQ never changes its own authority, in either direction) |
@@ -841,6 +842,12 @@ PUT    /api/variables/{vid}/file                                                
 GET    /api/variables/{vid}/access-log                                            #1786  # secret access log (P4 of #1786)
 PUT    /api/variables/{vid}/projects                                              have  # propose_secret bind: adds projects only, never voice (#2163 P2)
 GET    /api/version                                                               n/a  # app shell read
+GET    /api/brand                                                                 n/a  # Settings → Brand's editor; HQ already speaks the brand through its prompts ({product}, #2551 W1)
+PUT    /api/brand                                                                 never  # the instance's public identity and its AGPL source link: the operator's own act (#2551 W2)
+POST   /api/brand/preview                                                         n/a  # the Brand form's own live check (#2551 W2)
+GET    /api/brand/beneath/{role}                                                  n/a  # the pack's file a removal brings back, for the Brand form's preview (#2551 W2)
+GET    /api/brand/export                                                          n/a  # a download of the brand pack (#2551 W2)
+POST   /api/brand/import                                                          never  # replaces the instance's public identity, as PUT (#2551 W2)
 GET    /brand/{brand_hash}/{name}                                                 n/a  # the brand's public files (logo, icon, manifest; #2551 W1)
 GET    /change-password                                                           never  # identity
 POST   /change-password                                                           never  # identity

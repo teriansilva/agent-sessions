@@ -20,7 +20,7 @@ import type { ThemeChoice } from "../theme/themes";
 import { ThemeCtx } from "../theme/themeStore";
 import { AccentCtx } from "../theme/accentStore";
 import { Settings } from "./Settings";
-import { SETTINGS_SECTIONS } from "./settingsTabs";
+import { SETTINGS_SECTIONS, sectionInEdition } from "./settingsTabs";
 
 vi.mock("../lib/api", async () => {
   const actual =
@@ -357,6 +357,9 @@ beforeEach(() => {
 
 // ---- Settings navigation: sections, routing + deep links (#956) ----
 
+/** What the stock edition's nav lists: everything but the white-label-only pages (#2551 W2). */
+const STOCK_SECTIONS = SETTINGS_SECTIONS.filter((s) => sectionInEdition(s.id, "battlelab"));
+
 test("bare /settings redirects to Appearance → Interface on desktop (canonical /settings/:section)", async () => {
   renderSettings("dark", "#ffb000", "/settings");
   expect(screen.getByTestId("location")).toHaveTextContent(
@@ -385,7 +388,7 @@ test("the sidebar lists every section, grouped, in registry order — one curren
   const nav = screen.getByRole("navigation", { name: "Settings" });
   const links = within(nav).getAllByRole("link");
   expect(links.map((l) => sectionLabel(l))).toEqual(
-    SETTINGS_SECTIONS.map((s) => s.label),
+    STOCK_SECTIONS.map((s) => s.label),
   );
   for (const group of ["General", "Appearance", "AI", "System", "About"]) {
     expect(within(nav).getByRole("list", { name: group })).toBeInTheDocument();
@@ -497,8 +500,10 @@ test("the registry and the pages agree: every section id renders something", () 
   // Resources has its own submenu, separate from Host (#1386). HQ calls joined the AI group (#1397),
   // then HQ connectors (#1825), then HQ itself — whether sessions can report to it (#1882).
   // Profile (#1931): the operator's avatar. Artifacts under System (#1932). Peers (#2052).
-  // Session clusters under AI (#1997). Projects moved to HQ → Projects (#2143).
-  expect(SETTINGS_SECTIONS).toHaveLength(24);
+  // Session clusters under AI (#1997). Projects moved to HQ → Projects (#2143). Brand (#2551 W2),
+  // which only the white-label edition's nav offers.
+  expect(SETTINGS_SECTIONS).toHaveLength(25);
+  expect(SETTINGS_SECTIONS.filter((s) => !sectionInEdition(s.id, "battlelab")).map((s) => s.id)).toEqual(["brand"]);
 });
 
 // ---- Usage analytics (#1009) ----------------------------------------------------------------
@@ -673,7 +678,7 @@ test("phone: bare /settings is the grouped index, and a section opens full-width
     expect(screen.getByTestId("location")).toHaveTextContent(/^\/settings$/);
     const nav = screen.getByRole("navigation", { name: "Settings" });
     expect(within(nav).getAllByRole("link").map((l) => sectionLabel(l))).toEqual(
-      SETTINGS_SECTIONS.map((s) => s.label),
+      STOCK_SECTIONS.map((s) => s.label),
     );
     expect(
       screen.getByRole("link", { name: "Back to sessions" }),

@@ -58,7 +58,7 @@ ET.register_namespace("", _SVG_NS)
 
 _IMMUTABLE = "public, max-age=31536000, immutable"
 #: A standalone SVG answer can't run anything even if the sanitiser ever missed something.
-_FILE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+FILE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
 
 def custom(b: _brand.Brand) -> bool:
@@ -81,15 +81,21 @@ def _accent(b: _brand.Brand) -> str:
     return b.colors.get("dark", {}).get("accent") or DEFAULT_ACCENT
 
 
-def generated_icon(b: _brand.Brand) -> bytes:
-    """The neutral icon of a brand without its own mark: its initial on Nightjar's plate."""
-    letter = html.escape(_initial(b.name))
+def initial_icon(name: str, accent: str | None) -> bytes:
+    """The neutral icon of a name without a mark: its initial on Nightjar's plate, in the dark
+    accent. Settings → Brand previews an unsaved name with it (``/api/brand/preview``)."""
+    letter = html.escape(_initial(name))
     return (
         f'<svg xmlns="{_SVG_NS}" viewBox="0 0 64 64">'
-        f'<path d="{_PLATE}" fill="{_accent(b)}"/>'
+        f'<path d="{_PLATE}" fill="{accent or DEFAULT_ACCENT}"/>'
         f'<text x="32" y="44" text-anchor="middle" font-family="system-ui, sans-serif" '
         f'font-weight="700" font-size="34" fill="{ON_ACCENT}">{letter}</text></svg>'
     ).encode()
+
+
+def generated_icon(b: _brand.Brand) -> bytes:
+    """The neutral icon of a brand without its own mark: its initial on Nightjar's plate."""
+    return initial_icon(b.name, _accent(b))
 
 
 def _icon(b: _brand.Brand) -> tuple[str, bytes, str]:
@@ -380,5 +386,5 @@ def register(app: FastAPI) -> None:
         data, mime = served[name]
         headers = {"Cache-Control": _IMMUTABLE, "X-Content-Type-Options": "nosniff"}
         if mime == "image/svg+xml":
-            headers["Content-Security-Policy"] = _FILE_CSP
+            headers["Content-Security-Policy"] = FILE_CSP
         return Response(data, media_type=mime, headers=headers)

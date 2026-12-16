@@ -25,6 +25,8 @@ export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number]["id"];
 export const SETTINGS_SECTIONS = [
   // The operator's avatar (#1931): shown beside their messages and to API-link visitors.
   { id: "profile", label: "Profile", group: "general" },
+  // The product's own name, logo, colours and links (#2551 W2): white-label edition only.
+  { id: "brand", label: "Brand", group: "general" },
   { id: "session-defaults", label: "Session defaults", group: "general" },
   // APPEARANCE (#1494): split by WHAT is being styled. Interface keeps the `appearance` id so
   // every existing `/settings/appearance` link (Opening links, bookmarks) still lands on it.
@@ -69,6 +71,15 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 /** Where `/settings` lands. Named, not "the first entry": Appearance moved out of General into
  *  its own group (#1494), and the landing page should not move with it. */
 export const DEFAULT_SETTINGS_SECTION: SettingsSectionId = "appearance";
+
+/** Sections only one edition has (#2551 W2). Their page still answers a deep link in the other
+ *  edition, saying why there is nothing to change; the nav just doesn't offer them. */
+const EDITION_ONLY: Partial<Record<SettingsSectionId, string>> = { brand: "whitelabel" };
+
+export function sectionInEdition(id: SettingsSectionId, edition: string | undefined): boolean {
+  const only = EDITION_ONLY[id];
+  return only === undefined || only === edition;
+}
 
 export function isSettingsSection(
   id: string | undefined,
