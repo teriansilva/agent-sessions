@@ -9,7 +9,7 @@
   <h2 class="boardHead">Library // specialists // Reviewer <span class="chip">Scoped</span></h2>
   <section class="section" aria-labelledby="sp-scope">
     <h2 id="sp-scope">Scope</h2>
-    <p class="hint">What this specialist may use. Enforced when it starts: anything outside is not available to the agent. An agent that can't enforce a scope can't run it.</p>
+    <p class="hint">Which MCP servers and which of its agent's built-in tools this specialist gets, applied when it starts. An allowed MCP server keeps all of its own operations: the scope picks servers, it doesn't limit what a server does.</p>
     <label class="toggle"><input type="checkbox" checked /> Limit MCP servers</label>
     <div class="grid">
       <label class="srv"><input type="checkbox" checked /><span><code>forgejo</code><small>Library · enabled in this project</small></span></label>
@@ -19,8 +19,8 @@
       <label class="srv"><input type="checkbox" /><span><code>battlelab_shelf</code><small>BattleLab · mission deliveries</small></span></label>
       <label class="srv"><input type="checkbox" /><span><code>battlelab_artifacts</code><small>BattleLab · publish files</small></span></label>
     </div>
-    <p class="hint">Its own skills always load. Every server not ticked is off, the agent's own configured servers included.</p>
-    <label class="toggle"><input type="checkbox" checked /> Limit tools</label>
+    <p class="hint">Its own skills always load. Every server not ticked is off, the agent's own configured servers included. Ticking a server never enables it for a project.</p>
+    <label class="toggle"><input type="checkbox" checked /> Limit built-in tools</label>
     <div class="mode" role="radiogroup" aria-label="How the list reads">
       <label class="on"><input type="radio" name="m" checked /> Allow only the ticked</label>
       <label><input type="radio" name="m" /> Block the ticked</label>
@@ -32,7 +32,7 @@
       <label class="cls"><input type="checkbox" /><span>Web<small>Fetch, search</small></span></label>
       <label class="cls"><input type="checkbox" /><span>Subagents<small>Tasks, agents, schedules</small></span></label>
     </div>
-    <p class="sumline">Runs with <code>forgejo</code>, <code>battlelab_hq</code> · reads files · no shell, file writes, web or subagents</p>
+    <p class="sumline">MCP servers: <code>battlelab_hq</code>, <code>forgejo</code> · built-in tools: read files · unavailable: shell, write files, web, subagents</p>
   </section>
 </div>
 </template>
@@ -47,13 +47,13 @@
 <div class="editor">
   <section class="section"><h2>Scope</h2>
     <label class="toggle"><input type="checkbox" /> Limit MCP servers</label>
-    <label class="toggle"><input type="checkbox" /> Limit tools</label>
-    <p class="sumline">Unrestricted: every MCP server enabled for its project and every tool its agent offers</p>
+    <label class="toggle"><input type="checkbox" /> Limit built-in tools</label>
+    <p class="sumline">Unrestricted: every MCP server enabled for its project and every built-in tool its agent offers</p>
   </section>
   <section class="section"><h2>Scope</h2>
     <label class="toggle"><input type="checkbox" checked /> Limit MCP servers</label>
     <p class="hint">None ticked.</p>
-    <p class="sumline">No MCP servers: only its own skills · every tool its agent offers</p>
+    <p class="sumline">No MCP servers: only its own skills · every built-in tool</p>
   </section>
   <section class="section"><h2>Card</h2>
     <div class="cls" style="justify-content:space-between"><span><b>Reviewer</b><small>Claude API · opus · v3</small></span><span class="chip">Scoped</span></div>
@@ -64,9 +64,9 @@
 <div class="rail">
   <div class="railHead"><span>Scope</span><span>Reviewer · v3</span></div>
   <ul class="rows">
-    <li class="row"><span class="k">MCP servers</span><span class="name">forgejo, battlelab_hq</span></li>
-    <li class="row"><span class="k">Tools</span><span>Read files only</span></li>
-    <li class="row"><span class="k">Not available</span><span>Shell, write files, web, subagents</span></li>
+    <li class="row"><span class="k">MCP servers</span><span class="name">battlelab_hq, forgejo</span></li>
+    <li class="row"><span class="k">Built-in tools</span><span>Read files</span></li>
+    <li class="row"><span class="k">Unavailable built-in tools</span><span>Shell, write files, web, subagents</span></li>
   </ul>
   <div class="railHead"><span>MCP servers</span><span>Calls</span></div>
   <ul class="rows">
