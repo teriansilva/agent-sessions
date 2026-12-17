@@ -24,6 +24,8 @@ import logging
 import re
 import time
 import unicodedata
+from collections.abc import Callable
+from functools import cache
 
 log = logging.getLogger(__name__)
 
@@ -62,7 +64,10 @@ def clean_name(value: object) -> str:
     return _one_line(value)[:NAME_MAX]
 
 
-def safe_name(value: object) -> str:
+_Snapshot = Callable[[], list[str] | None]
+
+
+def safe_name(value: object, *, _snapshot: _Snapshot | None = None) -> str:
     """A name that may leave BattleLab (a push, a forwarded copy) or enter a row: guarded at FULL
     length by the HQ text boundary and only then cut, so a secret that crosses the cut is still
     seen. A name the boundary would change (a stored secret, a credential shape) is ``""``: the
@@ -73,14 +78,20 @@ def safe_name(value: object) -> str:
     try:
         from . import ask_store
 
-        return full[:NAME_MAX] if ask_store.guard_text(full, len(full)) == full else ""
+        secrets = _snapshot() if _snapshot is not None else None
+        if _snapshot is not None and secrets is None:
+            return ""  # The listing could not establish the inventory. An empty list is valid.
+        guarded = ask_store.guard_text(full, len(full), secrets=secrets)
+        return full[:NAME_MAX] if guarded == full else ""
     except Exception:  # noqa: BLE001
         return ""
 
 
-def named(kind: str, sid: object = "", name: object = "") -> dict:
+def named(
+    kind: str, sid: object = "", name: object = "", *, _snapshot: _Snapshot | None = None
+) -> dict:
     """A source whose name passed :func:`safe_name`: what every producer and the resolver make."""
-    return make(kind, sid, safe_name(name))
+    return make(kind, sid, safe_name(name, _snapshot=_snapshot))
 
 
 def checked(source: object) -> dict | None:
@@ -197,16 +208,23 @@ class Lookup:
         return self._by_id.get(wid)
 
     def resolve(
-        self, *, session_id: str = "", action_id: str = "", hq_conversation: str = ""
+        self,
+        *,
+        session_id: str = "",
+        action_id: str = "",
+        hq_conversation: str = "",
+        _snapshot: _Snapshot | None = None,
     ) -> dict:
         """The source of a row with these ids. Never raises."""
         try:
-            return self._resolve(session_id, action_id, hq_conversation)
+            return self._resolve(session_id, action_id, hq_conversation, _snapshot)
         except Exception:  # noqa: BLE001 — a source is never worth a lost notification
             log.debug("notify source: could not decide a source", exc_info=True)
             return make("session" if session_id else "battlelab")
 
-    def _resolve(self, session_id: str, action_id: str, hq_conversation: str) -> dict:
+    def _resolve(
+        self, session_id: str, action_id: str, hq_conversation: str, snapshot: _Snapshot | None
+    ) -> dict:
         if hq_conversation:
             return make("hq")
         if action_id.startswith("peer-"):
@@ -214,22 +232,24 @@ class Lookup:
         m = WORKFLOW_ACTION_RE.match(action_id)
         if m:
             wf = self.workflow(m.group(1))
-            return named("workflow", m.group(1), wf["title"] if wf else "")
+            return named("workflow", m.group(1), wf["title"] if wf else "", _snapshot=snapshot)
         if session_id:
             origin = self._origins.get(session_id)
             wf = self.workflow_of_automation(origin["automation_id"]) if origin else None
             if wf is not None:
-                return named("workflow", wf["id"], wf["title"])
+                return named("workflow", wf["id"], wf["title"], _snapshot=snapshot)
             mission = self._members.get(session_id)
             if mission is not None:
-                return named("mission", mission["id"], mission["title"])
+                return named("mission", mission["id"], mission["title"], _snapshot=snapshot)
             return make("session")
         m = _AUTOMATION_ACTION_RE.match(action_id)
         if m:
             wf = self.workflow_of_automation(m.group(1))
             if wf is not None:
-                return named("workflow", wf["id"], wf["title"])
-            return named("automation", m.group(1), self._names.get(m.group(1), ""))
+                return named("workflow", wf["id"], wf["title"], _snapshot=snapshot)
+            return named(
+                "automation", m.group(1), self._names.get(m.group(1), ""), _snapshot=snapshot
+            )
         m = _MISSION_ACTION_RE.match(action_id)
         if m:
             return make("mission", m.group(1))
@@ -281,6 +301,18 @@ def project(rows: list[dict]) -> list[dict]:
     """Each row's source as the bell shows it: the stored source (or, for a row written before
     sources existed, one derived from the row's own ids), its label, the link to its page, and
     ``gone`` for a workflow that was removed. One :class:`Lookup` for the whole list."""
+
+    # Only the first nonempty derived name needs to read the stores. Share the strict
+    # inventory (or its failure) within this projection alone, never the guard's verdict.
+    @cache
+    def snapshot() -> list[str] | None:
+        try:
+            from . import template_secrets
+
+            return template_secrets.redaction_values()
+        except Exception:  # noqa: BLE001 — keep each source and withhold its name
+            return None
+
     look = Lookup(rows)
     out = []
     for r in rows:
@@ -288,6 +320,7 @@ def project(rows: list[dict]) -> list[dict]:
             session_id=str(r.get("session_id") or ""),
             action_id=str(r.get("action_id") or ""),
             hq_conversation=str(r.get("hq_conversation") or ""),
+            _snapshot=snapshot,
         )
         gone = False
         if src["kind"] == "workflow" and src["id"]:
