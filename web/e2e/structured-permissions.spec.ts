@@ -138,6 +138,9 @@ test("each queued request can be answered while another waits for agent acknowle
   const control = await setup(page, "codex-api", "dark", [command("7"), command("8", "git diff")]); control.hold();
   await page.goto(`/s/codex-api/${ID}`);
   const cards = page.getByTestId("structured-request");
+  // #2668: the queue is pinned in the dock, and the first card's actions may sit above its fold.
+  // Measure from where the operator is when they tap it: scrolled to it.
+  await cards.nth(0).getByRole("button", { name: "Approve once", exact: true }).scrollIntoViewIfNeeded();
   const before = (await cards.nth(1).boundingBox())!;
   await cards.nth(0).getByRole("button", { name: "Approve once", exact: true }).click();
   await expect(cards.nth(0).getByTestId("structured-deciding")).toContainText("waiting");
@@ -153,6 +156,9 @@ test("answering one request keeps the next action in place", async ({ page }) =>
   const first = page.getByTestId("structured-request").nth(0);
   const second = page.getByTestId("structured-request").nth(1);
   await expect(second).toBeVisible();
+  // #2668: the queue is pinned in the dock, and the first card's actions may sit above its fold.
+  // Measure from where the operator is when they tap it: scrolled to it.
+  await first.getByRole("button", { name: "Approve once", exact: true }).scrollIntoViewIfNeeded();
   const before = (await second.boundingBox())!;
   await first.getByRole("button", { name: "Approve once", exact: true }).click();
   await expect(page.getByTestId("structured-request")).toHaveCount(1);

@@ -61,6 +61,42 @@ ADMIT_BYTES = 64 * 1024
 ADMIT_RECORDS = 16
 MAX_LINE_BYTES = native_ipc.MAX_FRAME_BYTES
 HANDOFFS = frozenset({"queued", "uncertain", "sent", "not_sent"})
+
+#: The decision signal (#2668 P3). A worker runs in its own process, so the web process cannot be
+#: called when a request opens. Instead, appending an event that can change whether a session
+#: needs the operator touches ONE file per conversation store, and the web process stats it
+#: (`needs_you_notify`): a stat per store per second, no IPC, no text. The file is a wake hint
+#: only: what needs the operator is always read from the journal itself, never from this file.
+SIGNAL_NAME = ".decision-signal"
+SIGNAL_KINDS = frozenset(
+    {"approval", "approval_cancelled", "turn_completed", "disconnected", "error"}
+)
+
+
+def signal_path(root: Path) -> Path:
+    return Path(root) / SIGNAL_NAME
+
+
+def signal(root: Path) -> None:
+    """Touch the store's decision signal. Best-effort: a failure only means the web process
+    learns at its next interval sync instead of within a second."""
+    path = signal_path(root)
+    with contextlib.suppress(OSError):
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            os.utime(fd)
+        finally:
+            os.close(fd)
+
+
+def signal_stamp(root: Path) -> int | None:
+    """The signal's mtime in ns, or ``None`` when it is absent or unreadable."""
+    try:
+        return os.stat(signal_path(root), follow_symlinks=False).st_mtime_ns
+    except OSError:
+        return None
+
+
 #: Why a message was settled ``not_sent`` (#1538); a record without one reads as ``unexpected``.
 REASON_CODES = native_ipc.REASON_CODES
 #: Send again's operation ids (#1538) are derived, never minted: every tab, reload and click that
@@ -1870,4 +1906,8 @@ def append_events(root: Path, binding: native_ipc.Binding, events: list[dict]) -
         _target(after, binding.session_key)
         return records, after.revision
 
-    return _transaction(root, session_id, update)
+    revision = _transaction(root, session_id, update)
+    # After the records are durable: the web process reads them on the wake this causes.
+    if any(event["kind"] in SIGNAL_KINDS for event in checked):
+        signal(root)
+    return revision

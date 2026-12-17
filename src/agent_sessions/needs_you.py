@@ -65,6 +65,8 @@ _KIND_BY_CLASS = {
     "open": "needs_inspection",
 }
 KINDS = ("choice", "approval", "question", "needs_inspection", "report_decision", "report_blocked")
+#: The kinds an open API request names (#2668 P3).
+API_KINDS = frozenset({"approval", "question"})
 #: An agent's own HQ report (#1882) → the kind its row names. Fixed server kinds; the report's
 #: words ride the row's ``report`` block, never its kind, reason or key.
 _KIND_BY_REPORT = {"needs_decision": "report_decision", "blocked": "report_blocked"}
@@ -177,6 +179,7 @@ def build(
     reports: dict[str, dict] | None = None,
     suppressed_reports: dict[str, str] | None = None,
     suppressed_actions: dict[str, frozenset[str]] | None = None,
+    api_requests: dict[str, dict] | None = None,
 ) -> dict:
     """The NEEDS YOU payload. Pure apart from ``observe`` (a screen read per candidate row).
 
@@ -190,6 +193,12 @@ def build(
     it dismissed THAT report, so a newer report on an unchanged screen is never hidden.
     ``suppressed_actions`` names the pending decisions each dismissal covered: a row carrying a
     pending decision the dismissal did not cover is never hidden either.
+
+    ``api_requests`` maps a card id to the open requests of its LIVE API session (#2668 P3):
+    ``{"kind": "approval" | "question", "since": float | None}``, read from the session's own
+    journal. An open request puts the session here whatever its review says: the agent is
+    blocked on the operator, so it needs them now, not when a review next runs. Its kind is the
+    request's, never a screen's.
     """
     if held is None:
         raise MembershipUnavailable
@@ -210,12 +219,14 @@ def build(
         report = (reports or {}).get(sid)
         if report is not None and report.get("state") not in _KIND_BY_REPORT:
             report = None
-        if not flagged and action is None and report is None:
+        api = (api_requests or {}).get(sid)
+        if not flagged and action is None and report is None and api is None:
             continue
         # WHEN it started needing you: the decision's own time when there is one, else the
         # agent's report, else the review that raised the flag, else the session's last activity.
         since = _first_present(
             _num(action.get("ts")) if action else None,
+            _num(api.get("since")) if api else None,
             _num(report.get("at")) if report else None,
             _num(card.get("reviewed_at")),
             _num(card.get("last_activity")),
@@ -236,6 +247,7 @@ def build(
                 "flagged": flagged,
                 "action": _public_action(action) if action else None,
                 "report": report,
+                "api_kind": api.get("kind") if api else None,
             }
         )
 
@@ -314,6 +326,9 @@ def build(
         # is what the row's controls settle, so its screen kind stays).
         if r["report"] is not None and r["action"] is None:
             r["kind"] = _KIND_BY_REPORT[r["report"]["state"]]
+        # An open API request names its own kind (#2668 P3): it is what blocks the agent.
+        if r.pop("api_kind", None) in API_KINDS and r["action"] is None:
+            r["kind"] = (api_requests or {})[r["id"]]["kind"]
         # A menu for display: the recorded one when the decision has one (what `/choose` checks),
         # else what the screen shows now. Labels are agent text, cleaned and capped by the parser.
         recorded = (r["action"] or {}).get("menu")

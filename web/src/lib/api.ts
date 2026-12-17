@@ -3698,6 +3698,13 @@ export const api = {
   /** In-app notifications (#726 Phase 3) — the channel that always works, regardless of push
    *  permission or platform. */
   notifications: () => getJson<NotificationList>("/api/pulse/notifications"),
+  /** The bell read that WAITS (#2668 P3): the server answers as soon as its store moves past
+   *  `since` (the last answer's `version`), or after `waitS` seconds with no change. */
+  notificationsWait: (since: string, waitS: number, signal: AbortSignal) =>
+    getJson<NotificationList>(
+      `/api/pulse/notifications?wait=${waitS}&since=${encodeURIComponent(since)}`,
+      { signal },
+    ),
   /** Mark notifications read; omit `ids` to mark all. CSRF-guarded. */
   markNotificationsRead: (ids?: string[]) =>
     mutateJson<NotificationList & { marked: number }>(

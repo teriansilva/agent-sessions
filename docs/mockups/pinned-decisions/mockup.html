@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pinned decisions + notification toasts — mockup</title>
+<!-- The app's real tokens, fonts and NIGHTJAR primitives (nj-frame-sm, nj-plate, nj-callsign, nj-notch, hud-led).
+     .btn.primary / .btn.ghost / .btn.icon restate components/ui/actionButton.module.css (a CSS module
+     cannot load here); the implementation composes that sheet. Every value is a token. -->
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<link rel="stylesheet" href="../../../web/src/theme/fonts.css">
+<link rel="stylesheet" href="../../../web/src/components/hud/nightjar.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg-0); color: var(--text-1); }
+  body, button, input { font-family: ui-sans-serif, system-ui, sans-serif; font-size: var(--fs-body); line-height: 1.45; color: inherit; }
+  .mono { font-family: var(--font-mono); }
+  .cap { text-transform: uppercase; letter-spacing: 0.08em; font-size: var(--fs-label); font-family: var(--font-mono); }
+  .muted { color: var(--text-2); }
+  .faint { color: var(--text-3); }
+  .board { width: var(--w); margin: 0 auto; padding: var(--sp-4); }
+  .boardTitle { font-family: var(--font-mono); font-size: var(--fs-meta); color: var(--text-2); margin: 0 0 var(--sp-2); letter-spacing: .06em; text-transform: uppercase; }
+  .screen { position: relative; border: 1px solid var(--line-strong); background: var(--bg-1); overflow: hidden; }
+
+  /* top bar */
+  .top { height: 44px; display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-3); border-bottom: 1px solid var(--line); background: var(--bg-0); }
+  .brand { font-family: var(--font-display); font-weight: 700; letter-spacing: .14em; color: var(--accent-text); font-size: var(--fs-meta); }
+  .spacer { flex: 1; }
+  .bell { position: relative; width: 44px; height: 44px; display: grid; place-items: center; color: var(--text-1); }
+  .bell svg { width: 18px; height: 18px; }
+  .badge { position: absolute; top: 7px; right: 6px; min-width: 16px; height: 16px; padding: 0 4px; background: var(--accent); color: var(--on-accent); font: 600 var(--fs-micro)/1 var(--font-mono); display: grid; place-items: center; }
+  .chipTop { border: 1px solid var(--line-strong); padding: 3px 8px; }
+
+  /* chat */
+  .head { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); font-size: var(--fs-meta); }
+  .led { display: none; }
+  .ledAsk { background: var(--status-degraded); }
+  .log { padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3); }
+  .msg { font-size: var(--fs-row); }
+  .who { font-family: var(--font-mono); font-size: var(--fs-label); letter-spacing: .08em; color: var(--accent-text); margin-bottom: 2px; }
+  .whoAgent { color: var(--text-2); }
+  .tools { border: 1px solid var(--line); padding: 6px var(--sp-2); font-size: var(--fs-meta); color: var(--text-2); }
+  .marker { display: flex; align-items: center; gap: var(--sp-2); border: 1px dashed var(--line-strong); padding: 8px var(--sp-2); font-size: var(--fs-meta); min-height: 44px; }
+  .marker .pip { width: 6px; height: 6px; background: var(--status-degraded); flex: none; }
+  .marker b { font-weight: 500; }
+  .marker .go { margin-left: auto; color: var(--accent-text); white-space: nowrap; }
+
+  /* the decision dock */
+  .dock { --c: var(--cut-sm); --nj-face: var(--bg-2); border-top-color: var(--status-degraded); }
+  .dockBody { max-height: 45vh; overflow: auto; scrollbar-width: thin; }
+  .phone .dockBody { max-height: 44vh; }
+  .dockHead { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+  .dockHead .count { display: none; } .phone .dockHead .count { display: inline-block; } .dockHead .count { background: var(--status-degraded); color: var(--on-accent); font-size: var(--fs-micro); font-weight: 700; padding: 1px 6px; }
+  .dockHead .tabs { display: flex; align-items: center; gap: var(--sp-1); margin-left: auto; }
+  .tab { min-height: 44px; min-width: 44px; justify-content: center; font-family: var(--font-mono); padding: 0 var(--sp-2); border: 1px solid var(--line); font-size: var(--fs-meta); display: flex; align-items: center; color: var(--text-2); }
+  .tab.on { border-color: var(--accent-soft); color: var(--text-1); }
+  .card { padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
+  .title { display: flex; align-items: center; gap: var(--sp-2); font-family: var(--font-display); font-size: var(--fs-label); letter-spacing: .14em; text-transform: uppercase; font-weight: 600; }
+  .risk { font-size: var(--fs-meta); color: var(--warn-text); border-left: 2px solid var(--status-degraded); padding-left: var(--sp-2); }
+  .risk b { font-family: var(--font-mono); letter-spacing: .12em; font-weight: 600; }
+  .cmd { font-family: var(--font-mono); font-size: var(--fs-meta); background: var(--bg-0); border: 1px solid var(--line); padding: var(--sp-2); white-space: pre-wrap; word-break: break-all; max-height: 7.5em; overflow: auto; }
+  .where { font-size: var(--fs-meta); color: var(--text-3); }
+  .actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+  .btn { composes: none; --c: var(--cut-sm); min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-family: var(--font-display); font-size: var(--fs-meta); letter-spacing: .12em; text-transform: uppercase; border: 1px solid transparent; cursor: pointer; }
+  .btn.primary { --nj-face: var(--accent); --nj-edge: color-mix(in srgb, var(--accent) 85%, black); padding: 6px 18px; font-weight: 700; color: var(--on-accent); }
+  .btn, .btn.ghost { --nj-face: color-mix(in srgb, var(--text-1) 5%, var(--bg-1)); --nj-edge: var(--border); padding: 6px 16px; font-weight: 500; color: var(--text-2); }
+  .btn.primary { --nj-face: var(--accent); --nj-edge: color-mix(in srgb, var(--accent) 85%, black); color: var(--on-accent); font-weight: 700; }
+  .btn.strong { color: var(--text-1); }
+  .btn.icon { width: 44px; height: 44px; padding: 0; }
+  .btn.small { padding: 6px 12px; }
+
+  /* composer */
+  .compose { border-top: 1px solid var(--line); padding: var(--sp-2) var(--sp-3) var(--sp-3); }
+  .box { border: 1px solid var(--line-strong); padding: var(--sp-2) var(--sp-3); color: var(--text-3); font-size: var(--fs-row); min-height: 44px; display: flex; align-items: center; }
+  .row { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); }
+  .row .btn.primary { margin-left: auto; }
+
+  /* toasts */
+  .toasts { position: absolute; top: 52px; right: var(--sp-3); width: 380px; display: flex; flex-direction: column; gap: var(--sp-2); z-index: 5; }
+  .toastWrap { filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--bg-0) 70%, transparent)); }
+  .toast { --nj-face: var(--bg-2); --nj-edge: var(--hud-dim); }
+  .toast.att { border-top-color: var(--status-degraded); }
+  .tHead { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-2) 0 var(--sp-3); }
+  .tHead .x { margin-left: auto; }
+  .tBody { padding: 0 var(--sp-3) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
+  .tReason { font-weight: 500; font-size: var(--fs-row); }
+  .tWhere { font-size: var(--fs-meta); color: var(--text-2); }
+  .timer { height: 2px; background: var(--line); }
+  .timer i { display: block; height: 100%; width: 62%; background: var(--accent-soft); }
+
+
+  /* states strip */
+  .states { display: grid; grid-template-columns: var(--cols); gap: var(--sp-3); margin-top: var(--sp-4); }
+  .state { border: 1px solid var(--line-strong); background: var(--bg-1); }
+  .state h4 { margin: 0; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); font-family: var(--font-mono); font-size: var(--fs-label); letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); font-weight: 600; }
+  .state .pad { padding: var(--sp-3); }
+
+  .note { font-size: var(--fs-meta); color: var(--text-2); margin: var(--sp-2) 0 0; }
+  .src { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: var(--fs-micro); letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); border: 1px solid var(--line); padding: 2px 6px; }
+  .propsRow { display: grid; grid-template-columns: 90px 1fr; gap: var(--sp-2); font-size: var(--fs-meta); padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .propsRow:last-child { border-bottom: 0; }
+  .chip { border: 1px solid var(--line-strong); padding: 2px 8px; font-family: var(--font-mono); font-size: var(--fs-label); letter-spacing: .08em; text-transform: uppercase; display: inline-flex; align-items: center; gap: 6px; }
+  .chip .sq { width: 7px; height: 7px; background: var(--text-3); }
+
+  .phone .toasts { left: var(--sp-2); right: var(--sp-2); width: auto; }
+  .ph { display: none; } .phone .ph { display: inline; } .phone .dk { display: none; }
+  .more { --nj-face: var(--bg-2); font-size: var(--fs-meta); color: var(--text-2); padding: 4px var(--sp-3); align-self: flex-end; }
+  .pager { white-space: nowrap; }
+  .phone .dockHead .nj-value { display: none; }
+  .phone .head .hideP { display: none; }
+  .phone .toasts .toast.info { display: none; }
+</style>
+</head>
+<body>
+<div class="board" id="board">
+  <p class="boardTitle" id="bt"></p>
+  <div class="screen">
+    <div class="top">
+      <span class="brand">BATTLELAB</span>
+      <span class="spacer"></span>
+      <span class="chipTop cap muted hideP">Pulse</span>
+      <span class="bell" aria-label="Notifications, 3 new">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+        <span class="badge">3</span>
+      </span>
+    </div>
+
+    <!-- Toast stack: newest on top; each slides into the bell when its time runs out. -->
+    <div class="toasts" role="status" aria-live="polite" aria-label="New notifications">
+      <div class="toastWrap"><div class="toast att nj-frame-sm" aria-label="Claude Code asks to use Bash">
+        <div class="tHead">
+          <span class="src"><span class="hud-led attention" aria-hidden="true"></span>Own session</span>
+          <button class="btn icon x nj-plate" aria-label="Dismiss to the bell">✕</button>
+        </div>
+        <div class="tBody">
+          <div class="tReason">Waiting for your approval</div>
+          <div class="tWhere">Shop API bots · claude · just now</div>
+          <div class="title"><span class="hud-led attention" aria-hidden="true"></span>Claude Code asks to use Bash</div>
+          <div class="risk"><b>RISKY</b> — deletes files recursively or forcibly; writes outside the session folder</div>
+          <div class="cmd">d=$(cat /tmp/.tfsk_dir_* | head -1); curl -s -K $d/c "https://…/_apis/wit/workitems/10310?$expand=relations" | python3 -c '…'; shred -u "$d/c"; rmdir "$d"; rm -f /tmp/.tfsk_dir_*</div>
+          <div class="actions">
+            <button class="btn primary small nj-plate">Allow once</button>
+            <button class="btn strong small nj-plate">Deny</button>
+            <button class="btn ghost small nj-plate">Open ›</button>
+          </div>
+        </div>
+        <div class="timer"><i></i></div>
+      </div></div>
+      <div class="toastWrap"><div class="toast info nj-frame-sm">
+        <div class="tHead">
+          <span class="src"><span class="hud-led up" aria-hidden="true"></span>Room</span>
+          <button class="btn icon x nj-plate" aria-label="Dismiss to the bell">✕</button>
+        </div>
+        <div class="tBody">
+          <div class="tReason">@pixel in “Checkout redesign” is done</div>
+          <div class="tWhere">Room · 1 min ago</div>
+        </div>
+        <div class="timer"><i style="width:30%"></i></div>
+      </div></div>
+      <div class="more nj-frame-sm"><span class="dk">+1 more in the bell</span><span class="ph">+2 more in the bell</span></div>
+    </div>
+
+    <div class="head">
+      <span class="hud-led up" aria-hidden="true"></span><b>Shop API bots</b><span class="faint hideP">· repo shop-api-bots · 19 hours ago</span>
+    </div>
+    <div class="log">
+      <div class="msg"><div class="who">YOU · 15:05</div>Please review and implement work items 10309 and 10310</div>
+      <div class="tools">▸ 11 commands &amp; tools</div>
+      <!-- The request's place in the transcript: a one-line marker, never the card itself. -->
+      <div class="marker"><span class="pip"></span><span><b>Claude Code asks to use Bash</b> <span class="muted">· waiting for you</span></span><span class="go">decide below ↓</span></div>
+      <div class="msg"><div class="who">YOU · 15:06</div>add human equivalent hours to the tasks once they are done</div>
+      <div class="msg"><div class="who whoAgent">CLAUDE CODE · 15:06</div>PRs !7217 and !7218 are open. Now I'm updating both bugs: state Active, the hours you asked for, and a findings comment.</div>
+      <div class="tools">▸ 3 commands &amp; tools · Working</div>
+    </div>
+
+    <!-- The decision dock: every open decision of this session, pinned above the composer. -->
+    <section class="dock nj-frame-sm" aria-label="Decisions waiting">
+      <div class="dockHead">
+        <span class="nj-callsign"><span class="nj-notch" aria-hidden="true"></span><span class="nj-title">Decisions</span><span class="nj-value">// 2 waiting</span><span class="count" aria-hidden="true">2</span></span>
+        <span class="tabs"><span class="tab muted pager" aria-live="polite">1/2</span><button type="button" class="btn icon nj-plate" aria-label="Previous decision">‹</button><button type="button" class="btn icon nj-plate" aria-label="Next decision">›</button><button type="button" class="btn icon nj-plate" aria-label="Minimise the decisions" aria-expanded="true">▾</button></span>
+      </div>
+      <div class="card dockBody">
+        <div class="title"><span class="hud-led attention" aria-hidden="true"></span>Claude Code asks to use Bash</div>
+        <div class="risk"><b>RISKY</b> — overwrites a disk or file at a low level; deletes files recursively or forcibly; writes outside the session folder</div>
+        <div class="cmd">d=$(cat /tmp/.tfsk_dir_* | head -1); curl -s -K $d/c "https://tfs.example.test/acme/Shop/_apis/wit/workitems/10310?$expand=relations&amp;api-version=6.0" | python3 -c 'import json,sys; …'; shred -u "$d/c"; rmdir "$d"; rm -f /tmp/.tfsk_dir_* /tmp/prbodies_*/*; rmdir /tmp/prbodies_*</div>
+        <div class="where">/home/you/projects/shop · <span style="text-decoration:underline">Details</span></div>
+        <div class="actions"><button class="btn primary nj-plate">Allow once</button><button class="btn strong nj-plate">Deny</button><button class="btn ghost nj-plate">Reject and stop the turn</button></div>
+      </div>
+    </section>
+
+    <div class="compose">
+      <div class="box">Message Claude Code — sends now, stopping the current reply.</div>
+      <div class="row"><button class="btn ghost small nj-plate">⚡ Always send now</button><button class="btn primary small nj-plate">Send</button></div>
+    </div>
+  </div>
+
+  <div class="states">
+    <div class="state">
+      <h4>Opening BattleLab with unseen items</h4>
+      <div class="pad">
+        <div class="toastWrap"><div class="toast att nj-frame-sm">
+          <div class="tHead"><span class="src"><span class="hud-led attention" aria-hidden="true"></span>While you were away</span><button class="btn icon x nj-plate" aria-label="Dismiss to the bell">✕</button></div>
+          <div class="tBody">
+            <div class="tReason">3 decisions wait for you · 2 updates</div>
+            <div class="tWhere">Oldest 42 min ago</div>
+            <div class="actions"><button class="btn primary small nj-plate">Review decisions</button><button class="btn ghost small nj-plate">Open the bell</button></div>
+          </div>
+        </div></div>
+        <p class="note">One summary toast, never one per item. Then everything is in the bell.</p>
+      </div>
+    </div>
+    <div class="state">
+      <h4>Shared session &amp; room</h4>
+      <div class="pad">
+        <div class="toastWrap"><div class="toast att nj-frame-sm">
+          <div class="tHead"><span class="src"><span class="hud-led attention" aria-hidden="true"></span>Shared · Alex's instance</span><button class="btn icon x nj-plate" aria-label="Dismiss to the bell">✕</button></div>
+          <div class="tBody">
+            <div class="tReason">Asks you to choose</div>
+            <div class="tWhere">Checkout redesign · codex · just now</div>
+            <div class="title"><span class="hud-led attention" aria-hidden="true"></span>Codex asks: which payment provider?</div>
+            <div class="actions"><button class="btn strong small nj-plate">Stripe</button><button class="btn strong small nj-plate">Adyen</button><button class="btn ghost small nj-plate">Open ›</button></div>
+          </div>
+          <div class="timer"><i style="width:80%"></i></div>
+        </div></div>
+        <p class="note">A room's bot request gets the same dock under the room composer, and the same toast with source “Room · @pixel”.</p>
+      </div>
+    </div>
+    <div class="state">
+      <h4>Properties → Session (driving)</h4>
+      <div class="pad">
+        <div class="propsRow"><span class="muted">Driving</span><span><span class="chip"><span class="sq"></span>You’re driving</span> <span class="muted">Ask HQ to take it over.</span></span></div>
+        <div class="propsRow"><span class="muted">Model</span><span>opus · high</span></div>
+        <div class="propsRow"><span class="muted">Permissions</span><span>Asks before acting</span></div>
+        <p class="note">The line above the composer is gone (PR #2667).</p>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const theme = q.get("theme") || "dark", vp = q.get("vp") || "desktop";
+  document.documentElement.dataset.theme = theme;
+  const b = document.getElementById("board");
+  b.style.setProperty("--w", vp === "phone" ? "390px" : "1280px");
+  b.style.setProperty("--cols", vp === "phone" ? "1fr" : "1fr 1fr 1fr");
+  if (vp === "phone") b.classList.add("phone");
+  document.getElementById("bt").textContent = `Pinned decisions + toasts · ${theme} · ${vp}`;
+</script>
+</body>
+</html>

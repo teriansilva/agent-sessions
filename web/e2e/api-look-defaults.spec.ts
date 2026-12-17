@@ -59,6 +59,12 @@
 // outside the head's actions is identical in order (89 per case), every remaining chip and label
 // computes exactly the recorded styles at its shifted path (button[n] → button[n-1] after Recap),
 // and the mobile cases (one Actions menu, closed) and the chat pane are byte-identical.
+// A fourteenth time for #2668: the pinned question dock (`div>div[2]`, empty and hidden in a default
+// pane) became the decision dock, a `section` that keeps its head (callsign, count, minimise button
+// and its icon) and its body mounted while hidden, because decisions portal into that body. Per
+// structured case the one old element is replaced by the section's eleven; every other element
+// computes exactly the recorded styles at the same path in the same order (checked by diffing the
+// two files), and the chat pane is byte-identical.
 // Re-record only on purpose:
 //   API_LOOK_BASELINE_WRITE=1 npx playwright test e2e/api-look-defaults.spec.ts --workers=1
 import { readFileSync, writeFileSync, existsSync } from "node:fs";

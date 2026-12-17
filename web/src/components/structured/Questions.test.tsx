@@ -8,8 +8,9 @@ import { useState } from "react";
 import { expect, test, vi } from "vitest";
 
 import { DockedQuestion, QuestionDock } from "./QuestionDock";
+import { useDecisionDock } from "./useDecisionDock";
 import { ChoiceQuestions, type ChoiceQuestion } from "./Questions";
-import { QuestionDockTarget } from "./questionDockContext";
+import { DecisionDock, QuestionDockTarget } from "./questionDockContext";
 
 const QS: ChoiceQuestion[] = [
   { header: "Access", title: "How does he reach the Mac?", options: [{ label: "SSH" }, { label: "LAN" }] },
@@ -124,8 +125,9 @@ test("one question has no tab strip", () => {
 
 function Pane({ withDock = true }: { withDock?: boolean }) {
   const [dock, setDock] = useState<HTMLDivElement | null>(null);
+  const registry = useDecisionDock();
   return (
-    <>
+    <DecisionDock.Provider value={registry}>
       <QuestionDockTarget.Provider value={withDock ? dock : null}>
         <div data-testid="log">
           <DockedQuestion label="Claude Code is waiting for your answer">
@@ -134,8 +136,8 @@ function Pane({ withDock = true }: { withDock?: boolean }) {
           </DockedQuestion>
         </div>
       </QuestionDockTarget.Provider>
-      <QuestionDock dockRef={setDock} />
-    </>
+      <QuestionDock dock={registry} dockRef={setDock} />
+    </DecisionDock.Provider>
   );
 }
 

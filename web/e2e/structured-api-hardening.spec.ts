@@ -732,7 +732,7 @@ test.describe("#1725 what the strip carries (#1726)", () => {
     await expect(page.getByTestId("structured-background-strip")).toHaveCount(0);
   });
 
-  test("a waiting background request is pointed at from the strip; its card stays in the conversation", async ({ page }) => {
+  test("a waiting background request is pointed at from the strip; its card waits in the decision dock", async ({ page }) => {
     const request = { request_id: "s:perm-bg", turn_id: "c0000000-0000-4000-8000-000000000000", kind: "Bash",
       item_id: "toolu_bg", summary: "{}", payload: { input: { command: "ls" } }, payload_digest: "d".repeat(64),
       choices: ["approve", "reject"], complete: true, always: [], risk: null, operator_only: true, context: {},
@@ -742,7 +742,9 @@ test.describe("#1725 what the strip carries (#1726)", () => {
       background_tasks: [{ task_id: "agent-bg", description: "test-runner sub-agent", source: "engine", state: "running", started_at: NOW, updated_at: NOW }] } });
     await open(page);
     await expect(strip(page).getByTestId("structured-background-waiting")).toContainText("1 background request is waiting");
-    await expect(page.getByTestId("api-log").getByTestId("structured-background-request")).toBeVisible();
+    // #2668: pinned in the decision dock above the composer, not scrolled away in the log.
+    await expect(page.getByTestId("structured-question-dock").getByTestId("structured-background-request")).toBeVisible();
+    await expect(page.getByTestId("api-log").getByTestId("structured-background-request")).toHaveCount(0);
   });
 });
 

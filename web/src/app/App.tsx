@@ -18,6 +18,7 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { NotificationBell } from "../components/pulse/NotificationBell";
+import { ToastHost } from "../components/toasts/ToastHost";
 import { AskSidebar, AskToggle } from "../components/ask/AskSidebar";
 import { HqTasksMark } from "../components/hq/tasks/HqTasksMark";
 import { CallButton } from "../components/call/CallButton";
@@ -765,6 +766,7 @@ function Layout() {
             <HqTasksMark />
             <AskToggle />
             <NotificationBell />
+            <ToastHost />
             {/* LAST, hard against the edge, and it KEEPS ITS PLACE on a phone (#1058): the bell
                 and the tile both carry `data-topbar-keep`, so the corner still answers "which
                 account, and is anything waiting?" once the rest of the cluster rides the drawer.

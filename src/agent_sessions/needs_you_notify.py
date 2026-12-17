@@ -39,6 +39,12 @@ log = logging.getLogger("agent_sessions.needs_you_notify")
 #: pokes the loop; the operator's own actions (approve, dismiss, archive) poke it immediately.
 INTERVAL_S = 60
 
+#: How often the decision signals are stat'ed (#2668 P3): a request that opens in a worker reaches
+#: the sync within about this long, plus the sync's own duration.
+SIGNAL_POLL_S = 1.0
+#: How often the set of conversation stores to watch is re-read from the engine roster.
+SIGNAL_ROOTS_S = 30.0
+
 _lock = threading.Lock()
 _wake: asyncio.Event | None = None
 _loop: asyncio.AbstractEventLoop | None = None
@@ -123,6 +129,9 @@ def _sync_locked(opened: list[dict], fenced: list[str]) -> dict:
             return {"skipped": "unavailable"}
         current = {r["id"]: _facts(r) for r in out.get("rows") or []}
         keep = set(out.get("needs_you_ids") or []) - set(current)
+        # A live API session that could not be read (#2668 P3) keeps an open episode open and
+        # opens none: unknown is not "nobody", and it does not hold up every other session.
+        keep |= set(out.get("api_unknown") or []) - set(current)
         # Where each one came from (#2627): a workflow run's session is announced as the
         # workflow's. Resolved here, before the bell's lock, from one read per store; a failure
         # leaves the rows unnamed and changes nothing else.
@@ -193,6 +202,57 @@ def _ack(tags: list[str]) -> None:
         notifications.ack_closes(tags)
 
 
+def _signal_roots() -> list:
+    """Every conversation store a worker may signal: the roster's providers with a store, asked
+    of the providers themselves (never a named engine)."""
+    from .engines import registry
+
+    roots: dict[str, object] = {}
+    for prov in registry.all_providers():
+        root = None
+        with contextlib.suppress(Exception):
+            root = prov.store_root()
+        if root:
+            roots[str(root)] = root
+    return list(roots.values())
+
+
+def _stamps(roots: list) -> dict[str, int | None]:
+    from . import native_journal
+
+    return {str(r): native_journal.signal_stamp(r) for r in roots}
+
+
+def signal_changed(before: dict[str, int | None], after: dict[str, int | None]) -> bool:
+    """A store's signal moved since the last look. A store seen for the first time is not a
+    change (its signal may be from before this process started); a signal that APPEARS in a store
+    already watched is."""
+    return any(key in before and before[key] != stamp for key, stamp in after.items())
+
+
+async def watch_signals() -> None:
+    """Poke the sync when a worker signals a decision (#2668 P3). One stat per store per
+    `SIGNAL_POLL_S`; the roster is re-read every `SIGNAL_ROOTS_S`. Never raises."""
+    roots: list = []
+    read_at = -SIGNAL_ROOTS_S
+    seen: dict[str, int | None] = {}
+    loop = asyncio.get_running_loop()
+    while True:
+        try:
+            if loop.time() - read_at >= SIGNAL_ROOTS_S:
+                roots = await asyncio.to_thread(_signal_roots)
+                read_at = loop.time()
+            now = await asyncio.to_thread(_stamps, roots)
+            if signal_changed(seen, now):
+                poke()
+            seen = now
+        except Exception:  # noqa: BLE001 — a wake hint never takes the app down
+            log.debug(
+                "needs-you notifications: the decision signals could not be read", exc_info=True
+            )
+        await asyncio.sleep(SIGNAL_POLL_S)
+
+
 async def run() -> None:
     """The background sync. Exits at once under the kill-switch."""
     global _wake, _loop
@@ -200,6 +260,15 @@ async def run() -> None:
         return
     _loop = asyncio.get_running_loop()
     _wake = asyncio.Event()
+    watcher = asyncio.create_task(watch_signals())
+    try:
+        await _sync_forever()
+    finally:
+        watcher.cancel()
+
+
+async def _sync_forever() -> None:
+    assert _wake is not None
     while True:
         try:
             await asyncio.to_thread(sync_once)

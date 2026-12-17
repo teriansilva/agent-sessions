@@ -179,7 +179,8 @@ import {
 } from "./structuredView";
 import { ChoiceQuestions } from "./Questions";
 import { DockedQuestion, QuestionDock } from "./QuestionDock";
-import { QuestionDockTarget } from "./questionDockContext";
+import { useDecisionDock } from "./useDecisionDock";
+import { DecisionDock, QuestionDockTarget } from "./questionDockContext";
 import {
   nextToPost,
   conversationReading,
@@ -867,9 +868,14 @@ function RequestSlot({ children, active }: { children: React.ReactNode; active: 
   </div>;
 }
 
-function RequestQueue({ requests, render }: {
+function RequestQueue({ requests, render, label, dockKey }: {
   requests: StructuredRequest[];
   render: (req: StructuredRequest) => React.ReactNode;
+  /** Pins the whole queue in the pane's decision dock (#2668) under this marker label; without
+   *  one it renders in place. The queue keeps its own behaviour there (#1725's stable slots,
+   *  focus hand-off), so the dock only moves where it is drawn. */
+  label?: string;
+  dockKey?: string;
 }) {
   const queue = useRef<HTMLDivElement>(null);
   const focused = useRef<string | null>(null);
@@ -905,7 +911,7 @@ function RequestQueue({ requests, render }: {
       ?? root?.querySelector<HTMLElement>("[data-testid=structured-queue]"))?.focus({ preventScroll: true });
   });
   if (!requests.length) return null;
-  return <div ref={queue} className={styles.queue}
+  const body = <div ref={queue} className={styles.queue}
     onPointerEnter={() => setRetaining(true)}
     onPointerLeave={(event) => { if (event.pointerType === "mouse") setRetaining(false); }}
     onBlurCapture={(event) => {
@@ -922,6 +928,23 @@ function RequestQueue({ requests, render }: {
       </div>;
     })}
   </div>;
+  if (!label) return body;
+  return (
+    <DockedQuestion
+      dockKey={dockKey ?? `queue:${requestKey(requests[0])}`}
+      label={label}
+      count={requests.length}
+      hint="decide below ↓"
+      markerTestId="structured-decision-marker"
+    >
+      {body}
+    </DockedQuestion>
+  );
+}
+
+/** The marker's words for a docked queue: the one request's title, or how many wait. */
+function queueLabel(requests: StructuredRequest[], agent: string, what = "requests"): string {
+  return requests.length === 1 ? requestTitle(requests[0], agent) : `${requests.length} ${what} waiting`;
 }
 
 /** The `Esc` beside an Interrupt button; shown only with a fine pointer (CSS). */
@@ -1448,7 +1471,8 @@ function TurnView({
         {!!turn.text && <OperatorText text={turn.text} truncated={!!turn.text_truncated} />}
       </div>}
       {activity(order ? order.lead : turn.tools)}
-      <RequestQueue requests={requests} render={(r) => requestQuestions(r) ? (
+      <RequestQueue requests={requests} label={queueLabel(requests, agent)} dockKey={`turn:${turn.turn_id}`}
+        render={(r) => requestQuestions(r) ? (
         <QuestionRequest
           key={requestKey(r)}
           req={r}
@@ -1948,6 +1972,12 @@ export function StructuredPane({
   const logRef = useRef<HTMLDivElement>(null);
   // The pinned question dock (#2234): questions portal into it from their turns.
   const [questionDock, setQuestionDock] = useState<HTMLDivElement | null>(null);
+  // What is docked there, which item shows, and minimise (#2668).
+  const ownDock = useDecisionDock();
+  // A host that owns a dock (a room, #2668 P2) gets this one-turn pane's decisions in ITS dock:
+  // the embedded pane then mounts none of its own.
+  const hostDock = useContext(DecisionDock);
+  const hostDockTarget = useContext(QuestionDockTarget);
   // The outbox (#1465): sent messages the conversation does not show yet, FIFO, only the head in
   // flight. A late POST result for an unmounted pane (a session switch) touches nothing.
   const { outbox, outboxRef, setOutbox } = useOutbox();
@@ -3827,7 +3857,9 @@ export function StructuredPane({
       turn={t}
       folder={snap?.cwd}
       agent={agent}
-      requests={pending.filter((r) => r.turn_id === t.turn_id)}
+      // A background task's request has its own queue (below), even when its turn id names a turn
+      // on screen: one card and one count per request (#2668).
+      requests={pending.filter((r) => r.turn_id === t.turn_id && !r.background_task)}
       deciding={deciding}
       readOnly={readOnly}
       approvalsDisabled={permissionPending}
@@ -3872,6 +3904,9 @@ export function StructuredPane({
     />
   );
   if (focusTurn) {
+    const hosted = !!hostDock;
+    const dockReg = hostDock ?? ownDock;
+    const dockAt = hosted ? hostDockTarget : questionDock;
     // A message a room (or any host) sent is the operator's turn; an agent's own turn is not shown here.
     const focused = operatorTurns(snap).find((t) => t.turn_id === focusTurn);
     return (
@@ -3882,13 +3917,15 @@ export function StructuredPane({
         data-turn={focusTurn}
         onKeyDown={onPaneKey}
       >
-        <QuestionDockTarget.Provider value={questionDock}>
+        <DecisionDock.Provider value={dockReg}><QuestionDockTarget.Provider value={dockAt}>
           {focused && renderTurn(focused)}
           {/* Only a background task THIS turn started asks here; another turn's request stays
               in the session, where its own turn is in view (Hermes on #2574). */}
           {focused && pending.some((r) => r.background_task && r.turn_id === focusTurn) && (
             <div className={styles.backgroundRequests} data-testid="structured-background-requests">
               <RequestQueue
+                label={queueLabel(pending.filter((r) => r.background_task && r.turn_id === focusTurn), agent, "background requests")}
+                dockKey={`background:${actionKey}`}
                 requests={pending.filter((r) => r.background_task && r.turn_id === focusTurn)}
                 render={(r) => (
                   <BackgroundRequest
@@ -3904,8 +3941,8 @@ export function StructuredPane({
               />
             </div>
           )}
-        </QuestionDockTarget.Provider>
-        <QuestionDock dockRef={setQuestionDock} />
+        </QuestionDockTarget.Provider></DecisionDock.Provider>
+        {!hosted && <QuestionDock dock={ownDock} dockRef={setQuestionDock} />}
         <BackgroundStrip
           snap={snap}
           onStop={readOnly ? undefined : () => void stop()}
@@ -4116,7 +4153,7 @@ export function StructuredPane({
       )}
       {/* The conversation area: the log, and the uplink veil over it (a sibling, so the veil's
           heading is never inside the log's own live region or its busy state). */}
-      <QuestionDockTarget.Provider value={questionDock}>
+      <DecisionDock.Provider value={ownDock}><QuestionDockTarget.Provider value={questionDock}>
       <RecordFrom.Provider value={startedFrom.get(actionKey)}>
       <PeerRaceLine.Provider value={raceLine}>
       <ArrivalContext.Provider value={{ has: arrived.has, primed: painted.current }}>
@@ -4226,6 +4263,8 @@ export function StructuredPane({
           {pending.some((r) => r.background_task) && (
             <div className={styles.backgroundRequests} data-testid="structured-background-requests">
               <RequestQueue
+                label={queueLabel(pending.filter((r) => r.background_task), agent, "background requests")}
+                dockKey={`background:${actionKey}`}
                 requests={pending.filter((r) => r.background_task)}
                 render={(r) => (
                   <BackgroundRequest
@@ -4307,9 +4346,9 @@ export function StructuredPane({
       </ArrivalContext.Provider>
       </PeerRaceLine.Provider>
       </RecordFrom.Provider>
-      </QuestionDockTarget.Provider>
-      {/* The open question, pinned between the log and the composer (#2234). */}
-      <QuestionDock dockRef={setQuestionDock} />
+      </QuestionDockTarget.Provider></DecisionDock.Provider>
+      {/* Every open decision, pinned between the log and the composer (#2234, #2668). */}
+      <QuestionDock dock={ownDock} dockRef={setQuestionDock} />
       {/* "Call me back" waiting on this session (#2341 §4), where the background strip sits. */}
       {!readOnly && <CallbackBanner sessionKey={actionKey} />}
       {/* Live background jobs (#1726): one line glued above the composer, never in the log. */}

@@ -890,6 +890,9 @@ export interface HqDispatchList {
 export interface NotificationList {
   notifications: PulseNotification[];
   unread: number;
+  /** The store's version when this was read (#2668 P3). A server that sends it can wait for the
+   *  next change (`api.notificationsWait`); one that doesn't is polled on the interval. */
+  version?: string;
   /** Unread escalations whose ledger state could NOT be established — the store would not read,
    *  or the row carries no `action_id`. Deliberately not folded into `unread`: those rows project
    *  as `unknown` and offer no control, so counting them as actionable gives a number the

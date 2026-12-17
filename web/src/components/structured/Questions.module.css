@@ -228,21 +228,63 @@
 .foot {
   min-width: 0;
 }
-/* The dock: a flex item of the pane's column, between the log and the composer. Capped at half
-   the pane, so the log always stays in view; the open question's options scroll inside it while
-   its head, tabs and actions stay put. Empty (no question open) it takes no space. */
+/* The dock (#2234, #2668): a flex item of the pane's column, between the log and the composer.
+   Capped at half the pane, so the log always stays in view; its head (count, pager, minimise)
+   stays put and the docked item scrolls inside the body. Nothing docked: hidden, no space. */
 .dock {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
   max-height: 50%;
   min-height: 0;
-  overflow: auto;
-  padding: 8px 12px 0;
-  border-top: 1px solid var(--line-strong);
+  border-top: 2px solid var(--status-degraded);
+  background: var(--bg-2);
 }
-.dock:empty {
+.dock[hidden] {
+  display: none;
+}
+.dockHead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+.dockTools {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-left: auto;
+}
+.dockPos {
+  font: 500 var(--fs-meta) / 1 var(--font-mono);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 0 var(--sp-1);
+}
+.dockBtn {
+  composes: icon from "../ui/actionButton.module.css";
+}
+.dockBody {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  padding: 0 12px;
+}
+.dockBody:empty {
+  display: none;
+}
+/* Minimised: the head only for a request card; a question shows its own compact head. */
+.dock[data-minimised] [data-testid="structured-request"] > :not(:first-child) {
+  display: none;
+}
+.docked[hidden] {
   display: none;
 }
 .docked {

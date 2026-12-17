@@ -93,7 +93,16 @@ test("a tool request of that turn is answered from the room through the session'
   ];
   state.revision++;
   const view = page.getByTestId("room-bot-turn");
-  await view.getByRole("button", { name: "Approve once" }).click();
+  // #2668 P2: the request sits in the ROOM's one dock above its composer; the bot's turn keeps a
+  // marker where it was asked, and no dock of its own.
+  const dock = page.getByTestId("room-page").getByTestId("structured-question-dock");
+  await expect(dock).toHaveCount(1);
+  await expect(view.getByTestId("structured-decision-marker")).toContainText("decide below");
+  await expect(view.getByTestId("structured-request")).toHaveCount(0);
+  const box = (await dock.boundingBox())!;
+  const composer = (await page.getByRole("textbox").last().boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(composer.y + 1);
+  await dock.getByRole("button", { name: "Approve once" }).click();
   await expect.poll(() => decisions.length).toBe(1);
   expect(decisions[0]).toMatchObject({ request_id: "7", turn_id: ACTIVE, decision: "approve" });
 });

@@ -28,6 +28,9 @@ import { BotBackground } from "../components/rooms/BotBackground";
 import { BotTurn } from "../components/rooms/BotTurn";
 import { PeopleList } from "../components/rooms/PeopleList";
 import { RoomComposer } from "../components/rooms/RoomComposer";
+import { QuestionDock } from "../components/structured/QuestionDock";
+import { DecisionDock, QuestionDockTarget } from "../components/structured/questionDockContext";
+import { useDecisionDock } from "../components/structured/useDecisionDock";
 import { UploadImage } from "../components/templates/UploadImage";
 import compose from "../components/terminal/Compose.module.css";
 import { Markdown } from "../components/structured/Markdown";
@@ -153,6 +156,9 @@ function RoomBody({ roomId }: { roomId: string }) {
   const [acting, setActing] = useState<string | null>(null);
 
   const endRef = useRef<HTMLDivElement>(null);
+  // The room's decision dock (#2668 P2): the bot turns' requests portal into it.
+  const roomDock = useDecisionDock();
+  const [roomDockEl, setRoomDockEl] = useState<HTMLDivElement | null>(null);
   /** The last message a poll (or the first read) handed over, in order: the poll's cursor. A
    *  message this page posted does not move it, or the ones in between would never be read. */
   const cursor = useRef(0);
@@ -535,6 +541,10 @@ function RoomBody({ roomId }: { roomId: string }) {
       ) : (
         <div className={styles.room}>
           <section className={styles.talk} aria-label="Conversation">
+            {/* ONE decision dock for the room (#2668 P2): every bot turn's request lands in it,
+                above the composer, so a request never scrolls away with the conversation. */}
+            <DecisionDock.Provider value={roomDock}>
+            <QuestionDockTarget.Provider value={roomDockEl}>
             <div className={styles.msgs} data-testid="room-messages">
               {moreBefore && (
                 <button type="button" className={page.ghost} onClick={() => void loadOlder()}>
@@ -702,6 +712,9 @@ function RoomBody({ roomId }: { roomId: string }) {
               })}
               <div ref={endRef} />
             </div>
+            </QuestionDockTarget.Provider>
+            </DecisionDock.Provider>
+            <QuestionDock dock={roomDock} dockRef={setRoomDockEl} />
             {archived ? (
               <p className={`${page.note} ${styles.readOnly}`}>
                 This room is archived. Restore it to write here again.

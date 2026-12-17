@@ -75,6 +75,16 @@ def _notifications_path() -> Path:
     return _store_path("AGENT_SESSIONS_NOTIFICATIONS", "notifications.json")
 
 
+def store_version(path: Path | None = None) -> str:
+    """An opaque version of the bell's store (#2668 P3): changes whenever the store is written.
+    A stat, never a read: a waiting client compares it many times a second."""
+    try:
+        st = os.stat(path or _notifications_path())
+    except OSError:
+        return "0"
+    return f"{st.st_mtime_ns:x}-{st.st_size:x}"
+
+
 def _subs_path() -> Path:
     return _store_path("AGENT_SESSIONS_PUSH_SUBS", "push-subscriptions.json")
 

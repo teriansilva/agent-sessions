@@ -10,6 +10,14 @@
  *  the bell always did. A read or an action's answer that lands after its poll stopped is dropped
  *  (`mutateNotifications`), so nothing read for one session reaches the next one in the tab.
  *
+ *  **It waits for the next change** (#2668 P3). When the server's answer carries a `version`, a
+ *  visible tab keeps one waiting read open (`api.notificationsWait`): the server answers as soon as
+ *  its store moves, so a new decision reaches the bell in seconds, not at the next minute. The
+ *  loop opens `NOTIFICATIONS_WAIT_FIRST_MS` after the read that starts it. Two
+ *  waiting reads start at least `NOTIFICATIONS_WAIT_GAP_MS` apart, a failed one backs off
+ *  `NOTIFICATIONS_WAIT_RETRY_MS`, and a hidden tab holds no open read: it falls back to the
+ *  interval, as does an older server that sends no version.
+ *
  *  **Defensive by design**: this is top-bar chrome. A synchronous throw (an older server without
  *  the route, a partial test double) or a failed read keeps what is shown and never takes the app
  *  shell down over a notification count. */
@@ -21,6 +29,19 @@ import { reconcileDeviceNotifications } from "../../swPush";
 import type { PulseNotification } from "../../types/api";
 
 export const NOTIFICATIONS_POLL_MS = 60_000;
+/** Dispatched on `window` when the bell opens: every row on it counts as seen (#2668 P4). */
+export const BELL_OPENED_EVENT = "agent-sessions:bell-opened";
+/** How long one waiting read asks the server to hold (it caps this itself). */
+export const NOTIFICATIONS_WAIT_S = 25;
+/** The least time between two waiting reads' starts: a store that keeps changing costs one read
+ *  per gap, never a hot loop. */
+export const NOTIFICATIONS_WAIT_GAP_MS = 2_000;
+/** How long after the read that opens it the waiting loop sends its first waiting read: a page
+ *  that is still loading holds no long request (it would keep "network idle" from ever arriving),
+ *  and a change landing meanwhile answers that first wait at once. */
+export const NOTIFICATIONS_WAIT_FIRST_MS = 5_000;
+/** The pause after a failed waiting read. */
+export const NOTIFICATIONS_WAIT_RETRY_MS = 10_000;
 
 export interface NotificationsState {
   items: PulseNotification[];
@@ -65,6 +86,10 @@ let timer: ReturnType<typeof setInterval> | null = null;
  *  bring the all-clear back, and an older failure never marks a newer success failed. */
 let readSeq = 0;
 let settledSeq = 0;
+/** The newest applied read's `version`; null before one, or from a server that doesn't wait. */
+let version: string | null = null;
+/** The open waiting loop's abort, or null when none runs. */
+let waiting: AbortController | null = null;
 
 function emit(): void {
   for (const fn of listeners) fn();
@@ -114,7 +139,9 @@ function reconcileDevice(closeTags: string[] | undefined) {
     .catch(() => undefined);
 }
 
-function read(poll: boolean): Promise<void> {
+/** Read once; `wait` makes it a waiting read. Resolves `true` when the server answered (applied or
+ *  dropped as stale), `false` when it failed or was aborted; never rejects. */
+function read(poll: boolean, wait?: { since: string; signal: AbortSignal }): Promise<boolean> {
   const g = gen;
   const mine = ++readSeq;
   /** Whether this completion is still the newest: claims the slot when it is. */
@@ -124,45 +151,108 @@ function read(poll: boolean): Promise<void> {
     return true;
   };
   return Promise.resolve()
-    .then(() => api.notifications())
+    .then(() =>
+      wait
+        ? api.notificationsWait(wait.since, NOTIFICATIONS_WAIT_S, wait.signal)
+        : api.notifications(),
+    )
     .then(
       (r) => {
-        if (!newest()) return;
+        if (!newest()) return true;
         apply(r, true);
+        version = typeof r.version === "string" && r.version ? r.version : null;
         if (poll) reconcileDevice(r.close_tags);
+        keepWaiting();
+        return true;
       },
       () => {
+        // A waiting read cut short (the tab hid, the last reader left) is no failure.
+        if (wait?.signal.aborted) return false;
         // Keep what is shown; only say the newest read failed (#2146).
-        if (!newest() || state.failed) return;
+        if (!newest() || state.failed) return false;
         state = { ...state, failed: true };
         emit();
+        return false;
       },
     )
-    .catch(() => undefined);
+    .catch(() => false);
 }
 
 /** Read now (the bell opening, Clear settled). Resolves when the answer is applied or dropped;
  *  never rejects. */
-export function refreshNotifications(): Promise<void> {
-  return read(false);
+export async function refreshNotifications(): Promise<void> {
+  await read(false);
 }
 
-/** A poll: the timer, the first subscriber, `ACTION_RESOLVED_EVENT`. */
+/** A poll: the first subscriber, `ACTION_RESOLVED_EVENT`, a tab coming back into view. */
 const tick = () => void read(true);
+/** The interval: only while no waiting read is open, which already answers sooner. */
+const intervalTick = () => {
+  if (!waiting) tick();
+};
+
+const tabHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+
+/** Wait `ms`, or until `signal` aborts. The abort listener goes either way, so a loop that pauses
+ *  for hours on one controller holds one listener, not one per pause. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(t);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const t = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
+/** Open the waiting loop when it should run and doesn't: readers, a visible tab, a version. */
+function keepWaiting(): void {
+  if (waiting || listeners.size === 0 || version === null || tabHidden()) return;
+  const ctl = new AbortController();
+  waiting = ctl;
+  const g = gen;
+  void (async () => {
+    await pause(NOTIFICATIONS_WAIT_FIRST_MS, ctl.signal);
+    while (!ctl.signal.aborted && g === gen && version !== null) {
+      const began = Date.now();
+      const ok = await read(true, { since: version, signal: ctl.signal });
+      const gap = ok ? NOTIFICATIONS_WAIT_GAP_MS : NOTIFICATIONS_WAIT_RETRY_MS;
+      await pause(Math.max(0, gap - (Date.now() - began)), ctl.signal);
+    }
+    if (waiting === ctl) waiting = null;
+  })();
+}
+
+function stopWaiting(): void {
+  waiting?.abort();
+  waiting = null;
+}
+
+/** A hidden tab holds no open read; coming back reads at once, then waits again. */
+function onVisibility(): void {
+  if (tabHidden()) stopWaiting();
+  else tick();
+}
 
 function start(): void {
   tick();
-  timer = setInterval(tick, NOTIFICATIONS_POLL_MS);
+  timer = setInterval(intervalTick, NOTIFICATIONS_POLL_MS);
   // Resolving an action retires its alert server-side, but the badge would keep counting it until
   // the next poll — up to a minute, on the screen where the operator just decided it.
   window.addEventListener(ACTION_RESOLVED_EVENT, tick);
+  document.addEventListener("visibilitychange", onVisibility);
 }
 
 function stop(): void {
   gen += 1;
   if (timer !== null) clearInterval(timer);
   timer = null;
+  stopWaiting();
+  version = null;
   window.removeEventListener(ACTION_RESOLVED_EVENT, tick);
+  document.removeEventListener("visibilitychange", onVisibility);
   state = EMPTY;
 }
 

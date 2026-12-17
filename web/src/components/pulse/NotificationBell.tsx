@@ -20,7 +20,12 @@ import { targetPath } from "./notificationLinks";
 import { NotificationRow } from "./NotificationRow";
 import { CallbackCall } from "../call/CallbackCall";
 import { isCallbackNotice } from "../call/callbackNotice";
-import { mutateNotifications, refreshNotifications, useNotifications } from "./notificationsStore";
+import {
+  BELL_OPENED_EVENT,
+  mutateNotifications,
+  refreshNotifications,
+  useNotifications,
+} from "./notificationsStore";
 
 /** The notification bell (#726 Phase 3), beside the Pulse chip in the top bar.
  *
@@ -193,6 +198,8 @@ export function NotificationBell() {
     setArming(false); // never reopen already armed
     if (next) measure();
     if (next) void load(); // always show what's true now, not what was true a minute ago
+    // Every row on the bell is now in front of the operator: the toasts retire into it (#2668).
+    if (next) window.dispatchEvent(new Event(BELL_OPENED_EVENT));
   }, [open, load, measure]);
 
   const clearAll = useCallback(async () => {

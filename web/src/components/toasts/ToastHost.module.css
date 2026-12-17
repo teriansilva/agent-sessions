@@ -1,0 +1,163 @@
+/* Arrival toasts (#2668 P4): desktop, top right under the bell; phone, full width under the top
+ * bar. The plate, LED and slide-in are THE TOAST's (`ui/toast.module.css`); this file adds the
+ * stack, the decision body and the slide into the bell. Tokens only. */
+
+/* Below the session pane's head row too, not only the top bar: that row carries the pane's
+ * actions (⋯, Share, Files) at the right, and a toast over it for 30 s took the click (#2668).
+ * 60px is the frame's inset above the pane (10–14px) plus the row at its tallest (44px on touch
+ * and ≤800px, `Terminal.module.css` `.panelHead`). */
+.stack {
+  --toast-pane-head: 60px;
+  position: fixed;
+  top: calc(var(--app-header-height) + var(--toast-pane-head) + var(--sp-2));
+  right: var(--sp-3);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: min(380px, calc(100vw - 2 * var(--sp-3)));
+  pointer-events: none;
+}
+@media (max-width: 800px) {
+  .stack {
+    left: var(--sp-2);
+    right: var(--sp-2);
+    width: auto;
+  }
+}
+
+.toast {
+  composes: toast led from "../ui/toast.module.css";
+  pointer-events: auto;
+}
+/* Over the composed toast's centring (same specificity, so the stack scopes it): the LED and ✕
+ * sit on the title line, the body takes the rest. */
+.stack .toast {
+  align-items: flex-start;
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+}
+.stack .toast::before {
+  margin-top: 7px;
+}
+.decisionToast {
+  --toast-led: var(--status-degraded);
+  --nj-edge: color-mix(in srgb, var(--status-degraded) 60%, transparent);
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.title {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.meta {
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.close {
+  composes: icon from "../ui/actionButton.module.css";
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  margin: calc(-1 * var(--sp-1)) 0;
+}
+.links {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.open {
+  composes: ghost from "../ui/actionButton.module.css";
+  min-height: 44px;
+  text-decoration: none;
+}
+
+.decision {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.what {
+  margin: 0;
+  color: var(--text-1);
+}
+/* The action, whole: scrollable, never cut. */
+.action {
+  margin: 0;
+  max-height: 7.5em;
+  overflow: auto;
+  padding: var(--sp-1) var(--sp-2);
+  background: var(--bg-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.folder {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.risk {
+  margin: 0;
+  color: var(--status-degraded);
+}
+.outcome {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.primary {
+  composes: primary from "../ui/actionButton.module.css";
+  min-height: 44px;
+}
+.ghost {
+  composes: ghost from "../ui/actionButton.module.css";
+  min-height: 44px;
+}
+
+.more {
+  composes: toast chip from "../ui/toast.module.css";
+  pointer-events: auto;
+  align-self: flex-end;
+}
+
+/* ✕ or time up: into the bell, up and to the right. Reduced motion: a fade. */
+.leaving {
+  animation: toast-into-bell var(--t-base) var(--ease-out) forwards;
+}
+@keyframes toast-into-bell {
+  to {
+    opacity: 0;
+    transform: translate(24px, -32px) scale(0.6);
+  }
+}
+@keyframes toast-fade {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .leaving {
+    animation-name: toast-fade;
+  }
+}
+:global(:root[data-motion="reduced"]) .leaving,
+:global(:root[data-motion="off"]) .leaving {
+  animation-name: toast-fade;
+}

@@ -80,6 +80,10 @@ you, an *episode*. It is the same list as [HQ → Needs you](/guide/hq#needs-you
 isn't on that list never notifies. The episode is remembered across restarts, so the same
 situation is never announced twice, and clearing the bell doesn't bring it back.
 
+An API session that asks for permission or asks you a question needs you **as soon as it asks**:
+it reaches the bell within a few seconds, whether or not a review has looked at it yet. An open
+BattleLab tab picks the new row up straight away instead of waiting for its next check.
+
 Your device is told **once per stop**. A session can drop off the Needs you list and come back
 with nothing about it changed, for example when a suggested nudge expires and is suggested again.
 Its bell row comes back, but nothing is pushed again until the session has done something new or
@@ -106,6 +110,30 @@ The row says what kind of stop it is (*Asks you to choose*, *Waiting for your ap
 a question*, *Stopped — take a look*). That text is fixed and never written by a model. Turn the
 whole thing off in Settings → Session review → *Notify me when a session needs me*. Doing so takes
 back any that are open. Sessions inside a mission are announced by mission control, as before.
+
+## Toasts: what's new while BattleLab is open
+
+A notification that arrives while BattleLab is open shows for a moment as a **toast**: top right
+under the bell on a computer, full width under the top bar on a phone, and always below a session's
+own header row, so its buttons stay reachable. After 8 seconds (30 for a
+decision) it slides into the bell, where it stays unread. Hovering or focusing a toast holds it;
+✕ sends it into the bell at once, and **Open ›** goes to the session. Opening the bell clears every
+toast. A toast never marks anything read and never takes the keyboard focus.
+
+- **A decision** carries the session's request on the toast: what the agent wants to do, the folder,
+  the risk line, and the one-time choices (**Approve once** / **Deny**, or a single question's
+  options). It's the same decision as the one in the session. "Always" grants and "stop the turn"
+  are only offered in the session itself, with the full card. The buttons appear once BattleLab
+  has checked the request is still open. If someone answered first, the toast says **Already
+  answered**. If BattleLab can't tell whether your answer arrived, it says **Outcome unknown — Open to
+  check** and never sends it again on its own.
+- **A paired instance's session** works the same way, at the **send** level only, through the
+  shared session's own answer path.
+- **Two at a time** on a computer, one on a phone. Anything more is counted as "+N more in the
+  bell" and only shows in the bell.
+- **When you open BattleLab**, what arrived while it was closed is **one** summary toast
+  ("Decisions waiting for you: 3 · Updates: 2"), never one toast each. This browser remembers which
+  notifications it has already shown, so a reload doesn't show them again.
 
 ## A paired instance: shares, requests and notes
 

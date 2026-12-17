@@ -39,7 +39,13 @@ for (const theme of ["dark", "light"]) {
     await before(page, FIRST, response);
     await expect(activity).toHaveAttribute("open", "");
     await expect(approval).toBeFocused();
-    await before(page, "Approve once", FIRST);
+    // #2668: the approval itself is pinned in the dock below the conversation; its place in the turn
+    // is the decision marker, and that still comes before the acknowledged addition.
+    await expect(page.getByTestId("structured-question-dock").getByRole("button", { name: "Approve once", exact: true })).toBeVisible();
+    await expect.poll(() => page.getByTestId("structured-decision-marker").evaluate((marker, text) => {
+      const next = [...document.querySelectorAll("div, p")].find((node) => node.textContent === text);
+      return !!next && !!(marker.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }, FIRST)).toBe(true);
     await expect(messageTime).toHaveAttribute("datetime", submitted!);
     await expect(replyTime).toHaveAttribute("datetime", started!);
     await expect(page.getByTestId("structured-working")).toHaveCount(1);

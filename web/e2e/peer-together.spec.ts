@@ -551,6 +551,33 @@ test("a Send peer answers once or rejects; the widening option cannot be activat
   await neverAgain(page, () => calls().length, 1);
 });
 
+// #2668 P2: a shared session's pending decision stays at the bottom, above the composer, however
+// long the conversation and wherever it is scrolled: it lives in the pane's foot, never in the log.
+test("a peer's pending decision stays in view above the composer while a long conversation scrolls", async ({ page }) => {
+  const long = Array.from({ length: 14 }, (_, i) =>
+    turn(`cccccccc-0000-4000-8000-${String(i).padStart(12, "0")}`, `Earlier question ${i}`, "A long earlier answer.\n\n".repeat(6)),
+  );
+  await peerSetup(page, "send", (_f, c) => {
+    c.turns = [...long, ...RENDER_TURNS];
+    c.pending = [command({ choices: ["approve", "reject"] })];
+  });
+  const pane = await openPane(page);
+  const card = pane.getByTestId("peer-decision");
+  await expect(card).toBeVisible();
+  // Read the conversation from the top: every scrolling ancestor of its first turn goes up.
+  await pane.getByText("Earlier question 0").evaluate((el) => {
+    for (let n: HTMLElement | null = el as HTMLElement; n; n = n.parentElement) n.scrollTop = 0;
+  });
+  await expect(pane.getByText("Earlier question 0")).toBeInViewport();
+  await expect(card.locator('[data-choice="approve"]')).toBeInViewport();
+  // In the foot, not in the conversation: below the log's last turn, above the composer.
+  const box = (await card.boundingBox())!;
+  const composer = pane.getByRole("textbox").last();
+  if (await composer.count()) {
+    expect(box.y + box.height).toBeLessThanOrEqual((await composer.boundingBox())!.y + 1);
+  }
+});
+
 test("a View or Suggest peer's card has no control; the owner's card says a peer may answer", async ({ page }) => {
   await peerSetup(page, "view", (_f, c) => {
     // Whatever a peer's projection claims, a view grant answers nothing.

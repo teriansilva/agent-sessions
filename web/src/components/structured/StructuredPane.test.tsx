@@ -16,6 +16,10 @@ import type {
 } from "../../types/api";
 import { RuntimeGate } from "../terminal/RuntimeGate";
 import { StructuredPane } from "./StructuredPane";
+import { QuestionDock } from "./QuestionDock";
+import { DecisionDock, QuestionDockTarget } from "./questionDockContext";
+import { useDecisionDock } from "./useDecisionDock";
+import { useState } from "react";
 
 vi.mock("../../lib/api", async () => {
   const actual = await vi.importActual<typeof import("../../lib/api")>("../../lib/api");
@@ -1882,6 +1886,52 @@ test("focusTurn answers that turn's tool request through the session's own decid
   const [sessionKey, body] = vi.mocked(api.structuredDecide).mock.calls[0];
   expect(sessionKey).toBe(KEY);
   expect(body).toMatchObject({ request_id: "7", turn_id: mine.turn_id, decision: "approve" });
+});
+
+/** A host with its own dock (a room, #2668 P2) around an embedded one-turn pane. */
+function HostWithDock({ turnId }: { turnId: string }) {
+  const dock = useDecisionDock();
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  return (
+    <MemoryRouter>
+      <DecisionDock.Provider value={dock}>
+        <QuestionDockTarget.Provider value={el}>
+          <div data-testid="host-feed">
+            <StructuredPane engine="codex-api" id={ID} focusTurn={turnId} />
+          </div>
+        </QuestionDockTarget.Provider>
+      </DecisionDock.Provider>
+      <div data-testid="host-dock-slot">
+        <QuestionDock dock={dock} dockRef={setEl} />
+      </div>
+    </MemoryRouter>
+  );
+}
+
+test("#2668: inside a host's dock, an embedded turn's request lands in THAT dock; the pane mounts none", async () => {
+  const mine = turn({ state: "awaiting_approval", reply: "" });
+  vi.mocked(api.structuredSnapshot).mockResolvedValue(
+    snap({
+      state: "awaiting_approval",
+      active_turn: mine.turn_id,
+      turns: [mine],
+      pending_requests: [
+        { request_id: "7", turn_id: mine.turn_id, kind: "command", choices: ["approve", "reject"], payload: { command: "ls" } },
+      ],
+    }),
+  );
+  vi.mocked(api.structuredDecide).mockResolvedValue({});
+  render(<HostWithDock turnId={mine.turn_id} />);
+  const slot = screen.getByTestId("host-dock-slot");
+  const approve = await within(slot).findByRole("button", { name: "Approve once" });
+  // One dock on the page: the host's. The turn keeps only its marker.
+  expect(screen.getAllByTestId("structured-question-dock")).toHaveLength(1);
+  const embed = within(screen.getByTestId("host-feed")).getByTestId("structured-embed");
+  expect(within(embed).getByTestId("structured-decision-marker")).toBeInTheDocument();
+  expect(within(embed).queryByTestId("structured-request")).toBeNull();
+  await userEvent.click(approve);
+  await waitFor(() => expect(api.structuredDecide).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(api.structuredDecide).mock.calls[0][1]).toMatchObject({ request_id: "7", decision: "approve" });
 });
 
 test("focusTurn offers no answer for a request that belongs to another turn", async () => {

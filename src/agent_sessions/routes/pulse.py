@@ -419,6 +419,42 @@ def in_scope_cards(cards: list[dict]) -> list[dict]:
     ]
 
 
+#: The longest a bell read waits for a change (#2668 P3), and how often it looks meanwhile.
+NOTIFY_WAIT_MAX_S = 25.0
+NOTIFY_WAIT_STEP_S = 0.25
+
+
+def live_api_requests(strict: bool = False) -> tuple[dict[str, dict], set[str]]:
+    """The open requests of every LIVE API session (#2668 P3), read from its own journal:
+    ``({session key: {"kind", "since"}}, {keys that could not be read})``.
+
+    Only sessions whose worker runs can hold an open request, so this reads at most one snapshot
+    per running worker. An unreadable one is reported, not dropped: the sync keeps its open
+    episode (unknown is not "nobody") without refusing every other session's."""
+    from .. import mission_observe, native_questions, native_runtime
+
+    found: dict[str, dict] = {}
+    unknown: set[str] = set()
+    for key in sorted(native_runtime.running_session_keys()):
+        engine_id, _, native_id = key.partition(":")
+        try:
+            snap = native_runtime._snapshot_sync(engine_id, native_id, False)
+        except Exception:  # noqa: BLE001 — any failure is "could not read"
+            if strict:
+                unknown.add(key)
+            log.debug("needs-you: the API session %s could not be read", key, exc_info=True)
+            continue
+        requests = [r for r in snap.get("pending_requests") or () if isinstance(r, dict)]
+        if not requests:
+            continue
+        asks = all(str(r.get("kind") or "") == native_questions.ASK_TOOL for r in requests)
+        found[key] = {
+            "kind": "question" if asks else "approval",
+            "since": mission_observe.api_facts(snap)["last_turn_at"],
+        }
+    return found, unknown
+
+
 def build_needs_you(
     wd: int, *, engine: str | None = None, project: str | None = None, strict: bool = False
 ) -> dict:
@@ -476,6 +512,8 @@ def build_needs_you(
     # strict read takes it under the writers' lock and FAILS on an unreadable map: "no aliases"
     # would detach a placeholder-keyed report from its card, and the sync would retract it.
     aliases = snapshot[1] if snapshot is not None else metadata.load_aliases()
+    # Open requests of live API sessions (#2668 P3), by PHYSICAL key like the reports.
+    api_by_phys, api_unknown = live_api_requests(strict)
     reporting = {
         phys
         for phys, r in current_reports.items()
@@ -487,7 +525,9 @@ def build_needs_you(
     # The same holds for an agent's report asking for the Commander (#1882).
     in_window = {c["id"] for c in cards}
     wanted = {str(a.get("session_id") or "") for a in pending} - in_window
-    wanted_phys = reporting - {engines.physical_key(c["id"], aliases) for c in cards}
+    wanted_phys = (reporting | set(api_by_phys) | api_unknown) - {
+        engines.physical_key(c["id"], aliases) for c in cards
+    }
     if wanted or wanted_phys:
         try:
             full = (
@@ -532,7 +572,10 @@ def build_needs_you(
         reports=_reports_by_card(cards, current_reports, aliases),
         suppressed_reports={k: v["report_id"] for k, v in dismissed.items()},
         suppressed_actions={k: v["action_ids"] for k, v in dismissed.items()},
+        api_requests=_by_card(cards, api_by_phys, aliases),
     )
+    # Cards whose live API session could not be read: the sync keeps their open episodes.
+    out["api_unknown"] = sorted(_by_card(cards, {k: {} for k in api_unknown}, aliases))
     for row in out["rows"]:
         if row.get("report") is not None:
             try:
@@ -543,6 +586,23 @@ def build_needs_you(
                 row, stored, aliases, snapshot[0] if snapshot is not None else None
             )
     out["window_days"] = wd
+    return out
+
+
+def _by_card(
+    cards: list[dict], by_phys: dict[str, dict], aliases: dict[str, str] | None
+) -> dict[str, dict]:
+    """``card id -> by_phys[its physical key]``, through the caller's alias snapshot."""
+    if not by_phys:
+        return {}
+    out: dict[str, dict] = {}
+    for c in cards:
+        try:
+            phys = engines.physical_key(c["id"], aliases)
+        except Exception:  # noqa: BLE001, S112 — an unresolvable key has nothing here
+            continue
+        if phys in by_phys:
+            out[c["id"]] = by_phys[phys]
     return out
 
 
@@ -1527,8 +1587,31 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         return hq_dispatch.join_listing(notifications.listing())
 
     @app.get("/api/pulse/notifications")
-    async def get_notifications(_: str = Depends(logged_in)) -> JSONResponse:
-        return JSONResponse(await asyncio.to_thread(_bell))
+    async def get_notifications(
+        request: Request,
+        wait: float | None = None,
+        since: str | None = None,
+        _: str = Depends(logged_in),
+    ) -> JSONResponse:
+        """The bell. With ``wait`` and the ``since`` version of the last answer (#2668 P3), it
+        answers as soon as the store changes, or after ``wait`` seconds (at most
+        `NOTIFY_WAIT_MAX_S`) with no change. The version is taken BEFORE the read, so a write
+        landing between the two makes the next wait return at once instead of missing it. The
+        body's ``version`` tells the client this server waits; without it (an older server) the
+        client keeps its interval poll."""
+        if wait is not None and since:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + min(max(wait, 0.0), NOTIFY_WAIT_MAX_S)
+            while (
+                notifications.store_version() == since
+                and loop.time() < deadline
+                and not await request.is_disconnected()
+            ):
+                await asyncio.sleep(NOTIFY_WAIT_STEP_S)
+        version = notifications.store_version()
+        body = await asyncio.to_thread(_bell)
+        body["version"] = version
+        return JSONResponse(body)
 
     @app.post("/api/pulse/notifications/read")
     async def mark_notifications_read(
