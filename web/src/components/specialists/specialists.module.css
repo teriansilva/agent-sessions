@@ -262,3 +262,71 @@
   padding: 0;
   border: 0;
 }
+
+/* ---- scope (#2715): two switches, a grid of allowed servers / tool classes, one summary ---- */
+.scopeToggle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  font-size: var(--fs-row);
+  color: var(--text-1);
+}
+.scopeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--sp-1) var(--sp-3);
+}
+.scopeItem {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  font-size: var(--fs-row);
+  color: var(--text-1);
+  min-width: 0;
+}
+.scopeItem span {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.scopeItem small {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.scopeItem code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+}
+.scopeMode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.scopeModeOn,
+.scopeModeOff {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  font-size: var(--fs-row);
+  color: var(--text-1);
+}
+.scopeModeOn {
+  border-color: var(--accent);
+}
+.scopeSummary {
+  margin: 0;
+  padding: var(--sp-2);
+  border-left: 2px solid var(--accent);
+  background: var(--bg-2);
+  font-size: var(--fs-meta);
+  color: var(--text-1);
+}

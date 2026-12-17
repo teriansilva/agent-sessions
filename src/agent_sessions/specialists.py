@@ -8,7 +8,8 @@ what a version may contain. It names no engine: what an agent can do is asked of
 * **Strict on write.** A draft names exactly the fields below. Unknown fields, a skill missing
   from the library or changed since it was loaded, an agent that cannot start, a model the agent
   does not offer, and skills on an agent with no tool channel are each refused, and nothing is
-  written.
+  written. An optional ``scope`` (#2715, `specialist_scope`) must be well formed, name only
+  servers the Library has now (or BattleLab's own), and run on an agent that can enforce it.
 * **Canonical at write.** An alias is stored as the model id it names, so a grade (derived at
   read through ``model_grades``) and a later launch both see one id.
 * ``check_draft`` may ask an API client's CLI for its model list: call it OFF the event loop.
@@ -19,10 +20,13 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from . import engines, model_choice, model_grades
+from . import engines, model_choice, model_grades, specialist_scope
 from .playbooks.schema import SKILL_REF_RE
 
 FIELDS = ("title", "summary", "skills", "engine", "model", "effort", "capacity")
+#: Optional fields (#2715): absent from a draft and from the stored body when not set, so every
+#: version saved before them keeps its exact shape.
+OPTIONAL_FIELDS = ("scope",)
 TITLE_MAX = 60
 SUMMARY_MAX = 280
 SKILLS_MAX = 12
@@ -181,11 +185,53 @@ def runnable_here(*, has_skills: bool) -> bool:
     return False
 
 
-def check_draft(draft: object, *, library: dict[str, str] | None = None) -> dict:
-    """The version body a draft becomes, or `DraftRefused`. Off the loop (it may ask a CLI)."""
+def registry_names() -> set[str] | None:
+    """The Library's MCP server names now, or None when the registry can't be read."""
+    from . import mcp_registry
+
+    try:
+        return {s["name"] for s in mcp_registry.list_servers()}
+    except Exception:  # noqa: BLE001 — an unreadable registry refuses the scope, never guesses
+        return None
+
+
+def _scope(value: object, engine: str, names: set[str] | None) -> dict | None:
+    """The canonical scope (#2715), or `DraftRefused`: well formed, every named server in the
+    Library now (or one of BattleLab's own), and an agent that can enforce it."""
+    try:
+        scope = specialist_scope.check(value)
+    except specialist_scope.ScopeRefused as e:
+        raise DraftRefused(e.detail) from None
+    if scope is None:
+        return None
+    unknown = [
+        n
+        for n in scope.get("mcp_servers", [])
+        if n not in specialist_scope.BUILTIN_SERVERS and (names is None or n not in names)
+    ]
+    if unknown and names is None:
+        raise DraftRefused("the MCP server list can't be read now: try again")
+    if unknown:
+        raise DraftRefused(f"no MCP server named {', '.join(unknown)} in your Library")
+    manifest = getattr(engines.get(engine), "manifest", None)
+    try:
+        specialist_scope.require(scope, getattr(manifest, "tools_mcp", None), engine)
+    except specialist_scope.ScopeRefused as e:
+        raise DraftRefused(f"{e.detail}: choose an agent that can, or remove the scope") from None
+    return scope
+
+
+def check_draft(
+    draft: object,
+    *,
+    library: dict[str, str] | None = None,
+    servers: set[str] | None = None,
+) -> dict:
+    """The version body a draft becomes, or `DraftRefused`. Off the loop (it may ask a CLI).
+    ``servers``: the Library's MCP server names, read here when not given."""
     if not isinstance(draft, dict):
         raise DraftRefused("expected a specialist object")
-    unknown = set(draft) - set(FIELDS)
+    unknown = set(draft) - set(FIELDS) - set(OPTIONAL_FIELDS)
     if unknown:
         raise DraftRefused(f"unknown field(s): {', '.join(sorted(unknown))}")
     missing = [f for f in FIELDS if f not in draft]
@@ -198,7 +244,7 @@ def check_draft(draft: object, *, library: dict[str, str] | None = None) -> dict
         raise DraftRefused(f"capacity must be {CAPACITY_MIN}…{CAPACITY_MAX}")
     skills = _skills(draft["skills"], library if library is not None else library_revisions())
     engine, model, effort = _runs_on(draft["engine"], draft["model"], draft["effort"], bool(skills))
-    return {
+    body = {
         "title": title,
         "summary": summary,
         "skills": skills,
@@ -207,3 +253,10 @@ def check_draft(draft: object, *, library: dict[str, str] | None = None) -> dict
         "effort": effort,
         "capacity": cap,
     }
+    raw_scope = draft.get("scope")
+    if raw_scope is not None:
+        names = servers if servers is not None else registry_names()
+        scope = _scope(raw_scope, engine, names)
+        if scope is not None:
+            body["scope"] = scope
+    return body

@@ -186,3 +186,39 @@ test("#2567: Session is the first tab and renders the body the pane hands it", (
   expect(screen.getByTestId("session-body")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Close properties" })).toBeInTheDocument();
 });
+
+test("#2715: a scoped specialist's session shows its MCP servers and built-in tools", () => {
+  render(
+    <ApiRail
+      snap={{
+        ...snap({ environment: null, counts: COUNTS }),
+        specialist: {
+          id: "reviewer",
+          version: 3,
+          title: "Reviewer",
+          scope: { mcp_servers: ["forgejo", "battlelab_hq"], tools: { allow: ["file_read"] } },
+        },
+      }}
+      mode="dock"
+      width={340}
+      tab="tools"
+      onTab={() => {}}
+      onClose={() => {}}
+      session={null}
+    />,
+  );
+  const block = screen.getByTestId("api-rail-scope");
+  expect(block).toHaveTextContent("Reviewer · v3");
+  expect(screen.getByTestId("api-rail-scope-mcp")).toHaveTextContent("forgejo, battlelab_hq");
+  expect(screen.getByTestId("api-rail-scope-tools")).toHaveTextContent("Read files");
+  expect(screen.getByTestId("api-rail-scope-off")).toHaveTextContent(
+    "Shell, Write files, Web, Subagents",
+  );
+  // Never worded as a read-only or sandbox guarantee.
+  expect(block.textContent).not.toMatch(/read-only|sandbox/i);
+});
+
+test("#2715: an unscoped specialist or a plain session shows no scope block", () => {
+  rail({ environment: null, counts: COUNTS }, "tools");
+  expect(screen.queryByTestId("api-rail-scope")).toBeNull();
+});

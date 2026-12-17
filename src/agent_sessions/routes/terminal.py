@@ -1167,6 +1167,9 @@ def register(
                         project_servers=mcp_registry.launch_servers(
                             secrets_broker.project_for(transcript_key, cwd), capability
                         ),
+                        # A specialist's scope (#2715), new or relaunched: its servers and
+                        # tools only, or refused (4422) when this agent can't enforce it.
+                        scope=claim.scope if claim is not None else None,
                     )
                     # …and the report capability's id in the agent's OWN environment, which its
                     # dtach master inherits: a bind reads it back from the kernel to prove the

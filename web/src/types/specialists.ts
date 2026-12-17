@@ -1,12 +1,27 @@
 /** The specialist pool (#1693, #1613 P3). A specialist is a job: title, skills, a preselected engine,
  *  model and effort, and a capacity. Versions are immutable; the grade is derived from the model
  *  through the operator's model→grade map, never typed. */
+import type { CLASS_LABEL } from "../components/specialists/scope";
+
 export type Grade = "fast" | "strong" | "frontier";
 
 export interface SpecialistSkill {
   id: string;
   /** The skills library revision the version pins. */
   revision: string;
+}
+
+/** A built-in tool class a scope allows or blocks (#2715): the keys of `CLASS_LABEL`, which are
+ *  the server's wire names. Kept there, once, so the names are never repeated as bare strings. */
+export type ToolClass = keyof typeof CLASS_LABEL;
+
+/** A specialist's scope (#2715): which MCP servers and which of its agent's built-in tool classes
+ *  a launch gets. Optional; absent = unrestricted. Capability selection, not a sandbox. */
+export interface SpecialistScope {
+  /** Allowlist of MCP server names (registry names and BattleLab's own). Absent = not limited. */
+  mcp_servers?: string[];
+  /** Exactly one of allow / deny over the tool classes. Absent = not limited. */
+  tools?: { allow: ToolClass[] } | { deny: ToolClass[] };
 }
 
 export interface SpecialistVersion {
@@ -18,6 +33,7 @@ export interface SpecialistVersion {
   model: string;
   effort: string | null;
   capacity: number;
+  scope?: SpecialistScope;
   created_at: number;
 }
 
@@ -63,6 +79,12 @@ export interface SpecialistList {
    *  (`min(reserved, max_instances)`). */
   reserved_automations?: number;
   reserved_effective?: number;
+  /** What a scope may name, and which `tools.mcp` kinds enforce one (#2715). */
+  scope?: {
+    classes: ToolClass[];
+    builtin_servers: string[];
+    enforcing_kinds: string[];
+  };
 }
 
 export interface SpecialistDetail extends Specialist {
@@ -77,4 +99,5 @@ export interface SpecialistDraft {
   model: string;
   effort: string | null;
   capacity: number;
+  scope?: SpecialistScope;
 }

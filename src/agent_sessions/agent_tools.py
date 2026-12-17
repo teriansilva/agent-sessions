@@ -37,7 +37,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import memory
+from . import memory, specialist_scope
 from .plugins import kinds
 
 log = logging.getLogger(__name__)
@@ -539,6 +539,12 @@ class SkillsRefused(ValueError):
     """A launch bound to skills that cannot carry them. Refused, never launched without them."""
 
 
+class ScopeRefused(SkillsRefused):
+    """A launch bound to a specialist's scope (#2715) that its agent cannot enforce: refused at
+    the same seams, the same way, never launched unconfined. A backstop — the slot was already
+    refused by `specialist_launch` before anything was reserved."""
+
+
 def terminal_launch(
     manifest,
     memory_env: Mapping[str, str] | None,
@@ -550,8 +556,14 @@ def terminal_launch(
     shelf_env: Mapping[str, str] | None = None,
     artifacts_env: Mapping[str, str] | None = None,
     project_servers: Sequence[Server] = (),
+    scope: Mapping | None = None,
 ) -> McpLaunch:
     """What a terminal LAUNCH or an unattended dispatch adds for BattleLab's tools, or `NONE`.
+
+    ``scope`` (#2715): a specialist's, from its launch claim. The servers are narrowed to its
+    allowlist (the skills tool always kept) and its tool flags added; with an MCP allowlist the
+    launch is strict even when no server survives. An agent that can't enforce it raises
+    `ScopeRefused`.
 
     ``base_env`` is the environment the agent will otherwise get (a config variable is merged
     into it, never replaced). The memory tool is best-effort (memory still reaches the agent as
@@ -559,6 +571,10 @@ def terminal_launch(
     carry raises `SkillsRefused`, so a specialist never starts without the skills it was saved
     with."""
     kind = mcp_kind(manifest)
+    try:
+        specialist_scope.require(scope, kind)
+    except specialist_scope.ScopeRefused as exc:
+        raise ScopeRefused(exc.detail) from None
     try:
         skills = skills_server(skills_bundle)
     except ValueError as exc:
@@ -580,6 +596,23 @@ def terminal_launch(
     # Project MCP servers (#2163, `mcp_registry.launch_servers`), after BattleLab's own: their
     # names can never be BattleLab's (`battlelab_` is reserved), so no entry replaces another.
     servers += [s for s in project_servers if s.name not in {x.name for x in servers}]
+    # A specialist's scope narrows, never adds (#2715).
+    servers = specialist_scope.filter_servers(servers, scope)
+    if kind == CLAUDE_FLAG and scope:
+        # Enforced even with no server left: `--strict-mcp-config` with an EMPTY config shuts
+        # out the agent's own servers too. Every flag takes values, so `--mcp-config` stays last.
+        config = (
+            ("--mcp-config", claude_mcp_config(servers))
+            if servers or specialist_scope.strict_mcp(scope)
+            else ()
+        )
+        return McpLaunch(
+            suffix=(
+                *claude_add_dirs(secrets_env),
+                *specialist_scope.claude_flags(scope),
+                *config,
+            )
+        )
     if kind is None or not servers:
         return NONE
     if kind == CLAUDE_FLAG:

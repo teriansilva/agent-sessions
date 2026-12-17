@@ -128,9 +128,15 @@ async function backend(
         live_total: list === "empty" ? 0 : 3,
         reserved_automations: poolReserve,
         reserved_effective: Math.min(poolReserve, poolLimit),
+        scope: {
+          classes: ["shell", "file_read", "file_write", "web", "subagents"],
+          builtin_servers: ["battlelab_memory", "battlelab_secrets", "battlelab_hq", "battlelab_shelf", "battlelab_artifacts"],
+          enforcing_kinds: ["claude-mcp-config-flag"],
+        },
       },
     });
   });
+  await page.route(/\/api\/mcp\/servers$/, (r) => r.fulfill({ json: { servers: [{ id: "m1", name: "forgejo" }] } }));
   // The server's side of the revision fence: every write bumps the revision, and a write that
   // carries a stale one is a 409, exactly as `specialists_store` answers.
   let cur = { ...SPECIALIST, versions: [] as unknown[] };
@@ -278,6 +284,45 @@ test("skills on an agent with no tool channel are refused before Save; a capable
       capacity: 2,
     },
   ]);
+});
+
+test("a scope keeps a specialist to one MCP server and HQ with no built-in tools; an agent that can't enforce it is refused before Save (#2715)", async ({ page }) => {
+  // Agents chosen by what the roster says their tool channel is: only Claude's enforces a scope.
+  const enforcing = AGENTS.find((e) => e.runtime === "pty" && e.tools?.mcp === "claude-mcp-config-flag" && (e.model_select?.offered?.length ?? 0) > 0)!;
+  const other = AGENTS.find((e) => e.runtime === "pty" && e.tools?.mcp && e.tools.mcp !== "claude-mcp-config-flag" && (e.model_select?.offered?.length ?? 0) > 0)!;
+  const posts: unknown[] = [];
+  await backend(page, { posts });
+  await page.goto(SPECIALIST_NEW_PATH);
+  await page.getByRole("button", { name: /Intern/ }).click();
+  await page.getByRole("combobox", { name: "Agent" }).selectOption(enforcing.id);
+  await page.getByRole("combobox", { name: "Model" }).selectOption(enforcing.model_select!.offered![0].id);
+  await expect(page.getByTestId("scope-summary")).toContainText("Unrestricted");
+
+  await page.getByTestId("scope-limit-mcp").check();
+  await page.getByTestId("scope-server-forgejo").check();
+  await page.getByTestId("scope-server-battlelab_hq").check();
+  await page.getByTestId("scope-limit-tools").check();
+  for (const c of ["shell", "file_read", "file_write", "web", "subagents"]) await page.getByTestId(`scope-class-${c}`).uncheck();
+  await expect(page.getByTestId("scope-summary")).toContainText("forgejo, battlelab_hq");
+  await expect(page.getByTestId("scope-summary")).toContainText("no built-in tools");
+  for (const id of ["scope-limit-mcp", "scope-server-forgejo", "scope-class-shell"]) {
+    const box = (await page.getByTestId(id).locator("xpath=..").boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  }
+  await noHorizontalOverflow(page.getByTestId("specialist-editor"));
+
+  const create = page.getByRole("button", { name: "Create specialist" });
+  await page.getByRole("combobox", { name: "Agent" }).selectOption(other.id);
+  await expect(page.getByTestId("scope-refused")).toBeVisible();
+  await expect(create).toBeDisabled();
+
+  await page.getByRole("combobox", { name: "Agent" }).selectOption(enforcing.id);
+  await page.getByRole("combobox", { name: "Model" }).selectOption(enforcing.model_select!.offered![0].id);
+  await expect(page.getByTestId("scope-refused")).toHaveCount(0);
+  await create.click();
+  await expect(page).toHaveURL(new RegExp(`${specialistPath("new-one")}$`));
+  expect(posts).toHaveLength(1);
+  expect((posts[0] as { scope: unknown }).scope).toEqual({ mcp_servers: ["battlelab_hq", "forgejo"], tools: { allow: [] } });
 });
 
 test("an edit re-pins an outdated skill to the library's current revision and saves a new version", async ({ page }) => {

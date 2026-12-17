@@ -25,7 +25,7 @@ import logging
 import time
 from dataclasses import dataclass
 
-from . import model_grades, skill_bundles, specialist_capacity
+from . import model_grades, skill_bundles, specialist_capacity, specialist_scope
 from . import specialists_store as store
 
 log = logging.getLogger("agent_sessions.specialist_launch")
@@ -46,12 +46,19 @@ class Refused(Exception):
     needs could not answer right now, so nothing was decided about it."""
 
     def __init__(
-        self, detail: str, *, capacity: str | None = None, transient: bool = False
+        self,
+        detail: str,
+        *,
+        capacity: str | None = None,
+        transient: bool = False,
+        code: str | None = None,
     ) -> None:
         super().__init__(detail)
         self.detail = detail
         self.capacity = capacity
         self.transient = transient
+        #: A closed code where one applies: ``scope_unenforceable`` (#2715).
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -69,6 +76,9 @@ class Claim:
     #: The reservation's ``rev`` as this attempt took (or renewed) it: its equipment is issued at
     #: exactly this ``rev`` (#1951), so a slot changed since issues nothing.
     rev: int | None = None
+    #: The version's scope (#2715, `specialist_scope`), or None: unconfined. Every launch seam
+    #: hands it to its agent's flags; an agent that can't enforce it never got this far.
+    scope: dict | None = None
 
 
 def parse(raw_id: object, raw_version: object) -> tuple[str, int] | None:
@@ -91,11 +101,29 @@ def parse(raw_id: object, raw_version: object) -> tuple[str, int] | None:
 
 def _version(sid: str, n: int) -> dict:
     try:
-        return store.version(sid, n)
+        v = store.version(sid, n)
     except store.NotFound:
         raise Refused("this specialist version no longer exists") from None
     except store.StoreError as exc:
         raise Refused(str(exc), transient=exc.transient) from None
+    _enforceable(v)
+    return v
+
+
+def _enforceable(v: dict) -> None:
+    """#2715, fail closed: a version with a scope runs only on an agent whose manifest's
+    ``tools.mcp`` kind can enforce it — checked here, before any slot is taken or anything
+    spawns, at every seam (each one reads its version through `_version`)."""
+    scope = v.get("scope")
+    if not scope:
+        return
+    from . import engines
+
+    manifest = getattr(engines.get(v["engine"]), "manifest", None)
+    try:
+        specialist_scope.require(scope, getattr(manifest, "tools_mcp", None), v["engine"])
+    except specialist_scope.ScopeRefused as exc:
+        raise Refused(exc.detail, code=exc.code) from None
 
 
 def for_new(engine: str, session_key: str, sid: str, n: int, *, model: str | None) -> Claim:
@@ -183,7 +211,7 @@ def for_generation(
             except BaseException:
                 abandon(claim)
                 raise
-            return Claim(rid, session_key, sid, n, owner, bundle, rev)
+            return Claim(rid, session_key, sid, n, owner, bundle, rev, v.get("scope"))
     return _take(binding["id"], binding["version"], session_key, v, origin=origin)
 
 
@@ -245,7 +273,9 @@ def _take(
     except BaseException:
         abandon(claim)
         raise
-    return Claim(claim.reservation_id, claim.session_key, sid, n, owner, bundle, r["rev"])
+    return Claim(
+        claim.reservation_id, claim.session_key, sid, n, owner, bundle, r["rev"], v.get("scope")
+    )
 
 
 def _bundle(rid: str, skills: list[dict]) -> str | None:

@@ -21,7 +21,7 @@ import re
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import model_grades, specialists
+from .. import model_grades, specialist_scope, specialists
 from .. import specialists_store as store
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -127,6 +127,13 @@ def _list() -> dict:
         "reserved_automations": specialist_capacity.reserved_automations(),
         "reserved_effective": specialist_capacity.reserved_effective(limit),
         "live_total": total,
+        # What a scope may name, and which `tools.mcp` kinds enforce one (#2715): the editor
+        # asks this and the roster's kinds, and names no agent.
+        "scope": {
+            "classes": list(specialist_scope.CLASSES),
+            "builtin_servers": list(specialist_scope.BUILTIN_SERVERS),
+            "enforcing_kinds": sorted(specialist_scope.ENFORCING_KINDS),
+        },
     }
 
 

@@ -12,6 +12,7 @@ import { SharedMark } from "../librarySharing/SharedMark";
 import { CardExport, Count, Dot, LibraryCard } from "../library/LibraryCard";
 import lib from "../library/library.module.css";
 import { GRADE_LABEL } from "./grades";
+import { hasScope, scopeSummary } from "./scope";
 import buttons from "../ui/actionButton.module.css";
 
 export function SpecialistCard({
@@ -53,7 +54,23 @@ export function SpecialistCard({
       title={v.title}
       kind="Specialist"
       version={String(v.version)}
-      badges={specialist.archived ? <span className={lib.grade}>Archived</span> : undefined}
+      badges={
+        specialist.archived || hasScope(v.scope) ? (
+          <>
+            {specialist.archived && <span className={lib.grade}>Archived</span>}
+            {/* #2715: its launches get only the servers and built-in tools its scope names. */}
+            {hasScope(v.scope) && (
+              <span
+                className={lib.grade}
+                title={scopeSummary(v.scope)}
+                data-testid="specialist-scoped"
+              >
+                Scoped
+              </span>
+            )}
+          </>
+        ) : undefined
+      }
       source={sharedBy !== undefined ? "shared" : imported ? "imported" : "local"}
       summary={v.summary || "No summary."}
       meta={[

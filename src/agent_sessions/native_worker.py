@@ -462,11 +462,35 @@ def hq_environment(config: dict) -> dict[str, str]:
     return dict(value)
 
 
+def scope_of(config: dict) -> dict | None:
+    """This generation's specialist scope (#2715), checked: None, or a canonical scope on an
+    adapter whose `tools.mcp` kind enforces it. A malformed one, or one this adapter can't
+    enforce, refuses the spawn — never launched unconfined."""
+    from . import specialist_scope
+
+    value = config.get("scope")
+    if value is None:
+        return None
+    if not specialist_scope.is_canonical(value):
+        raise WorkerError("invalid specialist scope")
+    kinds_here = kinds.API_MCP_KINDS.get(config["adapter"]) or ()
+    if not any(specialist_scope.enforceable(k) for k in kinds_here):
+        raise WorkerError(f"{specialist_scope.UNENFORCEABLE}: this agent cannot enforce it")
+    return value
+
+
 def tool_servers(config: dict) -> list:
     """Every BattleLab tool this generation carries: the memory tool (above) and, for a session
     started from a specialist (#1693), the skills tool over its launch bundle. A bundle on an
     adapter whose protocol carries no MCP server refuses the spawn: a specialist never runs
-    without the skills it was saved with."""
+    without the skills it was saved with. A specialist's scope (#2715) narrows the list to its
+    allowlist (the skills tool always kept), never adds."""
+    from . import specialist_scope
+
+    return specialist_scope.filter_servers(_tool_servers(config), scope_of(config))
+
+
+def _tool_servers(config: dict) -> list:
     out = [t for t in (memory_tool(config),) if t is not None]
     # The secrets tool (#1786) rides only where the adapter's protocol carries an MCP server; an
     # agent without one keeps the capability variables and the helper.
@@ -885,7 +909,10 @@ class Worker:
             return native_protocol.CopilotAcpCodec.argv(
                 binary, mcp_config=agent_tools.copilot_mcp_config(tools) if tools else None
             )
+        from . import specialist_scope
+
         tools = tool_servers(self.config)
+        scope = scope_of(self.config)
         return native_protocol.ClaudeCodec.argv(
             binary,
             self.native_id,
@@ -893,13 +920,23 @@ class Worker:
             model=self.config.get("model"),
             bypass=self.config.get("bypass") is True,
             effort=self.config.get("effort"),
-            mcp_config=agent_tools.claude_mcp_config(tools) if tools else None,
+            # A scope's MCP allowlist (#2715) is strict even with no server left: an EMPTY
+            # config, never none (which would let the agent's own servers load).
+            mcp_config=(
+                agent_tools.claude_mcp_config(tools)
+                if tools or specialist_scope.strict_mcp(scope)
+                else None
+            ),
             add_dirs=agent_tools.claude_add_dirs(secrets_environment(self.config)),
+            scope_flags=specialist_scope.claude_flags(scope),
         )
 
     async def spawn(self) -> None:
         if self.terminated:
             raise WorkerError("stopped before the native agent started")
+        # A specialist's scope (#2715) this adapter can't enforce refuses before anything runs,
+        # whichever adapter (the argv and MCP builders re-check it).
+        scope_of(self.config)
         guard = self.store_admission()
         try:
             # The probe runs under the same admission as the launch it configures. Its result

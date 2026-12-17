@@ -26,6 +26,7 @@ import type {
 import { Disclosure, Tabs } from "../hud/Controls";
 import { Callsign } from "../hud/Panel";
 import { Markdown } from "./Markdown";
+import { allowedClasses, CLASS_LABEL, CLASS_ORDER, hasScope } from "../specialists/scope";
 import styles from "./ApiRail.module.css";
 
 export type RailTab = "session" | "plan" | "tools";
@@ -168,6 +169,48 @@ function PlanTab({ plan }: { plan: StructuredPlan | null | undefined }) {
         </Disclosure>
       )}
     </div>
+  );
+}
+
+/** A session started from a scoped specialist (#2715): what its launches get. Built-in tools are
+ *  the agent's own; an allowed MCP server keeps its own operations, so nothing here says
+ *  "read-only". Unscoped specialists and plain sessions show nothing. */
+function ScopeBlock({ specialist }: { specialist: StructuredSnapshot["specialist"] }) {
+  const scope = specialist?.scope;
+  if (!specialist || !hasScope(scope)) return null;
+  const allowed = allowedClasses(scope);
+  const label = (list: typeof CLASS_ORDER) =>
+    list.map((c) => CLASS_LABEL[c].label).join(", ") || "None";
+  return (
+    <section aria-label="Scope" data-testid="api-rail-scope">
+      <SectionHead title="Scope" meta={`${specialist.title} · v${specialist.version}`} />
+      <ul className={styles.rows}>
+        <li className={styles.row}>
+          <span className={styles.word}>MCP servers</span>
+          <span className={styles.name} data-testid="api-rail-scope-mcp">
+            {scope.mcp_servers === undefined
+              ? "Not limited"
+              : scope.mcp_servers.length
+                ? scope.mcp_servers.join(", ")
+                : "None (its own skills only)"}
+          </span>
+        </li>
+        <li className={styles.row}>
+          <span className={styles.word}>Built-in tools</span>
+          <span className={styles.name} data-testid="api-rail-scope-tools">
+            {allowed === null ? "Not limited" : label(allowed)}
+          </span>
+        </li>
+        {allowed !== null && allowed.length < CLASS_ORDER.length && (
+          <li className={styles.row}>
+            <span className={styles.word}>Unavailable built-in tools</span>
+            <span className={styles.name} data-testid="api-rail-scope-off">
+              {label(CLASS_ORDER.filter((c) => !allowed.includes(c)))}
+            </span>
+          </li>
+        )}
+      </ul>
+    </section>
   );
 }
 
@@ -477,7 +520,10 @@ export function ApiRail({
         ) : tab === "plan" ? (
           <PlanTab plan={plan} />
         ) : (
-          <ToolsTab environment={environment} counts={counts} live={!!native?.worker} />
+          <>
+            <ScopeBlock specialist={snap?.specialist ?? null} />
+            <ToolsTab environment={environment} counts={counts} live={!!native?.worker} />
+          </>
         )}
       </div>
       <div className={styles.foot}>

@@ -517,3 +517,71 @@ def test_an_oversized_json_version_on_the_api_create_is_a_422_never_a_500(auth_c
             headers=hdr,
         )
         assert r.status_code == 422, (version, r.status_code, r.text)
+
+
+# ---- a specialist's scope (#2715) --------------------------------------------------------------
+
+_SCOPE = {"mcp_servers": ["battlelab_hq"], "tools": {"allow": ["file_read"]}}
+
+
+def _scoped(argv: list[str]) -> tuple[list[str], dict, list[str]]:
+    """The servers, `--tools` and `--disallowedTools` of one LAUNCH's agent argv."""
+    servers = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]
+    assert argv[-2] == "--mcp-config"  # every scope flag takes values: the config stays last
+    tools = argv[argv.index("--tools") + 1].split(",")
+    denied = argv[argv.index("--disallowedTools") + 1].split(",")
+    return tools, servers, denied
+
+
+@pytest.fixture
+def scoped():
+    return store.create(_body(title="Reader", skills=[_skill()], scope=_SCOPE))
+
+
+def test_a_scoped_new_session_gets_only_its_servers_and_tools(term, scoped):
+    # Memory is on, so without the scope the memory tool would ride too; the scope keeps only
+    # what it lists (battlelab_hq, not delivered here) plus its own skills.
+    pid = projects.create("repo-a", folders=[term.cwd]).id
+    memory.set_enabled(pid, True)
+    key = f"claude:{uuid.uuid4()}"
+    url = f"/ws/term/{key}?new=1&cwd={term.cwd}&specialist={scoped['id']}&specialist_version=1"
+    assert term.connect(url)[0] == 1000
+    argv = term.argvs[-1]
+    assert "--strict-mcp-config" in argv
+    tools, servers, denied = _scoped(argv)
+    assert list(servers) == [SKILLS_SERVER_NAME]
+    assert "Read" in tools and "Bash" not in tools and "WebFetch" not in tools
+    assert {"Bash", "Write", "WebFetch", "Task"} <= set(denied)
+
+
+def test_a_scoped_session_with_no_server_left_is_still_strict(term):
+    spec = store.create(_body(title="Bare", scope={"mcp_servers": []}))
+    key = f"claude:{uuid.uuid4()}"
+    url = f"/ws/term/{key}?new=1&cwd={term.cwd}&specialist={spec['id']}&specialist_version=1"
+    assert term.connect(url)[0] == 1000
+    argv = term.argvs[-1]
+    assert argv[-3:] == ["--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
+
+
+def test_resuming_a_scoped_session_re_applies_its_scope(term, scoped):
+    specialist_launch.abandon(
+        specialist_launch.for_new("claude", term.resumable, scoped["id"], 1, model=None)
+    )
+    assert term.connect(f"/ws/term/{term.resumable}")[0] == 1000
+    argv = term.argvs[-1]
+    assert "--strict-mcp-config" in argv
+    tools, servers, _ = _scoped(argv)
+    assert list(servers) == [SKILLS_SERVER_NAME] and "Bash" not in tools
+
+
+def test_a_scope_its_agent_cannot_enforce_closes_4422_and_takes_no_slot(term, scoped, monkeypatch):
+    from agent_sessions import specialist_scope
+
+    monkeypatch.setattr(specialist_scope, "ENFORCING_KINDS", frozenset())
+    key = f"claude:{uuid.uuid4()}"
+    url = f"/ws/term/{key}?new=1&cwd={term.cwd}&specialist={scoped['id']}&specialist_version=1"
+    code, reason = term.connect(url)
+    assert code == 4422 and reason.startswith("scope_unenforceable")
+    # Refused before the slot: nothing launched, nothing reserved, no bundle left.
+    assert term.launched == [] and store.active() == []
+    assert store.last_reservation([key]) is None

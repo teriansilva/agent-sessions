@@ -19,10 +19,43 @@ The pool starts empty. BattleLab creates nothing for you.
 Only agents that can load BattleLab's tools can carry skills. The agent list marks the others with
 "cannot load skills", and the editor won't save a specialist with skills on one of them.
 
+## Scope: keep a specialist to its area
+
+Under **Scope** in the editor you decide what a specialist's sessions get. Two switches, each off
+by default (off means not limited):
+
+- **Limit MCP servers**: tick the servers it may use, from your Library and BattleLab's own tools
+  (`battlelab_hq` to report to HQ, `battlelab_memory`, `battlelab_shelf` for mission deliveries,
+  `battlelab_artifacts`, `battlelab_secrets`). Everything not ticked is off, including servers the
+  agent has configured itself. Its own skills always load. Ticking a server never enables it for a
+  project: it still needs to be enabled and checked there. With nothing ticked, the specialist gets
+  no MCP server at all.
+- **Limit built-in tools**: the agent's own tools, in five groups: **Shell**, **Read files**,
+  **Write files**, **Web** and **Subagents**. Choose **Allow only the ticked** or **Block the
+  ticked**. A built-in tool BattleLab can't place in a group yet is off whenever this switch is on.
+
+The scope is part of the version: saving a change makes a new version, and sessions started from an
+older version keep its scope. It's enforced every time a session of the specialist starts: a new
+session, a reopened one, an unattended start from HQ, a mission step and a webhook session. A
+running API session shows it at the top of **Properties → Tools**.
+
+The scope picks servers and built-in tools. It doesn't change what an allowed MCP server can do,
+and it isn't a sandbox: with **Shell** allowed, a session can reach what the other groups can.
+
+Only some agents can enforce a scope (today Claude Code, in the terminal and as an API client). On
+any other agent the editor won't save a scope, and a start is refused with
+`scope_unenforceable` rather than running without it. A scoped specialist can't be exported or
+shared with a peer yet: the copy would run without its scope.
+
+Example: "only the forgejo server and HQ reports, no shell, files, web or subagents": tick
+**Limit MCP servers** with `forgejo` and `battlelab_hq`, then **Limit built-in tools** with **Allow
+only the ticked** and nothing ticked.
+
 ## The pool
 
 Each card shows the specialist's job, the agent and model it runs on with its grade, how many run
-against its capacity, and its skills. Tap anywhere on a card to open it. Filter the pool by grade,
+against its capacity, and its skills; a **Scoped** chip marks one with a scope. Tap anywhere on a
+card to open it. Filter the pool by grade,
 or choose **Archived** to see the archived ones. **Export** on a card shares that specialist (and
 the skills it pins); **Import from file** closes the grid. See [Sharing](/guide/sharing).
 

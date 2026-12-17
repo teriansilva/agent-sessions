@@ -29,7 +29,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import model_grades
+from . import model_grades, specialist_scope
 from .federation import library_ids
 from .transient import is_transient
 
@@ -373,12 +373,18 @@ def _read():
 
 #: Exactly what `specialists.check_draft` writes; any other key is a damaged row.
 _BODY_KEYS = frozenset({"title", "summary", "skills", "engine", "model", "effort", "capacity"})
+#: Optional keys (#2715): present only when set, and then in their canonical shape.
+_OPTIONAL_KEYS = frozenset({"scope"})
 
 
 def _valid_body(body: object) -> bool:
     """A stored version has exactly the shape `specialists.check_draft` writes. Anything else is a
     damaged row (a hand edit, a bad restore): refused here so no reader projects it."""
-    if not isinstance(body, dict) or set(body) != _BODY_KEYS:
+    if not isinstance(body, dict) or not _BODY_KEYS <= set(body) <= _BODY_KEYS | _OPTIONAL_KEYS:
+        return False
+    # A scope (#2715) is exactly what `specialist_scope.check` writes: a damaged one is never read
+    # as "no scope", which would launch the specialist unconfined.
+    if "scope" in body and not specialist_scope.is_canonical(body["scope"]):
         return False
     try:  # every response encodes it: a lone surrogate or a NaN would fail each later read
         json.dumps(body, ensure_ascii=False, allow_nan=False).encode()

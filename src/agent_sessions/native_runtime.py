@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -617,6 +618,30 @@ def _server_env() -> dict[str, str]:
     return keep
 
 
+def specialist_view(record: dict) -> dict | None:
+    """``{id, version, title, scope}`` of the specialist version a session was created from
+    (#2715), or None. Versions are immutable, so the read is cached per version: the snapshot
+    path asks the store once per version, never per poll. An unreadable store shows nothing."""
+    binding = (record.get("request") or {}).get("specialist")
+    if not isinstance(binding, dict):
+        return None
+    sid, n = binding.get("id"), binding.get("version")
+    if not isinstance(sid, str) or isinstance(n, bool) or not isinstance(n, int):
+        return None
+    try:
+        return dict(_specialist_version_view(sid, n))
+    except Exception:  # noqa: BLE001 — display only; a later poll asks again (not cached)
+        return None
+
+
+@functools.lru_cache(maxsize=128)
+def _specialist_version_view(sid: str, n: int) -> dict:
+    from . import specialists_store
+
+    v = specialists_store.version(sid, n)
+    return {"id": sid, "version": n, "title": v["title"], "scope": v.get("scope")}
+
+
 def _specialist_claim(record: dict, adapter: str):
     """The specialist slot for one generation of a session started from one (#1693 S4b), or None:
     the same version, renewed or re-reserved (`specialist_launch.for_generation`). Refused as a
@@ -851,6 +876,10 @@ def _launch_generation(
     if claim is not None:
         record["specialist_slot"] = {"reservation_id": claim.reservation_id, "owner": claim.owner}
         config["skills_bundle"] = claim.bundle
+        if claim.scope is not None:
+            # Its scope (#2715): the worker narrows the servers and adds the agent's flags, and
+            # refuses an adapter that can't enforce it (the claim already refused one here).
+            config["scope"] = claim.scope
         # Its EQUIPMENT (#1951 slice B), issued only now, after the reservation and its skill
         # bundle and before anything that hands equipment over: one grant set at the slot's
         # `rev`, narrowed to its project (and to an approval's pin). A refusal refuses the launch
@@ -3803,6 +3832,9 @@ def project(
         **pending_start_view(record, live_worker),
         # The generation-scoped launch view (#1505): starting / ready / failed + reason.
         "launch": launch_view(record),
+        # Started from a specialist (#2715): its version, title and scope, for the rail. Only on
+        # a specialist's session, so every other snapshot keeps its shape.
+        **({"specialist": view} if (view := specialist_view(record)) is not None else {}),
         "model_effective": model_effective,
         "model_configured": model_configured,
         "effort_configured": effort_configured,

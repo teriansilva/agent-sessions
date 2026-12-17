@@ -356,6 +356,10 @@ def _specialist_export(item_id: str) -> dict:
     if spec["archived"]:
         raise ItemRefused("it is archived; unarchive it to export it")
     cur = spec["current"]
+    if cur.get("scope") is not None:
+        # #2715: the file has no place for a scope yet, and a copy without it would run
+        # unconfined on the other side. Refused, for a share file and a peer share alike.
+        raise ItemRefused("its scope can't travel yet; a copy would run without it")
     doc = {
         "title": cur["title"],
         "summary": cur["summary"],

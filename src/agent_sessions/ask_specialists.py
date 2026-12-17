@@ -582,6 +582,10 @@ async def prepare(action: str, args: dict, *, lists: dict, app, operator) -> dic
     if stored.get("archived"):
         raise _refused("refused: it is archived; propose unarchive first, then the edit")
     before = {k: cur.get(k) for k in _fields()}
+    # A scope (#2715) is carried forward unchanged: HQ has no scope operation, and an edit that
+    # dropped it would launch the next version unconfined.
+    if cur.get("scope") is not None:
+        before["scope"] = cur["scope"]
     library = await asyncio.to_thread(_library)
     draft = dict(before)
     for k in ("title", "summary"):

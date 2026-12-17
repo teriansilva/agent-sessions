@@ -2034,3 +2034,73 @@ async def test_a_headless_child_never_inherits_the_apps_own_secrets(env, prov, r
     # The agent's own credential and the terminal variables are NOT ours to scrub.
     assert child_env["ANTHROPIC_API_KEY"] == "vendor-key-not-ours"
     assert "TERM" in child_env  # the terminal variables are not ours to scrub
+
+
+@pytest.mark.anyio
+async def test_a_SCOPED_specialist_dispatch_runs_strict_with_its_tools_only(
+    env, prov, reg, monkeypatch
+):
+    """#2715: the unattended launch hands the claim's scope to the same seam as the terminal."""
+    from agent_sessions import specialist_launch
+
+    seen = _specialist_seams(monkeypatch)
+    scope = {"mcp_servers": [], "tools": {"deny": ["shell", "web"]}}
+    monkeypatch.setattr(
+        specialist_launch,
+        "for_new",
+        lambda engine, key, sid, n, *, model: specialist_launch.Claim(
+            "r1", key, sid, n, "owner-1", None, None, scope
+        ),
+    )
+    _stub_started(monkeypatch)
+    spawned = []
+
+    class P:
+        returncode = 0
+
+        def wait(self):
+            return 0
+
+    def fake(argv, **kw):
+        spawned.append(list(argv))
+        open(argv[list(argv).index("-n") + 1], "w").close()
+        return P()
+
+    monkeypatch.setattr(headless_dispatch, "_popen", fake)
+    out = await headless_dispatch.dispatch(
+        registry=reg, engine="claude", cwd=str(env), brief="x", specialist=("researcher", 3)
+    )
+    assert out.ok is True and seen["settle"] == ["r1"]
+    [argv] = spawned
+    assert "--strict-mcp-config" in argv
+    assert argv[argv.index("--mcp-config") + 1] == '{"mcpServers": {}}'
+    tools = argv[argv.index("--tools") + 1].split(",")
+    assert "Read" in tools and "Bash" not in tools and "WebSearch" not in tools
+    assert "Bash" in argv[argv.index("--disallowedTools") + 1].split(",")
+
+
+@pytest.mark.anyio
+async def test_a_SCOPE_the_agent_cannot_enforce_launches_nothing_and_frees_the_slot(
+    env, prov, reg, monkeypatch
+):
+    from agent_sessions import specialist_launch, specialist_scope
+
+    def forbidden(*a, **kw):
+        raise AssertionError("never launched unconfined")
+
+    monkeypatch.setattr(headless_dispatch, "_popen", forbidden)
+    seen = _specialist_seams(monkeypatch)
+    monkeypatch.setattr(
+        specialist_launch,
+        "for_new",
+        lambda engine, key, sid, n, *, model: specialist_launch.Claim(
+            "r1", key, sid, n, "owner-1", None, None, {"mcp_servers": []}
+        ),
+    )
+    # The backstop at the seam (the claim refuses first in production, `test_specialist_scope`).
+    monkeypatch.setattr(specialist_scope, "ENFORCING_KINDS", frozenset())
+    out = await headless_dispatch.dispatch(
+        registry=reg, engine="claude", cwd=str(env), brief="x", specialist=("researcher", 3)
+    )
+    assert out.ok is False and out.reason.startswith("scope_unenforceable")
+    assert seen["abandon"] == ["r1"] and seen["settle"] == []

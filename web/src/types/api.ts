@@ -1,5 +1,6 @@
 // Types mirroring the existing FastAPI `/api/*` contract (backend is unchanged).
 import type { HqModelSettings, HqThinking } from "./hq";
+import type { SpecialistScope } from "./specialists";
 
 /** An engine id (#853 P4). A plain string: the roster is RUNTIME data from `/api/engines`, and
  *  the client keeps no list of its own — adding or removing an agent is a manifest, not an edit
@@ -2893,6 +2894,14 @@ export interface StructuredPresence {
 export interface StructuredSnapshot {
   session_key: string;
   revision: number;
+  /** The specialist version this session was created from (#2715), with its scope (absent:
+   *  unrestricted). Null or absent when it wasn't started from one. */
+  specialist?: {
+    id: string;
+    version: number;
+    title: string;
+    scope?: SpecialistScope | null;
+  } | null;
   event_cursor: number;
   cwd: string;
   state: StructuredTurnState | "idle" | string;

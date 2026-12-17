@@ -17,9 +17,12 @@ import type { StructuredModel } from "../../types/api";
 import type {
   SpecialistDetail,
   SpecialistDraft,
+  SpecialistList,
   SpecialistTemplate,
 } from "../../types/specialists";
 import { GRADE_HINT, GRADE_LABEL, gradeOf, useModelGrades } from "./grades";
+import { canEnforce, hasScope, normalised } from "./scope";
+import { ScopeSection } from "./ScopeSection";
 import { Archive, ArchiveRestore, Share2 } from "lucide-react";
 import { ActionBar, LibraryDetail, MoreMenu } from "../library/LibraryDetail";
 import { LibraryShareDialog } from "../librarySharing/lazySheets";
@@ -87,6 +90,9 @@ export function SpecialistEditor({ id }: { id?: string }) {
   const [capacityText, setCapacityText] = useState(String(EMPTY.capacity));
   const [loadError, setLoadError] = useState("");
   const [templates, setTemplates] = useState<SpecialistTemplate[]>([]);
+  // What a scope may name and which tool channels enforce one (#2715), from the pool's list.
+  const [scopeInfo, setScopeInfo] = useState<SpecialistList["scope"]>(undefined);
+  const [mcpNames, setMcpNames] = useState<string[]>([]);
   const [library, setLibrary] = useState<
     { id: string; revision: string; label: string }[]
   >([]);
@@ -102,7 +108,14 @@ export function SpecialistEditor({ id }: { id?: string }) {
   useEffect(() => {
     void api
       .specialists()
-      .then((l) => setTemplates(l.templates))
+      .then((l) => {
+        setTemplates(l.templates);
+        setScopeInfo(l.scope);
+      })
+      .catch(() => {});
+    void api
+      .mcpServers()
+      .then((l) => setMcpNames(l.servers.map((x) => x.name).sort()))
       .catch(() => {});
     void api
       .localSkills()
@@ -175,6 +188,9 @@ export function SpecialistEditor({ id }: { id?: string }) {
     : [];
   const grade = gradeOf(grades, draft.engine, draft.model);
   const skillsRefused = draft.skills.length > 0 && !!engine && !canLoadSkills;
+  // A scope runs only on an agent whose tool channel enforces it (#2715), asked of the server.
+  const scopeRefused =
+    hasScope(draft.scope) && !!engine && !!scopeInfo && !canEnforce(engine.tools?.mcp, scopeInfo.enforcing_kinds);
   const problems = useMemo(
     () =>
       [
@@ -183,8 +199,10 @@ export function SpecialistEditor({ id }: { id?: string }) {
         !/^[1-8]$/.test(capacityText.trim()) && "Capacity is a whole number from 1 to 8.",
         skillsRefused &&
           `${engineName(draft.engine)} cannot load skills: remove the skills, or choose an agent that can.`,
+        scopeRefused &&
+          `${engineName(draft.engine)} can’t enforce a scope: remove the scope, or choose an agent that can.`,
       ].filter(Boolean) as string[],
-    [draft, skillsRefused, capacityText],
+    [draft, skillsRefused, scopeRefused, capacityText],
   );
   const set = (patch: Partial<SpecialistDraft>) =>
     setDraft((d) => ({ ...d, ...patch }));
@@ -194,8 +212,12 @@ export function SpecialistEditor({ id }: { id?: string }) {
     setError("");
     try {
       // Saving pins each skill at the library's CURRENT revision (the server refuses any other).
+      const { scope: rawScope, ...rest } = draft;
+      const scope = normalised(rawScope);
       const sent = {
-        ...draft,
+        ...rest,
+        // No scope is sent as none: the server then stores no scope at all.
+        ...(scope ? { scope } : {}),
         skills: draft.skills.map((sk) => ({
           id: sk.id,
           revision:
@@ -464,6 +486,14 @@ export function SpecialistEditor({ id }: { id?: string }) {
           </select>
         </label>
       </section>
+
+      <ScopeSection
+        scope={draft.scope}
+        onChange={(scope) => setDraft((d) => ({ ...d, scope }))}
+        library={mcpNames}
+        builtins={scopeInfo?.builtin_servers ?? []}
+        refused={scopeRefused ? engineName(draft.engine) : null}
+      />
 
       <section className={styles.section} aria-labelledby="sp-cap">
         <h2 id="sp-cap">Capacity</h2>

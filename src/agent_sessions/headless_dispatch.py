@@ -1194,6 +1194,12 @@ async def dispatch(
                                     project_servers=mcp_registry.launch_servers(
                                         secrets_broker.project_for(key, cwd), capability
                                     ),
+                                    # A specialist's scope (#2715): its servers and tools only.
+                                    scope=(
+                                        specialist_claim.scope
+                                        if specialist_claim is not None
+                                        else None
+                                    ),
                                 )
                             except agent_tools.SkillsRefused as e:
                                 # Never launched without the skills it was started for.

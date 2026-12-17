@@ -2536,6 +2536,7 @@ class ClaudeCodec(_Codec):
         effort: str | None = None,
         mcp_config: str | None = None,
         add_dirs: tuple[str, ...] = (),
+        scope_flags: tuple[str, ...] = (),
     ) -> list[str]:
         native_id = _uuid(session_id)
         argv = [
@@ -2568,9 +2569,13 @@ class ClaudeCodec(_Codec):
             if len(add_dirs) != 2 or add_dirs[0] != "--add-dir":
                 raise ValueError("add_dirs is ('--add-dir', <absolute dir>)")
             argv.extend(["--add-dir", _path(add_dirs[1])])
+        # A specialist's scope (#2715, `specialist_scope.claude_flags`): `--strict-mcp-config`,
+        # `--tools`, `--disallowedTools`, built only from closed names. Before `--mcp-config`.
+        argv.extend(scope_flags)
         if mcp_config is not None:
             # The memory tool (#1506, `agent_tools.claude_mcp_config`). LAST: the flag takes
-            # several values. Not `--strict-mcp-config`: the operator's own servers still load.
+            # several values. Not `--strict-mcp-config` unless a specialist's scope says so: the
+            # operator's own servers still load.
             argv.extend(["--mcp-config", mcp_config])
         return argv
 

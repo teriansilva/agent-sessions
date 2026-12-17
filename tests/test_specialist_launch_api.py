@@ -262,3 +262,95 @@ async def test_a_launch_refused_in_its_setup_frees_its_slot(
         await _create(project, spec)
     assert store.active() == []
     assert host.launches == []
+
+
+# ---- a specialist's scope (#2715) --------------------------------------------------------------
+#
+# Mission steps (`mission_structured`) and webhook "Start a session" (`automation_start`) create
+# through this same `create_session(..., specialist=)`, so these pin them too.
+
+_SCOPE = {"mcp_servers": ["battlelab_hq"], "tools": {"allow": ["file_read"]}}
+CLAUDE = ENGINES["claude"]
+
+
+def _argvs(folder) -> list[list[str]]:
+    from test_native_runtime import frames
+
+    out: list[list[str]] = []
+    for f in frames(folder):
+        if f["argv"] not in out:
+            out.append(f["argv"])
+    return out
+
+
+@pytest.mark.parametrize("bypass", [False, True])
+async def test_every_generation_of_a_scoped_session_runs_strict_with_its_tools_only(
+    host,  # noqa: F811
+    project,  # noqa: F811
+    monkeypatch,
+    bypass,
+):
+    pid = projects.create("demo", folders=[str(project)]).id
+    memory.set_enabled(pid, True)  # the memory tool would ride without the scope
+    spec = _spec(engine=CLAUDE, scope=_SCOPE)
+    monkeypatch.setattr(native_runtime, "WORKER_IDLE_TIMEOUT", 0.5)
+    key = (
+        await runtime.create_session(
+            CLAUDE, str(project), operation_id=ident(), specialist=(spec["id"], 1), bypass=bypass
+        )
+    )["session_key"]
+    if bypass:  # a skip-permissions create launches nothing until it is started
+        await runtime.start_session(key)
+    first = (await _first_turn(key))["native"]["worker"]
+    assert _config(first)["scope"] == _SCOPE
+    for _ in range(200):
+        if native_state.read_lifecycle(first).get("phase") == "exited":
+            break
+        await asyncio.sleep(0.05)
+    monkeypatch.setattr(native_runtime, "WORKER_IDLE_TIMEOUT", 60.0)
+    nxt = ident()
+    await runtime.submit_turn(key, operation_id=nxt, text="two")
+    snap, turn = await settle(key, nxt)
+    assert turn["reply"] == "echo:two" and snap["native"]["worker"] != first
+    argvs = _argvs(project)
+    assert len(argvs) == 2 and any(a.startswith("--resume=") for a in argvs[1])
+    for argv in argvs:
+        assert ("bypassPermissions" in argv) is bypass
+        assert "--strict-mcp-config" in argv and argv[-2] == "--mcp-config"
+        assert list(json.loads(argv[-1])["mcpServers"]) == ["battlelab_skills"]
+        tools = argv[argv.index("--tools") + 1].split(",")
+        assert "Read" in tools and "Bash" not in tools and "Write" not in tools
+        assert "Bash" in argv[argv.index("--disallowedTools") + 1].split(",")
+    await runtime.stop(key)
+
+
+async def test_a_scoped_session_with_no_server_left_still_gets_an_empty_strict_config(
+    host,  # noqa: F811
+    project,  # noqa: F811
+):
+    spec = _spec(engine=CLAUDE, skills=[], scope={"mcp_servers": []})
+    key = (await _create_on(CLAUDE, project, spec))["session_key"]
+    await _first_turn(key)
+    [argv] = _argvs(project)
+    assert argv[-3:] == ["--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
+    assert "--tools" not in argv  # tools unrestricted: no tool flag
+    await runtime.stop(key)
+
+
+async def _create_on(engine, folder, spec, **kw):
+    return await runtime.create_session(
+        engine, str(folder), operation_id=ident(), specialist=(spec["id"], 1), **kw
+    )
+
+
+async def test_a_scope_the_agent_cannot_enforce_is_refused_before_anything(
+    host,  # noqa: F811
+    project,  # noqa: F811
+):
+    from test_native_runtime import frames
+
+    spec = _spec(skills=[], scope=_SCOPE)  # on codex: its kind can't enforce a scope
+    with pytest.raises(runtime.StructuredError) as e:
+        await _create(project, spec)
+    assert e.value.status == 422 and e.value.detail.startswith("scope_unenforceable")
+    assert store.active() == [] and frames(project) == []
