@@ -160,6 +160,7 @@ from .. import artifact_store, chat_store, repo_store
 from ..federation import channel as ch
 from ..federation import (
     continue_here,
+    endpoints,
     frames,
     grants,
     identity,
@@ -1535,7 +1536,18 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             **repos.public(grant),
             "peer_name": peer.name if peer else "",
             "repo_name": names.get(grant.repo_id, ""),
+            # Where that operator's browser opens this BattleLab's links (#2709): from the peer's
+            # direct endpoint, or None (relay, unknown): the link is then copied as a path.
+            "link_base": endpoints.browser_base(peer.endpoints) if peer else None,
         }
+
+    def _host_peer_id() -> str | None:
+        """This instance's own federation fingerprint: the id a paired receiver files it under,
+        so a link it copies names the receiver's existing route (#2709). None without a key."""
+        try:
+            return federation.peer_id
+        except FederationError:
+            return None
 
     def _repo_names() -> dict:
         return {r["id"]: r["name"] for r in repo_store.list_repos()}
@@ -1553,6 +1565,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             ]
             return {
                 "grants": [_repo_grant_view(g, peers, names) for g in rows],
+                "host_peer_id": _host_peer_id(),
                 "levels": list(repos.LEVELS),
                 "default_level": repos.DEFAULT_LEVEL,
                 "default_expires_in": {k: repos.DEFAULT_EXPIRY_S[k] for k in repos.LEVELS},
@@ -1672,6 +1685,34 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
 
         return await guarded(run)()
 
+    #: How a failed open answers (#2709): the item page tells these apart by `code`.
+    _OPEN_STATUS = {"peer_offline": 503, "busy": 503, "unavailable": 503, "store_full": 507}
+
+    def _open_failed(exc: repo_remote.CopyFailed) -> FederationError:
+        return FederationError(
+            exc.code,
+            repo_remote.COPY_WORDS.get(exc.code, exc.code),
+            status=_OPEN_STATUS.get(exc.code, 404),
+        )
+
+    @app.get(
+        f"{PREFIX}/remote-repos/{{peer_id}}/{{repo_id}}/items/{{item_id}}",
+        dependencies=[Depends(logged_in)],
+    )
+    async def federation_remote_repo_item(peer_id: str, repo_id: str, item_id: str) -> JSONResponse:
+        # A read of what is HERE (#2709): it never calls the host and never stores anything; the
+        # page's POST …/open is what reads the host and starts a copy.
+        async def run() -> dict:
+            _remote_repo_ids(peer_id, repo_id)
+            view = await asyncio.to_thread(
+                repo_remote.item_view, federation, peer_id, repo_id, item_id
+            )
+            if view is None:
+                raise FederationError("not_found", "no such item", status=404)
+            return view
+
+        return await guarded(run)()
+
     @app.post(
         f"{PREFIX}/remote-repos/{{peer_id}}/{{repo_id}}/items/{{item_id}}/open",
         dependencies=[Depends(logged_in), Depends(csrf_guard)],
@@ -1682,9 +1723,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             try:
                 return await repo_remote.open_item(federation, peer_id, repo_id, item_id)
             except repo_remote.CopyFailed as exc:
-                raise FederationError(
-                    "not_found", repo_remote.COPY_WORDS.get(exc.code, exc.code), status=404
-                ) from None
+                raise _open_failed(exc) from None
 
         return await guarded(run)()
 

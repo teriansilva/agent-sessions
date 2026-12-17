@@ -38,6 +38,24 @@ export interface WorkflowDefinition {
   questions: WorkflowQuestion[];
   limits: WorkflowLimits;
   needs?: WorkflowNeed[];
+  /** The ordinary building blocks a setup of this item creates (#2653), for its card. */
+  blocks?: WorkflowBlock[];
+  /** Why the item is only what it is ("no specialist and no skill…"), when that needs saying. */
+  note?: string;
+  /** How many automations were set up from it. Absent when that could not be counted. */
+  in_use?: number;
+}
+
+export type WorkflowBlockKind = "automation" | "template" | "specialist" | "skill" | "project" | "folder";
+
+/** One building block, on a card (what the item is made of) or in a preview (what this setup
+ *  creates or uses: then `new` says which). */
+export interface WorkflowBlock {
+  kind: WorkflowBlockKind;
+  name: string;
+  detail: string;
+  id?: string;
+  new?: boolean;
 }
 
 export interface WorkflowEngine {
@@ -67,6 +85,8 @@ export interface WorkflowPreview {
   /** Where its own files go inside a chosen folder (relative to it); null in its own project. */
   files?: string | null;
   lines?: string[];
+  /** Every object this one confirmation creates or uses, in the order the page lists them. */
+  blocks?: WorkflowBlock[];
   /** The item's specialist (#2653): part of this setup or not, and why not. Absent: it has none. */
   specialist?: { title: string; state: "new" | "reused" | "off" | "unavailable"; why?: string };
   bound_digest?: string;

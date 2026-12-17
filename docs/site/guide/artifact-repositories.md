@@ -124,6 +124,22 @@ it has that offer refused, and offers it again if it still may.
 - **Settings → Peers** shows, per instance, the repositories you share with it and the ones it
   shares with you.
 
+### Send a repository or an item to a peer
+
+**Copy link for peers** is on a repository's page, on each of its items, and in **Give access…**
+once access is given. With one instance that has access it is a single button; with several, a
+menu with one entry per instance. Paste the link into a chat or an email: on their BattleLab it
+opens that repository, or that one item, directly.
+
+- **The link gives nothing by itself.** Opening it needs their own sign-in and the access you gave
+  their instance. A forwarded or guessed link opens nothing for anyone else: an instance you are
+  not paired with sees "this link is from an instance you are not paired with".
+- **The link names ids, not names**, so it keeps working after you rename the repository.
+- **Where it points:** when their BattleLab is reachable at its own address, the link starts with
+  that address. When it is reached through the relay (or its address is not known here), the
+  button copies the **path only**, and says so: they paste it after their BattleLab address.
+- Without anyone with access, the button is greyed out: **Give access…** first.
+
 ## Contributions from a paired BattleLab
 
 A peer with **Contribute** access can offer one of its own artifacts as a new item, or as a new
@@ -166,6 +182,20 @@ hosts each one and until when you have access.
   your disk.
 - Files from another instance are **untrusted**. Treat a copied site or document like anything
   else from outside: sites open in the sandbox, and nothing runs a copied file by itself.
+
+### Open a link a peer sent you
+
+A link to one item opens that item's page on your BattleLab (sign in first if asked; you come back
+to the same item). The page copies the item here, shows the copy's progress, then offers
+**Open**. You don't need to have opened Library first: the page asks the host for that one
+repository, and only as far as that item. Opening the link again, or reloading, uses the same copy.
+
+- **"You no longer have access to this repository, or it expired"**: the host ended or did not
+  renew your access. If you copied the item before, the page offers **your local copy** and its
+  date; the host no longer shares newer revisions.
+- **"This item is no longer in …"**: the host removed it.
+- **Host offline**: the page waits and tries again by itself when the host is back.
+- **Not paired**: the link is from an instance you are not paired with; nothing is fetched.
 
 ### Add to a repository a paired BattleLab gives you
 

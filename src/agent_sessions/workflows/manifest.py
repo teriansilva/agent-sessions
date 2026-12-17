@@ -166,8 +166,32 @@ class Definition:
     #: ``{title, summary, capacity, skills: ((id, SKILL.md text), ...)}`` or None (#2653).
     specialist: dict | None = None
 
+    def blocks(self) -> list[dict]:
+        """The ordinary building blocks a setup of this item creates (#2653), for its card: each
+        with its kind, what it is called and one line about it. The project or folder is not
+        listed: that is the operator's choice at setup, not part of the item."""
+        variables = ", ".join(q.name for q in self.questions if q.type != "schedule")
+        out = [
+            {
+                "kind": "automation",
+                "name": "Repeats on a schedule",
+                "detail": "starts one session per run",
+            },
+            {"kind": "template", "name": self.title, "detail": f"variables: {variables}"},
+        ]
+        if self.specialist is not None:
+            title = self.specialist["title"]
+            out.append(
+                {"kind": "specialist", "name": title, "detail": "runs on the API agent you pick"}
+            )
+            out.extend(
+                {"kind": "skill", "name": sid, "detail": f"the {title}’s method"}
+                for sid, _text in self.specialist["skills"]
+            )
+        return out
+
     def public(self) -> dict:
-        return {
+        out = {
             "id": self.id,
             "title": self.title,
             "summary": self.summary,
@@ -176,7 +200,12 @@ class Definition:
             "first_run": self.first_run,
             "questions": [q.public() for q in self.questions],
             "limits": dict(self.limits),
+            "blocks": self.blocks(),
         }
+        if self.specialist is None:
+            # Said on the card, so an item that is only two blocks does not look unfinished.
+            out["note"] = "No specialist and no skill: the template is the whole job."
+        return out
 
 
 def _fields(table: object, where: str, allowed: frozenset[str], required: frozenset[str]) -> dict:

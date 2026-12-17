@@ -102,11 +102,14 @@ COPY_WORDS = {
     "refused": "The item's files did not pass this BattleLab's checks, so nothing was stored.",
     "store_full": "This BattleLab's artifact store is full. Delete old artifacts and try again.",
     "peer_offline": "The host is not connected right now. Try again when it is back.",
-    "no_access": "This BattleLab no longer has access to that repository.",
+    "no_access": ("This BattleLab no longer has access to that repository, or its access expired."),
     "gone": "That item or revision is no longer in the repository.",
     "busy": "The host is busy. Try again in a minute.",
     "bad_answer": "The host sent something this BattleLab does not accept. Nothing was stored.",
     "unavailable": "The copy could not be finished. Nothing was stored; try again.",
+    "unpaired": (
+        "This link is from an instance this BattleLab is not paired with. Nothing was fetched."
+    ),
 }
 
 
@@ -275,13 +278,19 @@ async def refresh_items(fed, peer_id: str, repo_id: str) -> bool:
     return False
 
 
-async def refresh(fed, peer_id: str) -> bool:
-    """Bring the repository mirror of ``peer_id`` up to date: the list, then the items of every
-    repository that moved since its items were read. On any failure of the list the previous
-    rows stay exactly as they were."""
+async def refresh_list(fed, peer_id: str) -> list[dict] | None:
+    """Read ``repo.list`` and swap the peer's mirrored repositories: the validated rows when the
+    list was replaced, None on any failure (the previous rows stay exactly as they were). The
+    items are not read here; a repository that moved loses its items' read time in the swap, so
+    the next :func:`refresh` reads them."""
+    rows, _before = await _swap_list(fed, peer_id)
+    return rows
+
+
+async def _swap_list(fed, peer_id: str) -> tuple[list[dict] | None, list | None]:
     channel = fed.channel_for(peer_id)
     if channel is None:
-        return False
+        return None, None
     try:
         async with asyncio.timeout(REFRESH_TIMEOUT_S):
             answer = await channel.call("repo.list", {})
@@ -295,19 +304,29 @@ async def refresh(fed, peer_id: str) -> bool:
         before = await asyncio.to_thread(fed.store.swap_remote_repos, peer_id, rows)
     except ch.CallError as exc:
         log.info("federation: a peer's repository list failed (%s); unchanged", exc.code)
-        return False
+        return None, None
     except Invalid as exc:
         log.warning("federation: a peer's repository list was refused (%s); unchanged", exc)
-        return False
+        return None, None
     except TimeoutError:
         log.info("federation: a peer's repository list timed out; unchanged")
-        return False
+        return None, None
     except (store.StoreError, OSError, sqlite3.Error) as exc:
         log.warning(
             "federation: the repository mirror could not be written (%s)", type(exc).__name__
         )
-        return False
+        return None, None
     if before is None:
+        return None, None
+    return rows, before
+
+
+async def refresh(fed, peer_id: str) -> bool:
+    """Bring the repository mirror of ``peer_id`` up to date: the list, then the items of every
+    repository that moved since its items were read. On any failure of the list the previous
+    rows stay exactly as they were."""
+    rows, before = await _swap_list(fed, peer_id)
+    if rows is None or before is None:
         return False
     was = {r.repo_id: r for r in before}
     for row in rows:
@@ -410,6 +429,9 @@ class Copy:
     error: str | None = None
     artifact_id: str | None = None
     started_at: float = field(default_factory=time.time)
+    #: The item as the host listed it, when a link found it past the mirror (#2709): the item
+    #: page shows its title while the copy runs. Never stored; the mirror stays a swap.
+    item: dict | None = None
 
 
 def _valid_ref(peer_id: object, repo_id: object, item_id: object) -> bool:
@@ -424,10 +446,24 @@ def _valid_ref(peer_id: object, repo_id: object, item_id: object) -> bool:
 
 
 async def open_item(fed, peer_id: str, repo_id: str, item_id: str) -> dict:
-    """Open the LATEST revision of a mirrored item: its local copy when one exists, else a copy
-    started in the background (the answer says so and the caller polls :func:`repo_detail`).
-    Raises :class:`CopyFailed` ``gone`` for an item this instance does not mirror."""
-    view = await ensure_copy(fed, peer_id, repo_id, item_id)
+    """Open the LATEST revision of an item: its local copy when one exists, else a copy started
+    in the background (the answer says so and the caller polls :func:`repo_detail` or
+    :func:`item_view`). An item the mirror does not hold yet (a deep link opened before the
+    mirror caught up, #2709) is looked for on the host first, bounded to that one repository
+    (:func:`locate`). Raises :class:`CopyFailed`: ``unpaired`` for a peer this instance does not
+    trust, ``gone`` for an item the host does not list, ``no_access``, ``peer_offline``, …"""
+    if not _valid_ref(peer_id, repo_id, item_id):
+        raise CopyFailed("gone")
+    peer = await asyncio.to_thread(fed.store.get, peer_id)
+    if peer is None or not peer.trusted:
+        raise CopyFailed("unpaired")
+    try:
+        view = await ensure_copy(fed, peer_id, repo_id, item_id)
+    except CopyFailed as exc:
+        if exc.code != "gone":
+            raise
+        found = await locate(fed, peer_id, repo_id, item_id)
+        view = await _start_copy(fed, peer_id, repo_id, item_id, found["revision"], item=found)
     view.pop("rev", None)
     return view
 
@@ -450,18 +486,198 @@ async def ensure_copy(
     if found is None or (rev is not None and rev > found["revision"]):
         raise CopyFailed("gone")
     rev = found["revision"] if rev is None else rev
+    return await _start_copy(fed, peer_id, repo_id, item_id, rev)
+
+
+async def _start_copy(
+    fed, peer_id: str, repo_id: str, item_id: str, rev: int, *, item: dict | None = None
+) -> dict:
+    """The copy of one item revision: the one already here, the one in flight, or one started
+    now. Deduplicated per revision: the provenance key names it, and a second caller finds the
+    first one's record (no ``await`` between the look and the claim)."""
     key = artifact_store.provenance_key(peer_id, repo_id, item_id, rev)
     here = await asyncio.to_thread(artifact_store.find_import, key)
     if here is not None:
+        if item is not None:
+            # A link found it past the mirror and this revision is already here (#2709 review):
+            # a finished record carries the located item, so the page reads the item and its
+            # copy like a fresh one instead of neither.
+            fed.repo_copies[key] = Copy(state="done", artifact_id=here["id"], item=item)
         return {"state": "done", "artifact_id": here["id"], "url": here["url"], "rev": rev}
     _forget_old_copies(fed)
     current = fed.repo_copies.get(key)
     if current is not None and current.state == "copying":
         return {**(_copy_view(current) or {}), "rev": rev}
-    copy = Copy()
+    copy = Copy(item=item)
     fed.repo_copies[key] = copy
     fed.own(_run_copy(fed, copy, peer_id, repo_id, item_id, rev, key))
     return {**(_copy_view(copy) or {}), "rev": rev}
+
+
+# ── a deep link (#2709) ───────────────────────────────────────────────
+def _locate_failed(exc: ch.CallError) -> CopyFailed:
+    if exc.code == "closed":
+        return CopyFailed("peer_offline")
+    if exc.code in (repos.BUSY, ch.ANSWER_LOST, "timeout"):
+        return CopyFailed("busy")
+    return CopyFailed("unavailable")
+
+
+async def locate(fed, peer_id: str, repo_id: str, item_id: str) -> dict:
+    """Find one item on its host when the mirror does not hold it (a link opened before the
+    mirror caught up, or an item past the mirror's `ITEMS_MAX`). Bounded to THIS repository:
+    ``repo.list`` only when the mirror has no row for it (or the host refused the revision it
+    holds), then ``repo.items`` page by page, newest first, stopping at the item. Never another
+    peer or repository, never a manifest or a blob. Returns the item as :func:`clean_item` makes
+    it; raises :class:`CopyFailed` (``peer_offline``, ``no_access``, ``gone``, ``busy``,
+    ``bad_answer``, ``unavailable``). The mirror is not changed beyond the list's own swap: a
+    partial items read is never stored."""
+    if fed.channel_for(peer_id) is None:
+        raise CopyFailed("peer_offline")
+    try:
+        async with asyncio.timeout(REFRESH_TIMEOUT_S):
+            return await _locate(fed, peer_id, repo_id, item_id)
+    except TimeoutError:
+        raise CopyFailed("busy") from None
+    except Invalid as exc:
+        log.warning("federation: a repository's items were refused (%s)", exc)
+        raise CopyFailed("bad_answer") from None
+
+
+async def _locate(fed, peer_id: str, repo_id: str, item_id: str) -> dict:
+    row = await asyncio.to_thread(fed.store.get_remote_repo, peer_id, repo_id)
+    listed = False
+    if row is None:
+        if await refresh_list(fed, peer_id) is None:
+            raise CopyFailed("peer_offline" if fed.channel_for(peer_id) is None else "unavailable")
+        listed = True
+        row = await asyncio.to_thread(fed.store.get_remote_repo, peer_id, repo_id)
+        if row is None:
+            raise CopyFailed("no_access")
+    revision, cursor = row.revision, None
+    pages = 0
+    while pages < ITEM_PAGES_MAX:
+        channel = fed.channel_for(peer_id)
+        if channel is None:
+            raise CopyFailed("peer_offline")
+        args: dict = {"repo_id": repo_id, "revision": revision}
+        if cursor is not None:
+            args["cursor"] = cursor
+        try:
+            page = await channel.call("repo.items", args)
+        except ch.CallError as exc:
+            if exc.code != repos.NO_GRANT:
+                raise _locate_failed(exc) from None
+            if listed:
+                raise CopyFailed("no_access") from None
+            # The mirror's grant revision is stale (or the grant ended): read the list once.
+            if await refresh_list(fed, peer_id) is None:
+                raise CopyFailed("unavailable") from None
+            listed = True
+            row = await asyncio.to_thread(fed.store.get_remote_repo, peer_id, repo_id)
+            if row is None:
+                raise CopyFailed("no_access") from None
+            revision, cursor = row.revision, None
+            continue
+        pages += 1
+        if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+            raise Invalid("page")
+        for raw in page["items"]:
+            item = clean_item(raw)
+            if item["item_id"] == item_id:
+                return item
+        nxt = page.get("next_cursor")
+        if nxt is None:
+            raise CopyFailed("gone")
+        if (
+            not isinstance(nxt, str)
+            or not repos.CURSOR_RE.fullmatch(nxt)
+            or int(nxt) <= int(cursor or 0)
+            or not page["items"]
+        ):
+            raise Invalid("cursor")
+        cursor = nxt
+    # The page ceiling is a bound on the walk, not proof the item is gone (#2709 review).
+    raise CopyFailed("unavailable")
+
+
+def _latest_copy(fed, peer_id: str, repo_id: str, item_id: str) -> tuple[int, Copy] | None:
+    prefix = f"{peer_id}/{repo_id}/{item_id}@"
+    best: tuple[int, Copy] | None = None
+    for key, copy in list(fed.repo_copies.items()):
+        tail = key[len(prefix) :]
+        if key.startswith(prefix) and tail.isdigit() and (best is None or int(tail) > best[0]):
+            best = (int(tail), copy)
+    return best
+
+
+def item_view(fed, peer_id: str, repo_id: str, item_id: str) -> dict | None:
+    """One item as the deep-link page shows it, read HERE only (no call to the host; the page's
+    POST to open is what reads the host): whether the host is paired and connected, the
+    repository and the item as mirrored (or as a link's copy found them), the copy in flight,
+    and ``kept``, the newest local copy of any revision of it, which survives the end of access.
+    ``None`` for ids of the wrong shape. Blocking."""
+    if not _valid_ref(peer_id, repo_id, item_id):
+        return None
+    peer = fed.store.get(peer_id)
+    paired = peer is not None and peer.trusted
+    latest = artifact_store.latest_import(peer_id, repo_id, item_id)
+    kept = (
+        None
+        if latest is None
+        else {
+            "rev": latest[0],
+            "artifact_id": latest[1]["id"],
+            "url": latest[1]["url"],
+            "copied_at": latest[1]["created_at"],
+        }
+    )
+    out: dict = {
+        "peer_id": peer_id,
+        "repo_id": repo_id,
+        "item_id": item_id,
+        "paired": paired,
+        "peer_name": peer.name if paired and peer else "",
+        "connected": paired and not _stale(fed, peer_id),
+        "seen_at": peer.last_seen_at if paired and peer else None,
+        "repo": None,
+        "item": None,
+        "copy": None,
+        "kept": kept,
+    }
+    if not paired:
+        return out
+    row = fed.store.get_remote_repo(peer_id, repo_id)
+    if row is not None:
+        out["repo"] = {
+            "name": row.name,
+            "description": row.description,
+            "level": row.level,
+            "expires_at": row.expires_at,
+        }
+    found = next(
+        (i for i in fed.store.list_remote_repo_items(peer_id, repo_id) if i["item_id"] == item_id),
+        None,
+    )
+    flight = _latest_copy(fed, peer_id, repo_id, item_id)
+    if (
+        row is not None
+        and flight is not None
+        and flight[1].item is not None
+        and (found is None or flight[0] > found["revision"])
+    ):
+        found = flight[1].item  # the link found a newer item than the mirror holds
+    if found is not None:
+        key = artifact_store.provenance_key(peer_id, repo_id, item_id, found["revision"])
+        here = artifact_store.find_import(key)
+        out["item"] = {
+            **found,
+            "here": None if here is None else {"artifact_id": here["id"], "url": here["url"]},
+        }
+        out["copy"] = _copy_view(fed.repo_copies.get(key))
+    elif flight is not None:
+        out["copy"] = _copy_view(flight[1])
+    return out
 
 
 def copy_in_flight(fed, peer_id: str, repo_id: str, item_id: str, rev: int) -> Copy | None:

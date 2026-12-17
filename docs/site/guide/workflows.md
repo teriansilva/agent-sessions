@@ -11,6 +11,19 @@ Two workflows ship with BattleLab:
 | **Keep a report up to date** | Researches a topic on the web and updates one report with its sources. |
 | **Watch a price** | Checks products or pages, keeps the price history and marks price drops in its report. |
 
+## The gallery
+
+**Workflows → Gallery** lists the ready-made starting points. Every card names the building
+blocks its setup creates, for example *Automation, Prompt template, Specialist, Skill*, and says
+how many of your automations were set up from it. **Something else** at the bottom links to a
+new automation and a new prompt template: a workflow is nothing more than those blocks, put
+together for you.
+
+The setup form says under each question where your answer is kept (a template variable on the
+automation, or the automation's schedule), and **What this sets up** lists every object the one
+confirmation creates or uses, with the place you open it afterwards. The same cards and the same
+form are the last step of first-run setup and the picker after New project.
+
 ## What a workflow is made of
 
 A workflow is not a thing of its own. Setting one up creates ordinary building blocks, each in

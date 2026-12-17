@@ -342,6 +342,8 @@ for (const theme of ["dark", "light"] as const) {
     app.fake.needs = [];
     await dialog.getByTestId("setup-workflow-recheck").click();
     await expect(dialog.getByTestId("workflow-card")).toHaveCount(2);
+    // The same cards as the gallery (#2653): each names the building blocks it sets up.
+    await expect(dialog.getByTestId("workflow-card-sets-up")).toHaveText(["Blocks it sets up: 4", "Blocks it sets up: 2"]);
     await meetsAA(dialog.locator(`${PANE} h2, [data-testid="workflow-card"] > span:not(:last-child), [data-testid="workflow-card-ready"]`));
     await shot("cards");
 

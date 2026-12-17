@@ -36,8 +36,10 @@ import copy
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import re
+import sqlite3
 import time
 
 from .. import (
@@ -56,6 +58,8 @@ from . import manifest, notices, store
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 #: Words a client reads for a workflow whose automation is gone.
 MISSING = "Its automation was deleted in Workflows → Automations."
+
+log = logging.getLogger(__name__)
 
 
 class WorkflowError(Exception):
@@ -386,6 +390,41 @@ def fits(defn: manifest.Definition, facts: frozenset[str]) -> bool:
     return facts.issuperset(defn.fits)
 
 
+def in_use() -> dict[str, int] | None:
+    """``gallery item id -> how many automations were set up from it`` (#2653), for the cards.
+
+    An automation says so itself (`made_from`). One set up before that stamp existed is counted
+    through its install record instead, while its automation still exists. Two reads, whatever
+    the number of items. ``None`` when a store cannot be read: the card then shows no count
+    rather than "not set up yet"."""
+    try:
+        origins = automations_store.made_from_all()
+        records = store.list_installed()
+    except (automations_store.StoreError, store.StoreError, sqlite3.Error, OSError):
+        # A store's own refusal, or the database itself (a file that is not one, a disk error):
+        # the count is optional and the cards are not (review 9925).
+        log.warning("workflows: the in-use counts can't be read", exc_info=True)
+        return None
+    out: dict[str, int] = {}
+    for made in origins.values():
+        if isinstance(made, dict) and made.get("kind") == "workflow_gallery":
+            item = made.get("item")
+            if isinstance(item, str):
+                out[item] = out.get(item, 0) + 1
+    for wf in records:
+        aid = wf["automation_id"]
+        if aid in origins and origins[aid] is None:
+            out[wf["definition_id"]] = out.get(wf["definition_id"], 0) + 1
+    return out
+
+
+def _card(d: manifest.Definition, used: dict[str, int] | None) -> dict:
+    out = d.public()
+    if used is not None:
+        out["in_use"] = used.get(d.id, 0)
+    return out
+
+
 def definitions(folder: str | None = None) -> dict:
     """The bundled definitions and what each still needs.
 
@@ -398,9 +437,10 @@ def definitions(folder: str | None = None) -> dict:
     The read is bounded: one boundary check and one stat per kind of fit, per request."""
     engines = unattended_engines()
     defs = manifest.bundled()
+    used = in_use()
     if folder is None:
         return {
-            "definitions": [{**d.public(), "needs": needs(d, engines)} for d in defs],
+            "definitions": [{**_card(d, used), "needs": needs(d, engines)} for d in defs],
             "engines": engines,
         }
     if not isinstance(folder, str) or not os.path.isabs(folder) or "\x00" in folder:
@@ -425,7 +465,7 @@ def definitions(folder: str | None = None) -> dict:
     return {
         "definitions": [
             {
-                **d.public(),
+                **_card(d, used),
                 "needs": [n for n in needs(d, engines) if n["code"] != "project_root"] + refused,
             }
             for d in defs

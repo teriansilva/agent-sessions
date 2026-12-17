@@ -3,9 +3,12 @@
  *  `hourly`, `daily HH:MM` or `weekly <day> HH:MM`. */
 import type { Tone } from "./automations";
 import { cadenceWords, whenWords } from "./automations";
+import { formatNumber } from "./i18n/format";
 import type {
   Workflow,
   WorkflowAnswers,
+  WorkflowBlock,
+  WorkflowBlockKind,
   WorkflowDefinition,
   WorkflowQuestion,
   WorkflowStatus,
@@ -196,4 +199,38 @@ export function runState(w: Workflow): "asked" | "running" | "refused" | "stoppe
   if (l.open) return l.request === "asked" ? "asked" : "running";
   if (l.result) return null;
   return l.request === "refused" ? "refused" : null;
+}
+
+// ---- building blocks (#2653) ---------------------------------------------------------------------
+
+export const BLOCK_WORDS: Record<WorkflowBlockKind, string> = {
+  automation: "Automation",
+  template: "Prompt template",
+  specialist: "Specialist",
+  skill: "Skill",
+  project: "Project",
+  folder: "Folder",
+};
+
+/** Where a block lives after setup, in the words of the navigation. */
+export const BLOCK_PLACE: Record<WorkflowBlockKind, string> = {
+  automation: "Workflows → Automations",
+  template: "Library → Prompt Templates",
+  specialist: "Library → Specialists",
+  skill: "Library → Skills",
+  project: "Projects",
+  folder: "your folder",
+};
+
+// Counts are said as "<what>: <n>", so no English plural is made by hand (lib/i18n/literals.ts).
+export function setsUpWords(blocks: WorkflowBlock[]): string {
+  return `Blocks it sets up: ${formatNumber(blocks.length)}`;
+}
+
+/** "Automations set up from it: 2", "Not set up yet", or nothing when the count could not be
+ *  read. */
+export function inUseWords(n: number | undefined): string {
+  if (n === undefined) return "";
+  if (n === 0) return "Not set up yet";
+  return `Automations set up from it: ${formatNumber(n)}`;
 }

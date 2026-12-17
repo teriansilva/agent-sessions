@@ -4,7 +4,12 @@
  *  that level's choices, bounded by its longest: Read 30 days, 90 days (the default), 1 year;
  *  Contribute 7 days, 30 days (the default), 90 days. The warning says what the level means before
  *  anything is sent: copies outlive access, and Contribute's additions use this repository's
- *  remaining storage. A refusal shows the server's own words and keeps the dialog open. */
+ *  remaining storage. A refusal shows the server's own words and keeps the dialog open.
+ *
+ *  Once given (#2709), when this BattleLab can name itself in a link (`host_peer_id`), the dialog
+ *  stays open on "<instance> can read <repository>" with Copy link for that instance and Done:
+ *  the link is the one thing the other operator needs next. Done, Esc and the close all report
+ *  the grant (`onGiven`). */
 import { useEffect, useId, useMemo, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 
@@ -14,6 +19,8 @@ import type { FederationPeer } from "../../lib/federation";
 import type { ArtifactRepo } from "../../types/artifacts";
 import type { RepoAccessList, RepoGrant } from "../../types/remoteRepos";
 import { ArtifactDialog } from "./ArtifactDialog";
+import { CopyPeerLink } from "./CopyPeerLink";
+import { peerLinks } from "./peerLinkModel";
 import {
   dayLabel,
   defaultExpiry,
@@ -35,12 +42,15 @@ export function GiveAccessDialog({
   access,
   onClose,
   onGiven,
+  onCopied,
   returnFocusTo,
 }: {
   repo: ArtifactRepo;
   access: RepoAccessList;
   onClose: () => void;
   onGiven: (grant: RepoGrant) => void;
+  /** Words for the page's status line once a link is copied (#2709). */
+  onCopied?: (message: string) => void;
   returnFocusTo?: HTMLElement | null;
 }) {
   const peerId = useId();
@@ -63,6 +73,9 @@ export function GiveAccessDialog({
     defaultExpiry(choices, access.default_expires_in[level]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The grant just given, while the dialog offers its link (#2709).
+  const [given, setGiven] = useState<RepoGrant | null>(null);
+  const [copied, setCopied] = useState("");
   // "Ends …" counts from when the dialog opened; a day's resolution needs nothing fresher.
   const [openedAt] = useState(nowSeconds);
 
@@ -99,12 +112,59 @@ export function GiveAccessDialog({
         level,
         expires_in: chosen.seconds,
       });
-      onGiven(grant);
+      if (access.host_peer_id) {
+        setGiven(grant);
+        setBusy(false);
+      } else onGiven(grant);
     } catch (e) {
       setError(message(e));
       setBusy(false);
     }
   };
+
+  if (given) {
+    const links = peerLinks({ ...access, grants: [given] }, repo.id);
+    const who = given.peer_name || "That instance";
+    return (
+      <ArtifactDialog
+        tag="Repository"
+        value={repo.name}
+        title={`${who} can ${given.level === "contribute" ? "read and add to" : "read"} “${repo.name}”`}
+        onClose={() => onGiven(given)}
+        returnFocusTo={returnFocusTo}
+        testId="repo-access-dialog"
+        actions={
+          <button type="button" className={styles.ghost} onClick={() => onGiven(given)}>
+            Done
+          </button>
+        }
+      >
+        <div className={styles.repoForm} data-testid="repo-access-given">
+          <p className={styles.note}>
+            Until {dayLabel(given.expires_at)}. Send them the link: it opens this repository on
+            their instance after they sign in, and gives nothing by itself.
+          </p>
+          <div className={styles.btnRow}>
+            <CopyPeerLink
+              links={links}
+              what="repository"
+              subject={repo.name}
+              className={styles.primary}
+              testId="repo-access-copy-link"
+              onCopied={(words) => {
+                setCopied(words);
+                onCopied?.(words);
+              }}
+            />
+          </div>
+          <p className={styles.note} role="status" data-testid="repo-access-copied">
+            {copied}
+          </p>
+          {links[0] && <p className={styles.linkUrl}>{links[0].text}</p>}
+        </div>
+      </ArtifactDialog>
+    );
+  }
 
   const ends = openedAt + chosen.seconds;
   const longest = longestNote(level, access.max_expires_in_by_level[level]);

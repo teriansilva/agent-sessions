@@ -64,6 +64,11 @@ test("a repository is given, copied on the other instance, and its access ended"
     await expect(dialog.getByRole("combobox")).toHaveValue(/.+/);
     await expect(dialog.getByRole("button", { name: "Read" })).toHaveAttribute("aria-pressed", "true");
     await dialog.getByRole("button", { name: "Give access" }).click();
+    // Given (#2709): the dialog stays on the link for beta until Done.
+    const given = dialog.getByTestId("repo-access-given");
+    await expect(given).toBeVisible();
+    await expect(given).toContainText("/library/artifacts/repositories/from/");
+    await dialog.getByRole("button", { name: "Done" }).click();
     await expect(dialog).toHaveCount(0);
     const access = alpha.getByTestId("repo-access");
     await expect(access.getByRole("button", { name: /^End access for / })).toHaveCount(1);
@@ -134,6 +139,8 @@ test("beta, given Contribute, adds one of its own artifacts; alpha lists it as a
       "Their additions use this repository's storage:",
     );
     await dialog.getByRole("button", { name: "Give access" }).click();
+    await expect(dialog.getByTestId("repo-access-given")).toBeVisible();
+    await dialog.getByRole("button", { name: "Done" }).click();
     await expect(dialog).toHaveCount(0);
     const access = alpha.getByTestId("repo-access");
     await expect(access.getByTestId("repo-access-level")).toHaveText("Contribute");

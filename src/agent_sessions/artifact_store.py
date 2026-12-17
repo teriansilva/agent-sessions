@@ -1894,6 +1894,28 @@ def find_import(key: str) -> dict | None:
     return None if row is None else view(dict(row))
 
 
+def latest_import(peer_id: str, repo_id: str, item_id: str) -> tuple[int, dict] | None:
+    """``(rev, copy)`` for the newest local copy of ANY revision of one peer repository item, or
+    None (#2709: a copy kept after the host stopped sharing it). The ids must already be
+    validated (base32 and digit groups hold no ``LIKE`` wildcard). A read creates nothing."""
+    if _absent():
+        return None
+    prefix = f"{peer_id}/{repo_id}/{item_id}@"
+    best: tuple[int, dict] | None = None
+    with _con() as con:
+        rows = con.execute(
+            "SELECT * FROM artifacts WHERE provenance_key LIKE ? ESCAPE '\\'",
+            (prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",),
+        ).fetchall()
+    for row in rows:
+        tail = row["provenance_key"][len(prefix) :]
+        if row["provenance_key"].startswith(prefix) and tail.isdigit():
+            rev = int(tail)
+            if best is None or rev > best[0]:
+                best = (rev, view(dict(row)))
+    return best
+
+
 def find_imports(keys: set[str]) -> dict[str, dict]:
     """``{key: its local copy}`` for those of ``keys`` that have one: one read for a whole page
     of a peer's items. A read creates nothing."""

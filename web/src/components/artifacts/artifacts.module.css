@@ -1730,3 +1730,36 @@ a.title:focus-visible {
     max-height: min(90vh, 860px);
   }
 }
+
+/* ------------------------------------------------------------------ links for peers (#2709) */
+/* Copy link for peers: the menu of grantees anchors under its trigger (portalled: its own layer). */
+.linkMenuWrap {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+.linkMenuPanel {
+  z-index: var(--z-menu);
+  min-width: 260px;
+  max-width: min(420px, 92vw);
+}
+.linkMenuItems {
+  display: grid;
+}
+/* The item page a link opens: its state, then what can be done. */
+.linkState {
+  display: grid;
+  gap: var(--sp-3);
+  max-width: 720px;
+}
+.linkProgress {
+  display: grid;
+  gap: var(--sp-1);
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.linkUrl {
+  font: var(--fs-label) / 1.4 var(--font-mono);
+  color: var(--hud-text);
+  overflow-wrap: anywhere;
+}

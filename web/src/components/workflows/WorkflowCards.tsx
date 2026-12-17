@@ -1,12 +1,17 @@
 /** The workflows to add, one card each (#2604). ONE list for every place that offers them: the
  *  Workflows page links each card to its setup page; first-run setup (#2624) passes `onPick` and
  *  shows the setup form in place. A card that still needs something says so and stays pickable:
- *  what it opens names the missing thing. */
+ *  what it opens names the missing thing.
+ *
+ *  Every card names the building blocks it sets up (#2653): a workflow is those blocks and
+ *  nothing else, and afterwards each is changed in its own editor. */
 import { Link } from "react-router-dom";
 
 import { workflowSetupPath } from "../../lib/routes";
 import type { WorkflowDefinition } from "../../types/workflows";
 import auto from "../automations/automations.module.css";
+import { inUseWords, setsUpWords } from "../../lib/workflows";
+import { WorkflowBlocks } from "./WorkflowBlocks";
 import styles from "./workflows.module.css";
 
 export function WorkflowCards({
@@ -27,6 +32,20 @@ export function WorkflowCards({
           <>
             <Title className={styles.cardTitle}>{d.title}</Title>
             <Text className={styles.cardText}>{d.summary}</Text>
+            {d.blocks && d.blocks.length > 0 && (
+              <>
+                <span className={styles.cardCount} data-testid="workflow-card-sets-up">
+                  {setsUpWords(d.blocks)}
+                </span>
+                <WorkflowBlocks blocks={d.blocks} label={`What “${d.title}” sets up`} />
+              </>
+            )}
+            {d.note && <span className={styles.cardNote}>{d.note}</span>}
+            {inUseWords(d.in_use) && (
+              <span className={styles.cardCount} data-testid="workflow-card-in-use">
+                {inUseWords(d.in_use)}
+              </span>
+            )}
             <span className={styles.cardMeta}>
               <span className={styles.tag}>{d.runs_as === "mission" ? "Mission" : "Session"}</span>
               <span

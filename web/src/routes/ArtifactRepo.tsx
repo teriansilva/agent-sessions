@@ -1,4 +1,5 @@
-/** One shared artifact repository, host side (#2347 P1–P3, mockup frame 3): its storage against
+/** One shared artifact repository, host side (#2347 P1–P3, mockup frame 3; #2709: Copy link for
+ *  peers on the page, on each item and in Give access, `CopyPeerLink`): its storage against
  *  its quota, its items (kind, who added it: you, a session, or a paired instance that contributes,
  *  by the name you gave it, "· peer"), size, revision), Open (the item's latest revision, sandboxed
  *  like an artifact), "Add an artifact…", Remove item behind a confirm, Delete repository, and
@@ -25,6 +26,8 @@ import { KindTag } from "../components/artifacts/ArtifactBits";
 import { StoreGauge } from "../components/artifacts/StoreGauge";
 import { AddArtifactDialog } from "../components/artifacts/RepoDialogs";
 import { GiveAccessDialog } from "../components/artifacts/GiveAccessDialog";
+import { CopyPeerLink } from "../components/artifacts/CopyPeerLink";
+import { peerLinks } from "../components/artifacts/peerLinkModel";
 import {
   accessGivenLabel,
   dayLabel,
@@ -250,6 +253,16 @@ export default function ArtifactRepo() {
                   <Plus size={14} aria-hidden="true" />
                   Add an artifact…
                 </button>
+                {access && (
+                  <CopyPeerLink
+                    links={peerLinks(access, repo.id)}
+                    what="repository"
+                    subject={repo.name}
+                    className={styles.ghost}
+                    testId="repo-copy-link"
+                    onCopied={setStatus}
+                  />
+                )}
                 <button
                   type="button"
                   className={styles.dangerBtn}
@@ -354,6 +367,14 @@ export default function ArtifactRepo() {
                           <ExternalLink size={14} aria-hidden="true" />
                           Open
                         </a>
+                        <CopyPeerLink
+                          links={peerLinks(access, repo.id, i.id)}
+                          what="item"
+                          subject={i.title}
+                          hideWhenNone
+                          testId="item-copy-link"
+                          onCopied={setStatus}
+                        />
                         <button
                           type="button"
                           className={styles.rowDanger}
@@ -483,6 +504,7 @@ export default function ArtifactRepo() {
             setStatus(accessGivenLabel(grant.peer_name, grant.level, repo.name, grant.expires_at));
             void loadAccess();
           }}
+          onCopied={setStatus}
         />
       )}
       {confirm && repo && (

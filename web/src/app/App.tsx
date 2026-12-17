@@ -130,6 +130,7 @@ import {
   ARTIFACT_REPOS_PATH,
   ARTIFACT_REPO_ROUTE,
   PEER_REPO_ROUTE,
+  PEER_REPO_ITEM_ROUTE,
   ROOMS_PATH,
   ROOM_ROUTE,
   PEER_ROOM_ROUTE,
@@ -222,6 +223,11 @@ const ArtifactRepo = lazyWithReload(() => import("../routes/ArtifactRepo"), "art
 const PeerArtifactRepo = lazyWithReload(
   () => import("../routes/PeerArtifactRepo"),
   "peer-artifact-repo",
+);
+// One item of a peer's repository, opened from a link its host copied (#2709).
+const PeerArtifactRepoItem = lazyWithReload(
+  () => import("../routes/PeerArtifactRepoItem"),
+  "peer-artifact-repo-item",
 );
 const Playbooks = lazyWithReload(() => import("../routes/Playbooks"), "playbooks");
 // LIBRARY → SPECIALISTS (#1693): the pool HQ staffs missions from.
@@ -1066,6 +1072,7 @@ function Layout() {
                   <Route path={ARTIFACT_REPOS_PATH} element={<ArtifactRepos />} />
                   <Route path={ARTIFACT_REPO_ROUTE} element={<ArtifactRepo />} />
                   <Route path={PEER_REPO_ROUTE} element={<PeerArtifactRepo />} />
+                  <Route path={PEER_REPO_ITEM_ROUTE} element={<PeerArtifactRepoItem />} />
                   <Route path="/templates" element={<Templates />} />
                   <Route path="/templates/new" element={<TemplateEditor />} />
                   <Route path="/templates/:id" element={<TemplateEditor />} />

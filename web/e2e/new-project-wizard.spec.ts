@@ -452,6 +452,8 @@ test.describe("New project: the workflow picker (#2624)", () => {
     await page.goto(NEW_PROJECT_PATH);
     await createProject(page);
     const cards = page.getByTestId("workflow-card");
+    // The same cards as the gallery (#2653): each names the building blocks it sets up.
+    await expect(cards.first().getByTestId("workflow-blocks").getByRole("listitem")).toHaveCount(4);
     await expect(cards.first().getByTestId("workflow-card-ready")).toHaveText("Needs setup first");
     await cards.first().click();
     const needs = page.getByTestId("np-workflow-needs");

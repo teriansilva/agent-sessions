@@ -8,6 +8,11 @@
  *  "A folder, no project" the chosen folder is sent; one the server refuses is said in place of
  *  the lines, and the form stays so another folder can be chosen.
  *
+ *  **What it sets up (#2653).** The preview also names every ordinary object the confirmation
+ *  creates or uses (automation, prompt template, specialist, skill, project), each with the place
+ *  it is opened afterwards, and each question says where its answer is kept. An item that brings
+ *  a specialist can be set up without it; when the picked agent cannot run one, the form says so.
+ *
  *  `WorkflowSetupForm` is the ONE setup form (#2624): first-run setup shows it too, with its own
  *  Back and its own "what happens after the install". It never gets a second way to install. */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -16,6 +21,7 @@ import { ArrowLeft, RefreshCw } from "lucide-react";
 
 import { FolderPickerModal } from "../components/FolderPickerModal";
 import { Seg } from "../components/automations/wizard/bits";
+import { WorkflowBlocks } from "../components/workflows/WorkflowBlocks";
 import { WorkflowFields } from "../components/workflows/WorkflowFields";
 import { WorkflowNeeds } from "../components/workflows/WorkflowNeeds";
 import { useRead } from "../components/workflows/useWorkflows";
@@ -92,6 +98,8 @@ export function WorkflowSetupForm({
   const [values, setValues] = useState(() => initialAnswers(defn));
   const [engine, setEngine] = useState(engines[0]?.id ?? "");
   const [runNow, setRunNow] = useState(defn.first_run);
+  /** Only sent when the operator declines the item's specialist: the default is the item as is. */
+  const [noSpecialist, setNoSpecialist] = useState(false);
   const [where, setWhere] = useState<"project" | "folder">(
     fixedFolder ? "folder" : "project",
   );
@@ -119,8 +127,9 @@ export function WorkflowSetupForm({
       ...(engine ? { engine } : {}),
       run_now: runNow,
       ...(where === "folder" && folder ? { folder } : {}),
+      ...(noSpecialist ? { specialist: false } : {}),
     }),
-    [defn, requestId, values, engine, runNow, where, folder],
+    [defn, requestId, values, engine, runNow, where, folder, noSpecialist],
   );
   const key = JSON.stringify(body);
   const noFolder = where === "folder" && !folder;
@@ -238,6 +247,7 @@ export function WorkflowSetupForm({
         questions={defn.questions}
         values={values}
         disabled={busy}
+        kept
         onChange={(name, v) => setValues((s) => ({ ...s, [name]: v }))}
       />
 
@@ -277,8 +287,47 @@ export function WorkflowSetupForm({
         </div>
       )}
 
+      {shown?.specialist && (
+        <div className={auto.field} data-testid="workflow-setup-specialist">
+          <span className={styles.q}>Who does the work?</span>
+          {shown.specialist.state === "unavailable" ? (
+            <p className={`${auto.hint} ${auto.wordDegraded}`} data-testid="workflow-setup-no-specialist">
+              Without the specialist “{shown.specialist.title}”: {shown.specialist.why}. It is set
+              up as an automation and a prompt template.
+            </p>
+          ) : (
+            <>
+              <label className={styles.checkRow}>
+                <input
+                  type="checkbox"
+                  checked={!noSpecialist}
+                  disabled={busy}
+                  onChange={(e) => setNoSpecialist(!e.target.checked)}
+                  data-testid="workflow-setup-with-specialist"
+                />
+                Run as the specialist “{shown.specialist.title}”
+              </label>
+              <p className={styles.kept}>
+                Kept on the automation. Another specialist from your pool can be picked there
+                afterwards.
+              </p>
+            </>
+          )}
+        </div>
+      )}
+
+      {complete && shown?.blocks && folderNeed.length === 0 && (
+        <div className={auto.field}>
+          <h2 className={styles.sub}>What this sets up</h2>
+          <WorkflowBlocks blocks={shown.blocks} places label="What this sets up" />
+          <p className={styles.kept}>
+            Each is an ordinary object. After setup you change it in its own editor.
+          </p>
+        </div>
+      )}
+
       <div className={auto.field} aria-live="polite">
-        <h2 className={styles.sub}>What it will do</h2>
+        <h2 className={styles.sub}>What the automation may do</h2>
         {missing.length > 0 ? (
           <p className={auto.hint} data-testid="workflow-setup-missing">
             Answer “{missing[0].label}” to see what it will do.
@@ -451,7 +500,7 @@ export default function WorkflowSetup() {
               <strong>No such workflow</strong>
               <span className={auto.hint}>It may have been renamed or removed in an update.</span>
               <Link className={auto.ghost} to={WORKFLOWS_ADD_PATH}>
-                <ArrowLeft size={14} aria-hidden="true" /> See the workflows to add
+                <ArrowLeft size={14} aria-hidden="true" /> Open the gallery
               </Link>
             </div>
           ) : defn.needs && defn.needs.length > 0 ? (

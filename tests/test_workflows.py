@@ -1886,3 +1886,62 @@ def test_a_store_from_before_the_specialist_column_reads_every_install_as_withou
     assert [r[0] for r in old.execute("SELECT id FROM workflows")] == ["w1"]
     assert "specialist" not in [r[1] for r in old.execute("PRAGMA table_info(workflows)")]
     old.close()
+
+
+# ---- the gallery's cards (#2653 B) ---------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_a_card_lists_its_blocks_and_how_many_automations_were_set_up_from_it(
+    world, carries, monkeypatch
+):
+    import sqlite3
+
+    cards = {d["id"]: d for d in install.definitions()["definitions"]}
+    assert _kinds(cards[REPORT]["blocks"]) == ["automation", "template", "specialist", "skill"]
+    assert _kinds(cards[PRICE]["blocks"]) == ["automation", "template"]
+    assert cards[PRICE]["blocks"][1]["detail"] == "variables: targets, drop"
+    assert "whole job" in cards[PRICE]["note"] and "note" not in cards[REPORT]
+    assert cards[PRICE]["in_use"] == cards[REPORT]["in_use"] == 0
+
+    price = await _install(run_now=False)
+    await _install(rid="req-00000002")
+    await _install(definition=REPORT, rid="req-00000003")
+    assert install.in_use() == {PRICE: 2, REPORT: 1}
+    # One set up before the automation said where it came from is counted through its record.
+    con = sqlite3.connect(astore.db_path())
+    con.execute("UPDATE automations SET made_from=NULL WHERE id=?", (price["automation_id"],))
+    con.commit()
+    con.close()
+    assert install.in_use() == {PRICE: 2, REPORT: 1}
+    install.remove(price["id"])
+    cards = {d["id"]: d for d in install.definitions()["definitions"]}
+    assert (cards[PRICE]["in_use"], cards[REPORT]["in_use"]) == (1, 1)
+
+    def unreadable():
+        raise astore.StoreError("locked")
+
+    monkeypatch.setattr(astore, "made_from_all", unreadable)
+    cards = install.definitions()["definitions"]
+    assert all("in_use" not in d for d in cards)  # no count, never "not set up yet"
+
+
+@pytest.mark.parametrize("which", ["AGENT_SESSIONS_AUTOMATIONS_DB", "AGENT_SESSIONS_WORKFLOWS_DB"])
+def test_a_store_that_is_not_a_database_costs_the_count_never_the_gallery(
+    world, monkeypatch, tmp_path, which
+):
+    """Review 9925: the real stores raise sqlite's own error for a damaged file, not their
+    StoreError. The cards still load, with no count (never zero)."""
+    bad = tmp_path / "damaged.db"
+    bad.write_bytes(b"this is not a database" * 200)
+    monkeypatch.setenv(which, str(bad))
+    astore.reset_schema_cache_for_test()
+    store.reset_schema_cache_for_test()
+    try:
+        assert install.in_use() is None
+        cards = install.definitions()["definitions"]
+        assert {d["id"] for d in cards} >= {PRICE, REPORT}
+        assert all("in_use" not in d for d in cards)
+    finally:
+        astore.reset_schema_cache_for_test()
+        store.reset_schema_cache_for_test()

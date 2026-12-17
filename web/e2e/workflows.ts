@@ -34,6 +34,12 @@ export const PRICE = {
     },
   ],
   limits: LIMITS,
+  blocks: [
+    { kind: "automation", name: "Repeats on a schedule", detail: "starts one session per run" },
+    { kind: "template", name: "Watch a price", detail: "variables: targets, drop" },
+  ],
+  note: "No specialist and no skill: the template is the whole job.",
+  in_use: 0,
 };
 export const REPORT = {
   id: "keep-a-report-up-to-date",
@@ -48,7 +54,39 @@ export const REPORT = {
     { name: "focus", type: "text", label: "Anything to focus on?", required: false, hint: "Optional." },
   ],
   limits: { ...LIMITS, max_runs_per_day: 4 },
+  blocks: [
+    { kind: "automation", name: "Repeats on a schedule", detail: "starts one session per run" },
+    { kind: "template", name: "Keep a report up to date", detail: "variables: topic, focus" },
+    { kind: "specialist", name: "Researcher", detail: "runs on the API agent you pick" },
+    { kind: "skill", name: "research-with-citations", detail: "the Researcher’s method" },
+  ],
+  in_use: 1,
 };
+
+/** What a preview says a setup creates or uses (#2653), as `install._planned_blocks` does. */
+function plannedBlocks(defn: Json, folder: string, specialist: string): Json[] {
+  const carried = specialist === "new" || specialist === "reused";
+  return [
+    {
+      kind: "automation",
+      name: defn.title,
+      detail: carried
+        ? "Starts one session per run, on its schedule, as the specialist below and with the template below."
+        : "Starts one session per run, on its schedule, with the template below.",
+      new: true,
+    },
+    { kind: "template", id: "wf-0000beef", name: defn.title, detail: "The instructions.", new: true },
+    ...(carried
+      ? [
+          { kind: "specialist", id: "wf-researcher", name: "Researcher", detail: "The role each run works as.", new: true },
+          { kind: "skill", id: "research-with-citations", name: "research-with-citations", detail: "In your Library already; used unchanged.", new: false },
+        ]
+      : []),
+    folder
+      ? { kind: "folder", name: folder, detail: "Yours already.", new: false }
+      : { kind: "project", name: defn.title, detail: `/home/operator/projects/${defn.id}-0000beef`, new: true },
+  ];
+}
 
 export const NEEDS = [
   {
@@ -142,13 +180,15 @@ const a = (c: Json) => String((c.days as string[])[0]);
 
 /** The digest the fake binds a preview to: everything the confirmation covers, as text. */
 const digest = (body: Json) =>
-  `d-${JSON.stringify([body.definition_id, body.answers, body.engine ?? "", body.run_now ?? true, body.folder ?? ""])}`;
+  `d-${JSON.stringify([body.definition_id, body.answers, body.engine ?? "", body.run_now ?? true, body.folder ?? "", ...(body.specialist === false ? ["no-specialist"] : [])])}`;
 
 export interface WorkflowFake {
   workflows: FakeWorkflow[];
   requests: { method: string; path: string; body: Json | null; query: string }[];
   /** Definitions carry these needs (the "can't be set up yet" state). */
   needs: Json[];
+  /** Why the picked agent cannot carry an item's specialist; empty: it can (#2653). */
+  noSpecialist: string;
   /** Needs only a preview reports: the definitions said "ready", then the thing went away. */
   previewNeeds: Json[];
   /** Fail the next list read with this status. */
@@ -173,6 +213,7 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
     workflows: initial.map((w) => ({ ...w })),
     requests: [],
     needs: [],
+    noSpecialist: "",
     previewNeeds: [],
     failList: 0,
     failDefinitions: 0,
@@ -204,6 +245,8 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
         : [...fake.needs, ...fake.previewNeeds];
       const ready = needs.length === 0;
       const folder = typeof b.folder === "string" ? b.folder : "";
+      const brings = (defn as Json).blocks?.some((x: Json) => x.kind === "specialist");
+      const state = !brings ? "" : b.specialist === false ? "off" : fake.noSpecialist ? "unavailable" : "new";
       return {
         definition: defn,
         answers: b.answers,
@@ -218,6 +261,16 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
               folder: folder || `/home/operator/projects/${defn.id}-0000beef`,
               files: folder ? filesOf(defn) : null,
               lines: lines(defn as typeof PRICE, b),
+              blocks: plannedBlocks(defn as Json, folder, state),
+              ...(state
+                ? {
+                    specialist: {
+                      title: "Researcher",
+                      state,
+                      ...(state === "unavailable" ? { why: fake.noSpecialist } : {}),
+                    },
+                  }
+                : {}),
               bound_digest: digest(b),
             }
           : {}),

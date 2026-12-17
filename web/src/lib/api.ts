@@ -97,6 +97,7 @@ import type {
 import type {
   RemoteOpen,
   RemoteRepoDetail,
+  RemoteRepoItemView,
   RemoteRepoList,
   RepoAccessList,
   RepoGrant,
@@ -2756,7 +2757,13 @@ export const api = {
     getJsonWithDetail<RemoteRepoDetail>(
       `/api/federation/remote-repos/${enc(peerId)}/${enc(repoId)}`,
     ),
-  /** Open an item's latest revision: its copy here, or a copy started (poll `remoteRepo`). */
+  /** One item as its deep link shows it (#2709): read here only, never the host. */
+  remoteRepoItem: (peerId: string, repoId: string, itemId: string) =>
+    getJsonWithDetail<RemoteRepoItemView>(
+      `/api/federation/remote-repos/${enc(peerId)}/${enc(repoId)}/items/${enc(itemId)}`,
+    ),
+  /** Open an item's latest revision: its copy here, or a copy started (poll `remoteRepo`). An item
+   *  the mirror does not hold yet is looked up on its host first (#2709). */
   openRemoteRepoItem: (peerId: string, repoId: string, itemId: string) =>
     mutateJson<RemoteOpen>(
       "POST",

@@ -78,11 +78,15 @@ export function WorkflowFields({
   values,
   onChange,
   disabled = false,
+  kept = false,
 }: {
   questions: WorkflowQuestion[];
   values: Record<string, string>;
   onChange: (name: string, value: string) => void;
   disabled?: boolean;
+  /** Say under each question where its answer is kept after setup (#2653): the answers are the
+   *  automation's own values and schedule, changed there afterwards. */
+  kept?: boolean;
 }) {
   const base = useId();
   return (
@@ -91,7 +95,16 @@ export function WorkflowFields({
         const value = values[q.name] ?? "";
         const set = (v: string) => onChange(q.name, v);
         if (q.type === "schedule")
-          return <ScheduleField key={q.name} q={q} value={value} onChange={set} disabled={disabled} />;
+          return (
+            <div key={q.name}>
+              <ScheduleField q={q} value={value} onChange={set} disabled={disabled} />
+              {kept && (
+                <p className={styles.kept} data-testid={`wf-kept-${q.name}`}>
+                  Kept as the automation’s schedule.
+                </p>
+              )}
+            </div>
+          );
         const id = `${base}-${q.name}`;
         const hint = q.hint ?? (q.required ? "" : "Optional.");
         return (
@@ -140,6 +153,12 @@ export function WorkflowFields({
             {hint && (
               <p id={`${id}-hint`} className={auto.hint}>
                 {hint}
+              </p>
+            )}
+            {kept && (
+              <p className={styles.kept} data-testid={`wf-kept-${q.name}`}>
+                Kept on the automation, as the value of the template variable{" "}
+                <code className={auto.mono}>{q.name}</code>.
               </p>
             )}
           </div>

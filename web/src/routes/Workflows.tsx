@@ -4,7 +4,7 @@
  *  it never shows the empty state. Pause, change and remove are on a workflow's own page. */
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Play, Plus, RefreshCw } from "lucide-react";
+import { FileText, Play, Plus, RefreshCw } from "lucide-react";
 
 import { Led } from "../components/automations/AutomationBits";
 import { useNowS } from "../components/automations/useAutomations";
@@ -14,13 +14,15 @@ import { api } from "../lib/api";
 import { errorWords } from "../lib/automations";
 import { sessionPathFromKey } from "../lib/format";
 import {
+  AUTOMATION_NEW_PATH,
+  TEMPLATES_PATH,
   WORKFLOWS_ADD_PATH,
   WORKFLOWS_PATH,
   artifactPath,
   workflowPath,
 } from "../lib/routes";
 import { resultLine, runState, scheduleLine, statusWord } from "../lib/workflows";
-import type { Workflow, WorkflowDefinitions } from "../types/workflows";
+import type { Workflow, WorkflowDefinition, WorkflowDefinitions } from "../types/workflows";
 import auto from "../components/automations/automations.module.css";
 import styles from "../components/workflows/workflows.module.css";
 
@@ -177,8 +179,8 @@ function Add() {
   if (error && !data)
     return (
       <div className={`${auto.notice} ${auto.noticeBad} ${auto.more}`} role="alert" data-testid="workflows-error">
-        <strong>Couldn’t load the workflows to add</strong>
-        <span>{error}.</span>
+        <strong>Couldn’t load the gallery</strong>
+        <span>{error}. Your automations are not affected.</span>
         <div className={auto.noticeRow}>
           <button type="button" className={auto.ghost} onClick={reload} disabled={loading}>
             <RefreshCw size={14} aria-hidden="true" /> {loading ? "Retrying…" : "Retry"}
@@ -186,8 +188,68 @@ function Add() {
         </div>
       </div>
     );
-  if (!data) return <p className={`${auto.lede} ${auto.more}`}>Loading…</p>;
-  return <WorkflowCards definitions={data.definitions} />;
+  if (!data)
+    return (
+      <p className={`${auto.lede} ${auto.more}`} data-testid="workflows-gallery-loading">
+        Loading the gallery…
+      </p>
+    );
+  return <Gallery definitions={data.definitions} />;
+}
+
+const CATEGORY_WORDS: Record<string, string> = {
+  research: "Research",
+  monitoring: "Monitoring",
+  development: "Development",
+  "mail-files": "Mail and files",
+};
+
+/** The gallery (#2653): every card names the building blocks it sets up. The filter is shown
+ *  only when the items span more than one category; "Something else" says that a workflow is
+ *  nothing more than those blocks, and links to where each is made by hand. */
+function Gallery({ definitions }: { definitions: WorkflowDefinition[] }) {
+  const [category, setCategory] = useState("");
+  const categories = [...new Set(definitions.map((d) => d.category))];
+  const shown = category ? definitions.filter((d) => d.category === category) : definitions;
+  return (
+    <>
+      <p className={`${auto.hint} ${auto.more}`} data-testid="workflows-gallery-lede">
+        Ready-made starting points. Each one sets up the building blocks listed on its card.
+        Afterwards you change every block in its own editor.
+      </p>
+      {categories.length > 1 && (
+        <div className={styles.filters} role="group" aria-label="Filter by kind of work">
+          {["", ...categories].map((c) => (
+            <button
+              key={c || "all"}
+              type="button"
+              className={styles.filter}
+              aria-pressed={category === c}
+              onClick={() => setCategory(c)}
+              data-testid={`workflows-filter-${c || "all"}`}
+            >
+              {c ? (CATEGORY_WORDS[c] ?? c) : "All"}
+            </button>
+          ))}
+        </div>
+      )}
+      <WorkflowCards definitions={shown} />
+      <div className={styles.else} data-testid="workflows-something-else">
+        <h2 className={styles.sub}>Something else</h2>
+        <p className={auto.hint}>
+          Put the blocks together yourself. A workflow is nothing more than these.
+        </p>
+        <div className={styles.elseActs}>
+          <Link className={auto.ghost} to={AUTOMATION_NEW_PATH}>
+            <Plus size={14} aria-hidden="true" /> New automation
+          </Link>
+          <Link className={auto.ghost} to={`${TEMPLATES_PATH}/new`}>
+            <FileText size={14} aria-hidden="true" /> New prompt template
+          </Link>
+        </div>
+      </div>
+    </>
+  );
 }
 
 export default function Workflows() {
@@ -227,7 +289,7 @@ export default function Workflows() {
               aria-current={add ? "page" : undefined}
               data-testid="workflows-view-add"
             >
-              Add a workflow
+              Gallery
             </Link>
           </nav>
           {add ? <Add /> : <Yours />}

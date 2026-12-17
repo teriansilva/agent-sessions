@@ -121,3 +121,19 @@ def from_origin(origin: str | None) -> list[dict]:
 def ordered(endpoints) -> list[dict]:
     """Dial order: a direct address first (one hop, no relay session cap), then the relay."""
     return sorted(endpoints, key=lambda e: 0 if e.get("t") == "direct" else 1)
+
+
+def browser_base(endpoints) -> str | None:
+    """The address a person on that instance opens in a browser, derived from its first DIRECT
+    endpoint (#2709): ``wss://host[:port][/prefix]/ws/fed`` → ``https://host[:port][/prefix]``,
+    ``ws://`` → ``http://``, the deployment prefix kept. None when there is no direct endpoint
+    (a relay-only instance: the relay's address is not that operator's browser address), so a
+    caller copies the path alone. Re-validated by :func:`clean` here: a stored endpoint is still
+    another instance's statement."""
+    for entry in ordered(clean(list(endpoints or ()))):
+        if entry["t"] != "direct":
+            continue
+        parts = urlsplit(entry["url"])
+        scheme = "https" if parts.scheme == "wss" else "http"
+        return f"{scheme}://{parts.netloc}{parts.path[: -len(WS_PATH)]}"
+    return None

@@ -1702,6 +1702,16 @@ def set_made_from(aid: str, made_from: dict) -> bool:
         return cur.rowcount == 1
 
 
+def made_from_all() -> dict[str, dict | None]:
+    """``automation id -> made_from`` (None for one built by hand) for every automation: what the
+    workflow gallery counts "in use" from (#2653). One read of two columns, no config parsed."""
+    with _read() as con:
+        return {
+            r["id"]: _loads(r["made_from"], None)
+            for r in con.execute("SELECT id, made_from FROM automations")
+        }
+
+
 # ---- reads --------------------------------------------------------------------------------------
 
 

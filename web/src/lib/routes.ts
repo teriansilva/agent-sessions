@@ -112,6 +112,12 @@ export const artifactRepoPath = (id: string) =>
 export const PEER_REPO_ROUTE = `${ARTIFACT_REPOS_PATH}/from/:peerId/:repoId`;
 export const peerRepoPath = (peerId: string, repoId: string) =>
   `${ARTIFACT_REPOS_PATH}/from/${encodeURIComponent(peerId)}/${encodeURIComponent(repoId)}`;
+/** One item of a peer's repository (#2709): the deep link a host copies for its grantees. The
+ *  host puts its OWN federation fingerprint in `:peerId`, which is the id this BattleLab files it
+ *  under, so the link opens here whatever this BattleLab calls the host. */
+export const PEER_REPO_ITEM_ROUTE = `${PEER_REPO_ROUTE}/items/:itemId`;
+export const peerRepoItemPath = (peerId: string, repoId: string, itemId: string) =>
+  `${peerRepoPath(peerId, repoId)}/items/${encodeURIComponent(itemId)}`;
 /** One repository item's hosted bytes (served sandboxed by the server, like an artifact's): the
  *  latest revision, or one pinned with `@<n>`. */
 export const hostedRepoItemPath = (id: string, revision?: number) =>
