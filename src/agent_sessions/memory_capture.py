@@ -18,6 +18,7 @@ import time
 
 from . import (
     ai_providers,
+    aitasks,
     ask_store,
     hq_usage,
     memory,
@@ -356,6 +357,7 @@ async def _step() -> bool:
 
 
 @ai_providers.independent_model_work
+@aitasks.background
 async def step() -> bool:
     if not memory._exists(HQ):
         return False

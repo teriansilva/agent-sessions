@@ -250,6 +250,7 @@ async def propose(mission_id: str) -> dict:
     }
 
 
+@aitasks.background
 async def propose_for_new_mission(mission_id: str) -> dict:
     """The lifecycle call site: fill a NEWLY CREATED mission's objectives (#883).
 

@@ -57,14 +57,14 @@ def _where(folder: str, seen: dict) -> dict:
     return {"kind": "project", "id": owner[0], "name": owner[1], "detail": folder}
 
 
-def _templates(seen: dict) -> dict | None:
-    """``template id -> name`` for every readable template, read once per ``seen``. None when the
+def templates_for_display(seen: dict) -> dict[str, dict] | None:
+    """Readable templates by id, shared by a response's pins, previews and blocks. None when the
     library can't be read: a block then shows what the automation's approval pinned."""
     if "templates" not in seen:
         from . import templates as tstore
 
         try:
-            seen["templates"] = {t["id"]: t["name"] for t in tstore.list_templates()}
+            seen["templates"] = {t["id"]: t for t in tstore.list_templates()}
         except Exception:  # noqa: BLE001 — an unreadable library never fails an automation's read
             seen["templates"] = None
     return seen["templates"]
@@ -75,7 +75,7 @@ def _template(msg: dict, pins: dict, seen: dict) -> dict:
     approval is marked, so no link leads into nothing. The pins only fill in when the library
     can't be read."""
     pin = pins.get("template") or {}
-    now = _templates(seen)
+    now = templates_for_display(seen)
     values = msg.get("values") or {}
     mapped = msg.get("from_delivery") or {}
     parts = [f"{k} = {v}".replace("\n", " ") for k, v in values.items()]
@@ -83,7 +83,9 @@ def _template(msg: dict, pins: dict, seen: dict) -> dict:
     out = {
         "kind": "template",
         "id": msg["template_id"],
-        "name": (now or {}).get(msg["template_id"]) or pin.get("name") or msg["template_id"],
+        "name": (now or {}).get(msg["template_id"], {}).get("name")
+        or pin.get("name")
+        or msg["template_id"],
         "detail": " · ".join(parts),
     }
     if pin.get("missing") if now is None else msg["template_id"] not in now:

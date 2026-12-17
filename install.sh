@@ -44,6 +44,11 @@ release@agent-sessions ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA//f+wPEejdHCgLUtD6u
 # release is recorded rather than the first signed one because it is a fact today, whereas
 # the first signed version number is a guess about a cut nobody has made yet.
 RELEASE_LAST_UNSIGNED='v0.19.2'
+# A white-label brand's own release signer list (#2551 W6): the app hands the copy it read from
+# the brand pack's trust/release-signers, as `--verify-release <tag> --signers <file>` or, for the
+# build it spawns, in AGENT_SESSIONS_RELEASE_SIGNERS. With one set, ONLY that list verifies: the
+# embedded RELEASE_SIGNERS above and the pre-signing pins below are BattleLab's and never apply.
+RELEASE_SIGNERS_FILE="${AGENT_SESSIONS_RELEASE_SIGNERS:-}"
 # The releases that predate signing — the ONLY releases installed without a signature — as
 # `<tag> <commit>` pairs. Membership plus the pinned commit, never a version comparison:
 # ordering against RELEASE_LAST_UNSIGNED let `v`, `v0.0.0` & co. through the deploy gate once
@@ -726,7 +731,9 @@ verify_release() {
   _tag="$1"; _gd="$2"
   _commit="$(git -C "$_gd" rev-parse -q --verify "refs/tags/$_tag^{commit}" 2>/dev/null || true)"
   [ -n "$_commit" ] || { echo "$_tag: the release tag is not present in what was fetched"; return 1; }
-  _pins="$(printf '%s\n' "$RELEASE_UNSIGNED_PINS" | awk -v t="$_tag" '$1 == t { print $2 }')"
+  _pins=""
+  [ -n "$RELEASE_SIGNERS_FILE" ] \
+    || _pins="$(printf '%s\n' "$RELEASE_UNSIGNED_PINS" | awk -v t="$_tag" '$1 == t { print $2 }')"
   if [ -n "$_pins" ]; then
     if printf '%s\n' "$_pins" | grep -qxF "$_commit"; then
       echo "$_tag: a recorded pre-signing release at its pinned commit — signature not required"; return 0
@@ -756,9 +763,19 @@ verify_release() {
     echo "$_tag: cannot verify release signatures — git $_gv is older than 2.34 (SSH signatures); upgrade git"; return 1
   fi
   _signers="$(mktemp)"
-  printf '%s\n' "$RELEASE_SIGNERS" > "$_signers"
-  if ! [ -s "$_signers" ] || ! grep -qE '^[^#[:space:]]+[[:space:]]+ssh-' "$_signers"; then
-    rm -f "$_signers"; echo "$_tag: this installer carries no release signer — refusing rather than verifying against nothing"; return 1
+  if [ -n "$RELEASE_SIGNERS_FILE" ]; then
+    # A copy, so the list can't change between this check and git's read of it.
+    if [ -L "$RELEASE_SIGNERS_FILE" ] || ! [ -f "$RELEASE_SIGNERS_FILE" ] \
+        || ! cat -- "$RELEASE_SIGNERS_FILE" > "$_signers" 2>/dev/null; then
+      rm -f "$_signers"; echo "$_tag: the brand's release signer list cannot be read — refusing"; return 1
+    fi
+    _nosigner="the brand supplies no release signer (trust/release-signers)"
+  else
+    printf '%s\n' "$RELEASE_SIGNERS" > "$_signers"
+    _nosigner="this installer carries no release signer"
+  fi
+  if ! [ -s "$_signers" ] || ! grep -qE '^[^#[:space:]]+([[:space:]]+[^[:space:]]+)*[[:space:]]+(ssh-|ecdsa-|sk-)' "$_signers"; then
+    rm -f "$_signers"; echo "$_tag: $_nosigner — refusing rather than verifying against nothing"; return 1
   fi
   # The operator's own git config must not be able to change what "verified" means (a
   # gpg.ssh.program that always succeeds, say): global and system config are off for this call.
@@ -784,7 +801,13 @@ verify_release() {
 # a detached child.
 verify_release_only() {
   _tag="${1:-}"
-  case "$_tag" in v*) ;; *) echo "usage: install.sh --verify-release <vX.Y.Z>" >&2; exit 2 ;; esac
+  case "$_tag" in v*) ;; *) echo "usage: install.sh --verify-release <vX.Y.Z> [--signers <file>]" >&2; exit 2 ;; esac
+  case "${2:-}" in
+    "") ;;
+    --signers) [ -n "${3:-}" ] || { echo "usage: install.sh --verify-release <vX.Y.Z> [--signers <file>]" >&2; exit 2; }
+               RELEASE_SIGNERS_FILE="$3" ;;
+    *) echo "usage: install.sh --verify-release <vX.Y.Z> [--signers <file>]" >&2; exit 2 ;;
+  esac
   _vt="$(mktemp -d)"
   git init -q --bare "$_vt/r"
   if ! git -C "$_vt/r" fetch -q --depth 1 --no-tags "$REPO_URL" "refs/tags/$_tag:refs/tags/$_tag" 2>/dev/null; then
@@ -1703,7 +1726,7 @@ main() {
   # anything (#612). A no-flag invocation falls straight through to the install path.
   homefree_lifecycle_dispatch "${1:-}"
   # Verify-only mode (#832): no install state is touched before this returns.
-  [ "${1:-}" = --verify-release ] && verify_release_only "${2:-}"
+  [ "${1:-}" = --verify-release ] && verify_release_only "${2:-}" "${3:-}" "${4:-}"
   # Fresh vs upgrade (#675): key off a *completed* prior install — a valid `current`
   # symlink whose target exists — not the mere presence of `releases/`. A failed first
   # install can leave an empty `releases/` behind (the trap removes only the half-built

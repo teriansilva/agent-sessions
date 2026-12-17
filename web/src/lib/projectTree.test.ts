@@ -94,3 +94,28 @@ test("flattenTree: caller-provided sort is honored", () => {
   const flat = flattenTree(t, (a, b) => b.localeCompare(a)).map((n) => n.cwd);
   expect(flat).toEqual(["/a", "/a/foo", "/a/bar"]);
 });
+
+test("folder names with and without a trailing slash remain distinct", () => {
+  const tree = buildProjectTree(["/a/b/c", "/a/", "/", "/a", "/a-foo"]);
+  expect(tree.get("/a/b/c")).toMatchObject({ parent: "/a/", depth: 3 });
+  expect(tree.get("/a/")).toMatchObject({ parent: "/a", depth: 2 });
+  expect(tree.get("/a")).toMatchObject({ parent: "/", depth: 1 });
+  expect(tree.get("/a-foo")).toMatchObject({ parent: "/", depth: 1 });
+  expect(tree.get("/")).toMatchObject({ parent: undefined, depth: 0 });
+});
+
+test("finding a parent probes at most two prefixes per slash in a large set", () => {
+  let probes = 0;
+  class Folders extends Set<string> {
+    override has(path: string) {
+      probes++;
+      return super.has(path);
+    }
+    override [Symbol.iterator](): SetIterator<string> {
+      throw new Error("walked the folder set");
+    }
+  }
+  const folders = new Folders(Array.from({ length: 4000 }, (_, i) => "/p" + i));
+  expect(nearestAncestor("/p3567/missing/subdir", folders)).toBe("/p3567");
+  expect(probes).toBeLessThanOrEqual(6);
+});

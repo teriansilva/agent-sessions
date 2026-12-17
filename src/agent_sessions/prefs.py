@@ -3706,7 +3706,10 @@ _ABSENT = object()
 # undecided. `install_id` exists only while consent is true. The day's budget — `last_sent_day`,
 # `attempt_day`, `attempts` — is non-identifying and deliberately survives a consent change: it is
 # what stops a same-day off → on from spending a second budget or counting a second visitor.
+# `recipient` is the collector the decision was given for (#2551 W6), "" (or absent: every decision
+# made before W6) for BattleLab's own; a decision for another recipient reads as undecided.
 ANALYTICS_KEY = "analytics"
+ANALYTICS_RECIPIENT_MAX = 600
 ANALYTICS_MAX_ATTEMPTS = 3
 _DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -3725,6 +3728,9 @@ def _coerce_analytics(raw: object) -> dict:
     out: dict = {}
     if isinstance(raw.get("consent"), bool):
         out["consent"] = raw["consent"]
+    rcpt = raw.get("recipient")
+    if isinstance(rcpt, str) and rcpt and len(rcpt) <= ANALYTICS_RECIPIENT_MAX:
+        out["recipient"] = rcpt
     at = raw.get("decided_at")
     if isinstance(at, int) and not isinstance(at, bool) and at >= 0:
         out["decided_at"] = at
@@ -3746,10 +3752,13 @@ def analytics_state(path: Path | None = None) -> dict:
     return _coerce_analytics(_load(path or _default_path()).get(ANALYTICS_KEY))
 
 
-def get_analytics(path: Path | None = None) -> dict:
-    """The public view: whether the operator said yes, and whether they said anything at all."""
+def get_analytics(path: Path | None = None, *, recipient: str = "") -> dict:
+    """The public view: whether the operator said yes to ``recipient``, and whether they said
+    anything about it at all. A decision recorded for another recipient is no decision."""
     block = analytics_state(path)
-    return {"enabled": block.get("consent") is True, "decided": "consent" in block}
+    if "consent" not in block or block.get("recipient", "") != recipient:
+        return {"enabled": False, "decided": False}
+    return {"enabled": block["consent"] is True, "decided": True}
 
 
 def update_analytics(step, path: Path | None = None) -> dict | None:
@@ -3769,9 +3778,12 @@ def update_analytics(step, path: Path | None = None) -> dict | None:
 
 
 def set_analytics_consent(
-    value: bool, path: Path | None = None, *, today: str | None = None
+    value: bool, path: Path | None = None, *, today: str | None = None, recipient: str = ""
 ) -> dict:
-    """Record the operator's decision; returns the public view.
+    """Record the operator's decision for ``recipient``; returns the public view.
+
+    A decision for a different recipient than the stored one drops the stored install id first,
+    so a yes to the new collector mints a fresh one: two collectors never share a visitor id.
 
     ``True`` keeps an existing install id or mints a new one. A NEW id minted on a day that already
     had an attempt exhausts that day's budget in the same write, so its first request is tomorrow:
@@ -3783,7 +3795,16 @@ def set_analytics_consent(
         raise ValueError("analytics consent must be a boolean")
     day = today or utc_today()
 
+    if not isinstance(recipient, str) or len(recipient) > ANALYTICS_RECIPIENT_MAX:
+        raise ValueError("analytics recipient must be a short string")
+
     def step(block: dict) -> dict:
+        if block.get("recipient", "") != recipient:
+            block.pop("install_id", None)
+        if recipient:
+            block["recipient"] = recipient
+        else:
+            block.pop("recipient", None)
         block["consent"] = value
         block["decided_at"] = int(time.time())
         if not value:
@@ -3795,4 +3816,4 @@ def set_analytics_consent(
         return block
 
     update_analytics(step, path)
-    return get_analytics(path)
+    return get_analytics(path, recipient=recipient)

@@ -559,6 +559,7 @@ def load_checked(
     path: Path | None = None,
     *,
     strict_aliases: bool = False,
+    only_keys: set[str] | None = None,
 ) -> tuple[dict[str, SessionMeta], dict[str, str], dict[str, str]]:
     """``(index, aliases, overrides)`` from ONE locked read, raising :class:`MetadataUnreadable`
     rather than answering "nothing is overridden" for a sidecar it could not read.
@@ -582,6 +583,9 @@ def load_checked(
       ZERO BYTES, and reads "no overrides" while an override is being written;
     * it returns the session index and the alias map **together**, from that one read, so the two
       halves of an eligibility decision cannot come from different moments.
+
+    When ``only_keys`` is supplied, decode just those rows and their physical aliases after
+    normalization. The alias map remains complete. This subset cannot answer inventory queries.
 
     An absent sidecar still returns empties: nothing has been overridden, which is knowable.
     """
@@ -611,8 +615,11 @@ def load_checked(
     if not isinstance(raw, dict):
         raise MetadataUnreadable("the sidecar is not an object")
     raw, _ = _normalize_keys(raw)
-    overrides = {key: archive_state_of_row(raw, key) for key in raw if key != _ALIAS_KEY}
     aliases = _aliases_checked(raw) if strict_aliases else _aliases_from_raw(raw)
+    if only_keys is not None:
+        selected = only_keys.union(k for k, real in aliases.items() if real in only_keys)
+        raw = {k: raw[k] for k in selected if k in raw}
+    overrides = {key: archive_state_of_row(raw, key) for key in raw if key != _ALIAS_KEY}
     return _index_from_raw(raw, normalized=True), aliases, overrides
 
 
@@ -776,6 +783,7 @@ def patch(
     key: str,
     *,
     failed_review_started_at: float | None = None,
+    expected_review: SessionMeta | None = None,
     **fields,
 ) -> SessionMeta:
     """Read-modify-write a single session's metadata under an exclusive flock.
@@ -783,6 +791,8 @@ def patch(
     ``key`` is the engine-qualified id (``<engine>:<native_id>``). Returns the new
     SessionMeta. A failure-only write may supply ``failed_review_started_at``: a success
     committed since that attempt began wins, checked under this same exclusive lock.
+    With ``expected_review``, a review or recap that another attempt has superseded
+    returns the newer row unchanged. Unrelated edits such as manual titles always survive.
     """
     path = _default_path()
     allowed = {
@@ -874,6 +884,20 @@ def patch(
             and reviewed_at >= failed_review_started_at
         ):
             return _index_from_raw({key: existing}, normalized=True)[key]
+        if expected_review is not None and (
+            reviewed_at != expected_review.reviewed_at
+            or (existing.get("review_fingerprint") or "") != expected_review.review_fingerprint
+            or (
+                "reviewed_at" not in fields
+                and (existing.get("recap_fingerprint") or "") != expected_review.recap_fingerprint
+            )
+        ):
+            return _index_from_raw({key: existing}, normalized=True)[key]
+        if "initial_title" in fields and existing.get("initial_title"):
+            # Two overlapping attempts can both have seen an untitled session.
+            fields.pop("initial_title")
+            if not fields:
+                return _index_from_raw({key: existing}, normalized=True)[key]
         meta_dict = {
             "title": existing.get("title", ""),
             "sticky": existing.get("sticky", False),
@@ -969,6 +993,21 @@ def adopt_initial_titles(path: Path | None = None) -> int:
 
 def get(key: str, path: Path | None = None) -> SessionMeta:
     return load(path).get(key, SessionMeta())
+
+
+def get_resolved(key: str, path: Path | None = None) -> SessionMeta:
+    """Read one logical session's metadata, including a reconciled physical sidecar.
+
+    Like ``get(resolve_key(key))`` against one file version. A launch needs only one row, so
+    normalize legacy keys but avoid building a SessionMeta for every other session. As in
+    ``resolve_in``, only an actual row (a dict) takes precedence over a physical alias.
+    """
+    raw, _ = _normalize_keys(_load_raw(path or _default_path()))
+    if not isinstance(raw.get(key), dict):
+        from . import engines
+
+        key = engines.physical_key(key, _aliases_from_raw(raw))
+    return _index_from_raw({key: raw.get(key)}, normalized=True).get(key, SessionMeta())
 
 
 def resolve_key(key: str, path: Path | None = None) -> str:

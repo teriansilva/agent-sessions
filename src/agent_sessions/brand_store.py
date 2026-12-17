@@ -225,15 +225,18 @@ def contact_document(c: brand.HqContact) -> dict:
 
 def document(b: brand.Brand, *, contacts: bool = False) -> dict:
     """``b`` as a complete ``brand.toml`` document (export, and the form's starting values).
-    Never ``managed``: that belongs to the pack alone. ``contacts`` adds ``[[hq.contacts]]``
-    (export): Settings → Brand never carries them, HQ → Contacts owns them."""
+    Never ``managed`` or a signature-checked endpoint: those belong to the pack alone.
+    ``contacts`` adds ``[[hq.contacts]]`` (export): Settings → Brand never carries them, HQ →
+    Contacts owns them."""
     doc: dict = {
         "id": b.id,
         "name": b.name,
         "short_name": b.short_name,
         "tagline": b.tagline,
         "links": dict(b.links.__dict__),
-        "endpoints": dict(b.endpoints),
+        # Signature-checked endpoints belong to the pack, next to their trust roots (W6): a form
+        # save or an export carries only what the in-app layer may set.
+        "endpoints": {k: v for k, v in b.endpoints.items() if k not in brand.PACK_ONLY_ENDPOINTS},
         "wording": {"style": b.wording},
         "hq": {"generals": b.hq_generals, "default_contact": b.hq_default_contact},
     }

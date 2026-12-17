@@ -28,7 +28,9 @@ ORACLE = Path(__file__).parent / "fixtures" / "native_project_before_1805.py.txt
 
 def _oracle():
     namespace = dict(vars(native_runtime))
-    exec(compile(ORACLE.read_text(), str(ORACLE), "exec"), namespace)  # noqa: S102
+    # The historical projector consumes plain strings, before #2682 added a final join.
+    for source in (ORACLE.with_name("native_text_before_2682.py.txt"), ORACLE):
+        exec(compile(source.read_text(), str(source), "exec"), namespace)  # noqa: S102
     return namespace["project"]
 
 

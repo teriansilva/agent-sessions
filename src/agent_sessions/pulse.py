@@ -72,6 +72,7 @@ def build_cards(
     scanned: list | None = None,
     checked: tuple | None = None,
     main_only: bool = False,
+    links: dict | None = None,
 ) -> list[dict]:
     """Curate the in-window, non-archived sessions into ranked cards. Pure FS + metadata, no
     network — safe to run under ``asyncio.to_thread``.
@@ -162,7 +163,7 @@ def build_cards(
             }
         )
     if main_only:
-        children = lineage.child_keys_of(present)
+        children = lineage.child_keys_of(present, links=links)
         cards = [c for c in cards if c["id"] not in children]
     cards.sort(key=lambda c: (_STATE_ORDER[c["state"]], -c["last_activity"]))
     return cards

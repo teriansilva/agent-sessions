@@ -31,6 +31,7 @@ import {
 } from "react-router-dom";
 import { useConfig, useConfigRefresh } from "../app/config";
 import { ProfileSettings } from "./ProfileSettings";
+import { AboutServices } from "../components/brand/AboutServices";
 import { BrandSettings } from "../components/brand/BrandSettings";
 import { EnableLoginDetails } from "../components/EnableLoginDetails";
 import { api, ApiError } from "../lib/api";
@@ -367,6 +368,7 @@ function SystemCard() {
  *  or when the server has analytics turned off wholesale. */
 function AnalyticsCard() {
   const config = useConfig();
+  const product = useBrand();
   const refresh = useConfigRefresh();
   // What the last save learned, shown until the config it asks for arrives. ANY newer config
   // replaces it: the setting can change elsewhere in this tab (a setup replay from Help saves over
@@ -397,13 +399,15 @@ function AnalyticsCard() {
   };
 
   const available = state?.available ?? false;
+  const host = state?.collector_host ?? null;
   return (
     <section className={styles.section} aria-labelledby="analytics-h">
       <h2 id="analytics-h">Usage analytics</h2>
       {state && !available && (
         <p className={styles.warn}>
-          Turned off for this server by AGENT_SESSIONS_ANALYTICS=0 — nothing is
-          sent, and this setting can&apos;t be changed here.
+          {state.off === "no_collector"
+            ? `${product.name} has no usage analytics collector — nothing is sent, and this setting can't be changed here.`
+            : "Turned off for this server by AGENT_SESSIONS_ANALYTICS=0 — nothing is sent, and this setting can't be changed here."}
         </p>
       )}
       <label className={styles.aiToggle}>
@@ -421,19 +425,33 @@ function AnalyticsCard() {
         </p>
       )}
       <p className={styles.hint}>
-        When on, BattleLab sends a daily active-install report on days you open
-        it, with up to three delivery attempts: a random install ID (not derived
-        from this machine, your account or your network), the BattleLab version
-        and your operating system. Nothing about your sessions, prompts, code,
-        files, projects or hosts is sent.
+        When on, {product.name} sends a daily active-install report on days you
+        open it, with up to three delivery attempts: a random install ID (not
+        derived from this machine, your account or your network), the{" "}
+        {product.name} version and your operating system. Nothing about your
+        sessions, prompts, code, files, projects or hosts is sent.
       </p>
       <p className={styles.hint}>
-        It goes to the BattleLab team&apos;s self-hosted Umami server, which uses
-        your IP address to estimate an approximate location and does not store
-        the address; the web server in front of it keeps standard access logs,
-        which include it, for up to 52 days. Switching it off deletes the install
-        ID and stops future reports — one already under way may still arrive;
-        switching it back on creates a new ID.{" "}
+        {/* Where it goes is the server's answer (#2551 W6): nothing is named until it arrives, so
+            a brand's deck never shows BattleLab's collector while its config loads. */}
+        {state && host && (
+          <>
+            It goes to the Umami server at <b>{host}</b>, which the provider of{" "}
+            {product.name} runs; they decide what it and the web server in front
+            of it keep.{" "}
+          </>
+        )}
+        {state && !host && state.off !== "no_collector" && (
+          <>
+            It goes to the BattleLab team&apos;s self-hosted Umami server, which
+            uses your IP address to estimate an approximate location and does not
+            store the address; the web server in front of it keeps standard
+            access logs, which include it, for up to 52 days.{" "}
+          </>
+        )}
+        Switching it off deletes the install ID and stops future reports — one
+        already under way may still arrive; switching it back on creates a new
+        ID.{" "}
         <a
           className={styles.inlineLink}
           href={ANALYTICS_DOCS_URL}
@@ -1971,6 +1989,7 @@ export function Settings() {
                 )}
               </div>
             </section>
+            <AboutServices />
           </>
         )}
       </div>

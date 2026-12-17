@@ -182,6 +182,7 @@ def _prompt_facts(cards: list[dict]) -> dict[str, list]:
     return out
 
 
+@aitasks.background
 async def sweep(registry=None) -> dict:
     """One gated orchestrator sweep. Returns a small report:
 

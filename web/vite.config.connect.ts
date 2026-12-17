@@ -1,5 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { parsePublicConnect } from "./src/homefree/connectPublic";
 
 // Standalone build of the Home Free connect page for public hosting at
 // battlelabos.com/connect/ (and the older battlelab.superstatus.io/connect/) — deployed to the
@@ -8,6 +9,10 @@ import { defineConfig } from "vite";
 // This intentionally excludes VitePWA: /connect/ must be plain static HTML + hashed assets, with
 // no service worker under the landing origin. Public assets stay enabled because app-mode
 // dynamic-imports the real SPA and routes like onboarding reference /onboarding/*.svg.
+// A partner's own connect page (#2551 W6) names its relay and hosts at build time; a bad value
+// fails the build here instead of shipping a page that would prefill the wrong relay.
+parsePublicConnect(process.env.VITE_CONNECT_PUBLIC_RELAY, process.env.VITE_CONNECT_PUBLIC_HOSTS);
+
 export default defineConfig({
   base: "/connect/",
   publicDir: "public",

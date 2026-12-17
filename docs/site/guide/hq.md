@@ -266,6 +266,11 @@ with the sidebar open.
   - **API sessions by default.** HQ starts an agent's API client when it is ready on this machine,
     and a terminal session only when you ask for one ("start it in a terminal"). If you name no
     agent, HQ uses your default agent from the new-session form without asking.
+  - **Model and effort.** Name them ("start Codex on GPT-6.3-Astra with high reasoning") and the
+    card shows a **Model** row, for example *gpt-6.3-astra · high effort*; the session starts on
+    exactly that. HQ picks from the models the agent lists, as on the new-session form. If you
+    name none, the agent's defaults apply. A terminal session takes a model but no effort level.
+    If the agent no longer offers that model when you tap, nothing starts and the card says why.
   - **An API session HQ starts always asks before it acts**: its card has no permission-bypass
     switch.
   - **Permission bypass** is a switch on a terminal session's card. It starts at the default from

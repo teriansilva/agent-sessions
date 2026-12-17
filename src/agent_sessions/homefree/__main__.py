@@ -35,32 +35,44 @@ def _value(env: Mapping[str, str], inline_key: str, file_key: str) -> str | None
     return inline.strip() if inline else None
 
 
-def _check_brand(env: Mapping[str, str], relay_url: str) -> None:
-    """A white-label instance that may not use BattleLab's services (#2551 W0) never connects to
-    BattleLab's relay: the operator points ``AGENT_SESSIONS_RELAY_URL`` at their own. The brand is
-    read the way the app reads it (edition and pack from the unit, in-app edits from the state
-    dir); a brand that does not load refuses, rather than falling back to BattleLab's relay."""
+def _relay_url(env: Mapping[str, str]) -> str:
+    """The relay this agent dials (#2551 W0/W6). The brand is read the way the app reads it (edition
+    and pack from the unit, in-app edits from the state dir); a brand that does not load refuses,
+    rather than falling back to BattleLab's relay.
+
+    - ``AGENT_SESSIONS_RELAY_URL`` naming a relay of the operator's own wins: the install chose it.
+    - Otherwise the brand's ``[endpoints] relay``, when it names one. The installer writes
+      BattleLab's relay into the unit by default, so a brand relay replaces exactly that default.
+    - Otherwise BattleLab's relay, only where the instance may use BattleLab's services. A renamed
+      instance with neither refuses, naming the field to set."""
     from .. import brand
 
+    explicit = (env.get("AGENT_SESSIONS_RELAY_URL") or env.get("HOMEFREE_RELAY_URL") or "").strip()
     try:
         current = brand.load(env)
     except brand.BrandError as e:
         raise ConfigError(str(e)) from None
-    if not current.battlelab_services and brand.is_battlelab_url(relay_url):
+    if explicit and not brand.is_battlelab_url(explicit):
+        return explicit
+    try:
+        own = brand.endpoint("relay", current)
+    except brand.ServiceOff:
         raise ConfigError(
-            "BattleLab's relay is not available in this edition: "
-            "set AGENT_SESSIONS_RELAY_URL to your own relay"
-        )
+            "BattleLab's relay is not available in this edition: set endpoints.relay in the "
+            "brand's brand.toml (or AGENT_SESSIONS_RELAY_URL) to your own relay"
+        ) from None
+    if own:
+        return own
+    if not explicit:
+        raise ConfigError("AGENT_SESSIONS_RELAY_URL is not set")
+    return explicit
 
 
 def build_config_from_env(env: Mapping[str, str] | None = None) -> AgentConfig:
     """Assemble an :class:`AgentConfig` from the environment. Unit-testable."""
     env = os.environ if env is None else env
 
-    relay_url = env.get("AGENT_SESSIONS_RELAY_URL") or env.get("HOMEFREE_RELAY_URL")
-    if not relay_url:
-        raise ConfigError("AGENT_SESSIONS_RELAY_URL is not set")
-    _check_brand(env, relay_url.strip())
+    relay_url = _relay_url(env)
 
     name = _value(env, "HOMEFREE_CONSOLE_NAME", "HOMEFREE_CONSOLE_NAME_FILE")
     if not name:

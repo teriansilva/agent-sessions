@@ -43,8 +43,8 @@ function page(n: number, next: number | null, snapshot?: string): SessionsPage {
 }
 
 function MapRoute() {
-  const { sessions } = useOverviewSessions();
-  return <div data-testid="titles">{sessions.map((s) => s.title).join(",")}</div>;
+  const { sessions, partial } = useOverviewSessions();
+  return <div data-testid="titles" data-partial={String(partial)}>{sessions.map((s) => s.title).join(",")}</div>;
 }
 
 function Shell({ open }: { open: boolean }) {
@@ -71,6 +71,7 @@ test("a map sequence asks for a pin, then passes back the NEWEST token on every 
   const { rerender } = render(<Shell open />);
   await waitFor(() => expect(screen.getByTestId("titles").textContent).toBe("s1,s2,s3,s4"));
 
+  expect(mockSessions.mock.calls.map(([q]) => q?.overview)).toEqual([true, false, false, false]);
   expect(sentSnapshots()).toEqual(["new", "t1", "t1", "t2"]);
   expect(mockSessions.mock.calls.map(([q]) => q?.offset)).toEqual([0, 200, 400, 600]);
 
@@ -86,5 +87,17 @@ test("only a query that asks for a pin carries one: the sidebar's URL is unchang
   expect(sessionsUrl({ limit: 20, offset: 0 })).toBe("/api/sessions?limit=20&offset=0&archived=0");
   expect(sessionsUrl({ limit: 200, offset: 200, archived: false, snapshot: "t1" })).toBe(
     "/api/sessions?limit=200&offset=200&archived=0&snapshot=t1",
+  );
+});
+
+test.each([true, false])("Overview commits one bounded response (partial %s)", async (partial) => {
+  mockSessions.mockClear();
+  mockSessions.mockResolvedValueOnce({ ...page(7, null), overview_partial: partial });
+  render(<Shell open />);
+  await waitFor(() => expect(screen.getByTestId("titles").textContent).toBe("s7"));
+  expect(screen.getByTestId("titles").dataset.partial).toBe(String(partial));
+  expect(mockSessions).toHaveBeenCalledTimes(1);
+  expect(sessionsUrl(mockSessions.mock.calls[0][0])).toBe(
+    "/api/sessions?limit=200&offset=0&archived=0&snapshot=new&overview=1",
   );
 });

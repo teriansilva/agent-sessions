@@ -393,6 +393,7 @@ async def run_sweep(*, project_id: str | None = None, force: bool = False) -> di
     return {"projects": reports, "deferred": len(deferred)}
 
 
+@aitasks.background
 async def sweep() -> dict:
     """One gated scheduled pass (``skipped="disabled"`` when the gate is closed, so the loop never
     reaches the endpoint). Re-reads prefs, so a Settings change applies to the next pass."""

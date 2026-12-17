@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse, Response
 from python_multipart.exceptions import FormParserError
 from starlette.formparsers import MultiPartException
 
-from .. import brand, brand_accent, brand_html, brand_store
+from .. import brand, brand_accent, brand_html, brand_services, brand_store
 
 _NO_STORE = {"Cache-Control": "no-store"}
 #: Multipart framing around the files, generously.
@@ -93,6 +93,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     @app.get("/api/brand")
     async def get_brand(_user: str = Depends(logged_in)) -> JSONResponse:
         return JSONResponse(await asyncio.to_thread(brand_store.editor), headers=_NO_STORE)
+
+    @app.get("/api/brand/services")
+    async def brand_services_list(_user: str = Depends(logged_in)) -> JSONResponse:
+        # Settings → About → Services (#2551 W6): read-only, in every edition.
+        return JSONResponse(await asyncio.to_thread(brand_services.services), headers=_NO_STORE)
 
     @app.post("/api/brand/preview")
     async def preview(

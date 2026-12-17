@@ -268,6 +268,7 @@ def refresh_early_budget(now: float | None = None) -> None:
     _early_budget = mission_judge.Budget()
 
 
+@aitasks.background
 async def run_due_early(registry=None, *, now: float | None = None) -> dict:
     """Run each due early reading once. Returns ``{mission_id: "read" | "re-armed" | "gave up"}``.
 
@@ -333,6 +334,7 @@ def _enabled() -> bool:
     return bool(cfg.get("enabled")) and str(cfg.get("autonomy") or "off") != "off"
 
 
+@aitasks.background
 async def sweep(
     registry=None,
     *,
@@ -637,6 +639,7 @@ async def watch(*, pace: mission_pace.Pace | None = None) -> list[str]:
     return woken
 
 
+@aitasks.background
 async def run_woken(mission_ids: list[str], registry=None) -> dict:
     """Pass each woken mission now, through the same pace every pass shares. No judge call: the
     judge is the sweep's second phase, and a woken pass is about a session that stopped, not about

@@ -42,6 +42,7 @@ import os
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -51,9 +52,11 @@ from . import (
     assessment,
     hq_usage,
     metadata,
+    model_waits,
     prefs,
     prompts,
     rate_wait,
+    review_commit,
     scrollback,
     template_secrets,
     transcript,
@@ -389,16 +392,18 @@ def _section(heading: str, content: str, budget: int, *, keep: str = "tail") -> 
     return heading + body
 
 
-def _pending_draft_section(key: str, budget: int) -> str:
+def _pending_draft_section(key: str, budget: int, meta: metadata.SessionMeta | None = None) -> str:
     """The session's unsent compose-box draft (#477 ``SessionMeta.draft``) rendered as a clearly
     labeled PENDING section, or ``""`` when there is none. Fail-soft: any metadata error → "" (a
     draft is advisory context, never a reason to fail a review). Only the already-sanitized draft
     text + attachment names stored in the sidecar are used — no blobs, no extra file reads."""
-    try:
-        meta = metadata.get(metadata.resolve_key(key))
-    except Exception:
-        return ""
-    if not metadata.has_draft(meta):
+    if meta is None:
+        try:
+            index = metadata.load()
+            meta = index.get(metadata.resolve_in(key, index, _load_aliases()))
+        except Exception:
+            return ""
+    if meta is None or not metadata.has_draft(meta):
         return ""
     d = meta.draft or {}
     text = str(d.get("text", "")).strip()
@@ -421,12 +426,12 @@ def _pending_draft_section(key: str, budget: int) -> str:
     )
 
 
-def _physical(key: str) -> str:
+def _physical(key: str, aliases: dict[str, str] | None = None) -> str:
     """The physical key ``key``'s live resources (ring, lock, socket) are under. Fail-soft."""
     try:
         from . import engines
 
-        return engines.physical_key(key)
+        return engines.physical_key(key, aliases)
     except Exception:
         return key
 
@@ -538,6 +543,60 @@ def gather_input(
     return _gather(key, max_input_chars, aliases, require_transcript=require_transcript)
 
 
+@dataclass(frozen=True)
+class _Source:
+    """One local read shared by the two projections of a sweep candidate."""
+
+    turns: list
+    text: str
+    meta: metadata.SessionMeta
+    screen: str
+    screen_budget: int
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """Only bounded input survives selection. Rebuild it after a spacing wait."""
+
+    read_at: float
+    text: str
+    fingerprint: str
+    info: dict
+    recap: tuple[str, str] | None = None
+
+
+def prepare(
+    key: str, cfg: dict, aliases: dict[str, str], meta: metadata.SessionMeta, *, title_only: bool
+) -> Attempt:
+    """Prepare a fresh tail, plus the recap only when the tail can be skipped.
+
+    A tail model call may take minutes. If one is due, leave the recap read until its
+    result has been stored, as for a manual review.
+    """
+    read_at = time.time()
+    budget = int(cfg["max_input_chars"])
+    turns = _turns(key, aliases)
+    screen_budget = _screen_budget(budget)
+    source = _Source(
+        turns,
+        _render(turns),
+        meta,
+        scrollback.live_tail_text(_physical(key, aliases), screen_budget),
+        screen_budget,
+    )
+    info = {}
+    text, fp = gather_review_input(
+        key, budget, aliases, require_transcript=True, info=info, _source=source
+    )
+    recap = None
+    if not title_only and fp == meta.review_fingerprint:
+        try:
+            recap = gather_recap_input(key, recap_input_chars(cfg), aliases, _source=source)
+        except ReviewError:
+            pass  # An unreadable recap never forces a review on its own.
+    return Attempt(read_at, text, fp, info, recap)
+
+
 def gather_review_input(
     key: str,
     max_input_chars: int,
@@ -545,6 +604,7 @@ def gather_review_input(
     *,
     require_transcript: bool = False,
     info: dict | None = None,
+    _source: _Source | None = None,
 ) -> tuple[str, str]:
     """:func:`gather_input` as the session REVIEW reads it (#1020): the same sections, plus the
     user messages that fall outside the transcript tail.
@@ -569,6 +629,7 @@ def gather_review_input(
         require_transcript=require_transcript,
         earlier_user=True,
         info=info,
+        source=_source,
     )
 
 
@@ -580,13 +641,17 @@ def _gather(
     require_transcript: bool = False,
     earlier_user: bool = False,
     info: dict | None = None,
+    source: _Source | None = None,
 ) -> tuple[str, str]:
-    phys_key = _physical(key)
     if aliases is None:
         aliases = _load_aliases()
-    turns = _turns(key, aliases)
-    transcript_text = _render(turns)
-    live_text = scrollback.live_tail_text(phys_key, _screen_budget(max_input_chars))
+    phys_key = _physical(key, aliases)
+    if source is None:
+        turns = _turns(key, aliases)
+        transcript_text = _render(turns)
+        live_text = scrollback.live_tail_text(phys_key, _screen_budget(max_input_chars))
+    else:
+        turns, transcript_text, live_text = source.turns, source.text, source.screen
     if not transcript_text and not live_text:
         raise ReviewError("nothing to review: no transcript and no live terminal output")
     if require_transcript and not transcript_text and keeps_transcript(key):
@@ -601,6 +666,7 @@ def _gather(
         keep_transcript="tail",
         earlier_user=_user_entries(turns) if earlier_user else None,
         coverage=coverage,
+        meta=source.meta if source else None,
     )
     if transcript.was_truncated(turns):
         # The reader kept only the newest records (#1020 review finding 5): whatever the body
@@ -741,6 +807,7 @@ def _assemble(
     sample: Callable[[str, int], str] | None = None,
     earlier_user: list[tuple[int, str]] | None = None,
     coverage: dict | None = None,
+    meta: metadata.SessionMeta | None = None,
 ) -> str:
     """Join the body's sections so the total never exceeds ``budget`` **by construction**, and no
     section is ever emitted without its heading.
@@ -760,7 +827,7 @@ def _assemble(
     spent = 0
 
     screen = _section(_LIVE_TAIL_SECTION, live_text, len(_LIVE_TAIL_SECTION) + len(live_text))
-    draft = _pending_draft_section(key, _draft_budget(budget))
+    draft = _pending_draft_section(key, _draft_budget(budget), meta)
     for fixed in (screen, draft):
         if fixed:
             spent += len(fixed) + 2  # + the "\n\n" separator
@@ -832,7 +899,11 @@ def _head_tail_sample(text: str, max_chars: int) -> str:
 
 
 def gather_recap_input(
-    key: str, max_chars: int, aliases: dict[str, str] | None = None
+    key: str,
+    max_chars: int,
+    aliases: dict[str, str] | None = None,
+    *,
+    _source: _Source | None = None,
 ) -> tuple[str, str]:
     """Build ``(recap_input, fingerprint)`` for a session from the WHOLE saved transcript
     (#481) plus the rendered terminal screen — a wider view than ``gather_input``'s tail so the
@@ -841,11 +912,17 @@ def gather_recap_input(
     fingerprint hashes the assembled (post-sampling) BODY so the recap regenerates only when
     the content it actually sees changes — its own change-detection, independent of the tail
     review's fingerprint, and (like ``gather_input``) blind to the context header's clock."""
-    phys_key = _physical(key)
     if aliases is None:
         aliases = _load_aliases()
-    transcript_text = _plain_transcript(key, aliases)
-    live_text = scrollback.live_tail_text(phys_key, _screen_budget(max_chars))
+    phys_key = _physical(key, aliases)
+    transcript_text = _source.text if _source else _plain_transcript(key, aliases)
+    budget = _screen_budget(max_chars)
+    # The escape-strip fallback cuts a different byte window for each budget.
+    live_text = (
+        _source.screen
+        if _source and _source.screen_budget == budget
+        else scrollback.live_tail_text(phys_key, budget)
+    )
     if not transcript_text and not live_text:
         raise ReviewError("nothing to recap: no transcript and no live terminal output")
     # Sample the TRANSCRIPT head+tail rather than the joined body: eliding the middle of the
@@ -859,6 +936,7 @@ def gather_recap_input(
         live_text,
         keep_transcript="head",
         sample=_head_tail_sample,
+        meta=_source.meta if _source else None,
     )
     fingerprint = hashlib.sha256(body.encode("utf-8", "replace")).hexdigest()
     return _with_context(key, phys_key, body, aliases), fingerprint
@@ -891,26 +969,30 @@ def _extract_json(content: str) -> dict:
     raise MalformedReplyError("review response was not valid JSON")
 
 
-def _shape_guard(obj: dict) -> dict:
+def _shape_guard(obj: dict, *, title_only: bool = False) -> dict:
     """Server-owned shape guard + length caps: the model's output is DATA, nothing more.
     Missing/garbage fields fail the review (drop, keep the last good result) rather than
     persisting junk."""
     if obj.get("insufficient") is True:
         raise InsufficientInputError("nothing to review yet: the session shows no work")
-    summary = obj.get("summary")
     title = obj.get("title")
+    if not isinstance(title, str):
+        if title_only:
+            raise ReviewError("title response missing a string title")
+        title = ""
+    title = " ".join(title.split())[:TITLE_MAX]
+    if title_only:
+        return {"title": title}
+    summary = obj.get("summary")
     required = obj.get("intervention_required")
     reason = obj.get("reason", "")
     if not isinstance(summary, str) or not summary.strip():
         raise ReviewError("review response missing a usable summary")
-    if not isinstance(title, str):
-        title = ""
     if not isinstance(required, bool):
         raise ReviewError("review response missing intervention_required")
     if not isinstance(reason, str):
         reason = ""
     summary = " ".join(summary.split())[:SUMMARY_MAX]
-    title = " ".join(title.split())[:TITLE_MAX]
     reason = " ".join(reason.split())[:REASON_MAX]
     return {
         "summary": summary,
@@ -1009,7 +1091,11 @@ def _recap_shape_guard(obj: dict, source: str = "") -> str:
 
 @ai_providers.independent_model_work
 async def run_review(
-    key: str, aliases: dict[str, str] | None = None, *, set_initial_title: bool = False
+    key: str,
+    aliases: dict[str, str] | None = None,
+    *,
+    set_initial_title: bool = False,
+    prepared: tuple[str, metadata.SessionMeta, Attempt] | None = None,
 ) -> dict:
     """Review one session now: assemble input, call the endpoint, guard the shape,
     persist via ``metadata.patch``. Returns the persisted fields (plus the fingerprint).
@@ -1027,20 +1113,32 @@ async def run_review(
 
     ``set_initial_title`` (the review loop's title-once pass, #2332) also stores the reply's title
     as the session's ONE once-title, in the same write as ``ai_title``. The loop passes it only for
-    a session that has none yet, so a later review never changes it."""
+    a session that has none yet, so a later review never changes it.
+
+    Only the automatic sweep supplies ``prepared`` (resolved key, sidecar row, bounded input).
+    A manual review always gathers and requests the tail, even when it is already current."""
     cfg = _require_config()
-    info: dict = {}
-    read_at = time.time()
-    text, fingerprint = await asyncio.to_thread(
-        gather_review_input, key, int(cfg["max_input_chars"]), aliases, info=info
-    )
-    rk = metadata.resolve_key(key)
+    sweep_config = prefs.get_ai_review() if prepared is not None else None
+    if prepared is None:
+        rk, meta, _ = await asyncio.to_thread(review_commit.snapshot, key)
+        info: dict = {}
+        read_at = time.time()
+        text, fingerprint = await asyncio.to_thread(
+            gather_review_input, key, int(cfg["max_input_chars"]), aliases, info=info
+        )
+    else:
+        rk, meta, attempt = prepared
+        text, fingerprint = attempt.text, attempt.fingerprint
+        info, read_at = attempt.info, attempt.read_at
+        if attempt.recap is not None:
+            # A recap retry never advances, invalidates or replaces a current tail.
+            return await _refresh_recap(rk, meta, *attempt.recap)
     try:
         result = await _tail_review_call(cfg, text)
     except InsufficientInputError:
         raise
     except ReviewError:
-        _note_failure(rk, read_at)
+        await review_commit.write(_note_failure, rk, read_at)
         raise
     norm = assessment.normalize(result.pop("assessment", None), info.get("sources"))
     extra: dict = {}
@@ -1059,17 +1157,22 @@ async def run_review(
     # opencode session the existing title/sticky/archive sidecar lives under the
     # placeholder physical key — patching the logical key would create a sparse
     # shadowing entry and hide that state from the list read path.
-    meta = metadata.patch(
+    reviewed_at = time.time()
+    meta = await review_commit.write(
+        metadata.patch,
         rk,
+        expected_review=meta,
         ai_summary=result["summary"],
         ai_title=result["title"],
         intervention_required=result["intervention_required"],
         intervention_reason=result["reason"],
-        reviewed_at=time.time(),
+        reviewed_at=reviewed_at,
         review_fingerprint=fingerprint,
         review_failed_at=None,
         **extra,
     )
+    if meta.reviewed_at != reviewed_at or meta.review_fingerprint != fingerprint:
+        return _projection(meta)  # Superseded while waiting for the model or the inode lock.
     # Chronological recap (#481): a SECOND, INDEPENDENT pass over the whole-session transcript.
     # Best-effort by design — a recap failure leaves the last good ``ai_recap`` untouched and
     # never rolls back the summary/intervention write just persisted (and a summary failure
@@ -1078,14 +1181,32 @@ async def run_review(
     # A recap that could not run is recorded (`recap_failed_at`), so the sweep retries it although
     # the summary above is current. A recap the model found nothing for is recorded as evaluated
     # (its input's fingerprint, no text), so an unchanged session is not asked again.
+    if sweep_config is not None and (
+        meta.review_excluded or meta.archived is True or prefs.get_ai_review() != sweep_config
+    ):
+        # The tail could have taken minutes. Leave the recap due for a future eligible sweep.
+        return _projection(
+            await review_commit.write(
+                metadata.patch, rk, expected_review=meta, recap_failed_at=time.time()
+            )
+        )
     try:
         recap_text, recap_fp = await asyncio.to_thread(
             gather_recap_input, key, recap_input_chars(cfg), aliases
         )
     except ReviewError:
-        recap_text = None
-        meta = metadata.patch(rk, recap_failed_at=time.time())  # its input could not be read
-    if recap_text is not None and recap_fp != meta.recap_fingerprint:
+        return _projection(
+            await review_commit.write(
+                metadata.patch, rk, expected_review=meta, recap_failed_at=time.time()
+            )
+        )
+    return await _refresh_recap(rk, meta, recap_text, recap_fp)
+
+
+async def _refresh_recap(
+    rk: str, meta: metadata.SessionMeta, recap_text: str, recap_fp: str
+) -> dict:
+    if recap_fp != meta.recap_fingerprint:
         try:
             obj = await complete_json(
                 [
@@ -1093,20 +1214,36 @@ async def run_review(
                     {"role": "user", "content": recap_text},
                 ]
             )
-            meta = metadata.patch(
+            meta = await review_commit.write(
+                metadata.patch,
                 rk,
+                expected_review=meta,
                 ai_recap=_recap_shape_guard(obj, recap_text),
                 recap_fingerprint=recap_fp,
                 recap_failed_at=None,
             )
         except InsufficientInputError:
             # The model sees no work to recap yet: the same input would answer the same.
-            meta = metadata.patch(rk, recap_fingerprint=recap_fp, recap_failed_at=None)
+            meta = await review_commit.write(
+                metadata.patch,
+                rk,
+                expected_review=meta,
+                recap_fingerprint=recap_fp,
+                recap_failed_at=None,
+            )
         except ReviewError:
             # Keep the last good recap; the summary/intervention write above stands.
-            meta = metadata.patch(rk, recap_failed_at=time.time())
-    elif recap_text is not None and meta.recap_failed_at is not None:
-        meta = metadata.patch(rk, recap_failed_at=None)  # the stored recap is current
+            meta = await review_commit.write(
+                metadata.patch, rk, expected_review=meta, recap_failed_at=time.time()
+            )
+    elif meta.recap_failed_at is not None:
+        meta = await review_commit.write(
+            metadata.patch, rk, expected_review=meta, recap_failed_at=None
+        )  # the stored recap is current
+    return _projection(meta)
+
+
+def _projection(meta: metadata.SessionMeta) -> dict:
     return {
         "ai_summary": meta.ai_summary,
         "ai_title": meta.ai_title,
@@ -1125,32 +1262,41 @@ async def run_review(
     }
 
 
-async def review_title(key: str, aliases: dict[str, str] | None = None) -> str:
-    """The title-once review (#2332): ONE tail-review call over the session's first messages, and
+async def review_title(
+    key: str, aliases: dict[str, str] | None = None, *, attempt: Attempt | None = None
+) -> str:
+    """The title-once review (#2332): one call over the session's first messages, and
     only its title is kept, as the session's ``initial_title``. Nothing else is written — no
     summary, no intervention flag (which nothing would clear while periodic reviews are off), no
-    recap call, no fingerprint, no failure stamp. Returns the title (``""`` if the reply had none).
+    recap call, no fingerprint, no failure stamp. An empty title leaves the session unnamed.
     Raises like ``run_review``: NotConfiguredError / InsufficientInputError / ReviewError."""
     cfg = _require_config()
-    text, _ = await asyncio.to_thread(
-        gather_review_input, key, int(cfg["max_input_chars"]), aliases
-    )
-    title = (await _tail_review_call(cfg, text))["title"]
+    if attempt is None:
+        text, _ = await asyncio.to_thread(
+            gather_review_input, key, int(cfg["max_input_chars"]), aliases
+        )
+    else:
+        text = attempt.text
+    # Preserve the operator's title instructions in a customized review prompt. The default
+    # needs neither a summary nor an assessment on a pass that only stores the title.
+    result = await _tail_review_call(cfg, text, title_only=prompts.is_default("tail_review"))
+    title = result["title"]
     if title:
-        await asyncio.to_thread(_store_initial_title, key, title)
+        await review_commit.write(review_commit.store_initial_title, key, title)
     return title
 
 
-def _store_initial_title(key: str, title: str) -> None:
-    metadata.patch(metadata.resolve_key(key), initial_title=title)
-
-
-async def _tail_review_call(cfg: dict, text: str) -> dict:
+async def _tail_review_call(cfg: dict, text: str, *, title_only: bool = False) -> dict:
     """The tail review's one model call, shape-guarded. Raises ReviewError on any failure."""
+    system = (
+        {"role": "system", "content": prompts.effective("session_title")}
+        if title_only
+        else {"role": "system", "content": prompts.effective("tail_review")}
+    )
     body = {
         "model": cfg["model"],
         "messages": [
-            {"role": "system", "content": prompts.effective("tail_review")},
+            system,
             {"role": "user", "content": text},
         ],
         "temperature": 0,
@@ -1179,9 +1325,12 @@ async def _tail_review_call(cfg: dict, text: str) -> dict:
         ) from None
     if failure is None:
         try:
-            return _shape_guard(_extract_json(str(content)))
+            return _shape_guard(_extract_json(str(content)), title_only=title_only)
         except MalformedReplyError as e:
             failure = e
+    if title_only:
+        # Only the full response has an optional trailing assessment we can safely discard.
+        raise failure
     return _salvaged_core(str(content or ""), failure)
 
 
@@ -1470,7 +1619,8 @@ async def _post_chat(
     attempt = ai_providers.with_fields(body, thinking) if sent_thinking else dict(body)
     async with _client(request_timeout(cfg)) as client:
         async with _request_payload(attempt, cfg, admission) as payload:
-            r = await client.post(url, **payload)
+            with model_waits.attempt(cfg):
+                r = await client.post(url, **payload)
         if r.status_code not in _JSON_MODE_REFUSED:
             _note_hq_usage(hq, body, r)
             return r
@@ -1481,7 +1631,8 @@ async def _post_chat(
             attempt = dict(body)
             _assert_registered_system_prompts(attempt.get("messages") or [])
             async with _request_payload(attempt, cfg, admission) as payload:
-                r = await client.post(url, **payload)
+                with model_waits.attempt(cfg):
+                    r = await client.post(url, **payload)
             if r.status_code not in _JSON_MODE_REFUSED:
                 _thinking_refused.add(key)
                 _note_hq_usage(hq, body, r)
@@ -1498,7 +1649,8 @@ async def _post_chat(
             attempt = {k: v for k, v in attempt.items() if k != "response_format"}
             _assert_registered_system_prompts(attempt.get("messages") or [])
             async with _request_payload(attempt, cfg, admission) as payload:
-                r = await client.post(url, **payload)
+                with model_waits.attempt(cfg):
+                    r = await client.post(url, **payload)
         _note_hq_usage(hq, body, r)
         return r
 

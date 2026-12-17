@@ -152,3 +152,54 @@ def test_a_brand_that_does_not_load_refuses_rather_than_falling_back(tmp_path):
     env = _base_env(AGENT_SESSIONS_EDITION="whitelabel", AGENT_SESSIONS_BRAND_DIR=str(bad))
     with pytest.raises(ConfigError):
         build_config_from_env(env)
+
+
+# --- #2551 W6: the brand's own relay ----------------------------------------------------------
+
+_NW_RELAY = "wss://relay.northwind.example/relay/ws"
+
+
+@pytest.fixture
+def relay_brand_env(tmp_path):
+    pack = tmp_path / "relay-pack"
+    pack.mkdir(mode=0o700)
+    (pack / "brand.toml").write_text(
+        _RENAMED_TOML + f'[endpoints]\nrelay = "{_NW_RELAY}"\n', encoding="utf-8"
+    )
+    return {"AGENT_SESSIONS_EDITION": "whitelabel", "AGENT_SESSIONS_BRAND_DIR": str(pack)}
+
+
+def test_the_brands_relay_replaces_the_installers_battlelab_default(relay_brand_env):
+    env = _base_env(AGENT_SESSIONS_RELAY_URL=_BL_RELAY, **relay_brand_env)
+    assert build_config_from_env(env).relay_url == _NW_RELAY
+
+
+def test_the_brands_relay_is_used_when_the_unit_names_none(relay_brand_env):
+    env = _base_env(**relay_brand_env)
+    del env["AGENT_SESSIONS_RELAY_URL"]
+    assert build_config_from_env(env).relay_url == _NW_RELAY
+
+
+def test_an_operators_own_relay_still_wins_over_the_brands(relay_brand_env):
+    env = _base_env(**relay_brand_env)  # wss://relay.example/relay/ws, the install's own choice
+    assert build_config_from_env(env).relay_url == "wss://relay.example/relay/ws"
+
+
+def test_a_renamed_instance_without_any_relay_names_the_field(renamed_env):
+    env = _base_env(**renamed_env)
+    del env["AGENT_SESSIONS_RELAY_URL"]
+    with pytest.raises(ConfigError, match=r"endpoints\.relay"):
+        build_config_from_env(env)
+    with pytest.raises(ConfigError, match=r"endpoints\.relay"):
+        build_config_from_env(_base_env(AGENT_SESSIONS_RELAY_URL=_BL_RELAY, **renamed_env))
+
+
+def test_a_brand_naming_battlelabs_relay_is_refused_at_load(tmp_path):
+    pack = tmp_path / "bl-pack"
+    pack.mkdir(mode=0o700)
+    (pack / "brand.toml").write_text(
+        _RENAMED_TOML + f'[endpoints]\nrelay = "{_BL_RELAY}"\n', encoding="utf-8"
+    )
+    env = _base_env(AGENT_SESSIONS_EDITION="whitelabel", AGENT_SESSIONS_BRAND_DIR=str(pack))
+    with pytest.raises(ConfigError, match=r"endpoints\.relay"):
+        build_config_from_env(env)

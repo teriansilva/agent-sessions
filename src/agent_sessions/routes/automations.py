@@ -106,9 +106,11 @@ def _in_flight(got: bool) -> dict:
     return {"in_flight": not got, "in_flight_detail": "" if got else effect_lock.IN_FLIGHT_DETAIL}
 
 
-def scope_lines(scope: dict, config: dict | None) -> list[str]:
+def scope_lines(
+    scope: dict, config: dict | None, *, display_templates: dict[str, dict] | None = None
+) -> list[str]:
     """The consent lines for ``scope``, with the template's rendered preview from ``config``."""
-    return model.describe(scope, model.message_preview(config))
+    return model.describe(scope, model.message_preview(config, display_templates=display_templates))
 
 
 def scope_digest(scope: dict) -> str:
@@ -156,24 +158,39 @@ def _state(row: dict, now: float, next_run) -> str:
 
 
 def public(row: dict, *, now: float | None = None, seen: dict | None = None) -> dict:
-    """What a client may read. BLOCKING (reads the store and templates). ``seen`` is the block
-    list's shared reads when many rows are made public at once (`automation_blocks.blocks_of`)."""
+    """One detail response, with the same display reads as a single-row list. BLOCKING."""
+    with store.activity_reader() as reader:
+        return _public(row, activity=reader, seen=seen, now=now)
+
+
+def _public(
+    row: dict, *, activity: store.ActivityReader, seen: dict | None, now: float | None = None
+) -> dict:
+    """The list shares only response-local reads across rows. Never used to authorize a run."""
+    seen = {} if seen is None else seen
+    display_templates = None
     ts = time.time() if now is None else now
     config = row["config"]
     tz = model.trigger_tz(config) if config else None
     next_run = None
     scope = None
     if config is not None:
-        mark = store.watermark(row["id"])
+        mark = activity.watermark(row["id"])
         # The next UNCLAIMED slot: one in the past is due now (the next tick fires it).
         base = max(float(row["active_since"] or 0), float(mark["fire_at"]) if mark else 0.0)
         nxt = model.next_slot(config["trigger"], base) if row["enabled"] else None
         next_run = {"slot": nxt[0], "at": nxt[1]} if nxt else None
         try:
-            scope = model.scope_of(config, model.compute_pins(config))
+            if "template_id" in model.message_of(config["action"]):
+                display_templates = automation_blocks.templates_for_display(seen)
+                if display_templates is None:
+                    raise model.PinsUnavailable("the template library could not be read")
+            scope = model.scope_of(
+                config, model.compute_pins(config, display_templates=display_templates)
+            )
         except model.PinsUnavailable:
             scope = None  # shown as "could not check"; a read never fails over it
-    runs = store.runs_since(row["id"], ts - 14 * 86400)
+    runs = activity.runs_since(row["id"], ts - 14 * 86400)
     counts = {"ok": 0, "failed": 0, "skipped": 0, "pending": 0}
     days: dict[str, str] = {}
     for r in runs:
@@ -188,7 +205,7 @@ def public(row: dict, *, now: float | None = None, seen: dict | None = None) -> 
         for i in range(13, -1, -1)
     ]
     decided = counts["ok"] + counts["failed"]
-    last = store.last_run(row["id"])
+    last = activity.last_run(row["id"])
     state = _state(row, ts, next_run)
     return {
         "id": row["id"],
@@ -207,7 +224,9 @@ def public(row: dict, *, now: float | None = None, seen: dict | None = None) -> 
         "consented_scope": row["consented_scope"],
         # What enabling (or a widening save) would approve NOW — the consent dialog's content.
         "scope": scope,
-        "scope_lines": scope_lines(scope, config) if scope else [],
+        "scope_lines": scope_lines(scope, config, display_templates=display_templates)
+        if scope
+        else [],
         "scope_digest": scope_digest(scope) if scope else None,
         "pins": row["pins"],
         "consecutive_failures": row["consecutive_failures"],
@@ -588,9 +607,11 @@ def _unattended_engines() -> list[dict]:
 
 def _list() -> dict:
     sched = automation_loop.SCHEDULER
-    seen: dict = {}  # the block lists' shared reads: projects once, each specialist once (#2653)
+    seen: dict = {}  # request-local templates, projects and specialists
+    with store.activity_reader() as reader:
+        rows = [_public(r, seen=seen, activity=reader) for r in store.list_all()]
     return {
-        "automations": [public(r, seen=seen) for r in store.list_all()],
+        "automations": rows,
         # The automation queue (#2422): steps waiting for a free launch slot, across all of them.
         "queue": {"length": store.queue_length()},
         "engines": _unattended_engines(),

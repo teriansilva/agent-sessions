@@ -46,11 +46,26 @@ def record(metric: str, ms: float) -> None:
     except (TypeError, ValueError):
         return
     with _lock:
-        dq = _samples.get(metric)
-        if dq is None:
-            dq = deque(maxlen=_MAXLEN)
-            _samples[metric] = dq
-        dq.append(sample)
+        _append(metric, sample)
+
+
+def _append(metric: str, sample: float) -> None:
+    dq = _samples.get(metric)
+    if dq is None:
+        dq = deque(maxlen=_MAXLEN)
+        _samples[metric] = dq
+    dq.append(sample)
+
+
+def record_batch(samples: dict[str, float]) -> None:
+    """Append related samples atomically so concurrent snapshots see aligned rings."""
+    try:
+        values = {k: float(v) for k, v in samples.items()}
+    except (TypeError, ValueError):
+        return
+    with _lock:
+        for metric, sample in values.items():
+            _append(metric, sample)
 
 
 @contextlib.contextmanager

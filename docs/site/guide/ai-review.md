@@ -23,6 +23,7 @@ AI review is set up on two Settings pages under **AI**, and its prompt lives in 
 | How often it runs | Session review | `interval_minutes` |
 | Sessions excluded from review | Session review (exclude one from its row actions) | — |
 | The review prompt | Prompts → Tail review | `prompt` |
+| The [initial title](/guide/settings) with periodic review off and the default Tail review | Prompts → Initial session title | `session_title` |
 
 The endpoint is shared: the same connection serves recaps, handoff briefs, auto-sort, the
 mission-control scan, the orchestrator and mission turns. `max_input_chars`, the ceiling on the input
@@ -82,11 +83,11 @@ their own.
 
 ## What it costs
 
-One completion per reviewed session per interval, and only for sessions with new activity since
-their last review. A successful review can make a **second** call to refresh the session's
-chronological recap — skipped by its own fingerprint when the whole session has not changed since
-the last recap. On top of that comes whatever the other AI features you turn on add. With a hosted
-API that is a real bill; with a local model it is your own GPU.
+Periodic review checks the summary and chronological recap separately. Each costs one call
+when its input has changed. If only a recap needs a retry, the existing summary stays in place.
+Unchanged sessions cost no calls. **Review now** still requests a fresh summary.
+
+Other AI features can add calls. A hosted API can bill for them, and a local model uses your GPU.
 `interval_minutes` and the loop kill-switch are the two dials that matter.
 
 ::: info Verified against

@@ -37,6 +37,7 @@ the same list.
 |---|---|---|---|---|---|
 | `app/App.css` | css | 4 | done | route:dashboard route:new-session route:boot popup:session-row-menu headers:topbar headers:topbar-menu headers:hq-views | sector fade-in (Full), boot power-on, ≤800px drawer slide-in + backdrop |
 | `components/brand/Brand.module.css` | css | 4 | done | route:settings-about popup:whats-new popup:tour headers:topbar | none: the brand kit's logo (#1590) is a still image |
+| `components/brand/AboutServices.module.css` | css | 11 | todo |  |  |
 | `components/brand/BrandSettings.module.css` | css | 11 | todo |  |  |
 | `components/brand/BrandQuick.module.css` | css | 11 | todo | no sweep id yet: `e2e/appmode-brand-wizard.spec.ts` drives the quick brand form desktop + mobile (#2636) | none of its own: swatches and the logo drop light in the chrome without a transition |
 | `components/brand/BrandWizard.module.css` | css | 11 | todo | no sweep id yet: `e2e/appmode-brand-wizard.spec.ts` drives the "Make it yours" wizard desktop + mobile (#2636) | the setup overlay's (`routes/Onboarding.module.css`): deploy-in, scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |

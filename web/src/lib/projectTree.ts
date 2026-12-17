@@ -14,14 +14,20 @@ export function nearestAncestor(
   cwd: string,
   present: Iterable<string>,
 ): string | undefined {
-  let best: string | undefined;
-  for (const c of present) {
-    if (c === cwd) continue;
-    const pfx = c.endsWith("/") ? c : `${c}/`;
-    if (cwd.startsWith(pfx) && (best === undefined || c.length > best.length))
-      best = c;
+  // The tree builder shares one set. Only prefixes at slash boundaries
+  // can be ancestors. At each boundary the spelling with a slash wins
+  // over the shorter one, except when it is the node itself.
+  const paths = present instanceof Set ? present : new Set(present);
+  for (let i = cwd.length - 1; i >= 0; i--) {
+    if (cwd[i] !== "/") continue;
+    if (i + 1 < cwd.length) {
+      const withSlash = cwd.slice(0, i + 1);
+      if (paths.has(withSlash)) return withSlash;
+    }
+    const prefix = cwd.slice(0, i);
+    if (paths.has(prefix)) return prefix;
   }
-  return best;
+  return undefined;
 }
 
 /** The id of the project entity whose adopted folder is the most specific boundary-aware

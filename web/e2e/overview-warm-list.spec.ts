@@ -71,6 +71,7 @@ async function mockApp(page: Page): Promise<Harness> {
     const limit = Number(u.searchParams.get("limit") ?? "20");
     const offset = Number(u.searchParams.get("offset") ?? "0");
     if (limit === 200) {
+      expect(u.searchParams.get("overview")).toBe("1");
       h.mapPages.push(offset);
       if (h.failNext) {
         h.failNext = false;
@@ -79,6 +80,7 @@ async function mockApp(page: Page): Promise<Harness> {
       return r.fulfill({
         json: {
           sessions: h.visible,
+          overview_partial: false,
           next_offset: null,
           total: h.visible.length,
           facets: { projects: [], engines: ["claude"] },

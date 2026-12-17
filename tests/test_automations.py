@@ -324,6 +324,31 @@ def test_claims_survive_run_retention_pruning():
     assert store.watermark(aid)["slot"] == "S1"
 
 
+def test_listing_shares_one_activity_reader_even_with_scheduled_runs(monkeypatch):
+    aids = [_made(_hourly()) for _ in range(6)]
+    for i, aid in enumerate(aids):
+        assert store.begin_run(aid, trigger="schedule", slot=f"S{i}", fire_at=time.time())[
+            "claimed"
+        ]
+    now = time.time()
+    monkeypatch.setattr(routes.time, "time", lambda: now)
+    expected = {aid: routes.public(store.get(aid)) for aid in aids}
+    connect = store._connect
+    opens = 0
+
+    def counted():
+        nonlocal opens
+        opens += 1
+        return connect()
+
+    monkeypatch.setattr(store, "_connect", counted)
+    rows = routes._list()["automations"]
+    assert {row["id"]: row for row in rows} == expected
+    assert all(row["stats"]["runs"] == 1 and row["last_run"] for row in rows)
+    # List, activity, queue. No per-automation connections for marks, stats or last run.
+    assert opens <= 3
+
+
 def test_one_slot_can_only_be_claimed_once():
     aid = _made(_hourly())
     first = store.begin_run(aid, trigger="schedule", slot="S", fire_at=1.0)

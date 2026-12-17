@@ -40,7 +40,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from . import ai_providers, mission_shelf, missions, prefs, prompts, review
+from . import ai_providers, aitasks, mission_shelf, missions, prefs, prompts, review
 
 log = logging.getLogger(__name__)
 
@@ -560,12 +560,18 @@ def _start(mission_id: str, coro) -> asyncio.Task:
     return task
 
 
+@aitasks.background
+async def _generate_automatically(mission_id: str) -> None:
+    """Only the automatic write counts as background. Regenerate calls generate directly."""
+    await generate(mission_id)
+
+
 def generate_soon(mission_id: str) -> None:
     """In the background (the mission entered review; a first read found none). Never raises."""
     if mission_id in _RUNNING:
         return
     _ERRORS.pop(mission_id, None)
-    _start(mission_id, generate(mission_id))
+    _start(mission_id, _generate_automatically(mission_id))
 
 
 def reset_for_test() -> None:

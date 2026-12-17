@@ -146,6 +146,81 @@ def build_catalog(*, now: float | None = None, working_keys: set[str] | None = N
     return pulse.build_cards(window_days=None, now=now, working_keys=working_keys, main_only=True)
 
 
+# Keep direct work small even for a long conversation or a forest of related sessions.
+_DIRECT_KEYS = 10
+
+
+def known_cards(keys: set[str] | None, *, working_keys: set[str]) -> list[dict] | None:
+    """HQ's current main-session cards, optionally limited to a small group of known keys.
+    A None result requests the turn's shared full walk. Never cache a partial result as full.
+    A missing or unreadable scope cannot be supplied by an earlier turn. Blocking.
+    """
+    from . import lineage, metadata
+
+    links = lineage.links_snapshot()
+    if links is None:
+        return []
+    if keys is None:
+        rows = engines.scan_all()
+    else:
+        rows = _lookup_with_parents(keys, links)
+        if rows is None:
+            return None
+    checked = metadata.load_checked(
+        strict_aliases=True,
+        only_keys={engines.session_key(r) for r in rows} if keys is not None else None,
+    )
+    _, aliases, overrides = checked
+    unreadable = {k for k, v in overrides.items() if v == "unreadable"}
+    if unreadable:
+        unreadable |= {real for physical, real in aliases.items() if physical in unreadable}
+    cards = pulse.build_cards(
+        window_days=None,
+        working_keys=working_keys,
+        strict=True,
+        scanned=rows,
+        checked=checked,
+        main_only=True,
+        links=links,
+    )
+    # A damaged row cannot prove membership or the absence of an active parent.
+    return [
+        c
+        for c in cards
+        if (keys is None or c["id"] in keys)
+        and c["id"] not in unreadable
+        and links.get(c["id"], {}).get("parent") not in unreadable
+    ]
+
+
+def _lookup_with_parents(keys: set[str], links: dict) -> list | None:
+    from .engines import registry
+
+    wanted = set(keys)
+    if len(wanted) > _DIRECT_KEYS:
+        return None
+    # A parent suppresses a child even when that parent is excluded or out of scope.
+    # Only the immediate parent's presence matters, even when it is itself a child.
+    wanted.update(links[k]["parent"] for k in keys if k in links)
+    if len(wanted) > _DIRECT_KEYS:
+        return None
+    rows = []
+    try:
+        present = {p.engine_id: p for p in registry.present_providers()}
+        for key in sorted(wanted):
+            provider, native = engines.parse_key(key)
+            lookup = getattr(provider, "lookup", None)
+            if present.get(provider.engine_id) is not provider or not callable(lookup):
+                return None
+            row = lookup(native)
+            if row is None or engines.session_key(row) != key:
+                return None
+            rows.append(row)
+    except Exception:  # noqa: BLE001 — no partial answer when a provider cannot resolve a key
+        return None
+    return rows
+
+
 def build_mission_catalog() -> list[dict]:
     """The operator's non-archived missions as catalog entries, newest-updated first.
 

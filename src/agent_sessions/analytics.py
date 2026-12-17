@@ -22,18 +22,27 @@ POST would stall the prefs route — so the residual is disclosed instead of hid
 pre-dispatch re-check already passed still goes out, and one on the wire is not recalled. Neither
 can write the day's settle back, and neither can bring a deleted id back.
 
-The destination is fixed. Nothing from a request, a pref or model output reaches the URL, the
-headers or the body. It is an inventoried outbound call (``tests/test_prompts_registry.py``).
+**The recipient comes from the brand** (#2551 W6): BattleLab's own Umami in the stock edition, the
+brand's ``analytics`` URL and ``analytics_website_id`` when it names them, and nothing at all when a
+renamed instance names none. Hostname, title and User-Agent name the brand's product. A decision
+belongs to the recipient it was given for (``prefs`` records it): when the recipient changes, the
+operator is asked again, and a yes mints a new install id, so no collector can link its visitor to
+another's. Nothing from a request, a pref or model output reaches the URL, the headers or the
+body. It is an inventoried outbound call (``tests/test_prompts_registry.py``).
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import platform
+import re
 import threading
 import time
+from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -46,7 +55,8 @@ log = logging.getLogger("agent_sessions.analytics")
 #: landing page's, so neither pollutes the other's figures).
 UMAMI_SEND_URL = "https://analytics.superstatus.io/api/send"
 WEBSITE_ID = "5ba4937b-3b67-487a-bb15-00914501b371"
-#: Umami requires a hostname and derives the page from the URL; neither names a real host.
+#: Umami requires a hostname and derives the page from the URL; neither names a real host. These
+#: are the stock edition's; a brand's are ``<brand id>-app`` and its name (:func:`recipient`).
 REPORT_HOSTNAME = "battlelab-app"
 REPORT_TITLE = "BattleLab"
 
@@ -62,23 +72,92 @@ _last_attempt: float | None = None
 _tasks: set[asyncio.Future] = set()
 
 
+@dataclass(frozen=True)
+class Recipient:
+    """Where reports go and how they name the product. ``key`` is what a decision records: ``""``
+    for BattleLab's own Umami (so every decision made before W6 keeps meaning what it meant),
+    otherwise the brand's URL and website id."""
+
+    url: str
+    website: str
+    hostname: str
+    title: str
+    product: str
+    key: str
+
+
+#: BattleLab's own collector, the stock edition's recipient.
+STOCK = Recipient(UMAMI_SEND_URL, WEBSITE_ID, REPORT_HOSTNAME, REPORT_TITLE, "BattleLab", key="")
+
+
+def _product_token(name: str) -> str:
+    """The User-Agent product token: the brand's name without spaces or punctuation."""
+    return re.sub(r"[^A-Za-z0-9]", "", name) or "App"
+
+
+def recipient(b: brand.Brand | None = None) -> Recipient | None:
+    """This instance's collector, or ``None`` when it has none: a renamed instance whose brand
+    names no ``analytics`` endpoint (#2551 W0/W6). A brand URL was validated at load (https, no
+    BattleLab host, its website id beside it)."""
+    b = b or brand.current()
+    try:
+        url = brand.endpoint("analytics", b)
+    except brand.ServiceOff:
+        return None
+    if url is None:
+        return STOCK
+    website = b.endpoints["analytics_website_id"]
+    return Recipient(
+        url,
+        website,
+        f"{b.id}-app",
+        b.name,
+        _product_token(b.name),
+        key=_recipient_key(url, website),
+    )
+
+
+def _recipient_key(url: str, website: str) -> str:
+    """The recipient a decision was made for, as a fixed-size digest of the whole identity: an
+    accepted collector URL may be long (a routing path or query), the stored key never is."""
+    return "sha256:" + hashlib.sha256(f"{url}\0{website}".encode()).hexdigest()
+
+
 def available() -> bool:
     """False when the server has turned analytics off wholesale (``AGENT_SESSIONS_ANALYTICS=0``),
-    and in a white-label instance that may not reach BattleLab's services (#2551 W0): its usage
-    reports go to BattleLab's own Umami, so a renamed instance never sends one."""
-    if not brand.current().battlelab_services:
+    and when the instance has no collector (:func:`recipient`)."""
+    if (os.environ.get("AGENT_SESSIONS_ANALYTICS", "1") or "1") == "0":
         return False
-    return (os.environ.get("AGENT_SESSIONS_ANALYTICS", "1") or "1") != "0"
+    return recipient() is not None
+
+
+def _key() -> str:
+    r = recipient()
+    return r.key if r is not None else ""
 
 
 def public_state() -> dict:
-    """What ``/api/config`` and the prefs route return: never the id, never the budget."""
-    return {**prefs.get_analytics(), "available": available()}
+    """What ``/api/config`` and the prefs route return: never the id, never the budget. A decision
+    made for another recipient reads as undecided. ``collector_host`` names a brand's collector
+    (``None`` for BattleLab's own); ``off`` says why ``available`` is false: ``server``
+    (``AGENT_SESSIONS_ANALYTICS=0``) or ``no_collector`` (a brand that names none)."""
+    to = recipient()
+    off = None
+    if (os.environ.get("AGENT_SESSIONS_ANALYTICS", "1") or "1") == "0":
+        off = "server"
+    elif to is None:
+        off = "no_collector"
+    return {
+        **prefs.get_analytics(recipient=to.key if to else ""),
+        "available": off is None,
+        "collector_host": urlsplit(to.url).hostname if to and to.key else None,
+        "off": off,
+    }
 
 
 def set_consent(value: bool) -> dict:
-    """The operator's decision, recorded. Returns the public state."""
-    prefs.set_analytics_consent(value)
+    """The operator's decision, recorded for the current recipient. Returns the public state."""
+    prefs.set_analytics_consent(value, recipient=_key())
     return public_state()
 
 
@@ -86,32 +165,35 @@ def os_name() -> str:
     return platform.system() or "unknown"
 
 
-def user_agent(version: str, system: str) -> str:
-    """``BattleLab/<version> (<OS>)``. The shape is load-bearing: Umami's bot filter silently
+def user_agent(version: str, system: str, product: str = "BattleLab") -> str:
+    """``<Product>/<version> (<OS>)``. The shape is load-bearing: Umami's bot filter silently
     discards ``BattleLab/<version>`` and httpx's default UA (probed live on v3.2.0), answering
     ``200 {"beep":"boop"}`` and recording nothing."""
-    return f"BattleLab/{version} ({system})"
+    return f"{product}/{version} ({system})"
 
 
-def build_payload(install_id: str, version: str, system: str) -> dict:
+def build_payload(install_id: str, version: str, system: str, to: Recipient | None = None) -> dict:
     """The whole body. Deliberately no ``ip``, ``data``, ``screen``, ``language`` or ``referrer`` —
     and ``ip`` in particular would also override the instance's LAN exclusion."""
+    to = to or STOCK
     return {
         "type": "event",
         "payload": {
-            "website": WEBSITE_ID,
+            "website": to.website,
             "id": install_id,
-            "hostname": REPORT_HOSTNAME,
+            "hostname": to.hostname,
             "url": f"/{version}",
-            "title": REPORT_TITLE,
+            "title": to.title,
             "os": system,
         },
     }
 
 
-def is_due(block: dict, today: str) -> bool:
-    """Consent on, today not settled, and today's attempts not spent."""
+def is_due(block: dict, today: str, key: str = "") -> bool:
+    """Consent on for recipient ``key``, today not settled, and today's attempts not spent."""
     if block.get("consent") is not True or not block.get("install_id"):
+        return False
+    if block.get("recipient", "") != key:
         return False
     if block.get("last_sent_day") == today:
         return False
@@ -124,7 +206,7 @@ def note_active() -> None:
     loop from the config route: cheap, never raises, never awaited by the response."""
     global _in_flight
     try:
-        if not available() or not is_due(prefs.analytics_state(), prefs.utc_today()):
+        if not available() or not is_due(prefs.analytics_state(), prefs.utc_today(), _key()):
             return
         loop = asyncio.get_running_loop()
         with _lock:
@@ -193,10 +275,13 @@ def send_once() -> str:
     ``not-due``, ``withdrawn``, ``recorded``, ``bot-filtered``, ``refused`` or ``transient``."""
     global _last_attempt
     today = prefs.utc_today()
+    to = recipient()
+    if to is None or not available():
+        return "not-due"
     claimed: dict = {}
 
     def claim(block: dict) -> dict | None:
-        if not is_due(block, today):
+        if not is_due(block, today, to.key):
             return None
         spent = block.get("attempts", 0) if block.get("attempt_day") == today else 0
         block["attempt_day"] = today
@@ -215,6 +300,9 @@ def send_once() -> str:
     current = prefs.analytics_state()
     if current.get("consent") is not True or current.get("install_id") != claimed["id"]:
         return "withdrawn"
+    now = recipient()
+    if now is None or now.key != to.key:
+        return "withdrawn"  # the brand changed its collector since the claim: ask again first
 
     version = get_version()
     system = os_name()
@@ -224,9 +312,9 @@ def send_once() -> str:
     try:
         with httpx.Client(**client_kwargs) as client:
             resp = client.post(
-                UMAMI_SEND_URL,
-                json=build_payload(claimed["id"], version, system),
-                headers={"User-Agent": user_agent(version, system)},
+                to.url,
+                json=build_payload(claimed["id"], version, system, to),
+                headers={"User-Agent": user_agent(version, system, to.product)},
             )
     except httpx.HTTPError as e:
         log.info("usage analytics: report not delivered (%s)", e.__class__.__name__)
@@ -245,6 +333,8 @@ def send_once() -> str:
         # Only for the consent and the id this attempt was claimed under: a switch-off (or an
         # off → on, which mints a new id) that landed during the POST must not be written over.
         if block.get("consent") is not True or block.get("install_id") != claimed["id"]:
+            return None
+        if block.get("recipient", "") != to.key:
             return None
         block["last_sent_day"] = today
         return block

@@ -868,7 +868,7 @@ def _project_for(session_key: str, cwd: str) -> str | None:
     for an implicit folder group — memory needs a typed project id."""
     from . import metadata, projects
 
-    meta = metadata.get(metadata.resolve_key(session_key))
+    meta = metadata.get_resolved(session_key)
     ref = projects.resolve(cwd, meta.project_id, projects.load(), alias=meta.project_alias)
     return ref.id if ref.kind == "project" else None
 

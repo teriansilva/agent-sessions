@@ -21,6 +21,7 @@ import type {
   BrandPreview,
   BrandRole,
   BrandSaved,
+  BrandServices,
 } from "../types/brandEditor";
 import type { ContactFields, ContactMedia, ContactsEditor, ContactsSaved } from "../types/hqContacts";
 import type {
@@ -1039,6 +1040,7 @@ export function sessionsUrl(q: SessionsQuery = {}): string {
   if (q.specialist) p.set("specialist", q.specialist);
   if (q.runtime) p.set("runtime", q.runtime);
   if (q.snapshot) p.set("snapshot", q.snapshot);
+  if (q.overview) p.set("overview", "1");
   return `/api/sessions?${p.toString()}`;
 }
 
@@ -1358,6 +1360,7 @@ export const api = {
   uploadAvatar,
   /** Settings → Brand (#2551 W2). */
   brandEditor: () => getJson<BrandEditor>("/api/brand"),
+  brandServices: () => getJson<BrandServices>("/api/brand/services"),
   /** The verdict Save would give on unsaved values, and each theme's accent family. */
   brandPreview: (doc: BrandDocument, signal?: AbortSignal) =>
     mutateJson<BrandPreview>("POST", "/api/brand/preview", doc, signal),

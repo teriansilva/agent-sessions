@@ -2034,14 +2034,16 @@ export function StructuredPane({
       setNeedFresh(true);
     }
   }, []);
-  const load = useCallback(async (): Promise<StructuredSnapshot | null> => {
+  const load = useCallback(async (signal?: AbortSignal): Promise<StructuredSnapshot | null> => {
     const sent = ++sentSeq.current;
     try {
-      const s = await api.structuredSnapshot(key);
+      const s = await api.structuredSnapshot(key, signal);
+      if (signal?.aborted) return null;
       apply(s, sent);
       return s;
     } catch (e) {
-      failed(e);
+      // A cancelled or superseded poll cannot disconnect a newer view.
+      if (!signal || (!signal.aborted && sent > floorSeq.current)) failed(e);
       return null;
     }
   }, [key, apply, failed]);
@@ -2149,6 +2151,12 @@ export function StructuredPane({
           // is the pending → starting handoff while a start request is in flight.
           await load();
           if (!alive) return;
+        } else if (!pollingActive && held.current && !needFreshRef.current) {
+          // A quiet tick always needs lifecycle facts, even if the cursor stayed put.
+          // Read them directly. A gap takes the ordinary cursor + snapshot recovery path.
+          const fresh = await load(abort.signal);
+          if (!alive) return;
+          backoff = fresh ? 0 : Math.min(MAX_BACKOFF_MS, (backoff || 1_000) * 2);
         } else {
           const after = cursor.current;
           // Held only while a turn runs and the view is current: after an outage the snapshot

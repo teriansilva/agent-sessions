@@ -26,6 +26,7 @@ import stat
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -117,24 +118,42 @@ def session_lock(session_id: str, *, wait: float = _LOCK_WAIT) -> Iterator[None]
 #: removed, so most of those reads see a file that has not changed since the last pass. A verified
 #: open walks and checks the whole directory chain (~9x a plain read), which made these passes the
 #: app's main steady CPU cost. A file whose identity is unchanged is the bytes that were verified.
-_READ_CACHE: dict[str, tuple[tuple, str]] = {}
+_READ_CACHE: OrderedDict[str, tuple[tuple, str]] = OrderedDict()
 _READ_CACHE_LOCK = threading.Lock()
 _READ_CACHE_MAX = 4096
+#: At most 64 MiB of ASCII JSON, plus keys, identities and container overhead. An unusually
+#: large config still reads through the normal verification path, without displacing small ones.
+_READ_CACHE_ENTRY_BYTES = 16 * 1024
+#: Under pressure admit one in eight different misses, or an immediate repeat. Retain at
+#: most seven names, never their payloads. A scan just above capacity otherwise evicts
+#: each record right before it is read again (#2680).
+_READ_MISSES: set[str] = set()
+_READ_ADMIT_EVERY = 8
 #: A file changed this recently is never cached: timestamps can be coarse, so a newer version, or a
 #: recycled inode, could otherwise carry the identity of the cached one (git's "racy" rule).
 _READ_CACHE_SETTLE_S = 2.0
 
 
 def _identity(path: Path) -> tuple | None:
-    """What a file version is: device, inode, size and both timestamps. An atomic replacement is a
-    new inode; a chmod, chown or ACL change moves ctime. Not followed through a final symlink."""
+    """Identify a verified regular file without following a final symlink. Compare access
+    attributes directly as well. A chmod can share a timestamp tick with the original write."""
     try:
         st = os.lstat(path)
     except OSError:
         return None
     if not stat.S_ISREG(st.st_mode):
         return None
-    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    return (
+        st.st_dev,
+        st.st_ino,
+        st.st_size,
+        st.st_mtime_ns,
+        st.st_ctime_ns,
+        st.st_mode,
+        st.st_uid,
+        st.st_gid,
+        st.st_nlink,
+    )
 
 
 def read(path: Path) -> dict | None:
@@ -154,13 +173,24 @@ def read(path: Path) -> dict | None:
         raise StateError(f"native state is unreadable: {exc}") from None
     after = _identity(path)
     settled = after is not None and time.time_ns() - after[4] > _READ_CACHE_SETTLE_S * 1e9
+    payload = None
+    if doc is not None and after == before and settled and after[2] <= _READ_CACHE_ENTRY_BYTES:
+        # Count the actual cached representation too: e.g. non-ASCII text expands when escaped.
+        payload = json.dumps(doc)
     with _READ_CACHE_LOCK:
-        if doc is not None and after == before and settled:
-            if len(_READ_CACHE) >= _READ_CACHE_MAX and key not in _READ_CACHE:
-                _READ_CACHE.pop(next(iter(_READ_CACHE)))
-            _READ_CACHE[key] = (after, json.dumps(doc))
-        else:
+        if payload is None or len(payload) > _READ_CACHE_ENTRY_BYTES:
             _READ_CACHE.pop(key, None)
+            _READ_MISSES.discard(key)
+            return doc
+        if key not in _READ_CACHE and len(_READ_CACHE) >= _READ_CACHE_MAX:
+            if key not in _READ_MISSES:
+                if len(_READ_MISSES) < _READ_ADMIT_EVERY - 1:
+                    _READ_MISSES.add(key)
+                    return doc
+                _READ_MISSES.clear()
+            _READ_CACHE.popitem(last=False)
+        _READ_MISSES.discard(key)
+        _READ_CACHE[key] = (after, payload)
     return doc
 
 

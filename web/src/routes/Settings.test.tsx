@@ -91,6 +91,8 @@ vi.mock("../lib/api", async () => {
       testAiEndpoint: vi.fn(),
       // #1009: the Usage analytics page saves consent through this route.
       setAnalyticsConsent: vi.fn(),
+      // #2551 W6: About lists the services this deck reaches.
+      brandServices: vi.fn().mockRejectedValue(new Error("Services unavailable in this fixture")),
     },
   };
 });
@@ -635,6 +637,35 @@ test("usage analytics: the server's kill switch disables the toggle and says why
   expect(
     screen.getByText(/Turned off for this server by AGENT_SESSIONS_ANALYTICS=0/),
   ).toBeInTheDocument();
+  await flushFetches();
+});
+
+test("usage analytics: a brand's own collector is named instead of BattleLab's (#2551 W6)", async () => {
+  renderSettings("dark", "#ffb000", "/settings/analytics", "single-user", {
+    analytics: { ...UNDECIDED, collector_host: "stats.northwind.example", off: null },
+  });
+  expect(analyticsBox()).toBeEnabled();
+  expect(screen.getByText("stats.northwind.example")).toBeInTheDocument();
+  expect(screen.queryByText(/BattleLab team/)).not.toBeInTheDocument();
+  await flushFetches();
+});
+
+test("usage analytics: no collector is named before the server says which (#2551 W6)", async () => {
+  renderSettings("dark", "#ffb000", "/settings/analytics", "single-user", {});
+  expect(analyticsBox()).toBeDisabled();
+  expect(screen.queryByText(/BattleLab team/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Umami server at/)).not.toBeInTheDocument();
+  await flushFetches();
+});
+
+test("usage analytics: a brand without a collector says so, not the server switch (#2551 W6)", async () => {
+  renderSettings("dark", "#ffb000", "/settings/analytics", "single-user", {
+    analytics: { enabled: false, decided: false, available: false, off: "no_collector" },
+  });
+  expect(analyticsBox()).toBeDisabled();
+  expect(screen.getByText(/has no usage analytics collector/)).toBeInTheDocument();
+  expect(screen.queryByText(/AGENT_SESSIONS_ANALYTICS=0/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/BattleLab team/)).not.toBeInTheDocument();
   await flushFetches();
 });
 
@@ -1818,6 +1849,44 @@ test("each Appearance radio group is one Tab stop: the checked radio (#1494)", a
 });
 
 // ---- About tab ----
+
+test("About → Services names the brand's service, its trust file and the trust note (#2551 W6)", async () => {
+  vi.mocked(api.brandServices).mockResolvedValueOnce({
+    edition: "whitelabel",
+    trust_note: true,
+    services: [
+      {
+        key: "plugin_feed",
+        name: "The plugin feed",
+        state: "brand",
+        url: "https://plugins.northwind.example",
+        trust: [{ file: "trust/feed-signers", fingerprint: "3f9a1c07e2b4d856" }],
+      },
+      { key: "gallery", name: "The public gallery", state: "off", url: null, trust: [] },
+    ],
+  });
+  renderSettings("dark", "#ffb000", "/settings/about");
+  const feedRow = await screen.findByTestId("service-plugin_feed");
+  expect(feedRow).toHaveTextContent("https://plugins.northwind.example");
+  expect(feedRow).toHaveTextContent("signed by trust/feed-signers · SHA-256 3f9a1c07e2b4d856");
+  expect(screen.getByTestId("service-gallery")).toHaveTextContent("Not available · the brand names no such service");
+  expect(screen.getByTestId("about-trust-note")).toBeInTheDocument();
+  await flushFetches();
+});
+
+test("About → Services says so when the list can't be read", async () => {
+  renderSettings("dark", "#ffb000", "/settings/about");
+  expect(await screen.findByText("The service list couldn't be read.")).toBeInTheDocument();
+  await flushFetches();
+});
+
+test("About → Services: a malformed answer reads as unreadable and the rest of About stays (#2551 W6)", async () => {
+  vi.mocked(api.brandServices).mockResolvedValueOnce({} as never);
+  renderSettings("dark", "#ffb000", "/settings/about");
+  expect(await screen.findByText("The service list couldn't be read.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /source code/i })).toBeInTheDocument();
+  await flushFetches();
+});
 
 test("About: version, license, creator link, and a safe coffee link", async () => {
   renderSettings("dark", "#ffb000", "/settings/about");

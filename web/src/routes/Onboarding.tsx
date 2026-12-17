@@ -171,6 +171,7 @@ export function Onboarding({
   onTour?: () => void;
 }) {
   const config = useConfig();
+  const productName = useBrand().name;
   const navigate = useNavigate();
   const [step, setStep] = useState<StepId>("security");
   // A white-label install's setup carries "Your brand" right after Secure (#2636).
@@ -432,9 +433,9 @@ export function Onboarding({
     <fieldset className={styles.choice} data-testid="setup-analytics">
       <legend className={styles.choiceLegend}>Usage analytics · your choice</legend>
       <p className={styles.copy}>
-        A daily report that this install is in use, on days you open BattleLab: a random install
-        ID (not derived from this machine, your account or your network), the BattleLab version
-        and your operating system. <b>Never sent</b>: sessions, prompts, code, file or project
+        A daily report that this install is in use, on days you open {productName}: a random
+        install ID (not derived from this machine, your account or your network), the{" "}
+        {productName} version and your operating system. <b>Never sent</b>: sessions, prompts, code, file or project
         names, hostnames, account details.
       </p>
       {/* Frozen while a save is in flight: the save carries the value captured when Continue
@@ -459,10 +460,19 @@ export function Onboarding({
       <details className={styles.choiceMore}>
         <summary>Where it goes</summary>
         <p className={styles.copy}>
-          The BattleLab team&apos;s self-hosted Umami server. It uses your IP address to estimate
-          an approximate location and does not store the address; the web server in front of it
-          keeps standard access logs, which include it, for up to 52 days. Up to three delivery
-          attempts a day.
+          {config?.analytics?.collector_host ? (
+            <>
+              The Umami server at <b>{config.analytics.collector_host}</b>, which the provider of
+              this app runs; they decide what it and the web server in front of it keep.
+            </>
+          ) : (
+            <>
+              The BattleLab team&apos;s self-hosted Umami server. It uses your IP address to
+              estimate an approximate location and does not store the address; the web server in
+              front of it keeps standard access logs, which include it, for up to 52 days.
+            </>
+          )}{" "}
+          Up to three delivery attempts a day.
         </p>
       </details>
       <p className={styles.copy}>

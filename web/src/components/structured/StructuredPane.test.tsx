@@ -459,6 +459,48 @@ test("a worker that exits without a journal record is noticed by the periodic re
     await vi.advanceTimersByTimeAsync(10_500); // one idle tick; the journal revision is unchanged
   });
   await waitFor(() => expect(screen.getByTestId("structured-worker")).toHaveTextContent("no worker"));
+  expect(api.structuredSnapshot).toHaveBeenCalledTimes(2);
+  expect(api.structuredEvents).not.toHaveBeenCalled();
+});
+
+test("a quiet snapshot failure backs off, recovers and resumes single reads", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  renderPane();
+  await screen.findByTestId("structured-worker");
+  vi.mocked(api.structuredSnapshot).mockRejectedValueOnce(new TypeError("offline"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_500); });
+  expect(screen.getByTestId("structured-reconnecting")).toBeInTheDocument();
+  expect(api.structuredEvents).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+  expect(screen.queryByTestId("structured-reconnecting")).toBeNull();
+  expect(api.structuredEvents).toHaveBeenCalledTimes(1); // cursor recovery
+  expect(api.structuredSnapshot).toHaveBeenCalledTimes(3);
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(api.structuredEvents).toHaveBeenCalledTimes(1);
+  expect(api.structuredSnapshot).toHaveBeenCalledTimes(4);
+});
+
+test("an idle snapshot never rolls back the cursor or applies after a switch", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const view = renderPane();
+  await screen.findByTestId("structured-worker");
+  vi.mocked(api.structuredSnapshot).mockResolvedValueOnce(snap({
+    revision: 1, event_cursor: 1, turns: [turn({ reply: "old window" })],
+  }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_500); });
+  expect(screen.queryByText("old window")).toBeNull();
+  let resolve!: (s: StructuredSnapshot) => void;
+  vi.mocked(api.structuredSnapshot).mockImplementationOnce(() => new Promise((r) => { resolve = r; }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  const signal = vi.mocked(api.structuredSnapshot).mock.calls.at(-1)?.[1];
+  expect(signal?.aborted).toBe(false);
+  view.unmount();
+  expect(signal?.aborted).toBe(true);
+  renderPane();
+  await screen.findByTestId("structured-worker");
+  await act(async () => resolve(snap({ revision: 9, event_cursor: 9, turns: [turn({ reply: "late" })] })));
+  expect(screen.queryByText("late")).toBeNull();
+  expect(api.structuredEvents).not.toHaveBeenCalled();
 });
 
 test.each([false, true])("a permission change disables approval controls and open grants (unknown decision: %s)", async (unknown) => {
@@ -1639,6 +1681,7 @@ test("a lost link shows the terminal's uplink veil after 5 s of failed reads, sa
   vi.useFakeTimers({ shouldAdvanceTime: true });
   renderPane();
   await screen.findByRole("textbox");
+  vi.mocked(api.structuredSnapshot).mockRejectedValueOnce(new TypeError("offline"));
   vi.mocked(api.structuredEvents).mockRejectedValue(new TypeError("offline"));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(10_500); // the idle poll fails: the outage starts here
@@ -1677,6 +1720,7 @@ test("while reads fail the outbox holds a sent message instead of posting it int
   vi.mocked(api.structuredSubmit).mockResolvedValue({} as never);
   renderPane();
   await screen.findByRole("textbox");
+  vi.mocked(api.structuredSnapshot).mockRejectedValueOnce(new TypeError("offline"));
   vi.mocked(api.structuredEvents).mockRejectedValue(new TypeError("offline"));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(10_500);
@@ -1698,6 +1742,7 @@ test("after an outage a healthy cursor alone does not release the outbox: it wai
   vi.mocked(api.structuredSubmit).mockResolvedValue({} as never);
   renderPane();
   await screen.findByRole("textbox");
+  vi.mocked(api.structuredSnapshot).mockRejectedValueOnce(new TypeError("offline"));
   vi.mocked(api.structuredEvents).mockRejectedValue(new TypeError("offline"));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(10_500); // the outage
@@ -1721,6 +1766,7 @@ test("the veil stays in its outage until a fresh snapshot is applied — a healt
   vi.useFakeTimers({ shouldAdvanceTime: true });
   renderPane();
   await screen.findByRole("textbox");
+  vi.mocked(api.structuredSnapshot).mockRejectedValueOnce(new TypeError("offline"));
   vi.mocked(api.structuredEvents).mockRejectedValue(new TypeError("offline"));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(10_500); // the idle read fails: the outage starts

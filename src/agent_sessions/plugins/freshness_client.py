@@ -1,4 +1,6 @@
-"""Fetch a feed's current freshness statement from the pinned publisher origin (#1730).
+"""Fetch a feed's current freshness statement from the publisher origin (#1730): BattleLab's
+(`BASE`) in the stock edition, the brand's own `freshness` endpoint otherwise (#2551 W6), and
+none at all in a renamed instance that names none, so its long cuts are refused.
 
 Anonymous and bounded, like the feeds themselves. The pointer selects an immutable generation;
 the signed statement, not this transport, grants anything (`freshness.checked`). A statement that
@@ -38,14 +40,16 @@ async def fetch(client, feed_name: str) -> tuple[bytes, bytes, dict] | None:
     transport or shape problem: the caller's acceptance decides what a missing statement means."""
     if feed_name not in freshness.FEEDS:
         raise ValueError("unknown feed")
-    if not brand.current().battlelab_services:  # #2551 W0: BattleLab's relay, not this brand's
+    try:
+        origin = (brand.endpoint("freshness") or BASE).rstrip("/")
+    except brand.ServiceOff:  # #2551 W0/W6: never BattleLab's from a renamed instance
         return None
     try:
-        raw = await _get(client, f"{BASE}/{feed_name}/current.json", 1024)
+        raw = await _get(client, f"{origin}/{feed_name}/current.json", 1024)
         if raw is None:
             return None
         selected = freshness.pointer(feed.decode(raw))
-        url = f"{BASE}/{feed_name}/releases/{selected['sequence']}-{selected['digest']}"
+        url = f"{origin}/{feed_name}/releases/{selected['sequence']}-{selected['digest']}"
         data = await _get(client, url + "/statement.json", freshness.MAX_STATEMENT_BYTES)
         signature = await _get(client, url + "/statement.json.sig", 16384)
     except (

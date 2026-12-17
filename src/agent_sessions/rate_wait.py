@@ -143,7 +143,7 @@ class Waiter:
         self._pausing.set()
         return True
 
-    async def wait(self, r) -> bool:
+    async def wait(self, r, *, on_pause: Callable[[], None] | None = None) -> bool:
         """Pause for the refusal ``r``. True: ask the same request again. A cancellation (Stop)
         passes straight through."""
         self.refused = True
@@ -164,6 +164,8 @@ class Waiter:
         self._n += 1
         self._pausing = asyncio.Event()
         try:
+            if on_pause is not None:
+                on_pause()
             self.on_busy(self.limit)
             ended = await _pause(self._pausing, min(left, max(PAUSE_MIN_S, pause)))
         finally:
@@ -209,14 +211,27 @@ def retried(transport):
         waiter = _WAITER.get()
         if waiter is None or kwargs.get("retry_without_thinking") is False:
             return await transport(*args, **kwargs)
-        while True:
-            waiter.refused = False
-            r = await transport(*args, **kwargs)
-            if getattr(r, "status_code", None) != STATUS:
-                waiter.answered()
-                return r
-            if not await waiter.wait(r):
-                return r
+
+        # One HQ wait per refused request, even across several pauses. Only an actual
+        # pause opens the episode (a quota refusal, for instance, never waits). The chat
+        # agent drives Waiter directly and does not contribute to this measurement.
+        def begin():
+            from . import model_waits
+
+            cfg = args[0] if args else kwargs.get("cfg")
+            stack.enter_context(model_waits.episode(cfg))
+
+        with contextlib.ExitStack() as stack:
+            first = True
+            while True:
+                waiter.refused = False
+                r = await transport(*args, **kwargs)
+                if getattr(r, "status_code", None) != STATUS:
+                    waiter.answered()
+                    return r
+                if not await waiter.wait(r, on_pause=begin if first else None):
+                    return r
+                first = False
 
     return call
 

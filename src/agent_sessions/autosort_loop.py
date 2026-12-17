@@ -41,6 +41,7 @@ def _ready(cfg: dict) -> bool:
     return bool(cfg.get("enabled")) and bool(prefs.public_ai_review().get("configured"))
 
 
+@aitasks.background
 async def sweep() -> dict:
     """One gated auto-sort pass. Returns the report (``skipped="disabled"`` when gated off so
     the loop never reaches the endpoint). Re-reads prefs so Settings changes apply live. Safe

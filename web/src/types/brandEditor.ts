@@ -55,3 +55,14 @@ export type BrandPreview = {
 };
 
 export type BrandSaved = { brand: unknown; editor: BrandEditor; install_error?: string };
+
+/** Settings → About → Services (#2551 W6, `GET /api/brand/services`). */
+export type BrandServiceState = "battlelab" | "brand" | "install" | "off";
+export type BrandService = {
+  key: "relay" | "plugin_feed" | "freshness" | "updates_repo" | "gallery" | "analytics";
+  name: string;
+  state: BrandServiceState;
+  url: string | null;
+  trust: { file: string; fingerprint: string }[];
+};
+export type BrandServices = { edition: string; services: BrandService[]; trust_note: boolean };

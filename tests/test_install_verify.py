@@ -3,8 +3,9 @@
 Everything here runs the REAL `install.sh` code against REAL signed tags in scratch
 repositories, with throwaway keys. The only thing changed in the installer under test is its
 embedded trust root (`RELEASE_SIGNERS` / `RELEASE_UNSIGNED_PINS`), swapped by rewriting a copy
-of the script — the production script has no way to take a trust root from its environment,
-and these tests must not need one.
+of the script. The one other trust root is a white-label brand's own signer list (#2551 W6),
+which the app hands over explicitly (`--signers`, or `AGENT_SESSIONS_RELEASE_SIGNERS` for the
+build it spawns, never inherited); with it, the embedded root and pins never apply.
 """
 
 from __future__ import annotations
@@ -647,3 +648,204 @@ def test_a_pgp_signature_never_substitutes_for_the_ssh_root(world, tmp_path, gnu
     rc, out = verify(world, inst, "v1.0.0", GNUPGHOME=str(gnupg))
     assert rc == 1, out
     assert "SSH" in out
+
+
+# ---- a brand's own release signers (#2551 W6) -----------------------------------------------
+
+
+def _brand_signers(world: World, tmp_path: Path, *keys: Path, text: str | None = None) -> Path:
+    f = tmp_path / "brand-release-signers"
+    f.write_text(text if text is not None else "".join(_signer_line(k) + "\n" for k in keys))
+    return f
+
+
+def verify_with(world: World, installer: Path, tag: str, signers: Path) -> tuple[int, str]:
+    env = {**_base_env(world.root), "AGENT_SESSIONS_REPO": str(world.remote)}
+    r = subprocess.run(
+        ["sh", str(installer), "--verify-release", tag, "--signers", str(signers)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def test_a_brand_signed_tag_verifies_against_the_brands_list(world, tmp_path):
+    world.tag("v1.0.0", world.k_new)
+    inst = make_installer(tmp_path / "i.sh", [world.k_old])  # the embedded root: BattleLab's
+    rc, out = verify_with(world, inst, "v1.0.0", _brand_signers(world, tmp_path, world.k_new))
+    assert rc == 0, out
+
+
+def test_under_a_brand_list_the_embedded_key_no_longer_verifies(world, tmp_path):
+    world.tag("v1.0.0", world.k_old)
+    inst = make_installer(tmp_path / "i.sh", [world.k_old])
+    rc, out = verify_with(world, inst, "v1.0.0", _brand_signers(world, tmp_path, world.k_new))
+    assert rc == 3, out
+    assert "does not trust" in out
+
+
+def test_under_a_brand_list_battlelabs_pre_signing_pins_never_apply(world, tmp_path):
+    sha = world.commit("old release")
+    world.tag("v0.1.0")
+    inst = make_installer(tmp_path / "i.sh", [world.k_old], pins=[f"v0.1.0 {sha}"])
+    assert verify(world, inst, "v0.1.0")[0] == 0  # the stock edition's pinned release
+    rc, out = verify_with(world, inst, "v0.1.0", _brand_signers(world, tmp_path, world.k_new))
+    assert rc == 1, out
+
+
+@pytest.mark.parametrize("text", ["", "# only a comment\n"])
+def test_an_empty_brand_list_refuses_and_says_whose(world, tmp_path, text):
+    world.tag("v1.0.0", world.k_old)
+    inst = make_installer(tmp_path / "i.sh", [world.k_old])
+    rc, out = verify_with(world, inst, "v1.0.0", _brand_signers(world, tmp_path, text=text))
+    assert rc == 1, out
+    assert "brand supplies no release signer" in out
+
+
+def test_a_brand_list_that_is_a_symlink_or_missing_is_refused(world, tmp_path):
+    world.tag("v1.0.0", world.k_new)
+    inst = make_installer(tmp_path / "i.sh", [world.k_old])
+    real = _brand_signers(world, tmp_path, world.k_new)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    for path in (link, tmp_path / "missing"):
+        rc, out = verify_with(world, inst, "v1.0.0", path)
+        assert rc == 1, out
+        assert "cannot be read" in out
+
+
+def test_the_brand_list_reaches_a_build_through_the_environment(world, tmp_path):
+    world.tag("v1.0.0", world.k_new)
+    inst = make_installer(tmp_path / "i.sh", [world.k_old])
+    signers = _brand_signers(world, tmp_path, world.k_new)
+    assert verify(world, inst, "v1.0.0")[0] == 3
+    rc, out = verify(world, inst, "v1.0.0", AGENT_SESSIONS_RELEASE_SIGNERS=str(signers))
+    assert rc == 0, out
+
+
+def test_a_bad_signers_argument_is_a_usage_error(world, tmp_path):
+    inst = make_installer(tmp_path / "i.sh", [world.k_old])
+    env = {**_base_env(world.root), "AGENT_SESSIONS_REPO": str(world.remote)}
+    for extra in (["--signers"], ["--other", "x"]):
+        r = subprocess.run(
+            ["sh", str(inst), "--verify-release", "v1.0.0", *extra],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert r.returncode == 2, r.stderr
+
+
+# ---- the updater under a brand (#2551 W6) ---------------------------------------------------
+
+_BRAND = (
+    'id = "northwind"\nname = "Northwind Ops"\n'
+    '[links]\nsource_url = "https://git.northwind.example/ops"\n'
+)
+
+
+@pytest.fixture
+def use_brand(tmp_path, monkeypatch):
+    from agent_sessions import brand
+
+    monkeypatch.setenv(brand.STATE_DIR_ENV, str(tmp_path / "brand-state"))
+    n = {"i": 0}
+
+    def switch(toml: str | None, signers: str | None = None):
+        if toml is None:
+            monkeypatch.delenv(brand.EDITION_ENV, raising=False)
+            monkeypatch.delenv(brand.BRAND_DIR_ENV, raising=False)
+        else:
+            n["i"] += 1
+            pack = tmp_path / f"pack{n['i']}"
+            pack.mkdir(mode=0o700)
+            (pack / "brand.toml").write_text(toml)
+            if signers is not None:
+                (pack / "trust").mkdir(mode=0o700)
+                (pack / "trust" / "release-signers").write_text(signers)
+                os.chmod(pack / "trust" / "release-signers", 0o600)
+            monkeypatch.setenv(brand.EDITION_ENV, "whitelabel")
+            monkeypatch.setenv(brand.BRAND_DIR_ENV, str(pack))
+        brand.reset()
+
+    yield switch
+    from agent_sessions import brand as _b
+
+    _b.reset()
+
+
+def test_the_tracked_repo_follows_the_brand(world, use_brand, monkeypatch):
+    bl = "https://github.com/teriansilva/agent-sessions.git"
+    monkeypatch.delenv("AGENT_SESSIONS_REPO", raising=False)
+    use_brand(None)
+    assert update._repo_url() == bl
+    use_brand(
+        _BRAND + '[endpoints]\nupdates_repo = "northwind/ops"\n', _signer_line(world.k_new) + "\n"
+    )
+    assert update._repo_url() == "https://github.com/northwind/ops.git"
+    # The installer's BattleLab default in the unit is replaced; an install's own repo still wins.
+    monkeypatch.setenv("AGENT_SESSIONS_REPO", bl)
+    assert update._repo_url() == "https://github.com/northwind/ops.git"
+    monkeypatch.setenv("AGENT_SESSIONS_REPO", "https://git.example/own/repo.git")
+    assert update._repo_url() == "https://git.example/own/repo.git"
+
+
+def test_release_signers_by_edition(world, use_brand):
+    use_brand(None)
+    assert update.release_signers() is None  # the installer's embedded list
+    use_brand(_BRAND)
+    empty = update.release_signers()
+    assert empty is not None and empty.read_bytes() == b""  # never BattleLab's key
+    line = _signer_line(world.k_new) + "\n"
+    use_brand(_BRAND + '[endpoints]\nupdates_repo = "northwind/ops"\n', line)
+    assert update.release_signers().read_text() == line
+
+
+def test_a_brand_release_verifies_and_is_built_with_the_brands_list(
+    world, installed, use_brand, monkeypatch
+):
+    world.tag("v1.2.0", world.k_new)
+    world.tag("v1.3.0", world.k_old)  # signed by the embedded (BattleLab) key only
+    installed([world.k_old], "1.0.0")
+    use_brand(
+        _BRAND + '[endpoints]\nupdates_repo = "northwind/ops"\n', _signer_line(world.k_new) + "\n"
+    )
+    url = str(world.remote)
+    assert update.verify_signature("v1.2.0", url)[0] == update.SIG_OK
+    assert update.verify_signature("v1.3.0", url)[0] == update.SIG_UNKNOWN_SIGNER
+
+    monkeypatch.setattr(update, "_repo_url", lambda: url)
+    monkeypatch.setattr(update, "latest_ref", lambda _c, _u: "v1.2.0")
+    monkeypatch.setattr(update, "_remote_tags", lambda _u: ["v1.2.0"])
+    monkeypatch.setattr(update, "_seed_progress", lambda _t: None)
+    monkeypatch.setenv(update.SIGNERS_ENV, "/tmp/inherited-must-not-survive")
+    captured = {}
+    _spy_spawn(monkeypatch, lambda argv, env: captured.update(env))
+    assert update.apply() is True
+    assert captured["AGENT_SESSIONS_REF"] == "v1.2.0"
+    assert captured[update.SIGNERS_ENV] == str(update.release_signers())
+
+
+def test_a_renamed_instance_without_release_signers_verifies_nothing(world, installed, use_brand):
+    world.tag("v1.2.0", world.k_old)
+    installed([world.k_old], "1.0.0")
+    use_brand(_BRAND)
+    status, why = update.verify_signature("v1.2.0", str(world.remote))
+    assert status == update.SIG_REFUSED
+    assert "brand supplies no release signer" in why
+
+
+def test_an_installer_without_brand_signers_support_fails_closed(world, installed, use_brand):
+    world.tag("v1.2.0", world.k_new)
+    installed([world.k_old], "1.0.0")
+    inst = world.root / "home" / "current" / "src" / "install.sh"
+    inst.write_text(inst.read_text().replace("RELEASE_SIGNERS_FILE", "SOMETHING_ELSE"))
+    use_brand(
+        _BRAND + '[endpoints]\nupdates_repo = "northwind/ops"\n', _signer_line(world.k_new) + "\n"
+    )
+    status, why = update.verify_signature("v1.2.0", str(world.remote))
+    assert status == update.SIG_REFUSED
+    assert "predates a brand" in why

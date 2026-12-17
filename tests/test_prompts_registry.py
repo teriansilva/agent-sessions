@@ -62,6 +62,7 @@ EXPECTED_SITES = {
     ("ask_orchestrator.py", "hq_handover"),  # the Commander switched contact mid-conversation
     ("ask_orchestrator.py", "hq_handover_plain"),  # the same, switched to Off
     ("review.py", "tail_review"),
+    ("review.py", "session_title"),
     ("review.py", "session_recap"),
     ("mission_objectives.py", "mission_objectives"),
     ("mission_supervisor.py", "mission_supervisor"),

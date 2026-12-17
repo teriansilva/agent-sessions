@@ -44,7 +44,7 @@ def verify(data: bytes, signature: bytes) -> None:
                 "-Y",
                 "verify",
                 "-f",
-                str(feed.SIGNERS),
+                str(feed.signers()[0]),
                 "-I",
                 feed.PRINCIPAL,
                 "-n",

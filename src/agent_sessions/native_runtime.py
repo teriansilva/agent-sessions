@@ -37,6 +37,7 @@ import sys
 import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache, partial
@@ -414,30 +415,43 @@ def _proved_gone(worker_id: str) -> bool:
     return HOST.cgroup(identity.control_group).state in {"absent", "empty"}
 
 
-#: Crash cleanup, not launch-critical (#1505): at most one sweep per this many seconds per
-#: process. A dead generation's lease can outlive it this much longer; a live one is never swept.
+#: A launch can schedule one background crash-cleanup pass per minute. A stalled probe
+#: occupies that single slot until it exits, even if the cooldown has already elapsed.
 SWEEP_INTERVAL = 60.0
 _SWEPT_AT: float | None = None
+_SWEEP_THREAD: threading.Thread | None = None
 _SWEEP_LOCK = threading.Lock()
 
 
-def _sweep_leases(release: Path | None) -> None:
-    """Drop leases of generations whose pinned processes provably no longer run, in EVERY release.
-
-    Workers drop their own lease on a clean exit; this catches crashes and kills. A lease whose
-    generation has no pinned invocation yet (being launched right now by another session) is
-    never touched. Throttled to once per ``SWEEP_INTERVAL`` per process (#1505): it walks every
-    release and asks systemd about each lease, and every launch used to pay for that.
-    """
-    global _SWEPT_AT
+def _schedule_lease_sweep(release: Path | None) -> None:
+    """Let a launch trigger crash cleanup without waiting for any systemd probes (#2680)."""
+    global _SWEEP_THREAD, _SWEPT_AT
     if release is None:
         return
     with _SWEEP_LOCK:
         now = time.monotonic()
         if _SWEPT_AT is not None and now - _SWEPT_AT < SWEEP_INTERVAL:
             return
+        if _SWEEP_THREAD is not None and _SWEEP_THREAD.is_alive():
+            return
         _SWEPT_AT = now
-    with contextlib.suppress(OSError):
+        try:
+            _SWEEP_THREAD = threading.Thread(
+                target=_sweep_leases, args=(release,), name="native-lease-sweep", daemon=True
+            )
+            _SWEEP_THREAD.start()
+        except (OSError, RuntimeError):
+            _SWEEP_THREAD = None
+            log.exception("could not schedule native release lease cleanup")
+
+
+def _sweep_leases(release: Path) -> None:
+    """Drop leases of generations whose pinned processes provably no longer run, in EVERY release.
+
+    Workers drop their own lease on a clean exit. This catches crashes and kills. An unpinned
+    generation (including the launch that scheduled this pass) is never evidence of exit.
+    """
+    try:
         for leases in release.parent.glob(f"*/{native_state.LEASES}"):
             for entry in leases.iterdir():
                 try:
@@ -446,6 +460,8 @@ def _sweep_leases(release: Path | None) -> None:
                     continue
                 if _proved_gone(worker.worker_id):
                     _lease(leases.parent, worker.worker_id, remove=True)
+    except Exception:  # noqa: BLE001 — keep every unproved lease and retry on a later launch
+        log.exception("native release lease cleanup failed")
 
 
 # --- providers --------------------------------------------------------------------------------
@@ -966,8 +982,6 @@ def _launch_generation(
         record["generations"] = record.get("generations", 0) + 1
         native_state.write_session(session_id, record)  # durable startup intent BEFORE launch
         launchtiming.mark("config")
-        _sweep_leases(release)
-        launchtiming.mark("sweep")
         _lease(release, worker.worker_id)
         argv = native_containment.launch_argv(
             worker,
@@ -979,6 +993,8 @@ def _launch_generation(
             memory_gib=policy["api_memory_gib"],
         )
         launchtiming.mark("lease")
+        _schedule_lease_sweep(release)
+        launchtiming.mark("sweep")
         held["spawning"] = True  # from here a worker may exist: its slot is released only on proof
         launched = HOST.launch(argv)
     launchtiming.mark("spawn")
@@ -2922,49 +2938,96 @@ def _mark_unreachable(gen: Generation) -> None:
 # --- journal projection -----------------------------------------------------------------------
 
 
-def _paragraph(text: str, block: str) -> str:
-    """Append one agent message to a reply, a blank line apart so Markdown keeps them apart."""
-    if not block.strip():
-        return text
-    if text and not text.endswith("\n\n"):
-        text += "\n\n"
-    return text + block
+class _TextWindow:
+    """One reply, partial stream or open message, private to this projection.
 
+    Keep references to journal strings. Consume a partial first block by offset so
+    a large block followed by tiny deltas isn't recopied for every character.
+    """
 
-def _keep(turn: dict, key: str, text: str) -> None:
-    """Store a reply's last SNAPSHOT_TEXT characters, counting what the cut dropped so a tool
-    call's place in the text (`_at`) still lines up after it. Message starts (`_starts`, raw
-    offsets, #1643) before the kept window are dropped and counted: the message the cut lands
-    inside loses its start, so the window is known to begin mid-message."""
-    cut = max(0, len(text) - SNAPSHOT_TEXT)
-    turn[f"{key}_cut"] = turn.get(f"{key}_cut", 0) + cut
-    turn[key] = text[cut:]
-    starts = turn.get(f"{key}_starts")
-    if cut and starts:
-        kept = [s for s in starts if s >= turn[f"{key}_cut"]]
-        turn[f"{key}_starts_cut"] = turn.get(f"{key}_starts_cut", 0) + len(starts) - len(kept)
-        turn[f"{key}_starts"] = kept
+    __slots__ = ("parts", "size", "skip")
+
+    def __init__(self, initial: str):
+        self.parts = deque([initial] if initial else ())
+        self.size = len(initial)
+        self.skip = 0
+
+    def __len__(self) -> int:
+        return self.size
+
+    def __str__(self) -> str:
+        # Only the source actually shown is materialized, once at the end of the walk.
+        if self.skip:
+            self.parts[0] = self.parts[0][self.skip :]
+            self.skip = 0
+        return "".join(self.parts)
+
+    def needs_break(self) -> bool:
+        """A blank line can straddle two streamed pieces."""
+        if self.size < 2:
+            return self.size == 1
+        tail = self.parts[-1]
+        return not (tail.endswith("\n\n") or (tail == "\n" and self.parts[-2].endswith("\n")))
+
+    def add(self, block: str) -> int:
+        """Append a nonempty piece and return the characters newly outside the window."""
+        if len(block) >= SNAPSHOT_TEXT:
+            # Even one oversize piece retains at most a window.
+            cut = self.size + len(block) - SNAPSHOT_TEXT
+            self.parts.clear()
+            if SNAPSHOT_TEXT:
+                self.parts.append(block[-SNAPSHOT_TEXT:])
+            self.size, self.skip = SNAPSHOT_TEXT, 0
+            return cut
+        self.parts.append(block)
+        self.size += len(block)
+        if self.size <= SNAPSHOT_TEXT:
+            return 0
+        cut = self.size - SNAPSHOT_TEXT
+        self.size = SNAPSHOT_TEXT
+        self.skip += cut
+        while self.parts and self.skip >= len(self.parts[0]):
+            self.skip -= len(self.parts.popleft())
+        return cut
 
 
 def _append(turn: dict, key: str, block: str, *, continues: bool = False) -> None:
-    """Add agent text to ``key``: a new message a paragraph apart, or (``continues``) more of the
-    streamed message in progress. Records where each message starts (#1643), in raw offsets like
-    a tool's `_at`, so the fold and the newest-whole-messages slice can tell messages apart even
-    when one contains blank lines of its own."""
-    before = turn[key]
-    after = before + block if continues else _paragraph(before, block)
-    starts = turn.setdefault(f"{key}_starts", [])
-    if after != before and (not continues or not (starts or turn.get(f"{key}_starts_cut"))):
-        start = 0 if continues else len(after) - len(block)
-        starts.append(turn.get(f"{key}_cut", 0) + start)
-    _keep(turn, key, after)
+    """Keep message starts in absolute coordinates, like a tool's `_at` (#1643)."""
+    if not block or (not continues and block.isspace()):
+        return
+    window = turn[key]
+    if isinstance(window, str):
+        window = turn[key] = _TextWindow(window)
+        turn[f"{key}_starts"] = deque()
+    starts = turn[f"{key}_starts"]
+    cut = turn.get(f"{key}_cut", 0)
+    if not continues:
+        if window.needs_break():
+            cut += window.add("\n\n")
+        starts.append(cut + len(window))
+    elif not starts and not turn.get(f"{key}_starts_cut"):
+        starts.append(cut)
+    cut += window.add(block)
+    turn[f"{key}_cut"] = cut
+    if starts and starts[0] < cut:
+        before = len(starts)
+        while starts and starts[0] < cut:
+            starts.popleft()
+        dropped = f"{key}_starts_cut"
+        turn[dropped] = turn.get(dropped, 0) + before - len(starts)
+
+
+def _relative_starts(turn: dict, source: str, cut: int) -> list[int]:
+    """The starts deque is already pruned. Reuse its offsets when nothing was cut."""
+    starts = turn.get(f"{source}_starts", ())
+    return [s - cut for s in starts] if cut else list(starts)
 
 
 def _place_breaks(turn: dict, source: str) -> None:
     """The shown reply's message starts (#1643) in its own coordinates, and what the kept window
     already dropped: whole and partial messages (`reply_messages_cut`) and characters."""
     cut = turn.get(f"{source}_cut", 0)
-    turn["reply_breaks"] = [s - cut for s in turn.get(f"{source}_starts", []) if s >= cut]
+    turn["reply_breaks"] = _relative_starts(turn, source, cut)
     turn["reply_messages_cut"] = turn.get(f"{source}_starts_cut", 0)
     turn["reply_chars_cut"] = cut
 
@@ -3119,18 +3182,19 @@ def _show_open(turn: dict, streaming: bool) -> None:
 
     Not for a reply shown from the streamed text already (no settled block: the partial IS the
     reply), nor for a turn that completed normally (its text settled)."""
-    text = turn["open"]
     if (
         turn["status"] == "done"
         or "stream" in turn
-        or not text.strip()
         or not (turn.get("reply_starts") or turn.get("reply_starts_cut"))
     ):
+        return
+    text = str(turn["open"])
+    if not text.strip():
         return
     cut = turn.get("open_cut", 0)
     turn["reply_open"] = text
     # In its own kept text's coordinates; a start the 200k window dropped is simply absent.
-    turn["reply_open_breaks"] = [s - cut for s in turn.get("open_starts", []) if s >= cut]
+    turn["reply_open_breaks"] = _relative_starts(turn, "open", cut)
     if streaming:
         turn["stream"] = {"item": turn["open_item"]}
 
@@ -3407,23 +3471,22 @@ def project(
             if data["text"] and turn["reply_ts"] is None:
                 turn["reply_ts"] = item.get("ts")
             if data["partial"]:
-                # Streamed pieces of ONE message concatenate; a new message id starts a paragraph.
-                item = data.get("item_id")
-                if item and turn["partial_item"] and item != turn["partial_item"]:
-                    _append(turn, "partial", data["text"])
-                else:
-                    _append(turn, "partial", data["text"], continues=True)
-                turn["partial_item"] = item or turn["partial_item"]
-                if "open" in turn:
-                    # The same rules for the message in progress alone, from its own start.
-                    if item and turn["open_item"] and item != turn["open_item"]:
-                        _append(turn, "open", data["text"])
-                    else:
-                        _append(turn, "open", data["text"], continues=True)
-                    turn["open_item"] = item or turn["open_item"]
+                # Before the first settlement the stream IS the reply. Afterwards only
+                # the operator's live view can use it, as the new message in progress.
+                source = "open" if turn["reply"] else "partial"
+                if source == "partial" or (live_text and "open" in turn):
+                    item = data.get("item_id")
+                    previous = turn[f"{source}_item"]
+                    continues = not (item and previous and item != previous)
+                    _append(turn, source, data["text"], continues=continues)
+                    turn[f"{source}_item"] = item or previous
             else:
                 # Each settled text block is its own message: without a break, "…done.Next…".
                 _append(turn, "reply", data["text"])
+                if turn["reply"] and turn["partial"]:
+                    # A settled reply supersedes the whole partial stream.
+                    turn["partial"] = ""
+                    turn.pop("partial_starts", None)
                 if "open" in turn:
                     # It settles what was streaming: nothing is in progress until the next delta.
                     for key in ("open_starts", "open_cut", "open_starts_cut"):
@@ -3533,10 +3596,11 @@ def project(
     for turn in [*turns.values(), *agents.values()]:
         # A reply that came whole at the end has no settled text before any call: all sit at 0.
         if turn["reply"] or turn.get("kind") == "agent":
+            turn["reply"] = str(turn["reply"])
             _place_tools(turn, "reply")
             _place_breaks(turn, "reply")
         else:
-            turn["reply"] = turn["partial"]
+            turn["reply"] = str(turn["partial"])
             _place_tools(turn, "partial")
             _place_breaks(turn, "partial")
             if not turn["completed"]:

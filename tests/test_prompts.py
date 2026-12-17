@@ -83,7 +83,8 @@ def test_registry_covers_every_system_prompt():
     # #2605 room_guardrails (frames a room's and a bot's guardrails in every turn it takes).
     # shared_session_owner (the note the OWNER's turn carries once a shared user has spoken in
     # the session, so the agent can tell them apart; not a system message).
-    assert len(prompts.REGISTRY) == 59
+    # #2684 session_title asks for just the initial title when periodic review is off.
+    assert len(prompts.REGISTRY) == 60
     assert len(prompts.IDS) == len(set(prompts.IDS))
     # PINNED BY NAME, not by count — adding a guarded prompt should have to say so here.
     # `mission_objectives` earns it without emitting a verb: an objective list is what the
@@ -161,6 +162,7 @@ EXPECTED_DEFAULT_SHA = {
     "mission_objectives": "afb697151b7dd75f",
     "mission_question": "047f41d72b0e206b",
     "tail_review": "96d2b5fe33d5acee",
+    "session_title": "20eda5b25b3e622c",
     "session_recap": "7438fbcf5328734f",
     "handoff_brief": "30a4a73264b89c04",  # #2418: later turns supersede an inherited brief
     "handoff_remote_brief": "b2128068c2cc395f",  # #2059: a shared record is data
@@ -206,7 +208,7 @@ EXPECTED_DEFAULT_SHA = {
     # memory consulted unprompted, ask_operator only when the choice matters; shorter.
     # #2390: a change HQ ran itself under the Commander's Authority setting is reported as ran.
     # #2397: the "driving a session" paragraph. #2398: the subagents paragraph.
-    "ask_orchestrator": "f3c9e87d7eaf6a00",
+    "ask_orchestrator": "8ca1ee8b932d4bb8",
     # #2028: HQ's question router; #2249 adds the `manual` route.
     "ask_route": "323bd1e25e69c20c",
     "ask_manual": "ecdacbff7fc45ebe",  # #2249: a no-tool answer from the installed manual
@@ -422,9 +424,10 @@ def test_a_stored_retired_default_follows_the_new_default_and_an_edit_stays(tmp_
 
 def test_the_hq_prompts_retired_default_is_the_pre_rewrite_text():
     """The digests kept are the pre-rewrite default's (pinned above it as 23fadca396f14b5f) and
-    the default before the driving paragraph (#2397), and the one before the subagents paragraph
-    (#2398)."""
+    the default before the driving paragraph (#2397), the one before the subagents paragraph
+    (#2398), and the one before a session's model and effort."""
     assert {d[:16] for d in prompts.get("ask_orchestrator").retired_defaults} == {
+        "f3c9e87d7eaf6a00",
         "23fadca396f14b5f",
         "33c3492e4287db70",
         "3da42fcca351afd2",
@@ -684,7 +687,7 @@ def test_routes_require_a_session_and_the_csrf_token(auth_cfg, tmp_home):
 # ---- the session reviewer's locked refusal rule -------------------------------------------
 
 
-@pytest.mark.parametrize("pid", ["tail_review", "session_recap"])
+@pytest.mark.parametrize("pid", ["tail_review", "session_title", "session_recap"])
 def test_review_prompts_always_end_with_the_insufficient_rule(tmp_home, pid):
     """The reply the server parses (`{"insufficient": true}`) must survive an operator's own
     wording of the prompt — the live install's tail prompt is customised, and without the rule

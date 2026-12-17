@@ -11,6 +11,7 @@ import json
 import logging
 import threading
 import time
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -54,6 +55,10 @@ from . import upload
 # How long after the last byte from the agent we still call the session "working" (#156).
 # Picked to feel responsive without flapping between every keystroke of a streaming reply.
 _WORKING_WINDOW_S = 10.0
+
+# Match the map's legacy walk of at most twenty 200-row pages (#2681).
+_OVERVIEW_LIMIT = 4000
+_OVERVIEW_FIELDS = {"limit", "offset", "archived", "snapshot", "overview"}
 
 # RUNNING vs WORKING (#1085). "Working" above is "printed something in the last 10 s"; an agent that
 # is thinking, or waiting on the operator, is not working but IS running. The footers counted
@@ -890,7 +895,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         """
         from .. import orchestrator, pulse
 
-        rows, _memberships, _pinned, _aliases, running_ok, working_ok, _clusters = _scoped_rows(
+        rows, _memberships, _pinned, _aliases, running_ok, working_ok, *_ = _scoped_rows(
             archived=False
         )
         now = time.time()
@@ -995,9 +1000,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except OSError:
             log.warning("session limit: the running sessions could not be read", exc_info=True)
             return out | {"readable": False, "running": None, "others": 0, "sessions": []}
-        scoped, _memberships, _pinned, aliases, _ok, _wok, _clusters = _scoped_rows(
-            archived=False, snapshot=None
-        )
+        scoped, _memberships, _pinned, aliases, *_ = _scoped_rows(archived=False)
         stems = {session_capacity.stem(k) for k in keys}
         rows = sorted(
             (
@@ -1033,6 +1036,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
 
     @app.get("/api/sessions")
     async def list_sessions(
+        request: Request,
         _: str = Depends(logged_in),
         limit: int = Query(20, ge=1, le=200),
         offset: int = Query(0, ge=0),
@@ -1051,8 +1055,21 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         room: str | None = Query(None, max_length=64),
         specialist: str | None = Query(None, max_length=128),
         runtime: str | None = Query(None, pattern="^(api|pty)$"),
+        overview: bool = Query(False),
     ) -> JSONResponse:
         _check_scope_values(project, cluster)
+        # The map still requests a valid legacy first page so an older server can ignore
+        # the flag. Only this fixed, unfiltered request gets the larger window. Reject
+        # extra or repeated parameters, including filters added in the future.
+        if overview and (
+            limit != 200
+            or offset != 0
+            or archived
+            or snapshot != "new"
+            or set(request.query_params) != _OVERVIEW_FIELDS
+            or len(request.query_params.multi_items()) != len(_OVERVIEW_FIELDS)
+        ):
+            raise HTTPException(422, "overview requires the unfiltered first map page")
 
         # Flat, paginated, newest-first. Favorited (sticky) rows are a GLOBAL pin (#520): the sort
         # runs over the whole filtered set before the window is sliced, so a favorite floats to the
@@ -1062,9 +1079,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # blocking disk/CPU work, so it runs in a worker thread (#561 Phase 2): a search keystroke
         # burst no longer serializes on the event loop or stalls the terminal WebSocket. The scan
         # itself is memoised for a short TTL (#561 Phase 3) so the burst collapses to one real walk.
-        def _build() -> dict:
-            return _list_sessions_sync(
-                limit=limit,
+        def _build() -> JSONResponse:
+            page = _list_sessions_sync(
+                limit=_OVERVIEW_LIMIT if overview else limit,
                 offset=offset,
                 archived=archived,
                 q=q,
@@ -1073,7 +1090,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 mission=mission,
                 cluster=cluster,
                 tag=tag,
-                snapshot=snapshot,
+                snapshot=None if overview else snapshot,  # no later pages to pin
                 running=running,
                 candidates=candidates,
                 origin=origin,
@@ -1081,25 +1098,37 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 specialist=specialist,
                 runtime=runtime,
             )
+            if overview:
+                page["overview_partial"] = page["next_offset"] is not None
+                page["next_offset"] = None
+            # Encoding up to 4,000 full rows also belongs off the event loop.
+            return JSONResponse(page)
 
         # #652 measurement probe: time the whole request-serving pipeline (cached scan +
         # metadata load + row build + facets + filter/sort). This is the number L1/L2/L3
         # move; the `timed` block brackets the awaited worker-thread run.
         with perfstats.timed("api_sessions_ms"):
-            return JSONResponse(await asyncio.to_thread(_build))
+            return await asyncio.to_thread(_build)
 
     def _scoped_rows(
         *, archived: bool, snapshot: str | None = None
     ) -> tuple[
-        list[dict], dict[str, dict] | None, dict[str, str], dict, bool, bool, dict | None | bool
+        list[dict],
+        dict[str, dict] | None,
+        dict[str, str],
+        dict,
+        bool,
+        bool,
+        dict | None | bool,
+        dict[str, projects.Project],
     ]:
         """The list's rows AFTER its scope (#567), with the mission and running stamps — the one
         set every count that links to the session list is computed over (#1123: a dashboard
         count equals its destination). Returns ``(rows, memberships, pinned, aliases,
-        running_ok, working_ok, clusters_doc)``; ``running_ok`` is False when the runtime probe
-        failed, in which case every row reads as not running and a count built on it must say it
-        could not read. ``clusters_doc`` is :func:`_cluster_doc`'s answer for this request.
-        Blocking."""
+        running_ok, working_ok, clusters_doc, project_index)``. The project facets reuse the same
+        index as membership. A failed runtime probe sets ``running_ok`` to False. Every row then
+        reads as not running and counts must report the failed read. ``clusters_doc`` is
+        :func:`_cluster_doc`'s answer for this request. Blocking."""
         meta_index = metadata.load()
         use_ai_title = prefs.renames_sessions()
         # opencode new-session alias (#127): the live row is the real ``ses_…`` from
@@ -1109,11 +1138,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # placeholder; resolve each scanned id to its physical key so that metadata
         # follows the real row — one row, with its sidecar intact, no duplicate.
         aliases = metadata.load_aliases()
+        empty = metadata.SessionMeta()
 
         def _meta_for(s) -> metadata.SessionMeta:
             key = engines.session_key(s)
-            phys = engines.physical_key(key, aliases)
-            return meta_index.get(key) or meta_index.get(phys) or metadata.SessionMeta()
+            return (
+                meta_index.get(key) or meta_index.get(engines.physical_key(key, aliases)) or empty
+            )
 
         # Short-TTL scan snapshot (#561 Phase 3): a keystroke burst + the 15 s poll + pagination
         # reuse one disk walk instead of re-reading 900+ JSONLs each time. Only the walk is cached;
@@ -1127,22 +1158,28 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # No `snapshot` (the sidebar) → the unchanged path, and no token in the response.
         pinned: dict[str, str] = {}
         if snapshot is None:
-            sessions = list(engines.scan_all_cached())
+            walk = engines.scan_all_cached()
         else:
             walk, pinned["snapshot"] = engines.scan_all_pinned(snapshot)
-            sessions = list(walk)
+        # The migration and membership checks use the same read-only metadata.
+        sessions = [(s, _meta_for(s)) for s in walk]
         # One-shot legacy migration (#361): per-session `project_alias` renames become
         # project entities adopting that cwd. Idempotence is a flag inside the store
         # (checked under its lock), so this is a cheap read once it has run.
         projects.ensure_alias_migration(
             [
                 (engines.session_key(s), s.cwd, m.project_alias)
-                for s in sessions
-                for m in [_meta_for(s)]
+                for s, m in sessions
                 if m.project_alias
             ]
         )
         project_index = projects.load()
+
+        # Many sessions share one launch folder. Reuse the frozen Ref for identical
+        # arguments within this request only. Membership is still checked for every row.
+        @lru_cache(maxsize=_OVERVIEW_LIMIT)
+        def _project(cwd: str, project_id: str, alias: str) -> projects.Ref:
+            return projects.resolve(cwd, project_id, project_index, alias=alias)
 
         # Membership scope (#567): active + #465 root-scope + visibility, via THE shared
         # predicate the per-project count badge (`/api/projects`) also uses — so the badge
@@ -1155,10 +1192,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # only to be dropped.
         keep = _scope_filter()
         scoped = []
-        for s in sessions:
-            m = _meta_for(s)
-            ref = projects.resolve(s.cwd, m.project_id, project_index, alias=m.project_alias)
-            ref = ref.as_dict()
+        for s, m in sessions:
+            ref = _project(s.cwd, m.project_id, m.project_alias).as_dict()
             effective_archived = m.archived if m.archived is not None else s.archived
             if not keep(s.cwd, ref, archived=effective_archived, want_archived=archived):
                 continue
@@ -1198,7 +1233,16 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         notes = _agent_notes()
         for r in scoped:
             r["agent_report"] = notes.get(engines.physical_key(r["id"], aliases))
-        return scoped, memberships, pinned, aliases, running_ok, working_ok, clusters_doc
+        return (
+            scoped,
+            memberships,
+            pinned,
+            aliases,
+            running_ok,
+            working_ok,
+            clusters_doc,
+            project_index,
+        )
 
     def _list_sessions_sync(
         *,
@@ -1219,9 +1263,16 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         specialist: str | None = None,
         runtime: str | None = None,
     ) -> dict:
-        scoped, memberships, pinned, aliases, running_ok, _working_ok, clusters_doc = _scoped_rows(
-            archived=archived, snapshot=snapshot
-        )
+        (
+            scoped,
+            memberships,
+            pinned,
+            aliases,
+            running_ok,
+            _working_ok,
+            clusters_doc,
+            project_index,
+        ) = _scoped_rows(archived=archived, snapshot=snapshot)
         # MAIN SESSIONS ONLY from here on (#2325, `docs/invariants/session-lineage.md`): a session
         # another one started is a child of it. Facets, filters, sort and paging see main
         # sessions; a child reaches the client through its main session's row (`child_count`,
@@ -1231,7 +1282,6 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # Started by (#2437): stamped on the main rows once, before facets and filters, like the
         # mission stamp. `None` = the automation store could not be read — unknown, never "you".
         launched = _stamp_origin(scoped, aliases)
-        project_index = projects.load()
         # Facets for the project/agent dropdowns (#445): the project dropdown lists PROJECT
         # ENTITIES, not folder paths. Computed over the visible (already hide-filtered)
         # archived-scoped set, BEFORE q/project/engine filtering — so the dropdown lists every

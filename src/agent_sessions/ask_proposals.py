@@ -293,6 +293,18 @@ def specialist_launch_args(row: dict, *, api: bool = False) -> dict:
     return out
 
 
+def plain_launch_args(row: dict, *, api: bool = False) -> dict:
+    """The model (and, for an API card, the effort level) a plain card showed, for its launch.
+    Empty for the agent's defaults. Re-validated by the launch against the agent's list as it is
+    then (`model_choice.select`, `select_api_choice`): one no longer offered fails the start,
+    never falls back. A terminal launch takes no level; its card never carries one (a terminal
+    agent's models list none). Pure."""
+    out = {"model": row["model"]} if row.get("model") else {}
+    if api and out and row.get("effort"):
+        out["effort"] = row["effort"]
+    return out
+
+
 def precheck(row: dict) -> str:
     """Everything a start depends on, before ``deciding`` is written. Returns the stale reason, or
     "". Blocking."""
@@ -454,6 +466,8 @@ def view(row: dict) -> dict:
         "runtime": "api" if row.get("runtime") == "api" else "pty",
         "bypass_default": bool(row.get("bypass_default")),
         "bypass": row.get("bypass"),
+        # The model and effort level it starts on, when HQ picked them; absent: the defaults.
+        **{k: row[k] for k in ("model", "effort") if row.get(k)},
         # Whether the card offers the bypass switch at all (#2351): the agent can skip prompts.
         "can_bypass": bool(row.get("bypass_default")) or _can_bypass_safe(row.get("engine")),
         # An interrupted start whose session exists is linked too (#2398: adopted, never re-made).
@@ -542,6 +556,8 @@ def changes(old: dict, new: dict) -> list[dict]:
         add("project", old.get("project"), new.get("project"))
         add("folder", old.get("cwd"), new.get("cwd"))
         add("agent", old.get("agent"), new.get("agent"))
+        add("model", old.get("model") or "default", new.get("model") or "default")
+        add("effort", old.get("effort") or "default", new.get("effort") or "default")
         add("brief", old.get("brief"), new.get("brief"), quote=False)
         add("files", file_names(old), file_names(new))  # #2572
     elif kind == "message":
@@ -772,6 +788,10 @@ async def _start_locked(
     if row.get("specialist"):
         # The specialist version the card showed (#1910): part of what was approved.
         approved["specialist"] = dict(row["specialist"])
+    for k in ("model", "effort"):
+        if row.get(k):
+            # The model and effort level the card showed: part of what was approved.
+            approved[k] = row[k]
     if row.get("files"):
         # The files the card showed (#2572): part of what was approved.
         approved["files"] = [dict(f) for f in row["files"]]
@@ -928,7 +948,7 @@ async def _launch(cid: str, row: dict, fd: int, registry) -> None:
                 extra = (
                     await asyncio.to_thread(specialist_launch_args, row)
                     if row.get("specialist")
-                    else {}
+                    else plain_launch_args(row)
                 )
             except Exception:  # noqa: BLE001 — the version was checked at precheck; gone since
                 raise headless_dispatch.DispatchError(
@@ -1063,7 +1083,7 @@ async def _launch_api(cid: str, row: dict, fd: int, registry, act=None) -> None:
                 extra = (
                     await asyncio.to_thread(specialist_launch_args, row, api=True)
                     if row.get("specialist")
-                    else {}
+                    else plain_launch_args(row, api=True)
                 )
             except Exception:  # noqa: BLE001 — the version was checked at precheck; gone since
                 raise headless_dispatch.DispatchError(

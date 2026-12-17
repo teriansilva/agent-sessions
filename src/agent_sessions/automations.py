@@ -767,7 +767,19 @@ def mapping_of(action: dict) -> dict:
     return message_of(action).get("from_delivery") or {}
 
 
-def compute_pins(config: dict) -> dict:
+def _template_for(tid: str, display_templates: dict[str, dict] | None) -> dict:
+    """A missing entry in a display snapshot stays missing. Save and run always read fresh."""
+    from . import templates as tstore
+
+    if display_templates is None:
+        return tstore.get_template(tid)
+    try:
+        return display_templates[tid]
+    except KeyError:
+        raise tstore.TemplateNotFound(tid) from None
+
+
+def compute_pins(config: dict, *, display_templates: dict[str, dict] | None = None) -> dict:
     """What the unattended input is bound to: the template's revision, its library variables'
     kinds and the working folder. Server-written; a client can never supply one."""
     from . import templates as tstore
@@ -777,7 +789,7 @@ def compute_pins(config: dict) -> dict:
     msg = message_of(action)
     if "template_id" in msg:
         try:
-            t = tstore.get_template(msg["template_id"])
+            t = _template_for(msg["template_id"], display_templates)
         except tstore.TemplateNotFound:
             pins["template"] = {"id": msg["template_id"], "missing": True}
         else:
@@ -1344,7 +1356,9 @@ def _message_lines(
     return out
 
 
-def message_preview(config: dict | None) -> str | None:
+def message_preview(
+    config: dict | None, *, display_templates: dict[str, dict] | None = None
+) -> str | None:
     """A template action's message, rendered for the consent lines: the body with the automation's
     values and the library's TEXT values filled in, and every secret — typed or from the library —
     as ``[secret: name]``. No secret is read to build it. ``None`` for a plain-text message (its
@@ -1359,7 +1373,7 @@ def message_preview(config: dict | None) -> str | None:
     from . import templates as tstore
 
     try:
-        t = tstore.get_template(msg["template_id"])
+        t = _template_for(msg["template_id"], display_templates)
         names = [f["name"] for f in t["fields"] if f["kind"] == "secret"]
         return template_send.render(
             t,

@@ -28,11 +28,12 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from . import automations as model
 from . import webhook_events
+from .sqlite_ids import id_batches
 
 SCHEMA_VERSION = 9
 
@@ -877,9 +878,22 @@ def standing(aid: str):
         yield _get(con, aid)
 
 
-def list_all() -> list[dict]:
+def list_all(*, aids: list[str] | None = None) -> list[dict]:
+    """All automations by creation time, optionally just the IDs linked by workflows."""
+    if aids is not None and not aids:
+        return []
     with _read() as con:
-        return [_row(r) for r in con.execute("SELECT * FROM automations ORDER BY created_at")]
+        if aids is None:
+            return [_row(r) for r in con.execute("SELECT * FROM automations ORDER BY created_at")]
+        rows = []
+        for batch in id_batches(con, aids):
+            marks = ",".join("?" * len(batch))
+            rows.extend(
+                con.execute(f"SELECT rowid, * FROM automations WHERE id IN ({marks})", batch)  # noqa: S608
+            )
+        # Match the unfiltered order even across batches with the same creation time.
+        rows.sort(key=lambda r: (r["created_at"], r["rowid"]))
+        return [_row(r) for r in rows]
 
 
 _JSON_COLUMNS = ("config", "pins", "consented_scope")
@@ -954,12 +968,52 @@ def delete(aid: str, *, expect_revision: int | None = None) -> None:
         con.execute("DELETE FROM automations WHERE id=?", (aid,))
 
 
-def watermark(aid: str) -> dict | None:
-    with _read() as con:
+class ActivityReader:
+    """Display-only queries on one schema-checked connection for a list or detail response.
+
+    Each call finishes its SELECT before returning. There is no open transaction across
+    rows and only the current row's run history is materialized.
+    """
+
+    def __init__(self, con: sqlite3.Connection):
+        self._con = con
+
+    def watermark(self, aid: str) -> dict | None:
+        con = self._con
         r = con.execute(
             "SELECT slot, fire_at FROM automation_watermarks WHERE automation_id=?", (aid,)
         ).fetchone()
         return {"slot": r["slot"], "fire_at": r["fire_at"]} if r else None
+
+    def runs_since(self, aid: str, since: float) -> list[dict]:
+        con = self._con
+        return [
+            _run(r)
+            for r in con.execute(
+                "SELECT * FROM automation_runs WHERE automation_id=? AND created_at>=? "
+                "ORDER BY created_at",
+                (aid, since),
+            )
+        ]
+
+    def last_run(self, aid: str) -> dict | None:
+        con = self._con
+        r = con.execute(
+            "SELECT * FROM automation_runs WHERE automation_id=? ORDER BY created_at DESC LIMIT 1",
+            (aid,),
+        ).fetchone()
+        return with_queue(con, _run(r)) if r else None
+
+
+@contextlib.contextmanager
+def activity_reader():
+    with _read() as con:
+        yield ActivityReader(con)
+
+
+def watermark(aid: str) -> dict | None:
+    with activity_reader() as reader:
+        return reader.watermark(aid)
 
 
 # ---- the claim ----------------------------------------------------------------------------------
@@ -1370,30 +1424,31 @@ CLOSE_SETTLED_STEPS = ("session_closed", "session_left_open")
 CLOSE_WINDOW_S = 7 * 24 * 3600.0
 
 
-def runs_to_close(*, now: float | None = None) -> list[dict]:
+def runs_to_close(*, now: float | None = None, run_ids: list[str] | None = None) -> list[dict]:
     """Runs whose consented scope says "close the session when it's done" (#2405), or whose session
     a Close a session automation asked to close and is still waited for (#2489), that started
     their session (`ok`) within `CLOSE_WINDOW_S`, and whose closing is not settled yet. The scope
-    is the one the run was admitted under, so a later edit never closes an older run's session."""
+    is the one the run was admitted under, so a later edit never closes an older run's session.
+    Workflows pass the displayed run IDs. Sweeps omit the filter and see all open runs."""
+    if run_ids is not None and not run_ids:
+        return []
     ts = time.time() if now is None else now
+    sql = (
+        "SELECT * FROM automation_runs r WHERE r.outcome='ok' AND r.session_key IS NOT NULL "
+        "AND r.created_at >= ? AND NOT EXISTS (SELECT 1 FROM automation_run_steps s "
+        "WHERE s.run_id=r.id AND s.step IN (?,?))"
+    )
+    args = (ts - CLOSE_WINDOW_S, *CLOSE_SETTLED_STEPS)
     with _read() as con:
-        rows = con.execute(
-            "SELECT * FROM automation_runs r WHERE r.outcome='ok' AND r.session_key IS NOT NULL "
-            "AND r.created_at >= ? AND NOT EXISTS (SELECT 1 FROM automation_run_steps s "
-            "WHERE s.run_id=r.id AND s.step IN (?,?))",
-            (ts - CLOSE_WINDOW_S, *CLOSE_SETTLED_STEPS),
-        ).fetchall()
-        # Only runs somebody ever asked for are read further.
-        ever = {
-            s["run_id"]
-            for s in con.execute(
-                "SELECT DISTINCT s.run_id FROM automation_runs r JOIN automation_run_steps s "
-                "ON s.run_id=r.id WHERE r.outcome='ok' AND r.created_at >= ? AND s.step=?",
-                (ts - CLOSE_WINDOW_S, CLOSE_REQUESTED),
-            )
-        }
-        asked = {r["id"] for r in rows if r["id"] in ever and _open_requests(con, r["id"])}
-    return [run for run in map(_run, rows) if run["id"] in asked or close_chosen(run)]
+        if run_ids is None:
+            rows = con.execute(sql, args).fetchall()
+        else:
+            rows = []
+            for batch in id_batches(con, run_ids, reserved=len(args)):
+                marks = ",".join("?" * len(batch))
+                rows.extend(con.execute(f"{sql} AND r.id IN ({marks})", (*args, *batch)))
+        asked = _requests_by_run(con, (r["id"] for r in rows))
+    return [run for run in map(_run, rows) if asked.get(run["id"]) or close_chosen(run)]
 
 
 # ---- a Close a session automation's requests (#2489) --------------------------------------------
@@ -1407,19 +1462,21 @@ CLOSE_REQUESTED, CLOSE_REQUEST_ENDED = "close_requested", "close_request_ended"
 CLOSE_LOOKUP_MAX, CLOSE_REQUESTS_MAX = 200, 10
 
 
+def _requests_by_run(con, run_ids: Iterable[str]) -> dict[str, dict[str, float]]:
+    """Replay by source run and requesting run. A later request can reopen a pair."""
+    out: dict[str, dict[str, float]] = {}
+    for s in _step_rows(con, run_ids, (CLOSE_REQUESTED, CLOSE_REQUEST_ENDED)):
+        pending = out.setdefault(s["run_id"], {})
+        if s["step"] == CLOSE_REQUESTED:
+            pending.setdefault(s["detail"], float(s["at"]))
+        else:
+            pending.pop(s["detail"], None)
+    return out
+
+
 def _open_requests(con, run_id: str) -> dict[str, float]:
     """``{requesting run: first asked at}`` of ``run_id``'s open requests."""
-    out: dict[str, float] = {}
-    for s in con.execute(
-        "SELECT at, step, detail FROM automation_run_steps WHERE run_id=? AND step IN (?,?) "
-        "ORDER BY seq",
-        (run_id, CLOSE_REQUESTED, CLOSE_REQUEST_ENDED),
-    ):
-        if s["step"] == CLOSE_REQUESTED:
-            out.setdefault(s["detail"], float(s["at"]))
-        else:
-            out.pop(s["detail"], None)
-    return out
+    return _requests_by_run(con, [run_id]).get(run_id, {})
 
 
 def open_close_requests(run_id: str) -> dict[str, float]:
@@ -1664,60 +1721,58 @@ def list_runs(aid: str, *, limit: int = 50, offset: int = 0) -> dict:
 
 
 def runs_since(aid: str, since: float) -> list[dict]:
-    with _read() as con:
-        return [
-            _run(r)
-            for r in con.execute(
-                "SELECT * FROM automation_runs WHERE automation_id=? AND created_at>=? "
-                "ORDER BY created_at",
-                (aid, since),
-            )
-        ]
+    with activity_reader() as reader:
+        return reader.runs_since(aid, since)
 
 
 def last_run(aid: str) -> dict | None:
-    with _read() as con:
-        r = con.execute(
-            "SELECT * FROM automation_runs WHERE automation_id=? ORDER BY created_at DESC LIMIT 1",
-            (aid,),
-        ).fetchone()
-        return with_queue(con, _run(r)) if r else None
+    with activity_reader() as reader:
+        return reader.last_run(aid)
 
 
 def last_runs(aids: list[str]) -> dict[str, dict]:
-    """``automation id -> its newest run`` for several automations in ONE query (#2604: the
-    Workflows list reads every row's latest run without a query per row). Rows only; no queue
-    position."""
+    """Newest run per automation, one query per ID batch. Rows only, no queue position."""
     if not aids:
         return {}
-    marks = ",".join("?" * len(aids))
+    out = {}
     with _read() as con:
-        rows = con.execute(
-            "SELECT r.* FROM automation_runs r JOIN (SELECT automation_id, MAX(created_at) AS m "  # noqa: S608
-            f"FROM automation_runs WHERE automation_id IN ({marks}) GROUP BY automation_id) n "
-            "ON n.automation_id = r.automation_id AND n.m = r.created_at",
-            aids,
-        ).fetchall()
-        return {r["automation_id"]: _run(r) for r in rows}
+        for batch in id_batches(con, aids):
+            # Use automation_runs_by_automation to seek the maximum for each ID. Keep
+            # every tie, with the last matching row winning as in the grouped join.
+            values = ",".join("(?)" for _ in batch)
+            rows = con.execute(
+                f"WITH requested(aid) AS (VALUES {values}) "  # noqa: S608
+                "SELECT r.* FROM requested a JOIN automation_runs r ON r.automation_id=a.aid "
+                "AND r.created_at=(SELECT MAX(created_at) FROM automation_runs "
+                "WHERE automation_id=a.aid)",
+                batch,
+            )
+            out.update((r["automation_id"], _run(r)) for r in rows)
+    return out
+
+
+def _step_rows(con, run_ids: Iterable[str], steps: tuple[str, ...]) -> Iterator[sqlite3.Row]:
+    """Read each run's selected events in journal order, including repeated events."""
+    kinds = ",".join("?" * len(steps))
+    for batch in id_batches(con, run_ids, reserved=len(steps)):
+        marks = ",".join("?" * len(batch))
+        yield from con.execute(
+            "SELECT run_id, step, detail, at FROM automation_run_steps "  # noqa: S608
+            f"WHERE run_id IN ({marks}) AND step IN ({kinds}) ORDER BY run_id, seq",
+            (*batch, *steps),
+        )
 
 
 def run_steps(run_ids: list[str], steps: tuple[str, ...]) -> dict[str, list[dict]]:
-    """``run id -> its named steps, oldest first`` (``step``, ``detail``, ``at``) for several runs
-    in ONE query. A run records a handful of these, so the read stays small."""
+    """Named steps, oldest first, for several runs in one query per ID batch."""
     if not run_ids or not steps:
         return {}
-    with _read() as con:
-        rows = con.execute(
-            "SELECT run_id, step, detail, at FROM automation_run_steps "  # noqa: S608
-            f"WHERE run_id IN ({','.join('?' * len(run_ids))}) "
-            f"AND step IN ({','.join('?' * len(steps))}) ORDER BY run_id, seq",
-            (*run_ids, *steps),
-        ).fetchall()
     out: dict[str, list[dict]] = {}
-    for r in rows:
-        out.setdefault(r["run_id"], []).append(
-            {"step": r["step"], "detail": r["detail"], "at": float(r["at"])}
-        )
+    with _read() as con:
+        for r in _step_rows(con, run_ids, steps):
+            out.setdefault(r["run_id"], []).append(
+                {"step": r["step"], "detail": r["detail"], "at": float(r["at"])}
+            )
     return out
 
 

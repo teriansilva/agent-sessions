@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" data-brand="partner">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · About · Services (white-label mockup, #2551 W6)</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  .page { --settings-col: 900px; }
+  .wrap { max-width: 900px; display: grid; gap: var(--sp-4); }
+  .svc { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; gap: 6px; }
+  .svc li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 4px var(--sp-3); align-items: center; padding: 10px 12px; border: 1px solid var(--line-strong); background: var(--bg-2); }
+  .svc .ic { color: var(--text-3); }
+  .svc .on .ic { color: var(--ok-text); }
+  .svc .nm { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .svc .src { grid-column: 2 / -1; font-size: var(--fs-row); line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; }
+  .svc .src code { font: 400 var(--fs-meta) / 1.4 var(--font-mono); color: var(--text-1); }
+  .svc .st { font: 500 var(--fs-micro) / 1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); }
+  .svc .on .st { color: var(--ok-text); }
+  .svc li.off { background: transparent; border-style: dashed; }
+  .trust { display: flex; gap: var(--sp-2); align-items: flex-start; margin-top: var(--sp-3); padding: 10px 12px; border: 1px solid var(--line-strong); border-left: 2px solid var(--status-warn, #e0a33a); background: var(--bg-2); font-size: var(--fs-meta); line-height: 1.5; color: var(--text-1); }
+  .trust svg { flex: none; margin-top: 2px; color: var(--text-2); }
+  .svc .fp code { white-space: nowrap; }
+  .svc .fp code { font: 400 var(--fs-meta) / 1.4 var(--font-mono); }
+  .trust code { font: 400 var(--fs-meta) / 1.4 var(--font-mono); }
+  .term { margin: var(--sp-3) 0 0; padding: 12px 14px; background: #0b0b0d; color: #d8dade; border: 1px solid var(--line-strong); font: 400 12px / 1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .term .e { color: #ff7a6b; }
+  .term .d { color: #8b9099; }
+  .where { display: inline-flex; gap: 4px; align-items: center; color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
+  .tag2 { font: 600 var(--fs-label) / 1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2); margin: var(--sp-2) 0 0; }
+  @media (max-width: 800px) {
+    .svc li { grid-template-columns: 20px minmax(0, 1fr); }
+    .svc .st { grid-column: 2; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header data-topbar="settings"></header>
+  <div class="split">
+    <aside data-nav="about"></aside>
+    <main class="page">
+      <div class="m-head"><span class="bg bi compact nj-plate"><i data-i="chevron-left"></i></span><h1>About</h1></div>
+      <p class="crumb">SETTINGS // ABOUT // <b>SERVICES</b></p>
+      <div class="wrap">
+        <section class="section nj-frame">
+          <h2>Services <span class="meta">WHITE-LABEL EDITION</span></h2>
+          <p class="hint">What this deck reaches beyond this machine, and who runs it. Every service comes from this deck's brand pack. A service the pack doesn't name stays off: it never falls back to BattleLab's.</p>
+          <ul class="svc">
+            <li class="on"><i data-i="globe" class="ic sm"></i><span class="nm">Home Free relay</span><span class="st">Northwind service</span><span class="src"><code>wss://relay.northwind-ops.example</code> · the connect page and its links use it too</span></li>
+            <li class="on"><i data-i="shield-check" class="ic sm"></i><span class="nm">Plugin feed</span><span class="st">Northwind service</span><span class="src"><code>https://plugins.northwind-ops.example</code> · signed by <span class="fp"><code>trust/feed-signers</code> · SHA-256 <code>3f9a1c07e2b4d856</code></span></span></li>
+            <li class="on"><i data-i="clock" class="ic sm"></i><span class="nm">Freshness</span><span class="st">Northwind service</span><span class="src"><code>https://fresh.northwind-ops.example</code> · keeps long-lived feed and gallery cuts current · signed by <span class="fp"><code>trust/freshness-signers</code> · SHA-256 <code>a71e0d94c3b25f68</code></span></span></li>
+            <li class="on"><i data-i="refresh-cw" class="ic sm"></i><span class="nm">Updates + changelog</span><span class="st">Northwind service</span><span class="src"><code>northwind-ops/deck</code> releases · signed by <span class="fp"><code>trust/release-signers</code> · SHA-256 <code>c2d8b61f0a947e35</code></span></span></li>
+            <li class="on"><i data-i="book-open" class="ic sm"></i><span class="nm">In-app manual</span><span class="st">From the pack</span><span class="src">42 pages from the pack's <code>docs/</code> folder</span></li>
+            <li class="off"><i data-i="image" class="ic sm"></i><span class="nm">Public gallery</span><span class="st">Not available</span><span class="src">Not available in this edition: the pack names no gallery.</span></li>
+            <li class="off"><i data-i="eye" class="ic sm"></i><span class="nm">Usage analytics</span><span class="st">Not available</span><span class="src">Not available in this edition: the pack names no collector.</span></li>
+          </ul>
+          <div class="trust"><i data-i="lock" class="sm"></i><span>The pack's trust files (<code>trust/</code>) can be changed by the account this deck runs as. That is the same boundary as a stock install's built-in keys. To lock them, make the pack root-owned and read-only (<code>chown -R root:root</code>, <code>chmod -R a-w</code>) or mount it read-only. <a class="where" href="#">Deployment guide <i data-i="external-link" class="sm"></i></a></span></div>
+        </section>
+        <section class="section nj-frame">
+          <h2>When the pack is refused <span class="meta">AT START, NOT IN THE APP</span></h2>
+          <p class="hint">A pack that fails its checks stops the deck from starting, so there is no About page to show it. The operator sees the refusal where a deployment fails: <code>agent-sessions doctor</code>, the installer and the service log. Each names the field and the file.</p>
+          <div class="term"><span class="d">$ agent-sessions doctor</span>
+<span class="e">✗ brand pack /srv/northwind-pack refused</span>
+  endpoints.updates_repo: "northwind-ops/deck" needs trust/release-signers (not found)
+  trust/feed-signers: must not be group- or world-writable (mode 0664)
+<span class="d">The deck will not start until the pack is fixed. Nothing was reached on the network.</span></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

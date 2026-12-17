@@ -271,7 +271,7 @@ def _fields(raw: object) -> list[dict]:
     return out
 
 
-def _images(raw: object, *, check_files: bool) -> list[dict]:
+def _images(raw: object, *, check_files: bool, stored_dir: Path | None) -> list[dict]:
     """The image references, validated against the read-back contract.
 
     Containment is textual, never ``resolve()``d: the read-back binds the folder by descriptor
@@ -288,7 +288,9 @@ def _images(raw: object, *, check_files: bool) -> list[dict]:
         raise TemplateError("images must be a list")
     if len(raw) > IMAGES_MAX:
         raise TemplateError(f"too many images (max {IMAGES_MAX})")
-    updir = uploads_dir()
+    if not raw:
+        return []
+    updir = uploads_dir() if stored_dir is None else stored_dir
     out: list[dict] = []
     for item in raw:
         if not isinstance(item, dict):
@@ -331,6 +333,10 @@ def validate(payload: object, *, check_files: bool = True) -> dict:
     a server-owned field sent as input — ``id``, ``updated_at``, ``used_count`` — is a 422, not a
     silent no-op. ``check_files`` is the write-time image existence check (see ``_images``).
     """
+    return _validate(payload, check_files=check_files, stored_dir=None)
+
+
+def _validate(payload: object, *, check_files: bool, stored_dir: Path | None) -> dict:
     if not isinstance(payload, dict):
         raise TemplateError("expected a JSON object")
     unknown = sorted(set(payload) - EDITABLE_KEYS)
@@ -342,7 +348,7 @@ def validate(payload: object, *, check_files: bool = True) -> dict:
         "tags": _tags(payload.get("tags")),
         "body": _text(payload, "body", max_len=BODY_MAX, required=True, multiline=True),
         "fields": _fields(payload.get("fields")),
-        "images": _images(payload.get("images"), check_files=check_files),
+        "images": _images(payload.get("images"), check_files=check_files, stored_dir=stored_dir),
     }
 
 
@@ -364,11 +370,13 @@ def _number(value: object, what: str) -> float:
     return value
 
 
-def _coerce_record(raw: object) -> dict:
+def _coerce_record(raw: object, *, stored_dir: Path) -> dict:
     """A stored record, re-validated on read. Anything this refuses is skipped by ``_read``."""
     if not isinstance(raw, dict):
         raise TemplateError("record is not an object")
-    editable = validate({k: raw.get(k) for k in EDITABLE_KEYS if k in raw}, check_files=False)
+    editable = _validate(
+        {k: raw.get(k) for k in EDITABLE_KEYS if k in raw}, check_files=False, stored_dir=stored_dir
+    )
     tid = raw.get("id")
     if not isinstance(tid, str) or not ID_RE.fullmatch(tid):
         raise TemplateError("record has no valid id")
@@ -416,9 +424,12 @@ def _read(path: Path) -> tuple[list[dict], bool]:
     records: list[dict] = []
     seen: set[str] = set()
     damaged = False
+    # All stored paths in this read share the same textual boundary. Write-time checks
+    # still bind and open each upload individually.
+    stored_dir = uploads_dir()
     for item in raw["templates"]:
         try:
-            rec = _coerce_record(item)
+            rec = _coerce_record(item, stored_dir=stored_dir)
         except TemplateError as e:
             log.warning("templates: skipping an unreadable record in %s: %s", path, e)
             damaged = True

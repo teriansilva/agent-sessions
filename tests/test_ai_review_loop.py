@@ -14,11 +14,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import threading
 
 import httpx
 import pytest
 
-from agent_sessions import ai_review_loop, metadata, prefs, review, webterm
+from agent_sessions import ai_review_loop, metadata, prefs, prompts, review, webterm
 
 SECRET = "sk-review-secret-31337"  # noqa: S105 — test fixture value
 BASE = "https://ai.test/v1"
@@ -150,6 +151,120 @@ def test_sweep_retries_recap_when_summary_fresh_but_recap_failed(ai_prefs, fake_
     assert not m.recap_fingerprint
     # Unchanged content, but the recap is still stale → re-reviewed, not skipped.
     assert _sweep(reg) == ([SID], 0)
+    assert len(calls) == 3  # only the recap retried
+    retry = metadata.get(SID)
+    assert retry.recap_failed_at is not None
+    assert retry.reviewed_at == m.reviewed_at and retry.review_fingerprint == m.review_fingerprint
+    assert retry.ai_summary == m.ai_summary and retry.review_failed_at is None
+
+
+@pytest.mark.parametrize(
+    ("tail_due", "recap_due", "expected"),
+    [
+        (False, False, []),
+        (True, False, ["tail_review"]),
+        (False, True, ["session_recap"]),
+        (True, True, ["tail_review", "session_recap"]),
+    ],
+)
+def test_stable_sweep_only_runs_due_passes_off_loop(
+    ai_prefs, fake_jsonl, monkeypatch, tail_due, recap_due, expected
+):
+    """Count real reads, including those used to rank, and compare the two exact payloads."""
+    calls = []
+    monkeypatch.setattr(review, "_TRANSPORT", _chat_transport(calls))
+    cfg = prefs.get_ai_review()
+    tail, tail_fp = review.gather_review_input(SID, cfg["max_input_chars"], {})
+    recap, recap_fp = review.gather_recap_input(SID, review.recap_input_chars(cfg), {})
+    metadata.patch(
+        SID,
+        reviewed_at=42.0,
+        ai_summary="Previous",
+        review_fingerprint="prior" if tail_due else tail_fp,
+        recap_fingerprint="prior" if recap_due else recap_fp,
+    )
+    counts = {"_turns": 0, "_index_from_raw": 0, "patch": 0}
+    on_loop = []
+
+    def observe(module, name):
+        original = getattr(module, name)
+
+        def measured(*args, **kwargs):
+            counts[name] += 1
+            if threading.current_thread() is threading.main_thread():
+                on_loop.append(name)
+            return original(*args, **kwargs)
+
+        scoped.setattr(module, name, measured)
+
+    with monkeypatch.context() as scoped:
+        # Keep setup and verification reads out of the measured interval.
+        observe(review, "_turns")
+        observe(metadata, "_index_from_raw")
+        observe(metadata, "patch")
+        assert _sweep(_FakeRegistry([_row(SID)])) == ([SID] if expected else [], 0)
+    assert not on_loop
+    assert counts["_turns"] == (2 if tail_due else 1)
+    assert counts["_index_from_raw"] <= (6 if expected else 1)
+    assert counts["patch"] == len(expected)
+    payloads = [json.loads(c.content)["messages"] for c in calls]
+    assert [p[0]["content"] for p in payloads] == [prompts.effective(name) for name in expected]
+    assert [p[1]["content"] for p in payloads] == [
+        tail if name == "tail_review" else recap for name in expected
+    ]
+    row = metadata.get(SID)
+    assert (row.review_fingerprint, row.recap_fingerprint) == (tail_fp, recap_fp)
+    if not tail_due:
+        assert row.reviewed_at == 42 and row.ai_summary == "Previous"
+
+
+def test_prepared_review_keeps_the_exact_evidence_sources(ai_prefs, monkeypatch):
+    from agent_sessions import transcript
+
+    calls = []
+    operator = "Keep the deployment on hold"
+    draft = "Unsent request to deploy now"
+    turns = [transcript.Turn("user", operator, ts=123.0)]
+    monkeypatch.setattr(review, "_turns", lambda *args: turns)
+    metadata.patch(SID, draft={"text": draft})
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            body = {
+                "summary": "Waiting",
+                "intervention_required": False,
+                "assessment": {
+                    "current_state": "On hold",
+                    "evidence_refs": [
+                        {"source": "operator", "quote": operator},
+                        {"source": "operator", "quote": draft},
+                    ],
+                },
+            }
+        else:
+            body = {"recap": "Deployment paused."}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(body)}}]})
+
+    monkeypatch.setattr(review, "_TRANSPORT", httpx.MockTransport(handler))
+    assert _sweep(_FakeRegistry([_row(SID)])) == ([SID], 0)
+    row = metadata.get(SID)
+    rec = row.ai_assessment
+    assert len(calls) == 2 and rec["source_fingerprint"] == row.review_fingerprint
+    assert rec["latest_source_at"] == 123 and rec["coverage"]["refs_dropped"] == 1
+    assert [ref["quote"] for ref in rec["evidence_refs"]] == [operator]
+
+
+def test_manual_review_still_forces_a_current_tail(ai_prefs, fake_jsonl, monkeypatch):
+    calls = []
+    monkeypatch.setattr(review, "_TRANSPORT", _chat_transport(calls))
+    assert _sweep(_FakeRegistry([_row(SID)])) == ([SID], 0)
+    calls.clear()
+    asyncio.run(review.run_review(SID))
+    assert len(calls) == 1
+    assert json.loads(calls[0].content)["messages"][0]["content"] == prompts.effective(
+        "tail_review"
+    )
 
 
 def test_sweep_skips_excluded(ai_prefs, fake_jsonl, monkeypatch):

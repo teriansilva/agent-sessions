@@ -4,6 +4,10 @@ The latest release's redirect selects a closed tag, never a URL, authority or tr
 responses are bounded inside one deadline. The signed feed verifier, not HTTPS metadata, grants
 authority. The tag comes from github.com's `releases/latest` redirect, not the REST API, whose
 anonymous 60-per-hour budget is shared by everything behind the operator's address (#1604).
+
+A brand's own feed (#2551 W6, `plugin_feed`) is a plain HTTPS base: `<base>/plugin-feed.json` and
+its `.sig`, read with no redirect followed, verified against the brand's `feed-signers` (and
+`catalog-signers`). A renamed instance that names none has no feed.
 """
 
 from __future__ import annotations
@@ -48,14 +52,14 @@ class Unavailable(feed.FeedError):
     """GitHub answered a non-success status. `status` lets the catalog mirror (#2082 P3) tell an
     absent asset (404) from an outage; the client treats both alike."""
 
-    def __init__(self, status: int, step: str):
+    def __init__(self, status: int, step: str, who: str = "GitHub"):
         # Fixed text plus an integer: response bodies and headers never reach the operator.
-        super().__init__(f"GitHub answered HTTP {status} for the catalog's {step}")
+        super().__init__(f"{who} answered HTTP {status} for the catalog's {step}")
         self.status = status
 
 
-def _unavailable(status: int, step: str) -> feed.FeedError:
-    return Unavailable(status, step)
+def _unavailable(status: int, step: str, who: str = "GitHub") -> feed.FeedError:
+    return Unavailable(status, step, who)
 
 
 def feed_url(tag: str) -> str:
@@ -85,9 +89,11 @@ async def latest_tag(client) -> str:
     return match.group(1)
 
 
-async def read_asset(client, url: str, limit: int, *, step: str) -> bytes:
+async def read_asset(client, url: str, limit: int, *, step: str, redirects: bool = True) -> bytes:
     initial = url
     for _ in range(4):
+        if url != initial and not redirects:
+            raise feed.FeedError("catalog redirect is not allowed")
         _url(url, initial=initial)
         client.cookies.clear()
         async with client.stream("GET", url) as response:
@@ -95,7 +101,8 @@ async def read_asset(client, url: str, limit: int, *, step: str) -> bytes:
                 url = str(response.url.join(response.headers.get("location", "")))
                 continue
             if response.status_code != 200:
-                raise _unavailable(response.status_code, step)
+                who = "GitHub" if redirects else "The plugin feed's server"
+                raise _unavailable(response.status_code, step, who)
             body = bytearray()
             async for chunk in response.aiter_bytes():
                 body.extend(chunk)
@@ -109,9 +116,16 @@ async def fetch_pair(client) -> tuple[str, bytes, bytes]:
     """`(tag, feed bytes, signature)`: exactly the pair a client resolves. The catalog mirror's
     readback (#2082 P3) calls this same function, so it checks what hosts will read."""
     try:
-        brand.require_battlelab_service("The plugin feed", LATEST)  # #2551 W0
+        own = brand.endpoint("plugin_feed")  # #2551 W0/W6
     except brand.ServiceOff as e:
         raise feed.FeedError(f"{e}.") from None
+    if own:
+        url = own.rstrip("/") + "/plugin-feed.json"
+        data = await read_asset(client, url, feed.MAX_BYTES, step="feed", redirects=False)
+        signature = await read_asset(
+            client, url + ".sig", 16 * 1024, step="feed signature", redirects=False
+        )
+        return "", data, signature
     tag = await latest_tag(client)
     base = feed_url(tag)
     data = await read_asset(client, base, feed.MAX_BYTES, step="feed")

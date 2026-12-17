@@ -14,6 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import publisher
 from ..plugins import storage as private
 from .contract import GalleryError
 
@@ -25,6 +26,11 @@ def root() -> Path:
         Path(os.environ.get("AGENT_SESSIONS_HOME") or "~/.local/share/agent-sessions").expanduser()
         / "gallery-state"
     )
+    # Another publisher's evidence lives in its own scope (#2551 W6, `publisher.scope`): a pack
+    # switch or key rotation starts fresh and never reads the stock publisher's floor.
+    scope = publisher.scope("gallery")
+    if scope:
+        path = path / scope
     for editable in (store.local_root(), skills_root()):
         resolved = Path(os.path.realpath(editable))
         if Path(os.path.realpath(path)).is_relative_to(resolved):

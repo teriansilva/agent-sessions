@@ -433,18 +433,21 @@ def stopped(run_ids: list[str]) -> set[str]:
 
 
 def stop_details(run_ids: list[str]) -> dict[str, str]:
-    """``run id -> why the sweep stopped it`` for the runs it stopped, in one query."""
+    """Why the sweep stopped each run, one query per ID batch."""
+    from ..sqlite_ids import id_batches
+
     if not run_ids:
         return {}
+    out = {}
     with _read() as con:
-        marks = ",".join("?" * len(run_ids))
-        return {
-            r["run_id"]: r["detail"]
-            for r in con.execute(
+        for batch in id_batches(con, run_ids):
+            marks = ",".join("?" * len(batch))
+            rows = con.execute(
                 f"SELECT run_id, detail FROM run_stops WHERE run_id IN ({marks})",  # noqa: S608
-                run_ids,
+                batch,
             )
-        }
+            out.update((r["run_id"], r["detail"]) for r in rows)
+    return out
 
 
 def mark_stopped(run_id: str, wid: str, detail: str, *, now: float | None = None) -> bool:

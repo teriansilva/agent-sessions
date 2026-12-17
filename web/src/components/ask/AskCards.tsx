@@ -290,6 +290,8 @@ const CHANGE_FIELD: Record<string, string> = {
   project: "Project",
   folder: "Folder",
   agent: "Agent",
+  model: "Model",
+  effort: "Effort",
   brief: "Brief",
   recipient: "Recipient",
   text: "Text",
@@ -448,6 +450,15 @@ export function SessionCard({
           <dd>{p.title}</dd>
           <dt>Agent</dt>
           <dd>{p.agent}</dd>
+          {p.model ? (
+            <>
+              <dt>Model</dt>
+              <dd data-testid="ask-session-model">
+                {p.model}
+                {p.effort ? ` · ${p.effort} effort` : ""}
+              </dd>
+            </>
+          ) : null}
           {p.runtime ? (
             <>
               <dt>Session</dt>

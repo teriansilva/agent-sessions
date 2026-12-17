@@ -16,10 +16,9 @@ Gating — every layer must agree before a single endpoint call happens:
 
 Cost posture (the issue's "runaway cost / hammering the endpoint" risk):
 
-* **Change detection first**: a session's review fingerprint (sha256 of the assembled
-  input, exactly what ``review.run_review`` would persist) is computed locally and
-  compared against the stored ``review_fingerprint`` BEFORE any network I/O — unchanged
-  sessions never reach the endpoint.
+* **Change detection first**: the tail and recap have independent fingerprints over
+  their respective inputs. A current tail can go straight to a missing or stale recap.
+  An unchanged session never reaches the endpoint.
 * **Serialized calls**: endpoint calls run strictly one at a time with a small sleep
   between them, and a per-sweep cap bounds the worst case — a sweep can never stampede
   the endpoint no matter how many sessions changed (the rest are picked up next sweep).
@@ -47,7 +46,7 @@ import logging
 import os
 import time
 
-from . import aitasks, atomicjson, lineage, metadata, prefs, review
+from . import aitasks, atomicjson, lineage, metadata, prefs, review, review_commit
 
 log = logging.getLogger("agent_sessions.ai_review_loop")
 
@@ -99,12 +98,13 @@ def _configured(cfg: dict) -> bool:
     return bool(str(cfg["base_url"]).strip()) and bool(cfg["api_key"])
 
 
+@aitasks.background
 async def sweep(registry) -> tuple[list[str], int]:
     """One review pass over the live registry. Returns ``(reviewed_keys, failures)``.
 
     Re-reads prefs (enabled / configured / max_input_chars) so Settings changes apply
     without a restart. Skips excluded and archived sessions, then skips any session whose
-    locally-computed fingerprint matches the stored one WITHOUT calling the endpoint.
+    tail and recap fingerprints both match, without calling the endpoint.
     Remaining candidates are reviewed strictly one at a time (small sleep between calls,
     ``SWEEP_CAP`` attempts max). Safe to call directly from tests.
     """
@@ -305,12 +305,6 @@ def _forget_gone(live: set[str]) -> None:
         _TITLE_ATTEMPTED.pop(gone, None)
 
 
-def _adopt_title(key: str, title: str) -> None:
-    """Store an already-reviewed title as the session's once-title (#2332). Blocking: the resolve
-    reads the sidecar and the write takes its lock, so it runs in a thread like `run_review`'s."""
-    metadata.patch(metadata.resolve_key(key), initial_title=title)
-
-
 def _created_index() -> dict[str, float]:
     """``session key → created_at`` (#506) from the cached scan. Blocking (the walk)."""
     from . import engines
@@ -411,8 +405,6 @@ async def _sweep(
 
     ``pending``: sessions still owed their one title (#2332). ``only_pending``: periodic reviews
     are off, so only those are reviewed, and only for a title."""
-    max_chars = int(cfg["max_input_chars"])
-    recap_chars = review.recap_input_chars(cfg)
     reviewed: list[str] = []
     failures = 0
     attempts = 0
@@ -421,44 +413,50 @@ async def _sweep(
             break
         if only_pending and key not in pending:
             continue
-        # Change detection BEFORE any network I/O: gather_review_input is exactly what
-        # run_review hashes+persists, so fingerprint equality ⇔ the endpoint would see
-        # the same input it already reviewed. Nothing to review / a gather error just
-        # skips the session (fail-soft, no endpoint call either way).
-        try:
-            _, fingerprint = await asyncio.to_thread(
-                review.gather_review_input, key, max_chars, aliases, require_transcript=True
-            )
-        except Exception:
-            # Includes ReviewError("nothing to review") — common for fresh/quiet
-            # sessions; never worth an endpoint call, never worth log spam. Also the session
-            # whose engine keeps a transcript but has no turn yet: its screen is a splash, and a
-            # review of it is a brief about missing input that outlives the first real turn.
-            log.debug("ai-review: no reviewable input for %s — skipping", key, exc_info=True)
-            continue
         owed = key in pending
-        if owed and meta.ai_title and fingerprint == meta.review_fingerprint:
-            # This very input was already reviewed ("Review now", or periodic reviews before they
-            # were switched off): its title IS the once-title, no call needed.
-            await asyncio.to_thread(_adopt_title, key, meta.ai_title)
-            continue
-        if only_pending:
-            if _TITLE_ATTEMPTED.get(key) in (fingerprint, ANY_INPUT):
-                continue  # this input (or, screen-only, this server run) already had its attempt
-            _TITLE_ATTEMPTED[key] = fingerprint if review.keeps_transcript(key) else ANY_INPUT
-        elif not await _needs_review(key, meta, fingerprint, recap_chars, aliases):
+        attempt = await _select(key, meta, cfg, aliases, owed, only_pending)
+        if attempt is None:
             continue
         if attempts:
             await asyncio.sleep(CALL_SPACING_S)
+        # Re-read only for sessions that would cost a request. Previous model calls, the
+        # spacing wait and even the first transcript read can outlive a settings or draft edit.
+        if prefs.get_ai_review() != cfg:
+            break
+        try:
+            resolved, current, latest = await asyncio.to_thread(review_commit.snapshot, key)
+        except Exception:
+            log.debug("ai-review: cannot recheck %s", key, exc_info=True)
+            continue
+        if current.review_excluded or current.archived is True:
+            continue
+        owed = (
+            owed
+            and not current.title
+            and not current.initial_title
+            and prefs.titles_new_sessions_once()
+        )
+        if only_pending and not owed:
+            continue
+        if attempts or current != meta or aliases != latest:
+            attempt = await _select(key, current, cfg, latest, owed, only_pending)
+            if attempt is None:
+                continue
+        if only_pending:
+            _TITLE_ATTEMPTED[key] = (
+                attempt.fingerprint if review.keeps_transcript(key) else ANY_INPUT
+            )
         attempts += 1
         # Stamp BEFORE the call: an attempt counts even if it fails (or raises), which is exactly
         # the case `reviewed_at` cannot record and the case that would otherwise starve the queue.
         _LAST_ATTEMPT[key] = time.time()
         try:
             if only_pending:
-                await review.review_title(key, aliases)  # one call; the title is all it keeps
+                await review.review_title(key, latest, attempt=attempt)
             else:
-                await review.run_review(key, aliases, set_initial_title=owed)
+                await review.run_review(
+                    key, latest, set_initial_title=owed, prepared=(resolved, current, attempt)
+                )
             reviewed.append(key)
         except review.NotConfiguredError:
             # Config cleared mid-sweep — nothing further can succeed this pass. Not an answer
@@ -484,24 +482,35 @@ async def _sweep(
     return reviewed, failures
 
 
-async def _needs_review(key: str, meta, fingerprint: str, recap_chars: int, aliases) -> bool:
-    """The periodic sweep's freshness test: the tail input or the recap input changed.
-
-    The recap (#481) carries an INDEPENDENT fingerprint over the WHOLE-session transcript, so the
-    summary fingerprint alone is not enough to decide freshness: a session whose tail summary is
-    already current can still NEED a (re)view — the recap call failed last pass (its fingerprint
-    never advanced), or a legacy session has a summary but no recap yet. Re-review when EITHER
-    input no longer matches what was persisted, so a failed / absent recap is retried instead of
-    being stranded until the tail changes. A recap-gather error (nothing to recap) never forces a
-    review on the recap's account. The retry re-runs run_review wholesale (summary + recap);
-    that's bounded by SWEEP_CAP and only happens while the recap is genuinely behind."""
-    recap_stale = False
+async def _select(
+    key: str,
+    meta: metadata.SessionMeta,
+    cfg: dict,
+    aliases: dict[str, str],
+    owed: bool,
+    only_pending: bool,
+) -> review.Attempt | None:
+    """A fresh tail, a recap retry, or no model work. Fail soft for empty sessions."""
     try:
-        _, recap_fp = await asyncio.to_thread(review.gather_recap_input, key, recap_chars, aliases)
-        recap_stale = recap_fp != meta.recap_fingerprint
+        attempt = await asyncio.to_thread(
+            review.prepare, key, cfg, aliases, meta, title_only=only_pending
+        )
     except Exception:
-        log.debug("ai-review: no recap input for %s", key, exc_info=True)
-    return fingerprint != meta.review_fingerprint or recap_stale
+        # A transcript-backed session without a turn may still show just a splash screen.
+        log.debug("ai-review: no reviewable input for %s — skipping", key, exc_info=True)
+        return None
+    current_tail = attempt.fingerprint == meta.review_fingerprint
+    if owed and meta.ai_title and current_tail and prefs.titles_new_sessions_once():
+        # Adopt the current result even when a separate recap is still due.
+        await review_commit.write(review_commit.store_initial_title, key, meta.ai_title)
+        if only_pending:
+            return None
+    if only_pending:
+        if _TITLE_ATTEMPTED.get(key) in (attempt.fingerprint, ANY_INPUT):
+            return None
+    elif current_tail and (not attempt.recap or attempt.recap[1] == meta.recap_fingerprint):
+        return None
+    return attempt
 
 
 async def run(registry) -> None:

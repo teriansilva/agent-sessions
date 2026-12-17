@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import base64
 import os
 from pathlib import Path
 
@@ -210,7 +211,15 @@ def test_valid_fields_are_normalised(tmp_path):
         + '[colors.dark]\naccent = "#2EC4B6"\n[colors.light]\naccent = "#0f8b80"\n'
         + '[wording]\nstyle = "neutral"\n[hq]\ngenerals = false\ndefault_contact = "off"\n'
     )
-    b = brand.load(_wl(_pack(tmp_path / "p", toml)))
+    # updates_repo is signature-checked (W6): its trust root comes with it.
+    signers = (
+        "release@northwind ssh-ed25519 "
+        + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + bytes(32)).decode()
+    )
+    pack = _pack(tmp_path / "p", toml, {"trust/release-signers": signers + "\n"})
+    os.chmod(pack / "trust", 0o700)
+    os.chmod(pack / "trust" / "release-signers", 0o600)
+    b = brand.load(_wl(pack))
     assert b.links.support == "mailto:help@northwind.example"
     assert dict(b.endpoints) == {
         "relay": "wss://relay.northwind.example/relay/ws",
@@ -461,7 +470,12 @@ def test_every_module_naming_a_battlelab_host_is_classified():
 @pytest.mark.parametrize("rel", [m for m, kind in HOST_MODULES.items() if kind == "guarded"])
 def test_guarded_modules_ask_brand_first(rel):
     text = (SRC / rel).read_text(encoding="utf-8")
-    assert "require_battlelab_service" in text or "battlelab_services" in text
+    # `brand.endpoint(...)` is W6's seam: it raises ServiceOff where BattleLab's service may not be
+    # used, and returns the brand's own service instead of BattleLab's when it names one.
+    assert any(
+        ask in text
+        for ask in ("require_battlelab_service", "battlelab_services", "brand.endpoint(")
+    )
 
 
 # --- the guarded clients, under a renamed brand -------------------------------------------

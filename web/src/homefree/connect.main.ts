@@ -26,7 +26,7 @@ import {
 } from "./connect";
 import { type MountedApp, mountApp, renderRealApp } from "./appMount";
 import { CONNECT_STEPS, connectSteps, errorState, renderConnectState } from "./connectState";
-import { connectedUrl, isPublicConnectHost } from "./connectUrl";
+import { connectedUrl, isPublicConnectHost, PUBLIC_CONNECT } from "./connectUrl";
 import {
   type RelayLink,
   armRelay,
@@ -61,7 +61,8 @@ declare global {
   }
 }
 
-const PUBLIC_RELAY = "https://relay.battlelab.superstatus.io";
+/** The public relay this build prefills (#2551 W6): BattleLab's, or the partner's it was built with. */
+const PUBLIC_RELAY = PUBLIC_CONNECT.relay;
 const STORAGE_KEY = "battlelab.connect.session.v1";
 
 const byId = (id: string): HTMLElement => {

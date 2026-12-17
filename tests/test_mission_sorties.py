@@ -498,8 +498,17 @@ def test_an_approval_its_run_wrote_and_never_bound_authorises_nothing(
 # ---- a pause between the runner's read and the launch (#2221 P3, review 9779) --------------------
 
 
+@pytest.fixture
+def fresh_runner():
+    # A previous TestClient's lifespan may have drained the runner. This test exercises
+    # a running supervisor, including the second offer after Resume.
+    mission_runner.reset_for_test()
+    yield
+    mission_runner.reset_for_test()
+
+
 def test_a_pause_after_the_offers_were_read_starts_nothing_and_resume_goes_on(
-    world, released, automation, monkeypatch
+    world, released, automation, monkeypatch, fresh_runner
 ):
     """The runner read an unpaused automation into its offers; the pause commits before the step
     is handed to the seam. Nothing starts and nothing is refused; after Resume the same step is

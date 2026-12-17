@@ -37,6 +37,8 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from . import aitasks
+
 log = logging.getLogger(__name__)
 
 #: When the watcher looks: every this many rounds, or this many seconds, whichever comes first.
@@ -399,6 +401,7 @@ def resolve_model() -> tuple[str, str | None]:
     return model, (None if thinking == "hq" else thinking)
 
 
+@aitasks.background
 async def judge_model(digest: str) -> dict | None:
     """One focused request: the registered, guarded `hq_turn_watch` prompt and the digest as
     quoted data, through the one transport. ``None`` for anything but a normal JSON answer."""

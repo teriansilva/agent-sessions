@@ -16,7 +16,7 @@ import os
 import httpx
 import pytest
 
-from agent_sessions import ai_review_loop, engines, metadata, prefs, review, webterm
+from agent_sessions import ai_review_loop, engines, metadata, prefs, prompts, review, webterm
 from agent_sessions.metadata import SessionMeta
 
 SECRET = "sk-review-secret-31337"  # noqa: S105 — test fixture value
@@ -189,6 +189,74 @@ def test_a_new_session_is_titled_exactly_once(tmp_home, fake_jsonl, created, mon
     assert _sweep() == ([], 0)
     assert len(calls) == 1
     assert metadata.get(SID).initial_title == "First title"
+
+
+def test_title_only_accepts_a_bounded_title_without_a_full_review(fake_jsonl, monkeypatch):
+    _endpoint(enabled=False)
+    calls = []
+
+    def answer(request):
+        calls.append(json.loads(request.content))
+        content = json.dumps({"title": "  Fix   " + "x" * review.TITLE_MAX})
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    monkeypatch.setattr(review, "_TRANSPORT", httpx.MockTransport(answer))
+    expected = ("Fix " + "x" * review.TITLE_MAX)[: review.TITLE_MAX]
+    assert asyncio.run(review.review_title(SID)) == expected
+    assert metadata.get(SID).initial_title == expected
+    assert len(calls) == 1
+    system = calls[0]["messages"][0]["content"]
+    assert system == prompts.effective("session_title")
+    assert prompts.ASSESSMENT_CLAUSE not in system
+    assert len(system) < len(prompts.effective("tail_review")) // 2
+
+
+@pytest.mark.parametrize("custom_tail", [False, True])
+def test_the_operators_review_wording_takes_precedence_for_titles(
+    fake_jsonl, monkeypatch, custom_tail
+):
+    _endpoint(enabled=False)
+    prompts.set_value("session_title", "Name the task with a verb.")
+    if custom_tail:
+        prompts.set_value("tail_review", "Write a full review. Put a ticket number in each title.")
+    calls = []
+    monkeypatch.setattr(review, "_TRANSPORT", _transport(calls))
+    assert asyncio.run(review.review_title(SID)) == "Fix the tests"
+    assert len(calls) == 1
+    system = json.loads(calls[0].content)["messages"][0]["content"]
+    assert system == prompts.effective("tail_review" if custom_tail else "session_title")
+    assert (prompts.ASSESSMENT_CLAUSE in system) is custom_tail
+    assert metadata.get(SID).ai_summary == ""
+
+
+@pytest.mark.parametrize(
+    ("content", "finish"),
+    [
+        ('{"title": 4}', "stop"),
+        ('{"title":"Partial"}', "length"),
+        ('{"other": 1}', "stop"),
+        ("broken", "stop"),
+    ],
+)
+def test_malformed_title_retries_without_a_partial_write(
+    fake_jsonl, created, monkeypatch, content, finish
+):
+    _endpoint(enabled=False)
+    calls = []
+
+    def reject(request):
+        calls.append(request)
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": content}, "finish_reason": finish}]}
+        )
+
+    monkeypatch.setattr(review, "_TRANSPORT", httpx.MockTransport(reject))
+    assert _sweep() == ([], 1)
+    assert metadata.get(SID) == SessionMeta()
+    monkeypatch.setattr(review, "_TRANSPORT", _transport(calls, ["Retry succeeded"]))
+    assert _sweep() == ([SID], 0)
+    assert len(calls) == 2
+    assert metadata.get(SID).initial_title == "Retry succeeded"
 
 
 def test_no_endpoint_no_call(tmp_home, fake_jsonl, created, monkeypatch):

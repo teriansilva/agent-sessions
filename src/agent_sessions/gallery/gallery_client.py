@@ -1,4 +1,8 @@
-"""Anonymous bounded reads at the fixed public gallery origin; no remote URL authority."""
+"""Anonymous bounded reads at the public gallery origin; no remote URL authority.
+
+The origin is BattleLab's (`BASE`) in the stock edition, or the brand's own `gallery` endpoint
+(#2551 W6), whose index is verified against the brand's `feed-signers`; a renamed instance that
+names none has no gallery."""
 
 from __future__ import annotations
 
@@ -20,11 +24,20 @@ class Unreachable(contract.GalleryError):
     """The origin did not answer with a publication (unlike content that fails verification)."""
 
 
-async def _get(client, url, limit):
+def base() -> str:
+    """The gallery origin this instance reads (``brand.endpoint``), else :class:`GalleryError`."""
     try:
-        brand.require_battlelab_service("The public gallery", url)  # #2551 W0
+        return (brand.endpoint("gallery") or BASE).rstrip("/")
     except brand.ServiceOff as e:
         raise contract.GalleryError(f"{e}.") from None
+
+
+async def _get(client, url, limit):
+    # Every request is checked again (#2551 W0/W6): only the origin this instance reads, never
+    # BattleLab's from a renamed one (`base` raises), before a byte is sent.
+    origin = base()
+    if url != origin and not url.startswith(origin + "/"):
+        raise contract.GalleryError("Gallery request outside its origin.")
     client.cookies.clear()
     async with client.stream("GET", url) as response:
         if response.status_code != 200:
@@ -58,7 +71,8 @@ async def refresh():
                 transport=_TRANSPORT,
                 headers={"Accept-Encoding": "identity"},
             ) as client:
-                selected = contract.decode(await _get(client, BASE + "/current.json", 1024))
+                origin = base()
+                selected = contract.decode(await _get(client, origin + "/current.json", 1024))
                 if (
                     set(selected) != {"sequence", "digest"}
                     or type(selected["sequence"]) is not int
@@ -68,7 +82,7 @@ async def refresh():
                 ):
                     raise contract.GalleryError("Invalid gallery descriptor.")
                 url = (
-                    f"{BASE}/releases/{selected['sequence']}-{selected['digest']}"
+                    f"{origin}/releases/{selected['sequence']}-{selected['digest']}"
                     "/gallery-index.json"
                 )
                 data = await _get(client, url, contract.MAX_BYTES)

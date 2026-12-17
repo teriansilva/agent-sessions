@@ -6,8 +6,7 @@ import {
 import { api } from "../lib/api";
 import type { Session } from "../types/api";
 
-// The API caps `limit` at 200; page until next_offset is null, but never beyond this many
-// pages so a huge history can't spin forever. If we stop early, `partial` is set.
+// An older server ignores overview=1. Keep its pinned walk bounded to the same 4,000 rows.
 const PAGE = 200;
 const MAX_PAGES = 20; // ≤ 4000 sessions
 
@@ -23,8 +22,8 @@ export interface OverviewSessions {
   refetch: () => void;
 }
 
-/** Fetch (nearly) all non-archived sessions for the overview, paging to completion under a hard
- *  cap — rendering immediately from the shell-owned retained result while it runs (#1007).
+/** Fetch the bounded Overview list in one request (#2681), rendering immediately from
+ *  the shell-owned retained result while it runs (#1007).
  *
  *  THE SPLIT: the DATA lives above the router (`OverviewSessionsProvider`), while LOADING and
  *  CANCELLATION stay here, route-owned. The route unmount is the canceller, so hoisting this
@@ -100,17 +99,16 @@ export function useOverviewSessions(): OverviewSessions {
     const forScope = scopeKey; // the scope this sequence is asking under
     const mineRun = runKey;
     (async () => {
-      const acc: Session[] = [];
+      let acc: Session[] = [];
       let offset = 0;
       let partial = false;
-      // One server walk for the whole sequence (#1007 Phase 3): page 1 asks for a pin and every
-      // later page passes back the newest token, so a mutation or TTL expiry between pages cannot
-      // force a second cold walk. It pins the walk only; the server re-applies scope per page.
+      // Page 1 also works against a server predating #2681. Only a successful legacy
+      // response continues the pinned walk. A failed request never triggers a retry here.
       let snapshot = "new";
       try {
         for (let page = 0; page < MAX_PAGES; page++) {
           const res = await api.sessions(
-            { limit: PAGE, offset, archived: false, snapshot },
+            { limit: PAGE, offset, archived: false, snapshot, overview: page === 0 },
             { signal },
           );
           // Abandoned mid-sequence. Normally the request above rejected on the abort, but a page
@@ -121,6 +119,11 @@ export function useOverviewSessions(): OverviewSessions {
           // worker thread and finishes regardless.) The token is adopted only after this check,
           // so an abandoned sequence cannot carry its pin into whatever runs next.
           if (signal.aborted) return;
+          if (page === 0 && res.overview_partial !== undefined) {
+            acc = res.sessions;
+            partial = res.overview_partial;
+            break;
+          }
           if (res.snapshot) snapshot = res.snapshot;
           acc.push(...res.sessions);
           if (res.next_offset == null) break;

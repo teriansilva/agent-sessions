@@ -87,7 +87,44 @@ _INSTALLER: subprocess.Popen | None = None
 
 
 def _repo_url() -> str:
-    return os.environ.get("AGENT_SESSIONS_REPO") or _DEFAULT_REPO
+    """The tracked repository. ``AGENT_SESSIONS_REPO`` naming a repository of the install's own
+    wins; otherwise the brand's ``updates_repo`` (#2551 W6, a GitHub ``owner/name`` the pack sets
+    beside its ``trust/release-signers``), which replaces BattleLab's default; otherwise that
+    default. Whether a renamed instance may then reach it is :func:`edition_blocks`'s call."""
+    from . import brand
+
+    explicit = (os.environ.get("AGENT_SESSIONS_REPO") or "").strip()
+    if explicit and not brand.is_battlelab_url(explicit):
+        return explicit
+    try:
+        own = brand.endpoint("updates_repo")
+    except brand.ServiceOff:
+        own = None
+    if own:
+        return f"https://github.com/{own}.git"
+    return explicit or _DEFAULT_REPO
+
+
+#: The env var that hands ``install.sh`` the brand's release signer list (#2551 W6), for the
+#: build it runs as well as for ``--verify-release``.
+SIGNERS_ENV = "AGENT_SESSIONS_RELEASE_SIGNERS"
+#: What an installer that understands a brand's signer list contains.
+_SIGNERS_MARKER = "RELEASE_SIGNERS_FILE"
+
+
+def release_signers() -> Path | None:
+    """The signer list a release is verified against, as a file for ``install.sh``: ``None`` for
+    the list the installed installer embeds (the stock edition), the brand's own
+    ``trust/release-signers`` where it has one, and otherwise a list naming no key, so a renamed
+    instance never verifies a release against BattleLab's key (#2551 W6)."""
+    from . import brand, publisher
+
+    b = brand.current()
+    if "release-signers" in b.trust:
+        return brand.trust_path("release-signers", b)
+    if publisher.stock(b):
+        return None
+    return publisher.no_signers()
 
 
 def _env_path() -> Path:
@@ -480,17 +517,24 @@ def verify_signature(tag: str, repo_url: str) -> tuple[str, str]:
     inst = installer_path()
     if inst is None:
         return SIG_REFUSED, "no installer found to verify the release signature with"
+    signers = release_signers()
     try:
-        if "verify_release_only" not in inst.read_text(errors="replace"):
-            return SIG_REFUSED, "the installed installer predates release signature checks"
+        text = inst.read_text(errors="replace")
     except OSError as e:
         return SIG_REFUSED, f"the installer could not be read ({e.strerror})"
+    if "verify_release_only" not in text:
+        return SIG_REFUSED, "the installed installer predates release signature checks"
+    if signers is not None and _SIGNERS_MARKER not in text:
+        return SIG_REFUSED, "the installed installer predates a brand's own release signers"
     sh = shutil.which("sh") or "/bin/sh"
     env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_SESSIONS_")}
     env["AGENT_SESSIONS_REPO"] = repo_url
+    argv = [sh, str(inst), "--verify-release", tag]
+    if signers is not None:
+        argv += ["--signers", str(signers)]
     try:
         out = subprocess.run(  # noqa: S603 — literal argv; the tag is from the remote's tag list
-            [sh, str(inst), "--verify-release", tag],
+            argv,
             env=env,
             capture_output=True,
             text=True,
@@ -941,6 +985,12 @@ def apply() -> bool:
     # (which the installer would otherwise prefer) must never survive into the child.
     env.pop("AGENT_SESSIONS_REF", None)
     env.pop("AGENT_SESSIONS_EXPECT_COMMIT", None)
+    # The build verifies its ref against the same signer list the check above used (#2551 W6):
+    # the brand's, or (never inherited) the installer's own.
+    env.pop(SIGNERS_ENV, None)
+    signers = release_signers()
+    if signers is not None:
+        env[SIGNERS_ENV] = str(signers)
     # ...but the ref this process just resolved and verified is exactly what the child must
     # build, so it is passed forward deliberately. Without it the installer runs its own
     # `ls-remote` and resolves the highest tag a second time, and everything checked above

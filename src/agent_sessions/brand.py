@@ -30,6 +30,8 @@ may not carry BattleLab's own kit.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import logging
@@ -37,6 +39,7 @@ import os
 import re
 import stat
 import struct
+import tempfile
 import tomllib
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
@@ -161,6 +164,20 @@ class ServiceOff(RuntimeError):
 
 
 @dataclass(frozen=True)
+class TrustFile:
+    """One of the pack's trust roots (W6): the bytes read ONCE when the snapshot was built, and
+    their fingerprint (the first 16 hex digits of their SHA-256), which About shows and which keys
+    the trust state a feature keeps for this publisher."""
+
+    name: str
+    data: bytes
+    fingerprint: str
+    #: Root owns the pack folder, ``trust/`` and this file, so not even the service user can change
+    #: it. About shows a note when this is False (W7 documents how).
+    protected: bool = False
+
+
+@dataclass(frozen=True)
 class Links:
     site: str = ""
     docs: str = ""
@@ -207,7 +224,7 @@ class Brand:
     short_name: str
     tagline: str
     links: Links
-    #: W6 re-points these; until then a renamed instance has them OFF whatever they say.
+    #: Where a feature goes instead of BattleLab's service (W6); ask through :func:`endpoint`.
     endpoints: Mapping[str, str]
     #: ``{"dark": {token: "#rrggbb"}, "light": {...}}``, only what the brand set.
     colors: Mapping[str, Mapping[str, str]]
@@ -230,6 +247,9 @@ class Brand:
     #: re-reads a layer to tell (#2551's request-path gate). Not part of ``hash``: it follows from
     #: the documents, and serves nothing.
     hq_sources: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    #: The pack's trust roots by file name (W6), read once with the pack. Never from the in-app
+    #: layer: an operator UI or an import can't widen what this install trusts.
+    trust: Mapping[str, TrustFile] = field(default_factory=lambda: MappingProxyType({}))
 
     @property
     def renamed(self) -> bool:
@@ -382,6 +402,7 @@ _URL_SCHEMES: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "endpoints.gallery": ("https",),
         "endpoints.plugin_feed": ("https",),
         "endpoints.analytics": ("https",),
+        "endpoints.freshness": ("https",),
         "endpoints.relay": ("wss",),
     }
 )
@@ -389,8 +410,39 @@ _ENDPOINT_KEYS: tuple[str, ...] = (
     "relay",
     "gallery",
     "plugin_feed",
+    "freshness",
     "updates_repo",
     "analytics",
+    "analytics_website_id",
+)
+_WEBSITE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
+
+#: The pack's ``trust/`` folder (W6): each file replaces exactly one built-in trust root, and is
+#: checked under that authority's own principal and namespace by the feature that reads it.
+TRUST_DIR = "trust"
+TRUST_FILES: tuple[str, ...] = (
+    "feed-signers",  # the plugin feed's and the gallery's release key
+    "catalog-signers",  # the agents-only catalog key (optional: absent = such cuts refused)
+    "freshness-signers",  # the freshness statements of long-lived feed and gallery cuts
+    "release-signers",  # the update path's signed release tags
+)
+TRUST_MAX_BYTES = 64 * 1024
+#: What an endpoint needs in the same brand: trust files (``trust/<name>``) and other endpoints
+#: (``endpoints.<key>``). Refused at load when missing, never run unverified.
+ENDPOINT_NEEDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "gallery": ("trust/feed-signers",),
+        "plugin_feed": ("trust/feed-signers", "endpoints.freshness", "trust/freshness-signers"),
+        "freshness": ("trust/freshness-signers",),
+        "updates_repo": ("trust/release-signers",),
+        "analytics": ("endpoints.analytics_website_id",),
+        "analytics_website_id": ("endpoints.analytics",),
+    }
+)
+#: Endpoints whose feature verifies signatures: only the pack sets them, next to their trust
+#: roots, so an in-app save or an import can't point updates at a repo the install doesn't trust.
+PACK_ONLY_ENDPOINTS: frozenset[str] = frozenset(
+    k for k, needs in ENDPOINT_NEEDS.items() if any(n.startswith("trust/") for n in needs)
 )
 
 
@@ -505,8 +557,21 @@ def _validate_doc(doc: dict) -> dict:
             if not isinstance(v, str) or not _REPO.match(v):
                 raise BrandError("endpoints.updates_repo", "must be owner/name")
             eps[k] = v
+            where = f"https://github.com/{v}"
+        elif k == "analytics_website_id":
+            if not isinstance(v, str) or not _WEBSITE_ID.match(v):
+                raise BrandError(f"endpoints.{k}", "must be the collector's website id")
+            eps[k] = v
+            continue
         else:
-            eps[k] = _url(f"endpoints.{k}", v)
+            eps[k] = where = _url(f"endpoints.{k}", v)
+        # A brand re-points a feature at ITS OWN service (W6), never at one of BattleLab's.
+        if is_battlelab_url(where):
+            raise BrandError(f"endpoints.{k}", "names a BattleLab service; a brand names its own")
+    for k in eps:
+        for need in ENDPOINT_NEEDS.get(k, ()):
+            if need.startswith("endpoints.") and need.removeprefix("endpoints.") not in eps:
+                raise BrandError(f"endpoints.{k}", f"needs {need} as well")
     out["endpoints"] = MappingProxyType(eps)
 
     colors = _table("colors", doc.get("colors"))
@@ -929,14 +994,145 @@ def _load_assets(root: Path, *, renamed: bool) -> dict[str, Asset]:
 
 def _check_dir_trust(name: str, root: Path) -> None:
     """The brand directory must belong to the service user and be writable by nobody else: its
-    files reach every page this instance serves."""
+    files reach every page this instance serves. The PACK may also be root's (W6): a root-owned,
+    read-only pack is the deployment that protects its trust roots even from the service user."""
     st = root.stat()
     if not stat.S_ISDIR(st.st_mode):
         raise BrandError(name, f"{root} is not a directory")
-    if st.st_uid != os.getuid():
+    if st.st_uid != os.getuid() and not (name == "pack" and st.st_uid == 0):
         raise BrandError(name, f"{root} must be owned by the service user")
     if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise BrandError(name, f"{root} must not be group- or world-writable")
+
+
+# --------------------------------------------------------------------------------------------
+# The pack's trust roots (W6).
+
+#: The OpenSSH key types an allowed_signers entry may name.
+_SSH_KEY_TYPES = frozenset(
+    {
+        "ssh-ed25519",
+        "sk-ssh-ed25519@openssh.com",
+        "ecdsa-sha2-nistp256",
+        "ecdsa-sha2-nistp384",
+        "ecdsa-sha2-nistp521",
+        "sk-ecdsa-sha2-nistp256@openssh.com",
+        "ssh-rsa",
+    }
+)
+
+
+def _signer_entries(name: str, data: bytes) -> int:
+    """How many entries ``data`` holds, checked as an OpenSSH allowed_signers file: every line that
+    isn't blank or a comment names principals and a public key whose blob is that key type's. The
+    feature's own ``ssh-keygen -Y verify`` checks signatures; this only refuses a file that could
+    never verify anything, at load, naming the file and the line."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise BrandError(name, "is not UTF-8 text") from None
+    count = 0
+    for n, line in enumerate(text.splitlines(), start=1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if _PERSONA_CONTROL.search(line):
+            raise BrandError(name, f"line {n} has control characters")
+        tokens = line.split()
+        at = next((i for i, t in enumerate(tokens) if t in _SSH_KEY_TYPES), None)
+        if at is None or at == 0 or at + 1 >= len(tokens):
+            raise BrandError(name, f"line {n} is not 'principals [options] key-type key'")
+        try:
+            blob = base64.b64decode(tokens[at + 1], validate=True)
+        except (ValueError, binascii.Error):
+            raise BrandError(name, f"line {n}: the key is not base64") from None
+        kind = tokens[at].encode()
+        if blob[:4] != struct.pack(">I", len(kind)) or blob[4 : 4 + len(kind)] != kind:
+            raise BrandError(name, f"line {n}: the key is not a {tokens[at]} key")
+        count += 1
+    if not count:
+        raise BrandError(name, "has no signer entries")
+    return count
+
+
+def _check_trust_node(name: str, st: os.stat_result, *, directory: bool) -> None:
+    """A trust file, or a folder holding one: owned by the service user or root, writable by
+    nobody else, and never a link."""
+    if stat.S_ISLNK(st.st_mode):
+        raise BrandError(name, "is a symlink; trust files must be real files")
+    if directory and not stat.S_ISDIR(st.st_mode):
+        raise BrandError(name, "is not a directory")
+    if not directory and not stat.S_ISREG(st.st_mode):
+        raise BrandError(name, "is not a regular file")
+    if st.st_uid not in (os.getuid(), 0):
+        raise BrandError(name, "must be owned by the service user or root")
+    if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise BrandError(
+            name, f"must not be group- or world-writable (mode {st.st_mode & 0o777:04o})"
+        )
+
+
+def _read_trust(pack: Path) -> dict[str, TrustFile]:
+    """The pack's ``trust/`` files, read once: every check above, a size cap, and the format.
+    The folder is optional; an unknown file in it is refused (a typo must not read as "absent")."""
+    tdir = pack / TRUST_DIR
+    try:
+        st = os.lstat(tdir)
+    except FileNotFoundError:
+        return {}
+    _check_trust_node(TRUST_DIR, st, directory=True)
+    try:
+        above = os.lstat(pack).st_uid == 0 and st.st_uid == 0
+    except OSError:
+        above = False
+    out: dict[str, TrustFile] = {}
+    for fname in sorted(os.listdir(tdir)):
+        label = f"{TRUST_DIR}/{fname}"
+        if fname not in TRUST_FILES:
+            raise BrandError(
+                label, f"is not a trust file this version reads ({', '.join(TRUST_FILES)})"
+            )
+        # A FIFO or device at a trust name must be refused, never opened: a blocking open of a
+        # FIFO with no writer would stall startup. Check the node first, then open non-blocking
+        # so a node swapped in between can't block either; the descriptor is checked again.
+        try:
+            _check_trust_node(label, os.lstat(tdir / fname), directory=False)
+            fd = os.open(tdir / fname, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+        except OSError as e:
+            raise BrandError(label, f"can't be opened ({e.strerror})") from None
+        try:
+            fst = os.fstat(fd)
+            _check_trust_node(label, fst, directory=False)
+            with os.fdopen(fd, "rb", closefd=False) as f:
+                data = f.read(TRUST_MAX_BYTES + 1)
+        finally:
+            os.close(fd)
+        if len(data) > TRUST_MAX_BYTES:
+            raise BrandError(label, f"is larger than {TRUST_MAX_BYTES // 1024} KB")
+        _signer_entries(label, data)
+        out[fname] = TrustFile(
+            fname, data, hashlib.sha256(data).hexdigest()[:16], above and fst.st_uid == 0
+        )
+    return out
+
+
+def _check_needs(endpoints: Mapping[str, str], trust: Mapping[str, TrustFile]) -> None:
+    """Every endpoint that verifies signatures has its trust roots in the same pack."""
+    for k in endpoints:
+        for need in ENDPOINT_NEEDS.get(k, ()):
+            if need.startswith("trust/") and need.removeprefix("trust/") not in trust:
+                raise BrandError(f"endpoints.{k}", f"needs {need} (not found)")
+
+
+def _check_pack_only(lower_endpoints: Mapping[str, str], doc: dict) -> None:
+    """The in-app layer may repeat a signature-checked endpoint exactly as the pack sets it, but
+    never set or change one."""
+    eps = doc.get("endpoints")
+    if not isinstance(eps, dict):
+        return
+    for k in PACK_ONLY_ENDPOINTS:
+        if k in eps and eps[k] not in (None, "", lower_endpoints.get(k)):
+            raise BrandError(f"endpoints.{k}", "can only be set by the brand pack")
 
 
 def _dir_size(root: Path) -> int:
@@ -1005,7 +1201,9 @@ def edition(environ: Mapping[str, str] | None = None) -> str:
     return value
 
 
-def _hash(values: dict, assets: Mapping[str, Asset], ed: str) -> str:
+def _hash(
+    values: dict, assets: Mapping[str, Asset], ed: str, trust: Mapping[str, TrustFile] | None = None
+) -> str:
     doc = {
         "edition": ed,
         **{
@@ -1019,13 +1217,22 @@ def _hash(values: dict, assets: Mapping[str, Asset], ed: str) -> str:
         "colors": {t: dict(v) for t, v in values["colors"].items()},
         "assets": {k: a.sha256 for k, a in sorted(assets.items())},
     }
+    if trust:  # added only when present, so every brand without trust roots keeps its hash
+        doc["trust"] = {k: t.fingerprint for k, t in sorted(trust.items())}
     return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def _build(
-    ed: str, doc: dict, layers: tuple[str, ...], roots: list[Path], problem: str = ""
+    ed: str,
+    doc: dict,
+    layers: tuple[str, ...],
+    roots: list[Path],
+    problem: str = "",
+    trust: Mapping[str, TrustFile] | None = None,
 ) -> Brand:
     values = _validate_doc(doc)
+    trust = MappingProxyType(dict(trust or {}))
+    _check_needs(values["endpoints"], trust)
     renamed = values["name"] != BUILTIN_NAME
     if ed == BATTLELAB:
         values["hq_generals"] = True  # the Generals are always on in the stock edition
@@ -1045,7 +1252,8 @@ def _build(
         assets=MappingProxyType(assets),
         layers=layers,
         problem=problem,
-        hash=_hash(values, assets, ed),
+        hash=_hash(values, assets, ed, trust),
+        trust=trust,
         **values,
     )
 
@@ -1075,12 +1283,15 @@ def lower_layers(environ: Mapping[str, str] | None = None) -> Lower:
             )
         return Lower(ed, ("builtin",), (), (), _build(ed, _BUILTIN, ("builtin",), []))
     layers, roots, docs = ["builtin"], [], []
+    trust: dict[str, TrustFile] = {}
     if pack_dir:
         pack_doc, root = _read_layer("pack", Path(pack_dir))
         layers.append("pack")
         roots.append(root)
         docs.append(pack_doc)
-    base = _build(ed, _compose(docs), tuple(layers), roots)  # an invalid pack raises: refuse start
+        trust = _read_trust(root)
+    # An invalid pack raises: refuse start.
+    base = _build(ed, _compose(docs), tuple(layers), roots, trust=trust)
     base = replace(base, hq_sources=MappingProxyType({c.id: "pack" for c in base.hq_contacts}))
     return Lower(ed, tuple(layers), tuple(roots), tuple(docs), base)
 
@@ -1090,7 +1301,10 @@ def check_document(lower: Lower, doc: dict) -> dict:
     Brand's live verdict). Raises :class:`BrandError` as a save would."""
     if "managed" in doc:
         raise BrandError("managed", "can only be set by the brand pack")
-    return _validate_doc(_compose([*lower.docs, doc]))
+    _check_pack_only(lower.brand.endpoints, doc)
+    values = _validate_doc(_compose([*lower.docs, doc]))
+    _check_needs(values["endpoints"], lower.brand.trust)
+    return values
 
 
 def with_state(lower: Lower, root: Path) -> Brand:
@@ -1101,11 +1315,13 @@ def with_state(lower: Lower, root: Path) -> Brand:
         # Only the pack decides whether it manages the brand: an in-app save or an imported
         # pack can neither unlock a managed pack nor lock the instance.
         raise BrandError("managed", "can only be set by the brand pack")
+    _check_pack_only(lower.brand.endpoints, state_doc)
     b = _build(
         lower.edition,
         _compose([*lower.docs, state_doc]),
         (*lower.layers, "state"),
         [*lower.roots, root],
+        trust=lower.brand.trust,
     )
     pack = set(lower.brand.hq_sources)
     hq = state_doc.get("hq")
@@ -1220,3 +1436,69 @@ def require_battlelab_service(service: str, url: str | None = None) -> None:
         return
     if url is None or is_battlelab_url(url):
         raise ServiceOff(service)
+
+
+# --------------------------------------------------------------------------------------------
+# The one seam a re-pointable client asks (W6).
+
+#: What ``ServiceOff`` calls each re-pointable feature.
+SERVICE_NAMES: Mapping[str, str] = MappingProxyType(
+    {
+        "relay": "The Home Free relay",
+        "gallery": "The public gallery",
+        "plugin_feed": "The plugin feed",
+        "freshness": "The freshness service",
+        "updates_repo": "Update checks",
+        "analytics": "Usage analytics",
+    }
+)
+
+
+def endpoint(key: str, b: Brand | None = None) -> str | None:
+    """Where the feature ``key`` (an ``[endpoints]`` key) goes in this instance:
+
+    - the brand's own service, when the brand names one;
+    - ``None`` when this instance uses what it uses today, BattleLab's own service or the
+      install's configuration (the stock edition, or a white-label install that renamed nothing);
+    - otherwise :class:`ServiceOff`: a renamed instance never falls back to BattleLab's.
+
+    A brand URL was validated at load (scheme, no BattleLab host, its trust roots present), so a
+    client that gets one uses it with :func:`trust_path` for the matching trust root, never a
+    bundled one."""
+    if key not in SERVICE_NAMES:
+        raise KeyError(key)
+    b = b or current()
+    url = b.endpoints.get(key)
+    if url:
+        return url
+    if b.battlelab_services:
+        return None
+    raise ServiceOff(SERVICE_NAMES[key])
+
+
+def trust_path(name: str, b: Brand | None = None) -> Path:
+    """A private file holding exactly the bytes the snapshot read for the pack's ``trust/<name>``,
+    for a tool that reads a path (``ssh-keygen -Y verify -f``). The pack's own file is never
+    handed on: it may change after load, and the feature must verify against what was checked.
+    Raises :class:`KeyError` when the brand has no such trust root (the load refused any endpoint
+    that needs one, so a client only asks for a root its endpoint has)."""
+    b = b or current()
+    t = b.trust[name]
+    tdir = state_dir() / "trust.d"
+    target = tdir / f"{t.fingerprint}-{name}"
+    try:
+        if target.read_bytes() == t.data:
+            return target
+    except OSError:
+        pass
+    tdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=tdir, prefix=f".{name}.")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(t.data)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return target

@@ -15,7 +15,7 @@ import os
 import re
 
 from . import native_images
-from .routes.upload import IMAGE_TYPES, MAX_UPLOAD_BYTES, STORED_RE, open_upload, uploads_dir
+from .upload_store import IMAGE_TYPES, MAX_UPLOAD_BYTES, STORED_RE, open_upload, uploads_dir
 
 MAX_ATTACHMENTS = native_images.MAX_IMAGES
 MAX_FILE_BYTES = MAX_UPLOAD_BYTES

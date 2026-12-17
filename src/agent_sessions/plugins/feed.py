@@ -291,6 +291,33 @@ def _signed_by(signers: Path, principal: str, sig: Path, data: bytes) -> bool:
     return result.code == 0
 
 
+def signers() -> tuple[Path, Path]:
+    """The release and catalog signer files a cut verifies against: the pinned ones, or the
+    brand's own (#2551 W6, ``publisher.signers``). The gallery verifies with the first."""
+    from .. import publisher
+
+    return (
+        publisher.signers("feed-signers", SIGNERS),
+        publisher.signers("catalog-signers", CATALOG_SIGNERS),
+    )
+
+
+def state_name() -> str:
+    """The accepted feed's record, per publisher (#2551 W6): ``feed.json`` for the stock publisher,
+    as ever; ``feed-<scope>.json`` for any other, so a pack switch or key rotation never reads
+    another publisher's evidence. The floor and the statements are named after the record the
+    caller locked (`_sibling`), so one operation never mixes two scopes."""
+    from .. import publisher
+
+    scope = publisher.scope("plugin_feed")
+    return f"feed-{scope}.json" if scope else "feed.json"
+
+
+def _sibling(path: Path, suffix: str) -> str:
+    """``feed.json`` → ``feed-floor.json`` / ``feed-freshness``; likewise for a scoped record."""
+    return path.name.removesuffix(".json") + suffix
+
+
 def verify(data: bytes, signature: bytes) -> str:
     """The release key, else (#2082) the agents-only catalog key; each only under its own
     principal and file. Returns the principal that verified; the refusal reads the same whichever
@@ -300,11 +327,10 @@ def verify(data: bytes, signature: bytes) -> str:
     with tempfile.TemporaryDirectory(prefix="battlelab-feed-") as temporary:
         sig = Path(temporary) / "feed.sig"
         sig.write_bytes(signature)
-        if _signed_by(SIGNERS, PRINCIPAL, sig, data):
+        release, catalog = signers()
+        if _signed_by(release, PRINCIPAL, sig, data):
             return PRINCIPAL
-        if _lists_a_key(CATALOG_SIGNERS) and _signed_by(
-            CATALOG_SIGNERS, CATALOG_PRINCIPAL, sig, data
-        ):
+        if _lists_a_key(catalog) and _signed_by(catalog, CATALOG_PRINCIPAL, sig, data):
             return CATALOG_PRINCIPAL
     raise FeedError("the feed signature is not from a trusted plugin-feed signer")
 
@@ -345,7 +371,7 @@ def accept(
                 raise FeedError(f"the long-lived catalog is not current: {exc}") from None
     if vouched is None and freshness.is_long(snapshot.issued_at, snapshot.expires_at):
         raise FeedError("the long-lived catalog has no current freshness statement")
-    with storage.locked("feed.json") as path:
+    with storage.locked(state_name()) as path:
         old = storage.read(path)
         floor = _floor(path)
         if old is None and floor is not None:
@@ -381,7 +407,7 @@ def accept(
             evidence.stage(*vouched)
         # Persist the independent floor first. An interrupted second write cannot make an older
         # catalog authoritative again; retrying this cut (or a newer one) completes acceptance.
-        storage.write(path.with_name("feed-floor.json"), _mark(snapshot))
+        storage.write(path.with_name(_sibling(path, "-floor.json")), _mark(snapshot))
         storage.write(
             path,
             {
@@ -397,7 +423,8 @@ def accept(
     return snapshot
 
 
-#: Records are `feed-freshness-{content digest}.json`; the floor is `feed-freshness-floor.json`.
+#: Records are `feed-freshness-{content digest}.json`; the floor is `feed-freshness-floor.json`
+#: (a scoped publisher's: `feed-<scope>-freshness-…`, `_sibling`).
 STATEMENT = "feed-freshness"
 
 
@@ -406,7 +433,7 @@ def _evidence(path: Path):
 
     return freshness_store.Evidence(
         path.parent,
-        prefix=STATEMENT,
+        prefix=_sibling(path, "-freshness"),
         feed_name="agents",
         # A record holds the statement (<= 1 KiB) and a signature `verify` admits (<= 16 KiB).
         read=lambda p: storage.read(p, max_bytes=32768),
@@ -420,7 +447,7 @@ def statement_expiry(snapshot: Feed, *, now: int | None = None) -> int | None:
     fresh (#1730 publisher alerts). A malformed or unsafe floor raises, as for `fresh`."""
     from . import storage
 
-    with storage.locked("feed.json") as path:
+    with storage.locked(state_name()) as path:
         statement = _evidence(path).current(
             content_sequence=snapshot.sequence,
             content_digest=snapshot.digest,
@@ -442,7 +469,7 @@ def fresh(snapshot: Feed, *, now: int | None = None) -> bool:
         return False
     if not freshness.is_long(snapshot.issued_at, snapshot.expires_at):
         return True
-    with storage.locked("feed.json") as path:
+    with storage.locked(state_name()) as path:
         return _evidence(path).fresh(
             content_sequence=snapshot.sequence,
             content_digest=snapshot.digest,
@@ -484,7 +511,7 @@ def _mark(snapshot: Feed) -> dict:
 def _floor(path: Path) -> dict | None:
     from . import storage
 
-    mark = storage.read(path.with_name("feed-floor.json"), max_bytes=1024)
+    mark = storage.read(path.with_name(_sibling(path, "-floor.json")), max_bytes=1024)
     if mark is not None and (
         set(mark) != {"sequence", "digest"}
         or type(mark["sequence"]) is not int
@@ -507,7 +534,7 @@ def historical() -> Feed | None:
     """Read verified accepted evidence, including expired cuts, without resetting its floor."""
     from . import storage
 
-    with storage.locked("feed.json") as path:
+    with storage.locked(state_name()) as path:
         record = storage.read(path)
         floor = _floor(path)
         if record is None:
@@ -520,5 +547,5 @@ def historical() -> Feed | None:
         # Legacy clients may have accepted a newer signed cut without knowing the floor file.
         # Only intact signed evidence can backfill or advance that marker.
         if floor != _mark(snapshot):
-            storage.write(path.with_name("feed-floor.json"), _mark(snapshot))
+            storage.write(path.with_name(_sibling(path, "-floor.json")), _mark(snapshot))
         return snapshot

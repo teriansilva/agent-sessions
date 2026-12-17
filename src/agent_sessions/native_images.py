@@ -26,7 +26,7 @@ import hashlib
 import os
 import re
 
-from .routes.upload import IMAGE_TYPES, STORED_RE, open_upload
+from .upload_store import IMAGE_TYPES, STORED_RE, open_upload
 
 #: Pictures per turn, and bytes per picture (the Claude API's per-image limit; Codex accepts it).
 MAX_IMAGES = 4

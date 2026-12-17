@@ -1302,6 +1302,10 @@ SESSION_PROPOSAL_STATES = frozenset(
 MAX_SESSION_PROPOSALS = MAX_TURNS * 3
 NOTICES = frozenset({"", "default_changed", "busy", "session_limit", "capacity"})
 _ENGINE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+#: A session card's model id and effort level: the grammars of `plugins.manifest._MODEL_ID_RE` and
+#: `model_choice._EFFORT_RE` (pinned equal by a test; this module imports neither).
+_MODEL_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}\Z")
+_EFFORT_RE = re.compile(r"\A[a-z][a-z0-9_-]{0,31}\Z")
 _PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 #: A session proposal started FROM a specialist (#1910): its id (`specialists_store.ID_RE`) and the
 #: version the card showed (`specialist_launch.VERSION_MAX`).
@@ -1526,6 +1530,20 @@ def _admit_kind(e: dict, secrets: list[str], *, fresh: bool) -> dict:
         ):
             raise ValueError("malformed specialist")
         out["specialist"] = {"id": sid, "version": n}
+    # Optional: the model and effort level a plain card starts on, as `list_agent_models` listed
+    # them. Absent for the agent's defaults (and on every older entry), so an older sidecar reads
+    # unchanged. Shape only here; the launch re-validates both against the agent's list.
+    model, effort = e.get("model"), e.get("effort")
+    if model is not None:
+        if not (isinstance(model, str) and _MODEL_ID_RE.match(model)) or model == "default":
+            raise ValueError("malformed model")
+        if "specialist" in out:
+            raise ValueError("a specialist card starts on its own model")
+        out["model"] = model
+    if effort is not None:
+        if not (isinstance(effort, str) and _EFFORT_RE.match(effort)) or model is None:
+            raise ValueError("malformed effort")
+        out["effort"] = effort
     # Optional (#2014): the kind of session the card starts, pinned when it was shown. Only an API
     # entry carries it ("api"); absent is a terminal entry, so an older sidecar reads unchanged.
     runtime = e.get("runtime")

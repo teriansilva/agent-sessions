@@ -139,6 +139,10 @@ recap or intervention flag. Without a configured endpoint nothing is sent, and t
 unavailable while renaming is on or no endpoint is set. Sessions that existed when this version
 first started are left as they are.
 
+With periodic review off, **Prompts → Initial session title** asks for just a title. If you have
+edited **Tail review**, that prompt still supplies the title. With periodic review on, the
+first regular review supplies it.
+
 **Reading sessions** sets how deeply a session is read before a decision, and whether you are told:
 *Recognise questions and choices* (on), *Decision context* Standard | Deep (Standard), and *Notify
 me when a session needs me* (on). A notification is taken back when the session stops needing you,
@@ -344,6 +348,12 @@ still arrive. Switching it back on creates a new ID, and if today already had a 
 first report waits for the next day. `AGENT_SESSIONS_ANALYTICS=0` turns it off for the whole server —
 the toggle is then disabled and says why.
 
+**In a white-label install** the report goes to the collector the brand names instead: its own Umami
+server (shown by host name on this page and in setup), under the brand's name, with the same three
+fields. A brand that names no collector sends nothing and the toggle says so. Your choice belongs to
+the collector you made it for: when the collector changes, the setting reads as not set and you are
+asked again, and saying yes creates a new install ID.
+
 ### Host · `system`
 
 The host's OS, platform, CPU and load, memory, disk, uptime and Python version.
@@ -407,6 +417,13 @@ not restarted. **Restore recommended** fills in defaults; save to apply them.
 
 The version, the licence, a link to the source code, a contact address and a way to support the
 project.
+
+**Services** lists what this deck reaches beyond the machine and who runs it: the Home Free relay,
+the plugin feed, the freshness service, updates and the changelog, the public gallery and usage
+analytics. Each row says whose service it is, its address, and for a white-label brand the trust
+file that signs what it serves, with that file's SHA-256 fingerprint. In a white-label install a
+service the brand doesn't name reads **Not available**: it never falls back to BattleLab's. When the
+brand's trust files could be changed by the account the deck runs as, a note says how to lock them.
 
 ::: tip A setting that appears not to save
 Preferences are written server-side immediately. If a panel appears to lose a value on remount, the

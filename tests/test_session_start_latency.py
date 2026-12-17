@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import sys
+import threading
 import time
 from pathlib import Path
 
@@ -141,21 +143,118 @@ def test_only_the_http_routes_skip_readiness():
         assert inspect.signature(fn).parameters["wait_ready"].default is True
 
 
-def test_the_lease_sweep_runs_at_most_once_a_minute(tmp_path, monkeypatch):
-    release = tmp_path / "releases" / "r1"
-    (release / native_state.LEASES).mkdir(parents=True)
-    (release / native_state.LEASES / ident()).write_text("")
+@pytest.fixture
+def installed_release(tmp_path, monkeypatch):
+    release = tmp_path / "install" / "releases" / "r1"
+    (release / "src").mkdir(parents=True)
+    (release / "src" / "install.sh").write_text("# honours native-leases\n")
+    (release.parent.parent / "current").symlink_to(release)
+    monkeypatch.setattr(native_runtime, "interpreter", lambda: (sys.executable, release))
+    monkeypatch.setattr(native_runtime, "_SWEPT_AT", None)
+    monkeypatch.setattr(native_runtime, "_SWEEP_THREAD", None)
+    return release
+
+
+def _join_sweep():
+    thread = native_runtime._SWEEP_THREAD
+    assert thread is not None
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+
+
+def test_the_lease_sweep_runs_at_most_once_a_minute(installed_release, monkeypatch):
+    release = installed_release
+    native_runtime._lease(release, ident())
     asked = []
     monkeypatch.setattr(native_runtime, "_proved_gone", lambda w: asked.append(w) or False)
-    monkeypatch.setattr(native_runtime, "_SWEPT_AT", None)
-    native_runtime._sweep_leases(release)
-    native_runtime._sweep_leases(release)  # inside the interval: no walk at all
+    native_runtime._schedule_lease_sweep(None)
+    assert native_runtime._SWEPT_AT is None
+    native_runtime._schedule_lease_sweep(release)
+    _join_sweep()
+    native_runtime._schedule_lease_sweep(release)  # inside the interval: no walk at all
+    _join_sweep()
     assert len(asked) == 1
     monkeypatch.setattr(native_runtime, "_SWEPT_AT", time.monotonic() - 61)
-    native_runtime._sweep_leases(release)
+    native_runtime._schedule_lease_sweep(release)
+    _join_sweep()
     assert len(asked) == 2
-    native_runtime._sweep_leases(None)  # no release to retain: nothing, and no throttle stamp
-    assert len(asked) == 2
+
+
+@pytest.mark.anyio
+async def test_a_stalled_lease_sweep_neither_delays_spawn_nor_queues_more_passes(
+    installed_release,
+    host,  # noqa: F811
+    project,  # noqa: F811
+    monkeypatch,
+):
+    release = installed_release
+    past = ident()
+    native_runtime._lease(release, past)
+    entered, finish = threading.Event(), threading.Event()
+    launch = host.launch
+
+    def prove(worker_id):
+        if worker_id == past:
+            entered.set()
+            finish.wait(15)
+        return False
+
+    def spawn(argv):
+        current = argv[argv.index("--worker-id") + 1]
+        assert (release / native_state.LEASES / current).exists()
+        # The real launch reached spawn with a sweep still blocked. Simulate ten more
+        # scheduling attempts after a minute without imposing a deadline on launch setup.
+        assert entered.wait(5)
+        first = native_runtime._SWEEP_THREAD
+        native_runtime._SWEPT_AT = time.monotonic() - 61
+        for _ in range(10):
+            native_runtime._schedule_lease_sweep(release)
+            assert native_runtime._SWEEP_THREAD is first and first.is_alive()
+        finish.set()
+        return launch(argv)
+
+    monkeypatch.setattr(native_runtime, "_proved_gone", prove)
+    monkeypatch.setattr(host, "launch", spawn)
+    try:
+        await runtime.create_session(ENGINES["codex"], str(project), operation_id=ident())
+    finally:
+        finish.set()
+        _join_sweep()
+    assert (release / native_state.LEASES / past).exists()
+
+
+def test_a_lease_sweep_thread_start_failure_does_not_fail_the_launch(
+    installed_release, monkeypatch
+):
+    def unavailable(self):
+        raise RuntimeError("no threads available")
+
+    with monkeypatch.context() as patches:
+        patches.setattr(threading.Thread, "start", unavailable)
+        native_runtime._schedule_lease_sweep(installed_release)
+    assert native_runtime._SWEEP_THREAD is None
+    assert native_runtime._SWEPT_AT is not None  # Stay throttled under pressure.
+
+
+def test_a_failed_lease_sweep_keeps_the_lease_and_can_run_again(installed_release, monkeypatch):
+    old = installed_release.parent / "r0"
+    old.mkdir()
+    worker = ident()
+    native_runtime._lease(old, worker)
+    lease = old / native_state.LEASES / worker
+
+    def fail(_worker):
+        raise RuntimeError("unit probe failed")
+
+    monkeypatch.setattr(native_runtime, "_proved_gone", fail)
+    native_runtime._schedule_lease_sweep(installed_release)
+    _join_sweep()
+    assert lease.exists()
+    monkeypatch.setattr(native_runtime, "_SWEPT_AT", time.monotonic() - 61)
+    monkeypatch.setattr(native_runtime, "_proved_gone", lambda w: w == worker)
+    native_runtime._schedule_lease_sweep(installed_release)
+    _join_sweep()
+    assert not lease.exists()
 
 
 # --- the routes return at launch -----------------------------------------------------------------

@@ -9,11 +9,32 @@
  *  or the hash is carried into the app's address bar: the shell reads no credential from the URL,
  *  but a stray credential-shaped parameter must never outlive the connect. */
 
-/** The public connect page's hosts: canonically battlelabos.com, and still battlelab.superstatus.io
- *  (plus its subdomains), which installs before the move printed. On these the page prefills and
+import { type PublicConnect, parsePublicConnect } from "./connectPublic";
+
+/** What this build of the connect page treats as public (#2551 W6, `connectPublic.ts`). A value
+ *  that does not parse failed the connect build already; if one reaches the page anyway (another
+ *  build that set the variables), nothing is public and no relay is prefilled: never BattleLab's. */
+export const PUBLIC_CONNECT: PublicConnect = (() => {
+  try {
+    return parsePublicConnect(
+      import.meta.env.VITE_CONNECT_PUBLIC_RELAY as string | undefined,
+      import.meta.env.VITE_CONNECT_PUBLIC_HOSTS as string | undefined,
+    );
+  } catch {
+    return { relay: "", hosts: [] };
+  }
+})();
+
+/** The public connect page's hosts: BattleLab's own build answers for battlelabos.com, and still
+ *  battlelab.superstatus.io (plus its subdomains), which installs before the move printed; a
+ *  partner's build answers for exactly the hosts it was built with. On these the page prefills and
  *  locks the public relay and restores a saved session with it. Exact names only: a look-alike such
  *  as `battlelabos.com.example` or `evilbattlelabos.com` is not public. */
-export function isPublicConnectHost(hostname: string): boolean {
+export function isPublicConnectHost(
+  hostname: string,
+  config: PublicConnect = PUBLIC_CONNECT,
+): boolean {
+  if (config.hosts) return config.hosts.includes(hostname.toLowerCase());
   return (
     hostname === "battlelabos.com" ||
     hostname === "battlelab.superstatus.io" ||

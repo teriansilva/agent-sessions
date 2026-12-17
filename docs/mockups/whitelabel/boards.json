@@ -364,5 +364,42 @@
     }
    ]
   ]
+ },
+ {
+  "id": "wl-services",
+  "title": "White-label edition · Settings → About → Services",
+  "sub": "#2551 W6 · re-pointed (Northwind service), off (never BattleLab's), the trust-file note, and a pack refused at start (doctor / installer / log)",
+  "rows": [
+   [
+    {
+     "file": "wl-services.html",
+     "query": "theme=dark",
+     "width": 1280,
+     "label": "DARK · DESKTOP 1280"
+    },
+    {
+     "file": "wl-services.html",
+     "query": "theme=dark",
+     "width": 390,
+     "label": "DARK · PHONE 390 · FOLDED IN 2 COLUMNS",
+     "split": 2
+    }
+   ],
+   [
+    {
+     "file": "wl-services.html",
+     "query": "theme=light",
+     "width": 1280,
+     "label": "LIGHT · DESKTOP 1280"
+    },
+    {
+     "file": "wl-services.html",
+     "query": "theme=light",
+     "width": 390,
+     "label": "LIGHT · PHONE 390 · FOLDED IN 2 COLUMNS",
+     "split": 2
+    }
+   ]
+  ]
  }
 ]

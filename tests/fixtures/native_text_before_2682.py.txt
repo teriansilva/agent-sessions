@@ -1,0 +1,86 @@
+# Plain-string projection helpers from src/agent_sessions/native_runtime.py at c48f3036,
+# identical to the ones before #1805. The frozen heartbeat projector reads the assembled
+# strings directly. Keep its text handling independent of the current projector (#2682).
+
+SNAPSHOT_TEXT = 200_000
+
+
+def _paragraph(text: str, block: str) -> str:
+    """Append one agent message to a reply, a blank line apart so Markdown keeps them apart."""
+    if not block.strip():
+        return text
+    if text and not text.endswith("\n\n"):
+        text += "\n\n"
+    return text + block
+
+
+def _keep(turn: dict, key: str, text: str) -> None:
+    """Store a reply's last SNAPSHOT_TEXT characters, counting what the cut dropped so a tool
+    call's place in the text (`_at`) still lines up after it. Message starts (`_starts`, raw
+    offsets, #1643) before the kept window are dropped and counted: the message the cut lands
+    inside loses its start, so the window is known to begin mid-message."""
+    cut = max(0, len(text) - SNAPSHOT_TEXT)
+    turn[f"{key}_cut"] = turn.get(f"{key}_cut", 0) + cut
+    turn[key] = text[cut:]
+    starts = turn.get(f"{key}_starts")
+    if cut and starts:
+        kept = [s for s in starts if s >= turn[f"{key}_cut"]]
+        turn[f"{key}_starts_cut"] = turn.get(f"{key}_starts_cut", 0) + len(starts) - len(kept)
+        turn[f"{key}_starts"] = kept
+
+
+def _append(turn: dict, key: str, block: str, *, continues: bool = False) -> None:
+    """Add agent text to ``key``: a new message a paragraph apart, or (``continues``) more of the
+    streamed message in progress. Records where each message starts (#1643), in raw offsets like
+    a tool's `_at`, so the fold and the newest-whole-messages slice can tell messages apart even
+    when one contains blank lines of its own."""
+    before = turn[key]
+    after = before + block if continues else _paragraph(before, block)
+    starts = turn.setdefault(f"{key}_starts", [])
+    if after != before and (not continues or not (starts or turn.get(f"{key}_starts_cut"))):
+        start = 0 if continues else len(after) - len(block)
+        starts.append(turn.get(f"{key}_cut", 0) + start)
+    _keep(turn, key, after)
+
+
+def _place_breaks(turn: dict, source: str) -> None:
+    """The shown reply's message starts (#1643) in its own coordinates, and what the kept window
+    already dropped: whole and partial messages (`reply_messages_cut`) and characters."""
+    cut = turn.get(f"{source}_cut", 0)
+    turn["reply_breaks"] = [s - cut for s in turn.get(f"{source}_starts", []) if s >= cut]
+    turn["reply_messages_cut"] = turn.get(f"{source}_starts_cut", 0)
+    turn["reply_chars_cut"] = cut
+
+
+def _place_tools(turn: dict, source: str) -> None:
+    """Each tool call's `at`: how many characters of the shown reply (kept from `source`) came
+    before it, so the activity reads in order between the agent's messages."""
+    for tool in turn["tools"]:
+        start = tool.pop("_at", {}).get(source, 0) - turn.get(f"{source}_cut", 0)
+        tool["at"] = min(max(start, 0), len(turn["reply"]))
+
+
+def _show_open(turn: dict, streaming: bool) -> None:
+    """The message an operator turn was streaming after its settled ones (#1727), handed to the
+    snapshot SEPARATELY (``reply_open``, its message starts in ``reply_open_breaks``): the snapshot
+    picks its window over the settled reply alone, exactly as before, and appends this after it,
+    so text still streaming never moves that window or the tool rows in it. Kept for a turn that
+    ended without settling it too (interrupted, failed, uncertain) or waits on an approval: the
+    words the operator watched arrive never vanish. ``stream`` only while it ``streaming``.
+
+    Not for a reply shown from the streamed text already (no settled block: the partial IS the
+    reply), nor for a turn that completed normally (its text settled)."""
+    text = turn["open"]
+    if (
+        turn["status"] == "done"
+        or "stream" in turn
+        or not text.strip()
+        or not (turn.get("reply_starts") or turn.get("reply_starts_cut"))
+    ):
+        return
+    cut = turn.get("open_cut", 0)
+    turn["reply_open"] = text
+    # In its own kept text's coordinates; a start the 200k window dropped is simply absent.
+    turn["reply_open_breaks"] = [s - cut for s in turn.get("open_starts", []) if s >= cut]
+    if streaming:
+        turn["stream"] = {"item": turn["open_item"]}

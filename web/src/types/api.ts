@@ -1226,6 +1226,11 @@ export interface AskSessionCard {
   decided_by?: "hq";
   /** A subagent's start (#2398): its spawn handle in its task ("sp-1"). */
   subagent?: string;
+  /** The model it starts on, as the agent lists it, when HQ picked one. Absent: the agent's
+   *  default. */
+  model?: string;
+  /** That model's effort level, when HQ picked one. Absent: the model's own. */
+  effort?: string;
 }
 
 /** Who drives a session, as a `GET /api/sessions` row carries it (#2398): HQ (and which task),
@@ -1975,6 +1980,8 @@ export interface SessionSearch {
 }
 
 export interface SessionsPage {
+  /** Present on a one-request Overview result. True when the 4,000-row cap hid a main session. */
+  overview_partial?: boolean;
   sessions: Session[];
   next_offset: number | null;
   total: number;
@@ -3326,6 +3333,8 @@ export interface HistoryPage {
 }
 
 export interface SessionsQuery {
+  /** Ask for Overview's bounded result on the first page of a pinned map walk. */
+  overview?: boolean;
   limit?: number;
   offset?: number;
   archived?: boolean;
@@ -4158,6 +4167,10 @@ export interface AnalyticsState {
   enabled: boolean;
   decided: boolean;
   available: boolean;
+  /** The brand's own collector's host (#2551 W6); null/absent: BattleLab's own Umami. */
+  collector_host?: string | null;
+  /** Why `available` is false: the server switched it off, or the brand names no collector. */
+  off?: "server" | "no_collector" | null;
 }
 
 // ---- API agents (#1209): conversations BattleLab holds itself -----------------------------------

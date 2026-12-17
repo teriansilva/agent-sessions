@@ -1041,7 +1041,7 @@ def _run_states(runs: list[dict]) -> dict[str, dict]:
     if not ids:
         return {}
     try:
-        open_ids = {r["id"] for r in automations_store.runs_to_close()}
+        open_ids = {r["id"] for r in automations_store.runs_to_close(run_ids=ids)}
         steps = automations_store.run_steps(ids, _STATE_STEPS)
         stops = store.stop_details(ids)
     except Exception:  # noqa: BLE001 — a result line is never worth failing the list over
@@ -1194,9 +1194,9 @@ def list_all() -> dict:
     run waits on comes from three batched reads, `_run_states`)."""
     now = time.time()
     wfs = store.list_installed()
-    rows = {r["id"]: r for r in automations_store.list_all()}
-    aids = [w["automation_id"] for w in wfs if w["automation_id"] in rows]
-    runs = automations_store.last_runs(aids)
+    aids = [w["automation_id"] for w in wfs if w["automation_id"]]
+    rows = {r["id"]: r for r in automations_store.list_all(aids=aids)}
+    runs = automations_store.last_runs(list(rows))
     keys = [r["session_key"] for r in runs.values() if r["session_key"]]
     notes, arts = _notes(), _artifacts_by_session(keys)
     states = _run_states(list(runs.values()))

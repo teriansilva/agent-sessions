@@ -30,7 +30,7 @@ import re
 import time
 from pathlib import Path
 
-from . import atomicjson, prompts, pulse, review
+from . import aitasks, atomicjson, prompts, pulse, review
 
 CACHE_VERSION = 1
 SESSIONS_MAX = 40  # sessions offered to the model, most recent first
@@ -282,6 +282,7 @@ def read(
     )
 
 
+@aitasks.background
 async def generate(cards: list[dict], *, window_days: int, now: float | None = None) -> dict:
     """Write a fresh ``ai`` recap for the window (one completion) and return what `read` would.
 

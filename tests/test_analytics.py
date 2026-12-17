@@ -134,7 +134,14 @@ def test_install_id_is_random_uuid4_and_not_returned_by_the_public_view(umami):
     prefs.set_analytics_consent(True)
     iid = prefs.analytics_state()["install_id"]
     assert re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", iid)
-    assert set(analytics.public_state()) == {"enabled", "decided", "available"}
+    # The id is never part of it; W6 added only where reports go and why they're off.
+    assert set(analytics.public_state()) == {
+        "enabled",
+        "decided",
+        "available",
+        "collector_host",
+        "off",
+    }
 
 
 # ---- the daily budget -----------------------------------------------------------------------
@@ -370,6 +377,8 @@ def test_config_carries_the_public_state_only(auth_cfg, umami):
         "enabled": False,
         "decided": False,
         "available": True,
+        "collector_host": None,
+        "off": None,
     }
 
 
@@ -388,7 +397,15 @@ def test_consent_write_accepts_only_json_booleans(auth_cfg, umami):
 
     r = c.post("/api/prefs", json={"analytics_consent": False}, headers=hdr)
     assert r.status_code == 200
-    assert r.json() == {"analytics": {"enabled": False, "decided": True, "available": True}}
+    assert r.json() == {
+        "analytics": {
+            "enabled": False,
+            "decided": True,
+            "available": True,
+            "collector_host": None,
+            "off": None,
+        }
+    }
 
 
 def test_consent_write_is_csrf_guarded(auth_cfg, umami):

@@ -133,6 +133,13 @@ def parse(data: bytes, *, now: int | None = None, historical: bool = False) -> S
     )
 
 
+def _signers() -> Path:
+    """The pinned ``freshness-signers``, or the brand's own (#2551 W6, ``publisher.signers``)."""
+    from .. import publisher
+
+    return publisher.signers("freshness-signers", SIGNERS)
+
+
 def verify(data: bytes, signature: bytes) -> None:
     if not data or len(data) > MAX_STATEMENT_BYTES or not 0 < len(signature) <= 16384:
         raise FreshnessError("invalid freshness signature or statement size")
@@ -145,7 +152,7 @@ def verify(data: bytes, signature: bytes) -> None:
                 "-Y",
                 "verify",
                 "-f",
-                str(SIGNERS),
+                str(_signers()),
                 "-I",
                 PRINCIPAL,
                 "-n",

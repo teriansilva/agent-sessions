@@ -23,12 +23,50 @@ deregisters and still records its (failed) last-run.
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
+from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from itertools import count
+from typing import Any, ParamSpec, TypeVar
 
-__all__ = ["AlreadyRunning", "track", "single_flight", "snapshot", "is_running", "reset"]
+__all__ = [
+    "AlreadyRunning",
+    "track",
+    "single_flight",
+    "snapshot",
+    "is_running",
+    "reset",
+    "background",
+    "is_background",
+]
+
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+_BACKGROUND: ContextVar[bool] = ContextVar("ai_task_background", default=False)
+
+
+def background(func: Callable[_P, Awaitable[_T]]) -> Callable[_P, Coroutine[Any, Any, _T]]:
+    """Mark automatic work for contention metrics (#2483). Manual calls to shared
+    model helpers stay interactive. Nested calls restore the enclosing context on exit.
+    """
+
+    @functools.wraps(func)
+    async def wrapped(*args: _P.args, **kwargs: _P.kwargs) -> _T:
+        token = _BACKGROUND.set(True)
+        try:
+            return await func(*args, **kwargs)
+        finally:
+            _BACKGROUND.reset(token)
+
+    return wrapped
+
+
+def is_background() -> bool:
+    return _BACKGROUND.get()
 
 
 class AlreadyRunning(Exception):
