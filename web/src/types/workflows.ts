@@ -67,6 +67,8 @@ export interface WorkflowPreview {
   /** Where its own files go inside a chosen folder (relative to it); null in its own project. */
   files?: string | null;
   lines?: string[];
+  /** The item's specialist (#2653): part of this setup or not, and why not. Absent: it has none. */
+  specialist?: { title: string; state: "new" | "reused" | "off" | "unavailable"; why?: string };
   bound_digest?: string;
 }
 

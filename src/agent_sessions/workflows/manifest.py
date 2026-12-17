@@ -89,6 +89,7 @@ _TOP = frozenset(
         "unattended_tools",
         "questions",
         "limits",
+        "specialist",
     }
 )
 _TOP_REQUIRED = frozenset(
@@ -96,6 +97,13 @@ _TOP_REQUIRED = frozenset(
 )
 _QUESTION = frozenset({"name", "type", "label", "hint", "required", "default", "choices"})
 _QUESTION_REQUIRED = frozenset({"name", "type", "label"})
+#: The optional specialist block (#2653): the role a run works as, and the bundled skills it brings.
+#: It never names an agent or a model: those are the operator's, picked at setup.
+_SPECIALIST = frozenset({"title", "summary", "skills", "capacity"})
+_SPECIALIST_REQUIRED = frozenset({"title", "summary"})
+SPECIALIST_SKILLS_MAX = 3
+SKILL_MAX_BYTES = 16 * 1024
+SKILL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 _LIMITS = frozenset({"max_runs_per_day", "pause_after_failures", "max_run_minutes"})
 
 LIMIT_DEFAULTS = {"max_runs_per_day": 24, "pause_after_failures": 3, "max_run_minutes": 30}
@@ -155,6 +163,8 @@ class Definition:
     limits: dict
     instructions: str
     digest: str
+    #: ``{title, summary, capacity, skills: ((id, SKILL.md text), ...)}`` or None (#2653).
+    specialist: dict | None = None
 
     def public(self) -> dict:
         return {
@@ -262,6 +272,45 @@ def _limits(raw: object) -> dict:
     return out
 
 
+def _specialist(raw: object, skills: dict[str, bytes] | None) -> dict | None:
+    """The definition's specialist block. Every skill it names is a file shipped beside the
+    definition (``skills``: id -> the bytes of its SKILL.md); a definition can never point at a
+    skill it does not carry."""
+    if raw is None:
+        return None
+    t = _fields(raw, "specialist", _SPECIALIST, _SPECIALIST_REQUIRED)
+    ids = t.get("skills", [])
+    if not isinstance(ids, list) or len(ids) > SPECIALIST_SKILLS_MAX or len(set(ids)) != len(ids):
+        raise ManifestError(
+            f"specialist.skills must list at most {SPECIALIST_SKILLS_MAX} distinct skills"
+        )
+    carried = []
+    for sid in ids:
+        if not isinstance(sid, str) or not SKILL_ID_RE.fullmatch(sid):
+            raise ManifestError("specialist.skills must be lowercase skill ids")
+        data = (skills or {}).get(sid)
+        if data is None:
+            raise ManifestError(f"the skill {sid!r} is not shipped with this definition")
+        if len(data) > SKILL_MAX_BYTES:
+            raise ManifestError(f"the skill {sid!r} is too large")
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ManifestError(f"the skill {sid!r} is not UTF-8 text") from None
+        if not text.strip():
+            raise ManifestError(f"the skill {sid!r} is empty")
+        carried.append((sid, text))
+    capacity = t.get("capacity", 1)
+    if not isinstance(capacity, int) or isinstance(capacity, bool) or not 1 <= capacity <= 4:
+        raise ManifestError("specialist.capacity must be a whole number from 1 to 4")
+    return {
+        "title": _text(t["title"], "specialist.title", TITLE_MAX),
+        "summary": _text(t["summary"], "specialist.summary", SUMMARY_MAX),
+        "capacity": capacity,
+        "skills": tuple(carried),
+    }
+
+
 def _instructions(data: bytes, questions: tuple[Question, ...]) -> str:
     if len(data) > INSTRUCTIONS_MAX_BYTES:
         raise ManifestError("the instructions are too large")
@@ -284,8 +333,15 @@ def _instructions(data: bytes, questions: tuple[Question, ...]) -> str:
     return text.strip() + "\n"
 
 
-def parse(data: bytes, instructions: bytes, *, is_bundled: bool = False) -> Definition:
-    """Definition bytes → `Definition`, or `ManifestError`."""
+def parse(
+    data: bytes,
+    instructions: bytes,
+    *,
+    is_bundled: bool = False,
+    skills: dict[str, bytes] | None = None,
+) -> Definition:
+    """Definition bytes → `Definition`, or `ManifestError`. ``skills`` are the skill files
+    shipped beside the definition, by id."""
     if len(data) > MANIFEST_MAX_BYTES:
         raise ManifestError("the definition is too large")
     try:
@@ -324,7 +380,12 @@ def parse(data: bytes, instructions: bytes, *, is_bundled: bool = False) -> Defi
         # Running with permission prompts off is a grant only a bundled, reviewed definition may
         # ask for, and only once the operator approved it for that definition (#2604).
         raise ManifestError("unattended_tools is not available to this definition")
+    specialist = _specialist(d.get("specialist"), skills)
+    carried = hashlib.sha256()
+    for sid, text in (specialist or {}).get("skills", ()):
+        carried.update(b"\0" + sid.encode() + b"\0" + text.encode("utf-8"))
     return Definition(
+        specialist=specialist,
         id=wid,
         title=_text(d["title"], "title", TITLE_MAX),
         summary=_text(d["summary"], "summary", SUMMARY_MAX),
@@ -337,7 +398,11 @@ def parse(data: bytes, instructions: bytes, *, is_bundled: bool = False) -> Defi
         questions=questions,
         limits=_limits(d.get("limits", {})),
         instructions=_instructions(instructions, questions),
-        digest=hashlib.sha256(data + b"\0" + instructions).hexdigest()[:32],
+        # The skills join the digest only when there are any, so a definition without a
+        # specialist keeps the digest it always had.
+        digest=hashlib.sha256(
+            data + b"\0" + instructions + (carried.digest() if specialist else b"")
+        ).hexdigest()[:32],
     )
 
 
@@ -356,11 +421,24 @@ def _bundled() -> tuple[Definition, ...]:
         if not entry.name.endswith(".toml"):
             continue
         text = root.joinpath(entry.name[: -len(".toml")] + ".md")
-        d = parse(entry.read_bytes(), text.read_bytes(), is_bundled=True)
+        d = parse(entry.read_bytes(), text.read_bytes(), is_bundled=True, skills=_skills(root))
         if f"{d.id}.toml" != entry.name or any(o.id == d.id for o in out):
             raise ManifestError(f"bundled definition {entry.name} is misnamed or duplicated")
         out.append(d)
     return tuple(out)
+
+
+def _skills(root) -> dict[str, bytes]:
+    """The skills shipped with the bundled definitions: ``first_party/skills/<id>/SKILL.md``."""
+    out: dict[str, bytes] = {}
+    folder = root.joinpath("skills")
+    if not folder.is_dir():
+        return out
+    for entry in sorted(folder.iterdir(), key=lambda e: e.name):
+        skill = entry.joinpath("SKILL.md")
+        if entry.is_dir() and skill.is_file():
+            out[entry.name] = skill.read_bytes()
+    return out
 
 
 def get(definition_id: object) -> Definition | None:

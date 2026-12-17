@@ -764,7 +764,7 @@ def test_a_schema_1_store_gains_the_notice_column_and_announces_nothing_old(tmp_
     assert [s["run_id"] for s in store.unnoticed_stops(now=12.0)] == ["r1"]
     assert store.mark_stop_noticed("r1") and not store.mark_stop_noticed("r1")
     con = sqlite3.connect(db)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 2
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION >= 2
     con.close()
     store.reset_schema_cache_for_test()
 

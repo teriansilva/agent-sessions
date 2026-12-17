@@ -94,6 +94,27 @@ test("in formatted text the caret rides inside the last block, after its last wo
   expect(items[0].querySelector(".nj-caret")).toBeNull();
 });
 
+test("a streamed answer's markdown link stays literal until it closes, then is an anchor (#2685)", () => {
+  motion(false);
+  const head = "See [BattleLab for Windows (#2078)]";
+  const whole = `${head}(https://forge.example/agent-sessions/issues/2078)`;
+  const { rerender } = render(
+    <RevealText text={head} testId="t" markup={blockMarkup} instant streaming />,
+  );
+  const el = screen.getByTestId("t");
+  // Mid-link there is no half-open <a> — the characters are the text.
+  expect(el.querySelector("a")).toBeNull();
+  expect(el).toHaveTextContent(head);
+  rerender(<RevealText text={whole} testId="t" markup={blockMarkup} instant streaming />);
+  const a = el.querySelector("a");
+  expect(a).toHaveTextContent("BattleLab for Windows (#2078)");
+  expect(a).toHaveAttribute(
+    "href",
+    "https://forge.example/agent-sessions/issues/2078",
+  );
+  expect(a).toHaveAttribute("rel", "noopener noreferrer");
+});
+
 test("a working turn shows the caret at the end; it goes when the turn settles", () => {
   motion(false);
   const { rerender } = render(<RevealText text={TEXT} testId="t" instant streaming />);

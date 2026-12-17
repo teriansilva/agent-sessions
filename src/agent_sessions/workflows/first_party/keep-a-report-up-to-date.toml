@@ -28,6 +28,13 @@ type = "text"
 label = "Anything to focus on?"
 hint = "Optional."
 
+# The role a run works as (#2653). Setup creates it in Library -> Specialists on the agent the
+# operator picks, or reuses the one an earlier setup made. Its skill is the file under skills/.
+[specialist]
+title = "Researcher"
+summary = "Researches a question on the web in steps, cross-checks sources and reports findings with every fact cited."
+skills = ["research-with-citations"]
+
 [limits]
 max_runs_per_day = 4
 pause_after_failures = 3

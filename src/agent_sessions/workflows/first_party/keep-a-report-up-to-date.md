@@ -5,6 +5,10 @@ The report is about: {{topic}}
 
 Focus on: {{focus}}
 
+When you carry a research skill, follow its method for searching, cross-checking and citing.
+This task's files take the place of the ones the skill names: where the skill says to write under
+`research/`, write in this folder instead, as the steps below say.
+
 What to do on every run:
 
 1. Read `report.md` and `sources.md` in this folder when they exist. They are the previous

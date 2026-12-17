@@ -3833,13 +3833,15 @@ async def _handoff_files(turn: _Turn, args: dict, agent: dict, api: bool) -> lis
         raise _ToolRefused(str(e), e.code) from None
 
 
-def _session_model(turn: _Turn, args: dict, agent: dict, specialist: dict | None) -> dict:
-    """The model and effort level a plain session card starts on: ``model_index`` and
+def _session_model(turn: _Turn, args: dict, agent: dict, specialist: dict | None) -> dict | None:
+    """The model and effort level HQ named for a plain session card: ``model_index`` and
     ``effort_index`` from `list_agent_models` for that agent in THIS turn, as a specialist card
-    names them (#1938). ``{}`` for the agent's own default; otherwise ``model`` (a listed id) and,
-    when picked, ``effort`` (a level that model lists). A specialist pins its own, so naming
-    either with one is refused. Both are checked again by the launch against the agent's list
-    then (`model_choice.select` / `select_api_choice`)."""
+    names them (#1938). ``None`` when HQ named no model (the card then starts from the New
+    session form's preselection, `ask_proposals.default_model`); ``{}`` for the agent's own
+    default named explicitly (index 0); otherwise ``model`` (a listed id) and, when picked,
+    ``effort`` (a level that model lists). A specialist pins its own, so naming either with one
+    is refused. Both are checked again by the launch against the agent's list then
+    (`model_choice.select` / `select_api_choice`)."""
     from . import ask_library, ask_specialists, model_choice
 
     model_index, effort_index = args.get("model_index"), args.get("effort_index")
@@ -3850,7 +3852,7 @@ def _session_model(turn: _Turn, args: dict, agent: dict, specialist: dict | None
                 "list_agent_models too",
                 "bad_arguments",
             )
-        return {}
+        return None
     if specialist is not None:
         raise _ToolRefused(
             f"refused: {specialist['title']} runs on its own pinned model and effort — leave "
@@ -3980,9 +3982,16 @@ async def _session_entry(turn: _Turn, args: dict, *, subagent: bool = False) -> 
         shown_agent = f"{agent['name']} · {specialist['title']} v{specialist['version']}"
         entry["agent"] = shown_agent
     else:
-        # The model and effort level HQ picked (`_session_model`): own fields, shown on the card
-        # as they are, never inside the agent's text (a dated model id reads as a credential to
-        # the text guard). The tap starts exactly these; the launch re-validates both.
+        if choice is None:
+            # HQ named no model: the card starts where the New session form would, from the
+            # project's own model for this agent, else the operator's defaults for it, and only
+            # while the agent still lists it (`ask_proposals.default_model`). The card shows it.
+            choice = await asyncio.to_thread(
+                ask_proposals.default_model, project["id"], agent["id"]
+            )
+        # The model and effort level the card starts on: own fields, shown on the card as they
+        # are, never inside the agent's text (a dated model id reads as a credential to the text
+        # guard). The tap starts exactly these; the launch re-validates both.
         entry.update(choice)
     card = {
         "type": "proposal",
@@ -4035,6 +4044,11 @@ async def _propose_session(turn: _Turn, args: dict) -> tuple[dict, dict]:
     pid = await _write_session_card(turn, entry, card)
     said = await _files_said(entry.get("files"))
     said.update({k: entry[k] for k in ("model", "effort") if entry.get(k)})
+    if entry.get("model") and args.get("model_index") is None:
+        said["model_note"] = (
+            "You named no model, so the card starts on the New session form's preselection "
+            "for this project and agent. Say so; give model_index 0 for the agent's own default."
+        )
     acted = await _maybe_act(turn, pid, "Start a session")
     if acted is not None:
         return acted[0] | {
@@ -4098,7 +4112,8 @@ _SESSION_MODEL_PROPS = {
     "model_index": {
         "type": "integer",
         "description": "with engine_index only: the model, by the index list_agent_models "
-        "returned for that agent in this turn (0 or left out: the agent's default)",
+        "returned for that agent in this turn (0: the agent's own default; left out: the model "
+        "the New session form would preselect for this project and agent)",
     },
     "effort_index": {
         "type": "integer",

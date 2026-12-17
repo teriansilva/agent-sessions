@@ -1574,3 +1574,315 @@ async def test_an_unreadable_template_library_leaves_the_setup_unfinished_with_t
     monkeypatch.setattr(tstore, "create_template", refuse)
     out = await _install(run_now=False)
     assert out["state"] == "partial" and "newer BattleLab" in out["error"]
+
+
+# ---- the specialist and its skill as blocks (#2653 A2) ------------------------------------------
+
+SKILL = "research-with-citations"
+
+
+@pytest.fixture
+def carries(monkeypatch):
+    """The picked agent can hold a specialist (no agent binary exists on the test host)."""
+    from agent_sessions import engines
+
+    monkeypatch.setattr(engines.registry, "can_start", lambda prov: prov is not None)
+
+
+def _pool() -> list[dict]:
+    from agent_sessions import specialists_store
+
+    return specialists_store.list_all()
+
+
+def _skill(sid=SKILL) -> dict:
+    from agent_sessions.gallery import skills
+
+    return next(s for s in skills.listing()["skills"] if s["id"] == sid)
+
+
+def _kinds(blocks) -> list[str]:
+    return [b["kind"] for b in blocks]
+
+
+def test_a_specialist_block_is_a_closed_table_and_names_only_skills_it_ships():
+    head, _, tail = _TOML.partition(b"[[questions]]")
+    block = b'[specialist]\ntitle = "Scout"\nsummary = "Looks."\nskills = ["look"]\n'
+    plain = manifest.parse(_TOML, _MD)
+    assert plain.specialist is None
+    # A definition without the block keeps the digest it always had.
+    import hashlib
+
+    assert plain.digest == hashlib.sha256(_TOML + b"\0" + _MD).hexdigest()[:32]
+    got = manifest.parse(_TOML + block, _MD, skills={"look": b"# Look\n"})
+    assert got.specialist == {
+        "title": "Scout",
+        "summary": "Looks.",
+        "capacity": 1,
+        "skills": (("look", "# Look\n"),),
+    }
+    other = manifest.parse(_TOML + block, _MD, skills={"look": b"# Look harder\n"})
+    assert other.digest != got.digest  # the skill's text is part of what the item is
+    shipped = {"look": b"# Look\n"}
+    for bad, have, needle in (
+        (block, {}, "not shipped"),
+        (block.replace(b'skills = ["look"]', b'engine = "x"'), shipped, "unknown field 'engine'"),
+        (block.replace(b'skills = ["look"]', b'command = "x"'), shipped, "carries no code"),
+        (block.replace(b'"look"', b'"../look"'), shipped, "lowercase skill ids"),
+        (block + b"capacity = 9\n", shipped, "capacity"),
+        (block, {"look": b"  \n"}, "is empty"),
+    ):
+        with pytest.raises(manifest.ManifestError, match=needle):
+            manifest.parse(_TOML + bad, _MD, skills=have)
+    del head, tail
+
+
+def test_the_bundled_research_skill_is_the_one_the_guide_prints():
+    import re
+    from pathlib import Path
+
+    guide = (Path(__file__).parents[1] / "docs/site/guide/web-research.md").read_text()
+    printed = re.search(rf"### `{SKILL}`\n\n````markdown\n(.*?)````", guide, re.S).group(1)
+    spec = manifest.get(REPORT).specialist
+    assert spec["title"] == "Researcher" and dict(spec["skills"]) == {SKILL: printed}
+    assert manifest.get(PRICE).specialist is None  # nothing else fits it: automation + template
+
+
+@pytest.mark.anyio
+async def test_the_report_sets_up_its_specialist_and_skill_as_ordinary_objects(world, carries):
+    pv = install.preview(_req(REPORT))
+    assert pv["specialist"] == {"title": "Researcher", "state": "new"}
+    assert _kinds(pv["blocks"]) == ["automation", "template", "specialist", "skill", "project"]
+    assert all(b["new"] for b in pv["blocks"])
+    assert "Create the specialist “Researcher” in your Library, on this agent." in pv["lines"]
+    assert f"Add the skill {SKILL} to your Library." in pv["lines"]
+    assert _pool() == [] and store.list_installed() == []  # a preview writes nothing
+
+    out = await _install(definition=REPORT)
+    assert out["state"] == "ready", out
+    (spec,) = _pool()
+    assert spec["id"] == install.specialist_id(REPORT, ENGINE) and not spec["archived"]
+    cur = spec["current"]
+    assert (cur["title"], cur["engine"], cur["version"]) == ("Researcher", ENGINE, 1)
+    assert cur["skills"] == [{"id": SKILL, "revision": _skill()["revision"]}]
+    (row,) = _automations()
+    # Enabled under the scope the preview predicted before the specialist existed.
+    assert row["enabled"] and not row["needs_reapproval"]
+    assert row["config"]["action"]["specialist"] == {"specialist_id": spec["id"], "version": 1}
+    steps = {p["step"]: p["state"] for p in out["parts"]}
+    assert steps["skill"] == steps["specialist"] == "done"
+    from agent_sessions import automation_blocks
+
+    blocks = automation_blocks.blocks_of(row)
+    assert [(b["kind"], b["id"]) for b in blocks if b["kind"] in ("specialist", "skill")] == [
+        ("specialist", spec["id"]),
+        ("skill", SKILL),
+    ]
+
+
+@pytest.mark.anyio
+async def test_a_skill_id_the_library_holds_is_used_unchanged_never_overwritten(world, carries):
+    from agent_sessions.gallery import library
+
+    library.create_skill(SKILL, {"SKILL.md": "# Mine\n\nMy own method.\n"})
+    mine = _skill()["revision"]
+    pv = install.preview(_req(REPORT))
+    assert f"Use the skill {SKILL} already in your Library, unchanged." in pv["lines"]
+    skill = next(b for b in pv["blocks"] if b["kind"] == "skill")
+    assert skill["new"] is False
+    out = await _install(definition=REPORT)
+    assert out["state"] == "ready", out
+    assert _skill()["revision"] == mine
+    assert _pool()[0]["current"]["skills"] == [{"id": SKILL, "revision": mine}]
+
+
+@pytest.mark.anyio
+async def test_a_skill_that_appears_after_the_preview_voids_the_confirmation(world, carries):
+    """Review 9895: the confirmation binds the content each skill is used at. A preview that said
+    "Add the skill" is not a yes to somebody else's skill under that id."""
+    from agent_sessions.gallery import library
+
+    body = _req(REPORT)
+    pv = install.preview(body)
+    assert f"Add the skill {SKILL} to your Library." in pv["lines"]
+    library.create_skill(SKILL, {"SKILL.md": "# Mine\n\nMy own method.\n"})
+    with pytest.raises(install.WorkflowError) as e:
+        await install.install(
+            {**body, "consent": True, "bound_digest": pv["bound_digest"]}, registry=None
+        )
+    assert e.value.status == 409
+    fresh = e.value.extra["preview"]
+    assert fresh["bound_digest"] != pv["bound_digest"]
+    assert f"Use the skill {SKILL} already in your Library, unchanged." in fresh["lines"]
+    assert _pool() == [] and _automations() == [] and store.list_installed() == []
+
+
+@pytest.mark.anyio
+async def test_the_same_skill_content_keeps_the_confirmation(world, carries):
+    """Content is what is bound, so the install's own retry (which finds the skill it added)
+    and an identical copy both stand."""
+    from agent_sessions.gallery import library
+
+    body = _req(REPORT)
+    pv = install.preview(body)
+    defn = install.manifest.get(REPORT)
+    library.create_skill(SKILL, {"SKILL.md": dict(defn.specialist["skills"])[SKILL]})
+    assert install.preview(body)["bound_digest"] == pv["bound_digest"]
+    out = await install.install(
+        {**body, "consent": True, "bound_digest": pv["bound_digest"]}, registry=None
+    )
+    assert out["state"] == "ready", out
+
+
+@pytest.mark.anyio
+async def test_a_skill_swapped_during_the_install_is_refused_before_the_specialist(
+    world, carries, monkeypatch
+):
+    """Between the confirmation and the specialist: an id that appears with other content is not
+    adopted. The install stops with its reason and nothing is enabled."""
+    from agent_sessions.gallery import library
+
+    def raced(skill_id, _text):
+        library.create_skill(skill_id, {"SKILL.md": "# Mine\n\nMy own method.\n"})
+
+    monkeypatch.setattr(install, "_create_skill", raced)
+    out = await _install(definition=REPORT)
+    assert out["state"] == "partial" and "changed since you confirmed" in out["error"], out
+    assert _pool() == []
+    assert not any(r["enabled"] for r in _automations())
+
+
+@pytest.mark.anyio
+async def test_a_setup_that_loses_the_create_checks_the_specialist_it_adopts(
+    world, carries, monkeypatch
+):
+    """Review 9906: another setup of the item wins the specialist's id with a different skill
+    revision while this one is about to create it. Losing the create is not a yes to that one."""
+    from agent_sessions import specialists_store as sstore
+
+    real_create = sstore.create
+
+    def lost(draft, *, sid):
+        # The winner: the same id, pinning other skill content.
+        other = {**draft, "skills": [{**k, "revision": "0" * 64} for k in draft["skills"]]}
+        real_create(other, sid=sid)
+        return real_create(draft, sid=sid)  # this one's own create: 409
+
+    monkeypatch.setattr(sstore, "create", lost)
+    out = await _install(definition=REPORT)
+    assert out["state"] == "partial" and "changed since you confirmed" in out["error"], out
+    assert not any(r["enabled"] for r in _automations())
+
+
+@pytest.mark.anyio
+async def test_a_second_setup_of_the_item_uses_the_specialist_the_first_made(world, carries):
+    await _install(definition=REPORT)
+    pv = install.preview(_req(REPORT, rid="req-00000002"))
+    assert pv["specialist"]["state"] == "reused"
+    assert "Use your specialist “Researcher” (version 1) as it is now." in pv["lines"]
+    assert [b["new"] for b in pv["blocks"] if b["kind"] in ("specialist", "skill")] == [False] * 2
+    out = await _install(definition=REPORT, rid="req-00000002")
+    assert out["state"] == "ready", out
+    assert len(_pool()) == 1 and len(_automations()) == 2
+    assert {p["step"]: p["state"] for p in out["parts"]}["skill"] == "skipped"
+
+
+@pytest.mark.anyio
+async def test_an_agent_that_cannot_carry_it_gets_the_item_without_and_is_told(world):
+    # No `carries`: the picked agent cannot start a specialist here.
+    pv = install.preview(_req(REPORT))
+    assert pv["specialist"]["state"] == "unavailable" and pv["specialist"]["why"]
+    assert any(ln.startswith("Set up without the specialist “Researcher”: ") for ln in pv["lines"])
+    assert _kinds(pv["blocks"]) == ["automation", "template", "project"]
+    out = await _install(definition=REPORT)
+    assert out["state"] == "ready", out
+    assert _pool() == [] and "specialist" not in _automations()[0]["config"]["action"]
+    assert not {"skill", "specialist"} & {p["step"] for p in out["parts"]}
+
+
+@pytest.mark.anyio
+async def test_the_operator_can_take_the_item_without_its_specialist(world, carries):
+    pv = install.preview(_req(REPORT, specialist=False))
+    assert pv["specialist"] == {"title": "Researcher", "state": "off"}
+    assert "Set up without the specialist “Researcher”, as you chose." in pv["lines"]
+    assert pv["bound_digest"] != install.preview(_req(REPORT))["bound_digest"]
+    out = await _install(definition=REPORT, specialist=False)
+    assert out["state"] == "ready" and _pool() == []
+    with pytest.raises(install.WorkflowError, match="true or false"):
+        install.preview(_req(REPORT, specialist="yes"))
+
+
+@pytest.mark.anyio
+async def test_an_archived_specialist_is_not_revived_by_a_setup(world, carries):
+    from agent_sessions import specialists_store
+
+    await _install(definition=REPORT)
+    (spec,) = _pool()
+    specialists_store.set_archived(spec["id"], True, expect_revision=spec["revision"])
+    pv = install.preview(_req(REPORT, rid="req-00000002"))
+    assert pv["specialist"]["state"] == "unavailable" and "archived" in pv["specialist"]["why"]
+    out = await _install(definition=REPORT, rid="req-00000002")
+    assert out["state"] == "ready", out
+    assert _pool()[0]["archived"] and len(_pool()) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("point", ["skill:created", "specialist:created"])
+async def test_a_crash_after_the_skill_or_the_specialist_adopts_it(
+    world, carries, monkeypatch, point
+):
+    def crash(name):
+        if name == point:
+            raise _Crash()
+
+    monkeypatch.setattr(install, "_crash_point", crash)
+    with pytest.raises(_Crash):
+        await _install(definition=REPORT)
+    (wf,) = store.list_installed()
+    assert wf["state"] == "installing" and wf["specialist"]
+    monkeypatch.setattr(install, "_crash_point", lambda _n: None)
+    out = await install.continue_install(wf["id"], None)
+    assert out["state"] == "ready", out
+    assert len(_pool()) == 1 and len(_automations()) == 1
+    assert _automations()[0]["config"]["action"]["specialist"]["specialist_id"] == wf["specialist"]
+    assert _skill()["id"] == SKILL
+
+
+@pytest.mark.anyio
+async def test_changing_an_answer_keeps_the_specialist_the_automation_runs_as(world, carries):
+    out = await _install(definition=REPORT)
+    before = _automations()[0]["config"]["action"]["specialist"]
+    body = {"answers": {"topic": "Open speech models", "when": "daily 06:30"}}
+    pv = install.preview_change(out["id"], body)
+    install.change(out["id"], {**body, "consent": True, "bound_digest": pv["bound_digest"]})
+    (row,) = _automations()
+    assert row["config"]["action"]["specialist"] == before
+    assert row["config"]["action"]["message"]["values"] == {"topic": "Open speech models"}
+    assert row["enabled"] and not row["needs_reapproval"]
+
+
+def test_a_store_from_before_the_specialist_column_reads_every_install_as_without(tmp_path):
+    import sqlite3
+
+    with pytest.raises(store.NotFound):
+        store.get("nope")  # creates the store at the current schema
+    con = sqlite3.connect(store.db_path())
+    con.execute("ALTER TABLE workflows DROP COLUMN specialist")
+    con.execute(
+        "INSERT INTO workflows (id, request_id, inputs_digest, definition_id, definition_digest,"
+        " title, answers, instructions, engine, limits, state, root, folder, created_at,"
+        " updated_at) VALUES ('w1','r1','d','x','d','X','{}','','e','{}','installing','','/f',1,1)"
+    )
+    con.execute("PRAGMA user_version=2")
+    con.commit()
+    con.close()
+    store.reset_schema_cache_for_test()
+    assert store.get("w1")["specialist"] == ""
+    assert store.SCHEMA_VERSION >= 3
+    # The file as it was is kept beside it, so going back is a restore of that copy.
+    (kept,) = store.db_path().parent.glob(store.db_path().name + ".bak-v2-*")
+    old = sqlite3.connect(kept)
+    assert old.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert [r[0] for r in old.execute("SELECT id FROM workflows")] == ["w1"]
+    assert "specialist" not in [r[1] for r in old.execute("PRAGMA table_info(workflows)")]
+    old.close()

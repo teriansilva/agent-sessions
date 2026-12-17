@@ -40,7 +40,7 @@ test("a tail-capped message that opens mid-sentence is a plain paragraph", () =>
   );
 });
 
-test("links, images and raw HTML stay literal text — no html sink (#1168)", () => {
+test("unsafe-scheme links, images and raw HTML stay literal text — no html sink (#1168)", () => {
   const out = html(
     '- [click](javascript:alert(1)) ![x](y) <img src=x onerror="1"><script>1</script>',
   );
@@ -48,6 +48,15 @@ test("links, images and raw HTML stay literal text — no html sink (#1168)", ()
   expect(out).not.toContain("<img");
   expect(out).not.toContain("<script");
   expect(out).toContain("&lt;script&gt;");
+});
+
+test("an answer's markdown link renders as a link — the reported issue link (#2685)", () => {
+  const out = html(
+    "See [BattleLab for Windows (#2078)](https://forge.example/agent-sessions/issues/2078).",
+  );
+  expect(out).toBe(
+    '<p>See <a href="https://forge.example/agent-sessions/issues/2078" target="_blank" rel="noopener noreferrer">BattleLab for Windows (#2078)</a>.</p>',
+  );
 });
 
 test("plain text passes through as one paragraph", () => {
@@ -108,6 +117,15 @@ test("pipe lines without a valid delimiter row stay a paragraph", () => {
   // A delimiter with the wrong cell count is no delimiter.
   expect(html("| a | b |\n|---|\n| 1 | 2 |")).toBe("<p>| a | b |\n|---|\n| 1 | 2 |</p>");
   expect(html("a | b\n---")).toBe("<p>a | b\n---</p>");
+});
+
+test("a safe link inside a table cell is an anchor (#2685)", () => {
+  const out = html(
+    "| PR | Link |\n|---|---|\n| #2078 | [BattleLab for Windows (#2078)](https://forge.example/agent-sessions/issues/2078) |",
+  );
+  expect(out).toContain(
+    '<a href="https://forge.example/agent-sessions/issues/2078" target="_blank" rel="noopener noreferrer">BattleLab for Windows (#2078)</a>',
+  );
 });
 
 test("markup inside table cells stays literal text — no html sink", () => {

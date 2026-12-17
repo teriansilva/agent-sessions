@@ -28,13 +28,22 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 #: At most this many installed (not removed) workflows. The automation store's own cap (200
 #: automations) is the harder bound; this keeps the list one screenful of queries.
 WORKFLOWS_MAX = 100
 
 STATES = ("installing", "ready", "partial", "removed")
-STEPS = ("folder", "project", "template", "automation", "enable", "first_run")
+STEPS = (
+    "folder",
+    "project",
+    "template",
+    "skill",
+    "specialist",
+    "automation",
+    "enable",
+    "first_run",
+)
 
 _SCHEMA = """
 CREATE TABLE workflows (
@@ -91,6 +100,12 @@ _SCHEMA_V2 = (
 )
 
 
+#: v3 (#2653): the id of the specialist this install was confirmed WITH, or ``''`` for none. What
+#: the operator read at the confirmation decides it, so a retry never adds a specialist to an
+#: install that was confirmed without one (every install begun before this column is "none").
+_SCHEMA_V3 = ("ALTER TABLE workflows ADD COLUMN specialist TEXT NOT NULL DEFAULT ''",)
+
+
 class StoreError(RuntimeError):
     def __init__(self, message: str, status: int = 500, **extra) -> None:
         super().__init__(message)
@@ -128,6 +143,26 @@ def _raw_connect(p: Path) -> sqlite3.Connection:
     return con
 
 
+def _backup(p: Path, version: int) -> Path | None:
+    """Copy the store beside itself as ``<name>.bak-v<version>-<time>``, through SQLite's own
+    backup so a write-ahead log is included. An existing copy of this second is kept as it is."""
+    dest = p.with_name(f"{p.name}.bak-v{version}-{int(time.time())}")
+    try:
+        os.close(os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600))
+    except FileExistsError:
+        return None
+    src = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    try:
+        out = sqlite3.connect(str(dest))
+        try:
+            src.backup(out)
+        finally:
+            out.close()
+    finally:
+        src.close()
+    return dest
+
+
 def _migrate(p: Path) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -137,6 +172,12 @@ def _migrate(p: Path) -> None:
     con = _raw_connect(p)
     try:
         con.execute("PRAGMA journal_mode=WAL")
+        before = int(con.execute("PRAGMA user_version").fetchone()[0])
+        if 0 < before < SCHEMA_VERSION:
+            # A copy of the file as it was, before any step changes it (workflow §0: going back
+            # to the build that wrote it stays possible by restoring this copy). Never removed
+            # here.
+            _backup(p, before)
         con.execute("BEGIN IMMEDIATE")
         try:
             version = int(con.execute("PRAGMA user_version").fetchone()[0])
@@ -152,6 +193,9 @@ def _migrate(p: Path) -> None:
                         con.execute(stmt)
             if version < 2:
                 for stmt in _SCHEMA_V2:
+                    con.execute(stmt)
+            if version < 3:
+                for stmt in _SCHEMA_V3:
                     con.execute(stmt)
             if version < SCHEMA_VERSION:
                 con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -293,8 +337,8 @@ def begin(row: dict, *, now: float | None = None) -> tuple[dict, bool]:
         con.execute(
             "INSERT INTO workflows (id, request_id, inputs_digest, definition_id, "
             "definition_digest, title, answers, instructions, engine, limits, run_now, state, "
-            "root, folder, scope_digest, created_at, updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,'installing',?,?,?,?,?)",
+            "root, folder, scope_digest, specialist, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,'installing',?,?,?,?,?,?)",
             (
                 row["id"],
                 row["request_id"],
@@ -310,6 +354,7 @@ def begin(row: dict, *, now: float | None = None) -> tuple[dict, bool]:
                 row["root"],
                 row["folder"],
                 row["scope_digest"],
+                row.get("specialist", ""),
                 ts,
                 ts,
             ),
@@ -362,7 +407,7 @@ def steps(wid: str) -> dict[str, dict]:
         }
 
 
-def intend(wid: str, step: str, *, now: float | None = None) -> bool:
+def intend(wid: str, step: str, *, ref: str = "", now: float | None = None) -> bool:
     """Write the step's intent. ``True`` when this call wrote it, ``False`` when an intent (or an
     outcome) was already there: the caller is then RESUMING the step and must look its object up
     before it creates anything."""
@@ -376,8 +421,9 @@ def intend(wid: str, step: str, *, now: float | None = None) -> bool:
         if got is not None:
             return False
         con.execute(
-            "INSERT INTO install_steps (workflow_id, step, state, intent_at) VALUES (?,?,?,?)",
-            (wid, step, "intent", ts),
+            "INSERT INTO install_steps (workflow_id, step, state, ref, intent_at) "
+            "VALUES (?,?,?,?,?)",
+            (wid, step, "intent", ref, ts),
         )
         return True
 

@@ -95,6 +95,7 @@ agent_sessions = [
     "connectors/first_party/*.toml",  # the bundled connector manifests (#1750)
     "actions/first_party/*.toml",  # the bundled action manifests (#2248)
     "workflows/first_party/*.toml", "workflows/first_party/*.md",  # bundled workflows (#2604)
+    "workflows/first_party/skills/*/SKILL.md",  # the skills a bundled workflow brings (#2653)
     # The pages outside the SPA (#1596): the app's palette and primitives, emitted by
     # web/scripts/emit-page-tokens.mjs, plus their layout sheet and the self-hosted fonts.
     "static/*.js", "static/nightjar/*.css", "static/nightjar/fonts/*.woff2",

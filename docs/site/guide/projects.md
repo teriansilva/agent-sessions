@@ -263,4 +263,6 @@ On **New session**, choosing the project preselects them, marked *project*, and 
 project list says what the project starts as. What you pick on the form always wins for that
 session; anything the project leaves unset follows your global defaults. A project's *skip
 prompts* applies only once the project list has loaded, and never to an agent that cannot skip.
-The defaults are only a preselection: missions, automations and other launches don't read them.
+A session HQ proposes starts from the same preselection (model, effort and skip prompts), shown
+on its card for you to confirm. The defaults are only a preselection: missions, automations and
+other launches don't read them.

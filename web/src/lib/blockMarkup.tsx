@@ -8,7 +8,7 @@ import { inlineMarkup } from "./inlineMarkup";
  *    `- ` / `* ` / `+ ` lines → <ul><li>     `1. ` / `1) ` lines → <ol><li>
  *    `# …` … `###### …`       → <strong> line      ``` fences      → <pre><code>
  *    blank line               → paragraph break    inline          → `inlineMarkup` (bold, italic,
- *                                                                code, links to the docs site)
+ *                                                                code, http(s)/mailto links, #2685)
  *    GFM pipe table — a `|` header row, then a delimiter row (`|---|:--:|--:|`, one cell per
  *    header cell), then `|` body rows → <div data-md="table"><table> (thead/tbody, cells through
  *    `inlineMarkup`, the delimiter's alignment honoured). Outer pipes are optional, `\|` is a
@@ -17,7 +17,7 @@ import { inlineMarkup } from "./inlineMarkup";
  *    never widens the column it sits in.
  *
  *  Same rule as `inlineMarkup` (#744): there is NO html sink — no `dangerouslySetInnerHTML`, no
- *  markdown library — so an image, raw HTML, a link to anywhere but the docs site, or anything
+ *  markdown library — so an image, raw HTML, a link that is not an http(s)/mailto URL (#2685), or anything
  *  else outside the subset stays the literal characters it is. The text is a transcript the app doesn't control; prompt-injected
  *  markup must never become live markup in the app's chrome.
  *

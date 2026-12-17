@@ -12,6 +12,10 @@ agent's own tools (Claude Code's web search and fetch, for example), in a sessio
 
 ## Set it up once
 
+The workflow [Keep a report up to date](/guide/workflows) does steps 1 and 2 for you: setting it
+up adds the skill `research-with-citations` and creates the Researcher on the agent you pick. If
+you did them by hand first, it uses your skill unchanged.
+
 1. **Add the two skills.** Ask HQ: *"Save this as a new skill called research-with-citations"*
    and paste the first skill below. HQ shows you a card with the files, and you tap to save. Do
    the same for `research-review`. You'll find them in **Library → Skills**.

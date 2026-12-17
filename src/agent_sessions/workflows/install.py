@@ -40,8 +40,16 @@ import os
 import re
 import time
 
-from .. import automation_runner, automations_store, project_dirs, projects, sessionlock
+from .. import (
+    automation_runner,
+    automations_store,
+    project_dirs,
+    projects,
+    sessionlock,
+    specialists,
+)
 from .. import automations as model
+from .. import specialists_store as sstore
 from .. import templates as tstore
 from . import manifest, notices, store
 
@@ -88,6 +96,13 @@ def template_id(wid: str) -> str:
     """The id this install gives its prompt template (#2653). Derived from the operation, like
     the automation's, so a retry after a crash finds the template it made."""
     return "wf-" + hashlib.sha256(f"template:{wid}".encode()).hexdigest()[:16]
+
+
+def specialist_id(definition_id: str, engine: str) -> str:
+    """The id of the specialist a gallery item sets up on one agent (#2653). Derived from the
+    item and the agent, not from the install: a second setup of the same item on the same agent
+    finds the specialist the first one made and uses it, as it is now."""
+    return "wf-" + hashlib.sha256(f"specialist:{definition_id}:{engine}".encode()).hexdigest()[:16]
 
 
 def _slug(title: str) -> str:
@@ -182,6 +197,112 @@ def _fits_values(defn: manifest.Definition, answers: dict) -> None:
                 f"at most {model.VALUE_MAX} in all",
                 422,
             )
+
+
+def _library_skills() -> dict[str, dict]:
+    from ..gallery import skills
+
+    return {s["id"]: s for s in skills.listing().get("skills", [])}
+
+
+def _bundled_revision(text: str) -> str:
+    """The Library revision a bundled skill has once this install adds it (its content digest)."""
+    from ..gallery import files as skill_files
+
+    return skill_files.tree({"SKILL.md": text}).digest()
+
+
+def _specialist_plan(defn: manifest.Definition, engine: str, want: object) -> dict | None:
+    """What this setup does about the item's specialist, decided from what exists right now.
+    Writes nothing. ``None``: the item has no specialist block. Otherwise ``state`` is
+
+    * ``new``: created at version 1 on the picked agent, with the item's skills (each one
+      created, or the Library's own copy when that id exists already: never overwritten);
+    * ``reused``: an earlier setup of this item on this agent made it; it is used at its current
+      version, with whatever the operator made of it since;
+    * ``off``: the operator asked for the item without it;
+    * ``unavailable``: it cannot be carried here, with the reason. The setup then offers the
+      item without it and says so in the lines the operator confirms."""
+    spec = defn.specialist
+    if spec is None:
+        return None
+    sid = specialist_id(defn.id, engine)
+    base = {"id": sid, "title": spec["title"], "skills": [{"id": k} for k, _ in spec["skills"]]}
+    if want is False:
+        return {**base, "state": "off", "why": ""}
+
+    def unavailable(why: str) -> dict:
+        return {**base, "state": "unavailable", "why": why}
+
+    try:
+        got = sstore.get(sid)
+    except sstore.NotFound:
+        got = None
+    except sstore.StoreError as e:
+        return unavailable(f"your specialists can't be read right now ({e})")
+    if got is not None:
+        if got["archived"]:
+            return unavailable(
+                f"the specialist “{got['current'].get('title') or spec['title']}” an earlier "
+                "setup made is archived (Library → Specialists)"
+            )
+        cur = got["current"]
+        if cur.get("engine") != engine:
+            return unavailable(
+                f"your specialist “{cur.get('title') or spec['title']}” was moved to another agent"
+            )
+        return {
+            **base,
+            "state": "reused",
+            "title": cur.get("title") or spec["title"],
+            "version": int(cur["version"]),
+            "skills": [
+                {"id": k["id"], "new": False, "revision": str(k.get("revision") or "")}
+                for k in cur.get("skills") or []
+            ],
+        }
+    try:
+        library = _library_skills()
+    except Exception as e:  # noqa: BLE001 — an unreadable library is one answer here
+        return unavailable(f"your skills library can't be read right now ({type(e).__name__})")
+    skills = []
+    for skid, text in spec["skills"]:
+        have = library.get(skid)
+        if have is not None and (have.get("error") or not isinstance(have.get("revision"), str)):
+            return unavailable(f"the skill {skid} in your Library can't be read")
+        # The exact content the specialist will pin: the Library's copy as it is now, or the
+        # bundled text this install adds. The confirmation binds it (`_confirmed_skills`).
+        revision = have["revision"] if have is not None else _bundled_revision(text)
+        skills.append({"id": skid, "new": have is None, "revision": revision})
+    try:
+        on = specialists.runs_on(engine, None, None, has_skills=bool(skills))
+    except specialists.DraftRefused as e:
+        return unavailable(e.detail)
+    return {
+        **base,
+        "state": "new",
+        "version": 1,
+        "skills": skills,
+        # The pin the automation's scope will read once the specialist exists (`specialist_pin`).
+        "pin": {"id": sid, "version": 1, "name": spec["title"], **on},
+    }
+
+
+def _confirmed_skills(plan: dict | None) -> dict[str, str]:
+    """``{skill id: revision}`` the operator confirmed for a carried specialist: the content each
+    skill is used at. Bound into the confirmation and checked again before the specialist is
+    made, so a skill that appeared or changed in between is refused, never silently adopted.
+    Content, not "added or reused": the install's own retry finds the skill it added itself."""
+    if _carried(plan) is None:
+        return {}
+    return {k["id"]: k.get("revision") or "" for k in plan["skills"]}
+
+
+def _carried(plan: dict | None) -> dict | None:
+    """The automation's ``specialist`` reference for a plan, or None when it carries none."""
+    if plan is None or plan["state"] not in ("new", "reused"):
+        return None
+    return {"specialist_id": plan["id"], "version": plan["version"]}
 
 
 def _uses_template(wf: dict) -> bool:
@@ -327,6 +448,7 @@ def _body(
     limits: dict,
     files: str = "",
     tid: str = "",
+    specialist: dict | None = None,
 ) -> dict:
     if tid:
         # #2653: the message is the install's prompt template and the answers are its values.
@@ -352,6 +474,8 @@ def _body(
             # recorded approval for that definition (#2604). No bundled definition asks today.
             "bypass": bool(defn.unattended_tools),
             "message": message,
+            # Only when the setup carries one, so an automation without it keeps its exact shape.
+            **({"specialist": specialist} if specialist else {}),
             "close_when_done": True,
         },
         "policy": {
@@ -362,8 +486,29 @@ def _body(
     }
 
 
-def _wf_body(wf: dict, defn: manifest.Definition, answers: dict | None = None) -> dict:
-    """The automation an installed workflow asks for, from its record."""
+def _wf_specialist(wf: dict, row: dict | None = None) -> dict | None:
+    """The specialist reference of an installed workflow's automation. The automation is the
+    truth once it exists (the operator may have picked another version or none there); before
+    that it is the specialist the install was confirmed with, at its current version."""
+    if row is not None and row.get("config") is not None:
+        return row["config"]["action"].get("specialist")
+    sid = wf.get("specialist")
+    if not sid:
+        return None
+    try:
+        return {"specialist_id": sid, "version": int(sstore.get(sid)["current"]["version"])}
+    except sstore.NotFound:
+        return {"specialist_id": sid, "version": 1}
+
+
+def _wf_body(
+    wf: dict,
+    defn: manifest.Definition,
+    answers: dict | None = None,
+    row: dict | None = None,
+) -> dict:
+    """The automation an installed workflow asks for, from its record (and, for its specialist,
+    from its automation ``row`` when it has one)."""
     return _body(
         defn,
         wf["answers"] if answers is None else answers,
@@ -373,6 +518,7 @@ def _wf_body(wf: dict, defn: manifest.Definition, answers: dict | None = None) -
         wf["limits"],
         _files_of(wf),
         template_id(wf["id"]) if _uses_template(wf) else "",
+        _wf_specialist(wf, row),
     )
 
 
@@ -380,12 +526,16 @@ def _wf_template(wf: dict, defn: manifest.Definition) -> dict:
     return _template(defn, _files_of(wf))
 
 
-def _scope(body: dict, template: dict | None = None) -> tuple[dict, dict, list[str], str]:
+def _scope(
+    body: dict, template: dict | None = None, specialist: dict | None = None
+) -> tuple[dict, dict, list[str], str]:
     """``(config, scope, lines, digest)`` for an automation body, without saving anything.
 
     ``template`` is the prompt template the message WILL be, before the install saved it. The
     scope then pins that content, so it equals the automation's own scope once the template is
-    saved as given; a template that exists already is read as it is and ``template`` is unused."""
+    saved as given; a template that exists already is read as it is and ``template`` is unused.
+    ``specialist`` is the same for a specialist the install WILL create: the pin its first
+    version will have."""
     r = _routes()
     try:
         config = model.validate_config(body, now=time.time())
@@ -410,6 +560,8 @@ def _scope(body: dict, template: dict | None = None) -> tuple[dict, dict, list[s
             for f in t["fields"]:
                 value = message["values"].get(f["name"], f["default"])
                 preview = preview.replace("{{" + f["name"] + "}}", value)
+        if specialist is not None and (pins.get("specialist") or {}).get("missing"):
+            pins = {**pins, "specialist": specialist}
         if (pins.get("cwd") or {}).get("missing"):
             # Before the install made it, the folder is pinned as the path it WILL have. The
             # consent then matches the automation's own scope once the folder exists, and a
@@ -507,8 +659,14 @@ def _resolve(body: dict) -> dict:
         ]
     tid = template_id(wid)
     template = _template(defn, files)
-    automation = _body(defn, answers, defn.instructions, engine, folder, defn.limits, files, tid)
-    config, _scope_, lines, scope_digest = _scope(automation, template)
+    want = body.get("specialist")
+    if want is not None and not isinstance(want, bool):
+        raise WorkflowError("specialist must be true or false", 422)
+    plan = _specialist_plan(defn, engine, want)
+    automation = _body(
+        defn, answers, defn.instructions, engine, folder, defn.limits, files, tid, _carried(plan)
+    )
+    config, _scope_, lines, scope_digest = _scope(automation, template, (plan or {}).get("pin"))
     if chosen is not None:
         # The folder is where the session starts, not a confinement.
         lines = [*lines, "A tool you allow can reach files outside this folder."]
@@ -520,15 +678,25 @@ def _resolve(body: dict) -> dict:
         automation=automation,
         config=config,
         scope_digest=scope_digest,
-        blocks=_planned_blocks(defn, automation, template, tid, folder, chosen),
+        specialist=plan,
+        blocks=_planned_blocks(defn, automation, template, tid, folder, chosen, plan),
         lines=[
             *where,
             f"Save the instructions as the prompt template “{template['name']}”.",
+            *_specialist_lines(plan),
             *lines,
             _limit_line(defn.limits),
             *(["Run once now, then on its schedule."] if out["run_now"] else []),
         ],
-        inputs_digest=_digest(defn.digest, answers, engine, out["run_now"], *_chosen(chosen)),
+        inputs_digest=_digest(
+            defn.digest,
+            answers,
+            engine,
+            out["run_now"],
+            *_chosen(chosen),
+            # Only when the operator declined it, so every other request keeps its digest.
+            *(["no-specialist"] if want is False else []),
+        ),
         bound_digest=_digest(
             defn.digest,
             answers,
@@ -539,8 +707,45 @@ def _resolve(body: dict) -> dict:
             out["run_now"],
             *_chosen(chosen),
             {"template": tid},
+            # What the operator read about the specialist: which one, which version, or why not.
+            # "new" and "reused" bind alike: an install's own retry finds the specialist it made.
+            *(
+                [
+                    [
+                        bool(_carried(plan)),
+                        plan["id"],
+                        plan.get("version"),
+                        plan.get("why"),
+                        sorted(_confirmed_skills(plan).items()),
+                    ]
+                ]
+                if plan
+                else []
+            ),
         ),
     )
+    return out
+
+
+def _specialist_lines(plan: dict | None) -> list[str]:
+    """What the confirmation says about the item's specialist. Never silent: an item set up
+    without the specialist it is meant to run as says so, with the reason."""
+    if plan is None:
+        return []
+    title = plan["title"]
+    if plan["state"] == "off":
+        return [f"Set up without the specialist “{title}”, as you chose."]
+    if plan["state"] == "unavailable":
+        return [f"Set up without the specialist “{title}”: {plan['why']}."]
+    if plan["state"] == "reused":
+        return [f"Use your specialist “{title}” (version {plan['version']}) as it is now."]
+    out = [f"Create the specialist “{title}” in your Library, on this agent."]
+    for skill in plan["skills"]:
+        out.append(
+            f"Add the skill {skill['id']} to your Library."
+            if skill["new"]
+            else f"Use the skill {skill['id']} already in your Library, unchanged."
+        )
     return out
 
 
@@ -551,15 +756,20 @@ def _planned_blocks(
     tid: str,
     folder: str,
     chosen: str | None,
+    plan: dict | None = None,
 ) -> list[dict]:
     """The ordinary objects this setup creates or uses, in the order the page lists them. Each
     names its kind, what it will be called, one line about it and whether it is new."""
     fields = ", ".join(f["name"] for f in template["fields"])
+    carried = plan is not None and plan["state"] in ("new", "reused")
     out = [
         {
             "kind": "automation",
             "name": automation["name"],
-            "detail": "Starts one session per run, on its schedule, with the template below.",
+            "detail": "Starts one session per run, on its schedule, as the specialist below "
+            "and with the template below."
+            if carried
+            else "Starts one session per run, on its schedule, with the template below.",
             "new": True,
         },
         {
@@ -570,6 +780,29 @@ def _planned_blocks(
             "new": True,
         },
     ]
+    if carried:
+        new = plan["state"] == "new"
+        out.append(
+            {
+                "kind": "specialist",
+                "id": plan["id"],
+                "name": plan["title"],
+                "detail": "The role each run works as." if new else f"Version {plan['version']}.",
+                "new": new,
+            }
+        )
+        out.extend(
+            {
+                "kind": "skill",
+                "id": k["id"],
+                "name": k["id"],
+                "detail": "The method the specialist brings."
+                if k["new"]
+                else "In your Library already; used unchanged.",
+                "new": k["new"],
+            }
+            for k in plan["skills"]
+        )
     if chosen is None:
         out.append({"kind": "project", "name": defn.title, "detail": folder, "new": True})
     else:
@@ -615,6 +848,14 @@ def _preview_public(res: dict) -> dict:
             blocks=res["blocks"],
             bound_digest=res["bound_digest"],
         )
+        plan = res["specialist"]
+        if plan is not None:
+            # Whether the item's specialist is part of this setup, and why not when it is not.
+            out["specialist"] = {
+                "title": plan["title"],
+                "state": plan["state"],
+                **({"why": plan["why"]} if plan.get("why") else {}),
+            }
     return out
 
 
@@ -693,6 +934,63 @@ def _config_digest(row: dict) -> str:
     return _digest(row.get("config"))
 
 
+class _SkillRefused(Exception):
+    pass
+
+
+def _confirmed_from(step: dict | None, defn: manifest.Definition) -> dict[str, str]:
+    """The skill revisions this install was confirmed with (`install` wrote them on the
+    specialist step's intent). Without a readable record only the bundled content is accepted:
+    the one outcome every confirmation of a new specialist allows."""
+    try:
+        got = json.loads((step or {}).get("ref") or "")
+    except ValueError:
+        got = None
+    if isinstance(got, dict) and all(isinstance(v, str) and v for v in got.values()):
+        return got
+    return {k: _bundled_revision(text) for k, text in defn.specialist["skills"]}
+
+
+def _check_adopted(found: dict, confirmed: dict[str, str]) -> None:
+    """A specialist this install did not make (an earlier setup's, or one that won a concurrent
+    create) is used only when it pins exactly the skills the operator read."""
+    pinned = {
+        k["id"]: str(k.get("revision") or "")
+        for k in (found.get("current") or {}).get("skills") or []
+    }
+    if found.get("archived") or pinned != confirmed:
+        raise _SkillRefused(
+            "the specialist or its skills changed since you confirmed this setup; review it again"
+        )
+
+
+def _check_skills(have: dict[str, str], confirmed: dict[str, str], *, absent_ok: bool) -> None:
+    """Refuse when a skill the specialist would pin is not the content the operator confirmed."""
+    for skid, revision in confirmed.items():
+        if skid not in have:
+            if absent_ok:
+                continue
+            raise _SkillRefused(f"the skill {skid} is no longer in your Library; set it up again")
+        if have[skid] != revision:
+            raise _SkillRefused(
+                f"the skill {skid} in your Library changed since you confirmed this setup; "
+                "review it again"
+            )
+
+
+def _create_skill(skill_id: str, text: str) -> None:
+    """Add one bundled skill to the Library. An id that exists is left exactly as it is."""
+    from ..gallery import contract, library
+    from ..playbooks import store as pstore
+
+    try:
+        library.create_skill(skill_id, {"SKILL.md": text})
+    except pstore.Conflict:
+        return  # made between the look and the write: the Library's copy is used
+    except (contract.GalleryError, pstore.StoreError, OSError) as e:
+        raise _SkillRefused(f"the skill {skill_id} could not be added: {e}") from None
+
+
 def _steps(wid: str) -> dict:
     """Advance the install through enablement. The caller holds the operation's lock. A refusal
     leaves the workflow ``partial`` with its reason; whatever already exists stays and is adopted
@@ -762,6 +1060,70 @@ def _steps(wid: str) -> dict:
             _crash_point("template:created")
             store.done(wid, "template", tid)
 
+        # 2c. The specialist the operator confirmed, and the skills it brings (#2653). Both are
+        # found again by id: the specialist's is derived from the item and the agent, a skill's
+        # is its own. A skill id the Library already holds is used as it is, never overwritten.
+        sid = wf.get("specialist") or ""
+        if not sid or defn.specialist is None:
+            for step in ("skill", "specialist"):
+                store.skip(wid, step)
+        elif journal.get("specialist", {}).get("state") != "done":
+            confirmed = _confirmed_from(journal.get("specialist"), defn)
+            try:
+                found = sstore.get(sid)
+                exists = True
+            except sstore.NotFound:
+                exists = False
+            if exists:
+                _check_adopted(found, confirmed)
+            if not exists:
+                if journal.get("skill", {}).get("state") != "done":
+                    store.intend(wid, "skill")
+                    have = specialists.library_revisions()
+                    _check_skills(have, confirmed, absent_ok=True)
+                    made = []
+                    for skid, text in defn.specialist["skills"]:
+                        if skid not in have:
+                            _create_skill(skid, text)
+                            made.append(skid)
+                    _crash_point("skill:created")
+                    # The ref names the skills THIS install added; a reused one is not in it.
+                    store.done(wid, "skill", ",".join(made))
+                store.intend(wid, "specialist")
+                revisions = specialists.library_revisions()
+                # Again, right before the specialist pins them: `_create_skill` leaves an id that
+                # appeared meanwhile as it is, and a skill can be edited at any time.
+                _check_skills(revisions, confirmed, absent_ok=False)
+                draft = specialists.check_draft(
+                    {
+                        "title": defn.specialist["title"],
+                        "summary": defn.specialist["summary"],
+                        "skills": [
+                            {"id": k, "revision": revisions.get(k, "")}
+                            for k, _ in defn.specialist["skills"]
+                        ],
+                        "engine": wf["engine"],
+                        "model": None,
+                        "effort": None,
+                        "capacity": defn.specialist["capacity"],
+                    },
+                    library=revisions,
+                )
+                try:
+                    sstore.create(draft, sid=sid)
+                except sstore.StoreError as e:
+                    if e.status != 409:
+                        raise
+                    # Another setup of this item made it meanwhile: used under the same check
+                    # as one found before (review 9906), never because the create lost.
+                    _check_adopted(sstore.get(sid), confirmed)
+            else:
+                if "skill" not in journal:
+                    store.skip(wid, "skill")
+                store.intend(wid, "specialist")
+            _crash_point("specialist:created")
+            store.done(wid, "specialist", sid)
+
         # 3. The automation: found again by the id this install chose for it.
         if journal.get("automation", {}).get("state") != "done":
             store.intend(wid, "automation")
@@ -801,9 +1163,14 @@ def _steps(wid: str) -> dict:
         tstore.TemplateError,
         tstore.TemplateConflict,
         tstore.TemplateStoreUnsupported,
+        sstore.StoreError,
     ) as e:
         # A template library this build can't read is a reason too, never a setup left
         # "installing" with nothing said.
+        return store.update(wid, state="partial", error=str(e)[:300])
+    except specialists.DraftRefused as e:
+        return store.update(wid, state="partial", error=f"the specialist: {e.detail}"[:300])
+    except _SkillRefused as e:
         return store.update(wid, state="partial", error=str(e)[:300])
     if not wf["run_now"]:
         return store.update(wid, state="ready")
@@ -918,8 +1285,16 @@ async def install(body: dict, registry) -> dict:
                 "root": res["root"],
                 "folder": res["folder"],
                 "scope_digest": res["scope_digest"],
+                "specialist": (_carried(res["specialist"]) or {}).get("specialist_id", ""),
             },
         )
+        if _carried(res["specialist"]) is not None:
+            confirmed = _confirmed_skills(res["specialist"])
+            # The digest above just matched, so these ARE what the operator read. Kept on the
+            # specialist step's intent; a later call finds the intent and changes nothing.
+            await asyncio.to_thread(
+                store.intend, wf["id"], "specialist", ref=json.dumps(confirmed, sort_keys=True)
+            )
     except store.StoreError as e:
         raise WorkflowError(str(e), e.status) from None
     return await advance(wf["id"], registry)
@@ -938,6 +1313,8 @@ _STEP_LABELS = {
     "folder": "Project folder",
     "project": "Project",
     "template": "Prompt template",
+    "skill": "Skill",
+    "specialist": "Specialist",
     "automation": "Automation",
     "enable": "Schedule switched on",
     "first_run": "First run",
@@ -950,6 +1327,8 @@ def _parts(wf: dict, journal: dict) -> list[dict]:
         if step == "first_run" and not wf["run_now"]:
             continue
         if step == "template" and not _uses_template(wf):
+            continue
+        if step in ("skill", "specialist") and not wf.get("specialist"):
             continue
         st = journal.get(step)
         if st and st["state"] == "skipped":
@@ -975,7 +1354,7 @@ def _drift(wf: dict, row: dict | None, defn: manifest.Definition | None) -> dict
         return None
     part = "automation"
     if defn is not None:
-        want = _wf_body(wf, defn)
+        want = _wf_body(wf, defn, row=row)
         cfg = row["config"]
         if cfg["trigger"].get("cadence") != want["trigger"]["cadence"]:
             part = "schedule"
@@ -1355,7 +1734,7 @@ def _change(wid: str, body: dict) -> dict:
         raise WorkflowError(str(e), 422) from None
     if _uses_template(wf):
         _fits_values(defn, answers)
-    automation = _proposal(row["config"], _wf_body(wf, defn, answers))
+    automation = _proposal(row["config"], _wf_body(wf, defn, answers, row))
     _config, _scope_, lines, scope_digest = _scope(automation)
     return {
         "wf": wf,

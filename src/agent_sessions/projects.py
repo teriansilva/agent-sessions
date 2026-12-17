@@ -74,9 +74,10 @@ class Project:
     default_folder: str = ""
     # What a NEW session in this project starts with (#1508): any of ``engine``, ``model``,
     # ``effort``, ``bypass``; an absent key follows the global ``agent_defaults``. Only ever a
-    # PRESELECTION — on the New session form, and (``bypass`` only, #2351) as an Ask/call session
-    # card's starting value through `bypass_preselection`. No unattended launch path reads it
-    # (pinned by a test), and every launch still sends what the operator confirmed.
+    # PRESELECTION — on the New session form, and as an Ask/call session card's starting value
+    # (bypass through `bypass_preselection`, #2351; model and effort through
+    # `model_preselection`). No unattended launch path reads it (pinned by a test), and every
+    # launch still sends what the operator confirmed.
     launch_defaults: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
@@ -155,6 +156,21 @@ def bypass_preselection(project: Project) -> bool | None:
     session card starts from and the operator confirms. Never a launch grant on its own."""
     value = project.launch_defaults.get("bypass")
     return value if isinstance(value, bool) else None
+
+
+def model_preselection(project: Project, engine: str) -> dict:
+    """The project's own model PRESELECTION for ``engine`` (#1508): ``{model}`` plus ``effort``
+    when it sets one, while the project's own agent is ``engine``; else ``{}`` (the New session
+    form applies a project's model only beside its own agent). Read only by an ATTENDED session
+    card (`ask_proposals.default_model`) as the value it starts from, shown on the card that the
+    operator confirms, exactly as on the form. Never a launch grant on its own."""
+    ld = project.launch_defaults
+    if ld.get("engine") != engine or not ld.get("model"):
+        return {}
+    out = {"model": ld["model"]}
+    if ld.get("effort"):
+        out["effort"] = ld["effort"]
+    return out
 
 
 def _coerce_launch_defaults(raw: object) -> dict:

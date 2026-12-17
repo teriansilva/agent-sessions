@@ -178,6 +178,47 @@ def bypass_default(project_id: str = "", *, engine: str = "", index: dict | None
     return bool(prefs.get_agent_defaults()["bypass"])
 
 
+def default_model(project_id: str, engine: str) -> dict:
+    """The model (and effort level) a plain card starts on when HQ named none: what the New
+    session form would preselect for this project and agent. The project's own model, while its
+    own agent is ``engine`` (`projects.model_preselection`), else the operator's defaults for an
+    API client (`agent_defaults.session_defaults`). Only while the agent still lists the model
+    (its whole cached list, `ask_specialists.offered_models`, never the capped list HQ is
+    shown): one it stopped offering, or a list that
+    cannot be read, preselects nothing, and a level the model no longer lists is dropped, as on
+    the form (`resolveSessionDefault`). A terminal agent takes no level. ``{}`` for the agent's
+    own default. The card shows what it returns and the operator confirms it. Blocking."""
+    from . import ask_specialists, model_choice, prefs, projects
+
+    saved: dict = {}
+    if project_id:
+        try:
+            entity = projects.load().get(project_id)
+        except Exception:  # noqa: BLE001 — unreadable: the operator's defaults, as the form falls back
+            entity = None
+        if entity is not None:
+            saved = projects.model_preselection(entity, engine)
+    api = is_api(engine)
+    if not saved and api:
+        saved = dict(prefs.get_agent_defaults()["session_defaults"].get(engine) or {})
+    if not saved.get("model"):
+        return {}
+    efforts = next(
+        (
+            levels
+            for mid, _label, levels in ask_specialists.offered_models(engine)
+            if mid == saved["model"] and mid != model_choice.DEFAULT
+        ),
+        None,
+    )
+    if efforts is None:
+        return {}
+    out = {"model": saved["model"]}
+    if api and saved.get("effort") and saved["effort"] in efforts:
+        out["effort"] = saved["effort"]
+    return out
+
+
 def _row_default(row: dict, index: dict | None = None) -> bool:
     """``bypass_default`` for a stored card, read now."""
     return bypass_default(str(row.get("project_id") or ""), engine=row["engine"], index=index)

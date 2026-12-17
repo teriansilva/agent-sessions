@@ -98,26 +98,38 @@ def pick(args: dict, name: str, rows: list[dict] | None, listed_by: str) -> dict
     return rows[v]
 
 
-def agent_models(engine_id: str) -> list[dict]:
-    """The models one agent offers, as a specialist may name them: the agent's own default first,
-    then its list (an API client's, asked of its CLI; a terminal agent's manifest and the
-    operator's added ids). Each with the effort levels it offers. Blocking."""
-    from . import engines, model_choice, model_grades
+def offered_models(engine_id: str) -> list[tuple[str, str, list[str]]]:
+    """Every model one agent offers, uncapped: ``(id, label, efforts)`` from an API client's own
+    list (asked of its CLI, cached) or a terminal agent's manifest and the operator's added ids.
+    Empty when the agent is unknown or its list cannot be read. What a saved default is checked
+    against (`ask_proposals.default_model`), as the New session form checks the whole list; the
+    list shown to the model is capped (`agent_models`). Blocking."""
+    from . import engines, model_choice
 
-    rows: list[dict] = [{"id": model_choice.DEFAULT, "label": "the agent's default", "efforts": []}]
     prov = engines.get(engine_id)
     manifest = getattr(prov, "manifest", None)
     if prov is None or manifest is None:
-        return rows
-    grades = model_grades.get()
+        return []
     if manifest.runtime == "api":
         from . import native_models
 
         listing = native_models.models(prov)
         found = listing.models if listing.status == "ok" else []
-        listed = [(m["id"], str(m.get("label") or ""), list(m.get("efforts") or [])) for m in found]
-    else:
-        listed = [(m["id"], "", []) for m in model_choice.offered(manifest)]
+        return [(m["id"], str(m.get("label") or ""), list(m.get("efforts") or [])) for m in found]
+    return [(m["id"], "", []) for m in model_choice.offered(manifest)]
+
+
+def agent_models(engine_id: str) -> list[dict]:
+    """The models one agent offers, as a specialist may name them: the agent's own default first,
+    then its list (`offered_models`, cut to `LIST_MAX`). Each with the effort levels it offers.
+    Blocking."""
+    from . import model_choice, model_grades
+
+    rows: list[dict] = [{"id": model_choice.DEFAULT, "label": "the agent's default", "efforts": []}]
+    listed = offered_models(engine_id)
+    if not listed:
+        return rows
+    grades = model_grades.get()
     for mid, label, efforts in listed[:LIST_MAX]:
         rows.append(
             {

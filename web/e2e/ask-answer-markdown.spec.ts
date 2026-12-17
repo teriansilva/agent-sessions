@@ -2,8 +2,9 @@
  *
  *  The answer model writes markdown (bullets, bold labels, an italic aside, code). It used to land
  *  as raw text — `- **Find sessions** —` with the stars showing. Now it goes through `blockMarkup`,
- *  the same enumerated, html-sink-free subset the NEEDS YOU last words use, so a link stays the
- *  characters it is — unless it points at the docs site, which HQ is told to cite. What a DOM emulator cannot prove: that the list is laid out as a list inside
+ *  the same enumerated, html-sink-free subset the NEEDS YOU last words use, so raw HTML, images and
+ *  a link that isn't an http(s)/mailto URL stay the characters they are — while a real link (a docs
+ *  citation, an issue, a PR) is an anchor. What a DOM emulator cannot prove: that the list is laid out as a list inside
  *  the narrow sidebar and a phone, and that a code block scrolls inside the answer instead of
  *  pushing the page sideways.
  */
@@ -112,8 +113,8 @@ test("an answer's bullets, bold, italic and code render as such — and nothing 
   expect(first!.x).toBeGreaterThan(para!.x);
   expect(second!.y).toBeGreaterThanOrEqual(first!.y + first!.height - 1);
 
-  // No markdown punctuation left showing, and a link is NOT in the subset: no anchor, its
-  // characters stay literal.
+  // No markdown punctuation left showing, and a link that isn't an http(s)/mailto URL is NOT in
+  // the subset: no anchor, its characters stay literal.
   const text = (await answer.textContent()) ?? "";
   expect(text).not.toContain("**");
   expect(text).not.toContain("- **");
@@ -147,10 +148,10 @@ const CITED = [
   "",
   "When you ask me to plan a mission, I apply the deployed procedure that fits the goal. ([Missions in HQ](https://docs.battlelabos.com/guide/missions#hq-plans-every-mission))",
   "",
-  "More: https://docs.battlelabos.com/guide/playbooks#what-runs-today. Not this: [docs](https://evil.example/guide).",
+  "More: https://docs.battlelabos.com/guide/playbooks#what-runs-today. Not this: [docs](javascript:alert(1)).",
 ].join("\n");
 
-test("an answer's citations to the manual are links that open in a new tab — nothing else is", async ({
+test("an answer's citations to the manual are links that open in a new tab — an unsafe scheme is not", async ({
   page,
 }) => {
   await mockShell(page, CITED);
@@ -177,11 +178,11 @@ test("an answer's citations to the manual are links that open in a new tab — n
     await expect(links.nth(i)).toHaveAttribute("rel", "noopener noreferrer");
   }
 
-  // The citation reads as "(Playbooks)", not as markdown; the off-site link stays literal.
+  // The citation reads as "(Playbooks)", not as markdown; the javascript: link stays literal.
   const text = (await answer.textContent()) ?? "";
   expect(text).toContain("(Playbooks)");
   expect(text).not.toContain("](https://docs.battlelabos.com");
-  expect(text).toContain("[docs](https://evil.example/guide)");
+  expect(text).toContain("[docs](javascript:alert(1))");
 
   // The long bare URL wraps inside the answer; the page never scrolls sideways.
   const linkBox = (await links.nth(2).boundingBox())!;
@@ -196,6 +197,46 @@ test("an answer's citations to the manual are links that open in a new tab — n
         document.documentElement.clientWidth,
     ),
   ).toBe(true);
+});
+
+/** The reported bug (#2685): an answer cites an issue as `[title](url)` and the whole token
+ *  showed literally — the title must be the anchor's label, the URL its href. The URL is the
+ *  reported one with its forge host replaced by a public-safe stand-in (snapshot gate). */
+const CITED_ISSUE = [
+  "The isolated WSL2 probe is [BattleLab for Windows (#2078)](https://forge.example/agent-sessions/issues/2078).",
+  "",
+  "Tracking PR: https://forge.example/agent-sessions/pulls/2648.",
+].join("\n");
+
+test("an answer's issue link is a clickable anchor — title as the label, never raw markdown (#2685)", async ({
+  page,
+}) => {
+  await mockShell(page, CITED_ISSUE);
+  await page.goto("/dashboard");
+  const panel = await openAsk(page);
+  await pickConversation(panel);
+  const answer = panel.getByTestId("ask-answer");
+  await expect(answer).toContainText("The isolated WSL2 probe is");
+
+  const links = answer.locator("a");
+  await expect(links).toHaveCount(2);
+  await expect(links.nth(0)).toHaveText("BattleLab for Windows (#2078)");
+  await expect(links.nth(0)).toHaveAttribute(
+    "href",
+    "https://forge.example/agent-sessions/issues/2078",
+  );
+  await expect(links.nth(0)).toHaveAttribute("target", "_blank");
+  await expect(links.nth(0)).toHaveAttribute("rel", "noopener noreferrer");
+  // The bare PR URL links too, its trailing full stop left outside.
+  await expect(links.nth(1)).toHaveAttribute(
+    "href",
+    "https://forge.example/agent-sessions/pulls/2648",
+  );
+
+  // No markdown syntax left showing: the label reads once, as the link text.
+  const text = (await answer.textContent()) ?? "";
+  expect(text).not.toContain("](");
+  expect(text).toContain("BattleLab for Windows (#2078)");
 });
 
 /** HQ's status answers carry GFM pipe tables; every row used to read as a literal `| … |` line.

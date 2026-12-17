@@ -40,7 +40,8 @@ from test_ask_orchestrator import (  # noqa: F401 — fixtures are used by name
 )
 from test_ask_sessions import BRIEF, live, world  # noqa: F401 — fixtures are used by name
 
-#: What `ask_specialists.agent_models` lists for the agent: its default first, then its models.
+#: What `ask_specialists.agent_models` lists for the agent: its default first, then its models
+#: (the fixture serves all but the first as the agent's whole list, `offered_models`).
 MODELS = [
     {"id": "default", "label": "the agent's default", "efforts": []},
     {"id": "gpt-6.3-astra", "label": "GPT-6.3-Astra", "efforts": ["low", "medium", "high"]},
@@ -51,7 +52,9 @@ MODELS = [
 
 @pytest.fixture
 def models(monkeypatch, world):
-    monkeypatch.setattr(ask_specialists, "agent_models", lambda engine: [dict(m) for m in MODELS])
+    # The agent's whole list (`offered_models`); the real `agent_models` caps what HQ is shown.
+    world["offered"] = [(m["id"], m["label"], list(m["efforts"])) for m in MODELS[1:]]
+    monkeypatch.setattr(ask_specialists, "offered_models", lambda engine: list(world["offered"]))
     world["extra"] = []
     stand_in = headless_dispatch.dispatch
 
@@ -244,3 +247,140 @@ def test_the_store_keeps_a_well_formed_model_and_refuses_anything_else():
 def test_the_stores_grammars_are_the_launchers():
     assert ask_store._MODEL_ID_RE.pattern == manifest._MODEL_ID_RE.pattern
     assert ask_store._EFFORT_RE.pattern == model_choice._EFFORT_RE.pattern
+
+
+# ---- no model named: the New session form's preselection ----------------------------------------
+
+
+def _project(monkeypatch, **ld):
+    """Project p1 as the card's resolver reads it, with these session defaults (#1508)."""
+    from agent_sessions import projects
+
+    stored = {"p1": projects.Project(id="p1", name="api", launch_defaults=ld)}
+    monkeypatch.setattr(projects, "load", lambda *a, **kw: stored)
+    return stored
+
+
+def _operator_defaults(monkeypatch, **per_engine):
+    """`agent_defaults.session_defaults` (#1407): the operator's model per API client."""
+    from agent_sessions import prefs
+
+    real = prefs.get_agent_defaults
+
+    def get(path=None):
+        return {**real(path), "session_defaults": per_engine}
+
+    monkeypatch.setattr(prefs, "get_agent_defaults", get)
+
+
+def test_the_projects_own_model_and_effort_start_the_card_when_hq_names_none(
+    live, ai, api, monkeypatch
+):
+    _project(monkeypatch, engine="claude", model="gpt-6.3-astra", effort="high")
+    cid, turn, result = _ask(live, ai, {})
+    (card,) = turn["proposals"]
+    assert card["model"] == "gpt-6.3-astra" and card["effort"] == "high"
+    assert result["model"] == "gpt-6.3-astra" and "preselection" in result["model_note"]
+    live.decide(card["action_id"])
+    assert live.settled(cid)["state"] == "started"
+    assert api["api"] == [{"model": "gpt-6.3-astra", "effort": "high", "specialist": None}]
+
+
+def test_the_operators_defaults_apply_when_the_project_sets_none(live, ai, api, monkeypatch):
+    _project(monkeypatch)
+    _operator_defaults(monkeypatch, claude={"model": "gpt-6.3-astra", "effort": "medium"})
+    _cid, turn, _ = _ask(live, ai, {})
+    (card,) = turn["proposals"]
+    assert card["model"] == "gpt-6.3-astra" and card["effort"] == "medium"
+
+
+def test_the_projects_model_wins_over_the_operators_defaults(app, ai, api, monkeypatch):
+    _project(monkeypatch, engine="claude", model="claude-sonnet-4-5-20250929")
+    _operator_defaults(monkeypatch, claude={"model": "gpt-6.3-astra", "effort": "medium"})
+    _cid, turn, _ = _ask(app, ai, {})
+    (card,) = turn["proposals"]
+    assert card["model"] == "claude-sonnet-4-5-20250929" and "effort" not in card
+
+
+@pytest.mark.parametrize(
+    "ld, shown",
+    [
+        # Another agent's model is never applied to this one, as on the form.
+        ({"engine": "codex", "model": "gpt-6.3-astra", "effort": "high"}, {}),
+        # A model the agent stopped offering preselects nothing (the launch would refuse it).
+        ({"engine": "claude", "model": "gpt-5-gone"}, {}),
+        # A level the model no longer lists is dropped; the model stays.
+        (
+            {"engine": "claude", "model": "gpt-6.3-astra", "effort": "xhigh"},
+            {"model": "gpt-6.3-astra"},
+        ),  # fmt: skip
+    ],
+    ids=["other-agent", "model-gone", "effort-gone"],
+)
+def test_a_preselection_that_does_not_fit_is_not_applied(app, ai, api, monkeypatch, ld, shown):
+    _project(monkeypatch, **ld)
+    _cid, turn, result = _ask(app, ai, {})
+    (card,) = turn["proposals"]
+    assert {k: card[k] for k in ("model", "effort") if k in card} == shown
+    assert ("model_note" in result) is bool(shown)
+
+
+def test_model_index_0_is_the_agents_own_default_even_with_a_project_model(
+    app, ai, api, monkeypatch
+):
+    _project(monkeypatch, engine="claude", model="gpt-6.3-astra", effort="high")
+    cid, turn, result = _ask(app, ai, {"model_index": 0})
+    (card,) = turn["proposals"]
+    assert "model" not in card and "model" not in result
+    assert "model" not in ask_store.read_proposals(cid)[0]
+
+
+def test_hq_naming_a_model_overrides_the_project_default(app, ai, api, monkeypatch):
+    _project(monkeypatch, engine="claude", model="claude-sonnet-4-5-20250929")
+    _cid, turn, result = _ask(app, ai, {"model_index": 1, "effort_index": 0})
+    (card,) = turn["proposals"]
+    assert card["model"] == "gpt-6.3-astra" and card["effort"] == "low"
+    assert "model_note" not in result
+
+
+def test_a_terminal_card_takes_the_projects_model_but_no_level(live, ai, models, monkeypatch):
+    _project(monkeypatch, engine="claude", model="gpt-6.3-astra", effort="high")
+    cid, turn, _ = _ask(live, ai, {})
+    (card,) = turn["proposals"]
+    assert card["model"] == "gpt-6.3-astra" and "effort" not in card
+    live.decide(card["action_id"])
+    assert live.settled(cid)["state"] == "started"
+    assert models["extra"] == [{"model": "gpt-6.3-astra"}]
+
+
+def test_the_operators_defaults_never_reach_a_terminal_card(app, ai, models, monkeypatch):
+    """`session_defaults` are per API client (#1407); the form applies them to API clients only."""
+    _project(monkeypatch)
+    _operator_defaults(monkeypatch, claude={"model": "gpt-6.3-astra", "effort": None})
+    _cid, turn, _ = _ask(app, ai, {})
+    assert "model" not in turn["proposals"][0]
+
+
+def test_model_preselection_is_the_projects_own_agent_only():
+    from agent_sessions import projects
+
+    p = projects.Project(
+        id="p1", name="api", launch_defaults={"engine": "codex", "model": "m1", "effort": "high"}
+    )
+    assert projects.model_preselection(p, "codex") == {"model": "m1", "effort": "high"}
+    assert projects.model_preselection(p, "claude") == {}
+    bare = projects.Project(id="p2", name="b", launch_defaults={"engine": "codex"})
+    assert projects.model_preselection(bare, "codex") == {}
+
+
+def test_a_saved_default_past_the_list_hq_is_shown_still_applies(app, ai, api, monkeypatch):
+    """Hermes on #2706: HQ sees at most `LIST_MAX` models, but a saved default is checked against
+    the agent's WHOLE list, as the New session form does, so a model further down a long catalog
+    is never dropped."""
+    filler = [(f"m-{i:03d}", "", []) for i in range(ask_specialists.LIST_MAX + 5)]
+    api["offered"] = filler + [("late-model", "", ["low", "high"])]
+    assert all(r["id"] != "late-model" for r in ask_specialists.agent_models("claude"))
+    _project(monkeypatch, engine="claude", model="late-model", effort="high")
+    _cid, turn, _ = _ask(app, ai, {})
+    (card,) = turn["proposals"]
+    assert card["model"] == "late-model" and card["effort"] == "high"

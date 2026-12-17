@@ -3,9 +3,9 @@ import { expect, test } from "vitest";
 import { inlineMarkup } from "./inlineMarkup";
 
 /** #744: the recap's inline formatter. The point of these tests is the NEGATIVE space — the
- *  subset is three tokens wide (plus links to the docs site, and nowhere else) and everything else
- *  must survive as literal text, because the input is a model's summary of a transcript neither it
- *  nor we control. */
+ *  subset is three tokens wide (plus links whose target is an http(s)/mailto URL, #2685) and
+ *  everything else must survive as literal text, because the input is a model's summary of a
+ *  transcript neither it nor we control. */
 
 function html(text: string): string {
   const { container } = render(<div>{inlineMarkup(text)}</div>);
@@ -38,8 +38,7 @@ test("markup outside the subset stays LITERAL — no html sink (#744)", () => {
   expect(html('<img src=x onerror="alert(1)">')).toBe(
     '&lt;img src=x onerror="alert(1)"&gt;',
   );
-  // Images, headings and links off the docs site are NOT in the subset — they render as the
-  // characters they are.
+  // Images and headings are NOT in the subset — they render as the characters they are.
   expect(html("[click](javascript:alert(1))")).toBe(
     "[click](javascript:alert(1))",
   );
@@ -139,18 +138,88 @@ test("a bare docs URL becomes a link; trailing punctuation stays outside it", ()
   );
 });
 
-test("links anywhere but the docs site stay literal — no phishing link in the chrome", () => {
+test("a markdown link whose target is not an http(s)/mailto URL stays literal (#2685)", () => {
   for (const text of [
-    "[Playbooks](https://evil.example/guide)",
-    "[Playbooks](http://docs.battlelabos.com/guide)",
-    "[Playbooks](https://docs.battlelabos.com.evil.example/guide)",
     "[Playbooks](javascript:alert(1))",
-    "https://docs.battlelabos.com.evil.example/x",
-    "https://evil.example/?https://docs.battlelabos.com/",
+    "[Playbooks](data:text/html;base64,PHNjcmlwdD4=)",
+    "[Playbooks](vbscript:msgbox)",
+    "[Playbooks](//evil.example/guide)",
+    "[Playbooks](ftp://evil.example/guide)",
+    "[Playbooks](https://)",
+    "![x](http://evil/x.png)",
   ])
     expect(html(text)).not.toContain("<a");
-  expect(html("[Playbooks](https://evil.example/guide)")).toBe(
-    "[Playbooks](https://evil.example/guide)",
+  expect(html("[Playbooks](javascript:alert(1))")).toBe(
+    "[Playbooks](javascript:alert(1))",
+  );
+});
+
+// The refused token swallows its own parens: a URL-looking piece inside it can never leak out as
+// a partial anchor (a scheme-confusion target, prose inside the parens, a half-open streamed link).
+test("no partial anchor escapes a refused or unclosed link token (#2685)", () => {
+  for (const text of [
+    "[click](javascript:https://evil.example/x)",
+    "[click](see https://evil.example/x)",
+    "[click](https://evil.example/x",
+    "[click](https://example.com/guide.)",
+  ]) {
+    expect(html(text)).not.toContain("<a");
+    expect(html(text)).toBe(text);
+  }
+});
+
+test("a label's escaped bracket is one literal bracket (#2685)", () => {
+  expect(html("[a\\]b](https://example.com/x)")).toBe(
+    '<a href="https://example.com/x" target="_blank" rel="noopener noreferrer">a]b</a>',
+  );
+});
+
+// The reported link verbatim, except its forge host is a public-safe stand-in (the snapshot
+// gate denylists the internal hostname; the behaviour is host-agnostic).
+test("a markdown link to anywhere http(s)/mailto becomes a new-tab <a> (#2685)", () => {
+  render(
+    <div data-testid="out">
+      {inlineMarkup(
+        "See [BattleLab for Windows (#2078)](https://forge.example/agent-sessions/issues/2078) for the probe work.",
+      )}
+    </div>,
+  );
+  const out = screen.getByTestId("out");
+  const a = out.querySelector("a");
+  expect(a).toHaveTextContent("BattleLab for Windows (#2078)");
+  expect(a).toHaveAttribute(
+    "href",
+    "https://forge.example/agent-sessions/issues/2078",
+  );
+  expect(a).toHaveAttribute("target", "_blank");
+  expect(a).toHaveAttribute("rel", "noopener noreferrer");
+  expect(out).toHaveTextContent(
+    "See BattleLab for Windows (#2078) for the probe work.",
+  );
+});
+
+test("mailto and http targets link too; a bare non-docs URL links (#2685)", () => {
+  expect(html("Mail [ops](mailto:ops@example.com) first.")).toBe(
+    'Mail <a href="mailto:ops@example.com" target="_blank" rel="noopener noreferrer">ops</a> first.',
+  );
+  expect(html("[old](http://example.com/x)")).toContain(
+    '<a href="http://example.com/x"',
+  );
+  render(
+    <div data-testid="out">
+      {inlineMarkup(
+        "Tracking PR: https://forge.example/agent-sessions/pulls/2648.",
+      )}
+    </div>,
+  );
+  const out = screen.getByTestId("out");
+  const a = out.querySelector("a");
+  expect(a).toHaveAttribute(
+    "href",
+    "https://forge.example/agent-sessions/pulls/2648",
+  );
+  expect(out).toHaveTextContent(
+    "Tracking PR: https://forge.example/agent-sessions/pulls/2648.",
   );
 });
 

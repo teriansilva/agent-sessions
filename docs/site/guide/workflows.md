@@ -21,9 +21,27 @@ the place where you would have made it yourself:
 | An **automation** | Workflows → Automations | The schedule, the agent, the folder, the limits and your answers (as the values it sends). |
 | A **prompt template** | Library → Prompt Templates | The instructions, with one variable per question. |
 | A **project** with its folder | Projects | Where the agent works. Not created when you choose a folder yourself. |
+| A **specialist** (only *Keep a report up to date*) | Library → Specialists | The role each run works as: the **Researcher**, on the agent you picked. |
+| A **skill** (only *Keep a report up to date*) | Library → Skills | `research-with-citations`: the method the Researcher brings (steps, cross-checking, citing). |
 
-Both shipped workflows are exactly these blocks: an automation on a schedule and a prompt
-template. Neither needs a specialist or a skill, so none is created.
+*Watch a price* is exactly an automation on a schedule and a prompt template. A specialist or a
+skill would add nothing to it, so none is created.
+
+*Keep a report up to date* also runs as the **Researcher**, because how to research is worth
+keeping in one place: the skill holds the method, the prompt template holds only this report's
+task. Before you confirm, the setup tells you which of these it will do:
+
+- **Create** the Researcher and add the skill, when you have neither.
+- **Use the skill you already have**, unchanged, when your Library holds a skill called
+  `research-with-citations` (for example from [Web research](/guide/web-research)). Yours is never
+  overwritten.
+- **Use the Researcher an earlier setup made**, as it is now, when you set this workflow up a
+  second time on the same agent. Your edits to it are kept.
+- **Set it up without the specialist**, and say why, when the agent you picked cannot run one or
+  that Researcher is archived. The workflow then is an automation and a prompt template, like
+  *Watch a price*.
+
+Removing a workflow never removes the specialist or the skill.
 
 Everything is yours to change afterwards. The workflow's page links to its automation and its
 prompt template, and the automation's own page lists every block it uses under **Building
