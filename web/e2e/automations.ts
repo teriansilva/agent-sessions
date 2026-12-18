@@ -311,7 +311,7 @@ export interface FakeOptions {
 
 export interface Fake {
   state: { automations: Json[]; runs: Record<string, Json[]>; loopEnabled: boolean };
-  requests: { method: string; path: string; body: Json | null }[];
+  requests: { method: string; path: string; body: Json | null; query?: string }[];
 }
 
 function stepsFor(action: Json, t: number): Json[] {
@@ -393,7 +393,7 @@ export async function mockAutomations(page: Page, opts: FakeOptions = {}): Promi
     const path = url.pathname.replace(/^\/api\/automations/, "");
     const method = req.method();
     const body = (req.postDataJSON?.() ?? null) as Json | null;
-    fake.requests.push({ method, path, body });
+    fake.requests.push({ method, path, body, query: url.search });
     const json = (status: number, payload: unknown) => route.fulfill({ status, json: payload });
     const IN_FLIGHT = opts.inFlight
       ? { in_flight: true, in_flight_detail: "a run already in progress may still complete" }
@@ -499,7 +499,8 @@ export async function mockAutomations(page: Page, opts: FakeOptions = {}): Promi
         return json(409, { detail: "it changed elsewhere" });
       }
       fake.state.automations = fake.state.automations.filter((x) => x !== a);
-      return changed({ deleted: a.id });
+      // #2653: asked to delete the gallery-made template too, the server says what it did.
+      return changed({ deleted: a.id, ...(url.searchParams.get("template") === "1" ? { template: "deleted" } : {}) });
     }
     if (verb === "enable") {
       if (opts.enableStaleOnce && !enableStale && body?.consent === true) {

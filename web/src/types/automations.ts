@@ -191,6 +191,10 @@ export interface AutomationPolicy {
   max_runs_per_day: number;
   pause_after_failures: number;
   expires_at: number | null;
+  /** How long one run's session may stay open before it is stopped (#2653). Absent: no limit.
+   *  Not part of the consent: it only ends a run. The editor does not send it and the server
+   *  keeps it across an edit. */
+  max_run_minutes?: number | null;
 }
 
 /** What a create or a patch sends. `policy` fields the form does not touch keep their defaults. */
@@ -366,6 +370,10 @@ export interface AutomationWebhook {
 /** `DELETE /api/automations/{id}`. */
 export interface AutomationDeleted {
   deleted: string;
+  /** Only when the delete asked for the gallery-made template too (#2653): what the server did
+   *  with it, decided at deletion. `kept` comes with `template_reason`. */
+  template?: "deleted" | "kept" | "gone";
+  template_reason?: string;
   in_flight?: boolean;
   in_flight_detail?: string;
 }
@@ -431,4 +439,6 @@ export interface AutomationMadeFrom {
   title: string;
   install: string;
   at: number;
+  /** The prompt template that setup made (derived by the server). Delete can remove it too. */
+  template_id?: string;
 }

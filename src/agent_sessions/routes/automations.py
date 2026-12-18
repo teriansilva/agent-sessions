@@ -26,6 +26,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import sqlite3
 import time
 
 from fastapi import Depends, FastAPI, Request
@@ -253,7 +254,7 @@ def _public(
         "ledger": _ledger(row["id"], config),
         # #2653: the workflow gallery item whose setup created it (null for one you built), and
         # the ordinary objects it uses, each linked from its page.
-        "made_from": row.get("made_from"),
+        "made_from": _origin(row.get("made_from")),
         "blocks": automation_blocks.blocks_of(row, seen),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -380,8 +381,33 @@ def _create(body: dict, *, aid: str | None = None, made_from: dict | None = None
     now = time.time()
     config = model.validate_config(body, now=now)
     automation_runner.check_save(config)
-    row = store.create(config, model.compute_pins(config), now=now, aid=aid, made_from=made_from)
+    row = store.create(
+        config,
+        model.compute_pins(config),
+        now=now,
+        aid=aid,
+        made_from=made_from,
+        check=_template_still_there,
+    )
     return _with_new_secret(public(row), row["id"], config)
+
+
+def _template_still_there(config: dict) -> None:
+    """Inside the store's writing transaction: the prompt template this config sends exists now.
+    The other half of `_drop_own_template`, which deletes a template only inside a transaction
+    that saw no automation sending it: a save that commits after that delete is refused here,
+    instead of leaving an automation that points at nothing."""
+    from .. import templates as tstore
+
+    tid = _sent_template({"config": config})
+    if not tid:
+        return
+    try:
+        tstore.get_template(tid)
+    except tstore.TemplateNotFound:
+        raise model.AutomationError(
+            "that prompt template was deleted just now; pick another", status=409
+        ) from None
 
 
 def _merged(row: dict, body: dict) -> dict:
@@ -391,6 +417,18 @@ def _merged(row: dict, body: dict) -> dict:
             status=409,
         )
     raw = {k: body.get(k, row["config"][k]) for k in _CONFIG_KEYS}
+    had = (row["config"].get("policy") or {}).get("max_run_minutes")
+    if had is not None and isinstance(raw.get("policy"), dict):
+        applies = isinstance(raw.get("action"), dict) and model.limit_applies(raw["action"])
+        if "max_run_minutes" not in raw["policy"] and applies:
+            # The editor sends the policy in full and does not know this field (#2653): a change
+            # of anything else keeps the run's time limit. Only an explicit null removes it.
+            raw["policy"] = {**raw["policy"], "max_run_minutes": had}
+        elif "policy" not in body and not applies:
+            # The change moves the action to one the limit is not enforced for and says nothing
+            # about the limit: it goes with the action it belonged to, so the page stops
+            # promising it. A body that SENDS the limit for such an action is refused instead.
+            raw["policy"] = {k: v for k, v in raw["policy"].items() if k != "max_run_minutes"}
     config = model.validate_config(raw, now=time.time() if "trigger" in body else None)
     automation_runner.check_save(config)
     return config
@@ -434,7 +472,7 @@ def _patch(aid: str, body: dict) -> dict:
         return updates
 
     with effect_lock.writer(aid) as got:
-        row = store.mutate(aid, fn, expect_revision=rev)
+        row = store.mutate(aid, fn, expect_revision=rev, check=_template_still_there)
         _withdraw(aid)
         # Under the same lock a rotation takes (`_new_destination_secret`), so the two are ordered.
         return _with_new_secret({**public(row), **_in_flight(got)}, aid, row["config"])
@@ -543,7 +581,55 @@ def _simple(aid: str, verb: str) -> dict:
     return {**public(row), **_in_flight(got)}
 
 
-def _delete(aid: str, rev: int) -> dict:
+def _origin(made_from: object) -> dict | None:
+    """``made_from`` as a page reads it: with the id of the prompt template that setup made, so
+    Delete can offer to remove it too."""
+    if not isinstance(made_from, dict):
+        return None
+    tid = automation_blocks.own_template(made_from)
+    return {**made_from, **({"template_id": tid} if tid else {})}
+
+
+def _sent_template(row: dict) -> str | None:
+    """The id of the prompt template an automation's message is, if it is one."""
+    action = (row.get("config") or {}).get("action")
+    if not isinstance(action, dict) or "kind" not in action:
+        return None
+    msg = model.message_of(action)
+    return msg.get("template_id") if isinstance(msg, dict) else None
+
+
+def _drop_own_template(row: dict) -> dict:
+    """After its automation is gone: delete the prompt template the gallery made for it, when
+    the operator asked and NOTHING uses it any more (#2653). Decided here, at deletion, never by
+    the dialog: the template must be the one this automation's setup derived, the automation
+    must have still sent it, and no automation that exists now may reference it. A list that
+    cannot be read, or a template edited meanwhile, keeps it."""
+    from .. import templates as tstore
+
+    tid = automation_blocks.own_template(row.get("made_from"))
+    if tid is None or _sent_template(row) != tid:
+        return {"template": "kept", "template_reason": "it is not the one this setup made"}
+    # The look and the delete are ONE transaction of the automations store (review 9945): no
+    # automation can start sending this template in between, and a save that commits afterwards
+    # is refused by `_template_still_there`.
+    try:
+        unused = store.unless_referenced(
+            lambda a: _sent_template(a) == tid,
+            lambda: tstore.delete_template(tid, tstore.get_template(tid)["updated_at"]),
+        )
+    except tstore.TemplateNotFound:
+        return {"template": "gone"}
+    except (tstore.TemplateError, tstore.TemplateConflict):
+        return {"template": "kept", "template_reason": "it was edited meanwhile"}
+    except (store.StoreError, sqlite3.Error, OSError):
+        return {"template": "kept", "template_reason": "your automations could not be read"}
+    if not unused:
+        return {"template": "kept", "template_reason": "another automation uses it"}
+    return {"template": "deleted", "template_id": tid}
+
+
+def _delete(aid: str, rev: int, with_template: bool = False) -> dict:
     row = store.get(aid)
     with effect_lock.writer(aid) as got:
         unknown = [i for i in store.ledger(aid, limit=500) if i["state"] == "unknown"]
@@ -556,7 +642,10 @@ def _delete(aid: str, rev: int) -> dict:
 
     with contextlib.suppress(Exception):  # an orphaned envelope opens nothing: ids never repeat
         destination_secrets.drop(aid)
-    return _in_flight(got)
+    out = _in_flight(got)
+    if with_template:
+        out = {**out, **_drop_own_template(row)}
+    return out
 
 
 def _new_destination_secret(aid: str) -> dict:
@@ -706,7 +795,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         raw = request.query_params.get("revision")
         if raw is None or not (raw.isascii() and raw.isdigit()) or len(raw) > 12:
             return _err(model.AutomationError("revision is required"))
-        out = await _run(_delete, aid, int(raw))
+        # `template=1` (#2653): also delete the prompt template the workflow gallery made for
+        # this automation, when nothing else uses it. The answer says what happened to it.
+        with_template = request.query_params.get("template") == "1"
+        out = await _run(_delete, aid, int(raw), with_template)
         return out if isinstance(out, JSONResponse) else _json({"deleted": aid, **out})
 
     @app.post(PREFIX + "/{aid}/enable")

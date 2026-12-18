@@ -4465,10 +4465,12 @@ export const api = {
       scope_digest?: string;
     },
   ) => mutateJson<Automation>("PATCH", autoPath(id), body),
-  deleteAutomation: (id: string, revision: number) =>
+  /** `template`: also delete the prompt template the workflow gallery made for it (#2653). The
+   *  server decides at deletion and keeps it when anything else uses it. */
+  deleteAutomation: (id: string, revision: number, opts: { template?: boolean } = {}) =>
     mutateJson<AutomationDeleted>(
       "DELETE",
-      `${autoPath(id)}?revision=${encodeURIComponent(String(revision))}`,
+      `${autoPath(id)}?revision=${encodeURIComponent(String(revision))}${opts.template ? "&template=1" : ""}`,
     ),
   enableAutomation: (
     id: string,

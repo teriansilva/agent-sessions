@@ -60,6 +60,7 @@ import {
   automationEditPath,
   automationPath,
 } from "../lib/routes";
+import { removableTemplate, stayWords, templateOutcome } from "../lib/automationBlocks";
 import type { Automation, AutomationRun, UnattendedEngine } from "../types/automations";
 import { queueHeader, queueLine } from "../lib/automationQueue";
 import styles from "../components/automations/automations.module.css";
@@ -87,6 +88,9 @@ export default function Automations() {
   } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Automation | null>(null);
+  /** Also delete the prompt template the workflow gallery made for it (#2653). Unticked by
+   *  default, and asked only when no other automation uses that template. */
+  const [alsoTemplate, setAlsoTemplate] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteReturn, setDeleteReturn] = useState<HTMLElement | null>(null);
 
@@ -229,11 +233,14 @@ export default function Automations() {
     setBusy(a.id);
     setDeleteError(null);
     try {
-      const r = await api.deleteAutomation(a.id, a.revision);
+      const r = await api.deleteAutomation(a.id, a.revision, {
+        template: alsoTemplate && removableTemplate(a, rows) !== null,
+      });
       setDeleting(null);
+      setAlsoTemplate(false);
       setNotice({
         tone: "ok",
-        text: `“${a.name}” was deleted. Its run history went with it.`,
+        text: `“${a.name}” was deleted. Its run history went with it.${templateOutcome(r)}`,
         note: inFlightNote(r),
       });
       void reload();
@@ -526,7 +533,10 @@ export default function Automations() {
           confirmLabel="Delete"
           danger
           busy={busy === deleting.id}
-          onCancel={() => setDeleting(null)}
+          onCancel={() => {
+            setDeleting(null);
+            setAlsoTemplate(false);
+          }}
           onConfirm={() => void confirmDelete()}
           returnFocusTo={deleteReturn}
         >
@@ -534,6 +544,26 @@ export default function Automations() {
             It stops for good and its run history is deleted. Anything it already started keeps
             running on its own.
           </p>
+          {(deleting.blocks ?? []).length > 0 && (
+            <p data-testid="automation-delete-stays">
+              What stays: its {stayWords(deleting)}, and every session and report its runs made.
+            </p>
+          )}
+          {removableTemplate(deleting, rows) && (
+            <label className={styles.deleteAlso}>
+              <input
+                type="checkbox"
+                checked={alsoTemplate}
+                onChange={(e) => setAlsoTemplate(e.target.checked)}
+                data-testid="automation-delete-template"
+              />
+              <span>
+                Also delete its prompt template “
+                {removableTemplate(deleting, rows)!.name}”. No other automation
+                uses it.
+              </span>
+            </label>
+          )}
           {deleteError && (
             <p className={styles.error} role="alert">
               {deleteError}

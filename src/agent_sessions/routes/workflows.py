@@ -8,6 +8,8 @@
   latest result and drift.
 * ``POST /api/workflows/{id}/preview``, ``PATCH /api/workflows/{id}`` — change the answers.
 * ``POST /api/workflows/{id}/continue | confirm | pause | resume | run`` and ``DELETE``.
+* ``POST /api/workflows/{id}/template/preview``, ``POST /api/workflows/{id}/template`` — move an
+  older install's instruction text into a prompt template (#2653), with the automation's consent.
 
 Login on every route; CSRF on every write (and on both previews, which are POSTs). Nothing here
 stores an automation or a project itself: `workflows.install` goes through their own functions.
@@ -143,6 +145,25 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except install.WorkflowError as e:
             return _err(e)
         return await _run(install.confirm, wid, body)
+
+    @app.post(PREFIX + "/{wid}/template/preview")
+    async def preview_workflow_template(
+        wid: str, _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
+    ) -> JSONResponse:
+        return await _run(install.preview_move, wid)
+
+    @app.post(PREFIX + "/{wid}/template")
+    async def move_workflow_template(
+        wid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        try:
+            body = await _body(request)
+        except install.WorkflowError as e:
+            return _err(e)
+        return await _run(install.move, wid, body)
 
     @app.post(PREFIX + "/{wid}/continue")
     async def continue_workflow(

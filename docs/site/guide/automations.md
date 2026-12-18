@@ -220,6 +220,17 @@ that workflow gallery item. A block that was deleted is still named, without a l
 
 ## Running and history
 
+**A run's time limit.** An automation a workflow set up stops a run that is still going after a
+set time (45 minutes for *Keep a report up to date*, for example), and its page says so. The
+limit is kept when you edit the automation. It is not part of what you approve: it only ends a
+run. A limit needs **Close the session when it's done** on an automation that starts a session;
+turn that off and the limit goes with it.
+
+**Deleting.** Delete says what stays: the prompt template, specialist, skill, project, folder
+and every session and report its runs made. For an automation a workflow set up you can tick
+**Also delete its prompt template**, offered only when no other automation uses it. BattleLab
+checks again at the moment it deletes and keeps the template if anything else uses it by then.
+
 The automation's page shows its runs, newest first, including the ones that didn't run and why.
 **Run now** runs an enabled schedule or Run-now automation at once. A webhook automation has no Run
 now: only a delivery starts it.

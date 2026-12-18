@@ -6,9 +6,10 @@
 // AA, and the template's editor says which automation a save will hold up BEFORE the save.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { automationPath } from "../src/lib/routes";
+import { AUTOMATIONS_PATH, automationPath } from "../src/lib/routes";
 import { automation, mockAutomations, targetsAndOverflow } from "./automations";
 import { animationsSettled } from "./nightjarShell";
+import { TOUCH_FLOOR } from "./touchTarget";
 
 const TEMPLATE = {
   id: "wf-0123456789abcdef",
@@ -174,4 +175,51 @@ test("the prompt template's editor names the automation a save will hold up, and
   const nb = (await note.boundingBox())!;
   expect(nb.x + nb.width).toBeLessThanOrEqual(page.viewportSize()!.width + 0.5);
   expect(await contrast(note.locator("strong"))).toBeGreaterThanOrEqual(4.5);
+});
+
+test("Delete says what stays and offers the gallery-made template only when nothing else uses it (#2653)", async ({ page }) => {
+  const own = { ...made().made_from, template_id: TEMPLATE.id };
+  const withLimit = { ...made(), made_from: own, policy: { ...made().policy, max_run_minutes: 45 } };
+  const fake = await mockAutomations(page, { automations: [withLimit] });
+  await page.goto(automationPath("a1"));
+  await expect(page.getByTestId("automation-run-limit")).toHaveText("A run is stopped after 45 minutes.");
+
+  await page.goto(AUTOMATIONS_PATH);
+  await page.getByTestId("automation-more").first().click();
+  await page.getByTestId("automation-menu").getByRole("menuitem", { name: "Delete…" }).click();
+  const dialog = page.getByRole("dialog", { name: /Delete/ });
+  await expect(dialog.getByTestId("automation-delete-stays")).toContainText(
+    "What stays: its prompt template, specialist, skill, project and webhook",
+  );
+  const box = dialog.getByTestId("automation-delete-template");
+  await expect(box).not.toBeChecked(); // never by default
+  const row = await box.locator("xpath=ancestor::label").boundingBox();
+  expect(row!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  await box.check();
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect.poll(() => fake.requests.filter((r) => r.method === "DELETE").length).toBe(1);
+  expect(fake.requests.find((r) => r.method === "DELETE")!.query).toContain("template=1");
+  await expect(page.getByText("Its prompt template was deleted too.")).toBeVisible();
+});
+
+test("a template another automation uses is not offered, and the delete never asks for it (#2653)", async ({ page }) => {
+  const own = { ...made().made_from, template_id: TEMPLATE.id };
+  const other = automation({
+    id: "a2",
+    name: "By hand",
+    action: { ...made().action, message: { template_id: TEMPLATE.id, values: { topic: "x" } } },
+  });
+  const fake = await mockAutomations(page, { automations: [{ ...made(), made_from: own }, other] });
+  await page.goto(AUTOMATIONS_PATH);
+  await page
+    .locator('[data-testid="automation-row"]', { hasText: "Keep a report up to date" })
+    .getByTestId("automation-more")
+    .click();
+  await page.getByTestId("automation-menu").getByRole("menuitem", { name: "Delete…" }).click();
+  const dialog = page.getByRole("dialog", { name: /Delete/ });
+  await expect(dialog.getByTestId("automation-delete-stays")).toBeVisible();
+  await expect(dialog.getByTestId("automation-delete-template")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect.poll(() => fake.requests.filter((r) => r.method === "DELETE").length).toBe(1);
+  expect(fake.requests.find((r) => r.method === "DELETE")!.query).not.toContain("template");
 });

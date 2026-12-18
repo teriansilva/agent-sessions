@@ -1365,3 +1365,20 @@ textarea.control {
     grid-row: 1 / span 3;
   }
 }
+
+/* The optional extra of a delete (#2653): a 44px row, the box beside its words. */
+.deleteAlso {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 0;
+  font-size: var(--fs-row);
+  color: var(--text-1);
+}
+.deleteAlso input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--hud);
+}

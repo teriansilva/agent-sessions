@@ -55,6 +55,9 @@ MAX_RUNS_PER_DAY_DEFAULT = 48
 MAX_RUNS_PER_DAY_MAX = 288
 PAUSE_AFTER_FAILURES_DEFAULT = 3
 PAUSE_AFTER_FAILURES_MAX = 20
+#: The bounds of a run's time limit, in minutes (#2653): the workflow gallery's own.
+MAX_RUN_MINUTES_MIN = 5
+MAX_RUN_MINUTES_MAX = 240
 MAX_CONCURRENT_MAX = 3  # "allow up to a small cap"
 EXPIRES_MAX = 253402300799  # 9999-12-31T23:59:59Z
 
@@ -472,7 +475,14 @@ def validate_policy(raw: object) -> dict:
     p = _obj(
         {} if raw is None else raw,
         "policy",
-        {"concurrency", "max_concurrent", "max_runs_per_day", "pause_after_failures", "expires_at"},
+        {
+            "concurrency",
+            "max_concurrent",
+            "max_runs_per_day",
+            "pause_after_failures",
+            "expires_at",
+            "max_run_minutes",
+        },
     )
     concurrency = _word(p.get("concurrency", "skip"), "concurrency")
     if concurrency not in CONCURRENCY:
@@ -493,7 +503,7 @@ def validate_policy(raw: object) -> dict:
         or not math.isfinite(expires)
     ):
         raise AutomationError("expires_at must be a unix time before the year 10000, or null")
-    return {
+    out = {
         "concurrency": concurrency,
         "max_concurrent": max_concurrent,
         "max_runs_per_day": _int(
@@ -510,6 +520,15 @@ def validate_policy(raw: object) -> dict:
         ),
         "expires_at": float(expires) if expires is not None else None,
     }
+    # How long one run's session may stay open before it is stopped (#2653). Stored only when
+    # set, so every policy without it keeps its exact shape. It is NOT part of the consent scope
+    # (`scope_of` names the policy fields it covers): it starts nothing and reaches nothing, it
+    # only ends a run, so setting it never asks for approval and never holds a running automation.
+    if p.get("max_run_minutes") is not None:
+        out["max_run_minutes"] = _int(
+            p["max_run_minutes"], "max_run_minutes", MAX_RUN_MINUTES_MIN, MAX_RUN_MINUTES_MAX
+        )
+    return out
 
 
 def validate_name(raw: object) -> str:
@@ -550,7 +569,20 @@ def validate_config(raw: object, *, now: float | None = None) -> dict:
         raise AutomationError("only a session that is started can be run again (done_when)")
     if mapping_of(out["action"]) and not hook:
         raise AutomationError("only a webhook delivery can fill a value from the delivery")
+    if "max_run_minutes" in out["policy"] and not limit_applies(out["action"]):
+        # The limit is enforced by the sweep that closes a session when it is done (it reads the
+        # same open runs), so it is only accepted where that sweep looks: never advertised for a
+        # run it would not stop.
+        raise AutomationError(
+            "a run time limit needs “Close the session when it’s done” on an automation that "
+            "starts a session"
+        )
     return out
+
+
+def limit_applies(action: dict) -> bool:
+    """Whether `policy.max_run_minutes` is enforced for this action (#2653)."""
+    return action.get("kind") == "start_session" and action.get("close_when_done") is True
 
 
 def coerce_config(raw: object) -> dict | None:

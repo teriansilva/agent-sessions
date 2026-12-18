@@ -47,3 +47,38 @@ export function automationsUsing(templateId: string, all: Automation[]): Automat
     return action?.message?.template_id === templateId;
   });
 }
+
+/** The prompt template the workflow gallery made for this automation, when it still sends it and
+ *  no other automation in `all` does: the one Delete may offer to remove too. The server decides
+ *  again at deletion; this only decides whether the question is asked. */
+export function removableTemplate(a: Automation, all: Automation[]): { id: string; name: string } | null {
+  const tid = a.made_from?.template_id;
+  if (!tid) return null;
+  if (automationsUsing(tid, all).some((x) => x.id !== a.id)) return null;
+  if (!automationsUsing(tid, [a]).length) return null;
+  const block = (a.blocks ?? []).find((b) => b.kind === "template" && b.id === tid);
+  return block && !block.missing ? { id: tid, name: block.name } : null;
+}
+
+/** What a delete did with the template, for the notice. Empty when it was not asked. */
+export function templateOutcome(r: { template?: string; template_reason?: string }): string {
+  if (r.template === "deleted") return " Its prompt template was deleted too.";
+  if (r.template === "kept") return ` Its prompt template was kept: ${r.template_reason ?? "it is still in use"}.`;
+  return "";
+}
+
+const STAY_WORDS: Record<string, string> = {
+  template: "prompt template",
+  specialist: "specialist",
+  skill: "skill",
+  playbook: "playbook",
+  webhook: "webhook",
+  project: "project",
+  folder: "folder and its files",
+};
+
+/** The kinds of block an automation uses, as words: what a delete leaves in place. */
+export function stayWords(a: Automation): string {
+  const kinds = [...new Set((a.blocks ?? []).map((b) => STAY_WORDS[b.kind] ?? b.kind))];
+  return kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds[kinds.length - 1]}` : (kinds[0] ?? "");
+}

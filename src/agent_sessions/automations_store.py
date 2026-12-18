@@ -825,11 +825,15 @@ def create(
     now: float | None = None,
     aid: str | None = None,
     made_from: dict | None = None,
+    check: Callable[[dict], None] | None = None,
 ) -> dict:
     """``aid`` lets a caller choose the id, so it can find what it created after a crash (a
     workflow install, #2610). An id that exists is refused: the caller looks first.
 
-    ``made_from`` names the gallery item whose setup creates it (#2653), written once here."""
+    ``made_from`` names the gallery item whose setup creates it (#2653), written once here.
+
+    ``check(config)`` runs INSIDE the writing transaction and raises to refuse: what the config
+    references must still exist at the commit (`unless_referenced` is the other half)."""
     ts = time.time() if now is None else now
     if aid is None:
         aid = uuid.uuid4().hex[:16]
@@ -837,6 +841,8 @@ def create(
         raise ValueError(f"not an automation id: {aid!r}")  # a bug
     with _tx() as con:
         _check_webhook_ref(con, config)
+        if check is not None:
+            check(config)
         if con.execute("SELECT 1 FROM automations WHERE id=?", (aid,)).fetchone() is not None:
             raise StoreError("an automation with this id already exists", status=409)
         n = con.execute("SELECT COUNT(*) FROM automations").fetchone()[0]
@@ -900,12 +906,17 @@ _JSON_COLUMNS = ("config", "pins", "consented_scope")
 
 
 def mutate(
-    aid: str, fn: Callable[[dict], dict | None], *, expect_revision: int | None = None
+    aid: str,
+    fn: Callable[[dict], dict | None],
+    *,
+    expect_revision: int | None = None,
+    check: Callable[[dict], None] | None = None,
 ) -> dict:
     """Read-modify-write one automation under ONE transaction.
 
     ``fn(row)`` returns the columns to set (``None`` = nothing). A stale ``expect_revision`` is a
-    :class:`Conflict`, and nothing is written."""
+    :class:`Conflict`, and nothing is written. ``check(config)`` as for `create`, for a write
+    that sets the config."""
     with _tx() as con:
         row = _get(con, aid)
         if expect_revision is not None and row["revision"] != expect_revision:
@@ -915,6 +926,8 @@ def mutate(
             return row
         if "config" in updates:
             _check_webhook_ref(con, updates["config"])
+            if check is not None:
+                check(updates["config"])
         enc = {
             k: (json.dumps(v) if k in _JSON_COLUMNS and v is not None else v)
             for k, v in updates.items()
@@ -924,6 +937,21 @@ def mutate(
         cols = ", ".join(f"{k}=?" for k in enc)
         con.execute(f"UPDATE automations SET {cols} WHERE id=?", (*enc.values(), aid))  # noqa: S608
         return _get(con, aid)
+
+
+def unless_referenced(refers: Callable[[dict], bool], effect: Callable[[], None]) -> bool:
+    """Run ``effect`` only while NO automation satisfies ``refers``, both inside one writing
+    transaction (#2653). No automation can be created or changed between the look and the
+    effect, and one committed afterwards is refused by its own ``check`` (`create`, `mutate`),
+    which reads inside its transaction too. ``False``: something refers to it, nothing was done.
+    An unreadable config counts as referring: unknown is never "unused"."""
+    with _tx() as con:
+        for r in con.execute("SELECT * FROM automations"):
+            row = _row(r)
+            if row["config"] is None or refers(row):
+                return False
+        effect()
+        return True
 
 
 def delete(aid: str, *, expect_revision: int | None = None) -> None:

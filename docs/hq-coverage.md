@@ -290,7 +290,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Webhooks (#2221): create, rotate (the secret is shown once) | POST /api/webhooks, POST /api/webhooks/{wid}/rotate | **never** (a credential) |
 | Automations: pause, resume, turn off, run now | POST …/pause, …/resume, …/disable, …/run | P4 W (run now starts agents) |
 | Automations: enable (consent to its scope) | POST …/enable `revision, consent, scope_digest` | have (`propose_library`: the card shows the server's own scope lines; the tap is the consent, #1611) |
-| Workflows (#2604): the bundled definitions, what a setup would do, set one up; list, read one; change its answers, confirm a change, finish a setup, pause, resume, run now, remove | GET /api/workflows/definitions, POST /api/workflows/preview, GET/POST /api/workflows, GET/PATCH/DELETE /api/workflows/{wid}, POST …/preview, …/confirm, …/continue, …/pause, …/resume, …/run | → #2603 (HQ sets a workflow up in a later phase; until then the Workflows page is the operator's own surface, and its confirmation is the consent) |
+| Workflows (#2604): the bundled definitions, what a setup would do, set one up; list, read one; change its answers, confirm a change, finish a setup, pause, resume, run now, remove; move an older install's instructions into a prompt template (#2653) | GET /api/workflows/definitions, POST /api/workflows/preview, GET/POST /api/workflows, GET/PATCH/DELETE /api/workflows/{wid}, POST …/preview, …/confirm, …/continue, …/pause, …/resume, …/run, …/template/preview, …/template | → #2603 (HQ sets a workflow up in a later phase; until then the Workflows page is the operator's own surface, and its confirmation is the consent) |
 | Specialists (#1693): list | GET /api/specialists | have (`list_specialists`, #1910; archived ones listed and marked, #1938) |
 | Specialists (#1693): detail | GET /api/specialists/{sid} | have (`specialist_detail`, #1938: every field and the current version) |
 | Specialists (#1693): a pinned version | GET /api/specialists/{sid}/versions/{n} | P4 R |
@@ -1061,6 +1061,8 @@ POST   /api/workflows/{wid}/pause                                               
 POST   /api/workflows/{wid}/preview                                               #2603
 POST   /api/workflows/{wid}/resume                                                #2603
 POST   /api/workflows/{wid}/run                                                   #2603
+POST   /api/workflows/{wid}/template                                              #2603
+POST   /api/workflows/{wid}/template/preview                                      #2603
 ```
 
 ## Prefs map (`POST /api/prefs`)

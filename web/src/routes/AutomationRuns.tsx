@@ -336,6 +336,11 @@ function RunsPage({ id }: { id: string }) {
           {a && (
             <div className={styles.more}>
               <BuildingBlocks blocks={a.blocks ?? []} madeFrom={a.made_from} />
+              {a.policy?.max_run_minutes != null && (
+                <p className={styles.hint} data-testid="automation-run-limit">
+                  A run is stopped after {a.policy.max_run_minutes} minutes.
+                </p>
+              )}
             </div>
           )}
 

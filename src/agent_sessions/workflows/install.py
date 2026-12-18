@@ -522,6 +522,8 @@ def _body(
             "concurrency": "skip",
             "max_runs_per_day": limits["max_runs_per_day"],
             "pause_after_failures": limits["pause_after_failures"],
+            # The run's time limit is the automation's own (#2653), not only the record's.
+            "max_run_minutes": limits["max_run_minutes"],
         },
     }
 
@@ -1834,6 +1836,156 @@ def change(wid: str, body: dict) -> dict:
     return one(wid)
 
 
+# ---- an older install's text becomes a prompt template (#2653 C) --------------------------------
+
+NOTHING_TO_MOVE = (
+    "its message was changed in the automation’s own editor, so there is nothing here to move; "
+    "you can save that text as a prompt template there"
+)
+
+
+def _text_template(wf: dict, defn: manifest.Definition) -> tuple[dict, dict]:
+    """``(template, values)`` for an install that carries its own instruction text: THAT text
+    with its slots, and the saved answers as the automation's values, so the message a run gets
+    afterwards is the one it got before, word for word.
+
+    Both come from the SAVED text and the SAVED answers, never from today's questions (review
+    9945): a slot the definition no longer asks about keeps its answer, under its name as its
+    label. A slot is written as the template's token, without the spaces the old renderer
+    allowed (`_template` does the same). A slot with no answer is an optional field whose
+    default is what the old renderer wrote for it."""
+    template = _template(defn, _files_of(wf))
+    body = manifest.SLOT_RE.sub(lambda m: "{{" + m.group(1) + "}}", wf["instructions"])
+    if _files_of(wf):
+        body += _SHARED_FOLDER.format(files=_files_of(wf))
+    known = {f["name"]: f for f in template["fields"]}
+    names = list(dict.fromkeys(manifest.SLOT_RE.findall(wf["instructions"])))
+    answers = wf["answers"] if isinstance(wf["answers"], dict) else {}
+    values, fields = {}, []
+    for n in names:
+        value = answers.get(n)
+        if isinstance(value, list):
+            value = "\n".join(f"- {v}" for v in value)
+        label = (known.get(n) or {}).get("label") or n
+        if value and isinstance(value, str):
+            values[n] = value
+            fields.append({"name": n, "label": label, "required": False, "default": ""})
+        else:
+            fields.append({"name": n, "label": label, "required": False, "default": NOT_GIVEN})
+    return {**template, "body": body, "fields": fields}, values
+
+
+def _same_message(template: dict, values: dict, was: object) -> bool:
+    """Whether the template with these values reads exactly as the message the automation sends
+    now. Checked before anything is written: a move that would change one word is refused."""
+    from .. import template_send
+
+    filled = {f["name"]: values.get(f["name"], f["default"]) for f in template["fields"]}
+    text = template_send.substitute(template["body"], template["fields"], filled)
+    return isinstance(was, dict) and was.get("text") == text
+
+
+def _move(wid: str) -> dict:
+    """What moving an older install's instructions into a prompt template would do. Writes
+    nothing. ``done`` when the automation already sends this install's template."""
+    wf, row, defn = _ready(wid)
+    tid = template_id(wid)
+    config = row["config"]
+    if config is None or config["action"]["kind"] != "start_session":
+        raise WorkflowError("its automation’s settings can’t be read", 409)
+    message = config["action"].get("message") or {}
+    if message.get("template_id") == tid:
+        return {"wf": wf, "row": row, "done": True}
+    if _uses_template(wf):
+        raise WorkflowError("its instructions are a prompt template already", 409)
+    if message != _wf_body(wf, defn, row=row)["action"]["message"]:
+        raise WorkflowError(NOTHING_TO_MOVE[:1].upper() + NOTHING_TO_MOVE[1:], 409)
+    template, values = _text_template(wf, defn)
+    if not _same_message(template, values, message):
+        raise WorkflowError(
+            "its instructions can’t be moved without changing what a run is told; nothing was "
+            "changed",
+            409,
+        )
+    # Everything else is the automation as it is now: only its message changes.
+    automation = {
+        "name": config["name"],
+        "trigger": config["trigger"],
+        "action": {**config["action"], "message": {"template_id": tid, "values": values}},
+        "policy": config["policy"],
+    }
+    _config, _scope_, lines, scope_digest = _scope(automation, template)
+    return {
+        "wf": wf,
+        "row": row,
+        "done": False,
+        "template": template,
+        "automation": automation,
+        "scope_digest": scope_digest,
+        "lines": [
+            f"Save the instructions as the prompt template “{template['name']}”.",
+            "The message a run gets stays the same text.",
+            *lines,
+        ],
+        "bound_digest": _digest(wid, "template", scope_digest, row["revision"]),
+    }
+
+
+def preview_move(wid: str) -> dict:
+    res = _move(wid)
+    if res["done"]:
+        return {"done": True, "template_id": template_id(wid)}
+    return {"done": False, "lines": res["lines"], "bound_digest": res["bound_digest"]}
+
+
+def move(wid: str, body: dict) -> dict:
+    """Move the instructions into a prompt template, with the consent the operator just read.
+    The template is found again by the id this install derives, so a retry makes no second one.
+    The automation is changed through its own patch path."""
+    res = _move(wid)
+    tid = template_id(wid)
+    wf, row = res["wf"], res["row"]
+    if not res["done"]:
+        if body.get("consent") is not True or body.get("bound_digest") != res["bound_digest"]:
+            raise WorkflowError(
+                "what this would do changed since you read it — review it again",
+                409,
+                preview={"done": False, "lines": res["lines"], "bound_digest": res["bound_digest"]},
+            )
+        try:
+            try:
+                tstore.get_template(tid)
+            except tstore.TemplateNotFound:
+                tstore.create_template(res["template"], tid=tid)
+            _crash_point("move:template")
+            _routes()._patch(
+                row["id"],
+                {
+                    "revision": row["revision"],
+                    "action": res["automation"]["action"],
+                    "consent": True,
+                    "scope_digest": res["scope_digest"],
+                },
+            )
+            _crash_point("move:patched")
+        except (model.AutomationError, automations_store.StoreError, tstore.TemplateError) as e:
+            raise WorkflowError(str(e), getattr(e, "status", 400)) from None
+        row = automations_store.get(row["id"])
+    if not _uses_template(wf):
+        # The record keeps no text from here on: the template is the only copy.
+        store.skip(wid, "template")
+        store.done(wid, "template", tid)
+        scope = model.scope_of(row["config"], model.compute_pins(row["config"]))
+        store.update(
+            wid,
+            instructions="",
+            scope_digest=_routes().scope_digest(scope),
+            config_digest=_config_digest(row),
+        )
+    automations_store.set_made_from(row["id"], _made_from(store.get(wid)))
+    return {"done": True, "template_id": tid, "automation_id": row["id"]}
+
+
 def confirm(wid: str, body: dict) -> dict:
     """Accept the automation as it is now. When a re-approval is waiting, this is the consent to
     the scope the workflow page just showed, given through the automation's own enable path."""
@@ -1974,17 +2126,40 @@ def _announce_stops(now: float) -> int:
     return said
 
 
+def _run_limits(aids: list[str], wfs: dict[str, dict]) -> dict[str, int]:
+    """``automation id -> minutes`` for the automations named: the automation's own
+    `policy.max_run_minutes` (#2653), or, while it has none, the limit on its install record. A
+    run's deadline is its start plus this, whichever of the two the number is read from, so a
+    run already going when the limit moves to the automation keeps its deadline. Blocking."""
+    out: dict[str, int] = {}
+    for aid in aids:
+        minutes = None
+        with contextlib.suppress(automations_store.StoreError):
+            config = automations_store.get(aid)["config"] or {}
+            minutes = (config.get("policy") or {}).get("max_run_minutes")
+        if minutes is None and aid in wfs:
+            minutes = wfs[aid]["limits"]["max_run_minutes"]
+        if isinstance(minutes, int) and minutes > 0:
+            out[aid] = minutes
+    return out
+
+
 async def _stop_overdue(ts: float) -> int:
-    wfs = await asyncio.to_thread(store.by_automation)
-    if not wfs:
+    open_runs = [
+        r for r in await asyncio.to_thread(automations_store.runs_to_close) if r["session_key"]
+    ]
+    if not open_runs:
         return 0
-    open_runs = await asyncio.to_thread(automations_store.runs_to_close)
+    wfs = await asyncio.to_thread(store.by_automation)
+    # One read per automation that has an open run, never per automation that exists.
+    limits = await asyncio.to_thread(
+        _run_limits, sorted({r["automation_id"] for r in open_runs}), wfs
+    )
     over = [
         r
         for r in open_runs
-        if r["automation_id"] in wfs
-        and r["session_key"]
-        and ts - float(r["created_at"]) > wfs[r["automation_id"]]["limits"]["max_run_minutes"] * 60
+        if r["automation_id"] in limits
+        and ts - float(r["created_at"]) > limits[r["automation_id"]] * 60
     ]
     if not over:
         return 0
@@ -1993,7 +2168,7 @@ async def _stop_overdue(ts: float) -> int:
     for r in over:
         if r["id"] in already:
             continue
-        wf = wfs[r["automation_id"]]
+        wf = wfs.get(r["automation_id"])
         try:
             result = await _stop_session(r["session_key"])
         except Exception:  # noqa: BLE001, S112 — not recorded, so the next sweep tries again
@@ -2003,9 +2178,14 @@ async def _stop_overdue(ts: float) -> int:
             # would exclude the run from every later sweep while it keeps running: it stays
             # unrecorded and is tried again for as long as its session is open.
             continue
-        minutes = wf["limits"]["max_run_minutes"]
+        minutes = limits[r["automation_id"]]
+        # An automation with a limit and no install record is stopped too; the stop is recorded
+        # under no workflow, so it is never stopped twice.
         await asyncio.to_thread(
-            store.mark_stopped, r["id"], wf["id"], f"stopped after {minutes} minutes"
+            store.mark_stopped,
+            r["id"],
+            wf["id"] if wf else "",
+            f"stopped after {minutes} minutes",
         )
         stopped += 1
     return stopped

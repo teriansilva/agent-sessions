@@ -17,6 +17,7 @@ however many automations there are.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 
 from . import automations as model
 
@@ -196,3 +197,16 @@ def blocks_of(row: dict, seen: dict | None = None) -> list[dict]:
     if trigger["kind"] == "webhook" and trigger.get("webhook_id"):
         out.append(_webhook(trigger["webhook_id"], seen))
     return sorted(out, key=lambda b: KINDS.index(b["kind"]))
+
+
+def own_template(made_from: object) -> str | None:
+    """The id of the prompt template the workflow gallery made for an automation with this
+    origin (#2653), or None for one built by hand. Derived, like the install derives it
+    (`workflows.install.template_id`): nothing is read. The template may no longer exist, and
+    the automation may send another one by now: the caller compares."""
+    if not isinstance(made_from, dict) or made_from.get("kind") != "workflow_gallery":
+        return None
+    install = made_from.get("install")
+    if not isinstance(install, str) or not install:
+        return None
+    return "wf-" + hashlib.sha256(f"template:{install}".encode()).hexdigest()[:16]

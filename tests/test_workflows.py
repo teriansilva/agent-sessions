@@ -1247,6 +1247,14 @@ def test_routes_need_login_and_csrf_and_install_in_one_confirmation(auth_cfg, wo
     assert c.get(f"/api/workflows/{wf['id']}").json()["folder"] == wf["folder"]
     assert c.get("/api/workflows/nope").status_code == 404
 
+    # #2653: nothing to move for an install that is a template already; both routes need CSRF.
+    assert c.post(f"/api/workflows/{wf['id']}/template/preview").status_code in (401, 403)
+    assert c.post(f"/api/workflows/{wf['id']}/template", json={}).status_code in (401, 403)
+    moved = c.post(f"/api/workflows/{wf['id']}/template/preview", headers=hdr)
+    assert moved.status_code == 200 and moved.json()["done"] is True
+    assert c.post(f"/api/workflows/{wf['id']}/template", json={}, headers=hdr).json()["done"]
+    assert c.post("/api/workflows/nope/template/preview", headers=hdr).status_code == 404
+
     assert c.post(f"/api/workflows/{wf['id']}/pause", headers=hdr).json()["status"] == "paused"
     assert c.post(f"/api/workflows/{wf['id']}/resume", headers=hdr).json()["status"] == "on"
     assert c.delete(f"/api/workflows/{wf['id']}").status_code in (401, 403)
@@ -1945,3 +1953,266 @@ def test_a_store_that_is_not_a_database_costs_the_count_never_the_gallery(
     finally:
         astore.reset_schema_cache_for_test()
         store.reset_schema_cache_for_test()
+
+
+# ---- the run's time limit is the automation's own (#2653 C) --------------------------------------
+
+
+def _set_limit(aid: str, minutes: int | None) -> dict:
+    row = astore.get(aid)
+    policy = {**row["config"]["policy"], "max_run_minutes": minutes}
+    return aroutes._patch(aid, {"revision": row["revision"], "policy": policy})
+
+
+@pytest.mark.anyio
+async def test_an_install_puts_the_run_limit_on_the_automation_outside_its_consent(world):
+    out = await _install(run_now=False)
+    row = astore.get(out["automation_id"])
+    assert (
+        row["config"]["policy"]["max_run_minutes"] == manifest.get(PRICE).limits["max_run_minutes"]
+    )
+    scope = automations.scope_of(row["config"], row["pins"])
+    assert "max_run_minutes" not in scope
+    # Changing or removing it is never a re-approval: it only ends a run.
+    for minutes in (5, 240, None):
+        _set_limit(row["id"], minutes)
+        got = astore.get(row["id"])
+        assert got["enabled"] and not got["needs_reapproval"]
+        assert got["config"]["policy"].get("max_run_minutes") == minutes
+    for bad in (4, 241, True, "30"):
+        with pytest.raises(automations.AutomationError, match="max_run_minutes"):
+            _set_limit(row["id"], bad)
+
+
+@pytest.mark.anyio
+async def test_an_edit_that_does_not_name_the_run_limit_keeps_it(world):
+    out = await _install(run_now=False)
+    row = astore.get(out["automation_id"])
+    policy = {k: v for k, v in row["config"]["policy"].items() if k != "max_run_minutes"}
+    policy["max_runs_per_day"] = 2  # what the five-step editor sends: the policy without it
+    aroutes._patch(row["id"], {"revision": row["revision"], "policy": policy})
+    got = astore.get(row["id"])["config"]["policy"]
+    assert got["max_runs_per_day"] == 2 and got["max_run_minutes"] == 30
+
+
+@pytest.mark.anyio
+async def test_the_sweep_reads_the_automations_limit_and_falls_back_to_the_record(
+    world, monkeypatch
+):
+    out = await _install(run_now=False)
+    aid, now = out["automation_id"], time.time()
+    run = {"id": "r1", "automation_id": aid, "session_key": "claude-api:a"}
+    monkeypatch.setattr(
+        astore, "runs_to_close", lambda **_k: [{**run, "created_at": now - 12 * 60}]
+    )
+    stops: list[str] = []
+
+    async def stop(key):
+        stops.append(key)
+        return {"session_key": key, "containment": "gone"}
+
+    monkeypatch.setattr(install, "_stop_session", stop)
+    assert await install.sweep_once(now=now) == 0  # 12 of 30 minutes
+    _set_limit(aid, None)
+    assert await install.sweep_once(now=now) == 0  # none of its own: the record's 30 applies
+    _set_limit(aid, 10)
+    assert await install.sweep_once(now=now) == 1 and stops == ["claude-api:a"]
+    assert await install.sweep_once(now=now) == 0  # once
+
+
+@pytest.mark.anyio
+async def test_an_automation_with_a_limit_and_no_install_record_is_stopped_once(world, monkeypatch):
+    out = await _install(run_now=False)
+    made = aroutes._create(
+        {
+            **{k: astore.get(out["automation_id"])["config"][k] for k in ("trigger", "action")},
+            "name": "By hand",
+            "policy": {"max_run_minutes": 5},
+        }
+    )
+    now = time.time()
+    monkeypatch.setattr(
+        astore,
+        "runs_to_close",
+        lambda **_k: [
+            {
+                "id": "r9",
+                "automation_id": made["id"],
+                "session_key": "claude-api:z",
+                "created_at": now - 6 * 60,
+            }
+        ],
+    )
+    stops: list[str] = []
+
+    async def stop(key):
+        stops.append(key)
+        return {"session_key": key, "containment": "gone"}
+
+    monkeypatch.setattr(install, "_stop_session", stop)
+    assert await install.sweep_once(now=now) == 1 and stops == ["claude-api:z"]
+    assert await install.sweep_once(now=now) == 0
+
+
+# ---- an older install's text becomes a prompt template (#2653 C) --------------------------------
+
+
+async def _text_install(definition=PRICE, **over) -> dict:
+    """An install as a build before #2653 made it: the rendered text on the automation."""
+    body = _req(definition, run_now=False, **over)
+    res = install._resolve(body)
+    d = res["definition"]
+    old = install._body(
+        d, res["answers"], d.instructions, ENGINE, res["folder"], d.limits, res["files"]
+    )
+    _config, _scope, _lines, digest = install._scope(old)
+    store.begin(
+        {
+            "id": res["id"],
+            "request_id": res["request_id"],
+            "inputs_digest": res["inputs_digest"],
+            "definition_id": definition,
+            "definition_digest": d.digest,
+            "title": d.title,
+            "answers": res["answers"],
+            "instructions": d.instructions,
+            "engine": ENGINE,
+            "limits": d.limits,
+            "run_now": False,
+            "root": res["root"],
+            "folder": res["folder"],
+            "scope_digest": digest,
+        }
+    )
+    return await install.continue_install(res["id"], None)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("definition", [PRICE, REPORT])
+async def test_moving_the_text_into_a_template_keeps_the_message_word_for_word(world, definition):
+    out = await _text_install(definition)
+    (row,) = _automations()
+    before = row["config"]["action"]["message"]["text"]
+    pv = install.preview_move(out["id"])
+    assert pv["done"] is False and "The message a run gets stays the same text." in pv["lines"]
+    assert tstore.list_templates() == [] and _automations()[0]["revision"] == row["revision"]
+
+    with pytest.raises(install.WorkflowError) as e:
+        install.move(out["id"], {"consent": True, "bound_digest": "0" * 32})
+    assert e.value.status == 409 and e.value.extra["preview"]["bound_digest"] == pv["bound_digest"]
+    with pytest.raises(install.WorkflowError):
+        install.move(out["id"], {"bound_digest": pv["bound_digest"]})  # no consent
+    assert tstore.list_templates() == []
+
+    got = install.move(out["id"], {"consent": True, "bound_digest": pv["bound_digest"]})
+    tid = install.template_id(out["id"])
+    assert got == {"done": True, "template_id": tid, "automation_id": row["id"]}
+    (row,) = _automations()
+    assert row["config"]["action"]["message"]["template_id"] == tid
+    # The same words; only the final line break of the old text is not kept by a template.
+    assert automations.message_preview(row["config"]) == before.rstrip("\n")
+    assert before.rstrip("\n") + "\n" == before
+    # It keeps running: enabled, approved for exactly this, and it says where it came from.
+    assert row["enabled"] and not row["needs_reapproval"]
+    assert not automations.pins_drift(row["pins"], automations.compute_pins(row["config"]))
+    assert row["made_from"]["item"] == definition and row["made_from"]["install"] == out["id"]
+    wf = store.get(out["id"])
+    assert wf["instructions"] == "" and install.one(out["id"])["template_id"] == tid
+    assert install.one(out["id"])["drift"] is None
+    # Asked again: nothing left to do, and nothing is made twice.
+    assert install.preview_move(out["id"]) == {"done": True, "template_id": tid}
+    assert install.move(out["id"], {})["done"] is True
+    assert [t["id"] for t in tstore.list_templates()] == [tid]
+
+
+@pytest.mark.anyio
+async def test_a_move_keeps_the_answer_to_a_question_the_item_no_longer_asks(world, monkeypatch):
+    """Review 9945: the values come from the saved text and the saved answers. A question today's
+    definition dropped still has its answer in the message after the move."""
+    import dataclasses
+
+    out = await _text_install(PRICE)
+    (row,) = _automations()
+    before = row["config"]["action"]["message"]["text"]
+    assert "https://shop.example/gpu" in before
+    real = manifest.get
+    today = dataclasses.replace(
+        real(PRICE), questions=tuple(q for q in real(PRICE).questions if q.name != "targets")
+    )
+    monkeypatch.setattr(manifest, "get", lambda i: today if i == PRICE else real(i))
+    pv = install.preview_move(out["id"])
+    install.move(out["id"], {"consent": True, "bound_digest": pv["bound_digest"]})
+    (row,) = _automations()
+    assert automations.message_preview(row["config"]) == before.rstrip("\n")
+    assert "(none given)" not in automations.message_preview(row["config"])
+
+
+@pytest.mark.anyio
+async def test_a_move_reads_a_slot_written_with_spaces(world):
+    """The old renderer filled `{{ targets }}`; a template's token has no spaces. The moved text
+    is normalised, so the message is the same words and never a literal slot."""
+    out = await _text_install(PRICE)
+    (row,) = _automations()
+    before = row["config"]["action"]["message"]["text"]
+    wf = store.get(out["id"])
+    spaced = manifest.SLOT_RE.sub(lambda m: "{{ " + m.group(1) + " }}", wf["instructions"])
+    assert spaced != wf["instructions"]
+    store.update(out["id"], instructions=spaced)
+    pv = install.preview_move(out["id"])
+    install.move(out["id"], {"consent": True, "bound_digest": pv["bound_digest"]})
+    (row,) = _automations()
+    after = automations.message_preview(row["config"])
+    assert after == before.rstrip("\n") and "{{" not in after
+
+
+@pytest.mark.anyio
+async def test_a_message_edited_in_the_automation_is_not_moved(world):
+    out = await _text_install()
+    row = astore.get(out["automation_id"])
+    action = {**row["config"]["action"], "message": {"text": "My own words."}}
+    aroutes._patch(
+        row["id"],
+        {
+            "revision": row["revision"],
+            "action": action,
+            "consent": True,
+            "scope_digest": aroutes.scope_digest(
+                automations.scope_of(
+                    {**row["config"], "action": action},
+                    automations.compute_pins({**row["config"], "action": action}),
+                )
+            ),
+        },
+    )
+    with pytest.raises(install.WorkflowError, match="nothing here to move") as e:
+        install.preview_move(out["id"])
+    assert e.value.status == 409 and tstore.list_templates() == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("point", ["move:template", "move:patched"])
+async def test_a_crash_while_moving_is_finished_by_asking_again(world, monkeypatch, point):
+    out = await _text_install()
+    pv = install.preview_move(out["id"])
+
+    def crash(name):
+        if name == point:
+            raise _Crash()
+
+    monkeypatch.setattr(install, "_crash_point", crash)
+    with pytest.raises(_Crash):
+        install.move(out["id"], {"consent": True, "bound_digest": pv["bound_digest"]})
+    monkeypatch.setattr(install, "_crash_point", lambda _n: None)
+    pv = install.preview_move(out["id"])
+    install.move(out["id"], {"consent": True, "bound_digest": pv.get("bound_digest")})
+    tid = install.template_id(out["id"])
+    assert [t["id"] for t in tstore.list_templates()] == [tid]
+    (row,) = _automations()
+    assert row["config"]["action"]["message"]["template_id"] == tid and row["enabled"]
+    assert store.get(out["id"])["instructions"] == ""
+
+
+@pytest.mark.anyio
+async def test_an_install_that_is_a_template_already_has_nothing_to_move(world):
+    out = await _install(run_now=False)
+    assert install.preview_move(out["id"]) == {"done": True, "template_id": out["template_id"]}
