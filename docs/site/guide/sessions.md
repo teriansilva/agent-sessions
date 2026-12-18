@@ -255,6 +255,25 @@ pagination, so `total` and "load more" describe the filtered result rather than 
 one page. The dropdown facets are computed over the full set *before* filters, so they keep listing
 every option no matter how narrow the current filter is.
 
+### Subagent sessions
+
+A session that another session started is its **subagent**: it sits under that session in the
+list, behind a count chip on the session's row, instead of being a row of its own. A subagent that
+needs you still lights its main session and is shown first. **Settings → Appearance → Interface →
+Subagent sessions** chooses **Nested** (open a group with its chip) or **Hidden** (only the ones
+that need you are shown).
+
+BattleLab nests a session only when it can prove who started it: the session's own process ran
+inside the other session, or the agent itself records the link. It never guesses from timing,
+folder or title. For Claude, Codex and Antigravity it reads the running process. For opencode,
+BattleLab adds a small plugin of its own to opencode's plugin folder
+(`~/.config/opencode/plugin/battlelab-lineage.js`). In each opencode process the plugin records
+which session it runs, so an `opencode run` another agent starts lands under that agent. That
+works only while the process is running; one that ends before BattleLab's next check (every 15 s)
+stays a main session. opencode processes that were already running when the plugin arrived are
+not covered until they restart. Turning lineage attribution off
+(`AGENT_SESSIONS_LINEAGE_ATTRIBUTION=0`) removes the plugin at the next start.
+
 ### Active, Archived and Shared
 
 The tabs in the Filters block choose which sessions the list shows. **Active** and **Archived**

@@ -599,6 +599,15 @@ class OpenCodeProvider:
     engine_id = "opencode"
     id_pattern = base._SES_RE
 
+    def session_pids(self, native_ids: list[str]) -> dict[str, list[int]] | None:
+        """Live pids of these sessions, for lineage attribution (#2718): BattleLab's registry,
+        written by its own opencode plugin (``opencode_lineage``) — the first session each
+        opencode process runs, with the process start time, confirmed against ``/proc``. ``None``
+        when it cannot tell (attribution retries); a session with no live entry maps to nothing."""
+        from .. import opencode_lineage
+
+        return opencode_lineage.session_pids(native_ids)
+
     def _query_rows(self) -> list:
         """Read top-level opencode sessions, RAISING ``sqlite3.Error`` on a real read
         failure (locked / corrupt / schema drift). A genuinely absent DB file returns ``[]``

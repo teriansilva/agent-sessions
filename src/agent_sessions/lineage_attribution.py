@@ -15,7 +15,8 @@ link. Evidence that is not there yet (no pid registered, a transient ``/proc`` e
 ``unknown`` and retried on :data:`lineage.RETRY_BACKOFF_S`; a process that was read and carries
 nothing is a definitive ``none``. Only ``/proc`` and the engine's own registry are read — no
 subprocess (the shell-free guarantee). Engines are reached through the provider's optional
-``session_pids`` hook; one without it answers ``unavailable``.
+``session_pids`` hook; one without it answers ``unavailable``. opencode's hook reads the registry
+BattleLab's own opencode plugin writes (``opencode_lineage``, #2718), which ``run`` installs.
 """
 
 from __future__ import annotations
@@ -171,15 +172,17 @@ def sweep(*, now: float | None = None) -> int:
         for e in {s.engine for s in walk}
         if callable(getattr(engines.get_any(e), "session_pids", None))
     }
-    due = lineage.attribution_due(by_key, now=ts, reopen=lambda k: by_key[k].engine in hooked)[
-        :BATCH
-    ]
+    due = lineage.attribution_due(by_key, now=ts, reopen=lambda k: by_key[k].engine in hooked)
     if not due:
         return 0
     try:
         doc = lineage.read_checked()
     except lineage.LineageUnreadable:
         return 0
+    # Never-tried keys first (#2718): a new child is attributed on the first sweep that lists it,
+    # even behind a backlog of retries or of records reopened because their engine gained a hook.
+    tried = doc["attribution"]
+    due = sorted(due, key=lambda k: k in tried)[:BATCH]
     aliases = metadata.load_aliases()
     known = set(by_key)
     by_engine: dict[str, list[str]] = {}
@@ -224,7 +227,12 @@ def sweep(*, now: float | None = None) -> int:
 
 
 async def run() -> None:
-    """The background loop (started in ``main``'s lifespan)."""
+    """The background loop (started in ``main``'s lifespan). Installs BattleLab's opencode plugin
+    first when attribution is on, and removes it when it is off (#2718)."""
+    from . import opencode_lineage
+
+    with suppress(Exception):
+        await asyncio.to_thread(opencode_lineage.sync, enabled())
     while True:
         await asyncio.sleep(INTERVAL_S)
         if not enabled():

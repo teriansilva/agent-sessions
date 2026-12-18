@@ -115,6 +115,10 @@ STORE_ENV_PATHS: dict[str, str] = {
     "AGENT_SESSIONS_SESSION_DRIVER": ".config/agent-sessions/session-driver.json",  # #2397
     "AGENT_SESSIONS_CLUSTERS": ".config/agent-sessions/clusters.json",  # #1997
     "AGENT_SESSIONS_LINEAGE": ".config/agent-sessions/lineage.json",  # #2325
+    # #2718: BattleLab's opencode plugin and the registry it writes. The plugin dir defaults to
+    # `$XDG_CONFIG_HOME/opencode/plugin`; pinned anyway, so no test can install into a real one.
+    "AGENT_SESSIONS_OPENCODE_PLUGIN_DIR": ".config/opencode/plugin",
+    "AGENT_SESSIONS_OPENCODE_PIDS_DIR": ".agent-sessions/opencode-pids",
     "AGENT_SESSIONS_SESSION_INDEX": ".config/agent-sessions/session-index.db",  # #2373
     "AGENT_SESSIONS_VOICE_CALLBACKS": ".config/agent-sessions/voice-callbacks.json",  # #2341
     "AGENT_SESSIONS_VAPID_KEYS": ".config/agent-sessions/vapid.json",
@@ -139,7 +143,12 @@ PROTECTED_DIRS: tuple[str, ...] = tuple(
     dict.fromkeys(
         os.path.join(home, sub)
         for home in (_REAL_HOME, _STARTED_HOME)
-        for sub in (".config/agent-sessions", ".local/share/agent-sessions", ".agent-sessions")
+        for sub in (
+            ".config/agent-sessions",
+            ".local/share/agent-sessions",
+            ".agent-sessions",
+            ".config/opencode/plugin",  # #2718: the operator's opencode plugins
+        )
     )
 )
 # The same homes, resolved: a child's `$HOME` equal to one of them would resolve the real stores.
