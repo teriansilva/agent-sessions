@@ -370,6 +370,7 @@ _OP_KINDS = {
     "team": "team",
     "secret": "propose_secret",
     "mcp": "propose_mcp",
+    "workflow": "propose_workflow",
     "memory": "propose_hq_memory_change",
 }
 

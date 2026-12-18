@@ -1,6 +1,7 @@
 // Types mirroring the existing FastAPI `/api/*` contract (backend is unchanged).
 import type { HqModelSettings, HqThinking } from "./hq";
 import type { SpecialistScope } from "./specialists";
+import type { WorkflowBlock } from "./workflows";
 
 /** An engine id (#853 P4). A plain string: the roster is RUNTIME data from `/api/engines`, and
  *  the client keeps no list of its own — adding or removing an agent is a manifest, not an edit
@@ -1366,6 +1367,12 @@ export interface AskOperationCard {
   /** The mission this card names (#1950): a team card's mission, or the draft a mission card
    *  created. The server's own id; the card's Open mission link is built from it (`missionLink`). */
   mission?: { id: string };
+  /** What a gallery card set up (#2731): its automation (the done card's link) and the setup
+   *  itself (Continue setup while it is unfinished). The installer's own ids. */
+  workflow?: { id: string; automation_id: string };
+  /** A gallery card for a mission item (#2731): its automation starts no agent by itself; each
+   *  run waits for approval. The card's stamp says so. */
+  per_run_approval?: boolean;
   /** HQ ran it itself under the Commander's Authority setting (#2390), instead of waiting for a
    *  tap. Absent on a card the Commander decided. */
   decided_by?: "hq";
@@ -1423,6 +1430,17 @@ export type AskLibraryContent =
       /** `off` (saved switched off), `enabled` (an edit of one that is on), `enable`. */
       status: "off" | "enabled" | "enable" | "";
       widened: string[];
+    }
+  | {
+      /** A gallery card (#2731): the answers by their questions, a mission item's project, the
+       *  preview's own building blocks (the setup form's "What this sets up") and lines, and
+       *  whether HQ had read untrusted text before it proposed this. */
+      kind: "workflow";
+      answers: { label: string; value: string | string[] }[];
+      project: { name: string } | null;
+      blocks: WorkflowBlock[];
+      lines: string[];
+      after_untrusted: boolean;
     }
   | {
       /** The flow a mission card applies (#2152): the deployed procedure, or one HQ wrote for

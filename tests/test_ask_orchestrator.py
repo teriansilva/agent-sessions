@@ -363,6 +363,10 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         # confirms (register, install, check, enable); never a credential value.
         "list_mcp_servers": "read",
         "propose_mcp": "proposal",
+        # #2731: the workflow gallery: a read of bundled text and server facts, and one proposal
+        # whose card is the installer's own confirmation; never HQ's own act.
+        "list_workflows": "read",
+        "propose_workflow": "proposal",
         # #1750: the Commander's connected services — reads only; P1a has no send or proposal.
         "list_connectors": "read",
         "connector_search": "read",

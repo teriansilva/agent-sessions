@@ -1,0 +1,600 @@
+"""HQ from the Commander's messenger (#2739): Telegram messages in the notify route's private chat
+become HQ turns, and HQ answers there once.
+
+Against the real inbound store, the real connector store and notify route, the real HQ
+orchestrator with a scripted model, and a fake Telegram that records every request. Every check
+that decides whether a message is the Commander's own words is broken once here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+
+import httpx
+import pytest
+
+from agent_sessions import (
+    ask_orchestrator,
+    ask_store,
+    connector_http,
+    hq_identity,
+    hq_inbound,
+)
+from agent_sessions.connectors import store
+from test_ask_orchestrator import Script, answer
+from test_notify_routes import ORIGIN, TG_TOKEN, Providers, enable, run, tg_route
+
+CHAT = 42
+PHOTO = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+class Telegram(Providers):
+    """The notify fake, plus a bot inbox: `getUpdates` answers the queued updates from `offset`
+    (and remembers the offsets it was asked), `getFile` and the file download serve `files`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.inbox: list[dict] = []
+        self.offsets: list[object] = []
+        self.files: dict[str, bytes] = {}
+        self.downloads: list[str] = []
+        self.next_id = 1000
+
+    def push(self, **message) -> int:
+        uid = self.next_id
+        self.next_id += 1
+        msg = {
+            "message_id": uid,
+            "date": int(time.time()),
+            "chat": {"id": CHAT, "type": "private", "first_name": "Ada"},
+            "from": {"id": CHAT, "is_bot": False, "first_name": "Ada"},
+            **message,
+        }
+        self.inbox.append({"update_id": uid, "message": msg})
+        return uid
+
+    def telegram(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.startswith("/file/bot"):
+            token, _, rest = path.removeprefix("/file/bot").partition("/")
+            if token != TG_TOKEN:
+                return httpx.Response(401, json={"ok": False})
+            self.downloads.append(rest)
+            data = self.files.get(rest)
+            return httpx.Response(200, content=data) if data else httpx.Response(404)
+        token, _, method = path.removeprefix("/bot").partition("/")
+        if (
+            method == "getUpdates"
+            and "offset" in request.url.params
+            or (method == "getUpdates" and "timeout" in request.url.params)
+        ):
+            if token != TG_TOKEN:
+                return httpx.Response(401, json={"ok": False})
+            off = request.url.params.get("offset")
+            self.offsets.append(off)
+            low = int(off) if off else 0
+            self.inbox = [u for u in self.inbox if u["update_id"] >= low]  # acknowledged
+            return httpx.Response(200, json={"ok": True, "result": list(self.inbox)})
+        if method == "getFile":
+            fid = request.url.params.get("file_id")
+            path_ = f"photos/{fid}.jpg"
+            if path_ not in self.files:
+                return httpx.Response(400, json={"ok": False})
+            return httpx.Response(
+                200,
+                json={"ok": True, "result": {"file_id": fid, "file_path": path_,
+                                             "file_size": len(self.files[path_])}},
+            )  # fmt: skip
+        return super().telegram(request)
+
+
+@pytest.fixture
+def tg(monkeypatch, auth_cfg, tmp_path):
+    from agent_sessions.main import create_app
+    from test_notify_routes import _install
+
+    p = Telegram()
+    _install(monkeypatch, p)
+    monkeypatch.setenv("AGENT_SESSIONS_ORIGIN", ORIGIN)
+    monkeypatch.setenv("AGENT_SESSIONS_HQ_INBOUND_PATH", str(tmp_path / "hq-inbound.json"))
+    app = create_app(auth_cfg)  # binds `hq_identity` to this config
+    monkeypatch.setitem(hq_inbound._APP, "app", app)
+    monkeypatch.setattr(hq_inbound, "_ROUTE_OF", {})
+    # Off in this build (the Commander's approval of #2494 comment 162544, and slice 2's Stop and
+    # floor, come first); every test here but the one that pins that switches it on.
+    monkeypatch.setattr(hq_inbound, "ENABLEABLE", True)
+    yield p
+
+
+@pytest.fixture
+def model(monkeypatch):
+    from agent_sessions import prefs, review
+    from test_ask_orchestrator import BASE, KEY
+
+    prefs.set_ai_review(
+        {"egress_acknowledged": True, "enabled": True, "base_url": BASE, "api_key": KEY,
+         "model": "m"}
+    )  # fmt: skip
+
+    def install(*replies) -> Script:
+        script = Script(*replies)
+        monkeypatch.setattr(review, "_TRANSPORT", httpx.MockTransport(script.handler))
+        return script
+
+    return install
+
+
+def switch_on(iid: str) -> None:
+    inst = next(i for i in store.read()["instances"] if i["id"] == iid)
+    hq_inbound.set_switch(iid, True, inst["generation"])
+
+
+async def settle() -> None:
+    """Every HQ turn this process runs, to its end."""
+    for _ in range(50):
+        tasks = [r.task for r in ask_orchestrator._RUNNING.values()]
+        if not tasks:
+            return
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def cycle(iid: str) -> None:
+    await hq_inbound.poll_once(iid)
+    await hq_inbound.work_once(time.time() + 10)
+    await settle()
+    await hq_inbound.work_once(time.time() + 10)
+
+
+async def admit_only(key: str) -> None:
+    """Admit one received message and run its turn to the end, without sending its reply."""
+    await hq_inbound._admit_one([key], time.time() + 10)
+    await settle()
+
+
+def messages() -> dict:
+    return hq_inbound.read_strict()["messages"]
+
+
+def replies(p: Telegram) -> list[dict]:
+    return [b for b in p.sends() if b.get("chat_id") == CHAT]
+
+
+def route_doc(iid: str) -> dict:
+    return hq_inbound.read_strict()["routes"][iid]
+
+
+# ---- the switch ----------------------------------------------------------------------------------
+
+
+def test_this_build_cant_turn_it_on_and_runs_no_loop(tg, monkeypatch):
+    monkeypatch.setattr(hq_inbound, "ENABLEABLE", False)
+    iid = tg_route()
+    inst = next(i for i in store.read()["instances"] if i["id"] == iid)
+    with pytest.raises(hq_inbound.Refused) as e:
+        hq_inbound.set_switch(iid, True, inst["generation"])
+    assert e.value.code == "not_available"
+    assert hq_inbound.eligible(inst) is not None
+    # A switch written by some other build still reads nothing here.
+    on = {"on": True, "destination": "42", "notify_since": inst["notify"]["since"],
+          "fingerprint": hq_inbound.consent(), "at": 0.0, "conversation": "", "revision": 1,
+          "off": None}  # fmt: skip
+    assert hq_inbound.route_ok(on, inst) == "not_available"
+    run(hq_inbound.run())  # returns at once: no owner lock, no poll
+    assert not hq_inbound._path().with_name("hq-inbound.json.owner").exists()
+    assert tg.offsets == []
+
+
+def test_nothing_is_read_while_the_switch_is_off(tg):
+    iid = tg_route()
+    tg.push(text="hello")
+    assert run(hq_inbound.poll_once(iid)) == -1
+    assert tg.offsets == [] and messages() == {}
+
+
+def test_the_switch_needs_a_notify_route_to_the_commanders_own_chat(tg):
+    iid = tg_route()
+    enable(iid, "42", enabled=False)
+    inst = next(i for i in store.read()["instances"] if i["id"] == iid)
+    with pytest.raises(hq_inbound.Refused) as e:
+        hq_inbound.set_switch(iid, True, inst["generation"])
+    assert e.value.code == "not_eligible"
+
+
+@pytest.mark.parametrize("change", ["notify_off", "repinned", "password"])
+def test_a_route_change_after_the_switch_stops_reading(tg, change):
+    iid = tg_route()
+    switch_on(iid)
+    if change == "notify_off":
+        enable(iid, "42", enabled=False)
+    elif change == "repinned":
+        enable(iid, "42", enabled=False)
+        enable(iid, "42")  # a fresh pin: a new `since`
+    else:
+        hq_identity._AUTH["password"]["hash"] = "pbkdf2_sha256$1$00$00"
+    inst = next(i for i in store.read()["instances"] if i["id"] == iid)
+    assert hq_inbound.route_ok(route_doc(iid), inst) is not None
+    tg.push(text="hello")
+    assert run(hq_inbound.poll_once(iid)) == -1 and tg.offsets == []
+
+
+def test_the_switch_route_refuses_hq_itself(tg):
+    from agent_sessions import asgi_call
+
+    iid = tg_route()
+    gen = next(i for i in store.read()["instances"] if i["id"] == iid)["generation"]
+    path = f"/api/connectors/instances/{iid}/hq-inbound"
+    # A valid session of the admin, as HQ's own in-process request carries one.
+    r = run(asgi_call.call(hq_inbound._APP["app"], hq_identity.mint(), "POST", path,
+                           {"enabled": True, "generation": gen}))  # fmt: skip
+    assert r.status == 403
+    assert hq_inbound.read_strict()["routes"] == {}
+    r = run(asgi_call.call(hq_inbound._APP["app"], hq_identity.mint(), "GET", path, None))
+    assert r.status == 200 and r.body["enabled"] is False
+
+
+# ---- the checks ----------------------------------------------------------------------------------
+
+
+def _route() -> dict:
+    return {"on": True, "destination": str(CHAT), "notify_since": 1.0, "fingerprint": "f",
+            "at": 1000.0, "conversation": "", "revision": 1, "off": None}  # fmt: skip
+
+
+def _update(**over) -> dict:
+    msg = {
+        "message_id": 5,
+        "date": 2000,
+        "text": "hi",
+        "chat": {"id": CHAT, "type": "private"},
+        "from": {"id": CHAT, "is_bot": False},
+    }
+    for k, v in over.items():
+        if v is None:
+            msg.pop(k, None)
+        else:
+            msg[k] = v
+    return {"update_id": 9, "message": msg}
+
+
+@pytest.mark.parametrize(
+    ("over", "why"),
+    [
+        ({"chat": {"id": -100, "type": "supergroup"}}, "group"),
+        ({"chat": {"id": CHAT, "type": "group"}}, "group"),
+        ({"chat": {"id": 43, "type": "private"}}, "other_chat"),
+        ({"from": {"id": 43, "is_bot": False}}, "other_sender"),
+        ({"from": {"id": CHAT, "is_bot": True}}, "other_sender"),
+        ({"from": None}, "other_sender"),
+        ({"date": 999}, "before_switch"),
+        ({"text": None}, "unsupported"),
+    ],
+)
+def test_every_check_drops_a_message_that_is_not_the_commanders(over, why):
+    got, kept = hq_inbound.check_message(_route(), _update(**over), 2000.0)
+    assert got == why
+    assert kept["text"] == "" and kept["files"] == []  # nothing of it is kept
+
+
+def test_an_edit_is_dropped_and_a_message_from_the_pinned_person_passes():
+    edited = {"update_id": 9, "edited_message": _update()["message"]}
+    assert hq_inbound.check_message(_route(), edited, 2000.0)[0] == "unsupported"
+    why, kept = hq_inbound.check_message(_route(), _update(), 2000.0)
+    assert why is None and kept["text"] == "hi"
+
+
+def test_a_dropped_message_is_logged_without_its_text_and_never_answered(tg, model):
+    script = model(answer("unused"))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="from a stranger", **{"from": {"id": 7, "is_bot": False}})
+    tg.push(text="in a group", chat={"id": -1009, "type": "supergroup", "title": "crew"})
+    run(cycle(iid))
+    ms = list(messages().values())
+    assert [m["reason"] for m in ms] == ["other_sender", "group"]
+    assert all(m["state"] == "dropped" and m["text"] == "" for m in ms)
+    assert "stranger" not in hq_inbound._path().read_text()
+    assert replies(tg) == [] and script.bodies == []
+
+
+# ---- arrival: once, across restarts --------------------------------------------------------------
+
+
+def test_a_batch_is_stored_before_it_is_acknowledged_and_never_admitted_twice(tg):
+    iid = tg_route()
+    switch_on(iid)
+    first = tg.push(text="one")
+    run(hq_inbound.poll_once(iid))
+    assert tg.offsets == [None]  # the first poll acknowledges nothing
+    assert hq_inbound.read_strict()["cursor"][iid] == first + 1
+    # The process died before the next poll acknowledged it: Telegram sends it again.
+    n = hq_inbound.receive(iid, [{"update_id": first, "message": tg.inbox[0]["message"]}])
+    assert n == 0 and len(messages()) == 1
+    run(hq_inbound.poll_once(iid))
+    assert tg.offsets[-1] == str(first + 1) and tg.inbox == []
+
+
+def test_a_message_that_waited_too_long_is_not_run_and_says_so(tg, model):
+    script = model(answer("unused"))
+    iid = tg_route()
+    switch_on(iid)
+    # Sent after the switch, but seen more than STALE_S later (BattleLab was down).
+    later = time.time() + hq_inbound.STALE_S + 60
+    sent = _update(date=int(time.time()))["message"]
+    hq_inbound.receive(iid, [{"update_id": 1, "message": sent}], now=later)
+    run(hq_inbound.work_once())
+    (m,) = messages().values()
+    assert m["state"] == "done" and m["text"] == ""
+    assert [b["text"] for b in replies(tg)] == [hq_inbound.STALE_LINE]
+    assert script.bodies == []
+
+
+def test_a_message_recorded_before_a_crash_is_admitted_after_it(tg, model):
+    script = model(answer("Yes."))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="did the backup run?")
+    run(hq_inbound.poll_once(iid))
+    # Acknowledged with the next poll; the words are held until HQ has the turn.
+    (m,) = messages().values()
+    assert m["state"] == "received" and m["text"] == "did the backup run?"
+    # The process died here. The next owner starts with nothing in memory.
+    hq_inbound._ROUTE_OF.clear()
+    assert hq_inbound.recover() == 0
+    run(cycle(iid))
+    (m,) = messages().values()
+    assert m["state"] == "admitted" and m["text"] == ""
+    assert len(script.bodies) == 1 and len(replies(tg)) == 1
+
+
+def test_an_album_cut_short_by_a_crash_keeps_every_part(tg, model, monkeypatch):
+    script = model(answer("Both filed."))
+    tg.files["photos/p1.jpg"] = PHOTO
+    tg.files["photos/p2.jpg"] = PHOTO
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(caption="two meters", media_group_id="g1",
+            photo=[{"file_id": "p1", "file_size": len(PHOTO), "width": 9}])  # fmt: skip
+    tg.push(media_group_id="g1", photo=[{"file_id": "p2", "file_size": len(PHOTO), "width": 9}])
+    run(hq_inbound.poll_once(iid))
+
+    async def dies(*a, **k):
+        raise RuntimeError("the process died in begin")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ask_orchestrator, "begin", dies)
+        run(hq_inbound.work_once(time.time() + 10))
+    head, part = (messages()[k] for k in sorted(messages()))
+    assert head["state"] == "admitting" and len(head["aids"]) == 2
+    assert part["state"] == "joined" and part["files"]  # kept until the turn is admitted
+    run(cycle(iid))
+    head, part = (messages()[k] for k in sorted(messages()))
+    turn = ask_orchestrator.turn_views(ask_store.read(head["cid"]))[0]
+    assert turn["question"] == "two meters" and len(turn["attachments"]) == 2
+    assert head["state"] == "admitted" and part["files"] == [] and head["text"] == ""
+    assert len(script.bodies) == 1 and len(replies(tg)) == 1
+    assert tg.downloads.count("photos/p1.jpg") == 1  # not fetched again
+
+
+def test_a_full_route_is_not_polled_and_telegram_keeps_the_rest(tg, monkeypatch):
+    monkeypatch.setattr(hq_inbound, "PENDING_MAX", 2)
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="one")
+    tg.push(text="two")
+    run(hq_inbound.poll_once(iid))
+    tg.push(text="three")
+    assert run(hq_inbound.poll_once(iid)) == -1
+    assert len(messages()) == 2 and len(tg.inbox) == 3  # nothing more acknowledged
+
+
+def test_an_answered_message_is_pruned_after_its_reply(tg, model):
+    model(answer("ok"))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="hi")
+    run(cycle(iid))
+    hq_inbound.receive(iid, [], now=time.time() + hq_inbound.KEEP_S + 60)
+    assert messages() == {}
+
+
+# ---- a turn and its reply ------------------------------------------------------------------------
+
+
+def test_a_message_becomes_an_hq_turn_and_is_answered_once(tg, model):
+    script = model(answer("Rent came in: 2 of 3 flats."))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="how much rent came in?")
+    run(cycle(iid))
+    (m,) = messages().values()
+    cid = m["cid"]
+    turn = ask_orchestrator.turn_views(ask_store.read(cid))[0]
+    assert turn["via"] == "telegram" and turn["question"] == "how much rent came in?"
+    assert turn["status"] == "done" and m["text"] == ""  # the words live in HQ, not here
+    assert ask_store.read(cid)[0].get("channel") == "telegram"
+    (sent,) = replies(tg)
+    assert sent["text"].startswith("Rent came in: 2 of 3 flats.")
+    assert sent["text"].endswith(f"{ORIGIN}/hq/c/{cid}")
+    assert m["reply"]["state"] == "sent"
+    # Nothing more on later passes.
+    run(hq_inbound.work_once(time.time() + 20))
+    assert len(replies(tg)) == 1 and len(script.bodies) == 1
+    # The next message continues the same conversation.
+    tg.push(text="and last month?")
+    run(cycle(iid))
+    assert {m["cid"] for m in messages().values()} == {cid}
+    assert len(ask_orchestrator.turn_views(ask_store.read(cid))) == 2
+
+
+def test_a_retried_admission_is_the_same_turn(tg, model):
+    script = model(answer("done"))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="hello")
+    run(hq_inbound.poll_once(iid))
+    key = next(iter(messages()))
+    run(admit_only(key))
+    # As if the process died after `begin` and before `admitted` was written.
+    hq_inbound._settle_msg(key, state="admitting")
+    run(hq_inbound.work_once(time.time() + 10))
+    run(settle())
+    run(hq_inbound.work_once(time.time() + 10))
+    m = messages()[key]
+    assert len(ask_orchestrator.turn_views(ask_store.read(m["cid"]))) == 1
+    assert len(script.bodies) == 1 and len(replies(tg)) == 1, m
+
+
+def test_a_reply_a_dead_owner_left_sending_is_never_sent_again(tg, model):
+    model(answer("done"))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="hello")
+    run(hq_inbound.poll_once(iid))
+    key = next(iter(messages()))
+    run(admit_only(key))
+    assert replies(tg) == []
+    # The owner armed the reply and died before it could tell how the send went.
+    hq_inbound._settle_msg(key, reply={"state": "sending", "pid": 1, "at": 0})
+    assert hq_inbound.recover() == 1
+    run(hq_inbound.work_once(time.time() + 10))
+    assert messages()[key]["reply"]["state"] == "unconfirmed" and replies(tg) == []
+
+
+def test_a_reply_is_not_sent_once_the_route_changed(tg, model):
+    model(answer("done"))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="hello")
+    run(hq_inbound.poll_once(iid))
+    run(admit_only(next(iter(messages()))))
+    enable(iid, "42", enabled=False)
+    run(hq_inbound.work_once(time.time() + 10))
+    (m,) = messages().values()
+    assert m["reply"]["state"] == "failed" and replies(tg) == []
+
+
+def test_a_reply_with_a_secret_in_it_sends_only_the_link(tg, model, monkeypatch):
+    model(answer("the code word is pineapple"))
+    monkeypatch.setattr(hq_inbound, "_clean", lambda text, cid="": "pineapple" not in text)
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="what is the key?")
+    run(cycle(iid))
+    (sent,) = replies(tg)
+    assert "pineapple" not in sent["text"] and sent["text"].startswith(hq_inbound.WITHHELD_LINE)
+
+
+def test_a_secret_past_the_cut_withholds_the_whole_reply(tg, model, monkeypatch):
+    model(answer("a" * (hq_inbound.REPLY_MAX + 100) + " pineapple"))
+    monkeypatch.setattr(hq_inbound, "_clean", lambda text, cid="": "pineapple" not in text)
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="the long one")
+    run(cycle(iid))
+    (sent,) = replies(tg)
+    assert sent["text"].startswith(hq_inbound.WITHHELD_LINE) and "aaaa" not in sent["text"]
+
+
+def test_a_long_reply_is_cut_to_the_messenger_and_keeps_its_link(tg, model):
+    model(answer("b" * (hq_inbound.REPLY_MAX + 500)))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="the long one")
+    run(cycle(iid))
+    (sent,) = replies(tg)
+    (m,) = messages().values()
+    assert len(sent["text"]) <= hq_inbound.REPLY_MAX
+    assert sent["text"].endswith(f"{ORIGIN}/hq/c/{m['cid']}")
+
+
+def test_new_starts_a_fresh_conversation(tg, model):
+    model(answer("ok"))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="first")
+    run(cycle(iid))
+    first = route_doc(iid)["conversation"]
+    tg.push(text="/new")
+    run(cycle(iid))
+    assert route_doc(iid)["conversation"] == ""
+    assert replies(tg)[-1]["text"] == hq_inbound.NEW_LINE
+    tg.push(text="second")
+    run(cycle(iid))
+    assert route_doc(iid)["conversation"] not in ("", first)
+
+
+# ---- files ---------------------------------------------------------------------------------------
+
+
+def test_a_photo_arrives_as_an_hq_attachment_and_the_token_never_reaches_a_log(tg, model, caplog):
+    model(answer("Filed."))
+    tg.files["photos/abc.jpg"] = PHOTO
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(caption="meter reading", photo=[{"file_id": "abc", "file_size": len(PHOTO),
+                                             "width": 90}])  # fmt: skip
+    with caplog.at_level("DEBUG"):
+        run(cycle(iid))
+    (m,) = messages().values()
+    turn = ask_orchestrator.turn_views(ask_store.read(m["cid"]))[0]
+    assert turn["question"] == "meter reading"
+    assert [(a["name"], a["kind"], a["size"]) for a in turn["attachments"]] == [
+        ("photo.jpg", "image", len(PHOTO))
+    ]
+    assert tg.downloads == ["photos/abc.jpg"]
+    assert TG_TOKEN not in caplog.text
+
+
+def test_a_file_is_read_only_on_the_inbound_fence():
+    bound = connector_http.Bound(
+        instance_id="c_000000000001", generation=1, origin="https://api.telegram.org",
+        auth_scheme="bot", label="Telegram", adapter="telegram-bot", for_read=False,
+    )  # fmt: skip
+    for path in ("/getFile", "/file/photos/a.jpg"):
+        with pytest.raises(connector_http.ConnectorError) as e:
+            run(connector_http._request(bound, "GET", path, reply="text"))
+        assert e.value.code == "refused"
+
+
+def test_the_inbound_token_fence_follows_the_route(tg):
+    iid = tg_route()
+    inst = next(i for i in store.read()["instances"] if i["id"] == iid)
+    store.token_for(iid, inst["generation"], for_read=False, for_notify="inbound",
+                    destination="42")  # fmt: skip
+    with pytest.raises(store.Refused):
+        store.token_for(iid, inst["generation"], for_read=False, for_notify="inbound",
+                        destination="43")  # fmt: skip
+    enable(iid, "42", enabled=False)
+    with pytest.raises(store.Refused):
+        store.token_for(iid, inst["generation"], for_read=False, for_notify="reply",
+                        destination="42")  # fmt: skip
+
+
+# ---- the act grant -------------------------------------------------------------------------------
+
+
+def test_a_messenger_turn_acts_on_the_commanders_authority_only_while_the_route_holds(tg, model):
+    model(answer("ok"))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="hello")
+    run(cycle(iid))
+    (m,) = messages().values()
+    op = hq_identity.mint()
+    grant = ask_orchestrator._act_grant(m["cid"], "telegram", op, hq_inbound._APP["app"])
+    assert grant is not None and grant.live() is True
+    hq_inbound.set_switch(iid, False, 0)
+    assert grant.live() is False
+    # Without the turn's identity, nothing acts.
+    assert ask_orchestrator._act_grant(m["cid"], "telegram", None, None) is None
+
+
+def test_the_store_is_read_strictly_and_never_rewritten(tg):
+    p = hq_inbound._path()
+    p.write_text(json.dumps({"version": 99}))
+    with pytest.raises(hq_inbound.StoreUnreadable):
+        hq_inbound.read_strict()
+    assert run(hq_inbound.work_once()) == {"skipped": "store unreadable"}
+    assert json.loads(p.read_text()) == {"version": 99}

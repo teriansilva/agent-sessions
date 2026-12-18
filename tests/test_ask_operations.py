@@ -139,6 +139,13 @@ def test_every_catalog_operation_names_a_route_the_app_registers(app, monkeypatc
         "config": {},
         "body": {"name": "n"},
         "scope_digest": "d",
+        # A gallery card (#2731): what the installer's preview returned.
+        "definition_id": "watch-a-price",
+        "answers": {},
+        "request_id": "abcdef0123456789",
+        "engine": "claude-api",
+        "run_now": False,
+        "bound_digest": "d",
     }
     for op in ask_operations.CATALOG.values():
         target = {

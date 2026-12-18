@@ -17,7 +17,7 @@ import stat
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -1415,7 +1415,38 @@ def _row_field(row, name: str, *, raw: bool = False):
     return value if raw else str(value or "")
 
 
-def physical_key(key: str, aliases: dict[str, str] | None = None) -> str:
+@dataclass(frozen=True, slots=True, eq=False)
+class _AliasSnapshot(Mapping[str, str]):
+    """The usual placeholder-to-real mapping plus its one-hop inverse."""
+
+    forward: Mapping[str, str]
+    inverse: Mapping[str, str]
+
+    def __getitem__(self, key: str) -> str:
+        return self.forward[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.forward)
+
+    def __len__(self) -> int:
+        return len(self.forward)
+
+
+def alias_snapshot(aliases: Mapping[str, str]) -> Mapping[str, str]:
+    """Index one request's aliases for bulk lookups in either direction (#2747).
+
+    Both views are detached from the source. When several placeholders name the
+    same real key, keep the first one encountered, just as the plain-map scan does.
+    """
+    forward: dict[str, str] = {}
+    inverse: dict[str, str] = {}
+    for placeholder, real in aliases.items():
+        forward[placeholder] = real
+        inverse.setdefault(real, placeholder)
+    return _AliasSnapshot(MappingProxyType(forward), MappingProxyType(inverse))
+
+
+def physical_key(key: str, aliases: Mapping[str, str] | None = None) -> str:
     """Resolve an engine-qualified ``key`` to the PHYSICAL key its live resources are
     under (#127 alias layer).
 
@@ -1426,8 +1457,10 @@ def physical_key(key: str, aliases: dict[str, str] | None = None) -> str:
     its placeholder (the inverse of the stored map) and leaves everything else unchanged.
 
     Pass ``aliases`` (``metadata.load_aliases()``) to avoid re-reading the sidecar; omit
-    to read it. Idempotent and safe for non-opencode keys (returns ``key``).
+    to read it. For repeated lookups pass an ``alias_snapshot`` of the same map.
     """
+    if isinstance(aliases, _AliasSnapshot):
+        return aliases.inverse.get(key, key)
     if aliases is None:
         from .. import metadata as _md
 
@@ -1439,7 +1472,7 @@ def physical_key(key: str, aliases: dict[str, str] | None = None) -> str:
     return key
 
 
-def logical_key(key: str, aliases: dict[str, str] | None = None) -> str:
+def logical_key(key: str, aliases: Mapping[str, str] | None = None) -> str:
     """Resolve an engine-qualified ``key`` to the LOGICAL key its *engine* knows it by —
     the inverse of :func:`physical_key` (#611).
 
@@ -1452,8 +1485,7 @@ def logical_key(key: str, aliases: dict[str, str] | None = None) -> str:
 
     The stored alias map is already ``placeholder → real``, so this is a direct lookup. Pass
     ``aliases`` (``metadata.load_aliases()``) to avoid re-reading the sidecar; omit to read it.
-    Idempotent, and a no-op for pinned-id engines and unreconciled placeholders (returns
-    ``key``).
+    A lookup follows one alias, leaving pinned ids and unreconciled placeholders unchanged.
     """
     if aliases is None:
         from .. import metadata as _md

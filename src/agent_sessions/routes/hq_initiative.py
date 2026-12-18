@@ -1,0 +1,121 @@
+"""Settings → AI → HQ → On its own (#2726, epic #2494 P13): the switch, the optional stricter
+row for turns HQ starts itself (R2), the optional digest and the standing instructions
+(`hq_initiative`).
+
+* ``GET /api/hq/initiative`` — the settings, their state (``off`` / ``on`` / ``needs_consent``) and
+  the instructions.
+* ``PUT /api/hq/initiative`` — ``{"revision", …}``: the switch, the stricter row and its classes,
+  the digest time or none (compare-and-set, 409 when stale).
+* ``POST /api/hq/initiative/pause`` — the switch off now, whatever the revision.
+* ``POST /api/hq/instructions`` — a new instruction.
+* ``PUT /api/hq/instructions/{id}`` / ``DELETE /api/hq/instructions/{id}?revision=`` — edit or
+  remove one (compare-and-set).
+
+Login, CSRF and Origin like every write, and **never from HQ itself**: an in-process request
+(`asgi_call`, how every HQ operation reaches a route) is refused 403 on every write, so HQ can
+never write its own instructions, switch or row (#2070 D-no-self-raise, I7).
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from .. import asgi_call, hq_initiative
+
+LOCKED_FROM_HQ = "HQ can't change what it may do on its own; only you can, in Settings"
+
+
+async def _body(request: Request) -> object:
+    try:
+        return await request.json()
+    except Exception:  # noqa: BLE001 — a malformed body is a 422, not a 500
+        return None
+
+
+def _refuse(e: hq_initiative.InitiativeError) -> JSONResponse:
+    return JSONResponse({"detail": str(e)}, status_code=e.status)
+
+
+def register(app: FastAPI, *, logged_in, csrf_guard, secret_key: str, password: dict) -> None:
+    hq_initiative.bind_password(lambda: str(password.get("hash") or ""), secret_key)
+
+    @app.get("/api/hq/initiative")
+    async def get_initiative(_: str = Depends(logged_in)) -> JSONResponse:
+        return JSONResponse(await asyncio.to_thread(hq_initiative.view))
+
+    @app.put("/api/hq/initiative")
+    async def put_initiative(
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        if asgi_call.in_process(request.scope):
+            return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
+        body = await _body(request)
+        try:
+            return JSONResponse(await asyncio.to_thread(hq_initiative.update_settings, body))
+        except hq_initiative.InitiativeError as e:
+            return _refuse(e)
+
+    @app.post("/api/hq/initiative/pause")
+    async def pause_initiative(
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        if asgi_call.in_process(request.scope):
+            return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
+        try:
+            return JSONResponse(await asyncio.to_thread(hq_initiative.pause))
+        except hq_initiative.InitiativeError as e:
+            return _refuse(e)
+
+    @app.post("/api/hq/instructions")
+    async def create_instruction(
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        if asgi_call.in_process(request.scope):
+            return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
+        body = await _body(request)
+        try:
+            row = await asyncio.to_thread(hq_initiative.create, body)
+        except hq_initiative.InitiativeError as e:
+            return _refuse(e)
+        return JSONResponse({"instruction": row}, status_code=201)
+
+    @app.put("/api/hq/instructions/{iid}")
+    async def update_instruction(
+        iid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        if asgi_call.in_process(request.scope):
+            return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
+        body = await _body(request)
+        try:
+            row = await asyncio.to_thread(hq_initiative.update, iid, body)
+        except hq_initiative.InitiativeError as e:
+            return _refuse(e)
+        return JSONResponse({"instruction": row})
+
+    @app.delete("/api/hq/instructions/{iid}")
+    async def delete_instruction(
+        iid: str,
+        request: Request,
+        revision: int = -1,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        if asgi_call.in_process(request.scope):
+            return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
+        try:
+            await asyncio.to_thread(hq_initiative.delete, iid, revision)
+        except hq_initiative.InitiativeError as e:
+            return _refuse(e)
+        return JSONResponse({"deleted": iid})

@@ -1227,3 +1227,21 @@
   outline: 2px solid var(--accent-text);
   outline-offset: -2px;
 }
+
+/* A gallery card's answers (#2731): one question per row, its answer beside the label. */
+.answer {
+  display: contents;
+}
+.answerValue {
+  display: block;
+  white-space: pre-wrap;
+}
+/* A question is a sentence, not a field name: plain text at a readable contrast, never caps. */
+.answer dt {
+  padding-top: 0;
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-2);
+}

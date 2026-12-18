@@ -47,6 +47,8 @@ from . import (
     feed_alerts,
     grants,
     hq_dispatch,
+    hq_identity,
+    hq_inbound,
     hq_report_broker,
     hq_tasks,
     i18n,
@@ -122,6 +124,7 @@ from .routes import hooks as hooks_routes
 from .routes import hq_authority as hq_authority_routes
 from .routes import hq_contacts as hq_contacts_routes
 from .routes import hq_dispatches as hq_dispatches_routes
+from .routes import hq_initiative as hq_initiative_routes
 from .routes import link as link_routes
 from .routes import maintenance as maintenance_routes
 from .routes import memory as memory_routes
@@ -625,6 +628,9 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
         # Notify routes (#1841): a copy of each bell event to the Commander's own Telegram chat,
         # Matrix DM or mail, marked resolved later. Kill-switch AGENT_SESSIONS_NOTIFY_ROUTES_LOOP=0.
         notify_routes_task = asyncio.create_task(notify_routes.run())
+        # HQ from the Commander's messenger (#2739): reads the private chat of a notify route the
+        # Commander switched on, and answers there. Kill-switch AGENT_SESSIONS_HQ_INBOUND_LOOP=0.
+        hq_inbound_task = asyncio.create_task(hq_inbound.run(_app, registry))
         # Automations (#1201): the scheduler takes its kernel ownership lock before recovering or
         # firing anything. Env kill-switch AGENT_SESSIONS_AUTOMATION_LOOP=0 stops every trigger.
         automation_task = automation_loop.start(registry)
@@ -759,6 +765,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
                 needs_you_task,
                 hq_dispatch_task,
                 notify_routes_task,
+                hq_inbound_task,
                 automation_task,
                 memory_task,
                 memory_index_task,
@@ -816,6 +823,8 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # restart. ``_must_change`` is also read by the gate middleware below, the ws handler,
     # and /api/config — so it stays owned here and is passed to every consumer.
     _pw = {"hash": cfg.password_hash}
+    # A messenger turn's per-turn identity and the consent it is bound to (#2739): the live hash.
+    hq_identity.bind(cfg, _pw)
     _must_change = {
         # No password to change in `none` mode — the forced-change gate is always off.
         "v": cfg.auth_mode != "none"
@@ -1008,6 +1017,11 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # HQ's Dispatches (#1837): the lines HQ wrote about notifications, read only.
     hq_dispatches_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     hq_authority_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
+    # HQ on its own (#2726): standing instructions, the switch and its Authority row. The live
+    # password hash is the consent's binding (I7): a change voids the switch's consent.
+    hq_initiative_routes.register(
+        app, logged_in=_logged_in, csrf_guard=_csrf_guard, secret_key=cfg.secret_key, password=_pw
+    )
     clusters_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     # Calling HQ (#1397): speech endpoints, the call admission and the call socket. A call is an
     # HQ conversation spoken aloud, so it gets the same registry snapshot HQ turns get.

@@ -16,9 +16,9 @@ Three workflows ship with BattleLab:
 
 **Workflows** lists the ready-made starting points. Every card names the building
 blocks its setup creates, for example *Automation, Prompt template, Specialist, Skill*, and says
-how many of your automations were set up from it. **Something else** at the bottom links to a
-new automation and a new prompt template: a workflow is nothing more than those blocks, put
-together for you.
+how many of your automations were set up from it. **Something else** at the bottom takes a
+sentence for [HQ](#ask-hq-instead), and links to a new automation and a new prompt template: a
+workflow is nothing more than those blocks, put together for you.
 
 The setup form says under each question where your answer is kept (a template variable on the
 automation, or the automation's schedule), and **What this sets up** lists every object the one
@@ -221,6 +221,37 @@ If it was set up before instructions were prompt templates, its instructions are
 text on the automation. Its page offers **Move the instructions into a prompt template**: you
 read what will change, confirm once, and the message a run gets stays the same. Until you do, it
 keeps running as it is.
+
+## Ask HQ instead
+
+[HQ](/guide/hq#workflows) can set a gallery item up from a sentence: "watch the price of this
+graphics card every morning". HQ picks the item that fits, fills in your words as its answers and
+shows a card.
+
+The card is the same confirmation as the setup form's. It shows the answers, **What this sets
+up** (every building block, new or yours already) and **What it will do** in BattleLab's own
+lines (the folder, the schedule, the limits), and nothing is set up until you choose **Set up**
+on it. HQ can't confirm it for you, whatever its Authority setting, and it can't be confirmed by
+voice on a call. If something changed between the card and your tap, the card says nothing was
+set up and you ask again.
+
+For *Reviewed research brief* HQ names one of the projects that have its playbook deployed, and
+the card says that each run prepares a mission you approve before any agent starts.
+
+If HQ read text from a session, a file or a connector earlier in that conversation, the card says
+**Check the answers** above them: they may come from that text and not from you.
+
+After the setup the card links to the automation. To change it, ask HQ about the automation, its
+prompt template or its specialist, or open them yourself.
+
+### Something else
+
+Under the items in the gallery there is **Something else**. Write what you want done in a
+sentence and choose **Ask HQ**. HQ opens with your sentence and proposes the item that fits on a
+card, or tells you plainly that none fits yet. It doesn't invent a gallery item; when none fits
+it can help you build an [automation](/guide/automations) by hand. This needs an AI endpoint
+(Settings → AI); without one the entry says so and links there. The same entry still links to a
+new automation and a new prompt template, for putting the blocks together yourself.
 
 ## If setup is interrupted
 

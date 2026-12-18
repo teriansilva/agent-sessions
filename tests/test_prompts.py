@@ -208,7 +208,8 @@ EXPECTED_DEFAULT_SHA = {
     # memory consulted unprompted, ask_operator only when the choice matters; shorter.
     # #2390: a change HQ ran itself under the Commander's Authority setting is reported as ran.
     # #2397: the "driving a session" paragraph. #2398: the subagents paragraph.
-    "ask_orchestrator": "8ca1ee8b932d4bb8",
+    # #2731: the workflow gallery paragraph (list_workflows, propose_workflow).
+    "ask_orchestrator": "9c564de7062f9c51",
     # #2028: HQ's question router; #2249 adds the `manual` route.
     "ask_route": "323bd1e25e69c20c",
     "ask_manual": "ecdacbff7fc45ebe",  # #2249: a no-tool answer from the installed manual

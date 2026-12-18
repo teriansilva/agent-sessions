@@ -1624,6 +1624,17 @@ def token_for(
         # turned it off, and still to the destination it was claimed for.
         if not notify_on(inst) or inst["notify"]["destination"] != destination:
             raise Refused("that notify route is off now", "notify_off")
+    elif for_notify in ("inbound", "reply"):
+        # HQ inbound (#2739): reading the Commander's messages and answering them is fenced on
+        # the ROUTE as a copy is (on, nothing turned it off, the same destination) and on its
+        # audience being the Commander alone. The inbound switch itself is `hq_inbound`'s,
+        # checked by its caller before and after this.
+        if (
+            not notify_on(inst)
+            or inst["notify"]["destination"] != destination
+            or notify_audience(inst) != AUDIENCE_PRIVATE
+        ):
+            raise Refused("that notify route is off now", "notify_off")
     elif for_notify == "edit":
         # Marking a delivered copy: the generation and destination it went out under.
         why = notify_edit_ok(inst, generation, destination)

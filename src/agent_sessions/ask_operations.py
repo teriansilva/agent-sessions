@@ -940,6 +940,7 @@ def _all_ops() -> tuple[Operation, ...]:
     from .ask_secrets import secret_ops
     from .ask_specialists import specialist_ops
     from .ask_team import team_ops
+    from .ask_workflows import workflow_ops
 
     return (
         *_ops(),
@@ -951,6 +952,7 @@ def _all_ops() -> tuple[Operation, ...]:
         *mission_ops(),
         *memory_ops(),
         *mcp_ops(),
+        *workflow_ops(),
     )
 
 
@@ -994,6 +996,10 @@ async def facts_for(
         from . import ask_mcp
 
         return await ask_mcp.facts(op, target, fields, app, operator)
+    if op.group == "workflow":  # a gallery item HQ proposes to set up (#2731)
+        from . import ask_workflows
+
+        return await ask_workflows.facts(op, target, fields, app, operator)
     if op.id == "secret.create_project":  # a project's own secret: the project it names
         from . import ask_secrets
 
@@ -1335,6 +1341,18 @@ def view(row: dict) -> dict:
         out["library"] = {"kind": "specialist", "id": str(row.get("target") or "")}
     if op is not None and op.group == "secret" and state in (DONE, UNCONFIRMED):
         out["library"] = {"kind": "secret", "id": str(row.get("target") or "")}
+    if op is not None and op.group == "workflow" and state in (DONE, PARTLY_DONE, UNCONFIRMED):
+        # What a gallery card set up (#2731): its automation, and the setup while it is
+        # unfinished. Both ids are the installer's own, derived from the card's request id.
+        from . import ask_workflows
+
+        made = ask_workflows.saved(row)
+        if made:
+            out["workflow"] = made
+    if op is not None and op.group == "workflow" and (row.get("fields") or {}).get("mission"):
+        # A mission item's automation starts no agent by itself: each run waits for approval.
+        # The card's stamp says that instead of "runs agents unattended".
+        out["per_run_approval"] = True
     mission = _mission_of(op, row)
     if mission:
         # The way into the mission a card names (#1950): its id is the server's own, never model
@@ -1494,6 +1512,8 @@ async def stage(
             # A specialist's draft has its own server-resolved paths (#1938); no other draft has
             # a `body` or `before` holding them, so each group keeps exactly its own.
             trusted = SPECIALIST_PATHS if op.group == "specialist" else TRUSTED_DRAFT_PATHS
+            if op.group == "workflow":  # the installer's preview: ids, digest, blocks, lines
+                from .ask_workflows import TRUSTED_DRAFT_PATHS as trusted
             sha = await asyncio.to_thread(
                 lambda: ask_store.write_draft(cid, pid, draft, trusted=trusted)
             )
@@ -1615,6 +1635,10 @@ def content(pid: str) -> tuple[int, dict]:
         from . import ask_mcp
 
         return 200, ask_mcp.content_view(draft)
+    if op_id.startswith("workflow."):  # the answers, the blocks, the installer's lines (#2731)
+        from . import ask_workflows
+
+        return 200, ask_workflows.content_view(draft)
     if op_id == "memory.edit":
         return 200, {
             "kind": "diff",
@@ -1917,6 +1941,10 @@ def card_only(row: dict, facts: dict | None = None) -> str:
     basis = facts if facts is not None else row.get("facts")
     if row.get("op") == "mission.relay" and not (isinstance(basis, dict) and basis.get("api")):
         return "HQ types into an API session only; a terminal is always relayed on its card"
+    if str(row.get("op") or "").startswith("workflow."):
+        # Setting a gallery item up is consent to what its automation runs unattended (#2731):
+        # the Commander's own tap, whatever the Authority setting.
+        return "a workflow is set up only by your own confirmation on its card"
     return ""
 
 

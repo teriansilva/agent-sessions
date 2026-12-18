@@ -155,6 +155,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Sessions can report to HQ (#1882) | POST /api/prefs `hq_reports` | P2 W off only (turning it on gives new launches a capability: never) |
 | HQ's Authority (#2390): presets, Ask / Act per class | GET/PUT /api/hq/authority | **never** (locked: HQ never changes its own authority, in either direction) |
 | What HQ did on its own (#2390) | GET /api/hq/acts | have (`list_acts`) |
+| HQ on its own (#2726): the switch, the optional stricter row and digest; standing instructions | GET/PUT /api/hq/initiative, POST /api/hq/initiative/pause, POST /api/hq/instructions, PUT/DELETE /api/hq/instructions/{iid} | **never** (locked: HQ never writes what it may do on its own; every write refuses in-process calls); reads n/a |
 | Question routing (#2028): on/off, model, thinking | POST /api/prefs `hq_route` | P2 W (the model from the endpoint's own list, as `ai_review.model`) |
 | Typed HQ turns and mission conversations (#2040): model, thinking | POST /api/prefs `hq_models` | P2 W (the model from the endpoint's own list, as `ai_review.model`; no new authority) |
 | AI endpoint provider, URL and key; the egress acknowledgement; remove key; test | POST /api/prefs `ai_review`, POST /api/ai-review/endpoint/test | **never** (decides where HQ's own requests go, and who receives session content; `ai-key-origin.md`, `ai-providers.md`) |
@@ -290,7 +291,8 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Webhooks (#2221): create, rotate (the secret is shown once) | POST /api/webhooks, POST /api/webhooks/{wid}/rotate | **never** (a credential) |
 | Automations: pause, resume, turn off, run now | POST …/pause, …/resume, …/disable, …/run | P4 W (run now starts agents) |
 | Automations: enable (consent to its scope) | POST …/enable `revision, consent, scope_digest` | have (`propose_library`: the card shows the server's own scope lines; the tap is the consent, #1611) |
-| Workflows (#2604): the bundled definitions, what a setup would do, set one up; list, read one; change its answers, confirm a change, finish a setup, pause, resume, run now, remove; move an older install's instructions into a prompt template (#2653) | GET /api/workflows/definitions, POST /api/workflows/preview, GET/POST /api/workflows, GET/PATCH/DELETE /api/workflows/{wid}, POST …/preview, …/confirm, …/continue, …/pause, …/resume, …/run, …/template/preview, …/template | → #2603 (HQ sets a workflow up in a later phase; until then the Workflows page is the operator's own surface, and its confirmation is the consent) |
+| Workflows (#2604): the gallery (the bundled definitions and what each needs), what a setup would do, set one up | GET /api/workflows/definitions, POST /api/workflows/preview, POST /api/workflows | have (#2731: `list_workflows` reads the gallery, bundled text and server facts only; `propose_workflow` stages the installer's own preview on a card and the tap is its install; always the operator's tap, never voice- or auto-confirmed) |
+| Workflows (#2604): an install record: list, read one; change its answers, confirm a change, finish a setup, pause, resume, run now, remove; move an older install's instructions into a prompt template (#2653) | GET /api/workflows, GET/PATCH/DELETE /api/workflows/{wid}, POST …/preview, …/confirm, …/continue, …/pause, …/resume, …/run, …/template/preview, …/template | → #2603 (not HQ's in #2731: after a setup the automation is the truth, so HQ reads and changes it with its automation, template and specialist cards; an unfinished setup is continued on its own page) |
 | Specialists (#1693): list | GET /api/specialists | have (`list_specialists`, #1910; archived ones listed and marked, #1938) |
 | Specialists (#1693): detail | GET /api/specialists/{sid} | have (`specialist_detail`, #1938: every field and the current version) |
 | Specialists (#1693): a pinned version | GET /api/specialists/{sid}/versions/{n} | P4 R |
@@ -440,6 +442,12 @@ GET    /api/ask/unread                                                          
 GET    /api/hq/acts                                                               have  # list_acts: what HQ ran itself (#2390)
 GET    /api/hq/authority                                                          n/a  # HQ itself: its Authority setting, read server-side at the write boundary (#2390)
 PUT    /api/hq/authority                                                          never  # locked: HQ never changes its own authority; the route refuses in-process calls (#2390)
+GET    /api/hq/initiative                                                         n/a  # HQ itself: on its own, read server-side (#2726)
+PUT    /api/hq/initiative                                                         never  # locked: HQ never changes what it may do on its own; refuses in-process calls (#2726)
+POST   /api/hq/initiative/pause                                                   never  # the Commander's Pause now; refuses in-process calls (#2726)
+POST   /api/hq/instructions                                                       never  # standing instructions are the Commander's own consent (#2726)
+PUT    /api/hq/instructions/{iid}                                                 never  # standing instructions are the Commander's own consent (#2726)
+DELETE /api/hq/instructions/{iid}                                                 never  # standing instructions are the Commander's own consent (#2726)
 GET    /api/hq/dispatches                                                         n/a  # HQ itself (its Dispatches, #1837)
 GET    /api/hq/dispatches/{bid}                                                   n/a  # HQ itself (one dispatch, #1837)
 POST   /api/hq/dispatches/seen                                                    n/a  # HQ itself (the unread cursor, #1837)
@@ -481,6 +489,8 @@ DELETE /api/connectors/instances/{iid}                                          
 PATCH  /api/connectors/instances/{iid}                                            never
 POST   /api/connectors/instances/{iid}/capabilities                               never
 GET    /api/connectors/instances/{iid}/deliveries                                 P2  # read: what a notify route sent (#1841)
+GET    /api/connectors/instances/{iid}/hq-inbound                                 n/a  # HQ itself: whether it reads this chat (#2739)
+POST   /api/connectors/instances/{iid}/hq-inbound                                 never  # locked: the switch that lets a chat talk to HQ; the route refuses in-process calls (#2739)
 POST   /api/connectors/instances/{iid}/notify                                     never  # consent to where notifications go (#1841)
 GET    /api/connectors/instances/{iid}/recipients/candidates                      never  # consent to a messenger's recipients (#1832)
 PUT    /api/connectors/instances/{iid}/recipients                                 never  # consent to a messenger's recipients (#1832)
@@ -1049,10 +1059,10 @@ GET    /api/webhooks/{wid}                                                      
 PATCH  /api/webhooks/{wid}                                                        P7  # rename (#2221)
 DELETE /api/webhooks/{wid}                                                        P7  # delete an unused webhook (#2221)
 POST   /api/webhooks/{wid}/rotate                                                 never  # a credential, shown once (#2221)
-GET    /api/workflows                                                             #2603  # workflows (#2604): HQ sets one up in a later phase of #2603
-POST   /api/workflows                                                             #2603
-GET    /api/workflows/definitions                                                 #2603
-POST   /api/workflows/preview                                                     #2603
+GET    /api/workflows                                                             #2603  # workflows (#2604): install records, the page's own; after a setup HQ works on the automation (#2731)
+POST   /api/workflows                                                             have  # propose_workflow: the card's tap, with the preview's bound_digest (#2731)
+GET    /api/workflows/definitions                                                 have  # list_workflows (#2731)
+POST   /api/workflows/preview                                                     have  # staging a gallery card; list_workflows reads a mission item's projects from it: writes nothing
 GET    /api/workflows/{wid}                                                       #2603
 PATCH  /api/workflows/{wid}                                                       #2603
 DELETE /api/workflows/{wid}                                                       #2603

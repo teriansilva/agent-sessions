@@ -11,6 +11,7 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 
@@ -105,7 +106,7 @@ def _running_state() -> tuple[frozenset[str], bool]:
     return keys, ok
 
 
-def _stamp_activity(rows: list[dict], aliases: dict) -> tuple[bool, bool]:
+def _stamp_activity(rows: list[dict], aliases: Mapping[str, str]) -> tuple[bool, bool]:
     """Stamp ``running`` and ``working`` on ``rows`` from ONE reading (#1085, #2022), and return
     ``(running_ok, working_ok)``. The list and the one-session lookup both stamp through here, so
     a row reads the same wherever it is read (Hermes 8162).
@@ -633,7 +634,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         requested_model: str,
         *,
         use_ai_title: bool,
-        aliases: dict | None = None,
+        aliases: Mapping[str, str] | None = None,
         project: dict | None = None,
     ) -> dict:
         """``aliases``: the request's alias map, loaded once (#1561), else read here. ``project``:
@@ -765,7 +766,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except Exception:
             return None
 
-    def _stamp_origin(rows: list[dict], aliases: dict) -> set[str] | None:
+    def _stamp_origin(rows: list[dict], aliases: Mapping[str, str]) -> set[str] | None:
         """Stamp each row's ``origin`` (#2437): ``automation`` when an automation LAUNCHED it
         (`automations_store.launched_among`, keyed by the row id or its physical key, so a
         reconciled placeholder still matches), else ``operator``; ``None`` on every row when the
@@ -782,7 +783,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 r["origin"] = "operator"
         return launched
 
-    def _stamp_mission(row: dict, index: dict[str, dict] | None, aliases: dict) -> None:
+    def _stamp_mission(
+        row: dict, index: dict[str, dict] | None, aliases: Mapping[str, str]
+    ) -> None:
         """``row["mission"]``: the holding mission's ``{id, title, state}``, or ``None``.
 
         Left ABSENT when the store could not be read. A membership may be recorded under the
@@ -813,7 +816,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             recs.get(row["id"]), bool(row.get("mission")), bool(row.get("room_held"))
         )
 
-    def _stamp_rooms(rows: list[dict], aliases: dict) -> bool:
+    def _stamp_rooms(rows: list[dict], aliases: Mapping[str, str]) -> bool:
         """The room facts of each row (#2527), from ONE read of the room store: ``row["room"]``
         (``{id, title, nickname}`` when the session is a bot in an open room, else ``None``) and
         ``row["specialist"]`` (``{id, title}``, the specialist that bot was added as).
@@ -858,7 +861,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except session_clusters.ClustersUnreadable:
             return None
 
-    def _stamp_cluster(row: dict, doc: dict | None | bool, aliases: dict) -> None:
+    def _stamp_cluster(row: dict, doc: dict | None | bool, aliases: Mapping[str, str]) -> None:
         """``row["cluster"]``: the topic cluster's ``{id, title, kept}``, or ``None``.
 
         Left ABSENT when the answer is unknown: the cluster store could not be read, or the
@@ -1116,7 +1119,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         list[dict],
         dict[str, dict] | None,
         dict[str, str],
-        dict,
+        Mapping[str, str],
         bool,
         bool,
         dict | None | bool,
@@ -1137,7 +1140,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # its placeholder (title/sticky/archive before reconcile) is keyed by the
         # placeholder; resolve each scanned id to its physical key so that metadata
         # follows the real row — one row, with its sidecar intact, no duplicate.
-        aliases = metadata.load_aliases()
+        # Rebuild the inverse on every request, even for a pinned discovery walk (#2747).
+        aliases = engines.alias_snapshot(metadata.load_aliases())
         empty = metadata.SessionMeta()
 
         def _meta_for(s) -> metadata.SessionMeta:
@@ -2069,7 +2073,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         ``asyncio.to_thread`` — see the note at its call site."""
         project_index = projects.load()
         meta_index = metadata.load()
-        aliases = metadata.load_aliases()
+        aliases = engines.alias_snapshot(metadata.load_aliases())
         # Count EXACTLY what the list shows for the project (#567): resolve membership the
         # same way `_row` does (legacy `project_alias` fallback included) and apply the shared
         # list scope, so `session_count == /api/sessions?project=… total`. Previously this

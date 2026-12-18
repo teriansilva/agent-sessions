@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HQ from Telegram and Matrix mockups</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+button,a,select,input{font-family:inherit;font-size:inherit;line-height:inherit;color:inherit}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0}
+.mhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mhead b{font:600 15px "Liberation Sans",sans-serif}
+.mhead .sp{margin-left:auto}
+.tag{font:600 10px var(--font-mono);letter-spacing:.14em;color:var(--hud-text);border:1px solid var(--hud-dim);padding:2px 6px;text-transform:uppercase;white-space:nowrap}
+.tag.mut{color:var(--text-2);border-color:var(--line-strong)}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--hud-text);margin-top:4px}
+.lead{margin:0;font-size:13px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:color-mix(in srgb,var(--text-1) 5%,var(--bg-1));font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);white-space:nowrap}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.acts .l{margin-right:auto;font-size:12px;color:var(--text-2)}
+a.lnk{color:var(--accent-text);text-decoration:underline;font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.d-up{background:var(--status-up)}.d-deg{background:var(--status-degraded)}.d-draft{background:var(--status-draft)}
+/* rail of setup steps */
+.rail{display:flex;gap:0;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.rail span{padding:10px 14px;font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);border-right:1px solid var(--line)}
+.rail span.done{color:var(--ok-text)}
+.rail span.cur{color:var(--accent-text);box-shadow:inset 0 -2px 0 var(--accent)}
+/* workflow cards */
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.card{background:var(--bg-2);border:1px solid var(--line-strong);padding:12px;display:flex;flex-direction:column;gap:6px;min-height:112px;min-width:0}
+.card.on{border-color:var(--accent)}
+.card.hq{border-style:dashed}
+.card h3{margin:0;font:600 14px "Liberation Sans",sans-serif}
+.card p{margin:0;font-size:12px;color:var(--text-2)}
+.card .meta{margin-top:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font:11px var(--font-mono);color:var(--text-2)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{min-height:44px;display:inline-flex;align-items:center;padding:0 12px;border:1px solid var(--line-strong);font:600 11px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.chip.on{border-color:var(--accent);color:var(--accent-text)}
+/* setup form */
+.q{display:flex;flex-direction:column;gap:4px}
+.q > span{font-size:13px;color:var(--text-1)}
+.q small{font-size:12px;color:var(--text-2)}
+.in{min-height:44px;display:flex;align-items:center;padding:8px 10px;background:var(--bg-2);border:1px solid var(--line-strong);font-size:13px;min-width:0}
+.in.sel::after{content:"▾";margin-left:auto;color:var(--text-2)}
+.in.area{align-items:flex-start;min-height:66px}
+.does{margin:0;padding:10px 12px 10px 28px;border:1px solid var(--line);background:var(--bg-2);font-size:13px;display:flex;flex-direction:column;gap:4px}
+.team{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 12px;align-items:center;border:1px solid var(--line);background:var(--bg-2);padding:10px 12px;font-size:13px}
+.team .r{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.team .a{font:12px var(--font-mono);color:var(--text-1)}
+.team a{white-space:nowrap}
+.adv{display:flex;align-items:center;min-height:44px;font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);border-top:1px solid var(--line)}
+.adv::before{content:"▸";margin-right:8px}
+/* list + detail */
+.wf{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px;background:var(--bg-2);border:1px solid var(--line);align-items:center}
+.wf h3{margin:0;font:600 14px "Liberation Sans",sans-serif;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wf .st{font:11px var(--font-mono);color:var(--text-2)}
+.wf .res{grid-column:1/-1;font-size:13px;color:var(--text-1);border-left:2px solid var(--line-strong);padding-left:8px}
+.wf .res b{font-weight:600}
+.wf.warn .res{border-color:var(--status-degraded)}
+.runs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.run{background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;display:flex;flex-direction:column;gap:4px;min-width:0;font-size:13px}
+.run .t{font:11px var(--font-mono);color:var(--text-2)}
+.steps{display:flex;gap:6px;flex-wrap:wrap}
+.step{padding:3px 8px;border:1px solid var(--line-strong);font:11px var(--font-mono);color:var(--text-2);display:inline-flex;gap:6px;align-items:center}
+.step b{color:var(--text-1);font-weight:600}
+.ok{color:var(--ok-text)}.wn{color:var(--warn-text)}
+.say{align-self:flex-start;max-width:92%;background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;font-size:13px}
+.say.me{align-self:flex-end;border-color:var(--line-strong)}
+
+/* flow graph: nodes joined by arrows; a dashed bracket is the rework edge */
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr);align-items:stretch;row-gap:0}
+.node{border:1px solid var(--line-strong);background:var(--bg-2);padding:8px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.node b{font:600 12px "Liberation Sans",sans-serif}
+.node span{font:11px var(--font-mono);color:var(--text-2);overflow-wrap:anywhere}
+.node em{font:600 10px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;font-style:normal;color:var(--text-2);display:flex;gap:5px;align-items:center;margin-top:2px}
+.node.cur{border-color:var(--text-1)}
+.node.you{border-style:dashed}
+.arr{display:flex;align-items:center;justify-content:center;color:var(--text-2);font:12px var(--font-mono)}
+.arr::before{content:"→"}
+.back{grid-column:5/8;border:1px dashed var(--text-2);border-top:0;height:22px;margin:0 30px;position:relative}
+.back span{position:absolute;left:50%;transform:translateX(-50%);bottom:-9px;background:var(--bg-1);padding:0 6px;font:10px var(--font-mono);color:var(--text-2);white-space:nowrap}
+.flowwrap{display:flex;flex-direction:column;gap:14px;padding-bottom:6px}
+.note{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;padding:10px 12px;background:var(--bg-2);border:1px solid var(--line);align-items:center;font-size:13px}
+.note .src{grid-column:1/-1;font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--hud-text)}
+.note .to{grid-column:1/-1;font:11px var(--font-mono);color:var(--text-2)}
+.mobile .flow{grid-template-columns:minmax(0,1fr)}
+.mobile .arr{height:18px}.mobile .arr::before{content:"↓"}
+.mobile .back{grid-column:1;border:0;height:auto;margin:6px 0 0}
+.mobile .back span{position:static;transform:none;white-space:normal;padding:0}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .cards{grid-template-columns:minmax(0,1fr)}
+.mobile .acts .btn{flex:1 1 auto}
+.mobile .team{grid-template-columns:minmax(0,1fr) auto}
+.mobile .team .r{grid-column:1/-1}
+.mobile .rail span{padding:10px 8px;letter-spacing:.06em}
+</style>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+<style>
+.empty{border:1px dashed var(--line-strong);padding:18px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.empty b{font:600 14px "Liberation Sans",sans-serif}
+.skel{height:64px;background:var(--bg-2);border:1px solid var(--line);display:flex;align-items:center;padding:0 12px;font:11px var(--font-mono);color:var(--text-2)}
+.need{border:1px solid var(--status-degraded);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.need b{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--warn-text)}
+.parts{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:13px}
+.parts li{display:flex;gap:8px;align-items:center}
+</style>
+<style>
+.sw{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 12px;border:1px solid var(--line-strong);background:var(--bg-2)}
+.sw .t{display:flex;flex-direction:column;gap:2px;font-size:13px;min-width:0}
+.sw .t small{color:var(--text-2);font-size:12px}
+.tog{margin-left:auto;flex:none;width:52px;height:44px;display:flex;align-items:center}
+.tog i{width:44px;height:24px;border:1px solid var(--line-strong);background:var(--bg-1);position:relative;display:block}
+.tog i::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;background:var(--text-2)}
+.tog.on i{background:var(--accent);border-color:var(--accent)}.tog.on i::after{left:23px;background:var(--on-accent)}
+.rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:8px 12px;background:var(--bg-2);border:1px solid var(--line)}
+.row .n{font-size:13px;font-weight:600;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.row .e{font-size:12px;color:var(--text-2);grid-column:1}
+.seg{display:flex;border:1px solid var(--line-strong)}
+.seg span{min-height:44px;min-width:56px;display:flex;align-items:center;justify-content:center;font:600 11px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.seg span.on{background:var(--accent);color:var(--on-accent)}
+.lock{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);border:1px dashed var(--line-strong);padding:4px 8px;white-space:nowrap}
+.risky{font:600 10px var(--font-mono);letter-spacing:.12em;color:var(--danger-text, var(--warn-text));border:1px solid currentColor;padding:1px 5px}
+.lim{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ins{display:flex;flex-direction:column;gap:6px;padding:10px 12px;background:var(--bg-2);border:1px solid var(--line)}
+.ins h3{margin:0;font:600 14px "Liberation Sans",sans-serif;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ins p{margin:0;font-size:13px}
+.ins .m{font:11px var(--font-mono);color:var(--text-2);display:flex;gap:10px;flex-wrap:wrap}
+.say.hq{border-left:2px solid var(--accent)}
+.sysn{font:11px var(--font-mono);color:var(--text-2);border:1px dashed var(--line-strong);padding:6px 10px}
+.cardx{border:1px solid var(--line-strong);background:var(--bg-2);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.cardx .k{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.bell{border:1px solid var(--line-strong);background:var(--bg-2);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.bell ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:2px}
+.push{border:1px solid var(--line);background:var(--bg-1);padding:8px 10px;font-size:12px;color:var(--text-2)}
+.mobile .lim{grid-template-columns:minmax(0,1fr)}
+.mobile .row{grid-template-columns:minmax(0,1fr)}
+</style>
+<style>
+.chat{background:var(--bg-2);border:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:8px}
+.chat .who{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.bub{max-width:86%;padding:8px 10px;font-size:13px;border:1px solid var(--line-strong);background:var(--bg-1);overflow-wrap:anywhere}
+.bub.me{align-self:flex-end;border-color:var(--accent)}
+.bub .att{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.bub .att span{font:11px var(--font-mono);border:1px solid var(--line-strong);padding:2px 6px;color:var(--text-2)}
+.via{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);border:1px solid var(--line-strong);padding:1px 6px;white-space:nowrap}
+.q2{align-self:flex-end;max-width:92%;display:flex;flex-direction:column;gap:4px;align-items:flex-end}
+.q2 .say{align-self:auto}
+.log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.log li{display:flex;gap:8px;flex-wrap:wrap;font-size:13px;padding:6px 10px;background:var(--bg-2);border:1px solid var(--line)}
+.log li .t{font:11px var(--font-mono);color:var(--text-2)}
+.log li.drop b{color:var(--warn-text)}
+.log li.ok b{color:var(--ok-text)}
+.off{border:1px solid var(--status-degraded);padding:10px 12px;font-size:13px;display:flex;flex-direction:column;gap:4px}
+.off b{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--warn-text)}
+</style>
+</head>
+<body>
+<h1>HQ FROM TELEGRAM AND MATRIX — the switch, a messenger conversation, and what is dropped</h1>
+<p class="sub">P4 of #2494 (decisions R2, R9, R11, R12). The private Telegram chat or the two-person Matrix room that is already your notify route can also talk to HQ, under the same Authority as the app. Cards can be confirmed by a reply in the chat, with the raw data shown; only floor items need the app. The switch ships off.</p>
+<div class="board">
+
+<section><p class="label">1 · SETTINGS → CONNECTORS → TELEGRAM → NOTIFICATIONS → ANSWER HQ FROM THIS CHAT</p>
+<div class="frame"><div class="mhead"><b>Telegram · @battlelab_hq_bot</b><span class="tag">Notify on</span><span class="tag mut">HQ off</span></div><div class="body">
+<p class="lead">Notifications go to your private chat “Commander (@commander)”. The same chat can talk to HQ.</p>
+<div class="sw"><div class="t"><b>Talk to HQ from this chat</b><small>Off. A message you send there becomes an HQ question, and HQ answers in the chat. Changing your password, the bot or the chat turns it off.</small></div><span class="tog" role="switch" aria-checked="false"><i></i></span></div>
+<ul class="rows">
+<li class="row"><span class="n">Questions, files and everything HQ may do</span><span class="lock">Your Authority setting</span><span class="e">As if you typed it in the app. Files arrive as HQ attachments.</span></li>
+<li class="row"><span class="n">Cards</span><span class="lock">Reply yes 1 / no 1</span><span class="e">Each card is shown in the chat with its real recipient, text, command or path. Floor items (widening access, credentials, spending, deleting outside BattleLab's undo, commands) are confirmed in the app.</span></li>
+<li class="row"><span class="n">Stop</span><span class="lock">Reply stop</span><span class="e">Stops HQ's running work and cancels sends it is holding.</span></li>
+<li class="row"><span class="n">Anyone else, another chat, a group</span><span class="lock">Dropped, never answered</span><span class="e">Logged below without its text.</span></li>
+</ul>
+<div class="sec">Recent messages</div>
+<ul class="log">
+<li class="ok"><b>Answered</b><span class="t">09:41 · 2 files · conversation “Rental: meter photos”</span></li>
+<li class="ok"><b>Answered</b><span class="t">09:12 · text · waits for you: 1 card</span></li>
+<li class="drop"><b>Dropped</b><span class="t">08:55 · another chat (a group) · not answered</span></li>
+<li class="drop"><b>Dropped</b><span class="t">Yesterday 22:10 · sent before this was switched on</span></li>
+</ul>
+<div class="acts"><span class="l">Inbound is checked every few seconds while it is on.</span><span class="btn primary">Turn on</span></div>
+</div></div></section>
+
+<section><p class="label">2 · THE TELEGRAM CHAT ON THE PHONE</p>
+<div class="frame"><div class="mhead"><b>BattleLab HQ</b><span class="tag mut">bot</span></div><div class="body">
+<div class="chat">
+<span class="who">You · 09:40</span>
+<div class="bub me"><div class="att"><span>meter-1.jpg</span><span>meter-2.jpg</span></div>Meter readings for the upper flat, file them in Rental house</div>
+<span class="who">BattleLab HQ · 09:41</span>
+<div class="bub">I handed both photos to the Rental house session and asked it to file the readings. I’ll tell you when it is done.<br>— BattleLab: https://battlelab.example/hq/c/ask_9f2c…</div>
+<span class="who">You · 09:52</span>
+<div class="bub me">Delete the old ING imports project</div>
+<span class="who">BattleLab HQ · 09:52</span>
+<div class="bub">That needs your OK.<br><br>Card 1 · Send a message to session “Rental house · ledger”:<br>“Book the ING deposit export dated 2026-12-17, 1,104.18 EUR, as account 1810.”<br>Reply “yes 1” or “no 1”.<br><br>Card 2 · Delete the project “ING imports 2025” (3 archived sessions; BattleLab can't undo this). A deletion is confirmed in the app: https://battlelab.example/hq/c/ask_9f2c…</div>
+<span class="who">You · 09:53</span>
+<div class="bub me">yes 1</div>
+<span class="who">BattleLab HQ · 09:53</span>
+<div class="bub">Sent to “Rental house · ledger”.</div>
+<span class="who">BattleLab · 10:05</span>
+<div class="bub">BattleLab · 1 event<br>• Asks you a question · Session — https://battlelab.example/s/…</div>
+</div>
+<p class="lead">Notify copies and HQ’s answers share the one chat. HQ answers only in the chat the question came from.</p>
+</div></div></section>
+
+<section><p class="label">3 · THE SAME CONVERSATION IN HQ (list and open)</p>
+<div class="frame"><div class="mhead"><b>Rental: meter photos</b><span class="tag">Telegram</span><span class="sp"></span><a class="lnk">Connector</a></div><div class="body">
+<div class="q2"><span class="via">From Telegram · 09:40</span><div class="say me"><div class="steps"><span class="step"><b>meter-1.jpg</b> 1.2 MB</span><span class="step"><b>meter-2.jpg</b> 1.1 MB</span></div>Meter readings for the upper flat, file them in Rental house</div></div>
+<div class="say hq">I handed both photos to the Rental house session and asked it to file the readings.</div>
+<div class="cardx"><span class="k">Done · starts or sends</span><span>Message to “Rental house · ledger” with 2 files</span><a class="lnk">Open session</a></div>
+<div class="q2"><span class="via">From Telegram · 09:52</span><div class="say me">Delete the old ING imports project</div></div>
+<div class="cardx"><span class="k">Done · confirmed in Telegram (yes 1)</span><span>Message to “Rental house · ledger”: “Book the ING deposit export dated 2026-12-17, 1,104.18 EUR, as account 1810.”</span></div>
+<div class="cardx"><span class="k">Waits for you · confirm here</span><span>Delete the project “ING imports 2025” (3 archived sessions; no undo). A floor item is confirmed in the app, never by a chat reply.</span><div class="acts"><span class="btn">Decline</span><span class="btn primary">Delete</span></div></div>
+<div class="sec">In HQ's conversation list</div>
+<ul class="runs"><li class="run"><span><b>Rental: meter photos</b> <span class="tag">Telegram</span></span><span class="t">09:52 · 1 waits for you</span></li><li class="run"><span><b>how much rent came in?</b></span><span class="t">Yesterday 18:40</span></li></ul>
+</div></div></section>
+
+<section><p class="label">4 · MATRIX: THE ROOM CHANGED, SO HQ STOPS LISTENING</p>
+<div class="frame"><div class="mhead"><b>Matrix · @hq:matrix.example</b><span class="tag">Notify on</span><span class="tag mut">HQ paused</span></div><div class="body">
+<div class="off"><b>Not answering</b><span>The room “HQ” has 3 members now. HQ answers only a room of just you and the bot. Messages there are dropped and logged until the room is back to the two of you.</span></div>
+<div class="sw"><div class="t"><b>Talk to HQ from this room</b><small>On. Checked before every message: exactly you and the bot, unencrypted.</small></div><span class="tog on" role="switch" aria-checked="true"><i></i></span></div>
+<div class="sec">Recent messages</div>
+<ul class="log">
+<li class="drop"><b>Dropped</b><span class="t">11:03 · the room’s members changed · not answered</span></li>
+<li class="drop"><b>Dropped</b><span class="t">11:02 · from someone else in the room · not answered</span></li>
+<li class="ok"><b>Answered</b><span class="t">10:30 · text</span></li>
+</ul>
+</div></div></section>
+</div>
+</body>
+</html>

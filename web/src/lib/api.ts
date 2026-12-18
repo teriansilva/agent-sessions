@@ -1,7 +1,15 @@
 import type { MissionApproval } from "../types/missionApproval";
 import type { MissionBudget, MissionSteps, StepRun } from "../types/missionSteps";
 import type { MissionTeam, TeamChoices, TeamOp } from "../types/missionTeam";
-import type { HqAct, HqAuthority, HqAuthorityPatch } from "../types/hq";
+import type {
+  HqAct,
+  HqAuthority,
+  HqAuthorityPatch,
+  HqInitiative,
+  HqInitiativePatch,
+  HqInstruction,
+  HqInstructionDraft,
+} from "../types/hq";
 import { appUrl } from "./appBase";
 import { getRelaySnapshot, relayEnd, relaySignOut } from "../homefree/relayStatus";
 import type {
@@ -1397,6 +1405,24 @@ export const api = {
     mutateJson<HqAuthority>("PUT", "/api/hq/authority", patch),
   /** The acts HQ made on its own, newest first (#2390). */
   hqActs: () => getJson<{ acts: HqAct[] }>("/api/hq/acts"),
+  /** HQ on its own (#2726): the switch, the optional stricter row and digest, the instructions. */
+  hqInitiative: () => getJson<HqInitiative>("/api/hq/initiative"),
+  setHqInitiative: (patch: HqInitiativePatch) =>
+    mutateJson<HqInitiative>("PUT", "/api/hq/initiative", patch),
+  pauseHqInitiative: () => mutateJson<HqInitiative>("POST", "/api/hq/initiative/pause"),
+  createHqInstruction: (draft: HqInstructionDraft) =>
+    mutateJson<{ instruction: HqInstruction }>("POST", "/api/hq/instructions", draft),
+  updateHqInstruction: (id: string, revision: number, draft: HqInstructionDraft) =>
+    mutateJson<{ instruction: HqInstruction }>(
+      "PUT",
+      `/api/hq/instructions/${encodeURIComponent(id)}`,
+      { ...draft, revision },
+    ),
+  deleteHqInstruction: (id: string, revision: number) =>
+    mutateJson<{ deleted: string }>(
+      "DELETE",
+      `/api/hq/instructions/${encodeURIComponent(id)}?revision=${revision}`,
+    ),
   voiceSettings: () => getJson<VoiceSettings>("/api/voice/settings"),
   saveVoiceSettings: (patch: VoiceSettingsPatch) =>
     mutateJson<VoiceSettings>("POST", "/api/voice/settings", patch),

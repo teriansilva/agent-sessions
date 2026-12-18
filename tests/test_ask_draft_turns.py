@@ -46,6 +46,7 @@ GATED = {
     "file_write",
     "propose_secret",
     "propose_mcp",
+    "propose_workflow",
     "propose_session",
     "propose_session_change",
     # #2398: HQ's subagents. Starting, steering and stopping one waits for the commit, and so do

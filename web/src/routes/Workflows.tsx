@@ -4,16 +4,22 @@
  *  with its skill where one fits) and how many of your automations were set up from it. Nothing
  *  called a "workflow" exists after a setup, so this page lists none: what you set up is in
  *  Automations, where it is watched, changed, paused, run and deleted like any other. A gallery
- *  that cannot be read is an error with Retry and says the automations are not affected. */
-import { useState } from "react";
-import { Link } from "react-router-dom";
+ *  that cannot be read is an error with Retry and says the automations are not affected.
+ *
+ *  **Something else** (#2731), under the items: the operator says what they want in a sentence
+ *  and HQ takes it from there, or they put the blocks together by hand. */
+import { useId, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { FileText, Plus, RefreshCw } from "lucide-react";
 
+import { useConfig } from "../app/config";
 import { WorkflowCards } from "../components/workflows/WorkflowCards";
 import { useRead } from "../components/workflows/useWorkflows";
 import { api } from "../lib/api";
-import { AUTOMATIONS_PATH, AUTOMATION_NEW_PATH, TEMPLATES_PATH } from "../lib/routes";
+import { AUTOMATIONS_PATH, AUTOMATION_NEW_PATH, HQ_PATH, TEMPLATES_PATH, hqSeedState } from "../lib/routes";
+import { SOMETHING_ELSE_MAX, somethingElse } from "../lib/workflows";
 import type { WorkflowDefinition, WorkflowDefinitions } from "../types/workflows";
+import { settingsPath } from "./settingsTabs";
 import auto from "../components/automations/automations.module.css";
 import styles from "../components/workflows/workflows.module.css";
 
@@ -51,9 +57,65 @@ const CATEGORY_WORDS: Record<string, string> = {
   "mail-files": "Mail and files",
 };
 
+/** "Something else" (#2731): when no item fits, the operator says what they want in a sentence
+ *  and HQ takes it from there. It opens HQ with that sentence as a new conversation
+ *  (`hqSeedState`: sent once, never again on reload or Back). Nothing is set up here: HQ proposes
+ *  the item that fits on a card the operator confirms, or says that none fits. Without an AI
+ *  endpoint HQ cannot answer, so the entry says what it needs instead of offering the field. */
+function AskHq() {
+  const navigate = useNavigate();
+  const configured = useConfig()?.pulse?.configured ?? false;
+  const [text, setText] = useState("");
+  const id = useId();
+  const sentence = text.trim();
+  if (!configured)
+    return (
+      <p className={auto.hint} data-testid="workflow-else-unavailable">
+        HQ needs an AI endpoint first.{" "}
+        <Link className={styles.inlineLink} to={settingsPath("ai-endpoint")}>
+          Set it up in Settings
+        </Link>
+      </p>
+    );
+  return (
+    <form
+      className={styles.elseAsk}
+      data-testid="workflow-else"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!sentence) return;
+        navigate(HQ_PATH, { state: hqSeedState(somethingElse(sentence)) });
+      }}
+    >
+      <label className={styles.q} htmlFor={id}>
+        What do you want done?
+      </label>
+      <div className={styles.elseRow}>
+        <input
+          id={id}
+          className={auto.control}
+          value={text}
+          maxLength={SOMETHING_ELSE_MAX}
+          placeholder="Tell me every Monday which of my domains expire soon"
+          onChange={(e) => setText(e.target.value)}
+          data-testid="workflow-else-text"
+        />
+        <button type="submit" className={auto.primary} disabled={!sentence} data-testid="workflow-else-ask">
+          Ask HQ
+        </button>
+      </div>
+      <p className={auto.hint} data-testid="workflow-else-hint">
+        {sentence
+          ? "Opens HQ with your sentence. Nothing is set up until you confirm HQ’s card."
+          : "Write a sentence first."}
+      </p>
+    </form>
+  );
+}
+
 /** The gallery (#2653): every card names the building blocks it sets up. The filter is shown
- *  only when the items span more than one category; "Something else" says that a workflow is
- *  nothing more than those blocks, and links to where each is made by hand. */
+ *  only when the items span more than one category; "Something else" hands a sentence to HQ
+ *  (#2731) and, as before, links to where each block is made by hand. */
 function Gallery({ definitions }: { definitions: WorkflowDefinition[] }) {
   const [category, setCategory] = useState("");
   const categories = [...new Set(definitions.map((d) => d.category))];
@@ -84,7 +146,12 @@ function Gallery({ definitions }: { definitions: WorkflowDefinition[] }) {
       <div className={styles.else} data-testid="workflows-something-else">
         <h2 className={styles.sub}>Something else</h2>
         <p className={auto.hint}>
-          Put the blocks together yourself. A workflow is nothing more than these.
+          Say what you want done, in a sentence. HQ picks the gallery item that fits and shows
+          you its setup to confirm, or tells you that none fits yet.
+        </p>
+        <AskHq />
+        <p className={auto.hint}>
+          Or put the blocks together yourself. A workflow is nothing more than these.
         </p>
         <div className={styles.elseActs}>
           <Link className={auto.ghost} to={AUTOMATION_NEW_PATH}>

@@ -50,6 +50,7 @@ from .opencode2 import OPENCODE2_SCHEMA, OpenCode2Provider
 from .registry import (  # noqa: F401 — public re-exports
     LATE_ID_CAPABILITIES,
     REMOVED_REASON,
+    alias_snapshot,
     all_providers,
     archive_state,
     canonical_key,
@@ -133,6 +134,7 @@ __all__ = [
     "session_key",
     "parse_key",
     "canonical_key",
+    "alias_snapshot",
     "physical_key",
     "archive_state",
     "logical_key",

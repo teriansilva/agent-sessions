@@ -9,12 +9,16 @@ The transport writes the token into the path (`/bot<token>/…`); this module na
 **Metadata only.** From each update only its ``chat`` is taken: the id, the type, and a title or
 name. Message text, captions, files and the sender's other fields are never copied out of the
 parsed reply, never logged and never stored; the reply itself goes out of scope when this returns.
-**Nothing is acknowledged:** `getUpdates` is never sent an ``offset``, so another consumer of the
-same bot still receives every update. A bot with a webhook can't be read this way; Telegram
-answers 409, reported as ``webhook_active``.
+**Discovery acknowledges nothing:** `candidates` never sends an ``offset``, so another consumer of
+the same bot still receives every update. HQ inbound (#2739, `updates`) is the one reader that does:
+once the Commander turns it on, an update is acknowledged after `hq_inbound` stored it, so
+discovery then lists only the chats that wrote since the last poll. A bot with a webhook can't be
+read this way; Telegram answers 409, reported as ``webhook_active``.
 """
 
 from __future__ import annotations
+
+import re
 
 from ... import connector_http
 from ...connector_http import Bound, ConnectorError
@@ -109,3 +113,46 @@ async def candidates(bound: Bound) -> list[dict]:
         if len(seen) >= CANDIDATES_MAX:
             break
     return list(seen.values())
+
+
+# ---- HQ inbound (#2739) -------------------------------------------------------------------------
+
+#: How long one `getUpdates` waits for a message, in seconds: under the transport's read deadline.
+POLL_TIMEOUT_S = 6
+POLL_LIMIT = 50
+#: A file path as `getFile` names one: ``<dir>/<name>``, nothing that could change the URL.
+FILE_PATH_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,128}")
+
+
+async def updates(bound: Bound, offset: int | None) -> list[dict]:
+    """The bot's new updates from ``offset`` (#2739), waiting up to `POLL_TIMEOUT_S` for one.
+    Passing ``offset`` ACKNOWLEDGES every earlier update to Telegram, so the caller stores what it
+    read before it asks again with the next offset. Only messages are asked for (an edit too, so
+    it can be logged and dropped). Bound to the inbound fence (``for_notify="inbound"``)."""
+    params: dict = {
+        "timeout": POLL_TIMEOUT_S,
+        "limit": POLL_LIMIT,
+        "allowed_updates": '["message","edited_message"]',
+    }
+    if offset is not None:
+        params["offset"] = offset
+    got = await _get(bound, "getUpdates", params)
+    return [u for u in got if isinstance(u, dict)] if isinstance(got, list) else []
+
+
+async def file_bytes(bound: Bound, file_id: str, limit: int) -> bytes:
+    """One file the Commander sent (#2739): `getFile`, then its bytes, at most ``limit``. Raises
+    `ConnectorError` (``too_large`` past the limit, ``bad_reply`` for a path it won't follow)."""
+    if not (isinstance(file_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", file_id)):
+        raise ConnectorError("refused", "not a Telegram file id")
+    info = await _get(bound, "getFile", {"file_id": file_id})
+    path = info.get("file_path") if isinstance(info, dict) else None
+    size = info.get("file_size") if isinstance(info, dict) else None
+    if isinstance(size, int) and not isinstance(size, bool) and size > limit:
+        raise ConnectorError("too_large", "that file is larger than HQ takes")
+    if not isinstance(path, str) or not FILE_PATH_RE.fullmatch(path):
+        raise ConnectorError("bad_reply", "Telegram named no file to read")
+    data = await connector_http._request(bound, "GET", f"/file/{path}", reply="text")
+    if not isinstance(data, bytes) or len(data) > limit:
+        raise ConnectorError("too_large", "that file is larger than HQ takes")
+    return data

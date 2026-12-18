@@ -55,7 +55,11 @@ PATHS = {
         r"|/ocs/v2\.php/(?:cloud/user|search/providers/files/search)"
     ),
     # Telegram (#1832): the method only; the transport prefixes `/bot<token>` after vetting.
-    "telegram-bot": re.compile(r"/(?:getMe|getUpdates)"),
+    # `getFile` and `/file/…` (#2739): a file the Commander sent HQ, read only on the inbound
+    # fence (`for_notify="inbound"`); the transport puts `/bot<token>` after `/file`.
+    "telegram-bot": re.compile(
+        r"/(?:getMe|getUpdates|getFile|file/[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,128})"
+    ),
     # Matrix (#1832): who the bot is, its rooms, and per room its name, encryption and members.
     "matrix-cs": re.compile(
         r"/_matrix/client/v3/(?:account/whoami|joined_rooms"
@@ -91,6 +95,12 @@ HEADERS = {
     # Nextcloud's OCS routes refuse a request without it (CSRF protection); WebDAV ignores it.
     "nextcloud": {"OCS-APIRequest": "true"},
 }
+#: A Telegram FILE download (#2739): `/file/<dir>/<name>`, the bot token put after `/file`. Only
+#: on the inbound fence, and with its own larger cap and deadline (`FILE_MAX`, `FILE_TIMEOUT_S`).
+_TG_FILE_RE = re.compile(r"/file/[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,128}")
+#: The largest file read (#2739): the HQ attachment cap, `ask_attachments.MAX_FILE_BYTES`.
+FILE_MAX = 10 * 1024 * 1024
+FILE_TIMEOUT_S = 60.0
 #: Reply headers a caller may ask for (`_request(headers_out=…)`); everything else stays here.
 REPLY_HEADERS = frozenset({"x-oauth-scopes"})
 
@@ -153,6 +163,8 @@ class Bound:
     #: A notify route's copy (#1841): ``"send"`` is fenced on the route being on to
     #: ``destination``; ``"edit"`` (marking it resolved) on the generation and destination it was
     #: delivered under. Never `send`: a route sends without the send switch, and only to itself.
+    #: HQ inbound (#2739): ``"inbound"`` reads the Commander's messages and files, ``"reply"``
+    #: answers them; both fenced on the route being on, private, to ``destination``.
     for_notify: str = ""
     destination: str = ""
 
@@ -301,6 +313,15 @@ async def _request(
     and its ``depth`` (``"0"`` or ``"1"``); nothing else may carry either."""
     if method not in METHODS.get(bound.adapter, ()):
         raise ConnectorError("refused", "connectors only read")
+    tg_file = bound.adapter == "telegram-bot" and _TG_FILE_RE.fullmatch(path) is not None
+    if bound.adapter == "telegram-bot" and path in ("/getFile", "/getUpdates") or tg_file:
+        # The Commander's own messages and files (#2739) are read on the INBOUND fence only;
+        # recipient discovery (`getUpdates` without an offset) is the one other reader.
+        if path != "/getUpdates" and bound.for_notify != "inbound":
+            raise ConnectorError("refused", "not a path this connector reads")
+    if tg_file and reply != "text":
+        raise ConnectorError("refused", "a file is read as bytes")
+    body_max = FILE_MAX if tg_file else BODY_MAX
     if reply not in REPLIES:
         raise ConnectorError("refused", "not a reply this transport reads")
     body: bytes | None = None
@@ -329,7 +350,7 @@ async def _request(
     try:
         # ONE budget for everything: resolving (a stalled resolver must not hold an HQ tool),
         # the token fetch, connecting, and reading the body.
-        async with asyncio.timeout(TOTAL_TIMEOUT_S):
+        async with asyncio.timeout(FILE_TIMEOUT_S if tg_file else TOTAL_TIMEOUT_S):
             dest = await net_vetting.vet(
                 url,
                 resolve=_resolve,
@@ -362,7 +383,11 @@ async def _request(
                 target = dest.url
                 if prefix:
                     parts = urlsplit(dest.url)
-                    target = parts._replace(path=prefix + parts.path).geturl()
+                    if tg_file:  # `/file/bot<token>/<dir>/<name>` (#2739)
+                        new = "/file" + prefix + parts.path.removeprefix("/file")
+                    else:
+                        new = prefix + parts.path
+                    target = parts._replace(path=new).geturl()
                 req = client.build_request(
                     method,
                     target,
@@ -385,7 +410,7 @@ async def _request(
                     buf = bytearray()
                     async for chunk in resp.aiter_bytes():  # identity only (checked above)
                         buf += chunk
-                        if len(buf) > BODY_MAX:
+                        if len(buf) > body_max:
                             raise ConnectorError("too_large", f"{host} answered too much")
                 finally:
                     await resp.aclose()
@@ -638,7 +663,7 @@ async def _send(
     asked once more with the SAME key after an ambiguous end, within this one call only."""
     from .connectors import kinds
 
-    if bound.adapter not in SENDS or not (bound.for_send or bound.for_notify == "send"):
+    if bound.adapter not in SENDS or not (bound.for_send or bound.for_notify in ("send", "reply")):
         return {"outcome": "failed", "code": "refused", "message_id": ""}
     try:
         method, path, body = _send_request(bound.adapter, recipient_id, text, idem_key)

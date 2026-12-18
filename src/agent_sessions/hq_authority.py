@@ -156,6 +156,9 @@ CLASS_OF: dict[str, str] = {
     "mcp.enable": "widens",
     # a new server entry naming a library secret, like a create (#2430); enabled nowhere yet
     "mcp.duplicate": "widens",
+    # the workflow gallery (#2731): setting an item up turns on an automation that starts agents
+    # unattended. Also card-only (`ask_operations.card_only`).
+    "workflow.install": "widens",
 }
 
 

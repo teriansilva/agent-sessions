@@ -2213,3 +2213,115 @@
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* Settings › HQ › On its own (#2726): the limits row, the standing instruction list and its
+ * editor. Tokens only; every control is a 44 px target. */
+.initiativeLimits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-3);
+  margin: var(--sp-2) 0;
+}
+.initiativeLimits .aiField {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+.initiativeList {
+  list-style: none;
+  margin: var(--sp-2) 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.initiativeItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+.initiativeBody {
+  font-size: var(--fs-row);
+  color: var(--text-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.initiativeMeta {
+  font: var(--fs-label) / 1.4 var(--font-mono);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.initiativeEditor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px dashed var(--line-strong);
+  min-width: 0;
+}
+.initiativeEditor .aiField {
+  max-width: none;
+}
+.initiativeText {
+  min-height: 96px;
+  resize: vertical;
+}
+.initiativeSet {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.initiativeChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.initiativeChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  font: 500 var(--fs-label) / 1.2 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  align-self: flex-start;
+}
+.initiativeChip[data-on] {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.initiativeChip input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.initiativeChip:focus-within {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.initiativeSchedule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.initiativeSchedule .aiField {
+  margin: 0;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.initiativeLimits .aiInput,
+.initiativeEditor .aiInput {
+  min-height: 44px;
+}

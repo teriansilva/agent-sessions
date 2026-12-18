@@ -15,6 +15,7 @@ import fcntl
 import json
 import os
 import threading
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -760,7 +761,7 @@ def requested_model(key: str, path: Path | None = None) -> str:
     return requested_model_in(load(path), load_aliases(path), key)
 
 
-def requested_model_in(index: dict[str, SessionMeta], aliases: dict[str, str], key: str) -> str:
+def requested_model_in(index: dict[str, SessionMeta], aliases: Mapping[str, str], key: str) -> str:
     """`requested_model` over an index + alias map the caller already loaded — THE one precedence
     (logical entry first, then the physical one; the `default` marker reads as "") for every
     reader, so a session row and a resume can never disagree about the request. A row must not

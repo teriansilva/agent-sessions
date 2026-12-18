@@ -184,6 +184,15 @@ export function resultLine(w: Workflow): string {
   return "The last run finished without a report.";
 }
 
+/** The longest sentence "Something else" hands to HQ (#2731). */
+export const SOMETHING_ELSE_MAX = 400;
+
+/** What "Something else" sends HQ (#2731): the operator's sentence, said to be a workflow request
+ *  so HQ reads the gallery first. One line; the sentence is the operator's own words. */
+export function somethingElse(sentence: string): string {
+  return `Set up a workflow for me: ${sentence.replace(/\s+/g, " ").trim().slice(0, SOMETHING_ELSE_MAX)}`;
+}
+
 /** What the latest run is doing beyond its outcome. A run's outcome is "ok" from the moment its
  *  session was briefed, so only the server's `open` says it is still at work, and only its
  *  `request` says it waits on you or ended because nobody answered. */

@@ -32,7 +32,7 @@ import type {
 } from "../../types/api";
 
 import { FolderPickerModal } from "../FolderPickerModal";
-import { LibraryContent, OpenInLibrary } from "./LibraryContent";
+import { LibraryContent, OpenInLibrary, OpenWorkflow } from "./LibraryContent";
 import { FoldRow } from "./SpecialistContent";
 import { Link } from "react-router-dom";
 import { settingsPath } from "../../routes/settingsTabs";
@@ -747,6 +747,7 @@ const OPERATION_GROUP: Record<string, string> = {
   secret: "Secret",
   mission: "Mission",
   mcp: "MCP server",
+  workflow: "Workflow",
 };
 
 /** What a card HQ ran itself is called (#2390, #2391, #2396): the verb once it went through,
@@ -795,7 +796,12 @@ function AsksFirst({ reason, testId }: { reason?: string; testId: string }) {
 }
 
 /** An automation the tap lets run unattended reads as such, not as a bare "External". */
-const UNATTENDED = new Set(["automation.enable", "automation.widen"]);
+const UNATTENDED = new Set([
+  "automation.enable",
+  "automation.widen",
+  // Setting a gallery item up is consent to what its automation runs (#2731).
+  "workflow.install",
+]);
 /** The largest secret file the Library takes (`vault_files.MAX_BYTES`). */
 const SECRET_FILE_MAX = 256 * 1024;
 const formatBytes = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
@@ -921,8 +927,11 @@ export function OperationCard({
   // A pick from the project's own folders holds only while the server still offers it: a refresh
   // that drops the folder clears the pick, never confirms a folder the project no longer has.
   const folder = fromProject && !choices.includes(picked) ? "" : picked;
-  const stamp = UNATTENDED.has(p.op)
-    ? { label: "Runs agents unattended", tone: "hud" as const }
+  const stamp = p.per_run_approval
+    ? // A mission item (#2731): its automation prepares missions; no agent starts unapproved.
+      { label: "Approval per run", tone: "hud" as const }
+    : UNATTENDED.has(p.op)
+      ? { label: "Runs agents unattended", tone: "hud" as const }
     : WIDENS.has(p.op)
       ? { label: "Widens access", tone: "hud" as const }
       : THIRD_PARTY.has(p.op)
@@ -1221,6 +1230,7 @@ export function OperationCard({
           {(p.state === "done" || p.state === "unconfirmed") && p.library ? (
             <OpenInLibrary saved={p.library} />
           ) : null}
+          <OpenWorkflow card={p} />
           <OpenMission card={p} />
           {p.state === "stale" && isSpecialist && onAskAgain ? (
             <button

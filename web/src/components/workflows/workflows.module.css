@@ -317,6 +317,23 @@
   }
 }
 
+/* "Something else" (#2731): the sentence for HQ. The field and its button share a row and stack
+ * on a narrow screen. */
+.elseAsk {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.elseRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.elseRow > input {
+  flex: 1 1 240px;
+  width: auto;
+}
+
 /* The chosen folder (#2610): a full-width button that shows the path and wraps a long one. */
 .folderPick {
   justify-content: flex-start;

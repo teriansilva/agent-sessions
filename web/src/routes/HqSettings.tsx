@@ -8,6 +8,7 @@ import { HqContactsEditor } from "../components/hq/HqContactsEditor";
 import { ConnectorsSettings } from "./ConnectorsSettings";
 import { ForgeSettings } from "./ForgeSettings";
 import { HqAuthoritySettings } from "./HqAuthoritySettings";
+import { HqInitiativeSettings } from "./HqInitiativeSettings";
 import { HqCallsSettings } from "./HqCallsSettings";
 import { HqReportsSettings } from "./HqReportsSettings";
 import { HqRouteSettings } from "./HqRouteSettings";
@@ -19,7 +20,7 @@ import { settingsPath } from "./settingsTabs";
 import styles from "./Settings.module.css";
 
 const GROUPS = [
-  ["hq-authority-h", "Authority"], ["hq-contact", "Contact"], ["hq-models-h", "HQ models"], ["hq-route-h", "Question routing"],
+  ["hq-authority-h", "Authority"], ["hq-initiative-h", "On its own"], ["hq-contact", "Contact"], ["hq-models-h", "HQ models"], ["hq-route-h", "Question routing"],
   ["memory-search-h", "Memory search"], ["orch-h", "Autonomy"],
   ["hq-reports-h", "Reports"], ["pulse-h", "Recent window"], ["hq-forge", "Mission checks"],
   ["hq-calls", "Calls"], ["hq-connectors", "Connectors"],
@@ -46,6 +47,7 @@ export function HqSettings() {
         ))}
       </nav>
       <HqAuthoritySettings />
+      <HqInitiativeSettings />
       <section className={styles.section} aria-labelledby="hq-contact-h">
         {ownContacts ? (
           <>

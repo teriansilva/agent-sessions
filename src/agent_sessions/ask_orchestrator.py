@@ -73,6 +73,7 @@ from . import (
     hq_authority,
     hq_calls_settings,
     hq_contacts,
+    hq_inbound,
     hq_subagents,
     hq_taint,
     hq_usage,
@@ -122,6 +123,9 @@ TRUSTED_READS = frozenset(
         "list_agents", "list_folders", "list_projects", "read_settings", "note",
         "list_connectors", "list_recipients", "list_automations", "list_missions",
         "mission_status",
+        # #2731: the workflow gallery: bundled definition text and server facts (what an item
+        # needs, the projects offered for a mission item); nothing an agent wrote.
+        "list_workflows",
         # #2398: subagents' states, handles and outcomes; never their text (collect taints).
         "wait",
     }
@@ -712,6 +716,9 @@ class _Turn:
     #: card and a project's own secret (`propose_secret` create with a project, bind) may name.
     mcp: dict = field(default_factory=dict)
     mcp_projects: dict = field(default_factory=dict)
+    #: The gallery items THIS turn's `list_workflows` returned (#2731): what `propose_workflow`
+    #: may name. ``{definition id: {"title", "mission", "projects": {project id: name}}}``.
+    workflows: dict = field(default_factory=dict)
     #: HQ judged that the operator's words mean the call is over (#1668): `end_call` was used on
     #: this CALL turn. Memory only, never stored: the settled view carries it to the call alone.
     end_call: bool = False
@@ -4102,6 +4109,7 @@ REPLACEABLE: dict[str, str] = {
             "propose_library",
             "propose_secret",
             "propose_mcp",
+            "propose_workflow",
             "propose_hq_memory_change",
         )
     },
@@ -5929,6 +5937,36 @@ async def _propose_mcp(turn: _Turn, args: dict) -> tuple[dict, dict]:
     )
 
 
+async def _list_workflows(turn: _Turn, args: dict) -> tuple[dict, dict]:
+    from . import ask_workflows
+
+    out, known = await _library_read(turn, ask_workflows.list_workflows, args)
+    turn.workflows.update(known)
+    return out, {"count": len(out["items"])}
+
+
+async def _propose_workflow(turn: _Turn, args: dict) -> tuple[dict, dict]:
+    """Stage a gallery card (#2731): set one item up. Staging is the installer's own preview;
+    ids are this turn's. A card proposed after the turn or its conversation read untrusted text
+    says so (the flag is the server's, in the bound draft)."""
+    from . import ask_library, ask_workflows
+
+    operator, app = _operator(turn)
+    try:
+        staged = await ask_workflows.prepare(
+            args,
+            known=turn.workflows,
+            app=app,
+            operator=operator,
+            tainted=turn.tainted or hq_taint.tainted(turn.cid),
+        )
+    except ask_library.Refused as e:
+        raise _ToolRefused(str(e), e.code) from None
+    return await _stage(
+        turn, staged["op"], staged["target"], staged["title"], staged["fields"], staged["draft"]
+    )
+
+
 async def _propose_library(turn: _Turn, args: dict) -> tuple[dict, dict]:
     """Stage a Library save (#1611): the draft validated by its store without writing, bound to
     a card the operator confirms. Targets, projects, agents and sessions are this turn's."""
@@ -7181,6 +7219,51 @@ TOOLS: dict[str, Tool] = {
             _propose_mcp,
         ),
         Tool(
+            "list_workflows",
+            "read",
+            _spec(
+                "list_workflows",
+                "The workflow gallery: ready-made setups of building blocks. items: "
+                "definition_id, title, summary, questions (name, type, label, required, default, "
+                "choices), sets_up (the kind and name of each block a setup creates: an "
+                "automation, a prompt template, a specialist, a skill, or one automation over a "
+                "deployed playbook), can_run_once_now, and needs: what is missing before it can "
+                "be set up, empty when ready. An item that runs missions also lists projects "
+                "(id, name, ready, or the reason it is not): the only projects it can be set up "
+                "in. What was set up is not here: it is an automation like any other "
+                "(list_automations).",
+                {},
+                [],
+            ),
+            _list_workflows,
+        ),
+        Tool(
+            "propose_workflow",
+            "proposal",
+            _spec(
+                "propose_workflow",
+                "Propose setting up one gallery item, on a card. Nothing is set up until the "
+                "operator confirms it. definition_id from list_workflows in this turn. answers "
+                "is {question name: answer}: a lines question takes a list of strings, a "
+                "schedule question 'hourly', 'daily HH:MM' or 'weekly mon HH:MM', a choice "
+                "question one of its choices; a question left out takes its default, a required "
+                "one without a default must be answered from the Commander's own words (ask "
+                "them if it is missing). run_now (optional) only where can_run_once_now. "
+                "project: only for an item that lists projects, and then required: the id of a "
+                "ready one from that list. The card shows the building blocks and what it will "
+                "do in the server's own lines. There is no other way to set a gallery item up, "
+                "and no workflow to change afterwards: what was set up is an automation.",
+                {
+                    "definition_id": {"type": "string"},
+                    "answers": {"type": "object"},
+                    "run_now": {"type": "boolean"},
+                    "project": {"type": "string"},
+                },
+                ["definition_id"],
+            ),
+            _propose_workflow,
+        ),
+        Tool(
             "agent_usage",
             "read",
             _spec(
@@ -7516,7 +7599,7 @@ DRAFT_READ_TOOLS = frozenset(
         "list_playbooks", "specialist_detail",
         "playbook_detail", "playbook_schema", "list_skills", "skill_detail", "list_automations",
         "automation_detail", "list_secrets", "list_mcp_servers", "agent_usage", "fleet_status",
-        "read_settings",
+        "read_settings", "list_workflows",
         "list_connectors", "connector_search", "connector_read", "connector_list",
         "list_recipients", "list_specialists", "read_plan", "read_pool", "list_procedures",
         "list_memory_notebooks", "search_memory", "read_memory", "list_cards", "list_acts",
@@ -10508,6 +10591,12 @@ def _act_grant(
     call, with their request identity. The server's continuation after a card (`via: "card"`)
     and a turn without an operator never act; they stay on cards. A call turn acts only while
     the call it was asked on is still the live one."""
+    if via in hq_inbound.VIAS:
+        # The Commander's own words from their messenger (#2739, R2): their Authority block, as
+        # for a typed turn, while the route it came from still holds (`hq_inbound.route_ok`).
+        if operator is None or app is None:
+            return None
+        return hq_inbound.grant(cid, stopped=stopped)
     if operator is None or app is None or via not in (None, "call"):
         return None
     live = None

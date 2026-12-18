@@ -44,3 +44,70 @@ export interface HqAct {
   via: "typed" | "call";
   conversation: string;
 }
+
+/** Settings → AI → HQ → On its own (#2726, epic #2494 P13): the switch, the optional stricter row
+ *  for turns HQ starts itself (R2, off by default), the optional digest and the standing
+ *  instructions. */
+export type HqInitiativeClass = "reversible" | "starts" | "destructive";
+export type HqInitiativeState = "off" | "on" | "needs_consent";
+export type HqTriggerKind = "schedule" | "session_finished" | "session_needs_you" | "notification";
+export type HqScheduleEvery = "day" | "weekday" | "week" | "month" | "hours";
+export interface HqTrigger {
+  kind: HqTriggerKind;
+  every?: HqScheduleEvery;
+  at?: string;
+  day?: number;
+  hours?: number;
+}
+export interface HqInstruction {
+  id: string;
+  title: string;
+  text: string;
+  triggers: HqTrigger[];
+  projects: string[];
+  paused: boolean;
+  revision: number;
+  created_at: number;
+  updated_at: number;
+  /** When its next schedule falls due (epoch seconds); null without a schedule. */
+  next_due?: number | null;
+}
+export interface HqInitiative {
+  enabled: boolean;
+  /** `needs_consent`: on, but the password changed since it was turned on (I7). */
+  state: HqInitiativeState;
+  /** R2: off = a turn HQ starts itself follows the Commander's Authority block; on = `classes`. */
+  strict: boolean;
+  /** The stricter row, used only while `strict` is on. */
+  classes: Record<HqInitiativeClass, HqAuthorityValue>;
+  /** Classes that are always a card while the stricter row is on. */
+  locked: string[];
+  /** The optional daily digest's time; null = no digest (R10). */
+  digest_at: string | null;
+  revision: number;
+  unreadable: boolean;
+  /** Whether this version starts turns on its own at all (slice 2 of #2726). */
+  runs?: boolean;
+  instructions: HqInstruction[];
+  limits: {
+    instructions: number;
+    title: number;
+    text: number;
+    triggers: number;
+    projects: number;
+  };
+}
+export type HqInitiativePatch = {
+  revision: number;
+  enabled?: boolean;
+  strict?: boolean;
+  classes?: Partial<Record<HqInitiativeClass, HqAuthorityValue>>;
+  digest_at?: string | null;
+};
+export interface HqInstructionDraft {
+  title: string;
+  text: string;
+  triggers: HqTrigger[];
+  projects: string[];
+  paused: boolean;
+}

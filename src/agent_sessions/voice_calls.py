@@ -4199,6 +4199,8 @@ def _voice_operation(op_id: object) -> bool:
         "team",
         "mission",
         "mcp",
+        # A gallery card (#2731) is consent to what runs unattended, shown in lines on the card.
+        "workflow",
     )
 
 
@@ -4716,6 +4718,8 @@ def screen_reasons(
             out[pid] = call_line("reason.secret", lang)
         elif group == "mcp":
             out[pid] = call_line("reason.mcp", lang)
+        elif group == "workflow":
+            out[pid] = call_line("reason.workflow", lang)
         elif group in ask_library.GROUPS and op_id not in VOICE_DRAFTS:
             out[pid] = call_line("reason.library", lang)
         elif op_id in VOICE_DRAFTS and not (summaries or {}).get(pid):

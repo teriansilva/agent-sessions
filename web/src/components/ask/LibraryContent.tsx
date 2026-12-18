@@ -14,6 +14,8 @@ import { ApiError, api } from "../../lib/api";
 import type { AskImportRow, AskLibraryContent, AskMcpLink, AskOperationCard } from "../../types/api";
 import c from "./AskCards.module.css";
 import { libraryHref } from "./libraryHref";
+import { automationPath, workflowPath } from "../../lib/routes";
+import { WorkflowBlocks } from "../workflows/WorkflowBlocks";
 import { GO_DISCLAIMER, goCommandWhere, goDependencyWords, goVersionWords, toolchainWords } from "../mcp/repoLinkModel";
 import { RELIES_NOTE, ReliesList, SpecialistContent } from "./SpecialistContent";
 
@@ -434,6 +436,7 @@ export function LibraryContent({
     );
   }
   if (content.kind === "flow") return <FlowContent content={content} />;
+  if (content.kind === "workflow") return <WorkflowContent content={content} />;
   return (
     <div data-testid="ask-library-automation">
       {content.name || content.changed.length ? (
@@ -473,6 +476,62 @@ export function LibraryContent({
           {STATUS_LINE[content.status]}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+const answerText = (v: string | string[] | undefined) =>
+  Array.isArray(v) ? (v.length ? v.join("\n") : "(none)") : v || "(none)";
+
+/** A gallery card (#2731): the setup form's confirmation. What HQ filled in, by the item's own
+ *  questions (and, for a mission item, the project it runs in); "What this sets up", the same
+ *  block list the setup form shows, each block new or yours already; and what it will do in the
+ *  installer's own lines. A card proposed after HQ read untrusted text says so above the
+ *  answers. */
+function WorkflowContent({ content }: { content: Extract<AskLibraryContent, { kind: "workflow" }> }) {
+  return (
+    <div data-testid="ask-workflow">
+      {content.after_untrusted ? (
+        <div className={c.caution} role="note" data-testid="ask-workflow-untrusted">
+          <TriangleAlert size={14} aria-hidden />
+          <div>
+            <strong>Check the answers.</strong> HQ read text from a session, a file or a connector
+            in this conversation before it proposed this. The answers below may come from that
+            text, not from you.
+          </div>
+        </div>
+      ) : null}
+      <div className={c.blockLabel}>Your answers</div>
+      <dl className={c.kv} data-testid="ask-workflow-answers">
+        {content.answers.map((a, i) => (
+          <div key={i} className={c.answer} data-testid="ask-workflow-answer">
+            <dt>{a.label}</dt>
+            <dd>
+              <span className={c.answerValue}>{answerText(a.value)}</span>
+            </dd>
+          </div>
+        ))}
+        {content.project ? (
+          <div className={c.answer} data-testid="ask-workflow-project">
+            <dt>Project</dt>
+            <dd>
+              <span className={c.answerValue}>{content.project.name}</span>
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+      {content.blocks.length ? (
+        <>
+          <div className={c.blockLabel}>What this sets up</div>
+          <WorkflowBlocks blocks={content.blocks} places label="What this sets up" />
+        </>
+      ) : null}
+      <div className={c.blockLabel}>What it will do</div>
+      <ul className={c.scope} aria-label="What it will do" data-testid="ask-workflow-lines">
+        {content.lines.map((line, i) => (
+          <li key={i}>{line}</li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -556,6 +615,26 @@ function FlowContent({ content }: { content: Extract<AskLibraryContent, { kind: 
         ))}
       </ol>
     </div>
+  );
+}
+
+/** Where a settled gallery card leads (#2731). Set up: the automation, which is the truth from
+ *  then on. Stopped part-way or still running: the setup itself, which offers Continue setup and
+ *  forwards to the automation once it is finished. */
+export function OpenWorkflow({ card }: { card: AskOperationCard }) {
+  const made = card.workflow;
+  if (!made) return null;
+  if (card.state === "done")
+    return (
+      <Link className={c.libraryLink} to={automationPath(made.automation_id)} data-testid="ask-workflow-open">
+        Open the automation
+      </Link>
+    );
+  if (card.state !== "partly_done" && card.state !== "unconfirmed") return null;
+  return (
+    <Link className={c.libraryLink} to={workflowPath(made.id)} data-testid="ask-workflow-continue">
+      {card.state === "partly_done" ? "Continue setup" : "Open the setup"}
+    </Link>
   );
 }
 

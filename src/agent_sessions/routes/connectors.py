@@ -16,7 +16,7 @@ from collections.abc import Callable
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import connector_http, notify_routes, template_secrets
+from .. import asgi_call, connector_http, hq_inbound, notify_routes, template_secrets
 from ..connectors import candidates, service, store
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -244,6 +244,52 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 "ledger_unreadable",
             ) from None
         return _json({"deliveries": rows})
+
+    @app.get(PREFIX + "/instances/{iid}/hq-inbound")
+    async def get_hq_inbound(iid: str, _user: str = Depends(logged_in)):
+        """Talk to HQ from this chat (#2739): the switch, whether it holds now and why not,
+        whether it can be turned on, and the newest messages (time, kind, outcome; never text)."""
+        inst = await _run(_instance, iid)
+        out = await asyncio.to_thread(hq_inbound.public, iid, inst)
+        if not out.get("readable"):
+            raise _BadRequest(
+                "HQ's messenger store can't be read, so nothing is read or answered until it can",
+                503,
+                "inbound_unreadable",
+            )
+        return _json(out)
+
+    @app.post(PREFIX + "/instances/{iid}/hq-inbound")
+    async def set_hq_inbound(
+        iid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ):
+        """Turn talking to HQ from this chat on or off (#2739): ``{enabled, generation}``. Only
+        the Commander's own request: HQ's in-process requests are refused, so it can never let
+        a messenger drive it."""
+        if asgi_call.in_process(request.scope):
+            raise _BadRequest("only you can change this, in BattleLab", 403, "locked_from_hq")
+        body = await _body(request)
+        if (
+            set(body) != {"enabled", "generation"}
+            or not isinstance(body["enabled"], bool)
+            or not isinstance(body["generation"], int)
+            or isinstance(body["generation"], bool)
+        ):
+            raise _BadRequest("send exactly {enabled, generation}")
+        try:
+            await asyncio.to_thread(hq_inbound.set_switch, iid, body["enabled"], body["generation"])
+        except hq_inbound.Refused as e:
+            status = 404 if e.code == "not_found" else 409
+            raise _BadRequest(e.detail, status, e.code) from None
+        except hq_inbound.StoreUnreadable:
+            raise _BadRequest(
+                "HQ's messenger store can't be read; nothing was changed", 503, "inbound_unreadable"
+            ) from None
+        inst = await _run(_instance, iid)
+        return _json(await asyncio.to_thread(hq_inbound.public, iid, inst))
 
     @app.delete(PREFIX + "/instances/{iid}")
     async def delete_instance(

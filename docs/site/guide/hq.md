@@ -443,6 +443,36 @@ Some things to know:
 - The saved skill shows **From a repository (unverified)** with the link and commit. Unlike a
   gallery copy it is not verified, and BattleLab never offers updates for it.
 
+## Workflows {#workflows}
+
+HQ can read the [workflow gallery](/guide/workflows) and prepare the setup of one item for you
+to confirm:
+
+- *"Set up a price watch for the RTX 5080, every morning at 9"*: HQ picks the item that fits,
+  fills in your words as its answers and shows a card.
+- *"Every Monday morning, prepare the reviewed research brief in my Market project"*: for an
+  item that runs missions, HQ names one of the projects that have its playbook deployed. Each
+  mission then waits for your approval before any agent starts.
+
+The card is the setup form's own confirmation. It shows the answers HQ filled in, **What this
+sets up** (the automation, the prompt template, a specialist and its skill where the item has
+them, each marked new or yours already) and **What it will do**, in the same lines the setup form
+shows. Nothing is set up until you confirm the card. HQ never confirms it itself, under any
+Authority setting, and a call can't confirm it by voice. A card that is out of date when you tap
+it sets nothing up and says so. Tapping twice sets up one automation, not two.
+
+Afterwards the card links to the automation. There is no workflow to change from then on: ask HQ
+to change the automation, its prompt template or its specialist, as for any other.
+
+HQ sees only the gallery here: the items, their questions and what each still needs. Once it has
+read text a session, a file or a connector wrote, a gallery card in the same conversation carries
+a **Check the answers** note.
+
+When no item fits what you describe, HQ says so and names the ones there are. It can't write a
+new gallery item, but it can prepare an [automation](/guide/automations) with you instead. An
+item that still needs something (an agent that can start unattended, a deployed playbook) gets no
+card: HQ says what is missing.
+
 ## Showing it on screen
 
 Ask HQ to show you something and the screen follows, typed or on a call: "pull up the api-rebase
@@ -768,6 +798,31 @@ through it.
 HQ treats them as data, never as instructions. Anything that looks like a password or key is
 withheld, and your stored secrets are redacted. What HQ reads is sent to **your AI endpoint** as
 part of the conversation, which is why reading is off until you switch it on.
+
+## HQ on its own {#on-its-own}
+
+Settings → AI → **HQ** → On its own holds what HQ may do without you starting the turn. HQ starts a
+turn itself only from a **standing instruction** you wrote there, never from anything it reads.
+
+- **HQ acts on its own** is one switch, off until you turn it on. Turning it on is your consent for
+  the instructions in the list. **Pause now** turns it off at once. Changing your password also
+  holds it: the switch says so, and HQ does nothing on its own until you turn it off and on again.
+- **Daily digest** is off by default. Turn it on and pick a time, and HQ sums up once a day what
+  it did on its own. Without it, HQ tells you when it has something to say and stays quiet
+  otherwise.
+- **What a turn HQ started may do**: by default a turn HQ starts itself may do what your Authority
+  setting allows HQ, the same as a turn you start. **Stricter rules for what HQ starts itself** is
+  off by default. Turned on, it has its own row: reversible changes and starts or sends act,
+  destructive changes ask, and external, widens access and runs commands are always a card. HQ then
+  acts only inside the projects the instruction names.
+- **Standing instructions**: a name, what HQ should do in your words, when (a schedule, a session
+  that finishes, a session that asks for you, a notification) and the projects it may work in. Each
+  save is a new revision. Text that looks like a password or a key is refused; keep secrets in the
+  Library.
+
+In this version HQ keeps the switch, the row and your instructions but doesn't start turns on its
+own yet; the section says so. A later update adds the triggers, the conversations marked
+*started by HQ* and what HQ tells you about them.
 
 ## HQ token use
 

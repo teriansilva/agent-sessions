@@ -254,9 +254,15 @@ def _conversation_body(cid: str, records: list[dict], cards: tuple | None = None
         for r in records
         if r.get("type") == "update" and isinstance(r.get("key"), str)
     ]
+    channel = next(
+        (r["channel"] for r in records[:1] if r.get("type") == "conversation" and r.get("channel")),
+        None,
+    )
     return {
         "id": cid,
         "title": title,
+        # HQ's chat in the Commander's messenger (#2739): which one, else absent.
+        **({"channel": channel} if channel in ask_store.CHANNELS else {}),
         # A turn running here carries the server's live step totals (#2076), not the store's;
         # the card states were read before the records (#1950, `cards`).
         "turns": ask_orchestrator.with_running(

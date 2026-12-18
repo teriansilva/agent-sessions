@@ -81,6 +81,9 @@ export const TOOL_LABELS: Record<string, { label: string; noun?: [string, string
   // #2163: project MCP servers.
   list_mcp_servers: { label: "Listing your MCP servers", noun: ["MCP server", "MCP servers"] },
   propose_mcp: { label: "Preparing the MCP server change for you to confirm" },
+  // #2731: the workflow gallery.
+  list_workflows: { label: "Reading the workflow gallery", noun: ["item", "items"] },
+  propose_workflow: { label: "Preparing the setup for you to confirm" },
   // #1750, #1833: connected services.
   list_connectors: { label: "Listing your connectors", noun: ["connector", "connectors"] },
   connector_search: { label: "Searching a connected service", noun: ["result", "results"] },

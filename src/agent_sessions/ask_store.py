@@ -122,7 +122,10 @@ STEPS_MORE_NAMES_MAX = 128
 #: phone and WhatsApp channels (#1397 P5) add theirs here when they exist. `card` = not a question
 #: at all: the server's continuation after a confirmed draft-mission card (#1950,
 #: `ask_orchestrator.continue_after_card`), its text server-written.
-VIAS = frozenset({"call", "card"})
+VIAS = frozenset({"call", "card", "telegram"})
+#: The messengers a conversation can be HQ's chat with (#2739, `hq_inbound`): its header says so,
+#: and every messenger turn in it carries the same `via`.
+CHANNELS = frozenset({"telegram"})
 #: A user record's step-list key (#2251, `ask_steps.owed`): what settled, and where.
 STEPS_KEY_RE = re.compile(r"^(next|hold|done):[0-9a-f]{16}:s[0-9a-f]{8}:[0-9a-f]{16}$")
 STEPS_SEEN_MAX = 8
@@ -427,6 +430,13 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
         if not valid_cid(cid):
             raise ValueError("malformed conversation id")
         out["id"] = cid
+        # HQ's chat in the Commander's messenger (#2739): which one. Closed set; anything else
+        # is refused.
+        channel = rec.get("channel")
+        if channel is not None:
+            if channel not in CHANNELS:
+                raise ValueError("unknown channel")
+            out["channel"] = channel
     elif kind == "user":
         out["turn_id"] = _turn_id(rec)
         out["text"] = text(rec.get("text"), TEXT_MAX)
@@ -1018,12 +1028,16 @@ def _write_all(fd: int, data: bytes) -> None:
     os.fsync(fd)
 
 
-def create(cid: str | None = None) -> str:
-    """A new, empty conversation (just its header). Returns its id."""
+def create(cid: str | None = None, *, channel: str | None = None) -> str:
+    """A new, empty conversation (just its header). Returns its id. ``channel`` (#2739): the
+    messenger whose chat with HQ it holds."""
     _ensure_root()
     cid = cid or new_cid()
     path = _path(cid)
-    header = _admit({"type": "conversation", "id": cid}, [])
+    rec: dict = {"type": "conversation", "id": cid}
+    if channel is not None:
+        rec["channel"] = channel
+    header = _admit(rec, [])
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
     try:
         _write_all(fd, _records_bytes([header]))
@@ -1263,17 +1277,24 @@ def summary(cid: str, path: Path, mtime: float) -> dict:
     boundary when it was written) and when it was created and last changed."""
     created = mtime
     title = ""
+    channel = None
     try:
         head = _head(path)
     except OSError:
         head = []
     for rec in head:
-        if rec.get("type") == "conversation" and isinstance(rec.get("ts"), int | float):
-            created = float(rec["ts"])
+        if rec.get("type") == "conversation":
+            if isinstance(rec.get("ts"), int | float):
+                created = float(rec["ts"])
+            if rec.get("channel") in CHANNELS:
+                channel = rec["channel"]  # HQ's chat in a messenger (#2739)
         if rec.get("type") == "user" and isinstance(rec.get("text"), str):
             title = " ".join(rec["text"].split())[:LIST_TITLE_MAX]
             break
-    return {"id": cid, "title": title, "created_at": created, "updated_at": mtime}
+    out = {"id": cid, "title": title, "created_at": created, "updated_at": mtime}
+    if channel is not None:
+        out["channel"] = channel
+    return out
 
 
 def list_conversations() -> list[dict]:

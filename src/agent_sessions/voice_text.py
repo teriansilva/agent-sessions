@@ -886,6 +886,7 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "reason.team": "A team change is confirmed on screen.",
         "reason.secret": "Secrets are only ever confirmed on screen.",
         "reason.mcp": "MCP servers are only ever set up on screen.",
+        "reason.workflow": "A workflow is set up on screen, where it says what it will do.",
         "reason.library": "Library changes are confirmed on screen, where their content is.",
         "reason.too_long": "It's too long to read out in full.",
         "reason.choice": "It needs a choice on screen.",
@@ -998,6 +999,8 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "reason.team": "Eine Team-Änderung wird am Bildschirm bestätigt.",
         "reason.secret": "Secrets werden nur am Bildschirm bestätigt.",
         "reason.mcp": "MCP-Server werden nur am Bildschirm eingerichtet.",
+        "reason.workflow": "Ein Workflow wird am Bildschirm eingerichtet, wo steht, was er tun "
+        "wird.",
         "reason.library": "Library-Änderungen werden am Bildschirm bestätigt, wo ihr Inhalt "
         "steht.",
         "reason.too_long": "Das ist zu lang, um es ganz vorzulesen.",
