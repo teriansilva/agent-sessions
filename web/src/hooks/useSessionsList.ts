@@ -4,6 +4,7 @@ import { useSectionState } from "../app/sectionState";
 import { useConfig } from "../app/config";
 import { api, ApiError } from "../lib/api";
 import { CLUSTERS_CHANGED_EVENT } from "../lib/clusterEvents";
+import { LINEAGE_CHANGED_EVENT } from "../lib/lineageEvents";
 import { selectionOf, selectionQuery } from "../lib/scopeSelection";
 import {
   SESSION_MISSION_CHANGED_EVENT,
@@ -629,7 +630,13 @@ export function useSessionsList() {
       });
     };
     window.addEventListener(CLUSTERS_CHANGED_EVENT, onChange);
-    return () => window.removeEventListener(CLUSTERS_CHANGED_EVENT, onChange);
+    // A session nested or made main (the row menu's "Nest under…" / "Make main session"): the
+    // main list and the parents' subagent counts both come from the server, the same re-read.
+    window.addEventListener(LINEAGE_CHANGED_EVENT, onChange);
+    return () => {
+      window.removeEventListener(CLUSTERS_CHANGED_EVENT, onChange);
+      window.removeEventListener(LINEAGE_CHANGED_EVENT, onChange);
+    };
   }, []);
 
   // A row changed from another surface in this tab (#2173: the session pane's menu). The server

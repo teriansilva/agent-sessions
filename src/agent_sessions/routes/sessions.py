@@ -2721,6 +2721,66 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         needs_you_notify.poke()
         return JSONResponse({"id": key, "results": results})
 
+    def _set_parent_sync(key: str, parent: str | None) -> dict:
+        """The operator's lineage choice for ``key`` (#2718 follow-up): nest it under ``parent``,
+        or make it a main session (``None``). Both keys must be rows of the list's own scoped walk
+        of active sessions: one the list would not show is never named, never linked."""
+        scoped, *_ = _scoped_rows(archived=False, snapshot=None)
+        present = {r["id"] for r in scoped}
+        if key not in present:
+            raise HTTPException(status_code=404, detail="unknown session")
+        try:
+            if parent is None:
+                lineage.make_main(key)
+            else:
+                if parent not in present:
+                    raise HTTPException(
+                        status_code=422, detail="That session is not in the session list."
+                    )
+                lineage.link(key, parent, "operator")
+        except lineage.LineageUnreadable:
+            raise HTTPException(
+                status_code=503, detail="Session links can't be read right now."
+            ) from None
+        except lineage.LineageError as e:
+            raise HTTPException(status_code=e.status, detail=str(e)) from None
+        return {"id": key, "parent_key": parent}
+
+    @app.post("/api/sessions/{sid}/parent")
+    async def set_session_parent(
+        sid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        """Nest a session under another (``{"parent": key}``) or make it a main session
+        (``{"parent": null}``). An ``operator`` link outranks every other source; making a session
+        main settles it so no sweep links it again (``docs/invariants/session-lineage.md``)."""
+        try:
+            key = engines.canonical_key(sid)
+        except engines.EngineError:
+            raise HTTPException(status_code=404, detail="unknown session") from None
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(status_code=422, detail="body must be JSON") from None
+        if not isinstance(body, dict) or "parent" not in body:
+            raise HTTPException(status_code=422, detail="parent is required (a session id or null)")
+        raw = body["parent"]
+        parent: str | None = None
+        if raw is not None:
+            if not isinstance(raw, str) or not raw:
+                raise HTTPException(status_code=422, detail="parent must be a session id or null")
+            try:
+                parent = engines.canonical_key(raw)
+            except engines.EngineError:
+                raise HTTPException(
+                    status_code=422, detail="That session is not in the session list."
+                ) from None
+            if parent == key:
+                raise HTTPException(status_code=422, detail="A session cannot be its own parent.")
+        return JSONResponse(await asyncio.to_thread(_set_parent_sync, key, parent))
+
     @app.post("/api/sessions/{sid}/unarchive")
     async def unarchive_session(
         sid: str, _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)

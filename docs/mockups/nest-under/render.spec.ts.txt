@@ -1,0 +1,38 @@
+// Screenshot harness for the nest-under mockups: appended to web/e2e/subagent-tree.spec.ts (it reuses that
+// spec's setup) and run with NEST_SHOTS=1 E2E_PORT=<free> npx playwright test e2e/subagent-tree.spec.ts -g 'nest shots'.
+
+const SHOTS = "/tmp/nest-shots";
+const SHOT_TREE: Node[] = [
+  { n: "m0", title: "Implement the performance improvements via subagents" },
+  { n: "k5", title: "BattleLab #2683 · perf-hq-input", parent: "m0", working: true },
+  { n: "k6", title: "BattleLab #2657 · template-list-reads", parent: "m0" },
+  { n: "m4", title: "BattleLab #2681 · perf-session-map" },
+  { n: "m5", title: "Untersuche die Langsamkeit von git.example.org" },
+  { n: "m6", title: "Build and test the BattleLab Windows installer" },
+];
+for (const theme of ["dark", "light"] as const) {
+  test(`nest shots ${theme}`, async ({ page }, info) => {
+    test.skip(!process.env.NEST_SHOTS);
+    const proj = info.project.name;
+    await page.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
+    await setup(page, proj, SHOT_TREE);
+    await expect(mainLink(page, "m4")).toBeVisible();
+    await rowOf(page, "m4").getByRole("button", { name: "Session actions" }).click();
+    await expect(page.getByRole("menuitem", { name: "Nest session under another session" })).toBeVisible();
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${SHOTS}/${proj}-${theme}-1-menu.png` });
+    await page.getByRole("menuitem", { name: "Nest session under another session" }).click();
+    const dialog = page.getByTestId("nest-under");
+    await expect(dialog.getByRole("button", { name: /performance improvements/ })).toBeVisible();
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${SHOTS}/${proj}-${theme}-2-dialog.png` });
+    await dialog.getByRole("button", { name: /performance improvements/ }).click();
+    await expect(mainLink(page, "m4")).toHaveCount(0);
+    await sidebar(page).getByTestId("subagent-toggle").click();
+    await expect(mainLink(page, "m4")).toBeVisible();
+    await rowOf(page, "m4").getByRole("button", { name: "Session actions" }).click();
+    await expect(page.getByRole("menuitem", { name: "Make this a main session" })).toBeVisible();
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${SHOTS}/${proj}-${theme}-3-nested-menu.png` });
+  });
+}

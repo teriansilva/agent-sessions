@@ -199,6 +199,10 @@ def link(child: str, parent: str, source: str, *, now: float | None = None) -> b
 
     def apply(doc: dict):
         links = doc["links"]
+        # Engine evidence is attribution too: it writes only for a key still awaiting it, checked
+        # in this write (a key the operator made main is settled).
+        if source in ("native", "process") and _settled(doc, child):
+            return _Skip(False)
         held = links.get(child)
         if held is not None:
             if held["parent"] == parent and held["source"] == source:
@@ -214,12 +218,31 @@ def link(child: str, parent: str, source: str, *, now: float | None = None) -> b
 
 
 def unlink(child: str) -> None:
-    """Drop ``child``'s link (the operator's "make main session" in a later phase)."""
+    """Drop ``child``'s link, whatever its source."""
 
     def apply(doc: dict):
         if doc["links"].pop(child, None) is None:
             return _Skip()
         return None
+
+    _mutate(apply)
+
+
+def make_main(child: str, *, now: float | None = None) -> None:
+    """The operator's "Make main session": drop ``child``'s link, whatever its source, and settle
+    its attribution as ``none`` in the same write, so no later sweep links it again from process
+    or engine evidence (``none`` is final and is never reopened). A launch link is written only
+    when a child is spawned, so nothing re-creates it either. Nesting it again is the operator's
+    own ``link(..., "operator")``."""
+    if not child or not isinstance(child, str):
+        raise LineageError("a session key is required")
+    ts = time.time() if now is None else now
+
+    def apply(doc: dict):
+        doc["links"].pop(child, None)
+        prev = doc["attribution"].get(child) or {}
+        tries = prev.get("tries") if isinstance(prev.get("tries"), int) else 0
+        doc["attribution"][child] = {"state": "none", "tries": tries, "next_at": ts}
 
     _mutate(apply)
 
@@ -284,8 +307,18 @@ def attribution_due(
     return out
 
 
+def _settled(doc: Mapping, key: str) -> bool:
+    """``key``'s attribution is final and not reopenable: a sweep has nothing more to write. Read
+    inside the write that would commit an automatic result, so a sweep that selected the key before
+    the operator's "Make main session" (``none``) cannot undo it on commit."""
+    a = doc["attribution"].get(key)
+    return a is not None and a["state"] in FINAL_STATES and a["state"] != "unavailable"
+
+
 def _apply_attribution(doc: dict, key: str, outcome: str, parent: str | None, ts: float) -> str:
     prev = doc["attribution"].get(key) or {"tries": 0}
+    if _settled(doc, key):
+        return prev["state"]  # settled since the sweep selected it: nothing to record
     tries = int(prev.get("tries", 0)) + 1
     state = outcome
     if outcome == "linked":

@@ -3318,6 +3318,14 @@ export const api = {
       `/api/sessions/${enc(id)}/archive-with-subagents`,
       { subagents },
     ),
+  /** The operator's lineage choice: nest a session under another, or `null` to make it a main
+   *  session. CSRF-guarded; both ends must be sessions the list shows. */
+  setSessionParent: (id: string, parent: string | null) =>
+    mutateJson<{ id: string; parent_key: string | null }>(
+      "POST",
+      `/api/sessions/${enc(id)}/parent`,
+      { parent },
+    ),
   rename: (id: string, title: string) =>
     mutateJson<{ id: string; title: string }>("POST", `/api/sessions/${enc(id)}/rename`, {
       title,

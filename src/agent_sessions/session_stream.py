@@ -46,9 +46,6 @@ if TYPE_CHECKING:
 # sourced from the browser-attached path or the server-owned stream.
 _WORKING_WINDOW_S = 10.0
 
-# Read chunk from the stream's master fd. Matches webterm._read's implicit size.
-_READ_CHUNK = 65536
-
 # Per-tab claim lease (#184 slice 3). An owner is considered "stale" if its
 # last heartbeat is older than this — at which point the next attach takes
 # over without needing a ``force=1``. 5 seconds is the budget the WS owes for
@@ -121,6 +118,7 @@ class SessionStream:
         last_rows, last_cols = webterm.scrollback.reader_size(self.key)
         webterm._set_winsize(slave, last_rows, last_cols)
         try:
+            os.set_blocking(master, False)
             self._proc = await asyncio.wait_for(
                 asyncio.create_subprocess_exec(
                     *argv,
@@ -163,11 +161,10 @@ class SessionStream:
         self._task = asyncio.create_task(self._drain(), name=f"session_stream:{self.key}")
 
     async def _drain(self) -> None:
-        loop = asyncio.get_event_loop()
         assert self._master is not None
         try:
             while True:
-                data = await loop.run_in_executor(None, self._read_once, self._master)
+                data = await webterm.read_pty(self._master)
                 if not data:
                     break
                 data = webterm.scrollback.sanitize_live_output(self.key, data)
@@ -193,13 +190,6 @@ class SessionStream:
                     self._subs.discard(q)
         finally:
             self.ended.set()
-
-    @staticmethod
-    def _read_once(fd: int) -> bytes:
-        try:
-            return os.read(fd, _READ_CHUNK)
-        except OSError:
-            return b""
 
     def subscribe(self) -> asyncio.Queue[bytes]:
         """Reserved for the phase-2 subscribe-tail consolidation (#183 follow-up)."""

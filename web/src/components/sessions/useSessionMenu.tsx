@@ -4,6 +4,8 @@ import {
   ArrowLeftRight,
   Bot,
   BotOff,
+  CornerDownRight,
+  CornerLeftUp,
   Crosshair,
   ExternalLink,
   Eye,
@@ -41,6 +43,9 @@ import { HandoffModal } from "../terminal/HandoffModal";
 import { SessionRecapModal } from "../terminal/SessionRecapModal";
 import { AdoptToMissionModal } from "./AdoptToMissionModal";
 import { ArchiveSubagentsDialog } from "./ArchiveSubagentsDialog";
+import { NestUnderModal } from "./NestUnderModal";
+import { ConfirmDialog } from "../templates/ConfirmDialog";
+import { announceLineageChanged } from "../../lib/lineageEvents";
 import { engineLabel, isAgent, runtimeHint, useEngineRoster } from "../../app/engineRoster";
 import { SharePeerModal, SharePubliclyModal } from "../federation/lazyFederation";
 import { shareMenuEntries, type ShareSubject } from "./shareAction";
@@ -187,6 +192,37 @@ export function useSessionMenu(
     } catch (e) {
       // The dialog stays open with the server's reason (another project, a mission took it).
       setClusterError(e instanceof ApiError ? e.message : "That didn’t work. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // "Nest under…" / "Make main session": the operator's own lineage link. Offered on a live row
+  // with a real id (the server refuses an archived session and cannot canonicalize a placeholder).
+  const canNest = !s.archived && !isNewSessionPlaceholder(s.id);
+  const [nesting, setNesting] = useState<{ returnFocus: HTMLElement | null } | null>(null);
+  const [nestError, setNestError] = useState<string | null>(null);
+  // "Make main session" is one tap with no dialog of its own, so a refusal opens one: the
+  // server's reason, Try again and Close (Hermes on PR #2722: never fail without a word).
+  const [mainError, setMainError] = useState<{
+    text: string;
+    returnFocus: HTMLElement | null;
+  } | null>(null);
+  const setParent = async (parent: string | null) => {
+    setNestError(null);
+    setBusy(true);
+    const returnFocus = document.activeElement as HTMLElement | null;
+    try {
+      await api.setSessionParent(s.id, parent);
+      setNesting(null);
+      setMainError(null);
+      announceLineageChanged();
+    } catch (e) {
+      const text = e instanceof ApiError ? e.message : "That didn’t work. Please try again.";
+      // Nesting: the picker stays open with the server's reason (a cycle, a session that left
+      // the list). Make main session: the reason opens its own notice.
+      if (parent !== null) setNestError(text);
+      else setMainError((m) => ({ text, returnFocus: m?.returnFocus ?? returnFocus }));
     } finally {
       setBusy(false);
     }
@@ -457,6 +493,33 @@ export function useSessionMenu(
           },
         ]
       : []),
+    ...(canNest
+      ? [
+          {
+            key: "nest",
+            label: "Nest under…",
+            ariaLabel: "Nest session under another session",
+            icon: <CornerDownRight size={15} />,
+            disabled: busy,
+            onSelect: () => {
+              setNestError(null);
+              setNesting({ returnFocus: document.activeElement as HTMLElement | null });
+            },
+          },
+        ]
+      : []),
+    ...(canNest && s.parent_key
+      ? [
+          {
+            key: "make-main",
+            label: "Make main session",
+            ariaLabel: "Make this a main session",
+            icon: <CornerLeftUp size={15} />,
+            disabled: busy,
+            onSelect: () => void setParent(null),
+          },
+        ]
+      : []),
     {
       key: "archive",
       label: s.archived ? "Unarchive" : "Archive",
@@ -524,6 +587,31 @@ export function useSessionMenu(
           returnFocusTo={moveReturnFocus}
         />
       )}
+      {nesting && (
+        <NestUnderModal
+          session={s}
+          onPick={(p) => void setParent(p.id)}
+          onCancel={() => setNesting(null)}
+          busy={busy}
+          error={nestError}
+          returnFocusTo={nesting.returnFocus}
+        />
+      )}
+      {mainError && (
+        <ConfirmDialog
+          tag="MAKE MAIN SESSION"
+          title="Couldn’t make it a main session"
+          cancelLabel="Close"
+          confirmLabel="Try again"
+          busy={busy}
+          onCancel={() => setMainError(null)}
+          onConfirm={() => void setParent(null)}
+          returnFocusTo={mainError.returnFocus}
+          markers={{ dialog: { "data-testid": "make-main-error" } }}
+        >
+          <p>{mainError.text}</p>
+        </ConfirmDialog>
+      )}
       {clustering && (
         <ClusterPickerModal
           heading="Move to cluster"
@@ -589,6 +677,8 @@ export function useSessionMenu(
       adopting ||
       moving ||
       clustering ||
+      nesting !== null ||
+      mainError !== null ||
       recapOpen ||
       handoffOpen ||
       artifactsOpen ||

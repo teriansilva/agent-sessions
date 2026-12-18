@@ -403,14 +403,6 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
         except Exception:
             log.exception("automation policy cutover failed; both controllers remain disabled")
 
-        # Raise the default thread-pool ceiling (#280). Each live session's SessionStream._drain
-        # parks one default-executor thread for the session's whole life, and the pool defaults to
-        # only min(32, cpu+4). Past that, attach-time work (transcript render) can't get a thread
-        # and the terminal "reconnects" forever. With many concurrent sessions that ceiling is low.
-        with contextlib.suppress(Exception):
-            from concurrent.futures import ThreadPoolExecutor
-
-            asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=512))
         # The GIL switch interval (#2435). Every file a request reads releases the GIL for the
         # syscall and waits to take it back; with the app's other threads computing (hundreds of
         # session streams, the event loop), each wait could last a whole interval (5 ms by

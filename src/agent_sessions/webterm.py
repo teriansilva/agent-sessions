@@ -25,12 +25,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import errno
 import fcntl
 import json
 import logging
 import os
-import select
 import signal
 import struct
 import termios
@@ -181,6 +181,10 @@ _RENUDGE_WINDOW_S = 2.0
 # ping makes the server's `send` fail faster, triggering disconnect cleanup.
 _HEARTBEAT_INTERVAL_S = 20.0
 
+# A stalled input frame keeps pump_in from seeing a disconnect queued behind it.
+# End only this viewer after a full heartbeat interval without write progress.
+_OWNER_WRITE_STALL_S = _HEARTBEAT_INTERVAL_S
+
 # Upper bound on creating the dtach client/master subprocess (#346 Phase A). Spawning is
 # normally instant; under resource pressure (task-limit EAGAIN, memory stalls) it can fail
 # slowly or hang, and an unbounded spawn wedges this connection's coroutine. Timeout and
@@ -227,16 +231,10 @@ _SEED_SETTLE_S = 0.75  # final beat after the gate opens, before pasting
 # the claim is settled (retry when nothing was written, abort after a partial write) — a
 # target that keeps the PTY open but stops draining input can never hold a claim forever.
 _SEED_WRITE_TIMEOUT_S = 10.0
-# Per-cycle write chunk. A BLOCKING pipe/pty write never returns short — it blocks until
-# every byte is accepted — so each under-lock write must be small enough that a positive
-# writability check guarantees full acceptance: pipes report writable only with ≥ PIPE_BUF
-# (4096) free, and the tty driver wakes/polls writers at ≥ 256 bytes of room. 256 is the
-# common floor.
+# Bound each syscall, including writes through a legacy blocking descriptor.
 _SEED_WRITE_CHUNK = 256
-# Deliveries run on their OWN bounded pool (round-3 P1), never the loop's shared default
-# executor: pump_out's PTY reads and attach work live there, and a few wedged targets
-# could otherwise occupy every shared worker and stall unrelated sessions. Worst case
-# here: the two delivery workers block until their write deadline; later deliveries queue.
+# Keep seed deliveries on their own bounded pool so a slow target cannot occupy the
+# default executor needed for attach work such as rendering a transcript.
 _SEED_MAX_DELIVERY_WORKERS = 2
 _seed_pool: ThreadPoolExecutor | None = None
 
@@ -250,10 +248,8 @@ def _seed_executor() -> ThreadPoolExecutor:
     return _seed_pool
 
 
-# The paste boundary's /proc and pty probes (#1070) get their own small pool, like the seed
-# deliveries above: on the shared default executor, idle pump_out reads can hold every worker and
-# the probe — and the Enter queued behind the paste — would wait for one indefinitely. Each probe
-# is a few non-blocking opens and reads, and a connection has at most one in flight.
+# Keep the paste boundary's /proc and PTY probes (#1070) independent of longer attach
+# work and seed deliveries. Each connection has at most one probe in flight.
 _PROBE_WORKERS = 2
 _probe_pool: ThreadPoolExecutor | None = None
 
@@ -401,8 +397,8 @@ class _PtyFd:
     socket, a log. A late ``write(number)`` then succeeds into that file at its current offset.
     That is how a viewer leaving a codex session overwrote ``missions.db``'s header with the
     browser's cursor-position replies (2026-11-23). So the number is never closed while a user
-    may still hold it: :meth:`retire` refuses new users, and whoever leaves last closes it, which
-    covers a pump thread that was between its check and its ``read()`` when teardown ran.
+    may still hold it. Once retired, the last user closes the number. That includes
+    a pump waiting for the descriptor to become readable or writable.
     """
 
     __slots__ = ("_fd", "_lock", "_retired", "_users")
@@ -444,13 +440,58 @@ class _PtyFd:
             os.close(self._fd)
 
 
-def _read_via(pty_fd: _PtyFd) -> bytes:
-    """`_read` through the lease: a retired master reads as EOF, never as another file."""
+async def _wait_pty(fd: int, *, writing: bool = False, until: asyncio.Event | None = None) -> None:
+    """One wakeup per consumer iteration. The caller owns the fd until removal."""
+    loop = asyncio.get_running_loop()
+    ready = loop.create_future()
+
+    def wake():
+        if not ready.done():
+            ready.set_result(None)
+
+    register = loop.add_writer if writing else loop.add_reader
+    remove = loop.remove_writer if writing else loop.remove_reader
+    register(fd, wake)
+    gate = None
+    try:
+        if until is None:
+            await ready
+        else:
+            # An in-place takeover keeps the socket open. Release the write lock even if
+            # the child never drains the PTY, so the displaced viewer can disconnect.
+            gate = asyncio.create_task(until.wait())
+            await asyncio.wait((ready, gate), return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        remove(fd)
+        if gate is not None:
+            gate.cancel()
+            await asyncio.gather(gate, return_exceptions=True)
+
+
+async def read_pty(fd: int) -> bytes:
+    """Wait for one bounded chunk. A busy client still yields to the rest of the loop."""
+    while True:
+        await _wait_pty(fd)
+        try:
+            return os.read(fd, 65536)
+        except BlockingIOError:
+            continue
+        except OSError:  # Linux reports EIO when the slave closes.
+            return b""
+
+
+async def _read_via(pty_fd: _PtyFd) -> bytes:
+    """Hold the lease through unregister, even on cancellation."""
     try:
         with pty_fd.use() as fd:
-            return _read(fd)
+            return await read_pty(fd)
     except OSError:
         return b""
+
+
+# A fast disconnect can cancel the await while the /proc walk keeps running. Keep
+# reconnect bursts out of the default pool that renders transcripts (#280, #630).
+_REPAIR_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tty-repair")
 
 
 async def _repair_tty(buf_key: str | None) -> None:
@@ -459,7 +500,7 @@ async def _repair_tty(buf_key: str | None) -> None:
     Cooked, the line discipline eats every keystroke and the operator watches ``^[[B`` pile up
     while the agent hears nothing — so the check belongs exactly here, at the attach.
 
-    **The whole probe goes through ``to_thread``, not just its reads.** ``webterm.run`` is an
+    **Run the whole probe off the event loop.** ``webterm.run`` is an
     event-loop coroutine serving every websocket in the process, and ``tty_health.ensure_raw``
     walks ``/proc`` and sleeps for its confirm read. Calling it inline would stall every session
     this process serves for the duration — the #678 treadmill, in a new place. Pinned by
@@ -471,7 +512,9 @@ async def _repair_tty(buf_key: str | None) -> None:
     if not buf_key:
         return
     with contextlib.suppress(Exception):
-        await asyncio.to_thread(tty_health.ensure_raw, buf_key)
+        await asyncio.get_running_loop().run_in_executor(
+            _REPAIR_POOL, contextvars.copy_context().run, tty_health.ensure_raw, buf_key
+        )
 
 
 def _nudge_plan(have: int, blank_attach: bool) -> float | None:
@@ -498,13 +541,6 @@ def _nudge_plan(have: int, blank_attach: bool) -> float | None:
     return 0.0 if have <= 0 else _NUDGE_SETTLE_S
 
 
-def _read(fd: int) -> bytes:
-    try:
-        return os.read(fd, 65536)
-    except OSError:  # master closed / child gone
-        return b""
-
-
 def _deliver_seed(
     fd: int,
     seed_key: str,
@@ -512,10 +548,8 @@ def _deliver_seed(
     write_lock: threading.Lock | None = None,
 ) -> bool:
     """Claim + deliver the handoff seed, then acknowledge — the claim/ack protocol (#597
-    review round 2). Runs in a WORKER THREAD, never on the event loop: ``fd`` is a blocking
-    PTY fd, and a target that stops draining input must stall only this thread — a blocking
-    write on the loop would freeze every session this process serves (the #678 failure
-    mode). The protocol keeps the delivery invariant honest across every failure mode:
+    review round 2). This runs on the seed pool. Waiting for room and for the write lock
+    must leave the event loop free to serve every session (#678).
 
     - the claim serializes claimants (a second viewer gets ``None`` while one is in flight);
     - nothing written yet (dead fd / write-timeout before the first byte) → ack ``retry``:
@@ -525,17 +559,10 @@ def _deliver_seed(
       consume it explicitly rather than silently half-lose it;
     - full ``paste + CR`` written → ack ``delivered``: consumed exactly once.
 
-    The write itself is BOUNDED (rounds 3+4 P1): ``select()`` writability alone is only a
-    snapshot — ``pump_in`` writes the same PTY, and an unserialized competitor could
-    consume the window between the select and a blocking write, wedging this worker past
-    its deadline. So every writer to this PTY is SERIALIZED through the bridge's
-    ``write_lock``: the (cheap) wait-for-writability select runs outside the lock, then
-    writability is re-checked under the lock — with the only other writer excluded, a
-    positive check cannot be consumed, and a PTY/pipe write with confirmed room accepts
-    at least one byte without blocking. The lock acquire itself is deadline-bounded, so a
-    target that stops draining input times out and settles the claim instead of pinning
-    this worker forever. (A pty-master reopen via /proc/self/fd is NOT an option here —
-    reopening /dev/ptmx mints a brand-new pty, so O_NONBLOCK-on-own-description is out.)
+    All writers share the bridge's ``write_lock``. Wait for room outside the lock and check
+    again under it. A duplicate inherits the master's nonblocking mode, so EAGAIN means
+    another attempt on the same suffix and under the same deadline. Until the first byte
+    lands, each attempt must still establish that the seed's claim is live.
 
     Returns True when the seed was fully delivered."""
     from . import handoff  # late import: webterm is imported by handoff's route layer
@@ -593,22 +620,18 @@ def _write_seed(
             break
         try:
             # Cheap writability wait OUTSIDE the lock (never holds up pump_in while idle)…
-            select.select([], [fd], [], min(0.5, remaining))
+            if not session_input.writable(fd, min(0.5, remaining)):
+                continue
             if not lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
                 failure = "timeout"
                 break
             try:
-                # …then the authoritative re-check UNDER the lock: the only other writer
-                # is excluded, so confirmed room can't vanish before our write. The chunk
-                # is capped at the writability-guarantee floor — a blocking write never
-                # returns short, so a larger write could still block past the deadline.
-                _, writable, _ = select.select([], [fd], [], 0)
-                if not writable:
+                # Check again under the lock before attempting one bounded write.
+                if not session_input.writable(fd):
                     continue
                 chunk = view[written : written + _SEED_WRITE_CHUNK]
                 if guarded and written == 0:
-                    # Confirmed room and a chunk at the guarantee floor: this write cannot block,
-                    # so it may run under the handoff store's lock, serialized with retirement.
+                    # Serialize byte one with retirement, including retries after EAGAIN.
                     n = handoff.first_write_if_claimed(seed_key, partial(os.write, fd, chunk))
                     if n is None:
                         log.warning("seed for %s not typed: it was retired while claimed", seed_key)
@@ -618,6 +641,9 @@ def _write_seed(
                     written += os.write(fd, chunk)
             finally:
                 lock.release()
+        except BlockingIOError:
+            # Retry a guarded first byte under the same claim check.
+            continue
         except OSError:
             failure = "error"
             break
@@ -833,6 +859,7 @@ async def run(
         return await create()
 
     try:
+        os.set_blocking(master, False)
         if maintenance_admission is None:
             proc = await asyncio.wait_for(admitted_create(), timeout=SPAWN_TIMEOUT_S)
         else:
@@ -874,26 +901,11 @@ async def run(
     # Set once teardown starts cancelling the pumps: from then on every write is bounded.
     releasing = {"on": False}
 
-    def _write_at_teardown(data: bytes) -> None:
-        # The cancelled replay and seed drain flush held input here while gather() waits on
-        # them, on the event loop that serves every session (#2317 review). The master is
-        # non-blocking by now and the lock is only tried, so a dtach client that stopped reading
-        # (or a seed worker holding the lock) costs the departed viewer's input, never a stalled
-        # loop or a teardown that can't reach terminate_then_kill. What the pty won't take now
-        # is dropped.
-        if not write_lock.acquire(blocking=False):
-            return
-        try:
-            with contextlib.suppress(OSError), pty_fd.use() as fd:
-                os.write(fd, data)
-        finally:
-            write_lock.release()
-
     loop = asyncio.get_event_loop()
-    # Every writer to this master is serialized (#701 round 4 P1): pump_in and the seed
-    # delivery worker share this lock, so delivery's under-lock writability check can't be
-    # invalidated by a concurrent keystroke write between its select and its write.
+    # Keep one frame together across short writes. Seed delivery, pump_in and the
+    # registered session_input writer all use this same lock (#701).
     write_lock = threading.Lock()
+    input_abandoned = loop.create_future()
 
     # This fresh dtach client will trigger a screen replay; don't let that burst flip the
     # working dot (#195). Genuine output after the grace window stamps normally.
@@ -1072,7 +1084,7 @@ async def run(
         # one write, a queued image paste and its Enter reach the agent together and the Enter is
         # discarded in the paste's intake. The hold stays up while draining, so input arriving
         # meanwhile queues BEHIND the queue; it drops only once the queue is empty, with no await
-        # in between. Cancelled mid-drain (viewer gone), the rest is written at once.
+        # in between. On cancellation, flush the rest only after a complete frame.
         if not seed_hold["active"]:
             return
         holding["n"] += 1
@@ -1081,21 +1093,25 @@ async def run(
                 await _await_input_turn(seed_queue[0])
                 if _gated():
                     break
-                _write_now(seed_queue.pop(0))
+                await _write_now(seed_queue.pop(0))
         finally:
             holding["n"] -= 1
             seed_hold["active"] = False
             rest = b"".join(seed_queue)
             seed_queue.clear()
             if delivered and rest and not _gated():
-                _write_now(rest)
+                await _write_now(rest)
 
-    def _write_owner_input(data: bytes) -> None:
+    async def _write_owner_input(data: bytes) -> None:
         # Queue while the PTY repair is in flight, then while a seed is pending; otherwise write
         # straight through under the lock.
         if input_gate.hold(data):
             return
-        _write_past_gate(data)
+        holding["n"] += 1
+        try:
+            await _write_past_gate(data)
+        finally:
+            holding["n"] -= 1
 
     def _input_settled(downstream: tuple[int, str, int] | None) -> bool | None:
         """Has everything written so far been read by the agent? ``None``: unmeasurable.
@@ -1188,20 +1204,22 @@ async def run(
     async def _replay_gated_input() -> None:
         # The #805 hold's queue, written in order with the paste boundary between chunks. The gate
         # stays held throughout, so input arriving meanwhile queues BEHIND the replay. If the
-        # replay is cancelled (viewer gone), what is left is written at once: never stranded.
+        # replay is cancelled, flush what is left only if no earlier frame was abandoned.
         pending: list[bytes] = []
         holding["n"] += 1
         try:
             while pending := input_gate.take():
                 while pending:
+                    if _gated():
+                        return
                     await _await_input_turn(pending[0])
-                    _write_past_gate(pending.pop(0))
+                    await _write_past_gate(pending.pop(0))
         finally:
             holding["n"] -= 1
             for chunk in pending + input_gate.release():
-                _write_past_gate(chunk)
+                await _write_past_gate(chunk)
 
-    def _write_past_gate(data: bytes) -> None:
+    async def _write_past_gate(data: bytes) -> None:
         # Ownership is re-checked HERE, at the write, not only when the frame arrived (#1070
         # review): a paste can wait up to _PASTE_DRAIN_MAX_S, and a takeover in that window
         # (`_demotion_guard` sets the gate and keeps this stream open) must not let the displaced
@@ -1212,14 +1230,51 @@ async def run(
         if seed_hold["active"]:
             seed_queue.append(data)
             return
-        _write_now(data)
+        await _write_now(data)
 
-    def _write_now(data: bytes) -> None:
-        if releasing["on"]:
-            _write_at_teardown(data)
+    async def _write_now(data: bytes) -> None:
+        # The replay and seed queues have already popped this frame. Track its unwritten
+        # suffix even while waiting for the lock, before the first byte can land.
+        rest = memoryview(data)
+        acquired = False
+        deadline = loop.time() + _OWNER_WRITE_STALL_S
+        try:
+            # Never block the event loop on another writer. During teardown (#2317)
+            # accept only what can be written immediately, without any further waits.
+            while not write_lock.acquire(blocking=False):
+                if releasing["on"] or _gated() or loop.time() >= deadline:
+                    return
+                await asyncio.sleep(_PASTE_DRAIN_POLL_S)
+            acquired = True
+            with pty_fd.use() as fd:
+                while rest:
+                    if _gated():
+                        return
+                    try:
+                        n = os.write(fd, rest)
+                    except BlockingIOError:
+                        if releasing["on"]:
+                            return
+                    else:
+                        if not n:
+                            return
+                        rest = rest[n:]
+                        if not rest or releasing["on"]:
+                            continue
+                        deadline = loop.time() + _OWNER_WRITE_STALL_S
+                    async with asyncio.timeout_at(deadline):
+                        await _wait_pty(fd, writing=True, until=read_only_gate)
+        except OSError:  # includes the no-progress timeout
             return
-        with contextlib.suppress(OSError), write_lock, pty_fd.use() as fd:
-            os.write(fd, data)
+        finally:
+            # Set the gate BEFORE either queue's cancellation flush can send a later
+            # frame (possibly Enter). A demotion already gates input and keeps output.
+            if rest and not _gated():
+                input_abandoned.set_result(None)
+            if acquired:
+                write_lock.release()
+        if releasing["on"]:
+            return
         last_input["at"] = time.monotonic()
         if data.startswith(_PASTE_START) and buf_key:
             paste_intake["pending"] = True
@@ -1256,7 +1311,7 @@ async def run(
     async def pump_out() -> None:
         timings = launchtiming.current() if launch_provider is not None else None
         while True:
-            data = await loop.run_in_executor(None, _read_via, pty_fd)
+            data = await _read_via(pty_fd)
             if not data:
                 break
             if timings is not None:
@@ -1285,10 +1340,14 @@ async def run(
             perfstats.record("pump_chunk_ms", (time.monotonic() - _chunk_at) * 1000.0)
 
     def _gated() -> bool:
-        return read_only_gate is not None and read_only_gate.is_set()
+        return (
+            input_abandoned.done()
+            or (read_only_gate is not None and read_only_gate.is_set())
+            or (stop_event is not None and stop_event.is_set())
+        )
 
     async def pump_in() -> None:
-        while True:
+        while not input_abandoned.done():
             msg = await ws.receive()
             if msg.get("type") == "websocket.disconnect":
                 break
@@ -1315,7 +1374,7 @@ async def run(
                             await _await_input_turn(data)
                         finally:
                             holding["n"] -= 1
-                    _write_owner_input(data)
+                    await _write_owner_input(data)
                 elif kind == "r" and not _gated():
                     with contextlib.suppress(ValueError, TypeError):
                         new_cols = int(obj.get("cols", cols))
@@ -1368,7 +1427,7 @@ async def run(
                         ):
                             _schedule_trailing_nudge()
             elif msg.get("bytes") is not None and not _gated():
-                _write_owner_input(msg["bytes"])
+                await _write_owner_input(msg["bytes"])
 
     async def _nudge_repaint() -> None:
         # A viewer is about to type, so this is the moment a PTY stuck out of raw mode has to be
@@ -1469,8 +1528,8 @@ async def run(
             if not seed_key:
                 return
             # Delivery runs on the DEDICATED bounded pool on a dup'd fd (review rounds 2-4):
-            # never the event loop, never the loop's shared default executor (pump_out and
-            # attach work live there), non-cancellable once RUNNING (asyncio cancellation
+            # never the event loop or the shared executor that renders transcripts,
+            # non-cancellable once RUNNING (asyncio cancellation
             # interrupts the await, not the thread — the claim is always acked, and the write
             # has a hard deadline), and ownership-safe when cancelled while still QUEUED
             # (the dup is reclaimed — see _deliver_seed_via_pool).
@@ -1501,7 +1560,9 @@ async def run(
     ]
     # A demotion (another viewer took over, #293) ends the stream alongside the pumps.
     stop_waiter = asyncio.create_task(stop_event.wait()) if stop_event is not None else None
-    waiters = tasks + ([stop_waiter] if stop_waiter is not None else [])
+    waiters = [*tasks, input_abandoned]
+    if stop_waiter is not None:
+        waiters.append(stop_waiter)
     try:
         await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
     finally:
@@ -1509,7 +1570,7 @@ async def run(
         # cancelled (#1855 review), bounded; never for a demoted viewer, whose input the gate
         # refuses anyway. A frame that cannot finish in time is lost, as before.
         cancelled_while_holding = False
-        if holding["n"] and not _gated() and not (stop_event is not None and stop_event.is_set()):
+        if holding["n"] and not _gated():
             end = time.monotonic() + _HELD_INPUT_TEARDOWN_S
             try:
                 while holding["n"] and time.monotonic() < end:
@@ -1520,10 +1581,8 @@ async def run(
         # than a master that is about to be closed under it.
         if input_writer_token is not None and buf_key:
             session_input.unregister_writer(buf_key, input_writer_token)
-        # From here every flush into the pty is bounded (see `_write_at_teardown`).
+        # From here every flush into the pty is immediate or abandoned (see `_write_now`).
         releasing["on"] = True
-        with contextlib.suppress(OSError), pty_fd.use() as fd:
-            os.set_blocking(fd, False)
         for t in tasks:
             t.cancel()
         nudge_task.cancel()  # short-lived; cancel in case we tore down mid-nudge
@@ -1540,10 +1599,8 @@ async def run(
         # `finally`. Released first (the old #398 order), those writes went to a closed fd
         # NUMBER, which the next open() anywhere had already been handed: the 2026-11-23
         # missions.db header was overwritten with a departing viewer's cursor-position replies.
-        # Gathering cannot hang on pump_out: cancelling its executor await completes the task at
-        # once, while the blocked read() keeps its own reference to the pty and returns EIO when
-        # the dtach client is terminated below. Closing the fd never woke that read anyway.
-        # The lease closes the number when that read returns, or now if nothing holds it.
+        # Each readiness wait unregisters in its finally. Gather before retirement so
+        # cancellation can never remove a reader or writer from a reused descriptor.
         try:
             with contextlib.suppress(Exception):
                 renudge_tasks = [renudge["task"]] if renudge["task"] is not None else []
@@ -1551,15 +1608,15 @@ async def run(
                 await asyncio.gather(
                     *tasks, nudge_task, *renudge_tasks, *seed_tasks, return_exceptions=True
                 )
+            if stop_waiter is not None:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await stop_waiter
+            # Keep the master open through the client's bounded shutdown (#532). Closing
+            # it earlier hangs up the slave and can discard a held Enter before the client
+            # reads it (#1866). The old blocking read used to keep this reference for us.
+            await terminate_then_kill(proc, timeout=_TERMINATE_WAIT_S)
         finally:
             pty_fd.retire()
-        if stop_waiter is not None:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await stop_waiter
-        # Detach (don't kill the agent): terminate our dtach client; the master persists.
-        # Escalate to SIGKILL if the client survives SIGTERM (#532) — a leaked client
-        # wedges the dtach master's broadcast loop for every viewer of this session.
-        await terminate_then_kill(proc, timeout=_TERMINATE_WAIT_S)
         # On a demotion we leave the socket OPEN so the route can send the gate frame;
         # every other exit (client gone / agent died) closes it as before.
         if stop_event is None or not stop_event.is_set():

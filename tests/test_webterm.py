@@ -3127,7 +3127,7 @@ def test_input_held_behind_the_repair_never_lands_on_a_reused_fd(tmp_path, monke
 
 
 def test_a_retired_pty_fd_closes_only_after_its_last_user():
-    """A pump thread between its check and its syscall must still find OUR file there."""
+    """A pump between its check and its syscall must still find OUR file there."""
     master, slave = os.openpty()
     try:
         lease = webterm._PtyFd(master)
@@ -3138,10 +3138,65 @@ def test_a_retired_pty_fd_closes_only_after_its_last_user():
                 pass  # nobody new gets in once retired
         with pytest.raises(OSError):
             os.fstat(master)  # the last user out closed it
-        assert webterm._read_via(lease) == b""  # a late read is EOF, never another file
+        assert asyncio.run(webterm._read_via(lease)) == b""  # a late read is EOF
         lease.retire()  # idempotent
     finally:
         os.close(slave)
+
+
+def test_a_cancelled_read_unregisters_before_its_lease_closes_the_reused_number(monkeypatch):
+    async def drive():
+        loop = asyncio.get_running_loop()
+        master, slave = os.openpty()
+        os.set_blocking(master, False)
+        lease = webterm._PtyFd(master)
+        add = loop.add_reader
+        parked = asyncio.Event()
+        reused = asyncio.Event()
+        old_closed = False
+
+        def register(fd, callback, *args):
+            add(fd, callback, *args)
+            parked.set()
+
+        class Recycle:
+            def __getattr__(self, name):
+                return getattr(os, name)
+
+            def close(self, fd):
+                nonlocal old_closed
+                if fd != master:
+                    return os.close(fd)
+                assert not old_closed
+                old_closed = True
+                # Install another device and watcher as soon as the number is released.
+                # A late remove_reader from the old pump would silence the new reader.
+                assert not loop.remove_reader(fd)
+                os.dup2(replacement, fd)
+                add(fd, reused.set)
+
+        replacement, sender = os.pipe()
+        monkeypatch.setattr(loop, "add_reader", register)
+        monkeypatch.setattr(webterm, "os", Recycle())
+        task = asyncio.create_task(webterm._read_via(lease))
+        try:
+            await asyncio.wait_for(parked.wait(), 2)
+            lease.retire()
+            assert os.isatty(master) and not old_closed
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert old_closed
+            os.write(sender, b"x")
+            await asyncio.wait_for(reused.wait(), 2)
+            assert os.read(master, 1) == b"x"
+            assert await webterm._read_via(lease) == b""
+        finally:
+            loop.remove_reader(master)
+            for fd in (master, slave, sender, replacement):
+                os.close(fd)
+
+    asyncio.run(drive())
 
 
 _RAW_NON_READER = """

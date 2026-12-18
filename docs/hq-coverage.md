@@ -35,7 +35,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | One session's state, summary, screen, pending decision | GET /api/sessions/{sid}, scrollback | have (`session_status`) |
 | Session brief / recap; older scrollback (history) | GET /api/sessions/{sid}, GET …/history | P1 R |
 | Review now (AI summary) | POST /api/sessions/{sid}/review | P1 W (external: AI endpoint) |
-| Subagents (#2325): a main session's subagents; the ones that need you; archive with its subagents | GET …/children, GET …/attention, POST …/archive-with-subagents | P1 R/W |
+| Subagents (#2325): a main session's subagents; the ones that need you; archive with its subagents; nest a session under another / make it main (#2719) | GET …/children, GET …/attention, POST …/archive-with-subagents, POST …/parent | P1 R/W |
 | Exclude / include in AI review | POST …/review-exclude | P1 W |
 | Exclude / include in orchestration | POST …/orchestrator-exclude | P1 W |
 | Favourite / unfavourite | POST …/favorite, …/unfavorite | P1 W |
@@ -769,6 +769,7 @@ POST   /api/sessions/{sid}/favorite                                             
 GET    /api/sessions/{sid}/history                                                P1
 PATCH  /api/sessions/{sid}/metadata                                               P1
 POST   /api/sessions/{sid}/orchestrator-exclude                                   P1
+POST   /api/sessions/{sid}/parent                                                 P1  # nest under a main session / make main session (#2719)
 POST   /api/sessions/{sid}/rename                                                 P1
 POST   /api/sessions/{sid}/review                                                 P1
 POST   /api/sessions/{sid}/review-exclude                                         P1

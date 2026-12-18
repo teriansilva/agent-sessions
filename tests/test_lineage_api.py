@@ -331,3 +331,146 @@ def test_attribution_loop_is_registered_in_the_lifespan():
     src = Path(__file__).resolve().parents[1] / "src" / "agent_sessions" / "main.py"
     text = src.read_text()
     assert "lineage_attribution.run()" in text and "lineage_task," in text
+
+
+# --- the operator's own links (Nest under… / Make main session) ---------------------------------
+
+K4 = "claude:44444444-4444-4444-4444-444444444444"  # archived in the fixture
+
+
+def test_nest_under_writes_an_operator_link_that_outranks_the_others(c):
+    lineage.link(K2, K5, "launch")
+    r = c.post(f"/api/sessions/{K2}/parent", json={"parent": K1}, headers=c.hdr)
+    assert r.status_code == 200 and r.json() == {"id": K2, "parent_key": K1}
+    held = lineage.read_checked()["links"][K2]
+    assert held["parent"] == K1 and held["source"] == "operator"
+    page = c.get("/api/sessions?limit=50").json()
+    assert K2 not in _ids(page)
+    assert next(s for s in page["sessions"] if s["id"] == K1)["child_count"] == 1
+    # A lower source never replaces it.
+    assert lineage.link(K2, K5, "launch") is False
+
+
+def test_make_main_drops_the_link_and_no_sweep_links_it_again(c):
+    lineage.link(K2, K1, "process")
+    r = c.post(f"/api/sessions/{K2}/parent", json={"parent": None}, headers=c.hdr)
+    assert r.status_code == 200 and r.json() == {"id": K2, "parent_key": None}
+    doc = lineage.read_checked()
+    assert K2 not in doc["links"]
+    assert doc["attribution"][K2]["state"] == "none"
+    # Settled: neither a retry nor an engine that gains a pid hook reopens it.
+    assert lineage.attribution_due([K2], now=10**12, reopen=lambda k: True) == []
+    assert K2 in _ids(c.get("/api/sessions?limit=50").json())
+
+
+def test_make_main_of_a_main_session_is_a_no_op_success(c):
+    r = c.post(f"/api/sessions/{K1}/parent", json={"parent": None}, headers=c.hdr)
+    assert r.status_code == 200
+    assert K1 not in lineage.read_checked()["links"]
+
+
+def test_nest_under_refuses_a_cycle_and_changes_nothing(c):
+    lineage.link(K2, K1, "launch")
+    r = c.post(f"/api/sessions/{K1}/parent", json={"parent": K2}, headers=c.hdr)
+    assert r.status_code == 422
+    assert K1 not in lineage.read_checked()["links"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"parent": 1}, {"parent": ""}, {"parent": K1}, {"parent": "claude:not-a-uuid"}],
+)
+def test_nest_under_validates_its_body(c, body):
+    r = c.post(f"/api/sessions/{K1}/parent", json=body, headers=c.hdr)
+    assert r.status_code == 422
+    assert lineage.read_checked()["links"] == {}
+
+
+def test_nest_under_never_names_a_session_the_list_does_not_show(c, monkeypatch):
+    # Archived: not in the active list, as either end.
+    assert (
+        c.post(f"/api/sessions/{K2}/parent", json={"parent": K4}, headers=c.hdr).status_code == 422
+    )
+    assert (
+        c.post(f"/api/sessions/{K4}/parent", json={"parent": K1}, headers=c.hdr).status_code == 404
+    )
+    import agent_sessions.routes.sessions as sessions_mod
+
+    # Out of scope (outside the roots): the same answers.
+    monkeypatch.setattr(sessions_mod.project_dirs, "effective_roots", lambda: ["/home/user/claude"])
+    assert (
+        c.post(f"/api/sessions/{K2}/parent", json={"parent": K3}, headers=c.hdr).status_code == 422
+    )
+    assert (
+        c.post(f"/api/sessions/{K3}/parent", json={"parent": K1}, headers=c.hdr).status_code == 404
+    )
+    assert lineage.read_checked()["links"] == {}
+
+
+def test_nest_under_answers_503_when_the_store_is_unreadable(c, tmp_home):
+    import os
+
+    path = os.environ["AGENT_SESSIONS_LINEAGE"]
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text("{not json")
+    r = c.post(f"/api/sessions/{K2}/parent", json={"parent": K1}, headers=c.hdr)
+    assert r.status_code == 503
+    assert Path(path).read_text() == "{not json"
+
+
+def test_nest_under_needs_csrf(c):
+    r = c.post(f"/api/sessions/{K2}/parent", json={"parent": K1})
+    assert r.status_code in (401, 403)
+    assert lineage.read_checked()["links"] == {}
+
+
+def test_make_main_during_a_sweep_survives_that_sweeps_commit(c, monkeypatch):
+    """The sweep selects its due keys, then probes engines, then commits. The operator's
+    "Make main session" landing in between must stand: the commit re-checks it in its own write."""
+    from agent_sessions import engines, lineage_attribution
+
+    native2 = K2.split(":", 1)[1]
+
+    def probe(natives):
+        # The sweep has selected K2 and is reading its process: the operator acts now.
+        assert c.post(f"/api/sessions/{K2}/parent", json={"parent": None}, headers=c.hdr).json()
+        return {n: [4242] for n in natives if n == native2}
+
+    # The roster binds hooks when it is built: patch the live provider, not the class.
+    monkeypatch.setattr(engines.get_any("claude"), "session_pids", probe)
+    monkeypatch.setattr(lineage_attribution, "evaluate", lambda key, *a: ("linked", K1))
+    lineage_attribution.sweep()
+    doc = lineage.read_checked()
+    assert K2 not in doc["links"]
+    assert doc["attribution"][K2]["state"] == "none"
+    # And after a reload of the list it is still a main session.
+    assert K2 in _ids(c.get("/api/sessions?limit=50").json())
+
+
+def test_make_main_during_a_sweep_survives_engine_evidence_too(c, monkeypatch):
+    from agent_sessions import engines, lineage_attribution
+
+    def native_parent(native_id):
+        if f"claude:{native_id}" == K2:
+            c.post(f"/api/sessions/{K2}/parent", json={"parent": None}, headers=c.hdr)
+            return K1
+        return None
+
+    prov = engines.get_any("claude")
+    monkeypatch.setattr(prov, "lineage", native_parent, raising=False)
+    monkeypatch.setattr(prov, "session_pids", lambda natives: {})
+    lineage_attribution.sweep()
+    doc = lineage.read_checked()
+    assert K2 not in doc["links"]
+    assert doc["attribution"][K2]["state"] == "none"
+
+
+def test_a_settled_key_takes_no_automatic_link_but_the_operator_can_still_nest_it(c):
+    lineage.make_main(K2)
+    assert lineage.link(K2, K1, "process") is False
+    assert lineage.link(K2, K1, "native") is False
+    assert lineage.record_attributions([(K2, "linked", K1)]) == ["none"]
+    assert K2 not in lineage.read_checked()["links"]
+    r = c.post(f"/api/sessions/{K2}/parent", json={"parent": K1}, headers=c.hdr)
+    assert r.status_code == 200
+    assert lineage.read_checked()["links"][K2]["source"] == "operator"

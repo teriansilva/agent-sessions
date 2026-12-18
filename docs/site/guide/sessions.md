@@ -128,6 +128,10 @@ your pocket, or redeploying BattleLab itself does not stop the agent — the `dt
 running and you reattach mid-stream. For the agent engines a reboot is survivable too, because
 resume replays the engine's own conversation store.
 
+If the terminal stops accepting input for 20 seconds during a send, BattleLab disconnects that
+viewer and leaves the agent running. When you reconnect, check the prompt before resending.
+Part of a paste may have arrived, and BattleLab discards any keystrokes queued behind it.
+
 ## One writer, always
 
 The invariant is `{engine}:{id}` ⇒ one `dtach` master ⇒ one writer, arbitrated by a single-writer
@@ -237,8 +241,8 @@ past a cutoff.
 
 A session's actions are one list: **Session brief**, **Hand off…**, **Share** (**Public…** and
 **Peer…**; for Peer… see [Sharing a session](/guide/federation#sharing-a-session)), its mission entry, **Artifacts…**, the AI-review entries where AI review is set up,
-**Favorite**, **Rename**, **Set tag…**, **Move to project…**, **Move to cluster…** and
-**Archive**. You reach it from the **⋯** on a sidebar row (or a right-click), from a chip or a
+**Favorite**, **Rename**, **Set tag…**, **Move to project…**, **Move to cluster…**,
+**Nest under…** (and **Make main session** on a subagent) and **Archive**. You reach it from the **⋯** on a sidebar row (or a right-click), from a chip or a
 window on the map, and from the session itself: the **…** at the end of the session header, or
 **Actions** on a phone.
 
@@ -273,6 +277,17 @@ works only while the process is running; one that ends before BattleLab's next c
 stays a main session. opencode processes that were already running when the plugin arrived are
 not covered until they restart. Turning lineage attribution off
 (`AGENT_SESSIONS_LINEAGE_ATTRIBUTION=0`) removes the plugin at the next start.
+
+### Nest a session yourself
+
+**Nest under…** in a session's menu puts it under another session, as one of its subagents. Pick
+the main session from the list (search narrows it). Use it for a session BattleLab could not link
+by itself, for example a helper another agent started that had already finished. On a subagent,
+**Make main session** puts it back in the list; BattleLab then never nests it again by itself.
+If either can't be done, BattleLab says why and lets you try again.
+Your choice wins over anything BattleLab worked out. Nesting only changes where a session is
+listed: a subagent that needs you still shows, and archiving a session still asks about its
+subagents first.
 
 ### Active, Archived and Shared
 

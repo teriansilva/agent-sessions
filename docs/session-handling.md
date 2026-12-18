@@ -184,6 +184,27 @@ A transient ws drop must be invisible — never blank, never relaunch:
 - A mid-escape-sequence drop reassembles because the xterm parser state persists
   across the reconnect on the same client.
 
+## Terminal I/O under load (#630)
+
+Both the headless reader and the browser bridge wait for PTY readiness on the event loop.
+Idle terminals leave the default executor available for transcript rendering. The raw-mode
+check runs in a separate two-worker pool because a cancelled attach can leave its running
+process scan behind. A viewer awaits each websocket send before reading again. A slow
+connection therefore holds at most one live chunk (64 KiB) outside the kernel and websocket
+transport.
+
+The master and its duplicates share nonblocking mode. A false wakeup retries the read.
+A short write continues with the remaining bytes, and a write that reports `EAGAIN` has
+committed no additional bytes. The seed and orchestrator keep their original delivery
+deadlines and first-byte checks. The browser rechecks ownership when it resumes. If the
+PTY accepts no more bytes for a full heartbeat interval, the bridge detaches that viewer
+and leaves the agent running. When a frame cannot finish, even if cancellation arrives
+before its first byte, the bridge drops all following frames. A queued Enter must never
+submit an incomplete paste. Each readiness callback is removed before the descriptor can
+be closed and reused.
+
+See `tests/test_pty_flow_control.py` and `tests/test_pty_write_readiness.py`.
+
 ## Lifecycle
 
 - States: `starting → attached → detached → exited`. Detach ≠ kill: closing a

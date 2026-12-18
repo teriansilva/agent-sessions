@@ -30,6 +30,8 @@ interface State {
   childrenFail: number;
   childrenDelayMs: number;
   archiveCalls: string[][];
+  /** Every `POST …/parent` body, as `[child, parent | null]`. */
+  parentCalls: [string, string | null][];
 }
 
 function row(s: State, node: Node) {
@@ -107,6 +109,7 @@ async function setup(
     childrenFail: 0,
     childrenDelayMs: 0,
     archiveCalls: [],
+    parentCalls: [],
   };
   await mockNightjarShell(page);
   if (opts.mode) {
@@ -179,6 +182,15 @@ async function setup(
       return { id: k, result: "archived", reason: null };
     });
     return r.fulfill({ json: { id, results } });
+  });
+
+  await page.route(/\/api\/sessions\/[^/]+\/parent$/, (r) => {
+    const id = decodeURIComponent(r.request().url().split("/").at(-2)!);
+    const parent = (r.request().postDataJSON() as { parent: string | null }).parent;
+    s.parentCalls.push([id, parent]);
+    const node = s.nodes.find((x) => key(x.n) === id)!;
+    node.parent = parent ? s.nodes.find((x) => key(x.n) === parent)!.n : undefined;
+    return r.fulfill({ json: { id, parent_key: parent } });
   });
 
   await openSidebar(page, project);
@@ -378,4 +390,61 @@ test("archive asks first and reports a partial failure per key", async ({ page }
   await expect(report).toContainText("failed · teardown failed");
   await report.getByRole("button", { name: "Done" }).click();
   await expect(mainLink(page, "m1")).toHaveCount(0);
+});
+
+/** The row's OWN list item: a main session's item also holds its open subagent group, so the
+ *  innermost item that holds the link is the row. */
+const rowOf = (page: Page, n: string) =>
+  sidebar(page).locator("li", { has: page.locator(`a[href="/s/claude/${uuid(n)}"]`) }).last();
+
+test("Nest under… puts a main session inside another's subagents", async ({ page }, info) => {
+  const s = await setup(page, info.project.name, TREE);
+  await expect(mainLink(page, "m2")).toBeVisible();
+  await rowOf(page, "m2").getByRole("button", { name: "Session actions" }).click();
+  await page.getByRole("menuitem", { name: "Nest session under another session" }).click();
+  const dialog = page.getByTestId("nest-under");
+  await expect(dialog).toBeVisible();
+  // The session's own row is never offered; the other main session is, at the touch floor.
+  await expect(dialog.getByRole("button", { name: /Notification volume audit/ })).toHaveCount(0);
+  const target = dialog.getByRole("button", { name: /Ship the federation fix/ });
+  await expect(target).toBeVisible();
+  expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  await target.click();
+  await expect(dialog).toHaveCount(0);
+  expect(s.parentCalls).toEqual([[key("m2"), key("m1")]]);
+  // The list re-reads at once: m2 is no longer a main session, m1 now holds three.
+  await expect(mainLink(page, "m2")).toHaveCount(0);
+  await expect(
+    sidebar(page).getByRole("button", { name: /show 3 subagents/i }),
+  ).toBeVisible();
+  await noOverflow(page);
+});
+
+test("the nest search narrows the main sessions it offers", async ({ page }, info) => {
+  await setup(page, info.project.name, [...TREE, { n: "m3", title: "Plan the release notes" }]);
+  await rowOf(page, "m2").getByRole("button", { name: "Session actions" }).click();
+  await page.getByRole("menuitem", { name: "Nest session under another session" }).click();
+  const dialog = page.getByTestId("nest-under");
+  await expect(dialog.getByRole("button", { name: /Plan the release notes/ })).toBeVisible();
+  await dialog.getByRole("searchbox").fill("federation");
+  await expect(dialog.getByRole("button", { name: /Plan the release notes/ })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: /Ship the federation fix/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("Make main session brings a subagent back to the main list", async ({ page }, info) => {
+  const s = await setup(page, info.project.name, TREE);
+  await sidebar(page).getByTestId("subagent-toggle").click();
+  await expect(mainLink(page, "k2")).toBeVisible();
+  await rowOf(page, "k2").getByRole("button", { name: "Session actions" }).click();
+  await page.getByRole("menuitem", { name: "Make this a main session" }).click();
+  expect(s.parentCalls).toEqual([[key("k2"), null]]);
+  await expect(
+    sidebar(page).getByRole("button", { name: /hide 1 subagent/i }),
+  ).toBeVisible();
+  // A main session offers no "Make main session".
+  await rowOf(page, "m2").getByRole("button", { name: "Session actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Nest session under another session" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Make this a main session" })).toHaveCount(0);
 });

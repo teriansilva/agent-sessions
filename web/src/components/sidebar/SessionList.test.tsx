@@ -834,6 +834,7 @@ test("the configured menu lists all actions behind one trigger (#384/#424)", asy
     "Rename",
     "Set tag…",
     "Move to project…",
+    "Nest under…",
     "Archive",
   ]);
   expect(menu.querySelector('[role="separator"]')).not.toBeNull();

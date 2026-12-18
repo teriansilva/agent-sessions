@@ -23,9 +23,10 @@ guarantees that don't know about each other.
 ``asyncio.to_thread``. A blocking write on the loop freezes every session this process serves
 — the #678 failure mode, still commented in ``webterm``.
 
-**Partial write ⇒ abort, never replay.** An unterminated bracketed paste has already reached
-the TUI. Replaying it would corrupt the prompt; pretending it worked would be a lie. It is
-consumed explicitly as ``aborted`` and the ledger records that.
+**Never replay a prefix.** A nonblocking write that makes no progress waits for room within
+the same deadline. A short write continues with the remaining bytes. If delivery fails after
+the first byte, an unterminated paste may have reached the TUI and the ledger records
+``aborted``.
 """
 
 from __future__ import annotations
@@ -64,8 +65,7 @@ class AuthorityFenceBusy(RuntimeError):
     """
 
 
-# A pty write with confirmed room accepts at least this much without blocking; a blocking
-# write never returns short, so a larger chunk could still block past the deadline.
+# Keep each syscall small, including when a caller registered a blocking test or legacy fd.
 WRITE_CHUNK = 256
 # Default wall-clock ceiling for one delivery. Generous enough for a TUI that is mid-render,
 # short enough that a wedged target settles the action instead of pinning a worker thread.
@@ -794,6 +794,24 @@ def send_input(
             os.close(fd)
 
 
+def writable(fd: int, timeout: float = 0.0) -> bool:
+    """Wait for room in a worker thread, including above select()'s 1024-fd ceiling.
+
+    A hangup or error wakes the caller too so the write reports the actual failure.
+    """
+    poller = select.poll()
+    poller.register(fd, select.POLLOUT)
+    return bool(poller.poll(timeout * 1000))
+
+
+def _write_chunk(fd: int, chunk: memoryview) -> int:
+    """Treat EAGAIN as zero progress within the current ownership fence and deadline."""
+    try:
+        return os.write(fd, chunk)
+    except BlockingIOError:
+        return 0
+
+
 def _write_all(
     fd: int,
     lock: threading.Lock,
@@ -836,14 +854,14 @@ def _write_all(
         try:
             # Cheap writability wait OUTSIDE the lock, so an idle wait never holds up the
             # browser's own input path…
-            select.select([], [fd], [], min(0.5, remaining))
+            if not writable(fd, min(0.5, remaining)):
+                continue
             if not lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
                 failure = "timeout"
                 break
             try:
-                # …then the authoritative re-check UNDER it. With the only other writer
-                # excluded, confirmed room cannot vanish before our write, so a bounded chunk
-                # is guaranteed not to block.
+                # …then re-check UNDER it. Room can still disappear before a nonblocking
+                # write. Until a byte lands, each attempt must re-enter the authority fence.
                 if written == 0:
                     # The authoritative gate, under the lock, before ANY byte. Only on the
                     # first chunk: aborting mid-payload would leave a half-typed line in a
@@ -972,9 +990,7 @@ def _write_all(
                                 # and then discovering the pty is full would hold it across a wait
                                 # — the latency risk #887 names. Checking first means the fence
                                 # only ever covers a re-read plus one non-blocking chunk.
-                                _, writable, _ = select.select([], [fd], [], 0)
-                                if not writable:
-                                    select.select([], [fd], [], min(0.5, remaining_now))
+                                if not writable(fd, min(0.5, remaining_now)):
                                     continue
                                 try:
                                     fence = authfence.hold(
@@ -1009,13 +1025,12 @@ def _write_all(
                                                 return Outcome(
                                                     "stale", "the screen changed before the write"
                                                 )
-                                            _, writable, _ = select.select([], [fd], [], 0)
-                                            if not writable:
+                                            if not writable(fd):
                                                 # It went unwritable between the check above and
                                                 # here. Drop the fence and retry rather than hold
                                                 # it while waiting.
                                                 continue
-                                            written += os.write(fd, view[:WRITE_CHUNK])
+                                            written += _write_chunk(fd, view[:WRITE_CHUNK])
                                 except authfence.FenceBusy:
                                     # Bounded, and it fails CLOSED: a refusal the caller settles
                                     # and the orchestrator re-proposes, never an unbounded wait.
@@ -1029,15 +1044,13 @@ def _write_all(
                                 # and the remaining chunks complete an already-started delivery.
                                 first = False
                                 continue
-                            _, writable, _ = select.select([], [fd], [], min(0.5, remaining_now))
-                            if not writable:
+                            if not writable(fd, min(0.5, remaining_now)):
                                 continue
-                            written += os.write(fd, view[written : written + WRITE_CHUNK])
+                            written += _write_chunk(fd, view[written : written + WRITE_CHUNK])
                     break
-                _, writable, _ = select.select([], [fd], [], 0)
-                if not writable:
+                if not writable(fd):
                     continue
-                written += os.write(fd, view[written : written + WRITE_CHUNK])
+                written += _write_chunk(fd, view[written : written + WRITE_CHUNK])
             finally:
                 lock.release()
         except OSError as e:
