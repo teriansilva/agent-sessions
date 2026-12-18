@@ -223,3 +223,58 @@ test("a template another automation uses is not offered, and the delete never as
   await expect.poll(() => fake.requests.filter((r) => r.method === "DELETE").length).toBe(1);
   expect(fake.requests.find((r) => r.method === "DELETE")!.query).not.toContain("template");
 });
+
+test("instructions still held as plain text move into a prompt template after one read confirmation (#2653)", async ({
+  page,
+}) => {
+  const INSTALL = "0123456789abcdef";
+  const plain = () => ({
+    ...made(),
+    action: { ...(made().action as Record<string, unknown>), message: { text: "Research the topic and update report.md." } },
+    blocks: [],
+  });
+  const fake = await mockAutomations(page, { automations: [plain()] });
+  const calls: { path: string; body: unknown }[] = [];
+  const LINES = [
+    "Create the prompt template “Keep a report up to date” from the instructions this automation sends now.",
+    "Send that template with your answers. The message a run gets stays the same.",
+    "Nothing else changes: its schedule, folder, permissions and run limit stay as they are.",
+  ];
+  let digest = "d1";
+  await page.route(new RegExp(`/api/workflows/${INSTALL}/template(/preview)?$`), async (r) => {
+    const path = new URL(r.request().url()).pathname;
+    const body = r.request().postDataJSON() as { bound_digest?: string } | null;
+    calls.push({ path, body });
+    if (path.endsWith("/preview")) return r.fulfill({ json: { done: false, lines: LINES, bound_digest: digest } });
+    if (body?.bound_digest !== digest)
+      return r.fulfill({
+        status: 409,
+        json: { detail: "this changed since you read it", preview: { done: false, lines: LINES, bound_digest: digest } },
+      });
+    fake.state.automations[0] = made();
+    return r.fulfill({ json: { done: true, template_id: TEMPLATE.id, automation_id: "a1" } });
+  });
+  await page.goto(automationPath("a1"));
+  const box = page.getByTestId("automation-move-template");
+  await expect(box).toContainText("plain text on this automation");
+  // Reading it changes nothing.
+  await page.getByTestId("automation-move-template-open").click();
+  const dialog = page.getByTestId("automation-move-template-dialog");
+  await expect(page.getByTestId("automation-move-template-lines").locator("li")).toHaveText(LINES);
+  expect(calls.filter((c) => !c.path.endsWith("/preview"))).toHaveLength(0);
+  await animationsSettled(page);
+  await targetsAndOverflow(page, '[data-testid="automation-move-template-lines"]');
+  // What was read went stale: the refusal brings the lines to read again, and nothing moved.
+  digest = "d2";
+  await page.getByTestId("automation-move-template-confirm").click();
+  await expect(dialog).toContainText("This changed since you read it");
+  await page.getByTestId("automation-move-template-confirm").click();
+  await expect(dialog).toHaveCount(0);
+  // It sends the template now: the block is listed, and there is nothing left to move.
+  await expect(page.getByTestId("automation-block").first()).toContainText("Prompt template");
+  await expect(box).toHaveCount(0);
+  expect(calls.filter((c) => !c.path.endsWith("/preview")).map((c) => c.body)).toEqual([
+    { consent: true, bound_digest: "d1" },
+    { consent: true, bound_digest: "d2" },
+  ]);
+});

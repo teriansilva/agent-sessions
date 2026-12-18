@@ -13,7 +13,7 @@ Two workflows ship with BattleLab:
 
 ## The gallery
 
-**Workflows → Gallery** lists the ready-made starting points. Every card names the building
+**Workflows** lists the ready-made starting points. Every card names the building
 blocks its setup creates, for example *Automation, Prompt template, Specialist, Skill*, and says
 how many of your automations were set up from it. **Something else** at the bottom links to a
 new automation and a new prompt template: a workflow is nothing more than those blocks, put
@@ -142,20 +142,20 @@ use that tool without asking. That is your choice per tool; BattleLab never make
 
 The bundled workflows never switch permission prompts off by themselves.
 
-## Reading the page
+## After setup: it is an automation
 
-**Yours** lists each workflow with its state, its schedule and its **latest result**: the
-agent's own one-line summary, with **Open report** when it published one and **Open session** for
-the run itself. **Run now** starts a run without waiting for the schedule.
+Setting a workflow up creates an ordinary [automation](/guide/automations), and confirming takes
+you to that automation's page. There is no separate list of workflows and no workflow page: you
+watch it, change it, pause it, run it and delete it where every other automation is, under
+**Workflows → Automations**.
 
-| State | Means |
-|---|---|
-| On | Runs on its schedule. |
-| Paused | You paused it, or it paused itself after several failures in a row. |
-| Failing | The last runs failed. The result line says why. |
-| Changed elsewhere | Its schedule or instructions were edited in **Workflows → Automations**. |
-| Needs your confirmation | An edit made elsewhere lets a run do more than you agreed to. New runs wait until you confirm. |
-| Setup not finished | Setup was interrupted. Open it and choose **Continue setup**. |
+The automation's page shows:
+
+- **Made from** the gallery item it came from.
+- Its **building blocks**, each with a link into its own editor: the prompt template that holds
+  the instructions, the specialist and its skills, the project.
+- Its runs, with the agent's own one-line summary of each and a link to the session.
+- **A run is stopped after N minutes** when it has a run limit.
 
 ## What it tells you
 
@@ -172,52 +172,68 @@ Every workflow has three limits, shown before you confirm:
 - **Failures in a row.** After that many it pauses itself and tells you.
 - **Minutes per run.** A run still going after that is stopped.
 
-Tokens per run are not limited. The limits of a workflow are those of its
-[automation](/guide/automations), where you can change them.
+Tokens per run are not limited. They are the limits of the
+[automation](/guide/automations) it sets up. Runs a day and failures in a row are changed in its
+editor; the minutes per run are shown on its page and stay as set up.
 
-## Change, pause, remove
+## Change, pause, delete
 
-Open a workflow to change it.
+All three are the automation's own controls.
 
-- **Change** its answers. BattleLab shows what it will do after the change; **Save change**
-  applies exactly that. The form shows what the automation holds now, so a value or a schedule
-  you changed in the automation's editor is what you see here. If you changed the automation in
-  a way this form can't show (another prompt template, a schedule with several days), the form
-  is replaced by a link to the automation: change it there.
+- **Change** it in the automation's editor: the schedule, the folder, and the values of the
+  prompt template, which are the answers you gave. The instructions themselves are the prompt
+  template; edit them under **Library → Prompt Templates**. An edit that lets a run do more than
+  you agreed to waits for your confirmation, like on any automation.
 - **Pause** stops new runs until you **Resume**.
-- **Remove workflow** deletes its automation, so no new run starts. Its prompt template, project,
-  folder, files, sessions and reports are **kept**. A run in progress is not stopped: open its
-  session to stop it.
+- **Delete** asks what to delete. The automation goes, so no new run starts. Its project, folder,
+  files, sessions, reports, specialist and skills are **kept**. The prompt template is kept too,
+  unless you tick the box to delete it with the automation; that box is offered only when no
+  other automation uses the template. A run in progress is not stopped: open its session to stop
+  it.
+
+### Workflows set up before this
+
+A workflow you set up with an earlier version keeps running: it was already an automation, and
+BattleLab now shows it as one. Nothing was deleted and its schedule, folder, permissions and run
+limit are unchanged. An old link to its workflow page opens its automation.
+
+If it was set up before instructions were prompt templates, its instructions are still plain
+text on the automation. Its page offers **Move the instructions into a prompt template**: you
+read what will change, confirm once, and the message a run gets stays the same. Until you do, it
+keeps running as it is.
 
 ## If setup is interrupted
 
-If BattleLab restarts during setup, the workflow shows **Setup not finished** with what already
-exists. **Continue setup** picks up where it stopped and creates nothing twice.
+If BattleLab restarts during setup, the link you were sent to shows **The setup is not finished**
+with what already exists. **Continue setup** picks up where it stopped and creates nothing twice. **Discard this setup**
+gives it up instead: an automation it already made is deleted, and its project, folder, files
+and prompt template are kept.
 
 If the restart happened while the first run was starting, BattleLab may not know whether it
-started. It says so and does **not** start it a second time by itself. Check the workflow's runs,
-then choose **Run now** if you want one.
+started. It says so and does **not** start it a second time by itself. Check the automation's
+runs, then choose **Run now** if you want one.
 
 ## The Workflows section
 
 **Workflows** is a section of its own in the top bar. Its menu has two entries:
 
-- **Workflows**: this page, the workflows you added.
+- **Workflows**: the gallery.
 - **Automations**: what a workflow is made of. **Webhooks** is a tab of that page, and the list
   of [actions](/guide/actions) is linked from the automation wizard.
 
 What a workflow's run published is under **Library → Reports**, with everything your sessions
 published. A report can be any file or a whole static site; agents and the API call it an
 *artifact*. **From workflows** and **From sessions** filter the list by where a report came from,
-and a report a workflow's run made names that workflow and links to it.
+and a report a workflow's run made names that workflow and links to its automation.
 
 No address changed when Automations moved out of Library, so bookmarks and the links in
-notifications still open the same pages.
+notifications still open the same pages, and an address of a workflow you set up opens its
+automation.
 
 ## How it relates to automations
 
-A workflow is a project (or a folder you chose), a [prompt template](/guide/templates) and one
-[automation](/guide/automations) that starts a session with that template. You can open the
-automation and edit it like any other; the workflow then shows **Changed elsewhere** and names
-the part. The automation's page says **Made from** the workflow gallery item it came from. Workflows exist so that you don't have to
-build the automation yourself.
+A workflow is a gallery item, nothing more. Setting it up makes a project (or uses a folder you
+chose), a [prompt template](/guide/templates), where one fits a specialist with its skill, and
+one [automation](/guide/automations) that starts a session with that template. Afterwards those
+are ordinary objects you edit like any other. Workflows exist so that you don't have to build
+the automation yourself.

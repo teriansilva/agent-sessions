@@ -434,6 +434,20 @@ def _merged(row: dict, body: dict) -> dict:
     return config
 
 
+def _with_limit(config: dict, row: dict, body: dict) -> dict:
+    """``config`` with the run limit the stored row has now, unless the change itself speaks
+    about the limit (a number or an explicit null) or the limit is not enforced for its action."""
+    sent = body.get("policy")
+    if isinstance(sent, dict) and "max_run_minutes" in sent:
+        return config
+    has = ((row["config"] or {}).get("policy") or {}).get("max_run_minutes")
+    if has is None or "max_run_minutes" in config["policy"]:
+        return config
+    if not model.limit_applies(config["action"]):
+        return config
+    return {**config, "policy": {**config["policy"], "max_run_minutes": has}}
+
+
 def _patch(aid: str, body: dict) -> dict:
     unknown = sorted(set(body) - _CONFIG_KEYS - {"revision", "consent", "scope_digest"})
     if unknown:
@@ -445,7 +459,11 @@ def _patch(aid: str, body: dict) -> dict:
     new_scope = model.scope_of(config, pins)
 
     def fn(row: dict) -> dict:
-        updates = {"name": config["name"], "config": config, "pins": pins}
+        # `config` was prepared from a read BEFORE this transaction. The run limit can be
+        # written without a revision bump in between (the hand-over of an install record,
+        # `store.set_run_limit`), so it is carried from the row as it is NOW: the limit is
+        # outside the consent scope and the pins, so nothing else prepared above moves.
+        updates = {"name": config["name"], "config": _with_limit(config, row, body), "pins": pins}
         if not row["enabled"]:
             return updates  # off: nothing runs; enabling asks for consent anyway
         if row["config"] is not None and row["config"]["trigger"] != config["trigger"]:
@@ -625,7 +643,11 @@ def _drop_own_template(row: dict) -> dict:
     except (store.StoreError, sqlite3.Error, OSError):
         return {"template": "kept", "template_reason": "your automations could not be read"}
     if not unused:
-        return {"template": "kept", "template_reason": "another automation uses it"}
+        # Unreadable settings count as a use: that automation may be the one that sends it.
+        return {
+            "template": "kept",
+            "template_reason": "another automation uses it, or one could not be read",
+        }
     return {"template": "deleted", "template_id": tid}
 
 

@@ -1,25 +1,33 @@
 /** Workflows (#2604), in a real browser on desktop and phone, both themes.
  *
- *  From the empty page a workflow is set up with three answers and one confirmation: the lines
- *  under "What it will do" are the server's, the button sends the digest of exactly those lines,
- *  and a second click is the same workflow. A workflow that can't be set up yet names what to fix
- *  and where, and nothing is sent. An unfinished setup lists what exists and continues; a part
- *  changed elsewhere is named and confirmed with the digest shown; Remove says what stays. A failed
- *  read is an error with Retry, never the empty state. Every control holds 44 px, nothing clips at
+ *  From the gallery a workflow is set up with three answers and one confirmation: the lines under
+ *  "What the automation may do" are the server's, the button sends the digest of exactly those
+ *  lines, and a second click is the same setup. One that can't be set up yet names what to fix
+ *  and where, and nothing is sent. What was set up is an ordinary automation (#2653): the
+ *  workflow's own address only forwards to that automation's page, says so when the automation
+ *  was deleted, and offers Continue for a setup that did not finish. A failed read is an error
+ *  with Retry. Every control holds 44 px, nothing clips at
  *  phone width, text meets AA. The API is the stateful fake in `./workflows.ts`; what the page SENT
  *  is asserted. */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { WORKFLOWS_ADD_PATH, WORKFLOWS_PATH, workflowPath, workflowSetupPath } from "../src/lib/routes";
-import { mockAutomations } from "./automations";
+import { AUTOMATIONS_PATH, automationPath } from "../src/lib/routes";
+import { automation, mockAutomations } from "./automations";
 import { animationsSettled } from "./nightjarShell";
 import { ROSTER, mockRoster } from "./roster";
 import { NEEDS, PRICE, REFUSED_FOLDER, mockWorkflows, workflow, type FakeWorkflow } from "./workflows";
 
 const API = ROSTER.engines.find((e) => e.runtime === "api" && (e.status ?? "active") === "active")!.id;
 
+/** The automation every fake workflow names: what a set-up workflow IS (#2653). */
+const AID = workflow().automation_id as string;
+
 async function setup(page: Page, initial: FakeWorkflow[] = []) {
-  await mockAutomations(page, { engines: [{ id: API, ok: true, reason: "" }], automations: [] });
+  await mockAutomations(page, {
+    engines: [{ id: API, ok: true, reason: "" }],
+    automations: [automation({ id: AID, name: "Watch a price" })],
+  });
   await mockRoster(page);
   return mockWorkflows(page, initial);
 }
@@ -105,15 +113,12 @@ async function fillPrice(page: Page) {
   await expect(page.getByTestId("workflow-setup-lines")).toHaveAttribute("data-current", "true");
 }
 
-test("from the empty page: three answers, one confirmation, then the row with its schedule and a first run (#2604)", async ({ page }) => {
+test("from the gallery: three answers, one confirmation, then the automation it set up (#2604, #2653)", async ({ page }) => {
   const fake = await setup(page);
   await page.goto(WORKFLOWS_PATH);
-  await expect(page.getByTestId("workflows-empty")).toContainText("No workflows yet");
-  await targetsAndOverflow(page, '[data-testid="workflows-page"]');
-
-  await page.getByTestId("workflows-empty-add").click();
-  await expect(page).toHaveURL(new RegExp(`${WORKFLOWS_ADD_PATH.replace("?", "\\?")}$`));
-  await expect(page.getByTestId("workflows-view-add")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflow gallery");
+  // Nothing called a workflow is listed: what was set up is in Automations.
+  await expect(page.getByTestId("workflows-open-automations")).toHaveAttribute("href", AUTOMATIONS_PATH);
   await expect(page.getByTestId("workflow-card")).toHaveCount(2);
   await expect(page.getByTestId("workflow-card-ready").first()).toHaveText("Ready to set up");
   await targetsAndOverflow(page, '[data-testid="workflows-page"]');
@@ -137,8 +142,9 @@ test("from the empty page: three answers, one confirmation, then the row with it
   const confirm = page.getByTestId("workflow-setup-confirm");
   await expect(confirm).toHaveText("Set up and run now");
   await confirm.click();
-  await expect(page.getByTestId("workflow-page")).toHaveAttribute("data-status", "on");
-  await expect(page.getByTestId("workflow-result")).toContainText("A run is in progress.");
+  // The setup's own address forwards to the automation it made: that page is the page.
+  await expect(page).toHaveURL(new RegExp(`${automationPath(AID)}$`));
+  await expect(page.getByTestId("automation-runs")).toContainText("Watch a price");
 
   const sent = fake.requests.filter((r) => r.method === "POST" && r.path === "");
   expect(sent).toHaveLength(1);
@@ -156,15 +162,6 @@ test("from the empty page: three answers, one confirmation, then the row with it
   const previews = fake.requests.filter((r) => r.method === "POST" && r.path === "/preview");
   expect(previews.length).toBeGreaterThan(0);
   expect(previews.every((r) => r.body!.request_id === sent[0].body!.request_id)).toBe(true);
-
-  await page.getByRole("link", { name: "Workflows", exact: true }).first().click();
-  const row = page.getByTestId("workflow-row");
-  await expect(row).toHaveCount(1);
-  await expect(row.getByTestId("workflow-status")).toHaveText("On");
-  await expect(row.getByTestId("workflow-schedule")).toContainText("Fri 18:30");
-  await expect(row.getByTestId("workflow-schedule")).toContainText("last run");
-  await expect(row.getByRole("link", { name: "Open session" })).toHaveAttribute("href", /\/s\/claude-api\/first-run$/);
-  await targetsAndOverflow(page, '[data-testid="workflows-page"]');
 });
 
 /** The folder picker reads `/api/fs/dirs`; it answers with one folder per path asked for. */
@@ -223,19 +220,10 @@ test("a workflow set up in a folder you choose creates no project and says where
   await targetsAndOverflow(page, '[data-testid="workflow-setup-page"]');
 
   await page.getByTestId("workflow-setup-confirm").click();
-  await expect(page.getByTestId("workflow-page")).toHaveAttribute("data-status", "on");
+  await expect(page).toHaveURL(new RegExp(`${automationPath(AID)}$`));
   const sent = fake.requests.filter((r) => r.method === "POST" && r.path === "");
   expect(sent).toHaveLength(1);
   expect(sent[0].body).toMatchObject({ folder: "/home/operator/projects/home-lab", consent: true });
-  const whereLine = page.getByTestId("workflow-where");
-  await expect(whereLine).toContainText("Runs in /home/operator/projects/home-lab (no project).");
-  await expect(whereLine).toContainText("Its files are in workflows/watch-a-price-0000beef/.");
-  await targetsAndOverflow(page, '[data-testid="workflow-page"]');
-
-  await page.getByTestId("workflow-remove").click();
-  const dialog = page.getByTestId("workflow-remove-dialog");
-  await expect(dialog).toContainText("Kept: the folder and everything in it, its sessions and its reports.");
-  await expect(dialog).not.toContainText("its project");
 });
 
 test("creating a folder in the picker never confirms the setup (#2610)", async ({ page }) => {
@@ -297,7 +285,7 @@ test("a double click on the confirmation creates one workflow (#2604)", async ({
   await page.goto(workflowSetupPath(PRICE.id));
   await fillPrice(page);
   await page.getByTestId("workflow-setup-confirm").dblclick();
-  await expect(page.getByTestId("workflow-page")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${automationPath(AID)}$`));
   expect(fake.workflows).toHaveLength(1);
   const ids = fake.requests.filter((r) => r.method === "POST" && r.path === "").map((r) => r.body!.request_id);
   expect(new Set(ids).size).toBe(1);
@@ -323,7 +311,7 @@ test("an install refused for good offers a new setup instead of a dead end (#262
   await expect(error).toHaveCount(0);
   await expect(page.getByTestId("workflow-setup-lines")).toHaveAttribute("data-current", "true");
   await page.getByTestId("workflow-setup-confirm").click();
-  await expect(page.getByTestId("workflow-page")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${automationPath(AID)}$`));
   expect(fake.workflows).toHaveLength(2);
   const ids = fake.requests.filter((r) => r.method === "POST" && r.path === "").map((r) => r.body!.request_id);
   expect(ids).toHaveLength(3);
@@ -420,232 +408,67 @@ test("an unfinished setup lists what exists and Continue finishes it (#2604)", a
     ],
   });
   const fake = await setup(page, [partial]);
-  await page.goto(WORKFLOWS_PATH);
-  const row = page.getByTestId("workflow-row");
-  await expect(row.getByTestId("workflow-status")).toHaveText("Setup not finished");
-  await expect(row.getByTestId("workflow-run")).toHaveCount(0);
-  await row.getByRole("link", { name: "Finish setup" }).click();
-
+  await page.goto(workflowPath(partial.id));
   const box = page.getByTestId("workflow-unfinished");
-  await expect(box.locator('li[data-step="project"]')).toContainText("Its project: created");
-  await expect(box.locator('li[data-step="automation"]')).toContainText("started, not confirmed");
-  await expect(box.locator('li[data-step="first_run"]')).toContainText("not created yet");
-  await expect(box).toContainText("nothing is created twice");
+  await expect(box).toContainText("The setup of “Watch a price” is not finished");
+  await expect(box).toContainText("BattleLab was restarted during setup");
+  await expect(box.locator('li[data-state="done"]')).toHaveCount(2);
+  await expect(box.locator('li[data-state="started"]')).toContainText("Its schedule: started");
+  await expect(box.getByRole("link", { name: "Open its project" })).toBeVisible();
   await targetsAndOverflow(page, '[data-testid="workflow-page"]');
+  // A setup that will not finish can be given up, after reading what is kept. Cancel leaves it.
+  await page.getByTestId("workflow-discard").click();
+  const giveUp = page.getByTestId("workflow-discard-dialog");
+  await expect(giveUp).toContainText("Kept: its project, its folder and every file in it, and its prompt template");
+  await giveUp.getByRole("button", { name: "Cancel" }).click();
+  await expect(giveUp).toHaveCount(0);
+  expect(fake.requests.filter((r) => r.method === "DELETE")).toHaveLength(0);
   await page.getByTestId("workflow-continue").click();
-  await expect(page.getByTestId("workflow-page")).toHaveAttribute("data-status", "on");
-  await expect(page.getByTestId("workflow-unfinished")).toHaveCount(0);
+  // Finished: it is an automation now, and its page opens.
+  await expect(page).toHaveURL(new RegExp(`${automationPath(AID)}$`));
   expect(fake.requests.filter((r) => r.path.endsWith("/continue"))).toHaveLength(1);
 });
 
-test("a part changed elsewhere is named, and Confirm sends the digest of the lines shown (#2604)", async ({ page }) => {
-  const changed = workflow({
-    status: "needs_confirm",
-    next_run_at: null,
-    drift: {
-      part: "automation",
-      detail: "Its automation was edited in Workflows → Automations.",
-      missing: false,
-      confirm: true,
-      lines: ["Start a session: Claude Code (API), every day at 08:00.", "Permission bypass: ON — unattended, with tool prompts suppressed."],
-      scope_digest: "5c09e5c09e5c09e5c09e5c09e5c09e5c",
-    },
-  });
-  const fake = await setup(page, [changed]);
-  await page.goto(workflowPath(changed.id));
-  const drift = page.getByTestId("workflow-drift");
-  await expect(drift).toContainText("Its automation was edited in Workflows → Automations.");
-  await expect(drift).toContainText("New runs are paused until you confirm");
-  await expect(page.getByTestId("workflow-drift-lines")).toContainText("Permission bypass: ON");
-  await expect(page.getByTestId("workflow-run")).toBeDisabled();
-  // Its answers can't be changed over an edit it has not confirmed.
-  await expect(page.getByTestId("workflow-change-form")).toHaveCount(0);
+test("a set-up workflow's address opens its automation; a deleted automation is said, with the gallery (#2653)", async ({ page }) => {
+  const gone = workflow({ id: "aaaa000000000002", automation_id: null, status: "missing" });
+  await setup(page, [workflow(), gone]);
+  await page.goto(workflowPath(workflow().id));
+  await expect(page).toHaveURL(new RegExp(`${automationPath(AID)}$`));
+
+  await page.goto(workflowPath(gone.id));
+  const box = page.getByTestId("workflow-gone");
+  await expect(box).toContainText("Its automation was deleted");
+  await expect(box).toContainText("What it made is kept");
+  await expect(box.getByRole("link", { name: "Workflow gallery" })).toHaveAttribute("href", WORKFLOWS_PATH);
   await targetsAndOverflow(page, '[data-testid="workflow-page"]');
-  await page.getByTestId("workflow-confirm").click();
-  await expect(page.getByTestId("workflow-drift")).toHaveCount(0);
-  await expect(page.getByTestId("workflow-page")).toHaveAttribute("data-status", "on");
-  expect(fake.requests.find((r) => r.path.endsWith("/confirm"))!.body).toEqual({
-    scope_digest: "5c09e5c09e5c09e5c09e5c09e5c09e5c",
-  });
 });
 
-test("a first run that may have started is said plainly and is not started again by the page (#2604)", async ({ page }) => {
-  const fake = await setup(page, [workflow({ first_run: "uncertain" })]);
-  await page.goto(workflowPath("02cdbcc4017e08eb"));
-  const note = page.getByTestId("workflow-uncertain");
-  await expect(note).toContainText("The first run may have started");
-  await expect(note).toContainText("It was not started again");
-  await expect(note.getByRole("link", { name: "Open this workflow’s runs" })).toBeVisible();
-  await note.getByRole("button", { name: "Leave it" }).click();
-  await expect(note).toHaveCount(0);
-  expect(fake.requests.some((r) => r.path.endsWith("/run"))).toBe(false);
-});
-
-test("changing an answer shows what it will do, then saves with that digest; pause and resume (#2604)", async ({ page }) => {
+test("a workflow that cannot be read is an error with Retry, never \"not found\" (#2604)", async ({ page }) => {
   const fake = await setup(page, [workflow()]);
-  await page.goto(workflowPath("02cdbcc4017e08eb"));
-  const save = page.getByTestId("workflow-change-save");
-  await expect(save).toBeDisabled();
-  await page.getByTestId("wf-q-when-every").selectOption("hourly");
-  await expect(page.getByTestId("workflow-change-lines")).toContainText("Every 1 hours");
-  await save.click();
-  await expect(page.getByTestId("workflow-schedule")).toContainText("Every 1 h");
-  const patch = fake.requests.find((r) => r.method === "PATCH")!;
-  expect(patch.body).toMatchObject({ consent: true, answers: { when: "hourly", targets: ["gpu 5080"] } });
-  await expect(save).toBeDisabled();
-
-  await page.getByTestId("workflow-pause").click();
-  await expect(page.getByTestId("workflow-page")).toHaveAttribute("data-status", "paused");
-  await page.getByTestId("workflow-resume").click();
-  await expect(page.getByTestId("workflow-page")).toHaveAttribute("data-status", "on");
-});
-
-test("a workflow links its automation and its prompt template, and a form that no longer fits says where to change it (#2653)", async ({ page }) => {
-  const tid = "wf-0123456789abcdef";
-  await setup(page, [workflow({ template_id: tid, change_here: false })]);
-  await page.goto(workflowPath("02cdbcc4017e08eb"));
-  const blocks = page.getByTestId("workflow-blocks");
-  await expect(blocks.getByRole("link", { name: "Open prompt template" })).toHaveAttribute("href", `/templates/${tid}`);
-  await expect(blocks.getByRole("link", { name: "Open automation" })).toHaveAttribute(
-    "href",
-    "/mission/automations/7ffec9a6d0214521",
-  );
-  await expect(blocks).toContainText("waits for your approval before its next run");
-  // The form that would overwrite what was done in the automation's editor is not offered.
-  await expect(page.getByTestId("workflow-change-elsewhere")).toContainText("no longer fits this form");
-  await expect(page.getByTestId("workflow-change-save")).toHaveCount(0);
-  await targetsAndOverflow(page, '[data-testid="workflow-page"]');
-});
-
-test("a workflow set up before templates shows no blocks and keeps its Change form (#2653)", async ({ page }) => {
-  await setup(page, [workflow({ template_id: null })]);
-  await page.goto(workflowPath("02cdbcc4017e08eb"));
-  await expect(page.getByTestId("workflow-change-save")).toBeVisible();
-  await expect(page.getByTestId("workflow-blocks")).toHaveCount(0);
-});
-
-test("Remove says what goes and what stays, and leaves a running session alone (#2604)", async ({ page }) => {
-  const running = workflow({
-    latest: { run_id: "r1", at: Math.floor(Date.now() / 1000) - 60, result_class: "pending", reason: "", session_key: "claude-api:live", result: null },
-  });
-  const fake = await setup(page, [running]);
-  fake.activeSession = "claude-api:live";
-  await page.goto(workflowPath(running.id));
-  await page.getByTestId("workflow-remove").click();
-  const dialog = page.getByTestId("workflow-remove-dialog");
-  await expect(dialog).toContainText("Removed: its schedule and its instructions");
-  await expect(dialog).toContainText("Kept: its project, its folder and files, its sessions and its reports");
-  await expect(dialog.getByTestId("workflow-remove-running")).toContainText("Its session keeps running and is kept");
-  await page.getByTestId("workflow-remove-confirm").click();
-  await expect(page.getByTestId("workflows-empty")).toBeVisible();
-  expect(fake.requests.filter((r) => r.method === "DELETE")).toHaveLength(1);
-});
-
-test("an open page picks up a finished run and a change made elsewhere without navigation (#2604)", async ({ page }) => {
-  const running = workflow({
-    first_run: "started",
-    latest: { run_id: "r1", at: Math.floor(Date.now() / 1000) - 30, result_class: "pending", reason: "", session_key: "claude-api:first-run", result: null },
-  });
-  const fake = await setup(page, [running]);
-  await page.goto(WORKFLOWS_PATH);
-  const row = page.getByTestId("workflow-row");
-  await expect(row.getByTestId("workflow-result")).toContainText("A run is in progress.");
-  // The run finishes on the server; nobody touches the page.
-  const w = fake.workflows[0];
-  w.latest = { run_id: "r1", at: Math.floor(Date.now() / 1000) - 30, result_class: "ok", reason: "", session_key: "claude-api:first-run", result: { kind: "report", text: "3 prices checked, 1 dropped 12 percent." }, artifact: { id: "5449-5592-2107-4372", title: "Price watch" } };
-  await expect(row.getByTestId("workflow-result")).toContainText("1 dropped 12 percent", { timeout: 20_000 });
-  await expect(row.getByRole("link", { name: "Open report" })).toBeVisible();
-
-  await row.getByTestId("workflow-open").click();
-  await expect(page.getByTestId("workflow-result")).toContainText("1 dropped 12 percent");
-  // Paused elsewhere (its automation's own page): the open workflow says so by itself.
-  w.status = "paused";
-  w.next_run_at = null;
-  await expect(page.getByTestId("workflow-page")).toHaveAttribute("data-status", "paused", { timeout: 20_000 });
-  await expect(page.getByTestId("workflow-resume")).toBeVisible();
-});
-
-test("a run whose agent stopped with an error says so, with what the agent said (#2604)", async ({ page }) => {
-  const at = Math.floor(Date.now() / 1000) - 120;
-  const said = "You've hit your weekly limit · resets Dec 17, 1am (Europe/Bucharest)";
-  const failed = workflow({
-    id: "0004failed000000",
-    title: "Keep a report up to date",
-    // As the server sends it: the run is "ok" (its session was started), and still listed open.
-    latest: { run_id: "r1", at, result_class: "ok", reason: "session started and briefed", session_key: "claude-api:live", result: null, open: true, agent_error: said },
-  });
-  await setup(page, [failed]);
-  await page.goto(WORKFLOWS_PATH);
-  const row = page.locator(`[data-testid="workflow-row"][data-id="${failed.id}"]`);
-  await expect(row).toContainText("The last run made no report: its agent stopped with an error.");
-  await expect(row).toContainText(said);
-  await expect(row).not.toContainText("in progress");
-  await targetsAndOverflow(page, '[data-testid="workflows-page"]');
-
-  await page.goto(workflowPath(failed.id));
-  await expect(page.getByTestId("workflow-result")).toHaveAttribute("data-run", "failed");
-  await expect(page.getByTestId("workflow-result")).toContainText(said);
-  const help = page.getByTestId("workflow-failed-help");
-  await expect(help).toContainText("choose Run now");
-  expect(await contrast(help)).toBeGreaterThanOrEqual(4.5);
-  await targetsAndOverflow(page, '[data-testid="workflow-page"]');
-});
-
-test("a run that waits on a tool request, and one that was refused, say so with what to do (#2604)", async ({ page }) => {
-  const at = Math.floor(Date.now() / 1000) - 120;
-  const run = { run_id: "r1", at, result_class: "ok", reason: "session started and briefed", session_key: "claude-api:live", result: null, request_wait_minutes: 10 };
-  const asked = workflow({ id: "0001asked0000000", title: "Watch a price", latest: { ...run, open: true, request: "asked", request_at: at + 30 } });
-  const refused = workflow({ id: "0002refused00000", title: "Keep a report up to date", latest: { ...run, open: false, request: "refused", request_at: at + 90 } });
-  const working = workflow({ id: "0003working00000", title: "Watch another price", latest: { ...run, open: true, request: null } });
-  await setup(page, [asked, refused, working]);
-  await page.goto(WORKFLOWS_PATH);
-  const row = (id: string) => page.locator(`[data-testid="workflow-row"][data-id="${id}"]`);
-  await expect(row(asked.id)).toContainText("A run asked to use a tool and waits for your answer.");
-  await expect(row(refused.id)).toContainText("got no answer for 10 minutes and was refused");
-  // A run at work is said to be at work: its outcome is already "ok" while its session is open.
-  await expect(row(working.id)).toContainText("A run is in progress.");
-  await expect(row(working.id)).not.toContainText("finished without a report");
-  await targetsAndOverflow(page, '[data-testid="workflows-page"]');
-
-  await page.goto(workflowPath(asked.id));
-  await expect(page.getByTestId("workflow-result")).toHaveAttribute("data-run", "asked");
-  const help = page.getByTestId("workflow-request-help");
-  await expect(help).toContainText("Open the session to answer.");
-  await expect(help).toContainText("within 10 minutes is refused");
-  await expect(page.getByTestId("workflow-result").getByRole("link", { name: "Open session" })).toHaveAttribute("href", /\/s\/claude-api\/live$/);
-  expect(await contrast(help)).toBeGreaterThanOrEqual(4.5);
-  await targetsAndOverflow(page, '[data-testid="workflow-page"]');
-
-  await page.goto(workflowPath(refused.id));
-  await expect(page.getByTestId("workflow-result")).toHaveAttribute("data-run", "refused");
-  await expect(page.getByTestId("workflow-request-help")).toContainText("Choose Run now while you are here");
-  await expect(page.getByTestId("workflow-request-help")).toContainText("“always” answer");
-  await targetsAndOverflow(page, '[data-testid="workflow-page"]');
-});
-
-test("a failed read is an error with Retry, never the empty state (#2604)", async ({ page }) => {
-  const fake = await setup(page, [workflow()]);
-  fake.failList = 503;
-  await page.goto(WORKFLOWS_PATH);
-  await expect(page.getByTestId("workflows-error")).toContainText("Couldn’t load your workflows");
-  await expect(page.getByTestId("workflows-empty")).toHaveCount(0);
-  await page.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByTestId("workflow-row")).toHaveCount(1);
+  fake.failOne = 503;
+  await page.goto(workflowPath(workflow().id));
+  const error = page.getByTestId("workflow-error");
+  await expect(error).toContainText("Couldn’t load this");
+  await expect(error).toContainText("its schedule keeps running");
+  await error.getByRole("button", { name: "Retry" }).click();
+  await expect(page).toHaveURL(new RegExp(`${automationPath(AID)}$`));
 });
 
 for (const theme of ["dark", "light"] as const) {
-  test(`text meets AA on the list, the form and a workflow's notices — ${theme} (#2604)`, async ({ page }, info) => {
+  test(`text meets AA on the gallery, the form and an unfinished setup — ${theme} (#2604)`, async ({ page }, info) => {
     await page.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
-    const changed = workflow({
+    const partial = workflow({
       id: "aaaa000000000001",
-      title: "Keep a report up to date",
-      status: "changed",
-      drift: { part: "schedule", detail: "Its schedule was edited in Workflows → Automations.", missing: false, confirm: false, lines: ["Start a session: Claude Code (API)."], scope_digest: "d" },
+      state: "partial",
+      status: "setup_unfinished",
+      error: "BattleLab was restarted during setup",
+      automation_id: null,
+      parts: [
+        { step: "project", label: "Project", state: "done" },
+        { step: "automation", label: "Automation", state: "started" },
+      ],
     });
-    const ok = workflow({
-      latest: { run_id: "r", at: Math.floor(Date.now() / 1000) - 600, result_class: "ok", reason: "", session_key: "claude-api:done", result: { kind: "report", text: "3 prices checked, 1 dropped 12 percent." }, artifact: { id: "5449-5592-2107-4372", title: "Price watch" } },
-    });
-    await setup(page, [ok, changed]);
+    await setup(page, [partial]);
     const shot = async (name: string) => {
       await animationsSettled(page);
       await page.screenshot({ path: info.outputPath(`impl-${name}-${info.project.name}-${theme}.png`), fullPage: true });
@@ -655,17 +478,11 @@ for (const theme of ["dark", "light"] as const) {
         expect(await contrast(el), `${await el.textContent()}`).toBeGreaterThanOrEqual(4.5);
     };
 
-    await page.goto(WORKFLOWS_PATH);
-    await expect(page.getByTestId("workflow-row")).toHaveCount(2);
-    await aa(page.locator('[data-testid="workflow-status"], [data-testid="workflow-schedule"], [data-testid="workflow-result"], [data-testid="workflows-view-yours"], [data-testid="workflows-view-add"]'));
-    await aa(page.getByTestId("workflow-result").getByRole("link"));
-    await targetsAndOverflow(page, '[data-testid="workflows-page"]');
-    await shot("yours");
-
     await page.goto(WORKFLOWS_ADD_PATH);
     await expect(page.getByTestId("workflow-card")).toHaveCount(2);
-    await aa(page.locator('[data-testid="workflow-card"] h2, [data-testid="workflow-card"] p, [data-testid="workflow-card-ready"]'));
-    await shot("add");
+    await aa(page.locator('[data-testid="workflow-card"] h2, [data-testid="workflow-card"] p, [data-testid="workflow-card-ready"], [data-testid="workflow-card"] [role="listitem"] > span, [data-testid="workflow-card-sets-up"], [data-testid="workflow-card-in-use"], [data-testid="workflows-gallery-lede"], [data-testid="workflows-open-automations"]'));
+    await targetsAndOverflow(page, '[data-testid="workflows-page"]');
+    await shot("gallery");
 
     await page.goto(workflowSetupPath(PRICE.id));
     await fillPrice(page);
@@ -674,8 +491,19 @@ for (const theme of ["dark", "light"] as const) {
     await aa(page.locator('[data-testid="workflow-setup-form"] label, [data-testid="workflow-setup-form"] legend, [data-testid="workflow-setup-lines"] li, [data-testid="workflow-setup-advanced"]'));
     await shot("setup");
 
-    await page.goto(workflowPath(changed.id));
-    await aa(page.locator('[data-testid="workflow-drift"] strong, [data-testid="workflow-drift"] > span, [data-testid="workflow-drift-lines"] li'));
-    await shot("changed");
+    await page.goto(workflowPath(partial.id));
+    await aa(page.locator('[data-testid="workflow-unfinished"] strong, [data-testid="workflow-unfinished"] [role="status"] > span, [data-testid="workflow-unfinished"] li > span'));
+    await shot("unfinished");
   });
 }
+
+test("an unfinished setup can be discarded, and the gallery opens (#2653)", async ({ page }) => {
+  const partial = workflow({ state: "partial", status: "setup_unfinished", error: "the projects folder moved during setup", automation_id: null, parts: [] });
+  const fake = await setup(page, [partial]);
+  await page.goto(workflowPath(partial.id));
+  await page.getByTestId("workflow-discard").click();
+  await page.getByTestId("workflow-discard-confirm").click();
+  await expect(page).toHaveURL(new RegExp(`${WORKFLOWS_PATH}$`));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflow gallery");
+  expect(fake.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([`/${partial.id}`]);
+});

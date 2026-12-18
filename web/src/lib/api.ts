@@ -178,6 +178,7 @@ import type {
   Workflow,
   WorkflowAnswers,
   WorkflowChangePreview,
+  WorkflowTemplateMove,
   WorkflowDefinitions,
   WorkflowPreview,
   WorkflowRemoved,
@@ -4545,6 +4546,13 @@ export const api = {
     mutateJson<Workflow>("POST", `${workflowApiPath(id)}/confirm`, { scope_digest }),
   workflowAct: (id: string, act: "continue" | "pause" | "resume" | "run") =>
     mutateJson<Workflow>("POST", `${workflowApiPath(id)}/${act}`),
+  /** #2653: what moving an older setup's instruction text into a prompt template would do. Writes
+   *  nothing. `done`: it already is a template. A 409 `detail` says why there is nothing to move. */
+  previewWorkflowTemplate: (id: string) =>
+    mutateJson<WorkflowTemplateMove>("POST", `${workflowApiPath(id)}/template/preview`),
+  /** Do it, with the digest of the lines just read. The automation is changed with that consent. */
+  moveWorkflowTemplate: (id: string, bound_digest: string) =>
+    mutateJson<WorkflowTemplateMove>("POST", `${workflowApiPath(id)}/template`, { consent: true, bound_digest }),
   /** Its schedule goes; the project, folder, sessions and reports are kept. */
   removeWorkflow: (id: string) => mutateJson<WorkflowRemoved>("DELETE", workflowApiPath(id)),
   /** Run now. 202 with the run; a 409 `detail` says why it was refused. */

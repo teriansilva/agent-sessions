@@ -8,6 +8,7 @@ dispatch of a claimed run (`spawn`), so no agent is ever started.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import os
 import statistics
 import subprocess
@@ -1876,6 +1877,7 @@ def test_a_store_from_before_the_specialist_column_reads_every_install_as_withou
         store.get("nope")  # creates the store at the current schema
     con = sqlite3.connect(store.db_path())
     con.execute("ALTER TABLE workflows DROP COLUMN specialist")
+    con.execute("ALTER TABLE workflows DROP COLUMN migrated_at")
     con.execute(
         "INSERT INTO workflows (id, request_id, inputs_digest, definition_id, definition_digest,"
         " title, answers, instructions, engine, limits, state, root, folder, created_at,"
@@ -2117,7 +2119,9 @@ async def test_moving_the_text_into_a_template_keeps_the_message_word_for_word(w
     assert not automations.pins_drift(row["pins"], automations.compute_pins(row["config"]))
     assert row["made_from"]["item"] == definition and row["made_from"]["install"] == out["id"]
     wf = store.get(out["id"])
-    assert wf["instructions"] == "" and install.one(out["id"])["template_id"] == tid
+    # The record keeps its text (no column of the install log is emptied); what the automation
+    # sends says the template is in use.
+    assert wf["instructions"] and install.one(out["id"])["template_id"] == tid
     assert install.one(out["id"])["drift"] is None
     # Asked again: nothing left to do, and nothing is made twice.
     assert install.preview_move(out["id"]) == {"done": True, "template_id": tid}
@@ -2209,10 +2213,316 @@ async def test_a_crash_while_moving_is_finished_by_asking_again(world, monkeypat
     assert [t["id"] for t in tstore.list_templates()] == [tid]
     (row,) = _automations()
     assert row["config"]["action"]["message"]["template_id"] == tid and row["enabled"]
-    assert store.get(out["id"])["instructions"] == ""
+    assert store.get(out["id"])["instructions"]
 
 
 @pytest.mark.anyio
 async def test_an_install_that_is_a_template_already_has_nothing_to_move(world):
     out = await _install(run_now=False)
     assert install.preview_move(out["id"]) == {"done": True, "template_id": out["template_id"]}
+
+
+# ---- the hand-over to the automation (#2653 C) ---------------------------------------------------
+
+
+def _strip_limit_and_origin(aid: str) -> None:
+    """Make an automation look as a build before #2653 C left it: no limit of its own, no origin."""
+    import sqlite3
+
+    def drop(r):
+        policy = {k: v for k, v in r["config"]["policy"].items() if k != "max_run_minutes"}
+        return {"config": {**r["config"], "policy": policy}}
+
+    astore.mutate(aid, drop)
+    con = sqlite3.connect(astore.db_path())
+    con.execute("UPDATE automations SET made_from=NULL WHERE id=?", (aid,))
+    con.commit()
+    con.close()
+
+
+@pytest.mark.anyio
+async def test_the_hand_over_changes_nothing_the_automation_was_approved_for(world):
+    out = await _text_install(REPORT)
+    aid = out["automation_id"]
+    _strip_limit_and_origin(aid)
+    before = astore.get(aid)
+    assert install.migrate_records() == 1
+    row = astore.get(aid)
+    # Same message, same approval, still on: it keeps running without a gap.
+    assert row["config"]["action"] == before["config"]["action"]
+    assert row["config"]["trigger"] == before["config"]["trigger"]
+    assert row["consented_scope"] == before["consented_scope"] and row["pins"] == before["pins"]
+    assert row["enabled"] and not row["needs_reapproval"] and not row["paused"]
+    assert not automations.pins_drift(row["pins"], automations.compute_pins(row["config"]))
+    # Not an edit: a run that is starting checks the revision it began under, and would be
+    # stopped as "changed during the run" if the hand-over bumped it.
+    assert row["revision"] == before["revision"] and row["updated_at"] == before["updated_at"]
+    # What moved to it: the limit and where it came from.
+    assert row["config"]["policy"]["max_run_minutes"] == 45
+    assert row["made_from"]["item"] == REPORT and row["made_from"]["install"] == out["id"]
+    wf = store.get(out["id"])
+    assert wf["migrated_at"] and wf["state"] == "ready" and wf["instructions"]  # no row emptied
+    assert install.one(out["id"])["migrated"] is True
+    assert install.migrate_records() == 0  # once
+
+
+@pytest.mark.anyio
+async def test_the_hand_over_gives_no_limit_to_an_automation_that_keeps_its_session_open(world):
+    """Review 9951: such an automation is valid without a limit and unreadable with one."""
+    out = await _text_install(REPORT)
+    aid = out["automation_id"]
+    _strip_limit_and_origin(aid)
+    row = astore.get(aid)
+    kept_open = {**row["config"], "action": {**row["config"]["action"], "close_when_done": False}}
+    astore.mutate(aid, lambda _r: {"config": automations.validate_config(kept_open)})
+    assert astore.get(aid)["config"] is not None  # valid as the operator left it
+    assert install.migrate_records() == 1
+    after = astore.get(aid)
+    assert after["config"] is not None and not after["config"]["action"].get("close_when_done")
+    assert "max_run_minutes" not in after["config"]["policy"]
+    assert after["made_from"]["install"] == out["id"]
+
+
+@pytest.mark.anyio
+async def test_a_record_is_not_marked_over_settings_that_cannot_be_read(world, monkeypatch):
+    out = await _text_install(REPORT)
+    aid = out["automation_id"]
+    _strip_limit_and_origin(aid)
+    real, calls = astore.get, []
+
+    def get(a):
+        calls.append(a)
+        row = real(a)
+        return row if len(calls) == 1 else {**row, "config": None}
+
+    monkeypatch.setattr(astore, "get", get)
+    assert install.migrate_records() == 0
+    assert not store.get(out["id"])["migrated_at"]
+
+
+@pytest.mark.anyio
+async def test_an_edit_prepared_before_the_hand_over_does_not_erase_the_limit(world, monkeypatch):
+    """Review 9951: the hand-over bumps no revision, so a rename whose config was prepared
+    before it still commits. It carries the limit from the row as it is in its transaction."""
+    out = await _text_install(REPORT)
+    aid = out["automation_id"]
+    _strip_limit_and_origin(aid)
+    row = astore.get(aid)
+    real = aroutes._merged
+
+    def merged(current, body):
+        config = real(current, body)
+        assert install.migrate_records() == 1  # lands between the preparation and the commit
+        return config
+
+    monkeypatch.setattr(aroutes, "_merged", merged)
+    aroutes._patch(aid, {"revision": row["revision"], "name": "Renamed"})
+    after = astore.get(aid)
+    assert after["config"]["name"] == "Renamed"
+    assert after["config"]["policy"]["max_run_minutes"] == 45
+    assert install._run_limits([aid], store.by_automation()) == {aid: 45}
+
+
+@pytest.mark.anyio
+async def test_a_limit_the_operator_set_on_the_automation_is_not_replaced(world):
+    out = await _install(run_now=False)
+    _set_limit(out["automation_id"], 10)
+    assert install.migrate_records() == 1
+    assert astore.get(out["automation_id"])["config"]["policy"]["max_run_minutes"] == 10
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("point", ["migrate:limit", "migrate:origin"])
+async def test_a_stop_in_the_middle_of_the_hand_over_repeats_it_and_loses_no_limit(
+    world, monkeypatch, point
+):
+    out = await _text_install()
+    aid = out["automation_id"]
+    _strip_limit_and_origin(aid)
+
+    def crash(name):
+        if name == point:
+            raise _Crash()
+
+    monkeypatch.setattr(install, "_crash_point", crash)
+    with pytest.raises(_Crash):
+        install.migrate_records()
+    # Not marked yet, and the limit is already on the automation: the sweep never loses it.
+    assert not store.get(out["id"])["migrated_at"]
+    assert astore.get(aid)["config"]["policy"]["max_run_minutes"] == 30
+    monkeypatch.setattr(install, "_crash_point", lambda _n: None)
+    assert install.migrate_records() == 1
+    assert astore.get(aid)["made_from"]["install"] == out["id"]
+
+
+@pytest.mark.anyio
+async def test_an_unfinished_or_orphaned_install_is_not_handed_over(world, monkeypatch):
+    def crash(name):
+        if name == "automation:created":
+            raise _Crash()
+
+    monkeypatch.setattr(install, "_crash_point", crash)
+    with pytest.raises(_Crash):
+        await _install(run_now=False)
+    monkeypatch.setattr(install, "_crash_point", lambda _n: None)
+    gone = await _install(rid="req-00000002", run_now=False)
+    row = astore.get(gone["automation_id"])
+    aroutes._simple(row["id"], "disable")
+    aroutes._delete(row["id"], astore.get(row["id"])["revision"])
+    assert install.migrate_records() == 0
+    assert [bool(w["migrated_at"]) for w in store.list_installed()] == [False, False]
+
+
+@pytest.mark.anyio
+async def test_a_handed_over_record_refuses_every_change_and_says_where_to_make_it(world):
+    out = await _install(run_now=False)
+    assert install.migrate_records() == 1
+    wid, aid = out["id"], out["automation_id"]
+    before = astore.get(aid)
+    calls = {
+        "change": lambda: install.change(wid, {"answers": {"targets": ["x"]}, "consent": True}),
+        "preview": lambda: install.preview_change(wid, {"answers": {"targets": ["x"]}}),
+        "confirm": lambda: install.confirm(wid, {"scope_digest": "x"}),
+        "pause": lambda: install.simple(wid, "pause"),
+        "resume": lambda: install.simple(wid, "resume"),
+        "remove": lambda: install.remove(wid),
+    }
+    for name, call in calls.items():
+        with pytest.raises(install.WorkflowError) as e:
+            call()
+        assert e.value.status == 409 and e.value.extra == {
+            "automation_id": aid,
+            "migrated": True,
+        }, name
+        assert "ordinary automation now" in str(e.value)
+    with pytest.raises(install.WorkflowError) as e:
+        await install.run(wid, None)
+    assert e.value.status == 409 and e.value.extra["migrated"] is True
+    assert astore.get(aid) == before and world["spawned"] == []
+    # The reads still answer, and say where it went.
+    assert install.one(wid)["migrated"] and install.one(wid)["automation_id"] == aid
+    assert install.list_all()["workflows"][0]["migrated"] is True
+
+
+@pytest.mark.anyio
+async def test_a_handed_over_text_install_can_still_move_its_text_into_a_template(world):
+    out = await _text_install()
+    assert install.migrate_records() == 1
+    pv = install.preview_move(out["id"])
+    install.move(out["id"], {"consent": True, "bound_digest": pv["bound_digest"]})
+    row = astore.get(out["automation_id"])
+    assert row["config"]["action"]["message"]["template_id"] == install.template_id(out["id"])
+    assert row["enabled"] and not row["needs_reapproval"]
+    assert row["config"]["policy"]["max_run_minutes"] == 30  # the move kept the limit
+
+
+def test_a_store_from_before_the_hand_over_column_reads_every_install_as_not_handed_over():
+    import sqlite3
+
+    with pytest.raises(store.NotFound):
+        store.get("nope")
+    con = sqlite3.connect(store.db_path())
+    con.execute("ALTER TABLE workflows DROP COLUMN migrated_at")
+    con.execute(
+        "INSERT INTO workflows (id, request_id, inputs_digest, definition_id, definition_digest,"
+        " title, answers, instructions, engine, limits, state, root, folder, automation_id,"
+        " created_at, updated_at) VALUES ('w1','r1','d','x','d','X','{}','','e','{}','ready','',"
+        "'/f','a1',1,1)"
+    )
+    con.execute("PRAGMA user_version=3")
+    con.commit()
+    con.close()
+    store.reset_schema_cache_for_test()
+    assert store.get("w1")["migrated_at"] is None
+    assert [w["id"] for w in store.unmigrated()] == ["w1"]
+
+
+@pytest.mark.anyio
+async def test_a_limit_removed_on_the_automation_after_the_hand_over_is_removed(world):
+    """Before the hand-over the record's limit still applies to an automation without one; after
+    it the automation is the truth, so an explicit null there means no limit."""
+    out = await _text_install(REPORT)
+    aid = out["automation_id"]
+    _strip_limit_and_origin(aid)
+    wfs = store.by_automation()
+    assert install._run_limits([aid], wfs) == {aid: 45}
+    assert install.migrate_records() == 1
+    assert install._run_limits([aid], store.by_automation()) == {aid: 45}
+    _set_limit(aid, None)
+    assert "max_run_minutes" not in astore.get(aid)["config"]["policy"]
+    assert install._run_limits([aid], store.by_automation()) == {}
+    assert install.migrate_records() == 0  # and it is not copied back
+
+
+@pytest.mark.anyio
+async def test_handed_over_records_do_not_count_against_the_number_of_setups(world, monkeypatch):
+    monkeypatch.setattr(store, "WORKFLOWS_MAX", 1)
+    await _install(rid="req-cap-0001", run_now=False)
+    with pytest.raises(install.WorkflowError, match="at most 1"):
+        await _install(rid="req-cap-0002", run_now=False)
+    assert install.migrate_records() == 1
+    second = await _install(rid="req-cap-0003", run_now=False)
+    assert second["state"] == "ready"
+
+
+@pytest.mark.anyio
+async def test_one_record_that_cannot_be_handed_over_does_not_hold_up_the_next(world, monkeypatch):
+    first = await _install(rid="req-hold-001", run_now=False)
+    second = await _install(rid="req-hold-002", definition=REPORT, run_now=False)
+    real = astore.set_made_from
+
+    def flaky(aid, made_from):
+        if aid == first["automation_id"]:
+            raise RuntimeError("not a store error")
+        return real(aid, made_from)
+
+    monkeypatch.setattr(astore, "set_made_from", flaky)
+    assert install.migrate_records() == 1
+    assert store.get(second["id"])["migrated_at"] and not store.get(first["id"])["migrated_at"]
+    monkeypatch.setattr(astore, "set_made_from", real)
+    assert install.migrate_records() == 1
+
+
+@pytest.mark.anyio
+async def test_an_automation_that_cannot_be_read_right_now_is_not_called_deleted(
+    world, monkeypatch
+):
+    out = await _install(run_now=False)
+
+    def busy(aid):
+        raise astore.StoreError("the automations store is busy", status=503)
+
+    monkeypatch.setattr(astore, "get", busy)
+    with pytest.raises(install.WorkflowError) as e:
+        install.one(out["id"])
+    assert e.value.status == 503 and "right now" in str(e.value)
+
+
+@pytest.mark.anyio
+async def test_a_template_is_kept_while_an_automation_cannot_be_read(world, monkeypatch):
+    out = await _install(run_now=False)
+    row = astore.get(out["automation_id"])
+    real = astore._row
+    monkeypatch.setattr(astore, "_row", lambda r: {**real(r), "config": None})
+    got = aroutes._drop_own_template(row)
+    assert got["template"] == "kept" and "could not be read" in got["template_reason"]
+    assert tstore.get_template(install.template_id(out["id"]))
+
+
+@pytest.mark.anyio
+async def test_a_question_todays_item_no_longer_asks_keeps_its_answer_in_the_move(
+    world, monkeypatch
+):
+    """The values come from the record's own answers, slot by slot, and the message that comes
+    out is compared with the one sent now: the promise is the same text."""
+    out = await _text_install(REPORT, answers={"topic": "Heat pumps", "focus": "prices in 2027"})
+    before = astore.get(out["automation_id"])["config"]["action"]["message"]["text"]
+    assert "prices in 2027" in before
+    real = manifest.get(REPORT)
+    kept = tuple(q for q in real.questions if q.name != "focus")
+    slim = dataclasses.replace(real, questions=kept)
+    monkeypatch.setattr(manifest, "get", lambda _id: slim)
+    pv = install.preview_move(out["id"])
+    install.move(out["id"], {"consent": True, "bound_digest": pv["bound_digest"]})
+    (row,) = _automations()
+    assert automations.message_preview(row["config"]) == before.rstrip("\n")

@@ -24,6 +24,7 @@ import {
 } from "../components/automations/AutomationBits";
 import { useAutomations, useNowS } from "../components/automations/useAutomations";
 import { BuildingBlocks } from "../components/automations/BuildingBlocks";
+import { MoveToTemplate } from "../components/automations/MoveToTemplate";
 import { LedgerPanel } from "../components/automations/LedgerPanel";
 import { useEnableFlow } from "../components/automations/useEnableFlow";
 import { SharedWebhookPanel } from "../components/webhooks/WebhookBits";
@@ -57,7 +58,7 @@ export const RUN_POLL_SLOW_MS = 30_000;
 function stepTone(step: string): Tone {
   if (["ok", "briefed", "started", "launched", "bound", "mission_created", "dispatched"].includes(step))
     return "up";
-  if (step === "failed" || step === "refused" || step === "partial") return "down";
+  if (step === "failed" || step === "refused" || step === "partial" || step === "brief_failed") return "down";
   if (step === "interrupted" || step === "review") return "degraded";
   return "idle";
 }
@@ -341,6 +342,7 @@ function RunsPage({ id }: { id: string }) {
                   A run is stopped after {a.policy.max_run_minutes} minutes.
                 </p>
               )}
+              <MoveToTemplate automation={a} onMoved={() => void reload()} />
             </div>
           )}
 

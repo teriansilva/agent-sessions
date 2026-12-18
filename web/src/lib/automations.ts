@@ -532,6 +532,10 @@ const STEP_WORDS: Record<string, string> = {
   review: "Waiting for your review",
   stopped: "Stopped",
   partial: "Typed, not sent",
+  // #2651: the brief's turn ended in an error (a usage limit, a lost sign-in); its detail is what
+  // the agent said. Shown here since a set-up workflow's page is its automation's (#2653).
+  brief_failed: "Its agent stopped with an error",
+  brief_failed_noticed: "Announced on the bell",
 };
 
 export function stepWords(step: string): string {
@@ -2008,7 +2012,10 @@ export function duplicateBody(a: Automation): AutomationConfig | null {
     name: `${a.name} (copy)`.slice(0, 80),
     trigger,
     action: a.action,
-    policy: a.policy,
+    // A copy is not a gallery setup: the run limit that came with one does not go along (#2653).
+    policy: Object.fromEntries(
+      Object.entries(a.policy).filter(([k]) => k !== "max_run_minutes"),
+    ) as Automation["policy"] & object,
   };
 }
 

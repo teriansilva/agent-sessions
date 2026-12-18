@@ -173,6 +173,16 @@ export interface Workflow {
   in_progress?: boolean;
 }
 
+/** `POST /api/workflows/{id}/template[/preview]` (#2653): moving an older setup's text into a
+ *  prompt template. `lines` are what the automation would do afterwards, in the server's words. */
+export interface WorkflowTemplateMove {
+  done: boolean;
+  lines?: string[];
+  bound_digest?: string;
+  template_id?: string;
+  automation_id?: string;
+}
+
 export interface WorkflowChangePreview {
   answers: WorkflowAnswers;
   lines: string[];

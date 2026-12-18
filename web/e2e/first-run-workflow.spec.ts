@@ -9,12 +9,12 @@
  *  and what the page SENT is asserted. */
 import { expect, test, type Page } from "@playwright/test";
 
-import { DASHBOARD_PATH, WORKFLOWS_PATH } from "../src/lib/routes";
+import { DASHBOARD_PATH, automationPath } from "../src/lib/routes";
 import { MORE_SETUP } from "../src/routes/onboardingSteps";
 import { meetsAA, targetsAndOverflow } from "./measure";
 import { animationsSettled } from "./nightjarShell";
 import { mockRoster } from "./roster";
-import { NEEDS, REPORT, mockWorkflows, type WorkflowFake } from "./workflows";
+import { NEEDS, REPORT, WF_AUTOMATION_ID, mockWorkflows, type WorkflowFake } from "./workflows";
 
 const NOOP_WS = `window.WebSocket = class { constructor(){ this.readyState = 0 } send(){} close(){} addEventListener(){} removeEventListener(){} };`;
 const PANE = '[data-testid="setup-pane"]';
@@ -146,10 +146,9 @@ test("a fresh install reaches a running first workflow in four steps, without th
   expect(app.prefs).toEqual([]);
   await dialog.getByTestId("workflow-setup-confirm").click();
 
-  // The workflow's own page, with the first run it started.
-  await expect(page).toHaveURL(new RegExp(`${WORKFLOWS_PATH}/[0-9a-f]+c0ffee`));
+  // The automation it set up: that page is where it is watched (#2653).
+  await expect(page).toHaveURL(new RegExp(`${automationPath(WF_AUTOMATION_ID)}$`));
   await expect(dialog).toBeHidden();
-  await expect(page.getByTestId("workflow-page")).toContainText(REPORT.title);
 
   const installs = app.fake.requests.filter((r) => r.method === "POST" && r.path === "");
   expect(installs).toHaveLength(1);
@@ -163,7 +162,11 @@ test("a fresh install reaches a running first workflow in four steps, without th
   // Setup is recorded as done exactly once; no analytics decision was invented.
   expect(app.prefs.filter((p) => p.onboarded === true)).toHaveLength(1);
   expect(app.prefs.some((p) => "analytics_consent" in p)).toBe(false);
-  expect(app.visited.filter((p) => /^\/(library|templates|mission\/automations)/.test(p))).toEqual([]);
+  // Nothing on the way went through the Library or the automation editor. Where it ends is the
+  // page of the automation it set up (#2653): that is where a set-up workflow is watched.
+  expect(app.visited.filter((p) => /^\/(library|templates|mission\/automations)/.test(p))).toEqual([
+    automationPath(WF_AUTOMATION_ID),
+  ]);
 });
 
 test("the analytics choice is saved only when one is picked (#2624)", async ({ page }) => {
@@ -227,7 +230,7 @@ test("a missing folder only the preview found is fixed in place, and the form co
   await expect(dialog.getByTestId("workflow-setup-confirm")).toBeEnabled();
   expect(app.prefs).toEqual([{ project_roots: [`${HOME}/BattleLab`] }]);
   await dialog.getByTestId("workflow-setup-confirm").click();
-  await expect(page).toHaveURL(new RegExp(`${WORKFLOWS_PATH}/[0-9a-f]+c0ffee`));
+  await expect(page).toHaveURL(new RegExp(`${automationPath(WF_AUTOMATION_ID)}$`));
   expect(app.fake.workflows).toHaveLength(1);
 });
 
@@ -277,7 +280,7 @@ test("an install whose answer was lost is rejoined, not repeated, after leaving 
   await dialog.getByTestId("workflow-setup-back").click();
   await expect(dialog.getByTestId("workflow-card")).toHaveCount(2);
   await fill();
-  await expect(page).toHaveURL(new RegExp(`${WORKFLOWS_PATH}/[0-9a-f]+c0ffee`));
+  await expect(page).toHaveURL(new RegExp(`${automationPath(WF_AUTOMATION_ID)}$`));
 
   const installs = app.fake.requests.filter((r) => r.method === "POST" && r.path === "");
   expect(installs).toHaveLength(2);

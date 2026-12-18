@@ -19,6 +19,7 @@ import {
   outcomeWord,
   runNowBlock,
   stateWord,
+  stepWords,
   stripWords,
   triggerWords,
   widenedLine,
@@ -219,6 +220,9 @@ describe("the editor's form ↔ the API body", () => {
 
   test("a duplicate is a copy under a new name; a spent once becomes manual", () => {
     expect(duplicateBody(auto())?.name).toBe("Nightly audit (copy)");
+    // A run limit came with a gallery setup; a copy is not one (#2653).
+    const limited = auto({ policy: { ...auto().policy!, max_run_minutes: 30 } });
+    expect(duplicateBody(limited)?.policy).toEqual(auto().policy);
     const spent = auto({ trigger: { kind: "once", at: "2020-01-01T00:00", tz: "UTC" }, next_run: null });
     expect(duplicateBody(spent)?.trigger).toEqual({ kind: "manual" });
     expect(duplicateBody(auto({ action: null }))).toBeNull();
@@ -313,4 +317,9 @@ describe("the merged API's extra words", () => {
     expect(outcomeWord("stopped")).toEqual({ word: "Stopped", tone: "idle" });
     expect(outcomeWord("partial").tone).toBe("down");
   });
+});
+
+test("a failed brief reads as words on the automation's run timeline (#2651, #2653)", () => {
+  expect(stepWords("brief_failed")).toBe("Its agent stopped with an error");
+  expect(stepWords("brief_failed_noticed")).toBe("Announced on the bell");
 });

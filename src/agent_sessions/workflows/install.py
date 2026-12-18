@@ -1552,7 +1552,12 @@ def _public(
         "project_id": wf["project_id"],
         "automation_id": wf["automation_id"] if row is not None else None,
         # The prompt template its instructions are (#2653); null for an install from before.
-        "template_id": template_id(wf["id"]) if _uses_template(wf) else None,
+        "template_id": template_id(wf["id"])
+        if _uses_template(wf) or _sends_template(wf, row)
+        else None,
+        # #2653 C: handed over to its automation. A page then opens the automation, and every
+        # change through this record is refused with where to make it instead.
+        "migrated": bool(wf.get("migrated_at")),
         "folder": wf["folder"],
         # Where its own files are when it shares its folder (relative to it); null otherwise.
         "files": _files_of(wf) or None,
@@ -1580,6 +1585,14 @@ def _public(
         out["parts"] = _parts(wf, store.steps(wf["id"]))
         out["in_progress"] = wf["state"] == "installing" and _held(wf["id"])
     return out
+
+
+def _sends_template(wf: dict, row: dict | None) -> bool:
+    """Whether the automation sends this install's own prompt template: true for an older
+    install after its text was moved into one, whose record still keeps the text."""
+    action = ((row or {}).get("config") or {}).get("action") or {}
+    message = action.get("message") if isinstance(action, dict) else None
+    return isinstance(message, dict) and message.get("template_id") == template_id(wf["id"])
 
 
 def _artifacts_by_session(keys: list[str]) -> dict[str, dict]:
@@ -1641,8 +1654,13 @@ def one(wid: str) -> dict:
     wf = store.get(wid)
     row = None
     if wf["automation_id"]:
-        with contextlib.suppress(automations_store.StoreError):
+        try:
             row = automations_store.get(wf["automation_id"])
+        except automations_store.NotFound:
+            row = None  # deleted: the one case the page says so
+        except automations_store.StoreError as e:
+            # Not readable right now is not "deleted": the page shows an error with Retry.
+            raise WorkflowError("its automation can’t be read right now", e.status) from None
     run = automations_store.last_run(row["id"]) if row else None
     keys = [run["session_key"]] if run and run["session_key"] else []
     return _public(
@@ -1767,6 +1785,7 @@ def _proposal(config: dict, built: dict) -> dict:
 
 def _change(wid: str, body: dict) -> dict:
     wf, row, defn = _ready(wid)
+    _not_migrated(wf)
     if _uses_template(wf) and _answers_now(wf, row, defn) is None:
         # The automation is the truth (#2653). This form could only overwrite what was done there.
         raise WorkflowError(EDIT_THERE, 409)
@@ -1834,6 +1853,63 @@ def change(wid: str, body: dict) -> dict:
         config_digest=_config_digest(new),
     )
     return one(wid)
+
+
+# ---- the hand-over: an install's automation becomes the only thing a page reads (#2653 C) --------
+
+
+def gone_to(wf: dict) -> str:
+    return (
+        f"“{wf['title']}” is an ordinary automation now: change, pause, run or delete it on "
+        "its own page under Workflows → Automations"
+    )
+
+
+def _not_migrated(wf: dict) -> None:
+    """Refuse a change through the install record once its automation took over. The automation
+    is the truth then, and a write from here could only overwrite what was done in its editor."""
+    if wf.get("migrated_at"):
+        raise WorkflowError(gone_to(wf), 409, automation_id=wf["automation_id"], migrated=True)
+
+
+def migrate_records() -> int:
+    """Hand every ready install over to its automation. Returns how many this call handed over.
+
+    Per install, in this order, each step safe to repeat:
+
+    1. the run's time limit is copied to the automation (`policy.max_run_minutes`) when it has
+       none and its action is one the limit is enforced for (an automation since edited to keep
+       its session open stays as it is: the limit never applied to it). Before anything is
+       marked, so a stop between the steps repeats the copy and the limit is never lost;
+    2. the automation is told where it came from (`made_from`, written only when empty);
+    3. the record is marked.
+
+    Nothing the automation was approved for changes: the limit and the origin are outside the
+    consent scope, so it keeps running on its approved message without a gap. An install whose
+    automation is gone or unreadable is left exactly as it is. No row is removed. Blocking."""
+    done = 0
+    for wf in store.unmigrated():
+        aid = wf["automation_id"]
+        try:
+            row = automations_store.get(aid)
+            if row["config"] is None:
+                continue
+            minutes = (wf["limits"] or {}).get("max_run_minutes")
+            if isinstance(minutes, int) and not isinstance(minutes, bool):
+                # Written without a revision bump: a run that is starting right now checks its
+                # automation's revision, and this is not an edit of anything it was approved for.
+                automations_store.set_run_limit(aid, minutes)
+            _crash_point("migrate:limit")
+            automations_store.set_made_from(aid, _made_from(wf))
+            _crash_point("migrate:origin")
+            after = automations_store.get(aid)
+            if after["config"] is None:
+                continue  # never marked over settings that can't be read
+            store.update(wf["id"], config_digest=_config_digest(after))
+            done += 1 if store.mark_migrated(wf["id"]) else 0
+        except Exception:  # noqa: BLE001, S112 — one record that can't be handed over never
+            continue  # holds up the others; the next pass tries it again, and nothing is half done
+    return done
 
 
 # ---- an older install's text becomes a prompt template (#2653 C) --------------------------------
@@ -1972,13 +2048,13 @@ def move(wid: str, body: dict) -> dict:
             raise WorkflowError(str(e), getattr(e, "status", 400)) from None
         row = automations_store.get(row["id"])
     if not _uses_template(wf):
-        # The record keeps no text from here on: the template is the only copy.
+        # The record keeps its text: it is the install log, and no column of it is emptied. The
+        # automation's message says which of the two it sends.
         store.skip(wid, "template")
         store.done(wid, "template", tid)
         scope = model.scope_of(row["config"], model.compute_pins(row["config"]))
         store.update(
             wid,
-            instructions="",
             scope_digest=_routes().scope_digest(scope),
             config_digest=_config_digest(row),
         )
@@ -1990,6 +2066,7 @@ def confirm(wid: str, body: dict) -> dict:
     """Accept the automation as it is now. When a re-approval is waiting, this is the consent to
     the scope the workflow page just showed, given through the automation's own enable path."""
     wf, row, _defn = _ready(wid)
+    _not_migrated(wf)
     r = _routes()
     try:
         scope = model.scope_of(row["config"], model.compute_pins(row["config"]))
@@ -2015,7 +2092,8 @@ def confirm(wid: str, body: dict) -> dict:
 def simple(wid: str, verb: str) -> dict:
     if verb not in ("pause", "resume"):
         raise ValueError(f"unknown workflow verb {verb!r}")  # a bug
-    _wf, row, _defn = _ready(wid)
+    wf, row, _defn = _ready(wid)
+    _not_migrated(wf)
     try:
         _routes()._simple(row["id"], verb)
     except (model.AutomationError, automations_store.StoreError) as e:
@@ -2024,7 +2102,8 @@ def simple(wid: str, verb: str) -> dict:
 
 
 async def run(wid: str, registry) -> dict:
-    _wf, row, _defn = await asyncio.to_thread(_ready, wid)
+    wf, row, _defn = await asyncio.to_thread(_ready, wid)
+    _not_migrated(wf)
     try:
         await automation_runner.run_now(row["id"], registry=registry)
     except automation_runner.RunRefused as e:
@@ -2050,6 +2129,7 @@ def remove(wid: str) -> dict:
     wf = store.get(wid)
     if wf["state"] == "removed":
         return {"removed": True, "kept": {"project_id": wf["project_id"], "folder": wf["folder"]}}
+    _not_migrated(wf)
     fd = _try_lock(wid)
     if fd is None:
         raise WorkflowError("this workflow's setup is still running; try again in a moment", 409)
@@ -2137,8 +2217,10 @@ def _run_limits(aids: list[str], wfs: dict[str, dict]) -> dict[str, int]:
         with contextlib.suppress(automations_store.StoreError):
             config = automations_store.get(aid)["config"] or {}
             minutes = (config.get("policy") or {}).get("max_run_minutes")
-        if minutes is None and aid in wfs:
-            minutes = wfs[aid]["limits"]["max_run_minutes"]
+        if minutes is None and aid in wfs and not wfs[aid].get("migrated_at"):
+            # Only until the record is handed over. After that the automation is the truth, so
+            # a limit the operator removed there is removed.
+            minutes = (wfs[aid]["limits"] or {}).get("max_run_minutes")
         if isinstance(minutes, int) and minutes > 0:
             out[aid] = minutes
     return out
@@ -2200,6 +2282,10 @@ async def _stop_session(session_key: str) -> dict:
 
 async def run_sweep() -> None:
     while True:
+        # Before the first wait and on every pass (#2653 C): a ready install is handed over to
+        # its automation. One small read when there is nothing left to hand over.
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(migrate_records)
         await asyncio.sleep(SWEEP_EVERY_S)
         with contextlib.suppress(Exception):
             await sweep_once()

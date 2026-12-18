@@ -43,7 +43,7 @@ import { mockAutomations } from "./automations";
 import { animationsSettled } from "./nightjarShell";
 import { mockRoster } from "./roster";
 import { TOUCH_FLOOR } from "./touchTarget";
-import { mockWorkflows, workflow } from "./workflows";
+import { WF_AUTOMATION_ID, mockWorkflows, workflow } from "./workflows";
 
 const NOW = Math.floor(Date.now() / 1000);
 const WF = workflow({ title: "Watch a price" });
@@ -398,7 +398,6 @@ test("Automations | Webhooks, Templates | Variables and Playbooks' Mission plans
 const OLD_ADDRESSES: [string, string, "workflows" | "library", string, boolean][] = [
   // path, what is on the page, the lit section, the menu entry that says "page", is it the section's own page
   [WORKFLOWS_PATH, '[data-testid="workflows-page"]', "workflows", "Workflows", true],
-  [workflowPath(String(WF.id)), '[data-testid="workflow-page"]', "workflows", "Workflows", true],
   [ARTIFACTS_PATH, '[data-testid="artifacts-page"]', "library", "Reports", false],
   [artifactPath(RUN_ID), ".hud-topbar", "library", "Reports", false],
   [ARTIFACT_REPOS_PATH, '[data-testid="artifact-repos-page"]', "library", "Reports", false],
@@ -485,10 +484,9 @@ test("Reports: the source filter asks the server, and a workflow's report names 
     await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
   ).toBeLessThanOrEqual(0);
 
-  // The link goes to the workflow, which lights Workflows.
+  // The link goes to what the workflow set up: its automation (#2653).
   await link.click();
-  await expect(page).toHaveURL(new RegExp(`${workflowPath(String(WF.id))}$`));
-  await expect(page.getByTestId("workflow-page")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${automationPath(WF_AUTOMATION_ID)}$`));
 
   // A bookmarked filter opens filtered.
   await page.goto(`${ARTIFACTS_PATH}?source=workflow`);

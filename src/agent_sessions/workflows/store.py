@@ -28,7 +28,7 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 #: At most this many installed (not removed) workflows. The automation store's own cap (200
 #: automations) is the harder bound; this keeps the list one screenful of queries.
 WORKFLOWS_MAX = 100
@@ -104,6 +104,11 @@ _SCHEMA_V2 = (
 #: the operator read at the confirmation decides it, so a retry never adds a specialist to an
 #: install that was confirmed without one (every install begun before this column is "none").
 _SCHEMA_V3 = ("ALTER TABLE workflows ADD COLUMN specialist TEXT NOT NULL DEFAULT ''",)
+
+
+#: v4 (#2653 C): when a ready install was handed over to its automation. From then on the
+#: automation is the only thing a page reads or changes; the row stays as the install log.
+_SCHEMA_V4 = ("ALTER TABLE workflows ADD COLUMN migrated_at REAL",)
 
 
 class StoreError(RuntimeError):
@@ -196,6 +201,9 @@ def _migrate(p: Path) -> None:
                     con.execute(stmt)
             if version < 3:
                 for stmt in _SCHEMA_V3:
+                    con.execute(stmt)
+            if version < 4:
+                for stmt in _SCHEMA_V4:
                     con.execute(stmt)
             if version < SCHEMA_VERSION:
                 con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -331,7 +339,11 @@ def begin(row: dict, *, now: float | None = None) -> tuple[dict, bool]:
                     status=409,
                 )
             return _row(got), False
-        n = con.execute("SELECT COUNT(*) FROM workflows WHERE state != 'removed'").fetchone()[0]
+        # A record handed over to its automation (#2653) is a log entry, not an open workflow:
+        # it can no longer be removed here, so it must not count against the limit for good.
+        n = con.execute(
+            "SELECT COUNT(*) FROM workflows WHERE state != 'removed' AND migrated_at IS NULL"
+        ).fetchone()[0]
         if n >= WORKFLOWS_MAX:
             raise StoreError(f"at most {WORKFLOWS_MAX} workflows", status=409)
         con.execute(
@@ -394,6 +406,27 @@ def update(wid: str, *, now: float | None = None, **fields) -> dict:
             (*fields.values(), ts, wid),
         )
         return _get(con, wid)
+
+
+def unmigrated() -> list[dict]:
+    """Every ready install not yet handed over to its automation, oldest first (#2653 C)."""
+    with _read() as con:
+        rows = con.execute(
+            "SELECT * FROM workflows WHERE state='ready' AND migrated_at IS NULL "
+            "AND automation_id IS NOT NULL ORDER BY created_at, id"
+        ).fetchall()
+        return [_row(r) for r in rows]
+
+
+def mark_migrated(wid: str, *, now: float | None = None) -> bool:
+    """Record the hand-over, once. True when this call wrote it. No row is removed or emptied."""
+    ts = time.time() if now is None else now
+    with _tx() as con:
+        cur = con.execute(
+            "UPDATE workflows SET migrated_at=?, updated_at=? WHERE id=? AND migrated_at IS NULL",
+            (ts, ts, wid),
+        )
+        return cur.rowcount == 1
 
 
 # ---- the install journal ------------------------------------------------------------------------

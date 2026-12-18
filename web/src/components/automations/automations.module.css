@@ -1382,3 +1382,19 @@ textarea.control {
   flex: none;
   accent-color: var(--hud);
 }
+
+/* The lines a move into a prompt template is approved with (#2653): the server's words, and the
+   message can be long, so the list scrolls inside the dialog. */
+.moveLines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 40vh;
+  margin: 0;
+  padding: 0 0 0 18px;
+  overflow-y: auto;
+  font-size: var(--fs-row);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

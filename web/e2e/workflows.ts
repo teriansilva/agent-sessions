@@ -112,6 +112,9 @@ export interface FakeWorkflow extends Json {
   answers: Json;
 }
 
+/** The automation every faked setup makes: the address a set-up workflow forwards to (#2653). */
+export const WF_AUTOMATION_ID = "7ffec9a6d0214521";
+
 export function workflow(over: Json = {}): FakeWorkflow {
   const now = Math.floor(Date.now() / 1000);
   return {
@@ -123,7 +126,7 @@ export function workflow(over: Json = {}): FakeWorkflow {
     error: "",
     engine: "claude-api",
     project_id: "p-e100413e",
-    automation_id: "7ffec9a6d0214521",
+    automation_id: WF_AUTOMATION_ID,
     folder: "/home/operator/projects/watch-a-price-02cdbcc4",
     trigger: { kind: "schedule", cadence: { kind: "daily", time: "08:00" }, tz: "Europe/Berlin" },
     paused_reason: "",
@@ -193,6 +196,8 @@ export interface WorkflowFake {
   previewNeeds: Json[];
   /** Fail the next list read with this status. */
   failList: number;
+  /** Fail the next read of ONE workflow with this status. */
+  failOne: number;
   /** Fail the next read of the definitions with this status. */
   failDefinitions: number;
   /** Definitions that fit no folder: left out when the definitions are asked for one (#2624). */
@@ -216,6 +221,7 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
     noSpecialist: "",
     previewNeeds: [],
     failList: 0,
+    failOne: 0,
     failDefinitions: 0,
     unfit: [],
     refuse: [],
@@ -355,7 +361,14 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
     }
     const w = fake.workflows.find((x) => x.id === parts[0]);
     if (!w) return json(404, { detail: "no such workflow" });
-    if (parts.length === 1 && method === "GET") return json(200, w);
+    if (parts.length === 1 && method === "GET") {
+      if (fake.failOne) {
+        const status = fake.failOne;
+        fake.failOne = 0;
+        return json(status, { detail: "the workflows store is busy" });
+      }
+      return json(200, w);
+    }
     if (parts.length === 1 && method === "DELETE") {
       fake.workflows = fake.workflows.filter((x) => x !== w);
       return json(200, {
@@ -395,6 +408,7 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
       w.error = "";
       w.parts = (w.parts as Json[]).map((p) => ({ ...p, state: "done" }));
       w.first_run = "started";
+      w.automation_id ??= WF_AUTOMATION_ID;
       return json(200, w);
     }
     if (parts[1] === "pause" && method === "POST") {

@@ -6,13 +6,13 @@ import {
   NEW_PROJECT_PATH,
   NEW_SESSION_PATH,
   SESSIONS_PATH,
-  WORKFLOWS_PATH,
+  automationPath,
 } from "../src/lib/routes";
 import { agentPicker, projectPicker, launchFolder } from "./newSessionForm";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { meetsAA } from "./measure";
 import { animationsSettled } from "./nightjarShell";
-import { NEEDS, PRICE, REPORT, mockWorkflows, type WorkflowFake } from "./workflows";
+import { NEEDS, PRICE, REPORT, WF_AUTOMATION_ID, mockWorkflows, type WorkflowFake } from "./workflows";
 
 /** The New project wizard (#1187), one screen and then the workflow picker (#2624), in a real
  *  browser on the desktop AND mobile projects.
@@ -331,9 +331,8 @@ test.describe("New project: the workflow picker (#2624)", () => {
     await expect(lines).toContainText(`Create no project. Use the folder ${FOLDER}.`);
     await page.getByTestId("workflow-setup-confirm").click();
 
-    // The workflow's own page, with the first run it started.
-    await expect(page).toHaveURL(new RegExp(`${WORKFLOWS_PATH}/[0-9a-f]+c0ffee`));
-    await expect(page.getByTestId("workflow-page")).toContainText(REPORT.title);
+    // The automation it set up: that page is where it is watched (#2653).
+    await expect(page).toHaveURL(new RegExp(`${automationPath(WF_AUTOMATION_ID)}$`));
     const installs = m.wf.requests.filter((r) => r.method === "POST" && r.path === "");
     expect(installs).toHaveLength(1);
     expect(installs[0].body).toMatchObject({
@@ -364,7 +363,7 @@ test.describe("New project: the workflow picker (#2624)", () => {
     expect(m.wf.workflows).toHaveLength(1);
     await page.getByTestId("workflow-setup-back").click();
     await fill();
-    await expect(page).toHaveURL(new RegExp(`${WORKFLOWS_PATH}/[0-9a-f]+c0ffee`));
+    await expect(page).toHaveURL(new RegExp(`${automationPath(WF_AUTOMATION_ID)}$`));
     const installs = m.wf.requests.filter((r) => r.method === "POST" && r.path === "");
     expect(installs).toHaveLength(2);
     expect(installs[1].body?.request_id).toBe(installs[0].body?.request_id);

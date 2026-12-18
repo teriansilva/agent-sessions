@@ -111,8 +111,6 @@
  "routes/SkillsLibrary.tsx": 1,
  "routes/Variables.tsx": 1,
  "routes/Webhooks.tsx": 1,
- "routes/WorkflowDetail.tsx": 1,
- "routes/Workflows.tsx": 1,
  "theme/apiLook.ts": 1,
  "theme/termSchemes.ts": 1,
  "theme/themes.ts": 2,

@@ -231,7 +231,10 @@ def test_delete_removes_the_gallery_template_only_when_asked_and_nothing_else_us
     # Asked, but another automation sends it: kept, with the reason.
     a, b = _gallery(world, name="One"), _gallery(world, name="Two")
     out = aroutes._delete(a["id"], a["revision"], True)
-    assert (out["template"], out["template_reason"]) == ("kept", "another automation uses it")
+    assert (out["template"], out["template_reason"]) == (
+        "kept",
+        "another automation uses it, or one could not be read",
+    )
     assert tstore.get_template(tid)["id"] == tid
 
     # Asked, and it was the last one: deleted.

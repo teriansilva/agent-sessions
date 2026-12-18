@@ -1730,6 +1730,34 @@ def set_made_from(aid: str, made_from: dict) -> bool:
         return cur.rowcount == 1
 
 
+def set_run_limit(aid: str, minutes: int) -> bool:
+    """Give an automation the run limit its install record held (#2653), once: one that has a
+    ``policy.max_run_minutes`` keeps it. **No revision bump**, like `set_made_from`: it is not an
+    edit. A run in dispatch checks that its automation's revision is the one it started under
+    (`automation_runner.authority`), so a bump here would stop that run as "changed during the
+    run". The limit is outside the consent scope, so nothing approved moves. True when this call
+    wrote it; False for a row that has one, whose settings can't be read, or whose action the
+    limit is not enforced for (`automations.limit_applies`: an automation edited to keep its
+    session open is valid WITHOUT a limit and would be unreadable with one). What is written is
+    read back through the lenient reader first: nothing unreadable is ever stored here."""
+    with _tx() as con:
+        got = con.execute("SELECT config FROM automations WHERE id=?", (aid,)).fetchone()
+        if got is None:
+            raise NotFound()
+        config = _loads(got["config"], None)
+        policy = config.get("policy") if isinstance(config, dict) else None
+        if not isinstance(policy, dict) or "max_run_minutes" in policy:
+            return False
+        action = config.get("action")
+        if not isinstance(action, dict) or not model.limit_applies(action):
+            return False
+        config = {**config, "policy": {**policy, "max_run_minutes": int(minutes)}}
+        if model.coerce_config(config) is None:
+            return False
+        con.execute("UPDATE automations SET config=? WHERE id=?", (json.dumps(config), aid))
+        return True
+
+
 def made_from_all() -> dict[str, dict | None]:
     """``automation id -> made_from`` (None for one built by hand) for every automation: what the
     workflow gallery counts "in use" from (#2653). One read of two columns, no config parsed."""

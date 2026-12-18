@@ -60,7 +60,7 @@ const card = (page: Page, id: string) => page.locator(`[data-testid="workflow-ca
 test("a card names the blocks it sets up and how many automations use it (#2653)", async ({ page }) => {
   await setup(page);
   await page.goto(WORKFLOWS_ADD_PATH);
-  await expect(page.getByTestId("workflows-view-add")).toHaveText("Gallery");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflow gallery");
   await expect(page.getByTestId("workflows-gallery-lede")).toContainText("building blocks");
 
   const report = card(page, REPORT.id);
