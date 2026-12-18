@@ -147,6 +147,20 @@ def test_a_project_whose_procedure_has_no_team_is_listed_with_the_reason(world):
     assert "“Demo” has it deployed, but" in pv["needs"][0]["detail"]
 
 
+def test_a_project_with_the_playbook_is_offered_behind_many_without_it(world, monkeypatch):
+    """The cap counts the projects that have the playbook, not the ones looked past."""
+    import types
+
+    real = projects.load()
+    others = {
+        f"other-{i}": types.SimpleNamespace(id=f"other-{i}", name=f"Aaa {i}", default_folder="")
+        for i in range(5)
+    }
+    monkeypatch.setattr(projects, "load", lambda: {**others, **real})
+    monkeypatch.setattr(install, "MISSION_PROJECTS_MAX", 2)
+    assert [p["id"] for p in install.mission_projects(manifest.get(ITEM))] == [world["pid"]]
+
+
 # ---- the setup -----------------------------------------------------------------------------------
 
 

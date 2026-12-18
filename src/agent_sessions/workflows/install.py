@@ -398,7 +398,9 @@ def mission_projects(defn: manifest.Definition) -> list[dict]:
     ``[{id, name, folder, ready, reason, team, playbook}]``, by name. ``ready`` means the item's
     procedure can start there now with a team from the specialist pool
     (`mission_sorties.procedures`, the automation wizard's own read); ``reason`` says why not.
-    Only the projects that name the playbook are looked into, at most `MISSION_PROJECTS_MAX`.
+    Only the projects that name the playbook are looked into, at most `MISSION_PROJECTS_MAX`
+    of THEM: the cap counts projects that have the playbook, so one that sorts after many
+    unrelated projects is still offered.
     A project whose deployment cannot be read is left out: it is not a place to offer. Blocking."""
     want = defn.mission
     out: list[dict] = []
@@ -406,7 +408,9 @@ def mission_projects(defn: manifest.Definition) -> list[dict]:
         entries = sorted(projects.load().values(), key=lambda p: (p.name.lower(), p.id))
     except (OSError, ValueError, projects.ProjectError):
         return out
-    for project in entries[:MISSION_PROJECTS_MAX]:
+    for project in entries:
+        if len(out) >= MISSION_PROJECTS_MAX:
+            break
         try:
             record = deployment_state.active(project.id)
         except playbook_store.StoreError:
