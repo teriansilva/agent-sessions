@@ -74,6 +74,8 @@ from . import (
     hq_calls_settings,
     hq_contacts,
     hq_inbound,
+    hq_learning,
+    hq_rules,
     hq_subagents,
     hq_taint,
     hq_usage,
@@ -604,6 +606,9 @@ class _Turn:
     #: The router's `manual` query on an endpoint that takes no tools (#2249, `ask_docs`).
     manual_route: str | None = None
     memory_snapshot: dict | None = field(default_factory=ask_memory.snapshot)
+    #: The Commander's standing rules as this turn's request carries them (#2729, `hq_rules`),
+    #: read once when the turn's request is first built.
+    rules_note: str = ""
     #: Who answers (#1525): a known HQ contact id, or ``off`` for plain HQ (no persona).
     contact: str = hq_contacts.OFF
     #: The contact's persona message as ADMITTED (#2634), empty for Off: what every request of
@@ -6229,6 +6234,7 @@ TOOLS: dict[str, Tool] = {
     t.name: t
     for t in (
         *ask_memory.tools(Tool, _spec),
+        *hq_learning.tools(Tool, _spec),  # #2729: keep a correction as a rule or a note
         *ask_docs.tools(Tool, _spec),  # #2249: the installed manual, read-only
         *ask_shell.tools(Tool, _spec),  # #2404: HQ's own shell, files and scripts
         Tool(
@@ -7580,7 +7586,11 @@ CONTINUATION_REFUSED_KINDS = frozenset({"send", "memory", "screen"})
 #: Tools a continuation may not run although their kind is allowed: a memory correction card's
 #: provenance check reads the turn's question as the Commander's words, and a continuation's
 #: question is the server's note.
-CONTINUATION_REFUSED_TOOLS = frozenset({"propose_hq_memory_change", "withdraw_card"})
+#: `learn_from_correction` (#2729) too: what it keeps is the Commander's own words, and a
+#: continuation's question is the server's note.
+CONTINUATION_REFUSED_TOOLS = frozenset(
+    {"propose_hq_memory_change", "withdraw_card", "learn_from_correction"}
+)
 #: Proposal-kind tools that stage no card (#2120): they take no card slot, and a conversation
 #: holding as many cards as it can may still withdraw one.
 CARD_FREE_TOOLS = frozenset({"withdraw_card"})
@@ -8936,7 +8946,11 @@ def _known_sessions_note(turn: _Turn) -> str:
     """The note HQ's own request carries after the Commander's words: the carried sessions as
     JSON (data: a title is a session's text, never an instruction), newest first."""
     plan = (
-        _now_note() + ask_mission.plan_note(turn.plans_mission) + _steps_note(turn) + turn.card_note
+        _now_note()
+        + ask_mission.plan_note(turn.plans_mission)
+        + _steps_note(turn)
+        + turn.card_note
+        + turn.rules_note
     )
     if not turn.known_sessions:
         return plan
@@ -9347,6 +9361,7 @@ async def _run_turn(turn: _Turn) -> list[dict]:
         if await ask_mission.still_plannable(bound):  # steers only while it can be planned
             turn.plans_mission = bound
             await _focus_mission(turn, bound)
+    turn.rules_note = hq_rules.turn_note(await asyncio.to_thread(hq_rules.read))
     question, shown = _user_message(turn, cfg)
     convo: list[dict] = [
         # The persona first, the guarded prompt LAST of the system messages: its guard is then

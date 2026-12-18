@@ -941,6 +941,7 @@ def _all_ops() -> tuple[Operation, ...]:
     from .ask_specialists import specialist_ops
     from .ask_team import team_ops
     from .ask_workflows import workflow_ops
+    from .hq_learning import operations as learn_ops
 
     return (
         *_ops(),
@@ -951,6 +952,7 @@ def _all_ops() -> tuple[Operation, ...]:
         *team_ops(),
         *mission_ops(),
         *memory_ops(),
+        *learn_ops(),
         *mcp_ops(),
         *workflow_ops(),
     )
@@ -1004,6 +1006,10 @@ async def facts_for(
         from . import ask_secrets
 
         return await ask_secrets.project_facts(fields, app, operator)
+    if op.group == "learn":  # a learn card's notebook (#2729): name, on, generation
+        from . import hq_learning
+
+        return await hq_learning.facts(op, target, fields, app, operator)
     if op.group == "memory":
         from . import ask_memory
 
@@ -1140,6 +1146,11 @@ def changed(before: dict, now: dict | None) -> str:
         return moved(now.get("driver"))
     if "generation" in before and before["generation"] != now.get("generation"):
         return "who drives it changed"
+    # A learn card's notebook (#2729): cleared since HQ proposed it (forget wins).
+    if "notebook_generation" in before and before["notebook_generation"] != now.get(
+        "notebook_generation"
+    ):
+        return "its notebook was cleared"
     if "bypass" in before and before["bypass"] != now.get("bypass"):
         return "its permission prompts were switched " + ("off" if now.get("bypass") else "on")
     if "last_turn" in before and before["last_turn"] != now.get("last_turn"):
@@ -1341,6 +1352,15 @@ def view(row: dict) -> dict:
         out["library"] = {"kind": "specialist", "id": str(row.get("target") or "")}
     if op is not None and op.group == "secret" and state in (DONE, UNCONFIRMED):
         out["library"] = {"kind": "secret", "id": str(row.get("target") or "")}
+    if op is not None and op.group == "learn" and state in (DONE, UNCONFIRMED):
+        # What a learn card kept (#2729): its notebook and note, for Open in Memory and Undo.
+        from . import hq_learning
+
+        out["memory"] = {
+            "scope": str(row.get("target") or ""),
+            "slug": hq_learning.slug_of(row.get("fields") or {}),
+            "rule": (row.get("fields") or {}).get("type") == "rule",
+        }
     if op is not None and op.group == "workflow" and state in (DONE, PARTLY_DONE, UNCONFIRMED):
         # What a gallery card set up (#2731): its automation, and the setup while it is
         # unfinished. Both ids are the installer's own, derived from the card's request id.
@@ -1761,6 +1781,11 @@ async def _prepare(cid: str, row: dict, inputs: object = None):
         extras["_pid"] = row["id"]
     if op.drive is not None:
         extras["_cid"] = cid
+    if op.group == "learn":
+        # A learn card's source (#2729): the conversation and the Commander's turn that staged
+        # it, from the entry, never model text; the route re-checks the quote against that turn.
+        extras["_cid"] = cid
+        extras["_turn"] = str(row.get("turn_id") or "")
     if content is not None:
         extras["_content"] = content
     return op, extras, tapped

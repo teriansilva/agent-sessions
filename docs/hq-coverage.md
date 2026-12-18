@@ -264,6 +264,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Memory: projects, notes, inbox, quarantine; export | GET /api/memory*, …/export | P3 R |
 | Memory: bounded on-demand notebook discovery, indexed search and current note read | shared Memory service | **have** (#2036: current-turn refs; no startup preload) |
 | HQ memory: explicit remember and confirmable correction / forget | common admission; existing cards | **have** (#2036; HQ scope only, no operational authority) |
+| Learn from a correction: keep the Commander's own words as a standing rule (HQ notebook, type `rule`) or a note (HQ or a project's notebook) | POST /api/memory/{pid}/notes | **have** (#2729, `learn_from_correction`, `learn.rule` / `learn.note`, *starts*; the standing rules ride with every turn HQ sends a native API session) |
 | Memory capture and embedding connection, test and key | /api/memory/_hq/capture; /api/memory-search/settings and …/test | **never** (operator changes consent and outbound destination) |
 | Memory: on/off, edit / delete note, clear all, quarantine rewrite / delete, import preview and import, ingest | PUT/PATCH/DELETE/POST /api/memory/{pid}/* | P3 W (clear is destructive) |
 | Playbooks: list, detail, authoring schema | GET /api/playbooks, /api/playbooks/{pid}, …/authoring/schema | have (`list_playbooks`, `playbook_detail`, `playbook_schema`, #1611) |
@@ -340,7 +341,7 @@ here: they live in `hq_authority.CLASS_OF`, which a test pins to exactly the ids
 `ask_operations.CATALOG` (so a new operation cannot ship unclassed). Settings → AI → HQ → Authority
 decides, per class, whether HQ stages a card (`ask`, the default after an upgrade) or runs it at
 once (`act`). `reversible` (A1), `starts` (A1b, #2391: API session starts, connector messages,
-run now, relays, `automation.edit`, `memory.edit`) and `destructive` (A1c, #2396: session archive
+run now, relays, `automation.edit`, `memory.edit`, `learn.rule` / `learn.note`, #2729) and `destructive` (A1c, #2396: session archive
 and close, archive older, project archive and delete, `playbook.edit`, `memory.delete`; RISKY, its
 own D4 switch; the bulk archives send `expect_members` so the route sweeps exactly the bound set)
 can act; the session and message kinds' classes
@@ -581,6 +582,7 @@ PATCH  /api/memory-search/settings                                              
 POST   /api/memory-search/test                                                   never  # operator-triggered draft destination test
 PUT    /api/memory/_hq/capture                                                    never  # explicit capture consent
 GET    /api/memory/{pid}/notes/{slug}                                             have  # current-turn read_memory references
+POST   /api/memory/{pid}/notes                                                    have  # learn_from_correction (#2729); learned source in-process only
 GET    /api/memory/{pid}                                                          P3
 POST   /api/memory/{pid}/clear                                                    P3
 PUT    /api/memory/{pid}/enabled                                                  P3

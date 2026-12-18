@@ -291,11 +291,13 @@ def submit(
         "operator",
         "agent",
         "import",
+        "learned",
     }:
         raise memory.MemoryStoreError("invalid provenance", 422)
     if (
         not isinstance(kind, str)
-        or kind not in memory.TYPES
+        # A standing rule (#2729) only in HQ's notebook; everywhere else the four types.
+        or kind not in memory.types_for(scope)
         or not all(isinstance(v, str) for v in (title, body, source, quote))
     ):
         raise memory.MemoryStoreError("invalid note", 422)
@@ -311,7 +313,7 @@ def submit(
     ):
         raise memory.MemoryStoreError("note or source too large", 422)
     text = memory._CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
-    note = memory.parse_note(text, "note.md")
+    note = memory.parse_note(text, "note.md", memory.types_for(scope))
     if note is None:
         raise memory.MemoryStoreError("a note needs a body", 422)
     owner = memory.project_of(scope)
@@ -352,7 +354,9 @@ def submit(
                     "slug": previous["slug"],
                 }
             if (
-                scope == memory.HQ_SCOPE
+                # The operator's own new note (the page, a learn card, #2729) never replaces one
+                # by name either; an agent's note keeps its inbox semantics.
+                (scope == memory.HQ_SCOPE or source_kind in ("operator", "learned"))
                 and conn.execute("SELECT 1 FROM notes WHERE slug=?", (note["slug"],)).fetchone()
             ):
                 return {
@@ -360,6 +364,9 @@ def submit(
                     "slug": note["slug"],
                     "note": "An existing HQ note needs a confirmed correction.",
                 }
+            if note["type"] == memory.RULE_TYPE:
+                memory.rule_admissible(note["body"])
+                memory.rule_room(conn)
             known = template_secrets.redaction_values()
             why = memory._withheld(text + "\n" + _source_label(source) + "\n" + quote, known)
             if known and template_secrets.redact_text(source, known) != source:

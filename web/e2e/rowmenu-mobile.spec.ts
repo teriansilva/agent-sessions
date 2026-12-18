@@ -266,9 +266,11 @@ test.describe("Mobile Context Menu", () => {
     expect(shape.top).toBeGreaterThanOrEqual(0); // never overflows above the viewport
     expect(shape.bottom).toBe(shape.vh); // pinned to the visible floor
 
-    // Every action AND Cancel are inside the viewport (reachable, not clipped).
+    // Every action AND Cancel can be brought inside the viewport (reachable, not clipped): the
+    // sheet is capped at 85% of the screen, so a long one scrolls each into view inside itself.
     const cancel = menu.getByRole("button", { name: "Cancel" });
     for (const item of [...(await menu.getByRole("menuitem").all()), cancel]) {
+      await item.scrollIntoViewIfNeeded();
       const within = await item.evaluate((el) => {
         const r = el.getBoundingClientRect();
         return r.top >= 0 && r.bottom <= window.innerHeight + 1;
@@ -277,6 +279,8 @@ test.describe("Mobile Context Menu", () => {
     }
 
     // The wrapper above the sheet is click-through: a tap there reaches the scrim and closes.
+    // The cap keeps that band however many actions the sheet carries (#2722 added Nest under…).
+    expect(shape.top, "a band above the sheet").toBeGreaterThan(20);
     await page.touchscreen.tap(page.viewportSize()!.width / 2, 20);
     await expect(menu).toBeHidden();
   });

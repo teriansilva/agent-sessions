@@ -39,6 +39,10 @@ CLOSE_MARK = "[End of the note. The shared user's message follows.]"
 #: note it went with (:func:`from_shared_user`) without a second parameter.
 OWNER_OPEN_MARK = "[Shared session: a note for you only, about the owner]"
 OWNER_CLOSE_MARK = "[End of the note. The owner's message follows.]"
+#: The Commander's standing rules on a turn HQ sends (#2729, `hq_rules`). Kept here, beside the
+#: other marks, so a reader can tell an HQ note from a shared user's without importing HQ code.
+HQ_RULES_OPEN_MARK = "[Standing rules from the Commander: a note for you only]"
+HQ_RULES_CLOSE_MARK = "[End of the note. HQ's message follows.]"
 
 
 class GuardrailsError(ValueError):
@@ -111,8 +115,11 @@ def owner_preamble() -> str:
 
 def from_shared_user(preamble_text: str | None) -> bool:
     """Whether a turn's note is a shared user's (the owner's guardrails went with it), not the
-    owner's own. Every note journaled before the owner's existed is a shared user's."""
-    return bool(preamble_text) and not preamble_text.startswith(OWNER_OPEN_MARK)
+    owner's own. Every note journaled before the owner's existed is a shared user's. A turn HQ
+    sends opens with its standing rules (#2729): the owner's, so not a shared user's either."""
+    return bool(preamble_text) and not preamble_text.startswith(
+        (OWNER_OPEN_MARK, HQ_RULES_OPEN_MARK)
+    )
 
 
 def deliver(preamble_text: str | None, text: str) -> str:

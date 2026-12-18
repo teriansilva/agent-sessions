@@ -126,6 +126,8 @@ test("≤800px on a SHORT screen: arrow keys reach the last action, and scrollin
   // #958 review 4810: the capped menu scrolls, every scroll re-placed it, and a new position
   // re-ran "focus the first item" — so ArrowDown to an offscreen item snapped focus back to Files
   // and the last action was unreachable by keyboard. Walk to it, let scrolling settle, and USE it.
+  // The walk's bound is a runaway guard, not a count of the actions: the menu keeps growing
+  // (#2722 added Nest under…), and the loop stops as soon as the last one has focus.
   test.skip(testInfo.project.name !== "mobile", "phone-width contract");
   await page.setViewportSize({ width: 740, height: 360 });
   await page.goto(`/s/${ENGINE}/${UUID}`);
@@ -136,7 +138,7 @@ test("≤800px on a SHORT screen: arrow keys reach the last action, and scrollin
   const last = menu.getByRole("menuitem", { name: /bigger terminal text/i });
   const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
 
-  for (let i = 0; i < 12 && !/bigger terminal text/i.test(await focused()); i++) {
+  for (let i = 0; i < 30 && !/bigger terminal text/i.test(await focused()); i++) {
     const before = await focused();
     await page.keyboard.press("ArrowDown");
     await expect.poll(focused).not.toBe(before);

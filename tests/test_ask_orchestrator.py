@@ -272,6 +272,9 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         "read_memory": "read",
         "remember_hq_memory": "memory",
         "propose_hq_memory_change": "proposal",
+        # #2729: keep the Commander's own correction as a standing rule or a note — a card (or an
+        # act under starts = act), never a write of its own.
+        "learn_from_correction": "proposal",
         # #2249: the installed manual — reads only, by ids a search returned this turn.
         "docs_search": "read",
         "docs_read": "read",

@@ -747,6 +747,8 @@ const OPERATION_GROUP: Record<string, string> = {
   secret: "Secret",
   mission: "Mission",
   mcp: "MCP server",
+  // Keeping the Commander's correction as a standing rule or a note (#2729).
+  learn: "Learning",
   workflow: "Workflow",
 };
 
@@ -760,6 +762,9 @@ const BY_HQ_VERB: Record<string, string> = {
   "session.interrupt": "Interrupted by HQ",
   "session.withdraw": "Withdrawn by HQ",
   "session.adopt": "Driven by HQ",
+  // A correction kept (#2729).
+  "learn.rule": "Saved by HQ",
+  "learn.note": "Saved by HQ",
   // The destructive class (#2396): said by what it did.
   "session.archive": "Archived by HQ",
   "session.close": "Closed by HQ",

@@ -19,7 +19,7 @@ import {
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { AgentAccessCard } from "../components/memory/AgentAccessCard";
 import { ImportCard } from "../components/memory/ImportCard";
-import { linkedFrom, TYPE_ORDER, TYPE_TAG } from "../components/memory/memoryGraph";
+import { HQ_TYPE_ORDER, linkedFrom, TYPE_ORDER, TYPE_TAG } from "../components/memory/memoryGraph";
 import buttons from "../components/ui/actionButton.module.css";
 import { Loader } from "../components/hud/Loader";
 import { ShareActions } from "../components/share/ShareDialogs";
@@ -349,7 +349,7 @@ export default function Memory() {
       <div className={styles.filters}>
         <select aria-label="Filter by type" value={typeFilter} onChange={e => setTypeFilter(e.target.value as NoteType | "")}>
           <option value="">All types</option>
-          {TYPE_ORDER.map(t => <option key={t} value={t}>{t}</option>)}
+          {(hq ? HQ_TYPE_ORDER : TYPE_ORDER).map(t => <option key={t} value={t}>{t}</option>)}
         </select>
         <select aria-label="Filter by agent" value={agent} onChange={e => setEngineFilter(e.target.value)}>
           <option value="">All agents</option>
@@ -413,7 +413,7 @@ export default function Memory() {
       {draft ? (
         <form aria-label="Edit note" onSubmit={e => { e.preventDefault(); void save(); }}>
           <label className={styles.field}><span>Name</span><input disabled={saving === draft} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
-          <label className={styles.field}><span>Type</span><select disabled={saving === draft} value={draft.type} onChange={e => setDraft({ ...draft, type: e.target.value as NoteType })}>{TYPE_ORDER.map(t => <option key={t} value={t}>{t}</option>)}</select></label>
+          <label className={styles.field}><span>Type</span><select disabled={saving === draft} value={draft.type} onChange={e => setDraft({ ...draft, type: e.target.value as NoteType })}>{(hq ? HQ_TYPE_ORDER : TYPE_ORDER).map(t => <option key={t} value={t}>{t}</option>)}</select></label>
           <label className={styles.field}><span>Description</span><input disabled={saving === draft} value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} /></label>
           <label className={styles.field}><span>Body</span><textarea disabled={saving === draft} rows={8} value={draft.body} onChange={e => setDraft({ ...draft, body: e.target.value })} /></label>
           <div className={styles.actions}><button type="submit" className={buttons.primary} disabled={busy}>{busy ? "Saving…" : "Save"}</button><button type="button" className={buttons.ghost} disabled={busy} onClick={() => setDraft(null)}>Cancel</button></div>
@@ -423,7 +423,7 @@ export default function Memory() {
           <div className={styles.inspectorHead}><span className={styles.tag} data-type={current.type}>{current.type.toUpperCase()}</span><code className={styles.meta}>notes/{current.slug}.md</code></div>
           <h2 className={styles.noteTitle}>{current.name}</h2>
           <dl className={styles.kv}>
-            <dt>{current.source ? "Added from" : "Written by"}</dt><dd>{current.source ? current.source.kind === "capture" ? "HQ · automatic capture" : current.source.kind === "explicit" ? "HQ · explicit request" : "HQ · operator message" : hq ? "Operator · source unavailable" : <Writer session={current.session} />}</dd>
+            <dt>{current.source ? "Added from" : "Written by"}</dt><dd>{current.source ? current.source.kind === "capture" ? "HQ · automatic capture" : current.source.kind === "explicit" ? "HQ · explicit request" : current.source.kind === "learned" ? "HQ · learned from your correction" : "HQ · operator message" : hq ? "Operator · source unavailable" : <Writer session={current.session} />}</dd>
             <dt>When</dt><dd>{new Date(current.updated * 1000).toLocaleString()}</dd>
             <dt>Size</dt><dd>{noteSize(current.size)} / {noteSize(view?.limits.note_bytes ?? 4096)}</dd>
           </dl>

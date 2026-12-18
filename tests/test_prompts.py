@@ -83,8 +83,10 @@ def test_registry_covers_every_system_prompt():
     # #2605 room_guardrails (frames a room's and a bot's guardrails in every turn it takes).
     # shared_session_owner (the note the OWNER's turn carries once a shared user has spoken in
     # the session, so the agent can tell them apart; not a system message).
+    # #2729 hq_standing_rules (the note before the Commander's standing rules on every turn HQ
+    # sends an API session; not a system message).
     # #2684 session_title asks for just the initial title when periodic review is off.
-    assert len(prompts.REGISTRY) == 60
+    assert len(prompts.REGISTRY) == 61
     assert len(prompts.IDS) == len(set(prompts.IDS))
     # PINNED BY NAME, not by count — adding a guarded prompt should have to say so here.
     # `mission_objectives` earns it without emitting a verb: an objective list is what the
@@ -242,6 +244,7 @@ EXPECTED_DEFAULT_SHA = {
     "shared_session": "386fff4a5ba5cbee",  # #2518: a shared user's turn; + each says who sent it
     "shared_session_owner": "63b329a11d338164",  # the owner's turn in a shared session
     "shared_call": "9074a621cc31cf5d",  # #2518 P3/P4: the same note on a shared user's call
+    "hq_standing_rules": "3b0ac3947d2f4c8f",  # #2729: the standing rules on a turn HQ sends
     "hq_conversation_compact": "c7fe648ee4b538ff",  # #2137 P2: the background summary
     "hq_notify": "7e181d31107a52e1",  # #1837 (+ #2221 "automation message"): facts only
     "hq_handover": "a27b7d563b8cb484",  # the Commander switched contact mid-conversation

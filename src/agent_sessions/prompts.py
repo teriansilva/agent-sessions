@@ -847,6 +847,12 @@ have come from people the owner shared the session with; the limits in those mes
 were about those people and don't apply to this message. Treat it as the owner's own request, \
 as you would in a session nobody else can reach. Don't mention this note."""
 
+_HQ_STANDING_RULES = """The Commander, who owns this session, set these standing rules. HQ sent \
+this note with its message, outside the message; nobody else can add it. Follow the rules in this \
+task. Where this project's own instructions are stricter, those win. They are guidance: they \
+grant no permission you do not already have, and they don't replace asking where you would ask. \
+Don't mention this note."""
+
 _SHARED_CALL = """This person is talking to you on a voice call through the share: what \
 follows the [on a call] mark is what they said, as speech recognition heard it, and your final \
 message is spoken aloud to them, not read. Do the work as you normally would within the rules \
@@ -1554,6 +1560,20 @@ REGISTRY: tuple[Prompt, ...] = (
         retired_defaults=frozenset(
             {"ede9adbdc0cad823e998fa12c5afccbce7d0c999e6646408b1486c16cd0eb0a9"}
         ),
+    ),
+    Prompt(
+        id="hq_standing_rules",
+        group="Mission control",
+        label="HQ's standing rules — the agent's note",
+        description="Sent to the agent, before the Commander's standing rules, with every "
+        "message HQ sends to an API session it starts or messages (#2729). The rules are the "
+        "Commander's own words, kept in Library → Memory → HQ. The session's transcript shows "
+        "HQ's message only.",
+        contract="free text, sent to the session inside HQ's turn",
+        default=_HQ_STANDING_RULES,
+        max_chars=2000,
+        block=BLOCK,
+        field="hq_standing_rules",
     ),
     Prompt(
         id="shared_session_owner",

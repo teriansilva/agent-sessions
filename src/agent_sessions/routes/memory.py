@@ -16,6 +16,8 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from .. import (
+    asgi_call,
+    hq_learning,
     memory,
     memory_embeddings,
     memory_index,
@@ -183,6 +185,24 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             raise _err(422, 'send {"enabled": true|false}')
         await _run(memory.set_enabled, pid, body["enabled"])
         return _ok({"enabled": body["enabled"]})
+
+    @app.post("/api/memory/{pid}/notes")
+    async def memory_add_note(
+        pid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        # A new note as the operator (#2729): the page's Add rule, or a learn card of HQ's.
+        # Only HQ's own in-process request may say the note was learned from a correction.
+        body = await _json_object(request)
+        try:
+            status, out = await _run(
+                hq_learning.create, pid, body, in_process=asgi_call.in_process(request.scope)
+            )
+        except hq_learning.Refused as exc:
+            raise _err(exc.status, str(exc)) from None
+        return _ok(out, status)
 
     @app.patch("/api/memory/{pid}/notes/{slug}")
     async def memory_edit_note(

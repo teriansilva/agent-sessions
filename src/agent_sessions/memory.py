@@ -122,6 +122,16 @@ INBOX_SCAN_MAX = 2 * INBOX_MAX_PENDING
 
 TYPES = ("decision", "finding", "pitfall", "reference")
 DEFAULT_TYPE = "finding"
+#: A standing rule (#2729, epic #2494 P15): the Commander's own words that HQ follows and sends
+#: with every handoff (`hq_rules`). It exists ONLY in HQ's notebook, which no worker principal
+#: writes: anywhere else (an agent's inbox note, an import, a shared bundle, capture) the type is
+#: unknown and reads as `DEFAULT_TYPE`.
+RULE_TYPE = "rule"
+HQ_TYPES = TYPES + (RULE_TYPE,)
+#: The most standing rules HQ's notebook holds: each one rides with every handoff.
+MAX_RULES = 20
+#: The longest standing rule, in characters: refused at every write, so none is ever cut.
+RULE_CHARS_MAX = 600
 _TOKEN_RE = re.compile(r"m[0-9a-f]{32}")
 # Set while this thread holds the secret-inventory fence (see `_fenced`).
 _FENCE = threading.local()
@@ -141,6 +151,11 @@ INSTRUCTION_PARAGRAPH = (
     "project: read its `MEMORY.md` too, and write notes only you need here into "
     "`$BATTLELAB_MEMORY_SPECIALIST_INBOX`."
 )
+
+
+def types_for(scope: str) -> tuple[str, ...]:
+    """The note types ``scope`` may hold: `HQ_TYPES` for HQ's notebook, `TYPES` elsewhere."""
+    return HQ_TYPES if scope == HQ_SCOPE else TYPES
 
 
 class MemoryStoreError(Exception):
@@ -1612,8 +1627,11 @@ def _note_text(r) -> str:
     return "\n".join(fields)
 
 
-def _note_rows(conn: sqlite3.Connection, slug: str | None = None) -> list:
-    """One read for content, revision and all visible provenance, including secret admission."""
+def _note_rows(
+    conn: sqlite3.Connection, slug: str | None = None, *, kind: str | None = None
+) -> list:
+    """One read for content, revision and all visible provenance, including secret admission.
+    ``kind``: only notes of that type (the standing rules, #2729)."""
     try:
         return conn.execute(
             "SELECT n.*,COALESCE(r.revision,0) AS revision,"
@@ -1622,8 +1640,8 @@ def _note_rows(conn: sqlite3.Connection, slug: str | None = None) -> list:
             " COALESCE((SELECT s.source FROM memory_sources s WHERE s.slug=n.slug"
             " AND s.deleted=0 AND s.origin LIKE 'hq:%' LIMIT 1),'') AS hq_source"
             " FROM notes n LEFT JOIN memory_revisions r ON r.slug=n.slug"
-            " WHERE (? IS NULL OR n.slug=?) ORDER BY n.updated DESC",
-            (slug, slug),
+            " WHERE (? IS NULL OR n.slug=?) AND (? IS NULL OR n.type=?) ORDER BY n.updated DESC",
+            (slug, slug, kind, kind),
         ).fetchall()
     except sqlite3.OperationalError as exc:
         if "no such table" not in str(exc):
@@ -1631,8 +1649,8 @@ def _note_rows(conn: sqlite3.Connection, slug: str | None = None) -> list:
         # Read-only compatibility before the background writer's additive upgrade.
         return conn.execute(
             "SELECT *,0 AS revision,'' AS source_text,'' AS hq_source FROM notes"
-            " WHERE (? IS NULL OR slug=?) ORDER BY updated DESC",
-            (slug, slug),
+            " WHERE (? IS NULL OR slug=?) AND (? IS NULL OR type=?) ORDER BY updated DESC",
+            (slug, slug, kind, kind),
         ).fetchall()
 
 
@@ -1660,9 +1678,10 @@ def slugify(name: str) -> str:
     return slug
 
 
-def parse_note(text: str, filename: str) -> dict | None:
+def parse_note(text: str, filename: str, types: tuple[str, ...] = TYPES) -> dict | None:
     """Lenient: frontmatter is optional. Name ← frontmatter, first heading, then file name; type
-    ← frontmatter if known, else ``finding``; description ← frontmatter, else the first line."""
+    ← frontmatter if one of ``types``, else ``finding``; description ← frontmatter, else the first
+    line. Only HQ's own writers pass `HQ_TYPES` (a ``rule``, #2729)."""
     fields: dict[str, str] = {}
     body = text
     if text.startswith("---\n"):
@@ -1691,7 +1710,7 @@ def parse_note(text: str, filename: str) -> dict | None:
         "slug": slug,
         "name": name or slug,
         "description": description,
-        "type": kind if kind in TYPES else DEFAULT_TYPE,
+        "type": kind if kind in types else DEFAULT_TYPE,
         "body": body,
     }
 
@@ -2198,6 +2217,23 @@ def _checked(text: str) -> None:
         raise MemoryStoreError(f"a note is at most {OPERATOR_MAX_BYTES // 1024} KiB", 422)
 
 
+def rule_admissible(body: str) -> None:
+    """Refuse a standing rule longer than `RULE_CHARS_MAX` (#2729). Every writer of a rule asks."""
+    if len(body.strip()) > RULE_CHARS_MAX:
+        raise MemoryStoreError(f"a standing rule is at most {RULE_CHARS_MAX} characters", 422)
+
+
+def rule_room(conn: sqlite3.Connection, slug: str | None = None) -> None:
+    """Refuse a new standing rule past `MAX_RULES` (#2729), under the notebook's lock (so two
+    writers can't both take the last place). ``slug``: the note the write replaces, which does not
+    count when it already is a rule."""
+    held = conn.execute(
+        "SELECT COUNT(*) FROM notes WHERE type=? AND slug IS NOT ?", (RULE_TYPE, slug)
+    ).fetchone()[0]
+    if held >= MAX_RULES:
+        raise MemoryStoreError(f"HQ already has {MAX_RULES} standing rules; forget one first", 409)
+
+
 def update_note(pid: str, slug: str, fields: dict, *, expected_revision: int | None = None) -> None:
     """Edit a note's name, description, type or body. Its slug (file name) stays."""
     pid = _scope_id(pid)
@@ -2211,8 +2247,9 @@ def update_note(pid: str, slug: str, fields: dict, *, expected_revision: int | N
         raise MemoryStoreError("edit name, description, type or body", 422)
     if any(not isinstance(v, str) for v in fields.values()):
         raise MemoryStoreError("every field is text", 422)
-    if "type" in fields and fields["type"] not in TYPES:
-        raise MemoryStoreError(f"type is one of {', '.join(TYPES)}", 422)
+    allowed = types_for(pid)
+    if "type" in fields and fields["type"] not in allowed:
+        raise MemoryStoreError(f"type is one of {', '.join(allowed)}", 422)
     # Fence, then scope lock: the one order (see `_fenced`); the check, the commit and the
     # re-published view all see one secret inventory.
     with _fenced(), _scope_lock(pid):
@@ -2231,8 +2268,12 @@ def update_note(pid: str, slug: str, fields: dict, *, expected_revision: int | N
                     current[0] if current else 0
                 ):
                     raise MemoryStoreError("note changed; read it again", 409)
+            if fields.get("type") == RULE_TYPE and row["type"] != RULE_TYPE:
+                rule_room(conn)
             new = dict(row)
             new.update(fields)
+            if new["type"] == RULE_TYPE:
+                rule_admissible(new["body"])
             new["name"] = _one_line(_CONTROL.sub("", new["name"]), 120) or slug
             new["description"] = _one_line(_CONTROL.sub("", new["description"]), 160)
             new["body"] = _CONTROL.sub("", new["body"].replace("\r\n", "\n")).strip()
@@ -2290,9 +2331,12 @@ def release_quarantined(pid: str, qid: int, text: str) -> str:
                 raise MemoryStoreError("no such item", 404)
             # The original file name too: a note without a heading is named after it.
             _checked(f"{row['filename']}\n{text}")
-            note = parse_note(text, row["filename"])
+            note = parse_note(text, row["filename"], types_for(pid))
             if note is None:
                 raise MemoryStoreError("a note needs a body", 422)
+            if note["type"] == RULE_TYPE:
+                rule_admissible(note["body"])
+                rule_room(conn, note["slug"])
             exists = conn.execute(
                 "SELECT created FROM notes WHERE slug=?", (note["slug"],)
             ).fetchone()

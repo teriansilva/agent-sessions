@@ -425,6 +425,7 @@ def test_a_continuation_reads_and_proposes_but_never_sends_or_remembers(hq, monk
     assert ask_orchestrator.CONTINUATION_REFUSED_TOOLS == {
         "propose_hq_memory_change",
         "withdraw_card",
+        "learn_from_correction",  # #2729: keeps only the Commander's own words
     }
     assert ask_orchestrator.CONTINUATION_REFUSED_KINDS == kinds - allowed
     assert "end_call" not in {t["function"]["name"] for t in ask_orchestrator.tool_specs("card")}

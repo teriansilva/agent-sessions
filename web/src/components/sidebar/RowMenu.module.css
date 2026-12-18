@@ -141,8 +141,10 @@
     inset: auto;
     min-width: 0;
     width: 100%;
-    max-height: 100vh;
-    max-height: 100dvh;
+    /* 85%, like every other menu sheet (ui/menu): a long menu scrolls inside and a band of the
+     * screen stays above it, so a tap outside still closes it (#2722 made it fill the phone). */
+    max-height: 85vh;
+    max-height: 85dvh;
     padding: 0 0 max(var(--sp-3), env(safe-area-inset-bottom));
     border-left: none;
     border-right: none;

@@ -1,6 +1,7 @@
 /** Shared project memory (#1441) — the shapes `/api/memory` returns. */
 
-export type NoteType = "decision" | "finding" | "pitfall" | "reference";
+// `rule` (#2729): a standing rule, only ever in HQ's notebook.
+export type NoteType = "decision" | "finding" | "pitfall" | "reference" | "rule";
 export const HQ_MEMORY_SCOPE = "_hq";
 export interface MemorySource { kind: string; source: string; quote: string }
 export interface MemoryCapture { enabled: boolean; revision: number; generation: number }

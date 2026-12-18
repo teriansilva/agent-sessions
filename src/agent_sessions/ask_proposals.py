@@ -1071,7 +1071,7 @@ async def _launch_api(cid: str, row: dict, fd: int, registry, act=None) -> None:
     (``pending``, with why). Refused at the first turn: the session was created and its first
     message is not sent; the worker is contained as for any refused first turn, both are said, and
     nothing is retried."""
-    from . import headless_dispatch, hq_handoff_files, mission_structured
+    from . import headless_dispatch, hq_handoff_files, hq_rules, mission_structured
 
     pid = row["id"]
     recorded = {"key": ""}
@@ -1152,6 +1152,9 @@ async def _launch_api(cid: str, row: dict, fd: int, registry, act=None) -> None:
                 check=check,
                 bypass=bool(row["bypass"]),
                 attachments=list(copies) or None,
+                # The Commander's standing rules ride with the brief (#2729), read right before
+                # it is sent: an agent-only note, never part of the brief's text.
+                preamble_of=lambda: hq_rules.handoff_preamble(row["engine"]),
                 **extra,
             )
         except headless_dispatch.DispatchError as e:

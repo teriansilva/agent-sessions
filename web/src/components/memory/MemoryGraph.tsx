@@ -40,7 +40,7 @@ function NoteCard({ data }: NodeProps<NoteNode>) {
       <span className={styles.tag} data-type={note.type}>{TYPE_TAG[note.type]}</span>
       <strong className={styles.title}>{note.name}</strong>
       <span className={styles.meta}>
-        {note.source ? `HQ · ${note.source.kind === "capture" ? "automatic capture" : note.source.kind === "explicit" ? "explicit request" : "operator message"}` : note.session.kind === "share" ? "imported from a file" : <>
+        {note.source ? `HQ · ${note.source.kind === "capture" ? "automatic capture" : note.source.kind === "explicit" ? "explicit request" : note.source.kind === "learned" ? "learned from your correction" : "operator message"}` : note.session.kind === "share" ? "imported from a file" : <>
           {note.session.engine ? engineName(note.session.engine) : "unknown"}
           {note.session.kind === "import" ? " (imported)" : note.session.resolved ? "" : " (unresolved)"}
         </>} · {relTime(note.updated)}

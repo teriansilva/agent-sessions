@@ -29,6 +29,31 @@ that conversation's retention pin. Forget/clear excludes a note from fresh recal
 background search storage cleanup is tracked separately, with a 24 operating hour deadline.
 Downloaded exports, external backups and copies already written in chat have separate retention.
 
+### Standing rules: HQ learns from your corrections
+
+When you correct HQ (*“No. Be practical, not legalistic.”*, *“the upper flat has its own water
+contract”*), HQ offers to keep it so you don't say it twice. Your exact words are kept, never
+HQ's rewording, and only words from a message you wrote: never text HQ read in a session, a mail
+or a file.
+
+- **As a standing rule**: a note of type **rule** in HQ's notebook. HQ follows your rules in every
+  conversation, and sends them, word for word, with each new turn it sends to an API session it
+  starts or messages: a note for the agent only, not shown as the turn's text. Turns already sent
+  keep what they had. Rules guide; they grant no permission. At most 20 rules of at most 600
+  characters each.
+- **As a note**: in HQ's notebook, or in a project's notebook, which that project's sessions read.
+  A project's memory must be on.
+
+Keeping one counts as a **starts** action in **Settings → AI → HQ → Authority**: under *Full
+control* HQ keeps it and tells you (*Done by HQ*); otherwise you see a card and tap **Save rule** or
+**Save note**. After HQ has read text from a session or connector in the conversation, it asks
+first unless that class's "also after untrusted text" switch is on.
+
+To see, edit or forget your rules, open **Library → Memory → HQ**. Forgetting a rule stops it at
+the next turn HQ sends, and the same message can't create it again. A session whose agent takes
+no such note (a chat agent) gets HQ's message without the rules, and so does every session while
+the rules can't be read.
+
 If your HQ endpoint cannot use tools, enable **Settings → AI → HQ → Question routing** for
 memory recall and explicit remembers. With routing off, manage notes in Library → Memory.
 

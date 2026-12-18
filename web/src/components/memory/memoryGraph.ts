@@ -6,11 +6,14 @@
 import type { MemoryNote, MemorySession, MemorySource, NoteType } from "../../types/memory";
 
 export const TYPE_ORDER: readonly NoteType[] = ["decision", "finding", "pitfall", "reference"];
+/** HQ's notebook also holds standing rules (#2729); no project notebook takes one. */
+export const HQ_TYPE_ORDER: readonly NoteType[] = [...TYPE_ORDER, "rule"];
 export const TYPE_TAG: Readonly<Record<NoteType, string>> = {
   decision: "DEC",
   finding: "FND",
   pitfall: "PIT",
   reference: "REF",
+  rule: "RULE",
 };
 
 export interface GraphSession {
@@ -63,7 +66,9 @@ export function memoryGraph(notes: readonly MemoryNote[]): { nodes: GraphNode[];
     y: i * SESSION_ROW_H,
     session,
   }));
-  TYPE_ORDER.forEach((type, col) => {
+  // A rules column appears only when there are rules (HQ's notebook, #2729).
+  const order = notes.some(n => n.type === "rule") ? HQ_TYPE_ORDER : TYPE_ORDER;
+  order.forEach((type, col) => {
     notes
       .filter(n => n.type === type)
       .forEach((note, row) => {

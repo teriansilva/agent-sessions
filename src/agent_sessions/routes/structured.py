@@ -64,6 +64,7 @@ from fastapi.responses import JSONResponse
 from .. import (
     asgi_call,
     engines,
+    hq_rules,
     native_ipc,
     presence,
     session_driver,
@@ -350,6 +351,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             key, drive, act_admit=act_admit, attended=act_admit is None
         )
         note = await _owner_note(app, key)  # HQ sends on the owner's instruction
+        # The Commander's standing rules ride with every turn HQ sends (#2729), read now.
+        rules = await asyncio.to_thread(hq_rules.handoff_preamble, key.partition(":")[0])
+        note = hq_rules.join(note, rules)
         try:
             out = await structured_runtime.submit_turn(
                 key,

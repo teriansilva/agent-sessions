@@ -149,6 +149,10 @@ CLASS_OF: dict[str, str] = {
     # project memory
     "memory.edit": "starts",  # text the project's agents read
     "memory.delete": "destructive",
+    # learning from a correction (#2729, I9 on #2494): a standing rule or a note changes what
+    # HQ and the agents it briefs are told
+    "learn.rule": "starts",
+    "learn.note": "starts",
     # MCP servers
     "mcp.create": "widens",
     "mcp.install": "external",

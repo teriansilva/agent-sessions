@@ -27,6 +27,7 @@ GATED = {
     # #2145: a network fetch of a repository the Commander typed; typed turns only, never a draft.
     "inspect_skill_repo",
     "propose_hq_memory_change",
+    "learn_from_correction",  # #2729: stages a learn card
     "ask_operator",
     "assemble",
     "assign",

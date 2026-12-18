@@ -511,6 +511,10 @@ ALLOWED_IMPORTERS = {
     "memory_settings.py",  # origin-bound encrypted embeddings connection
     "memory_embeddings.py",  # withhold text at the single non-chat transport
     "memory_index.py",  # one derived hybrid index, current-note revalidation at every read
+    # #2729: HQ's standing rules (`rule` notes of HQ's notebook only, read-only, bounded) and the
+    # learn route's operator create, which admits through `memory_service.submit`.
+    "hq_rules.py",
+    "hq_learning.py",
     # The memory tool (#1506): the per-launch wiring at the seams, and the MCP server the agent CLI
     # starts. Neither is a prompt, evidence or model input: the server serves the agent's own view.
     "agent_tools.py",
