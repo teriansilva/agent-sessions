@@ -349,8 +349,8 @@ def begin(row: dict, *, now: float | None = None) -> tuple[dict, bool]:
         con.execute(
             "INSERT INTO workflows (id, request_id, inputs_digest, definition_id, "
             "definition_digest, title, answers, instructions, engine, limits, run_now, state, "
-            "root, folder, scope_digest, specialist, created_at, updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,'installing',?,?,?,?,?,?)",
+            "root, folder, scope_digest, specialist, project_id, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,'installing',?,?,?,?,?,?,?)",
             (
                 row["id"],
                 row["request_id"],
@@ -367,6 +367,7 @@ def begin(row: dict, *, now: float | None = None) -> tuple[dict, bool]:
                 row["folder"],
                 row["scope_digest"],
                 row.get("specialist", ""),
+                row.get("project_id"),
                 ts,
                 ts,
             ),

@@ -44,9 +44,18 @@ export interface WorkflowDefinition {
   note?: string;
   /** How many automations were set up from it. Absent when that could not be counted. */
   in_use?: number;
+  /** A mission item (#2653): the deployed playbook its runs start. It installs nothing. */
+  mission?: { playbook: string; flow: string; title: string };
 }
 
-export type WorkflowBlockKind = "automation" | "template" | "specialist" | "skill" | "project" | "folder";
+export type WorkflowBlockKind =
+  | "automation"
+  | "template"
+  | "specialist"
+  | "skill"
+  | "playbook"
+  | "project"
+  | "folder";
 
 /** One building block, on a card (what the item is made of) or in a preview (what this setup
  *  creates or uses: then `new` says which). */
@@ -80,7 +89,9 @@ export interface WorkflowPreview {
   run_now: boolean;
   engine?: string;
   /** The project it would create; null when it runs in a folder you chose (#2610). */
-  project?: { name: string; folder: string } | null;
+  project?: { name: string; folder?: string; id?: string } | null;
+  /** A mission item: the projects that have its playbook deployed, each ready or why not. */
+  projects?: { id: string; name: string; ready: boolean; reason: string }[];
   folder?: string;
   /** Where its own files go inside a chosen folder (relative to it); null in its own project. */
   files?: string | null;

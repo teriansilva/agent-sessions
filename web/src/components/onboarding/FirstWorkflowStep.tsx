@@ -157,7 +157,12 @@ export function FirstWorkflowStep({
 }) {
   const { data, error, loading, reload } = useRead<WorkflowDefinitions>(
     "definitions",
-    () => api.workflowDefinitions(),
+    // A first workflow is one that needs nothing set up before it: a mission item needs a
+    // deployed playbook and a team, which a fresh install has not got (#2653).
+    () =>
+      api
+        .workflowDefinitions()
+        .then((d) => ({ ...d, definitions: d.definitions.filter((x) => !x.mission) })),
     "Couldn’t read the workflows.",
   );
   const [pickedId, setPickedId] = useState<string | null>(null);

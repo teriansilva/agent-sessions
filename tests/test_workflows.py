@@ -100,9 +100,10 @@ _MD = b"About {{topic}}.\n"
 
 def test_the_bundled_definitions_load_and_ask_for_no_permission_bypass():
     got = {d.id: d for d in manifest.bundled()}
-    assert set(got) == {PRICE, REPORT}
+    assert set(got) == {PRICE, REPORT, "reviewed-research-brief"}
     for d in got.values():
-        assert d.runs_as == "session" and d.unattended_tools is False
+        assert d.unattended_tools is False
+        assert d.runs_as == ("mission" if d.mission else "session")
         assert len(d.questions) <= manifest.QUESTIONS_MAX
 
 
@@ -238,8 +239,8 @@ def test_a_folder_names_no_projects_folder_need_and_a_refused_folder_is_a_need(w
         assert e.value.status == 422
 
 
-def test_a_mission_definition_is_refused_in_this_phase():
-    with pytest.raises(manifest.ManifestError, match="runs_as"):
+def test_a_mission_definition_must_name_its_playbook():
+    with pytest.raises(manifest.ManifestError, match="names its playbook"):
         manifest.parse(_TOML.replace(b'"session"', b'"mission"'), _MD)
 
 
@@ -1220,7 +1221,7 @@ def test_routes_need_login_and_csrf_and_install_in_one_confirmation(auth_cfg, wo
 
     r = c.get("/api/workflows/definitions")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
-    assert {d["id"] for d in r.json()["definitions"]} == {PRICE, REPORT}
+    assert {d["id"] for d in r.json()["definitions"]} == {PRICE, REPORT, "reviewed-research-brief"}
     assert "folder" not in r.json()
     inside = world["root"] / "picked"
     inside.mkdir()

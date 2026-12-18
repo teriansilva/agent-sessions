@@ -9,11 +9,11 @@
  *  stateful fake in `./workflows.ts`; what the page SENT is asserted. */
 import { expect, test, type Page } from "@playwright/test";
 
-import { WORKFLOWS_ADD_PATH, workflowSetupPath } from "../src/lib/routes";
+import { PLAYBOOKS_PATH, WORKFLOWS_ADD_PATH, automationPath, workflowSetupPath } from "../src/lib/routes";
 import { mockAutomations } from "./automations";
 import { animationsSettled } from "./nightjarShell";
 import { ROSTER, mockRoster } from "./roster";
-import { PRICE, REPORT, mockWorkflows } from "./workflows";
+import { MISSION, PRICE, REPORT, WF_AUTOMATION_ID, mockWorkflows } from "./workflows";
 
 const API = ROSTER.engines.find((e) => e.runtime === "api" && (e.status ?? "active") === "active")!.id;
 
@@ -141,4 +141,72 @@ test("an agent that cannot run the specialist is said, with the reason, before t
   await expect(page.getByTestId("workflow-blocks").getByRole("listitem")).toHaveCount(3);
   await expect(page.getByTestId("workflow-setup-confirm")).toBeEnabled();
   await targetsAndOverflow(page, '[data-testid="workflow-setup-page"]');
+});
+
+test("a mission item installs nothing: it asks which project has its playbook, and each run waits for approval (#2653)", async ({
+  page,
+}) => {
+  const fake = await setup(page);
+  fake.addMission([
+    { id: "p-research", name: "Market research", ready: true, reason: "" },
+    { id: "p-lab", name: "Lab", ready: true, reason: "" },
+    { id: "p-old", name: "Old notes", ready: false, reason: "No specialist in your pool fits o1.review" },
+  ]);
+  await page.goto(WORKFLOWS_ADD_PATH);
+  const item = card(page, MISSION.id);
+  await expect(item).toContainText("Mission");
+  await expect(item.getByTestId("workflow-card-sets-up")).toHaveText("Blocks it is made of: 2");
+  await expect(item.getByRole("listitem")).toHaveText([/Automation/, /Playbook/]);
+  await expect(item).toContainText("Installs nothing");
+  await item.click();
+  await expect(page).toHaveURL(new RegExp(`${workflowSetupPath(MISSION.id)}$`));
+
+  // Two projects could run it: nothing can be confirmed until one is picked.
+  const project = page.getByTestId("workflow-setup-project");
+  await expect(project.locator("option")).toHaveText(["Choose a project", "Market research", "Lab", "Old notes (not ready)"]);
+  await expect(page.getByTestId("workflow-needs")).toContainText("Choose the project it runs in");
+  await expect(page.getByTestId("workflow-setup-confirm")).toBeDisabled();
+  // No folder, no agent and no specialist to choose: those are the playbook's.
+  await expect(page.getByTestId("workflow-setup-where")).toHaveCount(0);
+  await expect(page.getByTestId("workflow-setup-advanced")).toHaveCount(0);
+  await expect(page.getByTestId("workflow-setup-specialist")).toHaveCount(0);
+
+  // One that cannot start it says why, in place.
+  await project.selectOption("p-old");
+  await expect(page.getByTestId("workflow-needs")).toContainText("No specialist in your pool fits o1.review");
+  await expect(page.getByTestId("workflow-setup-confirm")).toBeDisabled();
+
+  await project.selectOption("p-research");
+  const lines = page.getByTestId("workflow-setup-lines");
+  await expect(lines).toHaveAttribute("data-current", "true");
+  await expect(lines).toContainText("Create nothing but the automation");
+  await expect(lines).toContainText("No agent starts until you approve it on its card");
+  const blocks = page.getByTestId("workflow-setup-form").getByTestId("workflow-blocks").getByRole("listitem");
+  await expect(blocks).toHaveText([/Automation/, /Playbook.*Research brief/, /Specialist/, /Specialist/, /Project.*Market research/]);
+  await targetsAndOverflow(page, '[data-testid="workflow-setup-page"]');
+  expect(fake.workflows).toHaveLength(0);
+
+  await page.getByTestId("workflow-setup-confirm").click();
+  await expect(page).toHaveURL(new RegExp(`${automationPath(WF_AUTOMATION_ID)}$`));
+  const sent = fake.requests.filter((r) => r.method === "POST" && r.path === "");
+  expect(sent).toHaveLength(1);
+  // Only the item, the schedule and the project: no folder, agent, first run or specialist.
+  expect(Object.keys(sent[0].body!).sort()).toEqual(
+    ["answers", "bound_digest", "consent", "definition_id", "project_id", "request_id"].sort(),
+  );
+  expect(sent[0].body).toMatchObject({ definition_id: MISSION.id, project_id: "p-research", consent: true });
+});
+
+test("a mission item with no project that has its playbook says what to deploy, and where (#2653)", async ({ page }) => {
+  const fake = await setup(page);
+  fake.addMission([]);
+  await page.goto(WORKFLOWS_ADD_PATH);
+  const item = card(page, MISSION.id);
+  await expect(item.getByTestId("workflow-card-ready")).toHaveText("Needs setup first");
+  await page.goto(workflowSetupPath(MISSION.id));
+  const needs = page.getByTestId("workflow-needs");
+  await expect(needs).toContainText("This item installs neither");
+  await expect(needs.getByRole("link", { name: "Open Library → Playbooks" })).toHaveAttribute("href", PLAYBOOKS_PATH);
+  await targetsAndOverflow(page, '[data-testid="workflow-setup-page"]');
+  expect(fake.requests.filter((r) => r.method === "POST" && r.path === "")).toHaveLength(0);
 });

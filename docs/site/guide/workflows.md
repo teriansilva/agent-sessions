@@ -4,12 +4,13 @@ A **workflow** is a job BattleLab does for you on a schedule: an agent starts, d
 its own folder, and you read the result. You pick one, answer a few questions and confirm once.
 There is nothing else to set up first.
 
-Two workflows ship with BattleLab:
+Three workflows ship with BattleLab:
 
 | Workflow | What it does |
 |---|---|
 | **Keep a report up to date** | Researches a topic on the web and updates one report with its sources. |
 | **Watch a price** | Checks products or pages, keeps the price history and marks price drops in its report. |
+| **Reviewed research brief** | Prepares a research mission on a schedule: one specialist drafts with sources, a second reviews. You approve each run before any agent starts. |
 
 ## The gallery
 
@@ -141,6 +142,25 @@ Both bundled workflows search and read the web, so their first run asks. Start w
 use that tool without asking. That is your choice per tool; BattleLab never makes it for you.
 
 The bundled workflows never switch permission prompts off by themselves.
+
+## A workflow that runs a mission
+
+**Reviewed research brief** is a *mission* item. It installs nothing: it is one automation over a
+[playbook](/guide/playbooks) you already deployed.
+
+- **What it needs.** A project that has the playbook **Research brief** deployed, and specialists
+  in your pool that fit the playbook's steps. Until then its card says **Needs setup first** and
+  the setup page links to **Library → Playbooks**. A project that has the playbook and cannot
+  start it is named with the reason.
+- **What you answer.** How often, and, when more than one project has the playbook, which one.
+  There is no folder, agent or specialist to choose: those are the playbook's and its team's.
+- **What it sets up.** One automation that runs the playbook on your schedule. **What this sets
+  up** lists the playbook, each specialist of the team and the project as *yours already*.
+- **What a run does.** Each run prepares a mission with its plan and team and then waits. No
+  agent starts until you approve it on the mission's card. The research question and the
+  audience are the playbook's own inputs, set where you deployed it.
+- A change to the playbook, its deployment or a specialist of the team makes the automation ask
+  for your approval again, like any other automation that runs a playbook.
 
 ## After setup: it is an automation
 

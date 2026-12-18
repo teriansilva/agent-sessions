@@ -63,6 +63,46 @@ export const REPORT = {
   in_use: 1,
 };
 
+/** A mission item (#2653): it installs nothing and asks only which project has its playbook. */
+export const MISSION = {
+  id: "reviewed-research-brief",
+  title: "Reviewed research brief",
+  summary:
+    "Prepares a research mission on a schedule: one specialist drafts with sources, a second reviews. You approve each run before any agent starts.",
+  category: "research",
+  runs_as: "mission",
+  first_run: false,
+  questions: [{ name: "when", type: "schedule", label: "How often?", required: false, default: "weekly mon 08:00" }],
+  limits: { max_runs_per_day: 2, pause_after_failures: 3 },
+  mission: { playbook: "research-brief", flow: "research", title: "Research brief" },
+  blocks: [
+    {
+      kind: "automation",
+      name: "Repeats on a schedule",
+      detail: "prepares one mission per run; you approve it before any agent starts",
+    },
+    {
+      kind: "playbook",
+      name: "Research brief",
+      detail: "the one deployed in the project you pick; its team comes from your specialists",
+    },
+  ],
+  note: "Installs nothing: it uses a playbook you deployed and your specialists.",
+  in_use: 0,
+};
+export const PLAYBOOK_NEED = {
+  code: "playbook",
+  title: "Needs the playbook “Research brief” deployed in a project",
+  detail: "Deploy it in a project and give its procedure a team from your specialists. This item installs neither.",
+  fix: "playbooks",
+};
+export interface MissionProject {
+  id: string;
+  name: string;
+  ready: boolean;
+  reason: string;
+}
+
 /** What a preview says a setup creates or uses (#2653), as `install._planned_blocks` does. */
 function plannedBlocks(defn: Json, folder: string, specialist: string): Json[] {
   const carried = specialist === "new" || specialist === "reused";
@@ -200,6 +240,8 @@ export interface WorkflowFake {
   failOne: number;
   /** Fail the next read of the definitions with this status. */
   failDefinitions: number;
+  /** Offer the mission item too, with these projects having its playbook deployed (#2653). */
+  addMission: (projects: MissionProject[]) => void;
   /** Definitions that fit no folder: left out when the definitions are asked for one (#2624). */
   unfit: string[];
   /** Folders refused the way `REFUSED_FOLDER` is. */
@@ -223,6 +265,10 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
     failList: 0,
     failOne: 0,
     failDefinitions: 0,
+    addMission: (projects) => {
+      defs.push(MISSION);
+      missionProjects = projects;
+    },
     unfit: [],
     refuse: [],
     installDelayMs: 0,
@@ -232,7 +278,44 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
   const byRequest = new Map<string, FakeWorkflow>();
   const refusedFolder = (f: unknown) =>
     typeof f === "string" && (f === REFUSED_FOLDER || fake.refuse.includes(f));
-  const defs = [REPORT, PRICE];
+  const defs: Json[] = [REPORT, PRICE];
+  let missionProjects: MissionProject[] = [];
+  const missionNeeds = () => (missionProjects.some((p) => p.ready) ? [] : [PLAYBOOK_NEED]);
+  /** As `install._resolve_mission`: one ready project is taken, several are asked for. */
+  const missionPreview = (b: Json) => {
+    const ready = missionProjects.filter((p) => p.ready);
+    const asked = missionProjects.find((p) => p.id === b.project_id);
+    const pick = asked ?? (ready.length === 1 ? ready[0] : undefined);
+    const needs = missionNeeds().length
+      ? missionNeeds()
+      : !pick
+        ? [{ code: "project", title: "Choose the project it runs in", detail: "More than one project has this playbook deployed.", fix: "" }]
+        : !pick.ready
+          ? [{ code: "project", title: `“${pick.name}” can’t start it yet`, detail: pick.reason, fix: "playbooks" }]
+          : [];
+    const base = { definition: MISSION, answers: b.answers, ready: needs.length === 0, needs, engines: [], run_now: false, projects: missionProjects };
+    if (needs.length || !pick) return base;
+    return {
+      ...base,
+      engine: null,
+      project: { id: pick.id, name: pick.name },
+      folder: `/home/operator/projects/${pick.id}`,
+      files: null,
+      lines: [
+        `Create nothing but the automation. Use the playbook “Research brief” deployed in the project “${pick.name}”, and your specialists as its team.`,
+        "Run the playbook “Research brief”, procedure “Question to reviewed brief”.",
+        "Each run prepares a mission. No agent starts until you approve it on its card.",
+      ],
+      blocks: [
+        { kind: "automation", name: MISSION.title, detail: "Prepares one mission per run, on its schedule, from the playbook below.", new: true },
+        { kind: "playbook", id: "research-brief", name: "Research brief", detail: `Deployed in “${pick.name}”. Procedure: Question to reviewed brief.`, new: false },
+        { kind: "specialist", id: "researcher", name: "researcher", detail: "Version 1, for the step “o1.draft”.", new: false },
+        { kind: "specialist", id: "reviewer", name: "reviewer", detail: "Version 2, for the step “o1.review”.", new: false },
+        { kind: "project", id: pick.id, name: pick.name, detail: "Yours already.", new: false },
+      ],
+      bound_digest: `d-mission-${pick.id}-${JSON.stringify(b.answers)}`,
+    };
+  };
   const prefix = new RegExp(`^${WORKFLOWS_API}`);
   await page.route(new RegExp(`${WORKFLOWS_API}(/[^?]*)?(\\?.*)?$`), async (route: Route) => {
     const req = route.request();
@@ -244,7 +327,8 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
     const json = (status: number, payload: unknown) => route.fulfill({ status, json: payload });
     const parts = path.split("/").filter(Boolean);
     const now = Math.floor(Date.now() / 1000);
-    const preview = (b: Json) => {
+    const preview = (b: Json): Json => {
+      if (b.definition_id === MISSION.id) return missionPreview(b);
       const defn = defs.find((d) => d.id === b.definition_id)!;
       const needs = refusedFolder(b.folder)
         ? [FOLDER_NEED]
@@ -302,7 +386,9 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
         definitions: defs
           // A refused folder is not looked into: nothing is filtered by fit.
           .filter((d) => folder === null || refusedFolder(folder) || !fake.unfit.includes(d.id))
-          .map((d) => ({ ...d, needs })),
+          // A mission item is never offered for a folder, and has its own one need.
+          .filter((d) => folder === null || d.id !== MISSION.id)
+          .map((d) => ({ ...d, needs: d.id === MISSION.id ? missionNeeds() : needs })),
         engines: needs.length ? [] : ENGINES,
         ...(folder === null ? {} : { folder }),
       });
@@ -322,7 +408,7 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
     if (!parts.length && method === "POST") {
       if (fake.installDelayMs) await new Promise((r) => setTimeout(r, fake.installDelayMs));
       const b = body!;
-      if (b.consent !== true || b.bound_digest !== digest(b))
+      if (b.consent !== true || b.bound_digest !== (preview(b).bound_digest ?? digest(b)))
         return json(409, {
           detail: "what this workflow would do changed since you read it — review it again",
           preview: preview(b),
@@ -335,7 +421,7 @@ export async function mockWorkflows(page: Page, initial: FakeWorkflow[] = []): P
       if (!w) {
         const defn = defs.find((d) => d.id === b.definition_id)!;
         const answers = b.answers as Json;
-        const runNow = b.run_now !== false;
+        const runNow = b.run_now !== false && defn.id !== MISSION.id;
         w = workflow({
           id: `${(fake.workflows.length + 1).toString(16).padStart(4, "0")}c0ffee123456`,
           definition_id: defn.id,

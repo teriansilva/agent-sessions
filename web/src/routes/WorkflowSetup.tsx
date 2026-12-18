@@ -104,6 +104,9 @@ export function WorkflowSetupForm({
     fixedFolder ? "folder" : "project",
   );
   const [folder, setFolder] = useState(fixedFolder ?? "");
+  /** A mission item (#2653) installs nothing: it only asks which project has its playbook. */
+  const mission = !!defn.mission;
+  const [projectId, setProjectId] = useState("");
   const [picking, setPicking] = useState<HTMLElement | null | false>(false);
   const [preview, setPreview] = useState<{ key: string; data: WorkflowPreview } | null>(null);
   const [previewError, setPreviewError] = useState("");
@@ -120,7 +123,15 @@ export function WorkflowSetupForm({
 
   const missing = missingAnswers(defn, values);
   const body = useMemo(
-    () => ({
+    () =>
+      mission
+        ? {
+            definition_id: defn.id,
+            request_id: requestId,
+            answers: answersBody(defn, values),
+            ...(projectId ? { project_id: projectId } : {}),
+          }
+        : {
       definition_id: defn.id,
       request_id: requestId,
       answers: answersBody(defn, values),
@@ -128,8 +139,8 @@ export function WorkflowSetupForm({
       run_now: runNow,
       ...(where === "folder" && folder ? { folder } : {}),
       ...(noSpecialist ? { specialist: false } : {}),
-    }),
-    [defn, requestId, values, engine, runNow, where, folder, noSpecialist],
+    },
+    [defn, mission, projectId, requestId, values, engine, runNow, where, folder, noSpecialist],
   );
   const key = JSON.stringify(body);
   const noFolder = where === "folder" && !folder;
@@ -165,7 +176,12 @@ export function WorkflowSetupForm({
   const shown = preview?.data ?? null;
   const needs = shown && !shown.ready ? shown.needs : [];
   // A folder that can't be used is this form's own answer to fix, so the form stays.
-  const folderNeed = where === "folder" ? needs.filter((n) => n.code === "folder") : [];
+  // So is the project of a mission item: the picker below answers it.
+  const folderNeed = mission
+    ? needs.filter((n) => n.code === "project")
+    : where === "folder"
+      ? needs.filter((n) => n.code === "folder")
+      : [];
 
   const submit = () => {
     if (!current?.bound_digest || sending.current) return;
@@ -251,7 +267,34 @@ export function WorkflowSetupForm({
         onChange={(name, v) => setValues((s) => ({ ...s, [name]: v }))}
       />
 
-      {!fixedFolder && (
+      {mission && (shown?.projects?.length ?? 0) > 0 && (
+        <div className={auto.field}>
+          <label className={styles.q} htmlFor="wf-project">
+            Which project?
+          </label>
+          <select
+            id="wf-project"
+            className={auto.control}
+            value={projectId || shown?.project?.id || ""}
+            disabled={busy}
+            onChange={(e) => setProjectId(e.target.value)}
+            data-testid="workflow-setup-project"
+          >
+            {!projectId && !shown?.project?.id && <option value="">Choose a project</option>}
+            {(shown?.projects ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.ready ? p.name : `${p.name} (not ready)`}
+              </option>
+            ))}
+          </select>
+          <p className={styles.kept}>
+            Projects that have the playbook “{defn.mission?.title}” deployed. Nothing is installed:
+            the playbook and its team are yours already.
+          </p>
+        </div>
+      )}
+
+      {!fixedFolder && !mission && (
         <div className={auto.field}>
           <span className={styles.q} id="wf-where-label">
             Where should it run?
@@ -362,6 +405,7 @@ export function WorkflowSetupForm({
         )}
       </div>
 
+      {!mission && (
       <details className={styles.advanced}>
         <summary data-testid="workflow-setup-advanced">Advanced: agent, first run</summary>
         <div className={styles.advancedBody}>
@@ -403,6 +447,7 @@ export function WorkflowSetupForm({
           </p>
         </div>
       </details>
+      )}
 
       {error && (
         <div className={`${auto.notice} ${auto.noticeBad}`} role="alert" data-testid="workflow-setup-error">

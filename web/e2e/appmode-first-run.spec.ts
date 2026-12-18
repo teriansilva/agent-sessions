@@ -39,7 +39,7 @@ interface Need {
   code: string;
 }
 interface Definitions {
-  definitions: { id: string; title: string; needs: Need[] }[];
+  definitions: { id: string; title: string; needs: Need[]; mission?: unknown }[];
 }
 
 function prefsOnDisk(): Record<string, unknown> {
@@ -56,7 +56,10 @@ test("a fresh install: four steps, the server's own needs, a real projects folde
     expect(res.status()).toBe(200);
     return (await res.json()) as Definitions;
   };
-  const codes = (d: Definitions) => [...new Set(d.definitions.flatMap((x) => x.needs.map((n) => n.code)))].sort();
+  // The first-run step offers only items that need nothing set up first: a mission item (a
+  // deployed playbook and a team) is not one of them (#2653), so its needs are not shown here.
+  const codes = (d: Definitions) =>
+    [...new Set(d.definitions.filter((x) => !x.mission).flatMap((x) => x.needs.map((n) => n.code)))].sort();
 
   const before = await read();
   expect(before.definitions.length).toBeGreaterThan(0);
@@ -101,7 +104,7 @@ test("a fresh install: four steps, the server's own needs, a real projects folde
   expect(codes(after)).not.toContain("project_root");
   // What is left on screen is what the server still reports (an API agent, on this stack).
   if (codes(after).length === 0) {
-    await expect(dialog.getByTestId("workflow-card")).toHaveCount(after.definitions.length);
+    await expect(dialog.getByTestId("workflow-card")).toHaveCount(after.definitions.filter((x) => !x.mission).length);
   } else {
     await expect(needs.locator("[data-need]")).toHaveCount(codes(after).length);
   }

@@ -34,7 +34,7 @@ LINE_MAX = 300
 
 CATEGORIES = frozenset({"development", "research", "monitoring", "mail-files"})
 #: P1a runs a workflow as one session per run. ``mission`` arrives with #2603 P4.
-RUNS_AS = frozenset({"session"})
+RUNS_AS = frozenset({"session", "mission"})
 #: What a workflow needs before it can be set up: the action registry's requirement names.
 REQUIREMENTS = frozenset({"api_agent"})
 #: What a folder must be for a workflow to fit it (#2624): the picker after New project lists only
@@ -90,6 +90,7 @@ _TOP = frozenset(
         "questions",
         "limits",
         "specialist",
+        "mission",
     }
 )
 _TOP_REQUIRED = frozenset(
@@ -104,6 +105,10 @@ _SPECIALIST_REQUIRED = frozenset({"title", "summary"})
 SPECIALIST_SKILLS_MAX = 3
 SKILL_MAX_BYTES = 16 * 1024
 SKILL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+#: A mission item (#2653): the deployed playbook and the procedure each run starts. It installs
+#: nothing: the playbook is the one the operator deployed in the project they pick.
+_MISSION = frozenset({"playbook", "flow", "title"})
+MISSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 _LIMITS = frozenset({"max_runs_per_day", "pause_after_failures", "max_run_minutes"})
 
 LIMIT_DEFAULTS = {"max_runs_per_day": 24, "pause_after_failures": 3, "max_run_minutes": 30}
@@ -165,11 +170,28 @@ class Definition:
     digest: str
     #: ``{title, summary, capacity, skills: ((id, SKILL.md text), ...)}`` or None (#2653).
     specialist: dict | None = None
+    #: ``{playbook, flow, title}`` for an item whose runs are missions, else None (#2653).
+    mission: dict | None = None
 
     def blocks(self) -> list[dict]:
         """The ordinary building blocks a setup of this item creates (#2653), for its card: each
         with its kind, what it is called and one line about it. The project or folder is not
         listed: that is the operator's choice at setup, not part of the item."""
+        if self.mission is not None:
+            return [
+                {
+                    "kind": "automation",
+                    "name": "Repeats on a schedule",
+                    "detail": "prepares one mission per run; you approve it before any agent "
+                    "starts",
+                },
+                {
+                    "kind": "playbook",
+                    "name": self.mission["title"],
+                    "detail": "the one deployed in the project you pick; its team comes from "
+                    "your specialists",
+                },
+            ]
         variables = ", ".join(q.name for q in self.questions if q.type != "schedule")
         out = [
             {
@@ -202,7 +224,10 @@ class Definition:
             "limits": dict(self.limits),
             "blocks": self.blocks(),
         }
-        if self.specialist is None:
+        if self.mission is not None:
+            out["mission"] = dict(self.mission)
+            out["note"] = "Installs nothing: it uses a playbook you deployed and your specialists."
+        elif self.specialist is None:
             # Said on the card, so an item that is only two blocks does not look unfinished.
             out["note"] = "No specialist and no skill: the template is the whole job."
         return out
@@ -340,6 +365,24 @@ def _specialist(raw: object, skills: dict[str, bytes] | None) -> dict | None:
     }
 
 
+def _mission(raw: object, runs_as: str) -> dict | None:
+    if raw is None:
+        if runs_as == "mission":
+            raise ManifestError("an item that runs as a mission names its playbook (mission)")
+        return None
+    if runs_as != "mission":
+        raise ManifestError("mission goes with runs_as = mission")
+    m = _fields(raw, "mission", _MISSION, _MISSION)
+    for key in ("playbook", "flow"):
+        if not isinstance(m[key], str) or not MISSION_ID_RE.fullmatch(m[key]):
+            raise ManifestError(f"mission {key} must be an id")
+    return {
+        "playbook": m["playbook"],
+        "flow": m["flow"],
+        "title": _text(m["title"], "mission title", TITLE_MAX),
+    }
+
+
 def _instructions(data: bytes, questions: tuple[Question, ...]) -> str:
     if len(data) > INSTRUCTIONS_MAX_BYTES:
         raise ManifestError("the instructions are too large")
@@ -410,6 +453,19 @@ def parse(
         # ask for, and only once the operator approved it for that definition (#2604).
         raise ManifestError("unattended_tools is not available to this definition")
     specialist = _specialist(d.get("specialist"), skills)
+    runs_as = _member(d["runs_as"], "runs_as", RUNS_AS)
+    mission = _mission(d.get("mission"), runs_as)
+    if mission is not None:
+        # A mission item names existing blocks and nothing else: no text of its own, no
+        # specialist of its own, no run at setup (a run prepares a mission for approval).
+        if len(questions) != 1:
+            raise ManifestError("a mission item asks only for its schedule")
+        if specialist is not None or requires or fits or unattended:
+            raise ManifestError("a mission item sets only its schedule and its limits")
+        if _bool(d.get("first_run", False), "first_run"):
+            raise ManifestError("a mission item has no first run")
+        if instructions.strip():
+            raise ManifestError("a mission item has no instructions: the playbook holds them")
     carried = hashlib.sha256()
     for sid, text in (specialist or {}).get("skills", ()):
         carried.update(b"\0" + sid.encode() + b"\0" + text.encode("utf-8"))
@@ -419,14 +475,15 @@ def parse(
         title=_text(d["title"], "title", TITLE_MAX),
         summary=_text(d["summary"], "summary", SUMMARY_MAX),
         category=_member(d["category"], "category", CATEGORIES),
-        runs_as=_member(d["runs_as"], "runs_as", RUNS_AS),
+        runs_as=runs_as,
+        mission=mission,
         requires=tuple(_member(r, "requires", REQUIREMENTS) for r in requires),
         fits=tuple(_member(f, "fits", FITS) for f in fits),
         first_run=_bool(d.get("first_run", False), "first_run"),
         unattended_tools=unattended,
         questions=questions,
         limits=_limits(d.get("limits", {})),
-        instructions=_instructions(instructions, questions),
+        instructions="" if mission is not None else _instructions(instructions, questions),
         # The skills join the digest only when there are any, so a definition without a
         # specialist keeps the digest it always had.
         digest=hashlib.sha256(
@@ -450,7 +507,9 @@ def _bundled() -> tuple[Definition, ...]:
         if not entry.name.endswith(".toml"):
             continue
         text = root.joinpath(entry.name[: -len(".toml")] + ".md")
-        d = parse(entry.read_bytes(), text.read_bytes(), is_bundled=True, skills=_skills(root))
+        # A mission item ships no text of its own; `parse` refuses a session item without any.
+        words = text.read_bytes() if text.is_file() else b""
+        d = parse(entry.read_bytes(), words, is_bundled=True, skills=_skills(root))
         if f"{d.id}.toml" != entry.name or any(o.id == d.id for o in out):
             raise ManifestError(f"bundled definition {entry.name} is misnamed or duplicated")
         out.append(d)

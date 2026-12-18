@@ -35,7 +35,7 @@ export function WorkflowCards({
             {d.blocks && d.blocks.length > 0 && (
               <>
                 <span className={styles.cardCount} data-testid="workflow-card-sets-up">
-                  {setsUpWords(d.blocks)}
+                  {setsUpWords(d.blocks, !!d.mission)}
                 </span>
                 <WorkflowBlocks blocks={d.blocks} label={`What “${d.title}” sets up`} />
               </>

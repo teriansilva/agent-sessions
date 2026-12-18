@@ -2,7 +2,7 @@
  *  Nothing was written; "Check again" re-reads. */
 import { Link } from "react-router-dom";
 
-import { PROJECTS_FOLDERS_PATH } from "../../lib/routes";
+import { PLAYBOOKS_PATH, PROJECTS_FOLDERS_PATH } from "../../lib/routes";
 import { SETTINGS_PATH } from "../../routes/settingsTabs";
 import type { WorkflowNeed } from "../../types/workflows";
 import auto from "../automations/automations.module.css";
@@ -11,6 +11,7 @@ import styles from "./workflows.module.css";
 const FIX: Record<string, { to: string; label: string }> = {
   agents: { to: `${SETTINGS_PATH}/agents`, label: "Open Settings → Agents" },
   project_roots: { to: PROJECTS_FOLDERS_PATH, label: "Choose a projects folder" },
+  playbooks: { to: PLAYBOOKS_PATH, label: "Open Library → Playbooks" },
 };
 
 export function WorkflowNeeds({ needs }: { needs: WorkflowNeed[] }) {

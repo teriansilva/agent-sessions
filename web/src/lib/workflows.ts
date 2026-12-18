@@ -208,6 +208,7 @@ export const BLOCK_WORDS: Record<WorkflowBlockKind, string> = {
   template: "Prompt template",
   specialist: "Specialist",
   skill: "Skill",
+  playbook: "Playbook",
   project: "Project",
   folder: "Folder",
 };
@@ -218,13 +219,16 @@ export const BLOCK_PLACE: Record<WorkflowBlockKind, string> = {
   template: "Library → Prompt Templates",
   specialist: "Library → Specialists",
   skill: "Library → Skills",
+  playbook: "Library → Playbooks",
   project: "Projects",
   folder: "your folder",
 };
 
 // Counts are said as "<what>: <n>", so no English plural is made by hand (lib/i18n/literals.ts).
-export function setsUpWords(blocks: WorkflowBlock[]): string {
-  return `Blocks it sets up: ${formatNumber(blocks.length)}`;
+export function setsUpWords(blocks: WorkflowBlock[], installsNothing = false): string {
+  // A mission item creates only its automation: the rest it names is the operator's already.
+  const what = installsNothing ? "Blocks it is made of" : "Blocks it sets up";
+  return `${what}: ${formatNumber(blocks.length)}`;
 }
 
 /** "Automations set up from it: 2", "Not set up yet", or nothing when the count could not be

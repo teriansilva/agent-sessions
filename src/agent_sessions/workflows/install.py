@@ -45,6 +45,9 @@ import time
 from .. import (
     automation_runner,
     automations_store,
+    mission_procedures,
+    mission_sorties,
+    missions,
     project_dirs,
     projects,
     sessionlock,
@@ -53,6 +56,8 @@ from .. import (
 from .. import automations as model
 from .. import specialists_store as sstore
 from .. import templates as tstore
+from ..playbooks import deployment_state
+from ..playbooks import store as playbook_store
 from . import manifest, notices, store
 
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
@@ -336,9 +341,30 @@ def unattended_engines() -> list[dict]:
     return out
 
 
-def needs(defn: manifest.Definition, engines: list[dict] | None = None) -> list[dict]:
+def needs(
+    defn: manifest.Definition, engines: list[dict] | None = None, found: list[dict] | None = None
+) -> list[dict]:
     """What is missing before this definition can be set up, each with where to fix it."""
     out = []
+    if defn.mission is not None:
+        # A mission item makes no folder and starts no session itself: its one need is a project
+        # where its playbook is deployed and its procedure can start.
+        found = mission_projects(defn) if found is None else found
+        if not any(c["ready"] for c in found):
+            title = defn.mission["title"]
+            out.append(
+                {
+                    "code": "playbook",
+                    "title": f"Needs the playbook “{title}” deployed in a project",
+                    # A project that has it and cannot start it says why, in its own words.
+                    "detail": f"“{found[0]['name']}” has it deployed, but {found[0]['reason']}."
+                    if found
+                    else "Deploy it in a project and give its procedure a team from your "
+                    "specialists. This item installs neither.",
+                    "fix": "playbooks",
+                }
+            )
+        return out
     engines = unattended_engines() if engines is None else engines
     if "api_agent" in defn.requires and not engines:
         out.append(
@@ -359,6 +385,66 @@ def needs(defn: manifest.Definition, engines: list[dict] | None = None) -> list[
                 "fix": "project_roots",
             }
         )
+    return out
+
+
+#: How many projects a mission item's setup looks into. A read per project, so it is capped.
+MISSION_PROJECTS_MAX = 100
+
+
+def mission_projects(defn: manifest.Definition) -> list[dict]:
+    """The projects a mission item can run in: those whose DEPLOYED playbook is the item's.
+
+    ``[{id, name, folder, ready, reason, team, playbook}]``, by name. ``ready`` means the item's
+    procedure can start there now with a team from the specialist pool
+    (`mission_sorties.procedures`, the automation wizard's own read); ``reason`` says why not.
+    Only the projects that name the playbook are looked into, at most `MISSION_PROJECTS_MAX`.
+    A project whose deployment cannot be read is left out: it is not a place to offer. Blocking."""
+    want = defn.mission
+    out: list[dict] = []
+    try:
+        entries = sorted(projects.load().values(), key=lambda p: (p.name.lower(), p.id))
+    except (OSError, ValueError, projects.ProjectError):
+        return out
+    for project in entries[:MISSION_PROJECTS_MAX]:
+        try:
+            record = deployment_state.active(project.id)
+        except playbook_store.StoreError:
+            continue
+        if record is None or record.get("playbook_id") != want["playbook"]:
+            continue
+        entry = {
+            "id": project.id,
+            "name": project.name,
+            "folder": project.default_folder or "",
+            "ready": False,
+            "reason": "",
+            "team": None,
+            "playbook": want["title"],
+        }
+        out.append(entry)
+        try:
+            listing = mission_sorties.procedures(project.id)
+        except (
+            mission_sorties.SortieError,
+            mission_procedures.ProcedureError,
+            missions.MissionError,
+            playbook_store.StoreError,
+        ) as e:
+            entry["reason"] = str(e)
+            continue
+        if isinstance(listing.get("playbook"), dict) and listing["playbook"].get("name"):
+            entry["playbook"] = listing["playbook"]["name"]
+        row = next((r for r in listing["procedures"] if r["flow_id"] == want["flow"]), None)
+        if row is None:
+            entry["reason"] = listing.get("reason") or "the deployed playbook has no such procedure"
+        elif not row["ready"]:
+            entry["reason"] = row["reason"] or "its procedure cannot start yet"
+        elif row["team"] is None:
+            entry["reason"] = row["team_reason"] or "no specialist in your pool fits its steps"
+        else:
+            entry["ready"], entry["team"] = True, row["team"]
+            entry["procedure"] = row["title"]
     return out
 
 
@@ -469,7 +555,9 @@ def definitions(folder: str | None = None) -> dict:
                 "needs": [n for n in needs(d, engines) if n["code"] != "project_root"] + refused,
             }
             for d in defs
-            if not ok or fits(d, facts)
+            # A mission item runs in the project that has its playbook, never in a folder named
+            # here, so the picker after New project does not offer it.
+            if d.mission is None and (not ok or fits(d, facts))
         ],
         "engines": engines,
         "folder": folder,
@@ -477,6 +565,37 @@ def definitions(folder: str | None = None) -> dict:
 
 
 # ---- the automation a workflow becomes -----------------------------------------------------------
+
+
+def _mission_body(defn: manifest.Definition, answers: dict, project_id: str, team: dict) -> dict:
+    """The automation of a mission item (#2653): the existing ``run_playbook`` action, started on
+    the item's schedule. ``start`` is always ``approval``: each run prepares a mission and no
+    agent starts until the operator approves it on its card. No run time limit: a run here is
+    a mission, and missions are not stopped by the session sweep."""
+    return {
+        "name": defn.title,
+        "trigger": {
+            "kind": "schedule",
+            "cadence": manifest.schedule_of(defn, answers),
+            "tz": model.host_timezone(),
+        },
+        "action": {
+            "kind": "plugin",
+            "plugin": "run_playbook",
+            "version": 1,
+            "inputs": {
+                "project_id": project_id,
+                "flow_id": defn.mission["flow"],
+                "team": team,
+                "start": "approval",
+            },
+        },
+        "policy": {
+            "concurrency": "skip",
+            "max_runs_per_day": defn.limits["max_runs_per_day"],
+            "pause_after_failures": defn.limits["pause_after_failures"],
+        },
+    }
 
 
 def _body(
@@ -551,6 +670,10 @@ def _wf_body(
 ) -> dict:
     """The automation an installed workflow asks for, from its record (and, for its specialist,
     from its automation ``row`` when it has one)."""
+    if defn.mission is not None:
+        return _mission_body(
+            defn, wf["answers"] if answers is None else answers, wf["project_id"], _wf_team(wf, row)
+        )
     return _body(
         defn,
         wf["answers"] if answers is None else answers,
@@ -562,6 +685,21 @@ def _wf_body(
         template_id(wf["id"]) if _uses_template(wf) else "",
         _wf_specialist(wf, row),
     )
+
+
+def _wf_team(wf: dict, row: dict | None) -> dict:
+    """A mission item's team: the one its automation holds, or, before the automation exists, the
+    one the pool gives the procedure now. A team that differs from the one the operator read is
+    a different scope, so enabling it with the digest they confirmed is refused."""
+    if row is not None and row.get("config"):
+        inputs = row["config"]["action"].get("inputs") or {}
+        if isinstance(inputs.get("team"), dict):
+            return inputs["team"]
+    defn = manifest.get(wf["definition_id"])
+    for c in mission_projects(defn) if defn and defn.mission else []:
+        if c["id"] == wf["project_id"] and c["ready"]:
+            return c["team"]
+    raise WorkflowError("the playbook's procedure can no longer start in that project", 409)
 
 
 def _wf_template(wf: dict, defn: manifest.Definition) -> dict:
@@ -625,6 +763,119 @@ def _limit_line(limits: dict) -> str:
     )
 
 
+def _resolve_mission(body: dict, defn: manifest.Definition, rid: str, answers: dict) -> dict:
+    """`_resolve` for a mission item: nothing is created but the automation, so all it settles
+    is which project, and the team the pool gives the procedure there now."""
+    wid = workflow_id(rid)
+    pid = body.get("project_id")
+    if pid is not None and (not isinstance(pid, str) or not pid or len(pid) > 200):
+        raise WorkflowError("project_id must be a project id", 422)
+    for name in ("folder", "engine", "specialist"):
+        if body.get(name) is not None:
+            raise WorkflowError(f"{name} does not go with this item", 422)
+    found = mission_projects(defn)
+    ready = [c for c in found if c["ready"]]
+    out: dict = {
+        "definition": defn,
+        "request_id": rid,
+        "id": wid,
+        "answers": answers,
+        "run_now": False,
+        "engines": [],
+        "needs": needs(defn, found=found) if not ready else [],
+        "chosen": None,
+        "projects": [
+            {"id": c["id"], "name": c["name"], "ready": c["ready"], "reason": c["reason"]}
+            for c in found
+        ],
+    }
+    if out["needs"]:
+        return out
+    if pid is None:
+        if len(ready) != 1:
+            out["needs"] = [
+                {
+                    "code": "project",
+                    "title": "Choose the project it runs in",
+                    "detail": "More than one project has this playbook deployed.",
+                    "fix": "",
+                }
+            ]
+            return out
+        pick = ready[0]
+    else:
+        pick = next((c for c in found if c["id"] == pid), None)
+        if pick is None:
+            raise WorkflowError("that project does not have this playbook deployed", 422)
+        if not pick["ready"]:
+            out["needs"] = [
+                {
+                    "code": "project",
+                    "title": f"“{pick['name']}” can’t start it yet",
+                    "detail": pick["reason"][:1].upper() + pick["reason"][1:],
+                    "fix": "playbooks",
+                }
+            ]
+            return out
+    automation = _mission_body(defn, answers, pick["id"], pick["team"])
+    config, _scope_, lines, scope_digest = _scope(automation)
+    out.update(
+        engine="",
+        root="",
+        folder=pick["folder"],
+        files="",
+        project_id=pick["id"],
+        project_name=pick["name"],
+        automation=automation,
+        config=config,
+        scope_digest=scope_digest,
+        specialist=None,
+        blocks=[
+            {
+                "kind": "automation",
+                "name": automation["name"],
+                "detail": "Prepares one mission per run, on its schedule, from the playbook "
+                "below.",
+                "new": True,
+            },
+            {
+                "kind": "playbook",
+                "id": defn.mission["playbook"],
+                "name": pick["playbook"],
+                "detail": f"Deployed in “{pick['name']}”. Procedure: "
+                f"{pick.get('procedure') or defn.mission['flow']}.",
+                "new": False,
+            },
+            *(
+                {
+                    "kind": "specialist",
+                    "id": member["id"],
+                    "name": member["id"],
+                    "detail": f"Version {member['version']}, for the step “{step}”.",
+                    "new": False,
+                }
+                for step, member in sorted(pick["team"].items())
+            ),
+            {
+                "kind": "project",
+                "id": pick["id"],
+                "name": pick["name"],
+                "detail": "Yours already.",
+                "new": False,
+            },
+        ],
+        lines=[
+            f"Create nothing but the automation. Use the playbook “{pick['playbook']}” "
+            f"deployed in the project “{pick['name']}”, and your specialists as its team.",
+            *lines,
+            "Each run prepares a mission. No agent starts until you approve it on its card.",
+        ],
+        inputs_digest=_digest(defn.digest, answers, "mission", pick["id"]),
+        bound_digest=_digest(defn.digest, answers, "mission", pick["id"], scope_digest),
+    )
+    return out
+
+
 def _resolve(body: dict) -> dict:
     """Everything a preview and an install agree on, from the request alone. Writes nothing."""
     if not isinstance(body, dict):
@@ -643,6 +894,8 @@ def _resolve(body: dict) -> dict:
     run_now = body.get("run_now", defn.first_run)
     if not isinstance(run_now, bool):
         raise WorkflowError("run_now must be true or false")
+    if defn.mission is not None:
+        return _resolve_mission(body, defn, rid, answers)
     engines = unattended_engines()
     missing = needs(defn, engines)
     wid = workflow_id(rid)
@@ -880,6 +1133,20 @@ def _preview_public(res: dict) -> dict:
         "engines": res["engines"],
         "run_now": res["run_now"],
     }
+    if "projects" in res:
+        # A mission item: the projects that have its playbook deployed, each ready or why not.
+        out["projects"] = res["projects"]
+    if not res["needs"] and defn.mission is not None:
+        out.update(
+            engine=None,
+            project={"id": res["project_id"], "name": res["project_name"]},
+            folder=res["folder"],
+            files=None,
+            lines=res["lines"],
+            blocks=res["blocks"],
+            bound_digest=res["bound_digest"],
+        )
+        return out
     if not res["needs"]:
         out.update(
             engine=res["engine"],
@@ -1052,7 +1319,12 @@ def _steps(wid: str) -> dict:
 
         folder = wf["folder"]
         own = bool(wf["root"])
-        if not own:
+        mission = defn.mission is not None
+        if mission:
+            # Nothing is made but the automation: the playbook, its project and the team exist.
+            for step in ("folder", "project", "template", "skill", "specialist"):
+                store.skip(wid, step)
+        elif not own:
             # A folder the operator chose: no folder and no project is created. It is checked
             # again here, because it may have moved since the preview.
             ok, why = automation_runner.folder_ok(folder)
@@ -1090,7 +1362,9 @@ def _steps(wid: str) -> dict:
 
         # 2b. The instructions, as a prompt template (#2653): found again by the id this install
         # chose for it. An install begun before then keeps its text on the automation.
-        if not _uses_template(wf):
+        if mission:
+            pass
+        elif not _uses_template(wf):
             store.skip(wid, "template")
         elif journal.get("template", {}).get("state") != "done":
             tid = template_id(wid)
@@ -1106,7 +1380,9 @@ def _steps(wid: str) -> dict:
         # found again by id: the specialist's is derived from the item and the agent, a skill's
         # is its own. A skill id the Library already holds is used as it is, never overwritten.
         sid = wf.get("specialist") or ""
-        if not sid or defn.specialist is None:
+        if mission:
+            pass
+        elif not sid or defn.specialist is None:
             for step in ("skill", "specialist"):
                 store.skip(wid, step)
         elif journal.get("specialist", {}).get("state") != "done":
@@ -1322,12 +1598,18 @@ async def install(body: dict, registry) -> dict:
                 # None kept (#2653): the text is the prompt template the install creates.
                 "instructions": "",
                 "engine": res["engine"],
-                "limits": defn.limits,
+                "limits": {
+                    k: v
+                    for k, v in defn.limits.items()
+                    if defn.mission is None or k != "max_run_minutes"
+                },
                 "run_now": res["run_now"],
                 "root": res["root"],
                 "folder": res["folder"],
                 "scope_digest": res["scope_digest"],
                 "specialist": (_carried(res["specialist"]) or {}).get("specialist_id", ""),
+                # A mission item runs in a project that exists; nothing else has one yet.
+                "project_id": res.get("project_id"),
             },
         )
         if _carried(res["specialist"]) is not None:
@@ -1395,7 +1677,7 @@ def _drift(wf: dict, row: dict | None, defn: manifest.Definition | None) -> dict
     if not changed and not row["needs_reapproval"]:
         return None
     part = "automation"
-    if defn is not None:
+    if defn is not None and defn.mission is None:
         want = _wf_body(wf, defn, row=row)
         cfg = row["config"]
         if cfg["trigger"].get("cadence") != want["trigger"]["cadence"]:
@@ -1553,7 +1835,7 @@ def _public(
         "automation_id": wf["automation_id"] if row is not None else None,
         # The prompt template its instructions are (#2653); null for an install from before.
         "template_id": template_id(wf["id"])
-        if _uses_template(wf) or _sends_template(wf, row)
+        if (_uses_template(wf) and not (defn and defn.mission)) or _sends_template(wf, row)
         else None,
         # #2653 C: handed over to its automation. A page then opens the automation, and every
         # change through this record is refused with where to make it instead.
@@ -1573,10 +1855,12 @@ def _public(
     if detail:
         # A template-backed install's answers are read from its automation (#2653): the record's
         # copy is what was typed at setup, and the automation's editor may have moved on.
-        if _uses_template(wf):
+        if _uses_template(wf) and not (defn and defn.mission):
             now_answers = _answers_now(wf, row, defn)
         elif row is not None and row.get("config") and not _form_fits(row["config"]):
-            now_answers = None  # another kind of automation now: its own editor changes it
+            # Another kind of automation than the form writes (a mission item's playbook run, or
+            # one changed in its own editor): that editor changes it.
+            now_answers = None
         else:
             now_answers = wf["answers"]
         out["answers"] = wf["answers"] if now_answers is None else now_answers
@@ -1895,6 +2179,8 @@ def migrate_records() -> int:
             if row["config"] is None:
                 continue
             minutes = (wf["limits"] or {}).get("max_run_minutes")
+            if row["config"]["action"].get("kind") != "start_session":
+                minutes = None  # a run that is a mission is not stopped by the session sweep
             if isinstance(minutes, int) and not isinstance(minutes, bool):
                 # Written without a revision bump: a run that is starting right now checks its
                 # automation's revision, and this is not an edit of anything it was approved for.
@@ -2219,7 +2505,7 @@ def _run_limits(aids: list[str], wfs: dict[str, dict]) -> dict[str, int]:
             minutes = (config.get("policy") or {}).get("max_run_minutes")
         if minutes is None and aid in wfs and not wfs[aid].get("migrated_at"):
             # Only until the record is handed over. After that the automation is the truth, so
-            # a limit the operator removed there is removed.
+            # a limit the operator removed there is removed. A mission item's record has none.
             minutes = (wfs[aid]["limits"] or {}).get("max_run_minutes")
         if isinstance(minutes, int) and minutes > 0:
             out[aid] = minutes
