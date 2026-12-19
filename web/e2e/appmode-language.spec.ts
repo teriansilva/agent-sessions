@@ -11,8 +11,8 @@ import { PASSWORD, USER, startApp, type App } from "./servedPages";
 // themselves with the language in force (`<html lang>`); an instance at `auto` has the operator's
 // signed-in app report what its browser resolved (the language unattended work uses), once; an
 // explicit choice reports nothing; and the app keeps the instance's choice as its device cache.
-// L0 ships English only, so a German browser still resolves to English here: the point is the
-// wiring, which later languages ride on. Named appmode-* so the appmode-e2e workflow runs it.
+// German ships (beta), so the German browser here resolves to German at `auto`, while an explicit
+// `en` keeps it English. Named appmode-* so the appmode-e2e workflow runs it.
 
 test.skip(!PY_STACK_AVAILABLE, "needs uv + the Python app");
 test.describe.configure({ mode: "serial", timeout: 180_000 });
@@ -41,6 +41,8 @@ const config = (page: Page) =>
   );
 
 for (const seeded of ["auto", "en"] as const) {
+  // What a de-DE browser gets: its own language at `auto`, the explicit choice otherwise.
+  const expected = seeded === "auto" ? "de" : "en";
   test.describe(`an instance at ui_language=${seeded}`, () => {
     let app: App;
     test.use({ locale: "de-DE" });
@@ -58,12 +60,12 @@ for (const seeded of ["auto", "en"] as const) {
       page,
     }) => {
       await page.goto(`${app.base}/login`);
-      await expect(page.locator("html")).toHaveAttribute("lang", "en");
+      await expect(page.locator("html")).toHaveAttribute("lang", expected);
       await signIn(page, app);
-      await expect(page.locator("html")).toHaveAttribute("lang", "en");
+      await expect(page.locator("html")).toHaveAttribute("lang", expected);
       await expect(page.evaluate(() => localStorage.getItem("tr-ui-language"))).resolves.toBe(seeded);
       if (seeded === "auto") {
-        await expect.poll(async () => (await config(page)).ui_language_effective).toBe("en");
+        await expect.poll(async () => (await config(page)).ui_language_effective).toBe(expected);
       } else {
         await page.waitForLoadState("networkidle");
         expect(await config(page)).toMatchObject({ ui_language: "en", ui_language_effective: null });

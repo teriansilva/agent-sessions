@@ -43,6 +43,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { t } from "../../lib/i18n/runtime";
 import { MISSION_ID_RE } from "../../lib/missionLink";
 import {
   ACTIONS_PATH,
@@ -125,32 +126,32 @@ export interface Section {
  *  only switcher since the in-page strip went (#2146). `dispatches` keeps its id (a wire key shared
  *  with the server's screen directives); the view it names is Notifications, at the same URL. */
 export const HQ_VIEWS: Subsection[] = [
-  { id: "hq", label: "Conversations", Icon: Crosshair, to: HQ_PATH },
-  { id: "missions", label: "Missions", Icon: Crosshair, to: MISSION_PATH },
-  { id: "dispatches", label: "Notifications", Icon: Bell, to: HQ_DISPATCHES_PATH, count: "notifications" },
+  { id: "hq", get label() { return t("shell.nav.conversations"); }, Icon: Crosshair, to: HQ_PATH },
+  { id: "missions", get label() { return t("shell.nav.missions"); }, Icon: Crosshair, to: MISSION_PATH },
+  { id: "dispatches", get label() { return t("shell.nav.notifications"); }, Icon: Bell, to: HQ_DISPATCHES_PATH, count: "notifications" },
   // Project administration (#2143): every project's setup on one page. At `/projects`, not under
   // `/hq` (see `PROJECTS_PATH`); this entry is what makes it a view of HQ.
-  { id: "projects", label: "Projects", Icon: FolderKanban, to: PROJECTS_PATH },
+  { id: "projects", get label() { return t("shell.nav.projects"); }, Icon: FolderKanban, to: PROJECTS_PATH },
 ];
 
 export const SECTIONS: Section[] = [
   // The dashboard (#1123). The id stays `ask` so nothing keyed on it churns; Ask itself is no
   // longer a destination but the right-hand sidebar the corner icon opens (#1294).
-  { id: "ask", label: "Dashboard", Icon: LayoutDashboard, to: DASHBOARD_PATH },
+  { id: "ask", get label() { return t("shell.nav.dashboard"); }, Icon: LayoutDashboard, to: DASHBOARD_PATH },
   // Keep the historical section id for retained shell state. HQ groups its existing views.
   {
-    id: "mission", label: "HQ", Icon: Crosshair, to: HQ_PATH,
+    id: "mission", get label() { return t("shell.nav.hq"); }, Icon: Crosshair, to: HQ_PATH,
     children: HQ_VIEWS,
   },
   {
     id: "sessions",
-    label: "Sessions",
+    get label() { return t("shell.nav.sessions"); },
     Icon: TerminalSquare,
     to: null,
     children: [
-      { id: "sessions", label: "Sessions", Icon: TerminalSquare, to: null },
-      { id: "map", label: "Sessions map", Icon: Network, to: MAP_PATH },
-      { id: "rooms", label: "Rooms", Icon: MessagesSquare, to: ROOMS_PATH },
+      { id: "sessions", get label() { return t("shell.nav.sessions"); }, Icon: TerminalSquare, to: null },
+      { id: "map", get label() { return t("shell.nav.sessionsMap"); }, Icon: Network, to: MAP_PATH },
+      { id: "rooms", get label() { return t("shell.nav.rooms"); }, Icon: MessagesSquare, to: ROOMS_PATH },
     ],
   },
   // WORKFLOWS (#2626, the operator's D7 on #2603): what runs for you, and the automations behind
@@ -159,33 +160,33 @@ export const SECTIONS: Section[] = [
   // this array, never its prefix.
   {
     id: "workflows",
-    label: "Workflows",
+    get label() { return t("shell.nav.workflows"); },
     Icon: Repeat,
     to: WORKFLOWS_PATH,
     children: [
-      { id: "workflows", label: "Workflows", Icon: Repeat, to: WORKFLOWS_PATH },
+      { id: "workflows", get label() { return t("shell.nav.workflows"); }, Icon: Repeat, to: WORKFLOWS_PATH },
       // Webhooks are a tab of this page, and Actions a link from its editor.
-      { id: "automations", label: "Automations", Icon: CalendarClock, to: AUTOMATIONS_PATH },
+      { id: "automations", get label() { return t("shell.nav.automations"); }, Icon: CalendarClock, to: AUTOMATIONS_PATH },
     ],
   },
   // LIBRARY (#1294): content you store. Seven entries. Variables are a tab of Prompt Templates
   // and Mission plans a tab of Playbooks (#2626). (Checklists were removed in #1653.)
   {
     id: "library",
-    label: "Library",
+    get label() { return t("shell.nav.library"); },
     Icon: Library,
     to: TEMPLATES_PATH,
     children: [
-      { id: "templates", label: "Prompt Templates", Icon: BookMarked, to: TEMPLATES_PATH },
-      { id: "skills", label: "Skills", Icon: FileText, to: SKILLS_PATH },
-      { id: "specialists", label: "Specialists", Icon: UsersRound, to: SPECIALISTS_PATH },
-      { id: "playbooks", label: "Playbooks", Icon: Workflow, to: PLAYBOOKS_PATH },
-      { id: "memory", label: "Memory", Icon: Brain, to: MEMORY_PATH },
+      { id: "templates", get label() { return t("shell.nav.templates"); }, Icon: BookMarked, to: TEMPLATES_PATH },
+      { id: "skills", get label() { return t("shell.nav.skills"); }, Icon: FileText, to: SKILLS_PATH },
+      { id: "specialists", get label() { return t("shell.nav.specialists"); }, Icon: UsersRound, to: SPECIALISTS_PATH },
+      { id: "playbooks", get label() { return t("shell.nav.playbooks"); }, Icon: Workflow, to: PLAYBOOKS_PATH },
+      { id: "memory", get label() { return t("shell.nav.memory"); }, Icon: Brain, to: MEMORY_PATH },
       // What agents PUBLISHED (#1932): files and static sites at a stable link. "Artifacts" in the
       // API, the agent tools and the URL; "Reports" here.
-      { id: "artifacts", label: "Reports", Icon: Package, to: ARTIFACTS_PATH },
+      { id: "artifacts", get label() { return t("shell.nav.reports"); }, Icon: Package, to: ARTIFACTS_PATH },
       // #2163: third-party MCP servers. "Tools" in the menu and the page title (#2626).
-      { id: "mcp", label: "Tools", Icon: Plug, to: MCP_PATH },
+      { id: "mcp", get label() { return t("shell.nav.tools"); }, Icon: Plug, to: MCP_PATH },
     ],
   },
 ];

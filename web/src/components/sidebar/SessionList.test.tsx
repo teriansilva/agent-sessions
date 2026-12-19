@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -23,7 +23,7 @@ vi.mock("../../lib/api", async (importOriginal) => {
       unfavorite: vi.fn(),
       reviewNow: vi.fn(),
       reviewExclude: vi.fn(),
-      projectEntities: vi.fn(),
+      projectPickerEntities: vi.fn(),
       setSessionProject: vi.fn(),
     },
   };
@@ -107,7 +107,7 @@ beforeEach(() => {
   mockArchive.mockReset();
   vi.mocked(api.favorite).mockReset();
   vi.mocked(api.unfavorite).mockReset();
-  vi.mocked(api.projectEntities).mockReset();
+  vi.mocked(api.projectPickerEntities).mockReset();
   vi.mocked(api.setSessionProject).mockReset();
 });
 
@@ -307,6 +307,21 @@ test("renders a Load more control when there are more pages", async () => {
   expect(
     await screen.findByRole("button", { name: /load more/i }),
   ).toBeInTheDocument();
+});
+
+test("a failed Load more keeps the existing rows and a usable retry (#2752)", async () => {
+  mockSessions.mockResolvedValueOnce(pageOf([sess("claude:a", "First")], { total: 2, next_offset: 1 }))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(pageOf([sess("claude:b", "Second")], { total: 2 }));
+  const user = userEvent.setup();
+  render(<MemoryRouter><SessionList /></MemoryRouter>);
+  await user.click(await screen.findByRole("button", { name: /load more/i }));
+  expect(await screen.findByText(/failed to load/i)).toBeVisible();
+  expect(screen.getByText("First")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /load more/i }));
+  expect(await screen.findByText("Second")).toBeVisible();
+  expect(screen.queryByText(/failed to load/i)).toBeNull();
+  expect(mockSessions.mock.calls.slice(1).map(([q]) => q?.offset)).toEqual([1, 1]);
 });
 
 test("renaming a row calls api.rename and updates the title in place", async () => {
@@ -908,16 +923,25 @@ test("a shell session offers the brief but not Hand off (#597 follow-up)", async
 test("Move to project: picking an entity assigns it and updates the row (#424 Phase 5b)", async () => {
   const user = userEvent.setup();
   mockSessions.mockResolvedValue(pageOf([sess("claude:a", "First")]));
-  vi.mocked(api.projectEntities).mockResolvedValue({
+  vi.mocked(api.projectPickerEntities).mockResolvedValue({
     projects: [
       {
         id: "p-1",
         name: "SampleProject",
         color: "#5fd7ff",
         folders: [],
+        default_folder: "",
         archived: false,
         created_at: 0,
-        session_count: 3,
+      },
+      {
+        id: "p-2",
+        name: "HiddenProject",
+        color: "",
+        folders: [],
+        default_folder: "",
+        archived: true,
+        created_at: 0,
       },
     ],
   });
@@ -939,7 +963,11 @@ test("Move to project: picking an entity assigns it and updates the row (#424 Ph
   const dialog = await screen.findByRole("dialog", {
     name: /move to project/i,
   });
-  await user.click(within(dialog).getByRole("button", { name: /SampleProject/ }));
+  const choice = await within(dialog).findByRole("button", { name: /SampleProject/ });
+  expect(choice.querySelector("span[aria-hidden]")).toHaveStyle({ background: "#5fd7ff" });
+  expect(within(dialog).queryByText("HiddenProject")).not.toBeInTheDocument();
+  expect(within(dialog).getByRole("button", { name: /Default project/ })).toHaveAttribute("aria-current", "true");
+  await user.click(choice);
 
   expect(api.setSessionProject).toHaveBeenCalledWith("claude:a", "p-1");
   // The row now carries the entity chip; the picker has closed.
@@ -949,12 +977,22 @@ test("Move to project: picking an entity assigns it and updates the row (#424 Ph
       screen.queryByRole("dialog", { name: /move to project/i }),
     ).not.toBeInTheDocument(),
   );
+  // Opening the picker again revalidates, marks the new assignment and still offers Default.
+  await openRowMenu(user);
+  await user.click(screen.getByRole("menuitem", { name: "Move session to a project" }));
+  const reopened = await screen.findByRole("dialog", { name: /move to project/i });
+  expect(await within(reopened).findByRole("button", { name: /SampleProject/ })).toHaveAttribute("aria-current", "true");
+  expect(api.projectPickerEntities).toHaveBeenCalledTimes(2);
+  await user.click(within(reopened).getByRole("button", { name: /Default project/ }));
+  expect(api.setSessionProject).toHaveBeenLastCalledWith("claude:a", null);
 });
 
 test("Move to project: Escape closes the picker without assigning (#424 Phase 5b)", async () => {
   const user = userEvent.setup();
   mockSessions.mockResolvedValue(pageOf([sess("claude:a", "First")]));
-  vi.mocked(api.projectEntities).mockResolvedValue({ projects: [] });
+  vi.mocked(api.projectPickerEntities)
+    .mockResolvedValueOnce({ projects: [] })
+    .mockRejectedValueOnce(new Error("unavailable"));
   render(
     <MemoryRouter>
       <SessionList />
@@ -965,13 +1003,18 @@ test("Move to project: Escape closes the picker without assigning (#424 Phase 5b
   await user.click(
     screen.getByRole("menuitem", { name: "Move session to a project" }),
   );
-  await screen.findByRole("dialog", { name: /move to project/i });
+  await screen.findByText(/No projects yet/);
+  expect(screen.getByRole("button", { name: /Default project/ })).toHaveFocus();
   await user.keyboard("{Escape}");
   await waitFor(() =>
     expect(
       screen.queryByRole("dialog", { name: /move to project/i }),
     ).not.toBeInTheDocument(),
   );
+  await openRowMenu(user);
+  await user.click(screen.getByRole("menuitem", { name: "Move session to a project" }));
+  expect(await screen.findByText("Couldn’t load projects.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Default project/ })).toBeNull();
   expect(api.setSessionProject).not.toHaveBeenCalled();
 });
 
@@ -1186,4 +1229,24 @@ test("the row shows the agent's progress line framed as agent says, never as mar
   expect(notes[0].textContent).toContain("3 of 4 <i>packages</i> green");
   expect(notes[0].querySelector("i")).toBeNull();
   expect(notes[1].textContent).toContain("Agent says · done");
+});
+
+test("typing a pending search leaves loaded rows alone until the response changes (#2748)", async () => {
+  const row = sess("claude:a", "First");
+  const readTime = vi.fn(() => 1700000000);
+  Object.defineProperty(row, "last_mtime", { get: readTime, enumerable: true });
+  mockSessions.mockResolvedValueOnce(pageOf([row], { total: 1 }))
+    .mockResolvedValueOnce(pageOf([sess("claude:b", "Export")], { total: 1 }));
+  render(<MemoryRouter><SessionList /></MemoryRouter>);
+  await screen.findByText("First");
+  expect(readTime).toHaveBeenCalled();
+  readTime.mockClear();
+  const field = screen.getByRole("searchbox", { name: "Search sessions" });
+  for (const value of ["e", "ex", "exp", "expo", "expor", "export"]) {
+    fireEvent.change(field, { target: { value } });
+  }
+  expect(field).toHaveValue("export");
+  expect(readTime).not.toHaveBeenCalled();
+  await screen.findByText("Export");
+  expect(screen.queryByText("First")).not.toBeInTheDocument();
 });

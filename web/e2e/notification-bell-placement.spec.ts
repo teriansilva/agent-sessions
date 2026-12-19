@@ -109,15 +109,21 @@ test("the unread badge is reachable and opens the panel", async ({ page }) => {
   });
   await expect(trigger).toBeVisible();
 
-  // The compact header shares one tile width across all controls; its touch floor is
-  // on height. The desktop bell retains its own minimum width.
+  // The compact header is one fixed tile for every corner control, 36 × 44 at every width
+  // ≤800px (#2756); its touch floor is on height. The desktop bell retains its own minimum width.
   const box = (await trigger.boundingBox())!;
   const phone = (page.viewportSize()?.width ?? 0) <= 800;
   if (phone) {
     const tileWidth = await trigger.evaluate((el) =>
-      parseFloat(getComputedStyle(el).getPropertyValue("--tb-tile")),
+      getComputedStyle(el).getPropertyValue("--tb-tile").trim(),
     );
-    expect(box.width).toBe(tileWidth);
+    expect(tileWidth).toBe("36px");
+    expect(box.width).toBe(36);
+    // The badge sits inside the tile, not over its neighbour (#2756).
+    const badge = (await trigger.locator("span", { hasText: "1" }).boundingBox())!;
+    expect(badge.x).toBeGreaterThanOrEqual(box.x);
+    expect(badge.x + badge.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+    expect(badge.y).toBeGreaterThanOrEqual(box.y);
   } else {
     expect(box.width).toBeGreaterThanOrEqual(32);
   }

@@ -12,6 +12,8 @@ import {
 } from "./publicApi";
 import { Markdown } from "../components/structured/Markdown";
 import { mentionAt } from "./mention";
+import { GuestBar, NameDialog } from "./NameDialog";
+import { useNameStep } from "./useNameStep";
 import { Bars } from "./Turns";
 import styles from "./ShareViewer.module.css";
 import own from "./RoomVisitor.module.css";
@@ -323,9 +325,9 @@ function RoomComposer({
   refused: (e: unknown) => boolean;
   onPosted: () => void;
 }) {
-  const [name, setName] = useState(share.name ?? "");
+  const step = useNameStep({ csrf, share, onShare, refused, onRecheck });
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState<"name" | "send" | null>(null);
+  const [busy, setBusy] = useState<"send" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [posted, setPosted] = useState<string | null>(null);
   const [caret, setCaret] = useState(0);
@@ -334,6 +336,10 @@ function RoomComposer({
   const box = useRef<HTMLTextAreaElement | null>(null);
   /** The key of a send that may have landed: the same words resend under it, never twice. */
   const retry = useRef<{ key: string; text: string } | null>(null);
+  // Every successful save of a name lands the visitor in the message box (#2759).
+  useEffect(() => {
+    if (step.focusTick) box.current?.focus();
+  }, [step.focusTick]);
 
   const fail = (e: unknown, fallback: string) => {
     if (refused(e)) return;
@@ -352,61 +358,29 @@ function RoomComposer({
     setError(e instanceof PublicError && e.status > 0 ? e.message : fallback);
   };
 
-  const saveName = async () => {
-    const n = name.trim();
-    if (!n || busy) return;
-    setBusy("name");
-    setError(null);
-    try {
-      const r = await publicApi.setName(csrf, n);
-      onShare(r.share);
-    } catch (e) {
-      fail(e, "Couldn’t save your name — try again.");
-    } finally {
-      setBusy(null);
-    }
-  };
+  // One dialog for joining and for changing the name (#2759), rendered beside the composer so a
+  // draft is never unmounted by it.
+  const dialog = step.open ? (
+    <NameDialog
+      kind={step.open}
+      where="the room"
+      name={step.name}
+      onName={step.setName}
+      saving={step.saving}
+      error={step.error}
+      onSave={() => void step.save()}
+      onCancel={step.cancel}
+      testId="room-visitor-name"
+      inputId="room-visitor-name-input"
+    />
+  ) : null;
 
   if (share.name_required || !share.name) {
     return (
-      <form
-        className={styles.composer}
-        data-testid="room-visitor-name"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void saveName();
-        }}
-      >
-        <label className={styles.label} htmlFor="room-visitor-name">
-          Your name — shown with your messages in the room
-        </label>
-        <div className={styles.row}>
-          <input
-            id="room-visitor-name"
-            className={styles.input}
-            value={name}
-            maxLength={40}
-            autoComplete="nickname"
-            onChange={(e) => setName(e.target.value)}
-          />
-          <button
-            type="submit"
-            className={styles.primary}
-            disabled={!name.trim() || busy === "name"}
-          >
-            Continue
-          </button>
-        </div>
-        {error && (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        )}
-        <p className={styles.hint}>
-          You can read without a name. To write, say who you are. Anyone can type any name, so it
-          isn’t a verified identity.
-        </p>
-      </form>
+      <>
+        <GuestBar what="the room" onJoin={() => step.openDialog("join")} testId="room-visitor-guest-bar" />
+        {dialog}
+      </>
     );
   }
 
@@ -472,6 +446,7 @@ function RoomComposer({
   };
 
   return (
+    <>
     <form
       className={styles.composer}
       data-testid="room-visitor-composer"
@@ -568,8 +543,13 @@ function RoomComposer({
         {answering.length > 0
           ? `Bots that answer you: ${atNames(answering.map((m) => m.name))}. Write @ and a name.`
           : "No bot here answers visitors; the people in the room read what you write."}{" "}
-        Writing as <b>{share.name}</b>.
+        Writing as <b>{share.name}</b> ·{" "}
+        <button type="button" className={styles.linkBtn} onClick={() => step.openDialog("rename")}>
+          change name
+        </button>
       </p>
     </form>
+    {dialog}
+    </>
   );
 }

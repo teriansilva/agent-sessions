@@ -15,7 +15,7 @@ vi.mock("../../lib/api", async (orig) => {
   const actual = await orig<typeof import("../../lib/api")>();
   return {
     ...actual,
-    api: { folders: vi.fn(), projectEntities: vi.fn(), setPrefs: vi.fn() },
+    api: { folders: vi.fn(), setPrefs: vi.fn() },
   };
 });
 vi.mock("../../components/FolderPickerModal", () => ({
@@ -47,12 +47,12 @@ const alphaProject: ProjectEntity = {
   session_count: 1,
 };
 
-function tree(cfg: AppConfig | null) {
+function tree(cfg: AppConfig | null, projects: ProjectEntity[] = []) {
   return (
     <MemoryRouter>
       <ConfigCtx.Provider value={cfg}>
         <OverviewPrefsProvider>
-          <FoldersDiscovery />
+          <FoldersDiscovery projects={{ data: projects, error: null, retry: vi.fn() }} />
         </OverviewPrefsProvider>
       </ConfigCtx.Provider>
     </MemoryRouter>
@@ -62,7 +62,6 @@ function tree(cfg: AppConfig | null) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.folders).mockResolvedValue({ folders: [] });
-  vi.mocked(api.projectEntities).mockResolvedValue({ projects: [] });
   vi.mocked(api.setPrefs).mockResolvedValue({});
 });
 
@@ -107,8 +106,7 @@ test("folders group under their owning project, an Unassigned group last; only u
       { cwd: "/home/u/loose", label: "Loose" },
     ],
   });
-  vi.mocked(api.projectEntities).mockResolvedValue({ projects: [alphaProject] });
-  render(tree(base));
+  render(tree(base, [alphaProject]));
   const alphaList = await screen.findByRole("list", { name: /folders in alpha project/i });
   const unassigned = screen.getByRole("list", { name: /folders in unassigned/i });
   expect(within(unassigned).getByRole("button", { name: /rename ~\/loose/i })).toBeInTheDocument();
@@ -126,8 +124,7 @@ test("each switch's name states what switching off does, per row kind (#615)", a
       { cwd: "/home/u/loose", label: "Loose" },
     ],
   });
-  vi.mocked(api.projectEntities).mockResolvedValue({ projects: [alphaProject] });
-  render(tree(base));
+  render(tree(base, [alphaProject]));
   expect(await screen.findByRole("switch", { name: "Offer ~/alpha as a launch location" })).toBeInTheDocument();
   expect(screen.getByRole("switch", { name: "Show ~/loose in the sidebar, filter, and overview" })).toBeInTheDocument();
   expect(screen.queryByText(/hide it everywhere/i)).not.toBeInTheDocument();

@@ -1253,6 +1253,30 @@ def suggested_folder(pid: str) -> dict | None:
     return {"root": roots[0], "name": slug, "folder": folder}
 
 
+def console_inputs(row: dict) -> dict | None:
+    """The inputs HQ supplies itself for a pending card in console mode (#2768 N1), picked by the
+    SERVER from the card's own choices (the model never writes a path): ``{}`` when the entry
+    takes none; for a create-project or add-folder card the existing folder a call would suggest
+    (`suggested_folder`, kept to an existing directory with ``existing``); for a pick-from-project
+    card the project's one folder when it has exactly one. ``None`` when nothing fits, or the input
+    is a secret's value or file (N3: a secret value never passes through HQ): HQ asks in words.
+    Blocking."""
+    op = CATALOG.get(str(row.get("op") or ""))
+    if op is None:
+        return None
+    if not op.inputs:
+        return {}
+    if op.inputs != ("folder",):
+        return None
+    if op.id in _SUGGEST_FROM_NAME:
+        got = suggested_folder(str(row.get("id") or ""))
+        return {"folder": got["folder"], "existing": True} if got else None
+    if op.id in _PICK_FROM_PROJECT:
+        choices = _folder_choices(row)
+        return {"folder": choices[0]} if len(choices) == 1 else None
+    return None
+
+
 def folder_choices(pid: str) -> list[str]:
     """The folders a PENDING pick-from-project card offers (its own picker's list), for the
     operator's eyes and ears only — the card, a call's read-back — never the model. Blocking."""
@@ -1922,7 +1946,8 @@ async def act(
         kind = row.get("kind")
         try:
             if kind == "session":
-                task = await ask_proposals.act_start(cid, row, fd, carried)
+                registry = getattr(getattr(app, "state", None), "session_registry", None)
+                task = await ask_proposals.act_start(cid, row, fd, carried, registry)
             elif kind == "message":
                 task = await ask_messages.act_send(cid, row, fd, carried)
             elif kind == "command":
@@ -1979,16 +2004,27 @@ async def _act_operation(cid: str, row: dict, fd: int, carried, operator, app):
     from . import ask_proposals, hq_acts
 
     pid = row["id"]
-    prepared = await _prepare(cid, row)
+    console = bool(getattr(carried, "console", False))
+    inputs: dict | None = None
+    if console:
+        # #2768 N1: the server picks the card's input itself, read again here at the claim.
+        inputs = await asyncio.to_thread(console_inputs, row)
+        if inputs is None:
+            raise hq_acts.Waits("HQ could not pick this card's input itself; it asks you in words")
+    try:
+        prepared = await _prepare(cid, row, inputs)
+    except ask_proposals.ProposalError as e:
+        raise hq_acts.Waits(e.detail) from None
     if isinstance(prepared, dict):
         return prepared
     op, extras, tapped = prepared
-    if op.run is not None or op.inputs or op.follow_up:
+    if not console and (op.run is not None or op.inputs or op.follow_up):
         raise hq_acts.Waits("this one is always confirmed on its card")
 
     def admit(facts: dict | None = None) -> str:
-        # The class of what runs NOW (#2391): an automation's scope re-read at the route.
-        return card_only(row, facts) or carried.admits(row, facts)
+        # The class of what runs NOW (#2391): an automation's scope re-read at the route. In
+        # console mode an always-a-card entry acts too (#2768 N1).
+        return ("" if console else card_only(row, facts)) or carried.admits(row, facts)
 
     now = None
     if op.id in _DYNAMIC_CLASS:
@@ -2140,9 +2176,25 @@ async def _run(
                     # A send's files (#2572): copied by the route builder, named after the claim.
                     fields["_files"] = row["files"]
                     fields["_claimed_at"] = row.get("decided_at") or time.time()
-                if op.run is not None:
-                    # Its own ordered steps (#1786's move); it settles itself.
-                    outcome = await op.run(cid, row["target"], fields, now or {}, app, operator)
+                refused = admit(now) if (admit is not None and op.run is not None) else ""
+                if refused:
+                    # An act (#2768): asked once more right before the runner's first step.
+                    outcome = {"state": PENDING, "reason": refused}
+                elif op.run is not None:
+                    # Its own ordered steps (#1786's move); it settles itself. An act's grant is
+                    # asked again right before each of the runner's effects (#2768,
+                    # `asgi_call.RUNNER_ADMIT`): a step it refuses is never dispatched, and the
+                    # runner reports what already landed.
+                    token = (
+                        asgi_call.RUNNER_ADMIT.set(lambda: admit(now))
+                        if act is not None and admit is not None
+                        else None
+                    )
+                    try:
+                        outcome = await op.run(cid, row["target"], fields, now or {}, app, operator)
+                    finally:
+                        if token is not None:
+                            asgi_call.RUNNER_ADMIT.reset(token)
                     outcome["outcome"] = str(outcome.get("outcome") or "")[:SUMMARY_MAX]
                 else:
                     outcome = await _route_once(op, row, fields, now, app, operator, admit)
@@ -2155,7 +2207,8 @@ async def _run(
                 "outcome": "It stopped unexpectedly. It may have run; check the target. It is "
                 "not retried.",
             }
-        if op.follow_up and outcome.get("state") == DONE:
+        if op.follow_up and outcome.get("state") == DONE and act is None:
+            # An act's outcome goes back to its own running turn (#2768); a tap's continues.
             # HQ continues (#1950): started BEFORE the card reads done, so a client that sees the
             # card settle also sees the new turn and keeps reading. Never raises.
             from . import ask_orchestrator

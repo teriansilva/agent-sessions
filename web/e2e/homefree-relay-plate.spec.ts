@@ -15,6 +15,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { verifyHuman } from "./connect-helpers";
 import { connectRelayed, fire, mockApi, RELAY_HOST_LAUNCH } from "./relayHarness";
+import { goToSection } from "./sectionNav";
 import { TOUCH_FLOOR } from "./touchTarget";
 
 test.use(RELAY_HOST_LAUNCH);
@@ -239,9 +240,11 @@ async function barControls(page: Page) {
 }
 
 test.describe("the relayed phone bar fits on a sidebar route", () => {
-  // #2626: five sections. Each relayed band's first and last pixel (359/360, 440/441, 570/571).
-  for (const width of [320, 344, 359, 360, 381, 390, 412, 440, 441, 460, 570, 571]) {
-    test(`${width}px: no two controls overlap, all ≥44px tall, no overflow, the relayed tile size`, async ({
+  // #2756: the phone bar is one section switcher and ONE fixed 36px tile at every width, relayed or
+  // not; the sweep keeps the old relayed bands' edges (359/360, 440/441, 570/571) to prove it. 320px
+  // with the relay plate is the tightest row the 36px size was measured for.
+  for (const width of [320, 344, 359, 360, 381, 390, 412, 440, 441, 460, 570, 571, 800]) {
+    test(`${width}px: no two controls overlap, all ≥44px tall, no overflow, the one fixed tile size`, async ({
       page,
       baseURL,
     }, info) => {
@@ -249,7 +252,7 @@ test.describe("the relayed phone bar fits on a sidebar route", () => {
       await page.setViewportSize({ width, height: 800 });
       await connectRelayed(page, baseURL);
       // A sidebar route — the hamburger is in the row — reached the way an operator does.
-      await page.getByRole("link", { name: /sessions/i }).first().click();
+      await goToSection(page, "sessions");
       await expect(page.locator(".hud-topbar .navToggle")).toBeVisible();
       const m = await barControls(page);
       for (let i = 1; i < m.boxes.length; i++)
@@ -259,7 +262,7 @@ test.describe("the relayed phone bar fits on a sidebar route", () => {
       for (const b of m.boxes) expect(b.height, b.name).toBeGreaterThanOrEqual(TOUCH_FLOOR);
       expect(m.boxes[m.boxes.length - 1].right).toBeLessThanOrEqual(m.vw);
       expect(m.scroll).toBeLessThanOrEqual(0);
-      expect(m.tile).toBe(width <= 359 ? "21px" : width <= 440 ? "23px" : width <= 570 ? "26px" : "38px");
+      expect(m.tile).toBe("36px");
     });
   }
 });
@@ -270,7 +273,7 @@ test("the labelled bar fits the plate too (the wordmark, the numerals and some p
 }, info) => {
   test.skip(info.project.name !== "desktop", "a desktop layout");
   await connectRelayed(page, baseURL);
-  await page.getByRole("link", { name: /sessions/i }).first().click();
+  await goToSection(page, "sessions");
   await expect(page.locator(".hud-topbar .navToggle")).toBeVisible();
   for (const width of [801, 820, 860, 881, 960, 961, 1030, 1031, 1100, 1101, 1200, 1201]) {
     await page.setViewportSize({ width, height: 800 });
@@ -283,7 +286,7 @@ test("the labelled bar fits the plate too (the wordmark, the numerals and some p
   }
 });
 
-test("the plain app has no plate and keeps today's tile size", async ({ page }, info) => {
+test("the plain app has no plate and the same fixed tile size", async ({ page }, info) => {
   await mockApi(page);
   await page.setViewportSize({ width: 412, height: 800 });
   await page.goto("/");
@@ -291,6 +294,6 @@ test("the plain app has no plate and keeps today's tile size", async ({ page }, 
   await expect(page.getByTestId("relay-plate")).toHaveCount(0);
   if (info.project.name === "mobile") {
     const m = await barControls(page);
-    expect(m.tile).toBe("26px");
+    expect(m.tile).toBe("36px");
   }
 });

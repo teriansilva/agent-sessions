@@ -229,6 +229,11 @@ already have instead of starting another copy.
   for the agent. Once the session has a live public link, or anyone is on one, its head shows
   **N connected**: everyone who has the session open, counted from the last 30 seconds. Hover it
   to see who. Visitors see the same count in their page's top bar, but no names.
+- **Writing through a public link.** A visitor on a link that can send watches without a name.
+  There is no message box until they give one: the bottom bar says they are watching as a guest
+  and offers **Join to write**, which asks for their name in a small dialog (a sheet on a phone).
+  After **Continue** the message box appears with the cursor in it, and **change name** under it
+  opens the same dialog. The name is the visitor's own label, not a verified identity.
 
 ## Organising the list
 

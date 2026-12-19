@@ -23,7 +23,7 @@ from agent_sessions import (
     hq_inbound,
 )
 from agent_sessions.connectors import store
-from test_ask_orchestrator import Script, answer
+from test_ask_orchestrator import Script, answer, call
 from test_notify_routes import ORIGIN, TG_TOKEN, Providers, enable, run, tg_route
 
 CHAT = 42
@@ -102,6 +102,7 @@ def tg(monkeypatch, auth_cfg, tmp_path):
     app = create_app(auth_cfg)  # binds `hq_identity` to this config
     monkeypatch.setitem(hq_inbound._APP, "app", app)
     monkeypatch.setattr(hq_inbound, "_ROUTE_OF", {})
+    monkeypatch.setattr(hq_inbound, "_STOP_MARK", {})
     # Off in this build (the Commander's approval of #2494 comment 162544, and slice 2's Stop and
     # floor, come first); every test here but the one that pins that switches it on.
     monkeypatch.setattr(hq_inbound, "ENABLEABLE", True)
@@ -377,16 +378,37 @@ def test_an_album_cut_short_by_a_crash_keeps_every_part(tg, model, monkeypatch):
     assert tg.downloads.count("photos/p1.jpg") == 1  # not fetched again
 
 
-def test_a_full_route_is_not_polled_and_telegram_keeps_the_rest(tg, monkeypatch):
+def test_a_full_route_takes_no_new_message_but_stop_still_runs_at_once(tg, model, monkeypatch):
+    script = model(answer("one"), answer("two"))
     monkeypatch.setattr(hq_inbound, "PENDING_MAX", 2)
+    stops: list[float] = []
+
+    async def stop_all():
+        stops.append(time.monotonic())
+        return {"stopped": 0, "withdrawn": 0}
+
+    monkeypatch.setattr(ask_orchestrator, "stop_all", stop_all)
     iid = tg_route()
     switch_on(iid)
     tg.push(text="one")
     tg.push(text="two")
-    run(hq_inbound.poll_once(iid))
+    run(hq_inbound.poll_once(iid))  # two open, nothing admitted yet: the route is full
     tg.push(text="three")
-    assert run(hq_inbound.poll_once(iid)) == -1
-    assert len(messages()) == 2 and len(tg.inbox) == 3  # nothing more acknowledged
+    tg.push(text="stop")
+    t0 = time.monotonic()
+    run(hq_inbound.poll_once(iid))
+    assert len(stops) == 1 and stops[0] - t0 < 1.0  # in the poll, before any work pass
+    assert tg.inbox[-1]["message"]["text"] == "stop"  # read, so the next poll acknowledges it
+    by_text = {m["mid"]: m for m in messages().values()}
+    three = by_text[max(by_text) - 1]
+    assert three["state"] == "done" and three["reply"]["why"] == hq_inbound.BUSY_LINE
+    # "one" and "two" came before the stop: set aside, never turns. "three" was refused as busy.
+    assert {m["reason"] for m in messages().values() if m["state"] == "dropped"} == {"stopped"}
+    run(hq_inbound.work_once(time.time() + 10))  # the owed lines go out: the route has room
+    tg.push(text="four")  # after the stop: an ordinary message again
+    run(cycle(iid))
+    assert len(script.bodies) == 1 and replies(tg)[-1]["text"].startswith("one")
+    assert hq_inbound.BUSY_LINE in [b["text"] for b in replies(tg)]
 
 
 def test_an_answered_message_is_pruned_after_its_reply(tg, model):
@@ -572,6 +594,53 @@ def test_the_inbound_token_fence_follows_the_route(tg):
                         destination="42")  # fmt: skip
 
 
+# ---- off and on again ----------------------------------------------------------------------------
+
+
+def test_a_message_waiting_when_the_switch_went_off_and_on_is_never_admitted(tg, model):
+    seen = model(answer("never"))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="delete the old branches")
+    run(hq_inbound.poll_once(iid))
+    (key,) = messages()
+    hq_inbound.set_switch(iid, False, 0)
+    switch_on(iid)
+    run(hq_inbound.work_once(time.time() + 10))
+    run(settle())
+    m = messages()[key]
+    assert (m["state"], m["reason"], m["text"]) == ("dropped", "route_off", "")
+    assert seen.bodies == [] and replies(tg) == []
+
+
+def test_a_reply_parked_when_the_switch_went_off_and_on_is_never_sent(tg, model):
+    model(answer("done"))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="hello")
+    run(hq_inbound.poll_once(iid))
+    (key,) = messages()
+    run(admit_only(key))
+    hq_inbound.set_switch(iid, False, 0)
+    switch_on(iid)
+    run(hq_inbound.work_once(time.time() + 10))
+    assert messages()[key]["reply"] == {"state": "failed", "code": "route_off"}
+    assert replies(tg) == []
+
+
+def test_a_new_message_after_off_and_on_is_answered_under_the_new_switch(tg, model):
+    model(answer("hi again"))
+    iid = tg_route()
+    switch_on(iid)
+    hq_inbound.set_switch(iid, False, 0)
+    switch_on(iid)
+    tg.push(text="hello")
+    run(cycle(iid))
+    (m,) = messages().values()
+    assert m["rev"] == route_doc(iid)["revision"] == 3
+    assert [r["text"] for r in replies(tg)][0].startswith("hi again")
+
+
 # ---- the act grant -------------------------------------------------------------------------------
 
 
@@ -587,6 +656,8 @@ def test_a_messenger_turn_acts_on_the_commanders_authority_only_while_the_route_
     assert grant is not None and grant.live() is True
     hq_inbound.set_switch(iid, False, 0)
     assert grant.live() is False
+    switch_on(iid)  # a new consent: the old turn's grant stays ended
+    assert grant.live() is False
     # Without the turn's identity, nothing acts.
     assert ask_orchestrator._act_grant(m["cid"], "telegram", None, None) is None
 
@@ -598,3 +669,218 @@ def test_the_store_is_read_strictly_and_never_rewritten(tg):
         hq_inbound.read_strict()
     assert run(hq_inbound.work_once()) == {"skipped": "store unreadable"}
     assert json.loads(p.read_text()) == {"version": 99}
+
+
+# ---- the chat's one word: stop (R9, N6); no confirms (N1) ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "cmd"),
+    [
+        ("stop", "stop"), ("Stop!", "stop"), ("STOP.", "stop"), ("yes 1", ""), ("No 2", ""),
+        ("cancel 1", ""), ("yes", ""), ("please stop that", ""), ("no", ""),
+    ],
+)  # fmt: skip
+def test_stop_is_the_chats_only_word_and_a_yes_is_a_message(text, cmd):
+    assert hq_inbound.parse_command(text) == cmd
+
+
+def _session_card(cid: str, turn_id: str, *, bypass=False, brief="Check the backups.") -> str:
+    import uuid as _uuid
+
+    from agent_sessions import ask_proposals
+
+    pid = _uuid.uuid4().hex
+    ask_proposals.add(cid, {
+        "id": pid, "turn_id": turn_id, "kind": "session", "state": ask_proposals.PENDING,
+        "ts": time.time(), "engine": "claude-api", "agent": "Claude — API", "project_id": "p1",
+        "project": "Infra", "cwd": "/work/infra", "real": "/work/infra", "brief": brief,
+        "bypass_default": bypass, "bypass": None, **({} if bypass else {"runtime": "api"}),
+    })  # fmt: skip
+    ask_store.append(cid, {"type": "proposal", "turn_id": turn_id, "action_id": pid,
+                           "kind": "session", "title": "Infra", "agent": "Claude — API",
+                           "text": brief})  # fmt: skip
+    return pid
+
+
+def _turn_with_card(tg, iid: str, **card) -> tuple[str, str, dict]:
+    """A Telegram message HQ answered with one session card; the reply that listed it is sent."""
+    tg.push(text="check the backups")
+    run(hq_inbound.poll_once(iid))
+    key = next(k for k, m in messages().items() if m["state"] == "received")
+    run(admit_only(key))
+    m = messages()[key]
+    pid = _session_card(m["cid"], m["turn_id"], **card)
+    run(hq_inbound.work_once(time.time() + 10))
+    return key, pid, messages()[key]
+
+
+def test_a_card_that_waits_in_the_app_is_named_and_never_decided_from_the_chat(tg, model):
+    from agent_sessions import ask_proposals
+
+    script = model(answer("I can start a session for that."), answer("It waits in BattleLab."))
+    iid = tg_route()
+    switch_on(iid)
+    _key, pid, m = _turn_with_card(tg, iid)
+    (sent,) = replies(tg)
+    assert (
+        "Waiting for you in BattleLab:\nCard 1 · Start Claude — API session in Infra"
+        in sent["text"]
+    )
+    assert "yes 1" not in sent["text"]
+    tg.push(text="yes 1")  # an ordinary message to HQ, never a decision
+    run(cycle(iid))
+    assert ask_proposals._row(m["cid"], pid)["state"] == "pending"
+    assert len(script.bodies) == 2
+    assert script.bodies[1]["messages"][-1]["content"].startswith("yes 1")
+
+
+def test_hqs_question_in_plain_words_is_answered_by_the_next_message(tg, model):
+    ask = call("ask_operator", {"question": "Which project, Infra or Web?", "options": ["Infra",
+               "Web"], "allow_text": True})  # fmt: skip
+    script = model(ask, answer("Done in Infra."))
+    iid = tg_route()
+    switch_on(iid)
+    tg.push(text="restart the backups")
+    run(cycle(iid))
+    first = replies(tg)[0]["text"]
+    assert (
+        "Which project, Infra or Web?\n1) Infra\n2) Web\nReply with a number or your own" in first
+    )
+    tg.push(text="1")
+    run(cycle(iid))
+    assert replies(tg)[-1]["text"].startswith("Done in Infra.")
+    turns = ask_orchestrator.turn_views(ask_store.read(messages()[max(messages())]["cid"]))
+    assert turns[-1]["answers"] == turns[0]["ask"]["question_id"]
+    assert len(script.bodies) == 2
+
+
+def test_stop_runs_in_the_poll_and_a_parked_admission_never_starts_after_it(tg, model, monkeypatch):
+    script = model(answer("ok"))
+    iid = tg_route()
+    switch_on(iid)
+    stops: list[float] = []
+    real_stop_all = ask_orchestrator.stop_all
+
+    async def stop_all():
+        stops.append(time.monotonic())
+        return await real_stop_all()
+
+    monkeypatch.setattr(ask_orchestrator, "stop_all", stop_all)
+
+    async def scenario() -> float:
+        # A work pass parked in a slow file download of a message sent BEFORE the stop.
+        gate = asyncio.Event()
+
+        async def slow(*a, **k):
+            await gate.wait()
+            return ["att_1"], 0
+
+        monkeypatch.setattr(hq_inbound, "_fetch_files", slow)
+        tg.files["photos/big.jpg"] = PHOTO
+        tg.push(photo=[{"file_id": "big", "file_size": 9, "width": 1}])
+        await hq_inbound.poll_once(iid)
+        busy = asyncio.create_task(hq_inbound.work_once(time.time() + 10))
+        await asyncio.sleep(0.1)
+        tg.push(text="stop")
+        t0 = time.monotonic()
+        await hq_inbound.poll_once(iid)
+        stop_msg = next(m for m in messages().values() if m["command"] == "stop")
+        assert stop_msg["state"] == "done"  # Stop finished while the download is still parked
+        gate.set()  # the download comes back AFTER the stop
+        await busy
+        await settle()
+        return t0
+
+    t0 = run(scenario())
+    assert len(stops) == 1 and stops[0] - t0 < 1.0
+    photo = next(m for m in messages().values() if m["kind"] == "files")
+    assert (photo["state"], photo["reason"]) == ("dropped", "stopped")
+    assert script.bodies == [] and ask_orchestrator._RUNNING == {}
+    run(hq_inbound.work_once(time.time() + 10))
+    said = [b["text"] for b in replies(tg)]
+    assert "Stopped HQ's work. 0 running, 0 waiting. Messages set aside: 1." in said
+    tg.push(text="are you there?")  # a message after the stop is used as ever
+    run(cycle(iid))
+    assert len(script.bodies) == 1
+
+
+def test_a_stop_during_begin_lets_it_resume_and_its_turn_never_reaches_the_model(
+    tg, model, monkeypatch
+):
+    script = model(answer("never"))
+    iid = tg_route()
+    switch_on(iid)
+    real_begin = ask_orchestrator.begin
+    began: list[str] = []
+
+    async def scenario() -> None:
+        gate = asyncio.Event()
+        entered = asyncio.Event()
+
+        async def parked_begin(*a, **k):
+            entered.set()
+            await gate.wait()  # parked INSIDE the admission's begin, past its last check
+            out = await real_begin(*a, **k)
+            began.append(a[1])
+            return out
+
+        real_stop = ask_orchestrator.stop
+
+        async def slow_stop(*a, **k):
+            await asyncio.sleep(0.5)  # a stop that awaits leaves the turn time to reach the model
+            return await real_stop(*a, **k)
+
+        monkeypatch.setattr(ask_orchestrator, "begin", parked_begin)
+        tg.push(text="restart the backups")
+        await hq_inbound.poll_once(iid)
+        busy = asyncio.create_task(hq_inbound.work_once(time.time() + 10))
+        await asyncio.wait_for(entered.wait(), 5)
+        tg.push(text="stop")
+        await hq_inbound.poll_once(iid)  # the stop runs to its end while begin is parked
+        monkeypatch.setattr(ask_orchestrator, "stop", slow_stop)
+        gate.set()  # the parked begin resumes: it is not cancelled, and launches its turn
+        await busy
+        await settle()
+
+    run(scenario())
+    assert len(began) == 1  # the turn was launched after the stop...
+    assert script.bodies == []  # ...and flagged before its first model request
+    assert ask_orchestrator._RUNNING == {}
+    msgs = hq_inbound.read_strict()["messages"].values()
+    assert [v["reason"] for v in msgs if v["state"] == "dropped"] == ["stopped"]
+    run(hq_inbound.work_once(time.time() + 10))
+    said = [b["text"] for b in replies(tg)]
+    assert not any(t.startswith("never") for t in said)
+
+
+def test_an_off_and_on_while_an_admission_waits_on_a_download_starts_nothing(
+    tg, model, monkeypatch
+):
+    script = model(answer("never"))
+    iid = tg_route()
+    switch_on(iid)
+
+    async def scenario() -> None:
+        gate = asyncio.Event()
+
+        async def slow(*a, **k):
+            await gate.wait()
+            return ["att_1"], 0
+
+        monkeypatch.setattr(hq_inbound, "_fetch_files", slow)
+        tg.files["photos/big.jpg"] = PHOTO
+        tg.push(photo=[{"file_id": "big", "file_size": 9, "width": 1}])
+        await hq_inbound.poll_once(iid)
+        busy = asyncio.create_task(hq_inbound.work_once(time.time() + 10))
+        await asyncio.sleep(0.1)
+        await asyncio.to_thread(hq_inbound.set_switch, iid, False, 0)
+        await asyncio.to_thread(switch_on, iid)
+        gate.set()
+        await busy
+        await settle()
+
+    run(scenario())
+    photo = next(m for m in messages().values() if m["kind"] == "files")
+    assert (photo["state"], photo["reason"]) == ("dropped", "route_off")
+    assert script.bodies == [] and replies(tg) == []

@@ -8,6 +8,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ConfigCtx } from "../../app/config";
 import { api, ApiError } from "../../lib/api";
+import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import { resetProjectMemoryStore } from "../../lib/projectMemoryStore";
 import { NEW_PROJECT_PATH, PROJECTS_PATH } from "../../lib/routes";
 import type { AppConfig, ProjectArchiveReport, ProjectEntity } from "../../types/api";
@@ -21,6 +22,7 @@ vi.mock("../../lib/api", async (orig) => {
     ...actual,
     api: {
       projectEntities: vi.fn(),
+      projectPickerEntities: vi.fn(),
       patchProject: vi.fn(),
       deleteProject: vi.fn(),
       archiveProject: vi.fn(),
@@ -50,14 +52,14 @@ vi.mock("../../components/FolderPickerModal", () => ({
 }));
 // The defaults editor reads the engine roster and model lists; its own tests cover it.
 vi.mock("../../components/projects/ProjectSessionDefaults", () => ({
-  ProjectSessionDefaults: ({ onChange }: { onChange: (v: object) => void }) => (
-    <button type="button" onClick={() => onChange({ bypass: false })}>
+  ProjectSessionDefaults: ({ value, onChange }: { value: { bypass?: boolean }; onChange: (v: object) => void }) => (
+    <button type="button" data-bypass={String(value.bypass)} onClick={() => onChange({ bypass: false })}>
       stub-ask-every-time
     </button>
   ),
 }));
 
-function ent(over: Partial<ProjectEntity> = {}): ProjectEntity {
+function details(over: Partial<ProjectPickerEntity> = {}): ProjectPickerEntity {
   return {
     id: "p-1",
     name: "SampleProject",
@@ -66,9 +68,22 @@ function ent(over: Partial<ProjectEntity> = {}): ProjectEntity {
     default_folder: "/home/u/sampleproject",
     archived: false,
     created_at: 0,
-    session_count: 3,
     ...over,
   };
+}
+
+function ent(over: Partial<ProjectEntity> = {}): ProjectEntity {
+  return { ...details(), session_count: 3, ...over };
+}
+
+function holdRoster<T = ProjectEntity>() {
+  let release!: (value: { projects: T[] }) => void;
+  let fail!: (error: Error) => void;
+  const pending = new Promise<{ projects: T[] }>((resolve, reject) => {
+    release = resolve;
+    fail = reject;
+  });
+  return { pending, release, fail };
 }
 
 function Probe() {
@@ -100,6 +115,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetProjectMemoryStore();
   vi.mocked(api.folders).mockResolvedValue({ folders: [] });
+  vi.mocked(api.projectPickerEntities).mockResolvedValue({ projects: [] });
   vi.mocked(api.projectEntities).mockResolvedValue({ projects: [ent()] });
   vi.mocked(api.setPrefs).mockResolvedValue({});
   vi.mocked(api.memoryProjects).mockResolvedValue({
@@ -117,6 +133,105 @@ afterEach(() => {
 });
 
 // ------------------------------------------------------------------------------------------- index
+
+test("the index links projects before counts arrive, then shows exact zero and singular counts", async () => {
+  const count = holdRoster();
+  const second = { id: "p-2", name: "Other" };
+  vi.mocked(api.projectPickerEntities).mockResolvedValue({
+    projects: [details(), details(second), details({ id: "p-3", name: "Former", archived: true })],
+  });
+  vi.mocked(api.projectEntities).mockReturnValueOnce(count.pending);
+  renderAt(PROJECTS_PATH);
+  const row = await screen.findByRole("link", { name: /SampleProject/ });
+  expect(row).toHaveAttribute("href", "/projects/p-1");
+  expect(within(row).getByText("Counting sessions…")).toBeInTheDocument();
+  expect(row).not.toHaveTextContent("0 sessions");
+  expect(screen.getByRole("button", { name: /Archived \(1\)/ })).toBeVisible();
+  expect(api.projectPickerEntities).toHaveBeenCalledWith({ includeArchived: true });
+  expect(api.projectPickerEntities).toHaveBeenCalledTimes(1);
+  expect(api.projectEntities).toHaveBeenCalledTimes(1);
+  await act(async () => count.release({ projects: [ent({ session_count: 0 }), ent({ ...second, session_count: 1 })] }));
+  expect(row).toHaveTextContent("0 sessions");
+  expect(screen.getByRole("link", { name: /Other/ })).toHaveTextContent("1 session");
+  expect(screen.queryByText("Counting sessions…")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Archived/ })).toBeNull();
+});
+
+test("a counted roster wins even when the initial project details arrive last", async () => {
+  const fast = holdRoster<ProjectPickerEntity>();
+  vi.mocked(api.projectPickerEntities).mockReturnValueOnce(fast.pending);
+  renderAt(PROJECTS_PATH);
+  const row = await screen.findByRole("link", { name: /SampleProject/ });
+  await act(async () => fast.release({ projects: [details({ name: "Older" })] }));
+  expect(row).toHaveTextContent("3 sessions");
+  expect(screen.queryByText("Older")).toBeNull();
+});
+
+test("the index can show late project details after a failed count and Retry supplies a full list", async () => {
+  const user = userEvent.setup();
+  const fast = holdRoster<ProjectPickerEntity>();
+  vi.mocked(api.projectPickerEntities).mockReturnValueOnce(fast.pending);
+  vi.mocked(api.projectEntities).mockRejectedValueOnce(new ApiError(503, "Overloaded"));
+  renderAt(PROJECTS_PATH);
+  await screen.findByTestId("projects-read-failed");
+  await act(async () => fast.release({ projects: [details({ name: "Before" })] }));
+  const row = screen.getByRole("link", { name: /Before/ });
+  expect(within(row).getByText("Session count unavailable")).toBeInTheDocument();
+  expect(screen.queryByTestId("projects-empty")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("link", { name: /SampleProject/ })).toHaveTextContent("3 sessions");
+  expect(api.projectEntities).toHaveBeenCalledTimes(2);
+  expect(api.projectPickerEntities).toHaveBeenCalledTimes(1);
+});
+
+test("the counted list still supplies a complete answer if the fast read fails", async () => {
+  vi.mocked(api.projectPickerEntities).mockRejectedValueOnce(new Error("offline"));
+  renderAt(PROJECTS_PATH);
+  expect(await screen.findByRole("link", { name: /SampleProject/ })).toHaveTextContent("3 sessions");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("an empty preview cannot establish an empty list or a missing project", async () => {
+  for (const [path, id] of [[PROJECTS_PATH, "projects-empty"], ["/projects/p-1", "project-missing"]]) {
+    const count = holdRoster();
+    vi.mocked(api.projectEntities).mockReturnValueOnce(count.pending);
+    const view = renderAt(path);
+    await act(async () => {});
+    expect(screen.queryByTestId(id)).toBeNull();
+    await act(async () => count.release({ projects: [] }));
+    expect(screen.getByTestId(id)).toBeVisible();
+    view.unmount();
+  }
+});
+
+test("folders appear with an empty project preview while session counts are pending", async () => {
+  const count = holdRoster();
+  vi.mocked(api.projectEntities).mockReturnValueOnce(count.pending);
+  vi.mocked(api.projectPickerEntities).mockResolvedValueOnce({ projects: [] });
+  vi.mocked(api.folders).mockResolvedValueOnce({ folders: [{ cwd: "/home/u/work", label: "Work" }] });
+  renderAt(`${PROJECTS_PATH}?tab=folders`);
+  expect(await screen.findByRole("list", { name: /folders in unassigned/i })).toHaveTextContent("~/work");
+  await act(async () => count.release({ projects: [] }));
+  expect(api.projectEntities).toHaveBeenCalledTimes(1);
+});
+
+test("folders reuse the active owners in the same list, including while counts are pending", async () => {
+  const count = holdRoster();
+  const archived = { id: "p-2", name: "Former", archived: true, folders: ["/home/u/old"] };
+  vi.mocked(api.projectPickerEntities).mockResolvedValue({ projects: [details(), details(archived)] });
+  vi.mocked(api.projectEntities).mockReturnValueOnce(count.pending);
+  vi.mocked(api.folders).mockResolvedValue({ folders: [
+    { cwd: "/home/u/sampleproject", label: "Active" }, { cwd: "/home/u/old", label: "Old" },
+  ] });
+  renderAt(`${PROJECTS_PATH}?tab=folders`);
+  expect(await screen.findByRole("link", { name: "Open SampleProject" })).toBeVisible();
+  expect(screen.getByRole("list", { name: /folders in unassigned/i })).toHaveTextContent("~/old");
+  await act(async () => count.release({ projects: [ent(), ent(archived)] }));
+  expect(screen.queryByRole("link", { name: "Open Former" })).toBeNull();
+  expect(api.projectPickerEntities).toHaveBeenCalledTimes(1);
+  expect(api.projectEntities).toHaveBeenCalledTimes(1);
+  expect(api.folders).toHaveBeenCalledTimes(1);
+});
 
 test("the index lists every project as ONE link to its page, archived ones requested too", async () => {
   renderAt(PROJECTS_PATH, { default_project_id: "p-1" });
@@ -215,6 +330,134 @@ test("archived projects sit in a collapsed Archived disclosure with Unarchive", 
 });
 
 // ---------------------------------------------------------------------------------- the page: general
+
+test("the detail keeps a dirty name and the same input as counts land, including other folder owners", async () => {
+  const user = userEvent.setup();
+  const count = holdRoster();
+  const active = { id: "p-2", folders: ["/home/u/other"] };
+  const archived = { id: "p-3", archived: true, folders: ["/home/u/old"] };
+  vi.mocked(api.projectPickerEntities).mockResolvedValue({
+    projects: [details(), details(active), details(archived)],
+  });
+  vi.mocked(api.projectEntities).mockReturnValueOnce(count.pending);
+  vi.mocked(api.folders).mockResolvedValue({
+    folders: ["sampleproject", "other", "old", "free"].map((label) => ({ cwd: `/home/u/${label}`, label })),
+  });
+  renderAt("/projects/p-1");
+  const input = await screen.findByRole("textbox", { name: "Project name for SampleProject" });
+  expect(screen.getByText("Counting sessions…")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Archive project SampleProject" })).toBeDisabled();
+  const picker = await screen.findByRole("combobox", { name: /Adopt a folder/ });
+  expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose a folder…", "~/free"]);
+  await user.clear(input);
+  await user.type(input, "Draft");
+  await act(async () => count.release({
+    projects: [ent({ name: "Updated", session_count: 1 }), ent(active), ent(archived)],
+  }));
+  expect(screen.getByRole("textbox", { name: "Project name for Updated" })).toBe(input);
+  expect(input).toHaveValue("Draft");
+  expect(screen.getByText("1 session")).toBeVisible();
+  expect(screen.getByText(/Archives Updated and its 1 session\./)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Archive project Updated" })).toBeEnabled();
+  expect(api.projectPickerEntities).toHaveBeenCalledTimes(1);
+  expect(api.projectEntities).toHaveBeenCalledTimes(1);
+  expect(api.folders).toHaveBeenCalledTimes(1);
+});
+
+test("a save made during discovery owns its reload even if the original counted result arrives last", async () => {
+  const user = userEvent.setup();
+  const first = holdRoster();
+  const renamed = ent({ name: "Saved", session_count: 12 });
+  vi.mocked(api.projectPickerEntities).mockResolvedValue({ projects: [details()] });
+  vi.mocked(api.projectEntities).mockReturnValueOnce(first.pending).mockResolvedValueOnce({ projects: [renamed] });
+  vi.mocked(api.patchProject).mockResolvedValue(renamed);
+  renderAt("/projects/p-1");
+  const input = await screen.findByRole("textbox", { name: "Project name for SampleProject" });
+  await user.clear(input);
+  await user.type(input, "Saved{Enter}");
+  expect(await screen.findByText("12 sessions")).toBeVisible();
+  await act(async () => first.release({ projects: [ent()] }));
+  expect(screen.getByRole("heading", { name: "Saved" })).toBeVisible();
+  expect(screen.getByText("12 sessions")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Save name" })).toBeNull();
+  expect(api.projectPickerEntities).toHaveBeenCalledTimes(1);
+  expect(api.projectEntities).toHaveBeenCalledTimes(2);
+});
+
+test("an unavailable count keeps the form and explains why Archive must wait for Retry", async () => {
+  const user = userEvent.setup();
+  const first = holdRoster();
+  const retry = holdRoster();
+  vi.mocked(api.projectPickerEntities).mockResolvedValue({ projects: [details()] });
+  vi.mocked(api.projectEntities).mockReturnValueOnce(first.pending).mockReturnValueOnce(retry.pending);
+  renderAt("/projects/p-1");
+  const archive = await screen.findByRole("button", { name: "Archive project SampleProject" });
+  expect(archive).toBeDisabled();
+  await act(async () => first.fail(new ApiError(503, "GET /api/projects?include_archived=1 → 503")));
+  expect(screen.getByText("Session count unavailable")).toBeVisible();
+  expect(screen.getByText(/Retry the session count before archiving/)).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("HTTP 503");
+  expect(screen.getByRole("status")).not.toHaveTextContent("/api/");
+  expect(archive).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(screen.getByText("Counting sessions…")).toBeVisible();
+  expect(archive).toBeDisabled();
+  await act(async () => retry.release({ projects: [ent({ session_count: 0 })] }));
+  expect(screen.getByText("0 sessions")).toBeVisible();
+  expect(screen.getByText(/Archives SampleProject and its 0 sessions\./)).toBeVisible();
+  expect(archive).toBeEnabled();
+  expect(api.archiveProject).not.toHaveBeenCalled();
+});
+
+test("the roster cannot authorize an archive with a missing count", async () => {
+  vi.mocked(api.projectEntities).mockResolvedValueOnce({ projects: [details() as ProjectEntity] });
+  renderAt("/projects/p-1");
+  expect(await screen.findByText("Session count unavailable")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Archive project SampleProject" })).toBeDisabled();
+  expect(screen.getByRole("status")).toHaveTextContent(/incomplete session counts/);
+});
+
+test("a failed read after archive retires the old count including for a member retry", async () => {
+  const user = userEvent.setup();
+  vi.mocked(api.projectEntities)
+    .mockResolvedValueOnce({ projects: [ent()] })
+    .mockRejectedValueOnce(new ApiError(503, "Overloaded"))
+    .mockResolvedValueOnce({ projects: [ent({ archived: true, session_count: 0 })] });
+  vi.mocked(api.archiveProject).mockResolvedValue({
+    id: "p-1", archived: true, sessions: [{ id: "claude:a", result: "failed" }], counts: { failed: 1 },
+  });
+  renderAt("/projects/p-1");
+  await user.click(await screen.findByRole("button", { name: "Archive project SampleProject" }));
+  expect(await screen.findByText("Session count unavailable")).toBeVisible();
+  expect(screen.queryByText("3 sessions")).toBeNull();
+  const report = screen.getByRole("list", { name: "Failed sessions" }).closest('[role="status"]')!;
+  const retryArchive = within(report as HTMLElement).getByRole("button", { name: "Retry" });
+  expect(retryArchive).toBeDisabled();
+  const notice = screen.getByText(/Couldn’t load session counts/).closest('[role="status"]')!;
+  await user.click(within(notice as HTMLElement).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("0 sessions")).toBeVisible();
+  expect(retryArchive).toBeEnabled();
+  expect(api.archiveProject).toHaveBeenCalledTimes(1);
+});
+
+test("unmount retires both reads and re-entry revalidates the archived detail", async () => {
+  const fast = holdRoster<ProjectPickerEntity>();
+  const count = holdRoster();
+  vi.mocked(api.projectPickerEntities).mockReturnValueOnce(fast.pending);
+  vi.mocked(api.projectEntities).mockReturnValueOnce(count.pending)
+    .mockResolvedValueOnce({ projects: [ent({ archived: true })] });
+  renderAt("/projects/p-1").unmount();
+  renderAt("/projects/p-1");
+  const unarchive = await screen.findByRole("button", { name: "Unarchive project SampleProject" });
+  await act(async () => {
+    fast.release({ projects: [details({ name: "Gone" })] });
+    count.release({ projects: [] });
+  });
+  expect(unarchive).toBeEnabled();
+  expect(screen.getByText("Archived")).toBeVisible();
+  expect(api.projectPickerEntities).toHaveBeenCalledTimes(2);
+  expect(api.projectEntities).toHaveBeenCalledTimes(2);
+});
 
 test("an unknown project says so (not a crash, not an error)", async () => {
   renderAt("/projects/p-nope");
@@ -339,6 +582,49 @@ test("a failed default-project save rolls back and says so", async () => {
 
 // -------------------------------------------------------------------------- the page: session defaults
 
+test.each([true, false])("count completion refreshes clean defaults and preserves drafts (dirty=%s)", async (dirty) => {
+  const count = holdRoster();
+  vi.mocked(api.projectPickerEntities).mockResolvedValue({ projects: [details()] });
+  vi.mocked(api.projectEntities).mockReturnValueOnce(count.pending);
+  renderAt("/projects/p-1?tab=defaults");
+  const field = await screen.findByRole("button", { name: "stub-ask-every-time" });
+  if (dirty) await userEvent.click(field);
+  await act(async () => count.release({ projects: [ent({ launch_defaults: { bypass: true } })] }));
+  expect(field).toHaveAttribute("data-bypass", String(!dirty));
+  expect(!!screen.queryByTestId("defaults-savebar")).toBe(dirty);
+  expect(api.artifactActivation).toHaveBeenCalledTimes(1);
+});
+
+test("the original count cannot roll back saved launch defaults during the artifacts write", async () => {
+  const user = userEvent.setup();
+  const first = holdRoster();
+  let finishArtifacts!: () => void;
+  const writing = new Promise<void>((resolve) => (finishArtifacts = resolve));
+  vi.mocked(api.projectPickerEntities).mockResolvedValueOnce({
+    projects: [details({ launch_defaults: { bypass: true } })],
+  });
+  vi.mocked(api.projectEntities)
+    .mockReturnValueOnce(first.pending)
+    .mockRejectedValueOnce(new ApiError(503, "Overloaded"));
+  vi.mocked(api.patchProject).mockResolvedValueOnce(details({ launch_defaults: { bypass: false } }));
+  vi.mocked(api.setArtifactActivation).mockImplementationOnce(async (scope, id, mode) => {
+    await writing;
+    return { scope, id, mode };
+  });
+  renderAt("/projects/p-1?tab=defaults");
+  const field = await screen.findByRole("button", { name: "stub-ask-every-time" });
+  await user.click(field);
+  await user.click(await screen.findByRole("radio", { name: /private/i }));
+  await user.click(screen.getByRole("button", { name: "Save session defaults" }));
+  expect(api.setArtifactActivation).toHaveBeenCalledWith("project", "p-1", "private");
+  await act(async () => first.release({ projects: [ent({ launch_defaults: { bypass: true } })] }));
+  await act(async () => finishArtifacts());
+  expect(await screen.findByText("Saved.")).toBeVisible();
+  expect(screen.getByText("Session count unavailable")).toBeVisible();
+  expect(field).toHaveAttribute("data-bypass", "false");
+  expect(api.projectEntities).toHaveBeenCalledTimes(2);
+});
+
 test("Save writes the launch block and the artifacts default; both landing says Saved", async () => {
   const user = userEvent.setup();
   vi.mocked(api.patchProject).mockResolvedValue(ent());
@@ -412,6 +698,18 @@ test("the memory switch writes the shared flag; a failed save goes back to the s
   });
   await user.click(sw);
   await waitFor(() => expect(sw).toHaveAttribute("aria-checked", "false"));
+});
+
+test("count completion alone does not read the project's equipment again", async () => {
+  const count = holdRoster();
+  vi.mocked(api.projectPickerEntities).mockResolvedValue({ projects: [details()] });
+  vi.mocked(api.projectEntities).mockReturnValueOnce(count.pending);
+  renderAt("/projects/p-1?tab=memory");
+  await screen.findByText("No automation targets this project.");
+  await act(async () => count.release({ projects: [ent()] }));
+  expect(api.automations).toHaveBeenCalledTimes(1);
+  expect(api.mcpServers).toHaveBeenCalledTimes(1);
+  expect(api.variables).toHaveBeenCalledTimes(1);
 });
 
 test("bound secrets and targeting automations are listed read-only, each list failing on its own", async () => {

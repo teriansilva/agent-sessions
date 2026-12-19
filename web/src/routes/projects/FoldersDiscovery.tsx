@@ -15,7 +15,7 @@
  *  from the config), and the folder list returns when discovery answers. Before #2143 a failed read
  *  showed "No folders discovered yet." — an empty list for an error. */
 import { ArrowRight, Plus } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useConfig, useConfigRefresh } from "../../app/config";
 import { useOverviewPrefs } from "../../app/overviewPrefs";
@@ -25,12 +25,12 @@ import { Seg, Switch } from "../../components/hud/Controls";
 import action from "../../components/ui/actionButton.module.css";
 import { api } from "../../lib/api";
 import { shortCwd } from "../../lib/format";
+import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import { buildProjectTree, flattenTree, owningProjectId } from "../../lib/projectTree";
 import { projectPath } from "../../lib/routes";
-import type { ProjectEntity } from "../../types/api";
 import { RenameProjectModal } from "../RenameProjectModal";
 import { ProjectSwatch, ReadFailed, StaleNotice } from "./ProjectBits";
-import { readError, useDiscoveredFolders } from "./projectsData";
+import { readError, useDiscoveredFolders, type Read } from "./projectsData";
 import styles from "./projects.module.css";
 
 /** Content key over the effective discovery scope (#470). Changes exactly when the server-echoed
@@ -43,13 +43,15 @@ function useDiscoveryKey(): string {
   return `${roots.join("\n")}\u0000${exclusions.join("\n")}`;
 }
 
-export function FoldersDiscovery() {
+type ProjectsProps = { projects: Read<ProjectPickerEntity[]> };
+
+export function FoldersDiscovery({ projects }: ProjectsProps) {
   return (
     <div className={styles.cols}>
       <div className={styles.body}>
         <DiscoveryLists />
       </div>
-      <OverviewVisibility />
+      <OverviewVisibility projects={projects} />
     </div>
   );
 }
@@ -278,7 +280,7 @@ function FolderRow({
   );
 }
 
-function OverviewVisibility() {
+function OverviewVisibility({ projects }: ProjectsProps) {
   const {
     hiddenProjects,
     includedProjects,
@@ -290,26 +292,14 @@ function OverviewVisibility() {
     setProjectName,
   } = useOverviewPrefs();
   const discovered = useDiscoveredFolders(useDiscoveryKey());
-  const [entities, setEntities] = useState<ProjectEntity[]>([]);
   const [renaming, setRenaming] = useState<{ cwd: string; trigger: HTMLElement | null } | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    // Entities drive the grouping (#465). Mount-only: ownership doesn't depend on the scope. A
-    // failed read leaves every folder under Unassigned, as before.
-    api
-      .projectEntities()
-      .then((d) => alive && setEntities(d.projects))
-      .catch(() => alive && setEntities([]));
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   // Group the discovered (∪ curated-but-inactive ∪ named) folders by owning entity (#465), each
   // group a nesting tree. A curated-but-inactive folder or a rename for an inactive one stays
   // editable here.
   const groups = useMemo(() => {
+    // The visibility editor groups by active projects only, as on the original project read.
+    const entities = projects.data?.filter((p) => !p.archived) ?? [];
     const known = new Set((discovered.data ?? []).map((p) => p.cwd));
     const all = new Set<string>([...known, ...hiddenProjects, ...includedProjects, ...Object.keys(projectNames)]);
     const byOwner = new Map<string, Set<string>>();
@@ -327,7 +317,7 @@ function OverviewVisibility() {
       .map((e) => ({ entity: e, rows: toRows(byOwner.get(e.id)!) }));
     const loose = byOwner.get("");
     return { owned, unassigned: loose && loose.size > 0 ? toRows(loose) : [] };
-  }, [discovered.data, entities, hiddenProjects, includedProjects, projectNames]);
+  }, [discovered.data, projects.data, hiddenProjects, includedProjects, projectNames]);
 
   const curated = projectsMode === "included";
   const total = groups.owned.reduce((n, g) => n + g.rows.length, 0) + groups.unassigned.length;
@@ -367,6 +357,11 @@ function OverviewVisibility() {
           : "Switching a folder off stops it being offered as a launch location. If no project has adopted it, its sessions also leave the sidebar, the filter and the overview map."}{" "}
         A project’s own sessions stay visible — archive the project to hide those.
       </p>
+      {!projects.data && projects.error && (
+        <StaleNotice onRetry={projects.retry}>
+          Couldn’t load project groups. {projects.error}. Folders are shown under Unassigned.
+        </StaleNotice>
+      )}
       {/* A failed read is said whatever was read before: red when there is nothing to show, amber
           with the last list (from the previous scope) when there is. Never the empty line. */}
       {discovered.error && (discovered.data === null || total === 0) ? (
@@ -376,7 +371,7 @@ function OverviewVisibility() {
           onRetry={discovered.retry}
           testId="discovery-read-failed"
         />
-      ) : discovered.data === null ? (
+      ) : discovered.data === null || (!projects.data && !projects.error) ? (
         <p className={styles.quiet}>Loading folders…</p>
       ) : total === 0 ? (
         <p className={styles.quiet}>No folders discovered yet.</p>

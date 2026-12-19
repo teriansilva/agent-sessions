@@ -19,6 +19,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { animationsSettled, expectIdleBudget, storeMotionChoice } from "./nightjarShell";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { mockRoster } from "./roster";
+import { goToSection } from "./sectionNav";
 
 const now = Math.floor(Date.now() / 1000);
 const row = (n: number, cwd: string, working: boolean, running = working) => ({
@@ -501,10 +502,7 @@ test.describe("desktop: the populated map with windows", () => {
     await storeMotionChoice(page, "full");
     await openMap(page);
     hold = true; // the next read never answers
-    await page
-      .locator('[data-testid="section-nav"] >> text=Dashboard')
-      .first()
-      .click();
+    await goToSection(page, "ask");
     await expect(page.locator(".tr-overview")).toHaveCount(0);
     await page.goBack();
     // Painted from the retained list at once — no blocking first-read state over it.
@@ -731,7 +729,7 @@ test.describe("the v5 composition (#1600)", () => {
     await openMap(page);
     // Every session gone (the windows stay, #208): re-entry revalidates to an empty list.
     empty = true;
-    await page.locator('[data-testid="section-nav"] >> text=Dashboard').first().click();
+    await goToSection(page, "ask");
     await expect(page.locator(".tr-overview")).toHaveCount(0);
     await page.goBack();
     const strip = page.locator("[data-map-strip]");

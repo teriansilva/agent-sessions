@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { isCustom, useBrand } from "../../app/brand";
+import { useT } from "../../lib/i18n/useT";
 import styles from "../../routes/Onboarding.module.css";
 import { BrandMark } from "../brand/Brand";
 
@@ -22,6 +23,7 @@ export function Overlay({
   tag?: string;
   wide?: boolean;
 }) {
+  const t = useT();
   const product = useBrand();
   // Esc closes (skips) the overlay.
   useEffect(() => {
@@ -69,7 +71,7 @@ export function Overlay({
           <button
             type="button"
             className={styles.x}
-            aria-label="Close"
+            aria-label={t("onboarding.common.close")}
             onClick={onClose}
           >
             <X size={16} />
@@ -84,16 +86,31 @@ export function Overlay({
 export function Step({
   title,
   desc,
+  aside,
   children,
 }: {
   title: string;
   desc: string;
+  /** Beside the title and description (the first step's language picker); above them on a phone. */
+  aside?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  return (
-    <div className={styles.stepPane}>
+  const head = (
+    <>
       <h2 className={styles.h2}>{title}</h2>
       <p className={styles.desc}>{desc}</p>
+    </>
+  );
+  return (
+    <div className={styles.stepPane}>
+      {aside ? (
+        <div className={styles.stepHead}>
+          <div className={styles.stepHeadText}>{head}</div>
+          <div className={styles.stepAside}>{aside}</div>
+        </div>
+      ) : (
+        head
+      )}
       <div className={styles.stepBody}>{children}</div>
     </div>
   );

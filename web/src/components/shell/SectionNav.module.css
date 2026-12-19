@@ -62,3 +62,85 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
+/* THE PHONE SWITCHER (#2756). One plate in the bar, the "Go to" bottom sheet behind it. The sheet's
+ * chrome (scrim, lit top rule, Cancel, 48px rows) is `ui/menu.module.css`; this keeps only the
+ * section/child layout and the "you are here" marks. */
+.switchWrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.sheetPanel {
+  min-width: 0;
+}
+
+.sheetItems {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0 var(--sp-2);
+}
+
+.sheetItems:focus-visible {
+  outline: none;
+}
+
+/* A section's own row: the destination, in the body face, a step above its children. The panel
+ * prefix outranks the sheet's own row rule (`.sheetWrap > .sheet [role="menuitem"]`). */
+.sheetPanel .sheetItems .secRow[role="menuitem"] {
+  gap: var(--sp-3);
+  margin-top: 2px;
+  border-left: 3px solid transparent;
+  font-family: inherit;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+/* The section you are in: its icon takes the accent. */
+.sheetItems .secRow[data-in] .icon {
+  color: var(--hud-text);
+}
+
+/* The route's own line: the rail and a tint, the desktop menu's mark. */
+.sheetPanel .sheetItems .item[role="menuitem"][aria-current="page"] {
+  border-left-color: var(--hud);
+  background: color-mix(in srgb, var(--hud) 14%, transparent);
+  color: var(--text-1);
+}
+
+/* A section's other entries, two to a row under it, indented to its label. */
+.kids {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px var(--sp-2);
+  padding: 0 0 var(--sp-2) var(--sp-6);
+}
+
+.sheetPanel .sheetItems .kid[role="menuitem"] {
+  min-width: 0;
+  border-left: 3px solid transparent;
+  font-family: inherit;
+  font-size: var(--fs-row);
+  color: var(--text-2);
+}
+
+/* The sheet's own row padding (menu.module.css) is for one column; the grid needs less. */
+.sheetPanel .sheetItems .kids .kid[role="menuitem"] {
+  padding-left: var(--sp-2);
+  padding-right: var(--sp-2);
+}
+
+.kidLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.beta {
+  color: var(--text-3);
+  font-weight: 400;
+}

@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { OpeningLinksSetting } from "../components/links/OpeningLinksSetting";
+import { LanguageSetting } from "../components/settings/LanguageSetting";
 import { SubagentModeSetting } from "../components/sidebar/SubagentModeSetting";
 import { onRadioGroupKeyDown, rovingTabIndex } from "../lib/radioArrows";
 import {
@@ -106,7 +107,7 @@ function MotionStage() {
   );
 }
 
-/** Settings → Appearance → Interface (#1494): how BattleLab itself looks — mode, motion (#1531), accent, the
+/** Settings → Appearance → Interface (#1494): how BattleLab itself looks — language (#2614), mode, motion (#1531), accent, the
  *  primary HQ contact (#1525), and how outside links open. The terminal and API-session looks have their own pages. */
 export function AppearanceInterface() {
   const { choice, setTheme } = useTheme();
@@ -140,6 +141,8 @@ export function AppearanceInterface() {
       <p className={styles.hint}>
         How BattleLab itself looks: the frame, menus, buttons and panels.
       </p>
+
+      <LanguageSetting />
 
       <h3 className={styles.subhead} id="mode-h">
         Mode

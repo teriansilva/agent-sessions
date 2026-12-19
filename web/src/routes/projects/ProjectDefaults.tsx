@@ -13,8 +13,9 @@ import { ProjectSessionDefaults } from "../../components/projects/ProjectSession
 import action from "../../components/ui/actionButton.module.css";
 import { api, ApiError } from "../../lib/api";
 import { cleanLaunchDefaults } from "../../lib/launchDefaults";
+import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import type { ArtifactMode } from "../../types/artifacts";
-import type { LaunchDefaults, ProjectEntity } from "../../types/api";
+import type { LaunchDefaults } from "../../types/api";
 import { ReadFailed } from "./ProjectBits";
 import { readError } from "./projectsData";
 import styles from "./projects.module.css";
@@ -26,10 +27,17 @@ function errMessage(e: unknown, fallback: string): string {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
-export function ProjectDefaults({ entity, onSaved }: { entity: ProjectEntity; onSaved: () => Promise<unknown> }) {
+export function ProjectDefaults({ entity, onSaved }: { entity: ProjectPickerEntity; onSaved: () => Promise<unknown> }) {
   // What the server holds (`saved*`) and what the operator is editing (`draft*`), per store.
   const [savedLaunch, setSavedLaunch] = useState<LaunchDefaults>(entity.launch_defaults ?? {});
   const [draft, setDraft] = useState<LaunchDefaults>(entity.launch_defaults ?? {});
+  // The counted roster can bring newer defaults. Keep an edit already in progress.
+  const [seenLaunch, setSeenLaunch] = useState(entity.launch_defaults);
+  if (seenLaunch !== entity.launch_defaults) {
+    setSeenLaunch(entity.launch_defaults);
+    if (same(draft, savedLaunch)) setDraft(entity.launch_defaults ?? {});
+    setSavedLaunch(entity.launch_defaults ?? {});
+  }
   // The artifacts default lives in its own store and is read here; unreadable is said in place
   // (never a guessed "off").
   const [artifacts, setArtifacts] = useState<{ saved: ArtifactMode | null; draft: ArtifactMode | null } | null>(null);
@@ -70,6 +78,9 @@ export function ProjectDefaults({ entity, onSaved }: { entity: ProjectEntity; on
         setLaunchError(errMessage(e, "Couldn’t save the session defaults."));
       }
     }
+    // Retire the pre-save count as soon as PATCH succeeds. Otherwise it can replace
+    // the now-clean launch draft while the independent artifacts write is pending.
+    const refresh = launchDirty && launchOk ? onSaved().catch(() => {}) : null;
     let artifactsOk = !artifactsDirty;
     if (artifactsDirty && artifacts) {
       try {
@@ -84,7 +95,7 @@ export function ProjectDefaults({ entity, onSaved }: { entity: ProjectEntity; on
         );
       }
     }
-    if (launchDirty && launchOk) await onSaved().catch(() => {});
+    if (refresh) await refresh;
     setBusy(false);
     if (launchOk && artifactsOk) setStatus("Saved.");
   };

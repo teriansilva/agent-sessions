@@ -3,8 +3,10 @@ import type { SessionCounts } from "../app/sessionsStore";
 import { useSectionState } from "../app/sectionState";
 import { useConfig } from "../app/config";
 import { api, ApiError } from "../lib/api";
+import { readSessionWindow } from "./sessionWindow";
 import { CLUSTERS_CHANGED_EVENT } from "../lib/clusterEvents";
 import { LINEAGE_CHANGED_EVENT } from "../lib/lineageEvents";
+import { SESSION_LIST_CHANGED_EVENT } from "../lib/sessionListEvents";
 import { selectionOf, selectionQuery } from "../lib/scopeSelection";
 import {
   SESSION_MISSION_CHANGED_EVENT,
@@ -190,10 +192,9 @@ export function useSessionsList() {
   /** How the active text search was answered (#2373), from the first page. */
   const [search, setSearch] = useState<SessionsPage["search"] | null>(null);
   const [loading, setLoading] = useState(true);
+  // A failed user-requested next page must leave the loaded rows and button usable.
+  const [moreError, setMoreError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Monotonic request id: a slower earlier fetch (e.g. an older search query) must
-  // never overwrite the state of a newer one that already resolved.
-  const reqId = useRef(0);
   // The active sort order (#506), tracked in a ref so the optimistic favorite re-sort can mirror
   // the server's secondary key (created_at vs last_mtime) without re-creating its callback. The
   // server stays the source of truth; the next poll/refetch reconciles regardless.
@@ -205,31 +206,19 @@ export function useSessionsList() {
   // `initialLoaded` flips after the very first fetch settles. Polling is gated on it so a
   // silent 15s poll firing while the bootstrap is in flight can't supersede it (#168).
   const [initialLoaded, setInitialLoaded] = useState(false);
-  // Visible (non-silent) request count: bootstrap + filter changes + loadMore. While > 0
-  // the silent poll is suppressed entirely — otherwise a silent fetch bumping `reqId`
-  // would orphan the visible request's `finally`, never clearing `loading=true`
-  // ("Load more" disabled / spinner forever). Hermes #168 review caught this for both
-  // the bootstrap path AND a `loadMore` mid-poll. A counter (not a boolean) handles the
-  // case where two visible requests overlap (e.g. fast filter typing).
-  const visibleInFlight = useRef(0);
+  // The controller identity is also the request generation. Even if the transport
+  // ignores abort, only the current owner can publish or clear loading. A visible
+  // action can supersede any read. Silent ticks skip a pending read, so even a
+  // response slower than 15 s can reach the list.
+  const active = useRef<AbortController | null>(null);
+  // One follow-up for all changes that land during the current read (#2751). Wake
+  // the effect after commit so a completed Load more counts towards the new depth.
+  const hinted = useRef<symbol | null>(null);
+  const [settledWithHint, setSettledWithHint] = useState(0);
   // A membership change moved rows into or out of the filtered set, so `nextOffset` indexes a list
   // the server no longer has. Set by the change; cleared only by a SUCCESSFUL replacement read from
   // offset 0. Until then Load more must not append by offset (#953 review 4797).
   const reconcile = useRef(false);
-
-  // Debounce ONLY the search text (#561): `filters.q` updates on every keystroke (so the input
-  // stays responsive), but `debouncedQ` — the value folded into the fetch — trails it by
-  // SEARCH_DEBOUNCE_MS, so a typed burst yields one request, not one per key. Project/engine/
-  // archived are NOT debounced (see the query memo below): they change on discrete clicks and
-  // should re-filter instantly. The existing reqId supersession + visibleInFlight poll-suppression
-  // guards (Hermes #168) are untouched — they still cover the debounced query vs a dropdown change,
-  // loadMore, and the silent poll.
-  const [debouncedQ, setDebouncedQ] = useState(filters.q);
-  useEffect(() => {
-    if (debouncedQ === filters.q) return; // no pending change (e.g. bootstrap) → no timer churn
-    const h = setTimeout(() => setDebouncedQ(filters.q), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(h);
-  }, [filters.q, debouncedQ]);
 
   const originQ = originQuery(filters);
   // The project/cluster picks (#2438), keyed by value: a new array with the same picks must not
@@ -239,9 +228,8 @@ export function useSessionsList() {
     () => JSON.parse(scopeKey) as { project: string[]; cluster: string[] },
     [scopeKey],
   );
-  const query: SessionsQuery = useMemo(
+  const scope = useMemo<SessionsQuery>(
     () => ({
-      q: debouncedQ,
       project: oneOrMany(scopeQ.project),
       engine: filters.engine || undefined,
       mission: filters.mission || undefined,
@@ -257,7 +245,6 @@ export function useSessionsList() {
       limit: PAGE,
     }),
     [
-      debouncedQ,
       scopeQ,
       filters.engine,
       filters.mission,
@@ -270,35 +257,57 @@ export function useSessionsList() {
     ],
   );
 
+  // Debounce only text. When the effective scope changes, apply both pieces together
+  // before the fetch effect runs. A pick during typing must never send the previous q.
+  // Shared's local fields and equivalent selections leave the scope unchanged.
+  const text = filters.q.trim();
+  const [applied, setApplied] = useState({ scope, text });
+  if (applied.scope !== scope) setApplied({ scope, text });
+  useEffect(() => {
+    if (text === applied.text) return;
+    const timer = setTimeout(() => setApplied({ scope, text }), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [text, scope, applied.text]);
+  const query = useMemo(() => ({ ...scope, q: applied.text }), [scope, applied.text]);
+
   // Live row count — read inside refresh() without re-creating it on every list mutation,
   // so the polling effect's setInterval doesn't get torn down and restarted each tick (#159).
   const sessionsCount = useRef(0);
   useEffect(() => {
-    sessionsCount.current = sessions.length;
-  }, [sessions]);
+    // A row can move between pages. Refresh the raw depth even after deduplication.
+    sessionsCount.current = Math.max(sessions.length, nextOffset ?? 0);
+  }, [sessions, nextOffset]);
 
   const fetchPage = useCallback(
     async (
       offset: number,
       replace: boolean,
-      opts: { silent?: boolean; limit?: number; keepOnError?: boolean } = {},
+      opts: { silent?: boolean; limit?: number; keepOnError?: boolean; more?: boolean } = {},
     ) => {
-      const gen = ++reqId.current;
+      if (opts.silent && active.current) return;
+      active.current?.abort();
+      const controller = new AbortController();
+      active.current = controller;
+      // A replacement may satisfy an earlier hint. Keep it pending until this request
+      // settles as owner, in case Load more interrupts it and appends to the old list.
+      const claimed = replace && offset === 0 ? hinted.current : null;
       // Silent (background) refreshes don't show a loading state or surface errors — the
       // user sees current rows until the next successful fetch (#159).
       if (!opts.silent) {
         setLoading(true);
+        setMoreError(null);
         setError(null);
-        visibleInFlight.current += 1; // suppresses the silent poll while we're pending
       }
       try {
-        const page = await api.sessions({
-          ...query,
-          offset,
-          limit: opts.limit ?? PAGE,
-        });
-        if (gen !== reqId.current) return; // superseded by a newer request → drop
-        if (replace && offset === 0) reconcile.current = false;
+        const page = await readSessionWindow(
+          { ...query, offset, limit: opts.limit ?? PAGE },
+          controller.signal,
+        );
+        if (controller !== active.current) return; // superseded by a newer request → drop
+        if (replace && offset === 0) {
+          reconcile.current = false;
+          setError(null);
+        }
         setSessions((prev) => {
           const merged = replace ? page.sessions : [...prev, ...page.sessions];
           const seen = new Set<string>(); // dedupe by id (defensive)
@@ -306,6 +315,7 @@ export function useSessionsList() {
             seen.has(s.id) ? false : (seen.add(s.id), true),
           );
         });
+        setMoreError(null);
         setNextOffset(page.next_offset);
         setTotal(page.total);
         if (typeof page.live_total === "number") {
@@ -320,24 +330,29 @@ export function useSessionsList() {
         if (offset === 0) setAttentionOutside(page.attention_outside ?? null);
         if (offset === 0) setSearch(page.search ?? null);
       } catch (e) {
-        if (gen !== reqId.current) return;
+        if (controller !== active.current) return;
         // Background failure → keep existing rows, no flicker. `keepOnError` is a VISIBLE read
         // (it gates Load more) whose failure must not replace the rows with an error either.
         if (opts.silent || opts.keepOnError) return;
+        if (opts.more && !(e instanceof ApiError && e.status === 401)) {
+          setMoreError("Failed to load more sessions.");
+          return;
+        }
         setError(
           e instanceof ApiError && e.status === 401
             ? "Please sign in."
             : "Failed to load sessions.",
         );
       } finally {
-        if (gen === reqId.current && !opts.silent) setLoading(false);
-        // The first visible (non-silent) fetch to fully settle — successful, errored, or
-        // superseded after this point — unblocks polling. Silent fetches don't qualify;
-        // they're never the bootstrap.
-        if (!opts.silent) {
-          setInitialLoaded(true);
-          // Always decrement, even on supersession — pairs with the increment above.
-          visibleInFlight.current = Math.max(0, visibleInFlight.current - 1);
+        if (controller === active.current) {
+          active.current = null;
+          // A failed attempt falls back to the normal poll. Never spin on a retry.
+          if (claimed === hinted.current) hinted.current = null;
+          if (hinted.current) setSettledWithHint((n) => n + 1);
+          if (!opts.silent) {
+            setLoading(false);
+            setInitialLoaded(true);
+          }
         }
       }
     },
@@ -348,11 +363,16 @@ export function useSessionsList() {
     // Reload from page 0 whenever the filters change.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchPage(0, true);
+    return () => {
+      // Ignore even a transport that completes after cancellation.
+      active.current?.abort();
+      active.current = null;
+    };
   }, [fetchPage]);
 
   // Refetch when the sort-order pref flips (#548: the sidebar toggle — and the Settings radio —
   // write the pref and refresh the shared config; the server sorts, so re-sorting in place is a
-  // page-0 replace through the regular fetch path with its reqId/visibleInFlight guards). The
+  // page-0 replace through the regular fetch path with its request priority guards). The
   // prev-compare skips the bootstrap and the config's initial load — those are already fetched
   // with the then-current order.
   const seenOrder = useRef(order);
@@ -384,26 +404,44 @@ export function useSessionsList() {
 
   /** Silent refresh from offset 0 covering every loaded row, so a session that just got new
    *  activity moves up + relative-time labels stay fresh without losing pages the user has
-   *  already loaded (#159). Skipped while any visible request (bootstrap / filter / loadMore)
-   *  is in flight, so the silent fetch can't supersede the visible one and leave `loading`
-   *  stuck `true` (Hermes #168 review). The next 15s tick picks up cleanly once visible is
-   *  done. */
+   *  already loaded (#159). An active request gets to finish before the next tick (#168). */
   const refresh = useCallback(() => {
-    if (visibleInFlight.current > 0) return; // a visible request is pending — let it finish
     const limit = Math.max(PAGE, sessionsCount.current);
     void fetchPage(0, true, { silent: true, limit });
   }, [fetchPage]);
 
+  // The bell's existing waiting read can say that something changed. Only the
+  // ordinary scoped list says what belongs. A newer replacement absorbs the hint.
+  useEffect(() => {
+    let timer: number | undefined;
+    const schedule = () => {
+      if (document.hidden || timer !== undefined || active.current) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (hinted.current && !document.hidden) refresh();
+      }, 150);
+    };
+    const onHint = () => {
+      if (document.hidden) return;
+      hinted.current = Symbol();
+      schedule();
+    };
+    if (hinted.current) schedule();
+    window.addEventListener(SESSION_LIST_CHANGED_EVENT, onHint);
+    return () => {
+      window.removeEventListener(SESSION_LIST_CHANGED_EVENT, onHint);
+      window.clearTimeout(timer);
+    };
+  }, [refresh, settledWithHint]);
+
   // Live polling: refresh on a cadence, pause while the tab is hidden, resume + refresh
-  // immediately when it becomes visible again. Gated on `initialLoaded` so a slow first
-  // fetch can't be lapped by a silent poll (the race Hermes caught: both fetches in flight,
-  // `reqId` bumped past the visible one, `loading` stuck true).
+  // when it becomes visible again. Observe visibility even during a slow first load.
+  // Wait for that load before starting the timer or acting on a queued return (#168).
   useEffect(() => {
     if (typeof document === "undefined") return;
-    if (!initialLoaded) return; // wait for the bootstrap fetch to settle
     let id: number | undefined;
     const start = () => {
-      if (id != null) return;
+      if (!initialLoaded || id != null) return;
       id = window.setInterval(refresh, POLL_MS);
     };
     const stop = () => {
@@ -414,7 +452,9 @@ export function useSessionsList() {
       if (document.hidden) {
         stop();
       } else {
-        refresh(); // catch up on what we missed while hidden
+        // An older request may still be completing from before the tab was hidden.
+        if (active.current) hinted.current = Symbol();
+        else refresh();
         start();
       }
     };
@@ -432,10 +472,10 @@ export function useSessionsList() {
     // Load more IS that replacement, over the loaded rows plus one more page, never an append. It
     // fails like any Load more, visibly, and the next press retries it.
     if (reconcile.current) {
-      void fetchPage(0, true, { limit: sessionsCount.current + PAGE });
+      void fetchPage(0, true, { limit: sessionsCount.current + PAGE, more: true });
       return;
     }
-    void fetchPage(nextOffset, false);
+    void fetchPage(nextOffset, false, { more: true });
   }, [loading, nextOffset, fetchPage]);
 
   const update = useCallback(
@@ -444,7 +484,10 @@ export function useSessionsList() {
   );
   // Resets the LOCAL filters. The Shared scope's search is not one of them (#2198).
   const clear = useCallback(
-    () => setFilters((f) => ({ ...EMPTY, sharedQ: f.sharedQ ?? "" })),
+    () => {
+      setApplied((prev) => (prev.text ? { ...prev, text: "" } : prev));
+      setFilters((f) => ({ ...EMPTY, sharedQ: f.sharedQ ?? "" }));
+    },
     [setFilters],
   );
 
@@ -606,7 +649,7 @@ export function useSessionsList() {
       // …and then ask the server (#953 review). A patch cannot move the row out of a `mission`
       // filter, correct the total or facets, or tell the next Load more that the filtered set just
       // shrank — so that page would start one row late and skip a session. One replacement read
-      // over every loaded row supersedes any read that began before the adoption (reqId), and it
+      // over every loaded row supersedes any read that began before the adoption, and it
       // is visible, so Load more waits for it; if it fails the rows stay and the poll converges.
       reconcile.current = true;
       void fetchRef.current(0, true, {
@@ -680,6 +723,7 @@ export function useSessionsList() {
     filters,
     loading,
     error,
+    moreError,
     hasMore: nextOffset != null,
     loadMore,
     update,

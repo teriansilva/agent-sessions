@@ -22,16 +22,9 @@ import {
 import { settingsPath } from "../src/routes/settingsTabs";
 import { commonMocks } from "./mission-directions";
 import { mockMissions } from "./mission-console";
+import { isPhoneBar, openSectionMenu, subEntry } from "./sectionNav";
 
-async function libraryMenu(page: Page) {
-  // The phone drawer is modal and makes the header inert; close it first, as `openMapFromNav` does.
-  if ((await page.locator(".app.navOpen").count()) > 0) {
-    await page.keyboard.press("Escape");
-    await expect(page.locator(".app.navOpen")).toHaveCount(0);
-  }
-  await page.locator('.hud-topbar [data-testid="section-menu-library"]').click();
-  return page.locator('[data-testid="section-menu-library-panel"]');
-}
+const libraryMenu = (page: Page) => openSectionMenu(page, "library");
 
 test.beforeEach(async ({ page }) => {
   await commonMocks(page);
@@ -45,6 +38,7 @@ test("Library names its seven entries; Automations light Workflows, not Missions
   page,
 }) => {
   await page.goto(MISSION_PATH);
+  test.skip(isPhoneBar(page), "the desktop row; the phone switcher is pinned by e2e/phone-topbar.spec.ts");
   await expect(
     page.locator('.hud-topbar [data-testid="section-menu-mission"]'),
   ).toHaveCount(1);
@@ -90,9 +84,11 @@ test("Variables is a tab of Prompt Templates with its own screen (#2626)", async
   await expect(page.getByRole("button", { name: "New variable", exact: true })).toBeEnabled();
   // A tab of Prompt Templates is that entry's page, as a template under `/templates/…` is: the
   // entry (and Library, whose own destination it is) says "page".
-  await expect(page.locator('.hud-topbar [data-section="library"]')).toHaveAttribute("aria-current", "page");
+  // The bar's row is the desktop form; on a phone the sheet's Library row is the entry (#2756).
+  if (!isPhoneBar(page))
+    await expect(page.locator('.hud-topbar [data-section="library"]')).toHaveAttribute("aria-current", "page");
   const again = await libraryMenu(page);
-  await expect(again.locator('a[data-subsection="templates"]')).toHaveAttribute("aria-current", "page");
+  await expect(subEntry(again, page, "library", "templates")).toHaveAttribute("aria-current", "page");
 });
 
 test("Playbooks has a Library entry, your playbooks and a Public gallery tab", async ({ page }) => {
@@ -119,7 +115,9 @@ test("both old checklist addresses land on Playbooks (#1653), and Settings lists
     await page.goto(old);
     await expect(page).toHaveURL(new RegExp(`${PLAYBOOKS_PATH}$`));
     await expect(page.getByTestId("playbooks-page")).toBeVisible();
-    await expect(page.locator('.hud-topbar [data-section="library"]')).toHaveAttribute("aria-current", "true");
+    // The bar's row is the desktop form (#2756).
+    if (!isPhoneBar(page))
+      await expect(page.locator('.hud-topbar [data-section="library"]')).toHaveAttribute("aria-current", "true");
   }
 
   // Settings' own navigation has rendered (it links its sections) and no longer links the old tab.

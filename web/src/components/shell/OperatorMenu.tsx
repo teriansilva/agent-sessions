@@ -53,6 +53,7 @@ import { Link, useLocation } from "react-router-dom";
 
 import { api } from "../../lib/api";
 import { hostOf, isBattleLab, useBrand } from "../../app/brand";
+import { useT } from "../../lib/i18n/useT";
 import { newIssueUrl, SOURCE_URL } from "../../lib/links";
 import { settingsPath } from "../../routes/settingsTabs";
 import { AnchoredMenu } from "../ui/AnchoredMenu";
@@ -105,6 +106,7 @@ export function OperatorMenu({
 }) {
   // The product's own help (#2551 W1): its docs when it has them, BattleLab's issue form only on
   // BattleLab, a renamed product's support link instead.
+  const t = useT();
   const product = useBrand();
   const docsUrl = product.links.docs;
   const docsHost = hostOf(docsUrl);
@@ -118,17 +120,17 @@ export function OperatorMenu({
 
   const signedIn = authMode !== "none";
   // A login with no name is a NAMELESS tile, not a LOCAL one — see the module note.
-  const label = signedIn ? (username ?? "Operator") : "Local";
-  const initials = signedIn ? operatorInitials(username ?? "Operator") : "··";
+  const label = signedIn ? (username ?? t("shell.operator.fallbackName")) : t("shell.operator.local");
+  const initials = signedIn ? operatorInitials(username ?? t("shell.operator.fallbackName")) : "··";
 
   return (
     <AnchoredMenu
       label={
         signedIn
           ? username
-            ? `Operator ${username}`
-            : "Operator"
-          : "Operator — no login"
+            ? t("shell.operator.label", { name: username })
+            : t("shell.operator.fallbackName")
+          : t("shell.operator.labelNoLogin")
       }
       trigger={
         <>
@@ -171,9 +173,7 @@ export function OperatorMenu({
         <div className={styles.who} data-testid="operator-who">
           <div className={styles.whoName}>{label}</div>
           <div className={styles.whoSub}>
-            {signedIn
-              ? "Signed in · single operator"
-              : "No login on this install"}
+            {signedIn ? t("shell.operator.signedIn") : t("shell.operator.noLogin")}
           </div>
         </div>
       }
@@ -193,7 +193,7 @@ export function OperatorMenu({
             <span className={help.icon} aria-hidden="true">
               <SettingsIcon size={15} />
             </span>
-            Settings
+            {t("shell.operator.settings")}
           </Link>
           <Link
             role="menuitem"
@@ -207,7 +207,7 @@ export function OperatorMenu({
             <span className={help.icon} aria-hidden="true">
               <ShieldCheck size={15} />
             </span>
-            Security &amp; 2FA
+            {t("shell.operator.security")}
           </Link>
           {/* HELP (#1085), what the `?` menu held — the tour, the manual, What's new. */}
           {onTour ? (
@@ -224,7 +224,7 @@ export function OperatorMenu({
               <span className={help.icon} aria-hidden="true">
                 <Compass size={15} />
               </span>
-              Intro tour
+              {t("shell.operator.tour")}
             </button>
           ) : null}
           {onMoreSetup ? (
@@ -241,7 +241,7 @@ export function OperatorMenu({
               <span className={help.icon} aria-hidden="true">
                 <ListChecks size={15} />
               </span>
-              More to set up
+              {t("shell.operator.moreSetup")}
             </button>
           ) : null}
           {onMakeItYours ? (
@@ -259,7 +259,7 @@ export function OperatorMenu({
               <span className={help.icon} aria-hidden="true">
                 <Palette size={15} />
               </span>
-              Make it yours
+              {t("shell.operator.makeItYours")}
             </button>
           ) : null}
           {docsHost ? (
@@ -269,14 +269,14 @@ export function OperatorMenu({
             href={docsUrl}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="Documentation (opens in a new tab)"
+            aria-label={t("shell.operator.docsLabel")}
             onClick={close}
           >
             <span className={help.icon} aria-hidden="true">
               <BookOpen size={15} />
             </span>
             <span className={help.label}>
-              Documentation
+              {t("shell.operator.docs")}
               <span className={help.sub}>{docsHost}</span>
             </span>
             <span className={help.trail} aria-hidden="true">
@@ -311,7 +311,7 @@ export function OperatorMenu({
             href={newIssueUrl({ version, userAgent: navigator.userAgent })}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="Report an issue (opens GitHub in a new tab)"
+            aria-label={t("shell.operator.reportLabel")}
             onClick={close}
             data-testid="operator-report-issue"
           >
@@ -319,7 +319,7 @@ export function OperatorMenu({
               <Bug size={15} />
             </span>
             <span className={help.label}>
-              Report an issue
+              {t("shell.operator.report")}
               <span className={help.sub}>{ISSUES_HOST}</span>
             </span>
             <span className={help.trail} aria-hidden="true">
@@ -333,14 +333,14 @@ export function OperatorMenu({
             href={supportUrl}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="Get support (opens in a new tab)"
+            aria-label={t("shell.operator.supportLabel")}
             onClick={close}
             data-testid="operator-support"
           >
             <span className={help.icon} aria-hidden="true">
               <Bug size={15} />
             </span>
-            <span className={help.label}>Get support</span>
+            <span className={help.label}>{t("shell.operator.support")}</span>
             <span className={help.trail} aria-hidden="true">
               <ExternalLink size={13} />
             </span>
@@ -362,7 +362,7 @@ export function OperatorMenu({
               <span className={help.icon} aria-hidden="true">
                 <LogOut size={15} />
               </span>
-              Sign out
+              {t("shell.operator.signOut")}
             </button>
           ) : null}
         </>

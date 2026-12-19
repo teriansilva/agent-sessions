@@ -54,6 +54,16 @@ describe("checkCatalogs", () => {
     expect(errors).toHaveLength(2);
   });
 
+  test("a translation keeps its English markup tags (rich.tsx renders them as elements)", async () => {
+    const en = { "a.b": "<0>Never sent</0>: names" };
+    const de = { "a.b": "Nie gesendet: Namen" };
+    const meta = { de: { source: { "a.b": await englishHash(en["a.b"]) } } };
+    const { errors } = await checkCatalogs({ en, de }, ["en", "de"], meta);
+    expect(errors).toEqual(["de a.b: markup (none) differs from English </0><0>"]);
+    const ok = await checkCatalogs({ en, de: { "a.b": "<0>Nie gesendet</0>: Namen" } }, ["en", "de"], meta);
+    expect(ok.errors).toEqual([]);
+  });
+
   test("keys used in code must exist; unused keys only warn", async () => {
     const r = await checkCatalogs({ en }, ["en"], {}, new Set(["a.hello", "a.squad", "a.nope"]));
     expect(r.errors).toEqual(["en a.nope: used in code, not in English"]);

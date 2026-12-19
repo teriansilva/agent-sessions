@@ -54,6 +54,8 @@ export interface FakeConversation {
   step_lists?: Record<string, unknown>[];
   /** #2398: every spawn handle of the conversation's tasks. */
   subagents?: Record<string, unknown>[];
+  /** #2727: the batch report cards, as the server shapes them. */
+  reports?: Record<string, unknown>[];
 }
 
 export interface FakeAsk {
@@ -104,6 +106,7 @@ function body(c: FakeConversation) {
     unread: Boolean(c.unread),
     step_lists: c.step_lists ?? [],
     subagents: c.subagents ?? [],
+    reports: c.reports ?? [],
   };
 }
 

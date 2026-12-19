@@ -25,6 +25,7 @@ import sys
 
 from .memory_mcp import (
     _DIR_FLAGS,
+    PRODUCT,
     PROTOCOL_VERSIONS,
     ToolError,
     _error,
@@ -53,9 +54,9 @@ _COMPONENT_MAX_BYTES = 255
 _PATH_MAX = 512
 _DEPTH_MAX = 9
 
-FRAME = "[BattleLab skill material for this specialist, read-only.]"
+FRAME = f"[{PRODUCT} skill material for this specialist, read-only.]"
 INSTRUCTIONS = (
-    "BattleLab skills: the know-how this specialist was given, read-only. Call skills_list to "
+    f"{PRODUCT} skills: the know-how this specialist was given, read-only. Call skills_list to "
     "see each skill and its files, then skill_read the files a task needs. SKILL.md is each "
     "skill's entry point."
 )

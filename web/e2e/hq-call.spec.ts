@@ -9,6 +9,7 @@ import { expect, test } from "@playwright/test";
 
 import { AVAILABLE, CID, FAKE_MIC, connect, mockShell, say } from "./callFixture";
 import { TOUCH_FLOOR } from "./touchTarget";
+import { goToSection } from "./sectionNav";
 
 test.use(FAKE_MIC);
 
@@ -186,8 +187,9 @@ test("on a phone, the navigation opens OVER the call panel and can be used (#164
   srv.connected[0] = true;
   say(srv, { t: "connected" });
   await expect(panel).toHaveAttribute("data-phase", "connected");
-  // The call follows the operator across routes; the sessions page has the drawer.
-  await page.getByRole("link", { name: "Sessions", exact: true }).click();
+  // The call follows the operator across routes; the sessions page has the drawer. Reached
+  // through the switcher's sheet on a phone (#2756).
+  await goToSection(page, "sessions");
   await expect(panel).toHaveAttribute("data-phase", "connected");
   await page.getByRole("button", { name: /Open session list/i }).click();
   const drawer = page.locator(".sidebar");
@@ -280,7 +282,7 @@ test("a saved setup change shows on the Call buttons at once — no reload, no t
   srv.caps = AVAILABLE; // what the server reports once these endpoints are stored
   await page.getByTestId("hq-calls-save").click();
   await expect.poll(() => srv.saves.length).toBe(1);
-  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
+  await goToSection(page, "ask");
   await expect(page.getByTestId("hq-primary-call")).toHaveAttribute("data-call", "ready");
   // And back: a change that leaves calls unconfigured takes the Call away.
   await page.goto("/settings/ai-hq-calls");
@@ -288,7 +290,7 @@ test("a saved setup change shows on the Call buttons at once — no reload, no t
   srv.caps = { ...AVAILABLE, configured: false, available: false, reason: "set up calls first" };
   await page.getByTestId("hq-calls-save").click();
   await expect.poll(() => srv.saves.length).toBe(2);
-  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
+  await goToSection(page, "ask");
   await expect(page.getByTestId("hq-primary-call")).toHaveAttribute("data-call", "setup");
 });
 

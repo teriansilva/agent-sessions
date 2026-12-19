@@ -24,14 +24,15 @@ test("a list fetched before a mutation is dropped, not committed over it (#1436)
   expect(projectPickerStore.list()).toEqual([P]);
 });
 
-test("the launch picker asks for the count-free list (#1436)", async () => {
+test("the launch picker omits archived projects and administration includes them, both without counts", async () => {
   const urls: string[] = [];
   setApiFetch(async (url) => {
     urls.push(url);
     return new Response(JSON.stringify({ projects: [P] }), { status: 200 });
   });
   expect((await api.projectPickerEntities()).projects).toEqual([P]);
-  expect(urls).toEqual(["/api/projects?counts=0"]);
+  await api.projectPickerEntities({ includeArchived: true });
+  expect(urls).toEqual(["/api/projects?counts=0", "/api/projects?counts=0&include_archived=1"]);
 });
 
 const MUTATIONS: [string, () => Promise<unknown>][] = [

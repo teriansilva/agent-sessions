@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { readProjectMemory } from "../../lib/projectMemoryStore";
-import type { ProjectEntity } from "../../types/api";
+import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import type { MemoryProject } from "../../types/memory";
 
 /** One read's state: `null` data while the first read is out, `error` set when the LAST read
@@ -63,12 +63,71 @@ export function useRead<T>(load: () => Promise<T>, fallback: string): Read<T> & 
   return { data, error, retry, reload };
 }
 
-/** Every project, archived ones included (the index holds the Archived disclosure and Unarchive). */
-export function useProjectEntities() {
-  return useRead(
-    useCallback(() => api.projectEntities({ includeArchived: true }).then((d) => d.projects), []),
-    "The server didn’t answer the project list.",
-  );
+export interface ProjectRoster extends Read<ProjectPickerEntity[]> {
+  /** Only a successful counted read establishes counts, absence and an empty list. */
+  counts: ReadonlyMap<string, number> | null;
+  reload: () => Promise<void>;
+}
+
+/** Both initial reads include archived owners. The fast read can show project details while
+ *  discovery runs. The counted response replaces the whole list, never joins across revisions.
+ *  Retrying or reloading after a write retires both initial reads and keeps the form mounted. */
+export function useProjectEntities(): ProjectRoster {
+  const [data, setData] = useState<ProjectPickerEntity[] | null>(null);
+  const [counts, setCounts] = useState<ProjectRoster["counts"]>(null);
+  const [error, setError] = useState<string | null>(null);
+  const latest = useRef<symbol | null>(null);
+  const read = useCallback((initial: boolean) => {
+    const request = Symbol();
+    latest.current = request;
+    if (initial) {
+      void api.projectPickerEntities({ includeArchived: true }).then(
+        ({ projects }) => {
+          if (request === latest.current) setData(projects);
+        },
+        () => {}, // The counted request can still provide the entire list.
+      );
+    }
+    return api.projectEntities({ includeArchived: true }).then(
+      ({ projects }) => {
+        if (request !== latest.current) return;
+        latest.current = null;
+        setData(projects);
+        const totals = new Map<string, number>();
+        for (const p of projects) {
+          if (!Number.isSafeInteger(p.session_count) || p.session_count < 0) {
+            setError("The server returned incomplete session counts");
+            return;
+          }
+          totals.set(p.id, p.session_count);
+        }
+        setCounts(totals);
+        setError(null);
+      },
+      (e) => {
+        if (request !== latest.current) return;
+        // A generic transport error includes the entire request URL. Show the status
+        // without exposing the API path in the counts notice or the initial error.
+        setError(
+          e instanceof ApiError && e.message.startsWith("GET /api/projects")
+            ? `The server returned HTTP ${e.status}`
+            : readError(e, "The server didn’t answer the project list."),
+        );
+      },
+    );
+  }, []);
+  useEffect(() => {
+    void read(true);
+    return () => {
+      latest.current = null;
+    };
+  }, [read]);
+  const reload = useCallback(() => {
+    setCounts(null);
+    setError(null);
+    return read(false);
+  }, [read]);
+  return { data, counts, error, retry: reload, reload };
 }
 
 /** Each project's memory row (flag + note counts), read through the shared memory store so the
@@ -130,7 +189,7 @@ export function useDiscoveredFolders(key: string) {
 }
 
 /** Active and archived projects, each in the server's order (as Settings → Projects listed them). */
-export function splitProjects(all: ProjectEntity[]) {
+export function splitProjects(all: ProjectPickerEntity[]) {
   return {
     active: all.filter((e) => !e.archived),
     archived: all.filter((e) => e.archived),

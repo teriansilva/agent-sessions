@@ -184,3 +184,62 @@ test("the sidebar list survives /overview ⇄ /s/:engine/:id with no mount fetch
   await expect.poll(() => sidebarReqs(reqs).length).toBe(settled + 1);
   expect(sidebarReqs(reqs)[settled]).toEqual({ limit: 40, offset: 0 });
 });
+
+test("a question on another device reaches the sidebar before the next list poll (#2751)", async ({
+  page,
+}, testInfo) => {
+  await page.clock.install();
+  const requests = await mockApp(page);
+  let submitted = false;
+  let waiting = false;
+  let sendChange!: () => void;
+  const change = new Promise<void>((resolve) => (sendChange = resolve));
+  await page.route("**/api/pulse/notifications**", async (r) => {
+    if (new URL(r.request().url()).searchParams.has("wait")) {
+      waiting = true;
+      await change;
+    }
+    await r.fulfill({
+      json: {
+        notifications: [],
+        unread: 0,
+        version: "same-bell",
+        sessions_version: submitted ? "0000000000000002" : "0000000000000001",
+      },
+    });
+  });
+  const title = "Question from the second device";
+  await page.route("**/api/sessions?**", (r) => {
+    if (!submitted) return r.fallback();
+    const params = new URL(r.request().url()).searchParams;
+    requests.push({ limit: Number(params.get("limit")), offset: Number(params.get("offset")) });
+    return r.fulfill({
+      json: {
+        sessions: [{ ...ALL[0], title }, ...ALL.slice(1, 20)],
+        total: ALL.length,
+        next_offset: 20,
+        facets: { projects: [], engines: ["claude"] },
+      },
+    });
+  });
+
+  await page.goto(NEW_SESSION_PATH);
+  await openDrawer(page, testInfo.project.name);
+  await expect(rows(page)).toHaveCount(20);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await page.clock.fastForward(5500);
+  await expect.poll(() => waiting).toBe(true);
+  const before = requests.length;
+
+  // A second client has committed its question. Only the session hint changes on the
+  // open bell read. Keep time well short of the sidebar's ordinary 15-second poll.
+  submitted = true;
+  const answer = page.waitForResponse((r) =>
+    r.url().includes("/api/pulse/notifications?") && r.status() === 200,
+  );
+  sendChange();
+  await (await answer).finished();
+  await page.clock.runFor(1500);
+  await expect(rows(page).first()).toContainText(title, { timeout: 5000 });
+  expect(requests.slice(before)).toEqual([{ limit: 20, offset: 0 }]);
+});

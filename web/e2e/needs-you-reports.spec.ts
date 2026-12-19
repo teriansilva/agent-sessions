@@ -11,6 +11,7 @@ import { expect, test, type Page, type Request } from "@playwright/test";
 
 import { NEW_SESSION_PATH } from "../src/lib/routes";
 import { mockAskConversations } from "./askStream";
+import { goToSection } from "./sectionNav";
 import { TOUCH_FLOOR } from "./touchTarget";
 
 const A = "claude:aaaaaaaa-0000-4000-8000-00000000000a";
@@ -326,9 +327,9 @@ test("the lost-response lock survives a filter change and a navigation with the 
   await agent.selectOption("");
   await stillLocked();
   // A navigation away and back, inside the app: the same retained list, the same lock.
-  await page.locator('[data-testid="section-nav"] a[data-section="mission"]').click();
+  await goToSection(page, "mission");
   await expect(needs(page)).toHaveCount(0);
-  await page.locator('[data-testid="section-nav"] a[data-section="ask"]').click();
+  await goToSection(page, "ask");
   await stillLocked();
   expect(posts).toBe(1);
 });
@@ -355,9 +356,9 @@ for (const ending of ["lost", "stale"] as const) {
     await expect.poll(() => posts).toBe(1);
     // Away and back inside the app while the POST is out: the remounted row (its list read still
     // says `available`) is locked from the moment the tap left.
-    await page.locator('[data-testid="section-nav"] a[data-section="mission"]').click();
+    await goToSection(page, "mission");
     await expect(needs(page)).toHaveCount(0);
-    await page.locator('[data-testid="section-nav"] a[data-section="ask"]').click();
+    await goToSection(page, "ask");
     await expect(opts()).toHaveCount(4);
     for (const o of await opts().all()) await expect(o).toBeDisabled();
     release();

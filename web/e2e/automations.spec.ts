@@ -13,6 +13,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { AUTOMATION_NEW_PATH, AUTOMATIONS_PATH, automationEditPath, automationPath, NEW_SESSION_PATH } from "../src/lib/routes";
 import { automation, mockAutomations, toReview, toStep, wizardHeading } from "./automations";
 import { animationsSettled } from "./nightjarShell";
+import { isPhoneBar, openSectionMenu, subEntry } from "./sectionNav";
 
 const SESSION_ACTION = {
   kind: "start_session",
@@ -365,12 +366,12 @@ test("an empty list says so, and the head's New automation is the one way in (#2
 test("Workflows names Automations directly beside Workflows, with no heading (#2626)", async ({ page }) => {
   await mockAutomations(page, { automations: [automation()] });
   await page.goto(AUTOMATIONS_PATH);
-  if ((await page.locator(".app.navOpen").count()) > 0) await page.keyboard.press("Escape");
-  await page.locator('.hud-topbar [data-testid="section-menu-workflows"]').click();
-  const menu = page.locator('[data-testid="section-menu-workflows-panel"]');
-  await expect(menu.locator("a[data-subsection]")).toHaveText(["Workflows", "Automations"]);
+  const menu = await openSectionMenu(page, "workflows");
+  // The exact sub-menu is the desktop row's; the phone sheet's is pinned by
+  // e2e/phone-topbar.spec.ts (#2756).
+  if (!isPhoneBar(page)) await expect(menu.locator("a[data-subsection]")).toHaveText(["Workflows", "Automations"]);
   await expect(menu).not.toContainText("Building blocks");
-  await expect(menu.locator('a[data-subsection="automations"]')).toHaveAttribute("aria-current", "page");
+  await expect(subEntry(menu, page, "workflows", "automations")).toHaveAttribute("aria-current", "page");
 });
 
 function pastRun(id: string, outcome: string, reason: string, ago: number, over: Record<string, unknown> = {}) {

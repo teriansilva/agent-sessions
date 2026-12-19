@@ -123,6 +123,44 @@ def _detail(sid: str) -> dict:
     }
 
 
+async def _checked(sid: str, scope: str) -> dict | None:
+    """One check of server ``sid`` for ``scope``, under that pair's lock: the settled row, or None
+    when a check of the same pair is already running."""
+    lock = _check_locks.setdefault((sid, scope), asyncio.Lock())
+    if lock.locked():
+        return None
+    async with lock:
+        return await mcp_check.run_check(sid, scope)
+
+
+def _unchecked_projects(sid: str) -> list[str]:
+    """The projects server ``sid`` is enabled for that hold its credentials but have no passing
+    check for their current set: a launch there does not get the server."""
+    rows = mcp_registry.status(mcp_registry.get(sid), _project_ids())["projects"]
+    return [
+        r["project_id"]
+        for r in rows
+        if r["enabled"] and r["credentials"] != "missing" and r["check"] != "passed"
+    ]
+
+
+async def _check_after_sign_in(sid: str) -> bool:
+    """Check a server that was just signed in to. A new sign-in is a new grant, so every passing
+    check went stale with it, and no launch gets the server until a check passes again. Waiting
+    for the operator to press Check left every session started in between without it, silently.
+    So the sign-in runs the checks Check all would: the shared scope, then each enabled project
+    still without a passing check. True when the shared check passed and no enabled project is
+    left without one."""
+    try:
+        shared = await _checked(sid, mcp_registry.SHARED)
+        for pid in await asyncio.to_thread(_unchecked_projects, sid):
+            await _checked(sid, pid)
+        left = await asyncio.to_thread(_unchecked_projects, sid)
+    except mcp_registry.RegistryError:
+        return False
+    return shared is not None and shared["outcome"] == "passed" and not left
+
+
 def _started(op: mcp_jobs.Operation) -> JSONResponse:
     return JSONResponse(op.view(), status_code=202, headers=NO_STORE)
 
@@ -203,7 +241,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
         (`mcp_oauth.CALLBACK_PATH`), which posts what its address carried: ``{state, code}`` or
         ``{state, error}``. A mutation like any other (CSRF + Origin), and the single-use
         ``state`` is bound to this browser session and to the server's revision. The answer is
-        the server to show and a fixed outcome word; never the provider's text, never a value."""
+        the server to show and a fixed outcome word; never the provider's text, never a value.
+
+        A kept sign-in is checked before the answer (`_check_after_sign_in`): ``ok`` means the
+        new grant passed and launches get the server again, ``unchecked`` that it is signed in
+        but no launch gets it until a check passes."""
         payload = await _json_object(request)
         if not {"state"} <= set(payload) <= {"state", "code", "error"}:
             raise _err(422, 'send {"state": …, "code": …}')
@@ -230,7 +272,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
                 return {"server_id": sid, "outcome": "changed"}
             return {"server_id": sid, "outcome": "ok"}
 
-        return _json(await asyncio.to_thread(run))
+        result = await asyncio.to_thread(run)
+        if result["outcome"] == "ok" and not await _check_after_sign_in(result["server_id"]):
+            result = {**result, "outcome": "unchecked"}
+        return _json(result)
 
     @app.post("/api/mcp/servers/{sid}/sign-out")
     async def sign_out(
@@ -408,14 +453,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
             raise _err(422, 'send {"scope": "shared" | <project id>}')
         if scope != mcp_registry.SHARED and scope not in await asyncio.to_thread(_project_ids):
             raise _err(422, "no such project")
-        lock = _check_locks.setdefault((sid, scope), asyncio.Lock())
-        if lock.locked():
+        try:
+            row = await _checked(sid, scope)
+        except mcp_registry.RegistryError as e:
+            return _error(e)
+        if row is None:
             raise _err(409, "a check of this server for this scope is already running")
-        async with lock:
-            try:
-                row = await mcp_check.run_check(sid, scope)
-            except mcp_registry.RegistryError as e:
-                return _error(e)
         return _json(row)
 
     @app.post("/api/mcp/servers/{sid}/review")

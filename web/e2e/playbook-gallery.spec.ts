@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PLAYBOOKS_PATH } from "../src/lib/routes";
 import { commonMocks } from "./mission-directions";
+import { isPhoneBar } from "./sectionNav";
 import { TOUCH_FLOOR } from "./touchTarget";
 
 const REV = "a".repeat(64);
@@ -282,9 +283,12 @@ test("gallery filters, independent invalid cards and the detail route", async ({
   await expect(
     page.getByText("Keep the release branch untouched.").first(),
   ).toBeVisible();
-  await expect(
-    page.locator('.hud-topbar [data-section="library"]'),
-  ).toHaveAttribute("aria-current", "true");
+  // The bar's row is the desktop form; the phone sheet's lighting is pinned by
+  // e2e/phone-topbar.spec.ts (#2756).
+  if (!isPhoneBar(page))
+    await expect(
+      page.locator('.hud-topbar [data-section="library"]'),
+    ).toHaveAttribute("aria-current", "true");
   await expect(page.locator(".app")).toHaveClass(/noSidebar/);
   await page.reload();
   await expect(

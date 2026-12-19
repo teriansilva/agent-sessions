@@ -27,7 +27,7 @@ import os
 import socket
 import sys
 
-from .memory_mcp import PROTOCOL_VERSIONS, ToolError, _error, _result, _text, serve
+from .memory_mcp import PRODUCT, PROTOCOL_VERSIONS, ToolError, _error, _result, _text, serve
 
 ENV_SOCKET = "BATTLELAB_ARTIFACTS_SOCKET"
 ENV_TOKEN_FILE = "BATTLELAB_ARTIFACTS_TOKEN_FILE"  # noqa: S105 — a variable NAME
@@ -85,7 +85,7 @@ MEANING: dict[str, str] = {
         "refused: a file is a key or credential file, or contains a secret or something that "
         "looks like a credential, so nothing was published; remove it and publish again"
     ),
-    "store_full": "BattleLab's artifact store is full; ask the operator to delete old artifacts",
+    "store_full": f"{PRODUCT}'s artifact store is full; ask the operator to delete old artifacts",
     "unknown_artifact": "no such artifact",
     "not_yours": "that artifact was published by another session; publish a new one instead",
     "unknown_capability": "this session cannot publish artifacts; it was not started with the tool",
@@ -93,11 +93,11 @@ MEANING: dict[str, str] = {
         "the operator has not allowed this session to share publicly; give the operator the "
         "private link and ask them to share it"
     ),
-    "public_off": "public links are off on this BattleLab (it runs without a login)",
-    "store_unavailable": "BattleLab cannot store artifacts right now; try again later",
+    "public_off": f"public links are off on this {PRODUCT} (it runs without a login)",
+    "store_unavailable": f"{PRODUCT} cannot store artifacts right now; try again later",
     # Shared repositories (#2347 P1).
     "unknown_repository": (
-        "there is no repository with that name or id on this BattleLab, so nothing was done. "
+        f"there is no repository with that name or id on this {PRODUCT}, so nothing was done. "
         "Ask the operator for the repository's name (Library → Reports → Repositories)"
     ),
     "peer_repository_needs_host": (
@@ -106,11 +106,11 @@ MEANING: dict[str, str] = {
     ),
     "copied_content": (
         "that file is a copy of a paired instance's repository item (fetched with repo_fetch), "
-        "so nothing was published: BattleLab does not pass copies on. Publish your own work; "
+        f"so nothing was published: {PRODUCT} does not pass copies on. Publish your own work; "
         "the operator can share the copy by hand if its owner agrees"
     ),
     "imported": (
-        "that artifact is a copy of a paired instance's repository item; BattleLab does not "
+        f"that artifact is a copy of a paired instance's repository item; {PRODUCT} does not "
         "share copies publicly (the files belong to the other instance's operator)"
     ),
     "quota": (
@@ -122,18 +122,18 @@ MEANING: dict[str, str] = {
     ),
     "repository_exists": "a repository with that name already exists",
     "unknown_item": "no such item in that repository",
-    "unavailable": "the BattleLab artifacts service is not reachable; try again later",
+    "unavailable": f"the {PRODUCT} artifacts service is not reachable; try again later",
     # Shared repositories for agents (#2347 P4).
     "ambiguous_repository": (
         "more than one repository matches that; nothing was done. Pass the id repo_list shows "
         "(or name@host for a paired instance's repository)"
     ),
     "read_only_repository": (
-        "this BattleLab may only read that repository (its host gave read access), so nothing "
+        f"this {PRODUCT} may only read that repository (its host gave read access), so nothing "
         "was published; ask the operator for contribute access, or publish without repository"
     ),
     "no_access": (
-        "this BattleLab's access to that repository has ended; nothing was done. Ask the operator"
+        f"this {PRODUCT}'s access to that repository has ended; nothing was done. Ask the operator"
     ),
     "peer_offline": (
         "the instance hosting that repository is not connected right now; try again later "
@@ -144,23 +144,23 @@ MEANING: dict[str, str] = {
         "the item could not be copied from the instance hosting it; nothing was written. Try again"
     ),
     "fetch_exists": (
-        "that folder already exists (or a file is in its way); BattleLab never writes into an "
+        f"that folder already exists (or a file is in its way); {PRODUCT} never writes into an "
         "existing folder: read what is there, or move it away and fetch again"
     ),
     "fetch_symlink": (
         "a symbolic link is in the way (battlelab-shared or the repository's folder in it); "
-        "BattleLab never writes through a link: remove the link and fetch again"
+        f"{PRODUCT} never writes through a link: remove the link and fetch again"
     ),
     "fetch_outside": (
         "this session's working directory is outside its project folders, or the item (or one of "
-        "its files, the path says which) would land under an excluded folder, so BattleLab "
+        f"its files, the path says which) would land under an excluded folder, so {PRODUCT} "
         "writes nothing there"
     ),
 }
 INSTRUCTIONS = (
-    "BattleLab artifacts: host what you make so the operator can open it from a link. Use "
+    f"{PRODUCT} artifacts: host what you make so the operator can open it from a link. Use "
     "artifact_publish for a file (an image, a video, a PDF, a report) or a directory holding a "
-    "static website (index.html plus its assets, relative links). BattleLab copies it: later "
+    f"static website (index.html plus its assets, relative links). {PRODUCT} copies it: later "
     "edits change nothing until you publish again; pass artifact_id to publish a new revision "
     "behind the same link. Pages run sandboxed: their HTML, CSS, scripts, images and media load "
     "normally, but a script cannot fetch() the site's files or use localStorage, so inline data a "
@@ -168,11 +168,11 @@ INSTRUCTIONS = (
     "the site is served under its own prefix. Hidden files and key files are never published, "
     "and a file with a secret in it refuses the whole publish. Artifacts are private to the "
     "operator unless the operator shares them. Give every artifact a short title and one line "
-    "saying why. To put it in a shared repository hosted on this BattleLab, pass repository (its "
+    f"saying why. To put it in a shared repository hosted on this {PRODUCT}, pass repository (its "
     "name or id): the same checks apply, and publishing the same artifact_id into it again adds "
     "a new revision of that item. A paired instance's repository is named exactly: name@host as "
     "repo_list shows it, or its id. repo_list shows the shared repositories you "
-    "can name: those hosted here and those paired BattleLab instances give this one (read, or "
+    f"can name: those hosted here and those paired {PRODUCT} instances give this one (read, or "
     "contribute: then artifact_publish with that repository offers your artifact to its host, "
     "whose checks decide). repo_fetch copies one item into a NEW folder under "
     "battlelab-shared/ in your working directory; a fetched copy of a paired instance's item is "
@@ -185,7 +185,7 @@ TOOLS = [
     {
         "name": "artifact_publish",
         "description": (
-            "Host a file or a static website (a directory with index.html) on BattleLab and get "
+            f"Host a file or a static website (a directory with index.html) on {PRODUCT} and get "
             "its link. path is inside the project; relative paths are from your working "
             "directory. Give a short title and a one-line why. Pass artifact_id (from an "
             "earlier publish) to add a new revision behind the same link. Pass repository (a "
@@ -231,7 +231,7 @@ TOOLS = [
     {
         "name": "repo_list",
         "description": (
-            "List the shared repositories this session can name: hosted on this BattleLab "
+            f"List the shared repositories this session can name: hosted on this {PRODUCT} "
             "(where: here) and given by paired instances (where: peer, with the host, your "
             "access level read or contribute, and whether it is connected), each with its first "
             "items; and this session's recent offers to paired instances' repositories, with "
@@ -449,7 +449,7 @@ class Server:
         if not body.get("repositories") and not body.get("offers"):
             return (
                 "No shared repositories: the operator has made none here and no paired "
-                "instance gives this BattleLab one."
+                f"instance gives this {PRODUCT} one."
             )
         more = (
             "More repositories exist than this list holds (it shows at most 50 and pages only one "

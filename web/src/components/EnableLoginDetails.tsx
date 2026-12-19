@@ -1,3 +1,4 @@
+import { useT } from "../lib/i18n/useT";
 import styles from "./EnableLoginDetails.module.css";
 
 // The verified enable-login recipe (checked against install.sh / cli.py / accounts.py). This is
@@ -20,24 +21,17 @@ const ENABLE_LOGIN_COMMANDS = [
  * verbatim by Settings and onboarding so the two surfaces stay in sync (#682).
  */
 export function EnableLoginDetails() {
+  const t = useT();
   return (
     <details className={styles.details}>
       <summary className={styles.summary}>
-        Prefer a password login? Here's how to turn it on.
+        {t("onboarding.enableLogin.summary")}
       </summary>
-      <p className={styles.blurb}>
-        Home Free runs with login off by design — the access key is the gate. To
-        require an in-app password (plus optional two-factor) instead, run these
-        on the box, then reconnect:
-      </p>
+      <p className={styles.blurb}>{t("onboarding.enableLogin.intro")}</p>
       <pre className={styles.code}>
         <code>{ENABLE_LOGIN_COMMANDS}</code>
       </pre>
-      <p className={styles.blurb}>
-        The password is active immediately after the restart — there's no forced
-        first-login change. Add two-factor later from Settings → Security once
-        login is on.
-      </p>
+      <p className={styles.blurb}>{t("onboarding.enableLogin.after")}</p>
     </details>
   );
 }

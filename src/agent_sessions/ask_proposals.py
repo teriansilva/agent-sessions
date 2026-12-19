@@ -402,6 +402,20 @@ def _update(cid: str, pid: str, **changes) -> dict | None:
     return _find(written, pid)
 
 
+def note_waits(cid: str, pid: str, reason: str) -> bool:
+    """Say on a card why it waits for the Commander (#2494): only while it is still ``pending``,
+    under the sidecar lock, so a tap's claim (which clears the reason in the same lock) always
+    wins. Whether it was written. Blocking."""
+    with ask_store.proposals_lock(cid):
+        rows = ask_store.read_proposals(cid)
+        row = _find(rows, pid)
+        if row is None or row.get("state") != PENDING:
+            return False
+        row["reason"] = reason
+        ask_store.write_proposals(cid, rows)
+    return True
+
+
 def _row(cid: str, pid: str) -> dict | None:
     return _find(ask_store.read_proposals(cid), pid)
 
@@ -869,7 +883,7 @@ async def _start_locked(
     launch = _launch_api if api else _launch
     approved["bypass"] = bool(bypass)
     if act is not None:
-        task = asyncio.create_task(_launch_api(cid, approved, fd, registry, act=act))
+        task = asyncio.create_task(launch(cid, approved, fd, registry, act=act))
     else:
         task = asyncio.create_task(launch(cid, approved, fd, registry))
     _TASKS[pid] = task
@@ -903,31 +917,42 @@ def _back_to_pending(cid: str, pid: str, reason: str, notice: str = "") -> dict 
     )
 
 
-async def act_start(cid: str, row: dict, fd: int, act) -> asyncio.Task | dict:
+async def act_start(cid: str, row: dict, fd: int, act, registry=None) -> asyncio.Task | dict:
     """HQ starts a session card itself (#2391): the card's own start (`_start_locked`) with
     permission bypass OFF, for an API card only. A terminal card stays a card (#1613 D17: no new
     unattended starts for terminals), and so does a start the tap would make with bypass on (it
-    is *widens*, `hq_authority.effective_class`). Returns the launch task (it owns ``fd``), or the
-    entry settled stale; raises ``hq_acts.Waits`` when it stays a card."""
+    is *widens*, `hq_authority.effective_class`). In console mode (#2768 N1) a terminal card
+    starts too, exactly as the tap would start it: its starting permission setting, the launch's
+    own fence, the grant asked again inside it (`_launch`). Returns the launch task (it owns
+    ``fd``), or the entry settled stale; raises ``hq_acts.Waits`` when it stays a card."""
     from . import hq_acts
 
-    if row.get("runtime") != "api":
+    terminal = row.get("runtime") != "api"
+    if terminal and not getattr(act, "console", False):
         raise hq_acts.Waits(
             "a terminal session is always started on its card; HQ starts API sessions itself"
         )
-    status, out, task = await _start_locked(cid, row, fd, None, False, act=act)
+    if terminal and registry is None:
+        raise hq_acts.Waits("the session runner isn't available in this process")
+    bypass = bool(row.get("bypass_default")) if terminal else False
+    status, out, task = await _start_locked(
+        cid, row, fd, registry if terminal else None, bypass, act=act
+    )
     if task is None:
         return await asyncio.to_thread(_row, cid, row["id"]) or out
     return task
 
 
-async def _launch(cid: str, row: dict, fd: int, registry) -> None:
-    """Run the launch and write its outcome — whatever happened. Owns ``fd`` (the decide lock)."""
+async def _launch(cid: str, row: dict, fd: int, registry, act=None) -> None:
+    """Run the launch and write its outcome — whatever happened. Owns ``fd`` (the decide lock).
+    ``act`` (`hq_acts.Act`, console mode, #2768): HQ started this terminal card itself; the grant
+    is asked again INSIDE the launch fence (`authorize`), so immediately before the spawn. Refused
+    there: nothing was spawned and the card is the Commander's again (``pending``, with why)."""
     from . import headless_dispatch
 
     pid = row["id"]
     recorded = {"key": ""}
-    fenced = {"why": ""}
+    fenced = {"why": "", "grant": ""}
 
     def on_key(key: str) -> None:
         # BEFORE the spawn: a record naming a session that never came to be is honest, one
@@ -977,6 +1002,9 @@ async def _launch(cid: str, row: dict, fd: int, registry) -> None:
             or _folder_refusal(row)
             or _brief_refusal(row["brief"])
         )
+        if not why and act is not None:
+            # HQ's own start (#2768): its grant, asked here, inside the fence, before the spawn.
+            why = fenced["grant"] = act.admits(row)
         fenced["why"] = why
         return why or None
 
@@ -1014,6 +1042,8 @@ async def _launch(cid: str, row: dict, fd: int, registry) -> None:
             outcome = {"state": FAILED, "reason": f"{e} — nothing was started"}
         else:
             outcome = _outcome(out, fenced["why"])
+            if fenced["grant"] and not out.launched and outcome.get("reason") == fenced["grant"]:
+                outcome = {"state": PENDING, "reason": fenced["grant"]}
     except asyncio.CancelledError:
         # Shutdown: the entry stays `deciding` and reads `interrupted` once this lock is gone.
         os.close(fd)
@@ -1031,7 +1061,9 @@ async def _launch(cid: str, row: dict, fd: int, registry) -> None:
             else {"state": FAILED, "reason": "the launch failed before anything was started"}
         )
     try:
-        if outcome.pop("retry", False):
+        if outcome.get("state") == PENDING:
+            await asyncio.to_thread(_back_to_pending, cid, pid, outcome["reason"])
+        elif outcome.pop("retry", False):
             # Nothing was spawned and nothing about the card changed: it can be tapped again.
             notice = outcome.pop("notice", "busy")
             await asyncio.to_thread(
@@ -1054,6 +1086,14 @@ async def _launch(cid: str, row: dict, fd: int, registry) -> None:
             if outcome.get("state") == STARTED and outcome.get("session_key"):
                 # A session Ask started is FOLLOWED from its conversation (#1443 Phase 4).
                 await asyncio.to_thread(_follow_started, cid, outcome["session_key"], row)
+        if act is not None:
+            # The settled line (#2768): ``pending`` when it went back to the Commander.
+            await asyncio.to_thread(
+                act.settled, pid, cid, op=ACT_OP, label=ACT_LABEL,
+                title=str(row.get("project") or ""),
+                state=str(outcome.get("state") or PENDING),
+                outcome=str(outcome.get("reason") or outcome.get("session_key") or ""),
+            )  # fmt: skip
     except Exception as e:  # noqa: BLE001 — the entry stays `deciding` → `interrupted`
         log.warning("ask launch outcome not recorded (%s)", type(e).__name__)
     finally:

@@ -32,16 +32,16 @@
       "id": "claude",
       "label": "Claude Code",
       "publisher": "battlelab",
-      "version": "2.1.347"
+      "version": "2.1.348"
     },
     "install": {
       "authority": "registry.npmjs.org",
-      "digest": "sha256:bda2246c5f3cac5305da0163f5dd22f04e8dcff23d02c27c151a18e218affa4d",
+      "digest": "sha256:de881d6f658940ba6fcab5b1a6686828b7d5207304a4c5bc3b875f037fb8dadf",
       "entrypoint": "node_modules/@anthropic-ai/claude-code-linux-x64/claude",
       "kind": "npm-prefix",
       "package": "@anthropic-ai/claude-code-linux-x64",
       "platform": "linux-x64",
-      "version": "2.1.347"
+      "version": "2.1.348"
     },
     "instructions": {
       "files": [
@@ -161,8 +161,8 @@
     "artifacts": [
       {
         "destination": "node_modules/@anthropic-ai/claude-code-linux-x64",
-        "sha256": "bda2246c5f3cac5305da0163f5dd22f04e8dcff23d02c27c151a18e218affa4d",
-        "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.347.tgz"
+        "sha256": "de881d6f658940ba6fcab5b1a6686828b7d5207304a4c5bc3b875f037fb8dadf",
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.348.tgz"
       }
     ]
   }

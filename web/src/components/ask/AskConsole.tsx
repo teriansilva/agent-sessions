@@ -85,6 +85,7 @@ import { missionLink } from "../../lib/missionLink";
 import { settingsPath } from "../../routes/settingsTabs";
 import type {
   AskAttachment,
+  AskBatchReport,
   AskConversationTurn,
   AskFollow,
   AskOperationDecision,
@@ -116,6 +117,8 @@ import { askAgainText, foldable, foldTally, specialistWatch } from "./specialist
 import { AttachmentList } from "./AskAttachments";
 import { ASK_SEEN_EVENT, followRows } from "./askUpdates";
 import { AskComposer } from "./AskComposer";
+import { BatchReport } from "./BatchReport";
+import { openQuestion, reportPlaces } from "./askReports";
 import { HqHints } from "./HqHints";
 import { ASK_DRAWER_MQ, useAskPanel } from "./askPanel";
 import { mapBatch, matchRoute, matchSeed } from "./askMatches";
@@ -486,6 +489,9 @@ export function AskConsole({
   const [turns, setTurns] = useState<AskTurn[]>([]);
   // #1443 Phase 4: followed sessions' updates, which sessions are followed, and unseen updates.
   const [updates, setUpdates] = useState<AskUpdate[]>([]);
+  // #2727: one report card per batch of work HQ handed out; a batch still waiting to report.
+  const [reports, setReports] = useState<AskBatchReport[]>([]);
+  const [batchesOpen, setBatchesOpen] = useState(false);
   const [following, setFollowing] = useState<string[]>([]);
   // #2251: HQ's step lists, each drawn once under the newest turn that changed it.
   const [stepLists, setStepLists] = useState<AskStepList[]>([]);
@@ -682,6 +688,8 @@ export function AskConsole({
       if (Array.isArray(c.step_lists)) setStepLists(c.step_lists);
       setSubagents(Array.isArray(c.subagents) ? c.subagents : []);
       setUpdates(c.updates ?? []);
+      setReports(Array.isArray(c.reports) ? c.reports : []);
+      setBatchesOpen(Boolean(c.batches_open));
       // An unreadable follow state is not "following nothing" (Hermes on #1500): keep what was
       // last verified, and keep reading (below) until a read succeeds.
       setFollowsUnknown(Boolean(c.follows_incomplete));
@@ -764,6 +772,8 @@ export function AskConsole({
       setTitle("");
       setTurns((prev) => (initial ? prev.filter((t) => t.pending && !t.error) : []));
       setUpdates([]);
+      setReports([]);
+      setBatchesOpen(false);
       setStepLists([]);
       setCreating(null);
       setStepFocus(null);
@@ -814,6 +824,8 @@ export function AskConsole({
     setTitle("");
     setTurns([]);
     setUpdates([]);
+    setReports([]);
+    setBatchesOpen(false);
     setStepLists([]);
     setCreating(null);
     setStepFocus(null);
@@ -967,7 +979,10 @@ export function AskConsole({
     // Keep reading while the follow state is unknown or an update is still being delivered:
     // either would otherwise strand an update off the open screen (Hermes on #1500).
     followsUnknown ||
-    updatesPending;
+    updatesPending ||
+    // #2727: a batch that has not reported yet, or a report card's question still waiting.
+    batchesOpen ||
+    reports.some((r) => r.members.some(openQuestion));
   // A session being started settles in seconds, not minutes: follow it at the turn poll's pace.
   // A session starting, or an operation running (#1559), settles in seconds: follow it closely.
   const launching = turns.some((t) =>
@@ -1722,6 +1737,38 @@ export function AskConsole({
     () => followRows(follows, updates, followSince),
     [follows, updates, followSince],
   );
+  // #2727: each batch report card in time order between the turns (`reportPlaces`).
+  const placedReports = useMemo(
+    () => reportPlaces(turns.map((t) => ({ id: t.id, at: t.at })), reports),
+    [turns, reports],
+  );
+  const reportsAt = (place: string) =>
+    (placedReports.get(place) ?? []).map((r) => (
+      /* One plain HQ message (#2494 N1/N2): framed as HQ's answers are, nothing to tap. */
+      <article
+        key={r.event_id}
+        className={`${styles.event} ${a.answer}`}
+        aria-label="Report from HQ"
+        data-testid="ask-batch-report"
+        data-reason={r.reason}
+      >
+        <AnswerHead contact="off" />
+        <BatchReport
+          report={r}
+          textClass={`${styles.eventText} ${a.text}`}
+          open={(key, title) => (
+            <Link
+              className={styles.openSession}
+              to={matchRoute(key)}
+              aria-label={`Open ${title}`}
+              data-testid="ask-batch-open"
+            >
+              Open
+            </Link>
+          )}
+        />
+      </article>
+    ));
 
   /** The newest turn is where the operator is looking: keep the thread scrolled to it, as a chat
    *  does — when a turn is added, the conversation changes, or the operator was already at the
@@ -2403,8 +2450,10 @@ export function AskConsole({
                 {/* A turn that drew the steps asks its question AFTER them: the plan first, then
                     what HQ needs from the Commander, last, right above the composer. */}
                 {stepsDrawnAt(t.id) ? questionOf(t) : null}
+                {reportsAt(t.id)}
               </div>
             ))}
+            {reportsAt("")}
             <FollowingBlock
               rows={rows}
               busy={(key) => unfollowing.has(key)}

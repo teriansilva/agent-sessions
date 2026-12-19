@@ -21,6 +21,7 @@ import {
 import { automation, backTo, mockAutomations, toReview, toStep } from "./automations";
 import { animationsSettled } from "./nightjarShell";
 import { ROSTER, mockRoster } from "./roster";
+import { isPhoneBar } from "./sectionNav";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { PR_SHAPE, mockWebhooks, webhook, type FakeHook } from "./webhooks";
 
@@ -125,9 +126,10 @@ test("the list: name, last delivery, who uses it, last event, unsigned count; a 
   await expect(row(LEGACY.id).getByTestId("webhook-row-meta")).toContainText(
     "old address · used by Review loop · example-org/shop",
   );
-  // The section lights Workflows (#2626: Webhooks is a tab of Automations).
-  const bar = page.locator(".hud-topbar");
-  await expect(bar.locator('[data-section="workflows"]')).toHaveAttribute("aria-current", "true");
+  // The section lights Workflows (#2626: Webhooks is a tab of Automations). The bar's row is the
+  // desktop form; the phone sheet's lighting is pinned by e2e/phone-topbar.spec.ts (#2756).
+  if (!isPhoneBar(page))
+    await expect(page.locator('.hud-topbar [data-section="workflows"]')).toHaveAttribute("aria-current", "true");
   await row(SHOP.id).click();
   await expect(page).toHaveURL(new RegExp(`${webhookPath(SHOP.id)}$`));
 });

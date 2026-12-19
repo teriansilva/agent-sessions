@@ -9,28 +9,22 @@ import {
   pickMissionProject,
   pickUnclustered,
   selectionOf,
-  parentLookup,
   selectionPatch,
   toggleCluster,
   toggleProject,
+  type ParentOf,
   type ScopeSelection,
 } from "../../lib/scopeSelection";
 import { settingsPath } from "../../routes/settingsTabs";
-import type {
-  ProjectRef,
-  SessionClusterFacet,
-  SessionMissionFacet,
-} from "../../types/api";
 import styles from "./Clusters.module.css";
-import { treeMatches } from "./projectTreeMatch";
+import type { Matched } from "./projectTreeMatch";
 
 interface Props {
   filters: Filters;
-  facets: {
-    projects: ProjectRef[];
-    missions?: SessionMissionFacet[];
-    clusters?: SessionClusterFacet[];
-  };
+  shown: Matched[];
+  parentOf: ParentOf;
+  /** Enabled and read successfully, so "Not clustered" is a meaningful count. */
+  known: boolean;
   /** Session clusters are on (#1997). Off, the tree lists projects and their missions. */
   clusters: boolean;
   /** The AI endpoint is set, so HQ can group sessions. */
@@ -42,6 +36,14 @@ interface Props {
 
 const count = (n: number | undefined) => (n == null ? "" : String(n));
 const fold = (s: string) => s.toLocaleLowerCase();
+
+/** Only an expanded node needs its remainder. Count every child, including hidden ones. */
+function unclusteredCount({ p, clusters, missions }: Matched) {
+  const grouped =
+    clusters.reduce((n, c) => n + c.count, 0) +
+    missions.reduce((n, m) => n + (m.by_project?.[p.id] ?? 0), 0);
+  return Math.max(0, (p.count ?? 0) - grouped);
+}
 
 /** The project tree (#1997): each project with its clusters (when clusters are on), its missions
  *  and "Not clustered". Since the tag field took it over it is the field's dropdown (`ScopeTags`):
@@ -60,7 +62,9 @@ const fold = (s: string) => s.toLocaleLowerCase();
  *  button, so it works with Tab and a screen reader's ordinary button navigation. */
 export function ProjectTree({
   filters,
-  facets,
+  shown,
+  parentOf,
+  known,
   clusters: clustersOn,
   configured,
   query = "",
@@ -73,11 +77,8 @@ export function ProjectTree({
 
   const sel = selectionOf(filters);
   const mission = filters.mission ?? "";
-  // Clusters off: the tree claims nothing about them (no cluster nodes, no "Not clustered").
-  const known = clustersOn && facets.clusters !== undefined;
   const q = fold(query.trim());
   const hit = (text: string) => fold(text).includes(q);
-  const parentOf = parentLookup(facets.clusters, filters.clusterParents);
   // Every pick goes through the one reducer (#2438). A project or cluster node TOGGLES its tag;
   // ADDING one clears a mission node's single choice (`addsPick`), removing one leaves it. A
   // mission node and "Not clustered" are single choices that replace the whole pick.
@@ -88,8 +89,6 @@ export function ProjectTree({
       ...patch,
     });
   const pressed = (on: boolean) => (on ? "true" : "false");
-
-  const shown = treeMatches(facets, known, query);
 
   return (
     <div className={styles.tree} data-testid="project-tree">
@@ -112,13 +111,8 @@ export function ProjectTree({
         </p>
       ) : null}
       <ul className={styles.nodes} aria-label="Projects">
-        {shown.map(({ p, clusters: allClusters, missions: allMissions, nameHit }) => {
-          const grouped =
-            allClusters.reduce((n, c) => n + c.count, 0) +
-            allMissions.reduce((n, m) => n + (m.by_project?.[p.id] ?? 0), 0);
-          const rest = Math.max(0, (p.count ?? 0) - grouped);
-          // A search narrows what is SHOWN under a project, never the counts: "Not clustered"
-          // stays the project's own remainder.
+        {shown.map((group) => {
+          const { p, clusters: allClusters, missions: allMissions, nameHit } = group;
           const clusters = nameHit ? allClusters : allClusters.filter((c) => hit(c.title));
           const missions = nameHit ? allMissions : allMissions.filter((m) => hit(m.title));
           const showRest = known && nameHit;
@@ -242,7 +236,7 @@ export function ProjectTree({
                         >
                           <span className={`${styles.bullet} ${styles.bulletOpen}`} aria-hidden="true" />
                           <span className={styles.name}>Not clustered</span>
-                          <span className={styles.count}>{rest}</span>
+                          <span className={styles.count}>{unclusteredCount(group)}</span>
                         </button>
                       </li>
                     ) : null}

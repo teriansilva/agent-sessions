@@ -27,6 +27,7 @@ import {
   type ConnectorManifest,
 } from "../lib/connectors";
 
+import { ConnectorHqInbound } from "./ConnectorHqInbound";
 import { ConnectorNotify } from "./ConnectorNotify";
 import { ConnectorRecipients } from "./ConnectorRecipients";
 import styles from "./ConnectorsSettings.module.css";
@@ -547,6 +548,13 @@ export function ConnectorCard({
               connector={manifest?.label ?? "the service"}
               busy={busy !== null}
               onChanged={onChanged}
+            />
+          )}
+          {manifest?.adapter === "telegram-bot" && inst.notify && (
+            <ConnectorHqInbound
+              key={`${inst.id}:${inst.generation}:${inst.notify.enabled}:${inst.notify.destination}`}
+              inst={inst}
+              busy={busy !== null}
             />
           )}
 

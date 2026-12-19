@@ -64,6 +64,15 @@ const LOCKED = [
   "HQ's guarded conversation prompt",
   "Your login: password, two-factor, sign-out, device links",
 ];
+/** What stays a card whatever a row says (#2494): each such card says why it waits. */
+const ALWAYS_CARD = [
+  "A change that needs your input on its card: a new project, a folder to add, remove or make the default, a secret’s value or file",
+  "Creating or planning a mission, and keeping a chat file as a secret",
+  "Starting a terminal session, or relaying a message into one",
+  "Setting up a workflow",
+  "While a step list is open, any card but its current step’s",
+  "A card you asked for with Create the card",
+];
 const YOURS =
   "Approving a mission plan, its consent, holds and budget; credentials and endpoints; who HQ " +
   "may message; plugin installs; pairing; analytics and memory consent.";
@@ -376,6 +385,16 @@ export function HqAuthoritySettings() {
           Saved. It applies from your next question; lowering it also applies to a question HQ is working on now.
         </p>
       )}
+
+      <div className={styles.authorityLocked} data-testid="hq-authority-always-card">
+        <span className={styles.authorityLockLabel}>Always a card</span>
+        <p>Whatever a row above says, these wait for your tap, and the card says why:</p>
+        <ul>
+          {ALWAYS_CARD.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+      </div>
 
       <div className={styles.authorityLocked} data-testid="hq-authority-locked">
         <span className={styles.authorityLockLabel}>Locked</span>

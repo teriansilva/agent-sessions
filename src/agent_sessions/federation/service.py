@@ -1235,8 +1235,12 @@ class Federation:
     # ── pairing ───────────────────────────────────────────────────────
     async def _accept(self, pairing: Pairing, invite_id: str, secret: bytes) -> None:
         last = "unreachable"
-        #: Every endpoint failed because it needs a relay this instance cannot use.
-        relay_only = True
+        #: An endpoint needs a relay this instance cannot use. A direct address that also failed
+        #: does not change that: the invite's own direct address is often one only its LAN can
+        #: reach, and the relay is then the inviter's real way in.
+        relay_blocked = False
+        #: The other instance answered and refused this invite: that is the reason to show.
+        refused = False
         for endpoint in ep.ordered(pairing.remote_endpoints):
             if not pairing.open:
                 return  # denied or expired while dialing
@@ -1259,23 +1263,24 @@ class Federation:
                 raise
             except DialError as exc:
                 last = exc.code
-                relay_only = relay_only and exc.code in RELAY_UNUSABLE
+                relay_blocked = relay_blocked or exc.code in RELAY_UNUSABLE
                 continue
             except ch.HandshakeRefused:
-                relay_only = False
+                refused = True
                 last = "refused"
                 if transport is not None:
                     await transport.close()
                 continue
             except Exception:
                 log.exception("federation pairing dial failed")
-                relay_only = False
                 if transport is not None:
                     await transport.close()
                 continue
             await self._run_pairing(transport, est, pairing)
             return
-        if relay_only and any(e["t"] == "direct" for e in self.reachable()):
+        if refused:
+            last = "refused"
+        elif relay_blocked and any(e["t"] == "direct" for e in self.reachable()):
             # The inviter cannot be called from here, but it can call this instance (#1246 P3:
             # a relay call needs a Home Free console; a direct dial needs nothing).
             pairing.reverse = True

@@ -9,6 +9,8 @@ import { useCallback, useState } from "react";
 import { engineName, type RosterSnapshot } from "../../app/engineRoster";
 import type { PluginCatalog } from "../../types/plugins";
 import { buildRows, catalogOnly, READY_RANK, savedStatus, versionsOf, type RosterRow, type Status } from "../agents/agentStatus";
+import { t } from "../../lib/i18n/runtime";
+import { useT } from "../../lib/i18n/useT";
 import { pendingOperation } from "../plugins/model";
 import { StatusWord } from "../agents/RosterList";
 import { AgentSetupFlow } from "../plugins/AgentSetupFlow";
@@ -28,9 +30,12 @@ interface Row {
   action: { label: string; query: string } | null;
 }
 
+type T = (id: string, values?: Record<string, unknown>) => string;
+
+// The words are read in the UI language whenever a row is built; the objects keep their identity.
 const NOT_INSTALLED: Status = {
   rank: 6,
-  word: "Not installed",
+  get word() { return t("onboarding.agents.notInstalled"); },
   tone: "idle",
   action: null,
   reason: null,
@@ -38,18 +43,19 @@ const NOT_INSTALLED: Status = {
 
 const UNAVAILABLE: Status = {
   rank: 6,
-  word: "Unavailable",
+  get word() { return t("onboarding.agents.unavailable"); },
   tone: "idle",
   action: null,
   reason: null,
 };
 
-const CHIP: Record<Client, string> = {
-  default: "API · default",
-  available: "API available",
-  terminal: "Terminal only",
-  chat: "Chat",
-};
+const chip = (client: Client, t: T): string =>
+  ({
+    default: t("onboarding.agents.chip.default"),
+    available: t("onboarding.agents.chip.available"),
+    terminal: t("onboarding.agents.chip.terminal"),
+    chat: t("onboarding.agents.chip.chat"),
+  })[client];
 
 /** The agent a setup query is about: its `plugin`, else its operation's (a row can carry its API
  *  client's operation, #1408 grouping), else the row's own. The embedded flow is locked to it. */
@@ -64,17 +70,19 @@ function pluginOf(query: string, catalog: PluginCatalog | null, fallback: string
 }
 
 /** `installed → available` for an installer-managed agent (#1741), as Settings → Agents says it. */
-function versionText(id: string, catalog: PluginCatalog | null): string | null {
+function versionText(id: string, catalog: PluginCatalog | null, t: T): string | null {
   const v = versionsOf(id, catalog);
   if (!v.installed) return null;
   if (!v.available) return v.installed;
-  return v.setupOnly ? `${v.installed} · setup update` : `${v.installed} → ${v.available}`;
+  return v.setupOnly
+    ? t("onboarding.agents.setupUpdate", { installed: v.installed })
+    : `${v.installed} → ${v.available}`;
 }
 
 /** The query part of a `setupPath(...)` link, which the flow opens with. */
 const queryOf = (to: string) => (to.includes("?") ? to.slice(to.indexOf("?")) : "");
 
-function rowsOf(roster: RosterSnapshot, catalog: PluginCatalog | null): Row[] {
+function rowsOf(roster: RosterSnapshot, catalog: PluginCatalog | null, t: T): Row[] {
   const catalogApi = (id: string) =>
     !!catalog?.catalog.some((c) => c.manifest.api?.source === id && c.manifest.identity.id !== id);
   const entry = (id: string) =>
@@ -87,7 +95,7 @@ function rowsOf(roster: RosterSnapshot, catalog: PluginCatalog | null): Row[] {
       out.push({
         id: row.id,
         name: row.label,
-        sub: [versionText(row.id, catalog), row.status.reason ?? "Saved installation"].filter(Boolean).join(" · "),
+        sub: [versionText(row.id, catalog, t), row.status.reason ?? t("onboarding.agents.saved")].filter(Boolean).join(" · "),
         client: catalogApi(row.id) ? "available" : "terminal",
         status: row.status,
         action: row.status.action
@@ -115,14 +123,15 @@ function rowsOf(roster: RosterSnapshot, catalog: PluginCatalog | null): Row[] {
     const action = row.status.action
       ? { label: row.status.action.label, query: queryOf(row.status.action.to) }
       : installable
-        ? { label: "Install", query: `?${new URLSearchParams({ plugin: row.id })}` }
+        ? { label: t("onboarding.agents.install"), query: `?${new URLSearchParams({ plugin: row.id })}` }
         : null;
-    const facts = [row.label, versionText(row.id, catalog), own.present ? own.bin : null].filter(Boolean).join(" · ");
-    const why = apiMode && client === "available" ? apiMode.status.reason : row.status.reason;
+    const facts = [row.label, versionText(row.id, catalog, t), own.present ? own.bin : null].filter(Boolean).join(" · ");
+    const viaApi = !!apiMode && client === "available";
+    const why = viaApi ? apiMode.status.reason : row.status.reason;
     out.push({
       id: row.id,
       name: engineName(row.id),
-      sub: why ? `${facts} · ${apiMode && client === "available" ? "API client: " : ""}${why}` : facts,
+      sub: why ? `${facts} · ${viaApi ? t("onboarding.agents.apiClient", { reason: why }) : why}` : facts,
       client,
       status: row.status,
       action,
@@ -151,13 +160,16 @@ function rowsOf(roster: RosterSnapshot, catalog: PluginCatalog | null): Row[] {
     out.push({
       id,
       name: c.manifest.identity.label,
-      sub: `${c.manifest.identity.publisher} · catalog ${c.manifest.identity.version}`,
+      sub: t("onboarding.agents.catalogEntry", {
+        publisher: c.manifest.identity.publisher,
+        version: c.manifest.identity.version,
+      }),
       client: source ? "available" : catalogApi(id) ? "available" : "terminal",
       status,
       action: status.action
         ? { label: status.action.label, query: queryOf(status.action.to) }
         : can
-          ? { label: "Install", query: `?${new URLSearchParams({ plugin: id })}` }
+          ? { label: t("onboarding.agents.install"), query: `?${new URLSearchParams({ plugin: id })}` }
           : null,
     });
     if (!can && c.reason) out[out.length - 1].sub += ` · ${c.reason}`;
@@ -181,6 +193,7 @@ export function SetupAgents({
   /** Whether an inline sign-in terminal is live — the wizard confirms before it closes one. */
   onSigninLive?: (live: boolean) => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState<{ id: string; query: string; plugin: string } | null>(null);
   // A live sign-in terminal dies with its flow, and with it the vendor's sign-in: every way of
   // closing the flow from here asks first (the page route's leave guard, embedded).
@@ -197,23 +210,21 @@ export function SetupAgents({
   if (!roster.loaded) {
     return (
       <p className={s.wait} role="status">
-        {roster.status === "failed"
-          ? "Couldn’t load the agent list — retrying."
-          : "Scanning…"}
+        {roster.status === "failed" ? t("onboarding.agents.listFailed") : t("onboarding.agents.scanning")}
       </p>
     );
   }
-  const rows = rowsOf(roster, catalog);
+  const rows = rowsOf(roster, catalog, t);
   const close = () => {
     setOpen(null);
     onChanged();
   };
   const confirm = pending && (
     <ConfirmDialog
-      tag="SIGN-IN"
-      title="Leave sign-in?"
-      confirmLabel="Leave sign-in"
-      cancelLabel="Stay"
+      tag={t("onboarding.leave.tag")}
+      title={t("onboarding.leave.title")}
+      confirmLabel={t("onboarding.agents.leaveConfirm")}
+      cancelLabel={t("onboarding.leave.stay")}
       role="alertdialog"
       onCancel={() => setPending(null)}
       onConfirm={() => {
@@ -222,18 +233,17 @@ export function SetupAgents({
         action();
       }}
     >
-      <p>Leaving closes this temporary terminal and interrupts sign-in. You can start another attempt from the agent’s row.</p>
+      <p>{t("onboarding.agents.leaveBody")}</p>
     </ConfirmDialog>
   );
   return (
     <>
       {catalogError && (
         <p className={s.note} role="alert">
-          Couldn’t load the agent catalog ({catalogError}). Agents already on this host are listed;
-          installing waits until the catalog loads.
+          {t("onboarding.agents.catalogFailed", { error: catalogError })}
         </p>
       )}
-      <ul className={s.rows} aria-label="Agents">
+      <ul className={s.rows} aria-label={t("onboarding.agents.list")}>
         {rows.map((r) => {
           const expanded = open?.id === r.id;
           return (
@@ -242,7 +252,7 @@ export function SetupAgents({
                 <div className={s.who}>
                   <span className={s.name}>{r.name}</span>
                   <span className={`${s.chip} ${r.client === "default" ? s.chipDefault : ""}`}>
-                    {CHIP[r.client]}
+                    {chip(r.client, t)}
                   </span>
                   {r.sub && <span className={s.sub}>{r.sub}</span>}
                 </div>
@@ -254,7 +264,7 @@ export function SetupAgents({
                     <button
                       type="button"
                       className={r.status === NOT_INSTALLED ? button.ghost : button.primary}
-                      aria-label={`${r.action.label}: ${r.name}`}
+                      aria-label={t("onboarding.agents.action", { action: r.action.label, name: r.name })}
                       onClick={() => {
                         const query = r.action!.query;
                         const next = { id: r.id, query, plugin: pluginOf(query, catalog, r.id) };
@@ -267,7 +277,7 @@ export function SetupAgents({
                 </div>
               </div>
               {expanded && (
-                <div className={s.flow} role="region" aria-label={`Set up ${r.name}`}>
+                <div className={s.flow} role="region" aria-label={t("onboarding.agents.flow", { name: r.name })}>
                   <AgentSetupFlow
                     plugin={open.plugin}
                     query={open.query}

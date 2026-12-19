@@ -67,6 +67,7 @@ from .. import (
     ask_proposals,
     ask_steps,
     ask_store,
+    hq_batches,
     hq_contacts,
     hq_subagents,
     hq_tasks,
@@ -296,7 +297,19 @@ def _conversation_body(cid: str, records: list[dict], cards: tuple | None = None
         "updates_pending": follows["pending"],
         # The update budget is spent: this conversation no longer follows sessions (#1517).
         "follows_exhausted": follows["exhausted"],
+        # #2727 (epic #2494 P3): one report card per batch of work HQ handed out, in order, each
+        # question with whether it can still be answered from the card.
+        "reports": _reports(records),
+        # A batch has not reported yet: keep reading (#2727).
+        "batches_open": follows["batching"],
     }
+
+
+def _reports(records: list[dict]) -> list[dict]:
+    try:
+        return hq_batches.views(records)
+    except Exception:  # noqa: BLE001 — a card that cannot be read is left out, never a 500
+        return []
 
 
 def _create_card_ok(v: object) -> bool:

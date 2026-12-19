@@ -832,6 +832,9 @@ function completeSignIn(f: Fake, body: { state?: string; code?: string; error?: 
   f.signIns[rec.id] = { signed_in: true, grant: (f.signIns[rec.id]?.grant ?? 0) + 1, at: NOW };
   if (!f.variables.some((v) => v.name === grant))
     f.variables.push({ id: `v_${grant}`, name: grant, kind: "secret_file", projects: [], updated_at: NOW });
+  // The callback checks the new grant before it answers (`routes/mcp._check_after_sign_in`). A
+  // sign-in has no project-own values, so the shared check covers every project using it.
+  addCheck(f, rec, passedRow(rec.id, "shared", rec.rev, NOW));
   return { server_id: rec.id, outcome: "ok" };
 }
 

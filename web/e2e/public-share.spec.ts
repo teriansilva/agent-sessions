@@ -593,13 +593,22 @@ test("send link: the RISKY warning before creating, accept_risk sent; the visito
   // No password on this link: straight in. Watching needs no name; sending does.
   await expect(visitor.getByTestId("share-transcript")).toContainText("Find out why.");
   await expect(visitor).toHaveURL(/\/p\/$/);
+  // No text field until the visitor has a name (#2759): the guest bar, then the name dialog.
+  const guest = visitor.getByTestId("share-guest-bar");
+  await expect(guest).toContainText("You’re watching as a guest");
+  await expect(guest.locator("input, textarea")).toHaveCount(0);
+  await expect(visitor.getByTestId("share-composer")).toHaveCount(0);
+  await controlsAtLeast44(guest);
+  await visitor.getByRole("button", { name: "Join to write" }).click();
   const nameForm = visitor.getByTestId("share-name-form");
   await expect(nameForm).toContainText("Anyone can type any name, so it isn’t a verified identity.");
-  await expect(visitor.getByTestId("share-composer")).toHaveCount(0);
-  await nameForm.getByLabel("Your name — shown with your messages").fill("Alex");
+  await expect(nameForm.getByLabel("Your name")).toBeFocused();
+  await controlsAtLeast44(nameForm);
+  await nameForm.getByLabel("Your name").fill("Alex");
   await nameForm.getByRole("button", { name: "Continue" }).click();
 
   const composer = visitor.getByTestId("share-composer");
+  await expect(composer.getByLabel("Message the agent")).toBeFocused();
   await expect(composer).toContainText("Sending as Alex");
   await controlsAtLeast44(composer);
   await composer.getByLabel("Message the agent").fill("Can you also check the logout path?");
@@ -908,8 +917,8 @@ test("send link guardrails: typed, the default inserted, a template inserted, se
   await expect(dialog).toHaveCount(0);
 });
 
-/** A `send` link straight into the model, opened by a visitor who has named themselves. */
-async function sendVisitor(browser: Browser, testInfo: TestInfo, server: FakeServer, theme: "dark" | "light") {
+/** A `send` link straight into the model (its row on the fake server). */
+function addSendLink(server: FakeServer) {
   server.rows.push({
     share: {
       share_id: "share1",
@@ -924,15 +933,90 @@ async function sendVisitor(browser: Browser, testInfo: TestInfo, server: FakeSer
     token: "tok1xxxxxxxxxxxxxxxx",
     password: null,
   });
+}
+
+/** A `send` link straight into the model, opened by a visitor who has named themselves. */
+async function sendVisitor(browser: Browser, testInfo: TestInfo, server: FakeServer, theme: "dark" | "light") {
+  addSendLink(server);
   const ctx = await visitorContext(browser, testInfo, server);
   await ctx.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
   const visitor = await ctx.newPage();
   await visitor.goto("/p/tok1xxxxxxxxxxxxxxxx");
+  await visitor.getByRole("button", { name: "Join to write" }).click();
   const nameForm = visitor.getByTestId("share-name-form");
-  await nameForm.getByLabel("Your name — shown with your messages").fill("Ada");
+  await nameForm.getByLabel("Your name").fill("Ada");
   await nameForm.getByRole("button", { name: "Continue" }).click();
   await expect(visitor.getByTestId("share-composer")).toContainText("Sending as Ada");
   return { ctx, visitor };
+}
+
+for (const theme of ["dark", "light"] as const) {
+  test(`${theme}: the name is asked in a dialog; opening and cancelling send nothing; the message box gets focus (#2759)`, async ({
+    browser,
+  }, testInfo) => {
+    const server = new FakeServer();
+    addSendLink(server);
+    const ctx = await visitorContext(browser, testInfo, server);
+    await ctx.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
+    const visitor = await ctx.newPage();
+    const namePosts: string[] = [];
+    visitor.on("request", (r) => {
+      if (new URL(r.url()).pathname === "/api/public/name") namePosts.push(r.method());
+    });
+    await visitor.goto("/p/tok1xxxxxxxxxxxxxxxx");
+    const phone = testInfo.project.name === "mobile";
+
+    // The guest: no text field anywhere until a name is given, only the bar and its button.
+    const guest = visitor.getByTestId("share-guest-bar");
+    await expect(guest).toContainText("To write to the agent, say who you are first.");
+    await expect(visitor.locator("input:visible, textarea:visible")).toHaveCount(0);
+    await controlsAtLeast44(guest);
+    await visitor.screenshot({ path: testInfo.outputPath(`name-guest-${testInfo.project.name}-${theme}.png`) });
+
+    // Join opens the native dialog with its field focused; Escape and Cancel close it, focus goes
+    // back to Join, and neither sends anything.
+    const join = visitor.getByRole("button", { name: "Join to write" });
+    const dialog = visitor.getByTestId("share-name-form-dialog");
+    const field = dialog.getByLabel("Your name");
+    await join.click();
+    await expect(field).toBeFocused();
+    // --fs-input: a phone does not zoom into it.
+    expect(await field.evaluate((el) => getComputedStyle(el).fontSize)).toBe("16px");
+    await controlsAtLeast44(dialog);
+    await visitor.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(join).toBeFocused();
+    await join.click();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(join).toBeFocused();
+    expect(namePosts).toEqual([]);
+
+    // A short phone: the sheet sits on the floor and its primary action stays on screen.
+    if (phone) await visitor.setViewportSize({ width: 360, height: 560 });
+    await join.click();
+    await field.fill("Ada");
+    const go = dialog.getByRole("button", { name: "Continue" });
+    await expect(go).toBeInViewport();
+    const vp = visitor.viewportSize()!;
+    const box = (await dialog.boundingBox())!;
+    if (phone) {
+      expect(Math.abs(box.y + box.height - vp.height)).toBeLessThan(2);
+      expect(Math.round(box.width)).toBe(vp.width);
+    } else {
+      expect(Math.abs(box.x + box.width / 2 - vp.width / 2)).toBeLessThan(2);
+    }
+    await animationsSettled(visitor);
+    await visitor.screenshot({ path: testInfo.outputPath(`name-dialog-${testInfo.project.name}-${theme}.png`) });
+    await go.click();
+
+    const composer = visitor.getByTestId("share-composer");
+    await expect(composer.getByLabel("Message the agent")).toBeFocused();
+    await expect(composer).toContainText("Sending as Ada");
+    expect(namePosts).toEqual(["POST"]);
+    await visitor.screenshot({ path: testInfo.outputPath(`name-saved-${testInfo.project.name}-${theme}.png`) });
+    await ctx.close();
+  });
 }
 
 test("send link tools: a file sent as a name-only pill; Restore strikes an expired file; the composer fits (#2518)", async ({

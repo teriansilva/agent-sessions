@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../../lib/api";
 import { shortCwd } from "../../lib/format";
-import type { ProjectEntity, ProjectRef, Session } from "../../types/api";
+import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
+import type { ProjectRef, Session } from "../../types/api";
 import dlg from "../HudDialog.module.css";
 import { useFocusContainment } from "../pulse/useModalDrawer";
 
@@ -32,7 +33,7 @@ export function MoveToProjectModal({
   /** The element that opened the modal — focus returns here on close. */
   returnFocusTo?: HTMLElement | null;
 }) {
-  const [projects, setProjects] = useState<ProjectEntity[] | null>(null);
+  const [projects, setProjects] = useState<ProjectPickerEntity[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const firstRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -44,7 +45,7 @@ export function MoveToProjectModal({
   useEffect(() => {
     let alive = true;
     api
-      .projectEntities()
+      .projectPickerEntities()
       .then((r) => alive && setProjects(r.projects.filter((p) => !p.archived)))
       .catch(() => alive && setError("Couldn’t load projects."));
     return () => {

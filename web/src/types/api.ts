@@ -895,6 +895,8 @@ export interface NotificationList {
   /** The store's version when this was read (#2668 P3). A server that sends it can wait for the
    *  next change (`api.notificationsWait`); one that doesn't is polled on the interval. */
   version?: string;
+  /** Optional session-list wake cursor (#2751), independent of the bell store. */
+  sessions_version?: string;
   /** Unread escalations whose ledger state could NOT be established — the store would not read,
    *  or the row carries no `action_id`. Deliberately not folded into `unread`: those rows project
    *  as `unknown` and offer no control, so counting them as actionable gives a number the
@@ -1863,6 +1865,53 @@ export interface AskConversation {
   /** When each remembered follow (active or not) last began (#1755): an older update belongs to
    *  an earlier follow of that session. */
   follow_since?: Record<string, number>;
+  /** #2727: one report card per batch of work HQ handed out, oldest first. */
+  reports?: AskBatchReport[];
+  /** #2727: a batch has not reported yet: keep reading. */
+  batches_open?: boolean;
+}
+
+/** One report back for a batch of work HQ handed to sessions (#2727, epic #2494 P3): written by
+ *  the server's follower (no model), one line per session, shown as one plain HQ message. `said`, `question`, `options` and
+ *  `recommended` are the session's OWN words: shown as text, labelled, never as HQ's. */
+export interface AskBatchReport {
+  event_id: string;
+  /** The HQ turn that handed the work out. */
+  for_turn: string;
+  /** `all`: every session finished or waits for you; `deadline`: the hour ran out first. */
+  reason: "all" | "deadline";
+  opened_at: number;
+  ts: number;
+  /** Sessions past the ten a report lists. */
+  more: number;
+  members: AskBatchMember[];
+}
+
+export type AskBatchState =
+  | "done"
+  | "finished"
+  | "asks"
+  | "blocked"
+  | "needs_you"
+  | "failed"
+  | "stopped"
+  | "unconfirmed"
+  | "ended"
+  | "working";
+
+export interface AskBatchMember {
+  key: string;
+  title: string;
+  state: AskBatchState;
+  said?: string;
+  /** Where `said` came from: the session's report, or the start of its last reply. */
+  said_from?: "report" | "reply";
+  report_id?: string;
+  question?: string;
+  options?: string[];
+  recommended?: string;
+  /** A question's report is still the session's current one: the question is still open. */
+  answer?: { live: boolean };
 }
 
 /** A session the conversation follows (#1443 Phase 4). */
@@ -3383,7 +3432,7 @@ export interface SessionsQuery {
    *  only those. Omitted: every session. */
   origin?: SessionOrigin;
   /** Pin one server scan across a paging sequence (#1007 Phase 3): `new` on the first page, then
-   *  the `snapshot` the previous page returned. Omitted (the sidebar), nothing is pinned. */
+   *  the `snapshot` the previous page returned. Ordinary sidebar pages omit it. Deep refreshes pin each sequence. */
   snapshot?: string;
   /** Rooms (#2527): a room id, `any` (a bot in some room) or `none`. */
   room?: string;

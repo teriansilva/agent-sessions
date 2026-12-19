@@ -25,6 +25,7 @@ import { useSyncExternalStore } from "react";
 
 import { api } from "../../lib/api";
 import { ACTION_RESOLVED_EVENT } from "../../lib/actionEvents";
+import { SESSION_LIST_CHANGED_EVENT } from "../../lib/sessionListEvents";
 import { reconcileDeviceNotifications } from "../../swPush";
 import type { PulseNotification } from "../../types/api";
 
@@ -88,6 +89,8 @@ let readSeq = 0;
 let settledSeq = 0;
 /** The newest applied read's `version`; null before one, or from a server that doesn't wait. */
 let version: string | null = null;
+/** A separate cursor for discovery writes (#2751), never a notification or a row patch. */
+let sessionsVersion: string | undefined;
 /** The open waiting loop's abort, or null when none runs. */
 let waiting: AbortController | null = null;
 
@@ -139,6 +142,16 @@ function reconcileDevice(closeTags: string[] | undefined) {
     .catch(() => undefined);
 }
 
+/** First supported read establishes a baseline. A restart or another web process can answer
+ *  with an older cursor: retain the high-water mark to avoid waking on every process switch. */
+function observeSessions(next?: string): void {
+  if (typeof next !== "string" || !/^[0-9a-f]{16}$/.test(next)) return;
+  const previous = sessionsVersion;
+  if (previous && next <= previous) return;
+  sessionsVersion = next;
+  if (previous && !tabHidden()) window.dispatchEvent(new Event(SESSION_LIST_CHANGED_EVENT));
+}
+
 /** Read once; `wait` makes it a waiting read. Resolves `true` when the server answered (applied or
  *  dropped as stale), `false` when it failed or was aborted; never rejects. */
 function read(poll: boolean, wait?: { since: string; signal: AbortSignal }): Promise<boolean> {
@@ -153,14 +166,16 @@ function read(poll: boolean, wait?: { since: string; signal: AbortSignal }): Pro
   return Promise.resolve()
     .then(() =>
       wait
-        ? api.notificationsWait(wait.since, NOTIFICATIONS_WAIT_S, wait.signal)
+        ? api.notificationsWait(wait.since, NOTIFICATIONS_WAIT_S, wait.signal, sessionsVersion)
         : api.notifications(),
     )
     .then(
       (r) => {
-        if (!newest()) return true;
+        if (wait?.signal.aborted || !newest()) return true;
         apply(r, true);
+        if (g !== gen) return true; // applying the answer may have unmounted the final reader
         version = typeof r.version === "string" && r.version ? r.version : null;
+        observeSessions(r.sessions_version);
         if (poll) reconcileDevice(r.close_tags);
         keepWaiting();
         return true;
@@ -218,6 +233,7 @@ function keepWaiting(): void {
     while (!ctl.signal.aborted && g === gen && version !== null) {
       const began = Date.now();
       const ok = await read(true, { since: version, signal: ctl.signal });
+      if (ctl.signal.aborted) break;
       const gap = ok ? NOTIFICATIONS_WAIT_GAP_MS : NOTIFICATIONS_WAIT_RETRY_MS;
       await pause(Math.max(0, gap - (Date.now() - began)), ctl.signal);
     }
@@ -251,6 +267,7 @@ function stop(): void {
   timer = null;
   stopWaiting();
   version = null;
+  sessionsVersion = undefined;
   window.removeEventListener(ACTION_RESOLVED_EVENT, tick);
   document.removeEventListener("visibilitychange", onVisibility);
   state = EMPTY;

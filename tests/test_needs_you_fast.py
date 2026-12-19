@@ -111,8 +111,9 @@ def test_live_api_requests_reads_only_running_sessions(monkeypatch):
     monkeypatch.setattr(native_runtime, "_snapshot_sync", snap)
     found, unknown = pulse_routes.live_api_requests(strict=True)
     assert found == {
-        "claude-api:a": {"kind": "approval", "since": None},
-        "claude-api:q": {"kind": "question", "since": None},
+        # No projection for a request that does not name itself (#2767: id, turn, digest).
+        "claude-api:a": {"kind": "approval", "since": None, "request": None},
+        "claude-api:q": {"kind": "question", "since": None, "request": None},
     }
     assert unknown == {"claude-api:broken"}
     # One snapshot per running session, nothing else.

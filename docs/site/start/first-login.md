@@ -21,6 +21,10 @@ readable by other local users.
 After the password change, a fresh install opens **setup**. It has four steps and ends in a
 running workflow. Every step can be skipped, and **Skip setup** closes it for good.
 
+Setup opens in your browser's language when BattleLab ships it (English, or **Deutsch**, still in
+beta). The language picker beside the first step's title shows the language in force; pick
+another there, or later under [Settings → Appearance → Interface](/guide/settings#appearance).
+
 | Step | What it asks |
 |---|---|
 | **Secure** | Optional two-factor authentication, and the [usage analytics](/guide/settings#usage-analytics) choice. Neither analytics option is picked for you: choose **Share usage analytics** or **Don't share**, or leave both and nothing is sent. |

@@ -47,6 +47,15 @@ How things look, split by what is being styled. `/settings` opens on Interface.
 
 How BattleLab itself looks: the frame, menus, buttons and panels.
 
+- **Language**: the language of every screen, menu and message: **Automatic**, which follows your
+  browser (the card names the language it resolves to, English when the browser's isn't offered),
+  **English**, or **Deutsch**. German is marked **beta**: a first translation no native speaker has
+  reviewed yet, and some screens still read English. Each card shows how a date and a number read in that language. The choice is saved
+  for the install, not per device, so every screen and background message agrees; with
+  **Automatic** each browser follows its own language. Your sessions, agent output and your own
+  text are never translated. A save the server refuses leaves the previous language selected and
+  says why. If the server saved it but the page couldn't read the setting back, the new language
+  stays selected with a note and **Check again**. Setup's first step offers the same choice.
 - **Mode**: **Dark**, **Light**, or **Match device**, which follows your operating system's
   light/dark setting and switches the moment it changes, open terminals included. Each card shows a
   miniature of the app in that mode.

@@ -29,6 +29,9 @@ import { useBrand } from "../app/brand";
 import { lazyWithReload } from "../app/lazyWithReload";
 import { Foot, Overlay, Step } from "../components/onboarding/chrome";
 import { useRailFollows } from "../components/onboarding/useRailFollows";
+import { rich } from "../lib/i18n/rich";
+import { useT } from "../lib/i18n/useT";
+import { LanguageSelect } from "../components/onboarding/LanguageSelect";
 
 // White-label only (#2636): a stock install never loads the brand step.
 const SetupBrandStep = lazyWithReload(() => import("../components/brand/SetupBrandStep"), "setup-brand-step");
@@ -39,58 +42,61 @@ const SetupBrandStep = lazyWithReload(() => import("../components/brand/SetupBra
 const publicAsset = (path: string): string =>
   `${import.meta.env.BASE_URL}${path.replace(/^\/+/, "")}`;
 
-const SLIDES: { img: string; title: string; body: string }[] = [
-  {
-    img: publicAsset("onboarding/dashboard.webp"),
-    title: "Welcome, Commander",
-    body: "The dashboard is your start page: what needs you, what's running, your missions and how much quota each agent has left — the whole operation on one screen.",
-  },
-  {
-    img: publicAsset("onboarding/hq.webp"),
-    title: "HQ — your General on the line",
-    body: "Ask HQ what needs you, have it start or nudge sessions, and follow up on what it started. Your primary contact — a General you pick — answers in their own voice. HQ runs on your own AI endpoint.",
-  },
-  {
-    img: publicAsset("onboarding/sessions.webp"),
-    title: "Every agent, one deck",
-    body: "Claude Code, Codex, opencode, Gemini, Antigravity and Kimi Code each get persistent sessions, grouped by project: terminal sessions that survive reboots and deploys, or API sessions with a structured view, approvals and a message queue.",
-  },
-  {
-    img: publicAsset("onboarding/missions.webp"),
-    title: "Missions (beta)",
-    body: "Open HQ → Missions and give an objective. HQ proposes a plan — a project, an agent and the objectives that define done — runs it when you say go, settles each objective on evidence and asks when it is unsure. Beta: still settling, expect changes.",
-  },
-  {
-    img: publicAsset("onboarding/library.webp"),
-    title: "The Library",
-    body: "Playbooks, prompt templates, variables, memory, automations and skills — how your work gets done, reusable from every session and mission.",
-  },
-  {
-    img: publicAsset("onboarding/files.webp"),
-    title: "Files, git & editing",
-    body: "Every session has a Files panel: upload files or whole folders, edit a file right where you read it, and fetch, pull, stage, commit and push from its Git tab. A save never overwrites what the agent wrote meanwhile.",
-  },
-  {
-    img: publicAsset("onboarding/map.webp"),
-    title: "Tactical map & auto-sort",
-    body: "A live flowchart of every session, grouped into projects — open several agents side by side and drag a session onto a project to reassign it. AI auto-sort files new sessions for you.",
-  },
-  {
-    img: publicAsset("onboarding/phone.webp"),
-    title: "Command from your phone",
-    body: "A mobile-first terminal with a real compose bar, control keys, dictation and image paste, plus scroll-up history that survives reboots and deploys. Drive the whole fleet from a phone.",
-  },
-  {
-    img: publicAsset("onboarding/homefree.svg"),
-    title: "Home Free — from anywhere",
-    body: "Your deck can stream through our blind relay — open battlelabos.com/connect in any browser and enter the console name + access key from your install. End-to-end encrypted; sessions run up to 4 hours.",
-  },
-  {
-    img: publicAsset("onboarding/settings.svg"),
-    title: "Tune it in Settings",
-    body: "Your AI endpoint, your HQ contact, appearance, agents, two-factor and QR sign-in — all in Settings. The operator menu at the top right brings back this tour (and a full setup re-run), the documentation and What's new, any time.",
-  },
-];
+/** In the UI language: built at render from `useT()`'s `t`. */
+function slides(t: (id: string) => string): { img: string; title: string; body: string }[] {
+  return [
+    {
+      img: publicAsset("onboarding/dashboard.webp"),
+      title: t("onboarding.slide.dashboard.title"),
+      body: t("onboarding.slide.dashboard.body"),
+    },
+    {
+      img: publicAsset("onboarding/hq.webp"),
+      title: t("onboarding.slide.hq.title"),
+      body: t("onboarding.slide.hq.body"),
+    },
+    {
+      img: publicAsset("onboarding/sessions.webp"),
+      title: t("onboarding.slide.sessions.title"),
+      body: t("onboarding.slide.sessions.body"),
+    },
+    {
+      img: publicAsset("onboarding/missions.webp"),
+      title: t("onboarding.slide.missions.title"),
+      body: t("onboarding.slide.missions.body"),
+    },
+    {
+      img: publicAsset("onboarding/library.webp"),
+      title: t("onboarding.slide.library.title"),
+      body: t("onboarding.slide.library.body"),
+    },
+    {
+      img: publicAsset("onboarding/files.webp"),
+      title: t("onboarding.slide.files.title"),
+      body: t("onboarding.slide.files.body"),
+    },
+    {
+      img: publicAsset("onboarding/map.webp"),
+      title: t("onboarding.slide.map.title"),
+      body: t("onboarding.slide.map.body"),
+    },
+    {
+      img: publicAsset("onboarding/phone.webp"),
+      title: t("onboarding.slide.phone.title"),
+      body: t("onboarding.slide.phone.body"),
+    },
+    {
+      img: publicAsset("onboarding/homefree.svg"),
+      title: t("onboarding.slide.homefree.title"),
+      body: t("onboarding.slide.homefree.body"),
+    },
+    {
+      img: publicAsset("onboarding/settings.svg"),
+      title: t("onboarding.slide.settings.title"),
+      body: t("onboarding.slide.settings.body"),
+    },
+  ];
+}
 
 /** Slideshow shared by the wizard's Tour step and the standalone replay (Help). Position, ←/→ and
  *  the dots come from the shared slideshow (#971), which What's new uses too. */
@@ -105,8 +111,10 @@ function Slideshow({
   onRerun?: () => void;
   onWhatsNew?: () => void;
 }) {
-  const show = useSlideshow(SLIDES.length);
-  const s = SLIDES[show.index];
+  const t = useT();
+  const deck = slides(t);
+  const show = useSlideshow(deck.length);
+  const s = deck[show.index];
   const whatsNew = onWhatsNew ? whatsNewLabel() : null;
   return (
     <div className={styles.tour}>
@@ -121,11 +129,11 @@ function Slideshow({
       </div>
       <div className={styles.foot}>
         <button type="button" className={styles.ghost} onClick={onDone}>
-          Skip
+          {t("onboarding.tour.skip")}
         </button>
         {onRerun && (
           <button type="button" className={styles.ghost} onClick={onRerun}>
-            Re-run full setup
+            {t("onboarding.tour.rerun")}
           </button>
         )}
         {onWhatsNew && whatsNew && (
@@ -136,7 +144,7 @@ function Slideshow({
         <span className={styles.grow} />
         {!show.first && (
           <button type="button" className={styles.btn} onClick={show.back}>
-            <ArrowLeft size={14} /> Back
+            <ArrowLeft size={14} /> {t("onboarding.common.back")}
           </button>
         )}
         <button
@@ -144,7 +152,7 @@ function Slideshow({
           className={`${styles.pri} shine`}
           onClick={() => (show.last ? onDone() : show.next())}
         >
-          {show.last ? doneLabel : "Next"} <ArrowRight size={14} />
+          {show.last ? doneLabel : t("onboarding.common.next")} <ArrowRight size={14} />
         </button>
       </div>
     </div>
@@ -170,12 +178,13 @@ export function Onboarding({
   /** More to set up only: open the tour. */
   onTour?: () => void;
 }) {
+  const t = useT();
   const config = useConfig();
-  const productName = useBrand().name;
   const navigate = useNavigate();
   const [step, setStep] = useState<StepId>("security");
   // A white-label install's setup carries "Your brand" right after Secure (#2636).
-  const edition = useBrand().edition;
+  const brand = useBrand();
+  const edition = brand.edition;
   const whiteLabel = edition === "whitelabel";
   const steps = wizardSteps(edition);
   const afterSecurity: StepId = whiteLabel ? "brand" : "agents";
@@ -295,7 +304,7 @@ export function Onboarding({
     try {
       setTwofaEnroll(await api.enroll2fa());
     } catch {
-      setTwofaErr("Couldn't start enrollment.");
+      setTwofaErr(t("onboarding.twofa.startFailed"));
     } finally {
       setTwofaBusy(false);
     }
@@ -312,9 +321,7 @@ export function Onboarding({
       setTwofaEnroll(null);
       setTwofaCode("");
     } catch {
-      setTwofaErr(
-        "That code didn't match — check your authenticator and try again.",
-      );
+      setTwofaErr(t("onboarding.twofa.mismatch"));
     } finally {
       setTwofaBusy(false);
     }
@@ -323,10 +330,10 @@ export function Onboarding({
   // Standalone slideshow replay (operator menu) — no setup, no persistence.
   if (mode === "tour") {
     return (
-      <Overlay onClose={onClose} title="Tour">
+      <Overlay onClose={onClose} title={t("onboarding.tour.title")}>
         <Slideshow
           onDone={onClose}
-          doneLabel="Done"
+          doneLabel={t("onboarding.tour.done")}
           onRerun={onRerunSetup}
           onWhatsNew={onWhatsNew}
         />
@@ -338,12 +345,9 @@ export function Onboarding({
   if (mode === "more") {
     const analytics = config?.analytics;
     return (
-      <Overlay onClose={onClose} title="More to set up" wide>
+      <Overlay onClose={onClose} title={t("onboarding.more.title")} wide>
         <div className={styles.pane} data-testid="setup-pane">
-          <Step
-            title="More to set up"
-            desc="None of these is needed for a workflow. Each opens its own page."
-          >
+          <Step title={t("onboarding.more.title")} desc={t("onboarding.more.desc")}>
             <ul className={styles.more} data-testid="more-setup">
               {MORE_SETUP.filter((m) => m.id !== "analytics" || analytics?.available).map((m) => {
                 const text = (
@@ -351,7 +355,7 @@ export function Onboarding({
                     <span className={styles.moreTitle}>{m.title}</span>
                     <span className={styles.moreSub}>
                       {m.id === "analytics" && analytics
-                        ? `Now: ${settingInEffect(analytics)}.`
+                        ? t("onboarding.more.now", { setting: settingInEffect(analytics) })
                         : m.sub}
                     </span>
                     <span className={styles.moreWhere}>
@@ -387,12 +391,12 @@ export function Onboarding({
             <Foot>
               {onRerunSetup && (
                 <button type="button" className={styles.ghost} onClick={onRerunSetup}>
-                  Run setup again
+                  {t("onboarding.more.rerun")}
                 </button>
               )}
               <span className={styles.grow} />
               <button type="button" className={styles.btn} onClick={onClose}>
-                Close
+                {t("onboarding.common.close")}
               </button>
             </Foot>
           </Step>
@@ -424,26 +428,23 @@ export function Onboarding({
     }
     setAnalyticsErr(
       r.state
-        ? `${consentSaveError(r.state)} Try again, or close setup and change it in Settings.`
-        : `${consentSaveError(null)} Check it in Settings → Usage analytics.`,
+        ? t("onboarding.analytics.retry", { error: consentSaveError(r.state) })
+        : t("onboarding.analytics.check", { error: consentSaveError(null) }),
     );
   };
 
   const analyticsChoice = analyticsStep && (
     <fieldset className={styles.choice} data-testid="setup-analytics">
-      <legend className={styles.choiceLegend}>Usage analytics · your choice</legend>
+      <legend className={styles.choiceLegend}>{t("onboarding.analytics.legend")}</legend>
       <p className={styles.copy}>
-        A daily report that this install is in use, on days you open {productName}: a random
-        install ID (not derived from this machine, your account or your network), the{" "}
-        {productName} version and your operating system. <b>Never sent</b>: sessions, prompts, code, file or project
-        names, hostnames, account details.
+        {rich(t("onboarding.analytics.what", { product: brand.name }), [(s) => <b>{s}</b>])}
       </p>
       {/* Frozen while a save is in flight: the save carries the value captured when Continue
           was pressed, so an edit made meanwhile would be silently dropped. */}
       {(
         [
-          [true, "Share usage analytics"],
-          [false, "Don’t share"],
+          [true, t("onboarding.analytics.share")],
+          [false, t("onboarding.analytics.dontShare")],
         ] as const
       ).map(([value, label]) => (
         <label key={label} className={styles.choiceOption}>
@@ -458,28 +459,20 @@ export function Onboarding({
         </label>
       ))}
       <details className={styles.choiceMore}>
-        <summary>Where it goes</summary>
+        <summary>{t("onboarding.analytics.where")}</summary>
+        {/* Names who receives the report: the provider's own collector on a white-label install
+            that points analytics elsewhere (#2551 W6), else the BattleLab team's. */}
         <p className={styles.copy}>
-          {config?.analytics?.collector_host ? (
-            <>
-              The Umami server at <b>{config.analytics.collector_host}</b>, which the provider of
-              this app runs; they decide what it and the web server in front of it keep.
-            </>
-          ) : (
-            <>
-              The BattleLab team&apos;s self-hosted Umami server. It uses your IP address to
-              estimate an approximate location and does not store the address; the web server in
-              front of it keeps standard access logs, which include it, for up to 52 days.
-            </>
-          )}{" "}
-          Up to three delivery attempts a day.
+          {config?.analytics?.collector_host
+            ? rich(t("onboarding.analytics.whereProvider", { host: config.analytics.collector_host }), [
+                (s) => <b>{s}</b>,
+              ])
+            : t("onboarding.analytics.whereBody")}
         </p>
       </details>
       <p className={styles.copy}>
-        {analyticsDecided
-          ? "Your current setting stays in effect until you continue."
-          : "Nothing is sent unless you choose Share and continue."}{" "}
-        Change it any time in <b>Settings → Usage analytics</b>.
+        {analyticsDecided ? t("onboarding.analytics.decided") : t("onboarding.analytics.undecided")}{" "}
+        {rich(t("onboarding.analytics.change"), [(s) => <b>{s}</b>])}
       </p>
       {analyticsErr && (
         <p className={styles.err} role="alert">
@@ -492,7 +485,7 @@ export function Onboarding({
   const securityFoot = (
     <Foot>
       <button type="button" className={styles.ghost} onClick={finish} disabled={analyticsBusy}>
-        Skip setup
+        {t("onboarding.common.skipSetup")}
       </button>
       <span className={styles.grow} />
       <button
@@ -501,19 +494,20 @@ export function Onboarding({
         onClick={() => void leaveSecurity()}
         disabled={analyticsBusy}
       >
-        {analyticsErr ? "Try again" : "Continue"} <ArrowRight size={14} />
+        {analyticsErr ? t("onboarding.analytics.tryAgain") : t("onboarding.analytics.continue")}{" "}
+        <ArrowRight size={14} />
       </button>
     </Foot>
   );
 
   return (
-    <Overlay onClose={() => !askLeave && finish()} title="Set up BattleLab" wide>
+    <Overlay onClose={() => !askLeave && finish()} title={t("onboarding.wizard.title", { product: brand.name })} wide>
       {askLeave && (
         <ConfirmDialog
-          tag="SIGN-IN"
-          title="Leave sign-in?"
-          confirmLabel="Leave setup"
-          cancelLabel="Stay"
+          tag={t("onboarding.leave.tag")}
+          title={t("onboarding.leave.title")}
+          confirmLabel={t("onboarding.leave.confirm")}
+          cancelLabel={t("onboarding.leave.stay")}
           role="alertdialog"
           onCancel={() => setAskLeave(false)}
           onConfirm={() => {
@@ -521,14 +515,11 @@ export function Onboarding({
             void finishNow();
           }}
         >
-          <p>
-            Closing setup closes the temporary sign-in terminal and interrupts sign-in. You can
-            start another attempt from Settings → Agents.
-          </p>
+          <p>{t("onboarding.leave.body")}</p>
         </ConfirmDialog>
       )}
-      <nav className={styles.rail} aria-label="Setup steps" ref={railRef}>
-        <span className={styles.railHead}>SETUP</span>
+      <nav className={styles.rail} aria-label={t("onboarding.wizard.steps")} ref={railRef}>
+        <span className={styles.railHead}>{t("onboarding.wizard.railHead")}</span>
         {steps.map((s, n) => (
           <span
             key={s}
@@ -546,8 +537,9 @@ export function Onboarding({
       <div className={styles.pane} ref={paneRef} data-testid="setup-pane">
         {step === "security" && (
           <Step
-            title="Secure your deck"
-            desc={`${whiteLabel ? "Five" : "Four"} short steps, then your first workflow runs. This deck starts agents on your machine — guard it like SSH.`}
+            title={t("onboarding.security.title")}
+            desc={t("onboarding.security.desc", { count: steps.length })}
+            aside={<LanguageSelect />}
           >
             {loginOff ? (
               <>
@@ -557,12 +549,9 @@ export function Onboarding({
                 >
                   <ShieldCheck size={16} aria-hidden="true" />
                   <div>
-                    <strong>Login is off — your access key is the gate</strong>
+                    <strong>{t("onboarding.security.loginOffTitle")}</strong>
                     <p className={styles.copy} style={{ margin: "4px 0 0" }}>
-                      You installed with streaming (Home Free), so the app is
-                      bound to loopback and reached only through the blind relay
-                      with the access key the installer printed. No in-app
-                      password is needed.
+                      {t("onboarding.security.loginOffBody")}
                     </p>
                   </div>
                 </div>
@@ -570,13 +559,10 @@ export function Onboarding({
               </>
             ) : (
               <>
-                <p className={styles.copy}>
-                  Your password is set. Add two-factor authentication (TOTP) for
-                  a second layer — optional, and changeable anytime in Settings.
-                </p>
+                <p className={styles.copy}>{t("onboarding.security.passwordSet")}</p>
                 {twofaOn ? (
                   <p className={styles.note}>
-                    <Check size={13} /> Two-factor authentication is on.
+                    <Check size={13} /> {t("onboarding.twofa.on")}
                   </p>
                 ) : !twofaEnroll ? (
                   <button
@@ -585,7 +571,7 @@ export function Onboarding({
                     onClick={startTwofa}
                     disabled={twofaBusy}
                   >
-                    <ShieldCheck size={14} /> Add two-factor authentication
+                    <ShieldCheck size={14} /> {t("onboarding.twofa.add")}
                   </button>
                 ) : (
                   <div
@@ -596,19 +582,18 @@ export function Onboarding({
                       <img
                         className={styles.qr}
                         src={`data:image/svg+xml,${encodeURIComponent(twofaQr)}`}
-                        alt="Scan this QR with your authenticator app"
+                        alt={t("onboarding.twofa.qrAlt")}
                       />
                     )}
                     <div style={{ flex: 1 }}>
                       <p className={styles.copy} style={{ margin: "0 0 6px" }}>
-                        Scan with your authenticator, then enter a code to
-                        confirm.
+                        {t("onboarding.twofa.scan")}
                       </p>
                       <p
                         className={styles.copy}
                         style={{ margin: "0 0 6px", fontSize: 11 }}
                       >
-                        Recovery codes (save these once):
+                        {t("onboarding.twofa.codes")}
                         <br />
                         <code>{twofaEnroll.recovery_codes.join("  ")}</code>
                       </p>
@@ -617,7 +602,7 @@ export function Onboarding({
                           className={styles.field}
                           inputMode="numeric"
                           autoComplete="one-time-code"
-                          placeholder="6-digit code"
+                          placeholder={t("onboarding.twofa.placeholder")}
                           value={twofaCode}
                           onChange={(e) => setTwofaCode(e.target.value)}
                         />
@@ -627,7 +612,7 @@ export function Onboarding({
                           onClick={confirmTwofa}
                           disabled={twofaBusy || !twofaCode.trim()}
                         >
-                          Confirm 2FA
+                          {t("onboarding.twofa.confirm")}
                         </button>
                       </div>
                     </div>
@@ -638,11 +623,13 @@ export function Onboarding({
             )}
             {analyticsChoice}
             <p className={styles.copy}>
-              Every feature is documented at{" "}
-              <a href={DOCS_HOME_URL} target="_blank" rel="noopener noreferrer">
-                {new URL(DOCS_HOME_URL).host}
-              </a>
-              .
+              {rich(t("onboarding.security.docs", { host: new URL(DOCS_HOME_URL).host }), [
+                (s) => (
+                  <a href={DOCS_HOME_URL} target="_blank" rel="noopener noreferrer">
+                    {s}
+                  </a>
+                ),
+              ])}
             </p>
             {securityFoot}
           </Step>
@@ -662,10 +649,7 @@ export function Onboarding({
             any sign-in terminal across Next / Back (#1739). */}
         {agentsSeen && (
           <div hidden={step !== "agents"} data-testid="setup-agents-step">
-          <Step
-            title="Your agents"
-            desc="Install and sign in to the agents you use. A workflow needs one agent whose API client is signed in; its terminal client stays available."
-          >
+          <Step title={t("onboarding.agents.title")} desc={t("onboarding.agents.desc")}>
             <SetupAgents
               roster={roster}
               catalog={catalog}
@@ -675,7 +659,7 @@ export function Onboarding({
             />
             <Foot>
               <button type="button" className={styles.ghost} onClick={finish}>
-                Skip setup
+                {t("onboarding.common.skipSetup")}
               </button>
               <span className={styles.grow} />
               <button
@@ -683,14 +667,14 @@ export function Onboarding({
                 className={styles.btn}
                 onClick={() => setStep(whiteLabel ? "brand" : "security")}
               >
-                <ArrowLeft size={14} /> Back
+                <ArrowLeft size={14} /> {t("onboarding.common.back")}
               </button>
               <button
                 type="button"
                 className={`${styles.pri} shine`}
                 onClick={() => setStep("ai")}
               >
-                Next <ArrowRight size={14} />
+                {t("onboarding.common.next")} <ArrowRight size={14} />
               </button>
             </Foot>
           </Step>
@@ -698,10 +682,7 @@ export function Onboarding({
         )}
 
         {step === "ai" && (
-          <Step
-            title="Set up your AI"
-            desc="Your own AI — a local model or any OpenAI-compatible endpoint — powers HQ, session reviews and auto-sort. A workflow does not need it: you can add it later."
-          >
+          <Step title={t("onboarding.ai.title")} desc={t("onboarding.ai.desc")}>
             <AiEndpointSetup variant="wizard" />
             <Foot>
               <button
@@ -709,7 +690,7 @@ export function Onboarding({
                 className={styles.ghost}
                 onClick={() => setStep("workflow")}
               >
-                I'll do this later
+                {t("onboarding.ai.later")}
               </button>
               <span className={styles.grow} />
               <button
@@ -717,14 +698,14 @@ export function Onboarding({
                 className={styles.btn}
                 onClick={() => setStep("agents")}
               >
-                <ArrowLeft size={14} /> Back
+                <ArrowLeft size={14} /> {t("onboarding.common.back")}
               </button>
               <button
                 type="button"
                 className={`${styles.pri} shine`}
                 onClick={() => setStep("workflow")}
               >
-                Next <ArrowRight size={14} />
+                {t("onboarding.common.next")} <ArrowRight size={14} />
               </button>
             </Foot>
           </Step>

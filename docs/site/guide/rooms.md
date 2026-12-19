@@ -199,8 +199,11 @@ full answer stays in its session. Taking it out (its **⋯** menu, **Remove**) k
 **Public link…** beside the room gives people without BattleLab a link to the room:
 
 - **View only**: they read the conversation.
-- **Can write**: they also write in it, after giving a name. The name is their own label, not an
-  identity, and the room shows them as a visitor.
+- **Can write**: they also write in it. Until they give a name there is no message box, only
+  **Join to write**, which asks for their name in a small dialog (a sheet on a phone); then the
+  message box appears with the cursor in it; **change name** beside it opens the same dialog.
+  The name is their own label, not an identity, and
+  the room shows them as a visitor.
 
 Choose **Earlier messages**: **From now on** (the default) or **Share all**. A password and an
 expiry are optional. The link is shown once; copy it then. The dialog lists the links the room

@@ -17,8 +17,10 @@ is simply absent, so the route refuses as it would refuse the browser.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
@@ -32,6 +34,15 @@ IN_PROCESS = "battlelab_in_process"
 #: (the mission relay's delivery) asks it at that effect's final fence. Like `IN_PROCESS`, no HTTP
 #: client can set it.
 ACT_ADMIT = "battlelab_act_admit"
+#: An HQ act's grant check while a catalog RUNNER runs it (#2768): asked immediately before every
+#: state-changing in-process request the runner makes (each of its durable effects), so Stop, a
+#: logout or a changed Authority revision between a runner's steps refuses the next step. Also
+#: carried to that route as `ACT_ADMIT`. Unset outside an act's runner.
+RUNNER_ADMIT: contextvars.ContextVar[Callable[[], str] | None] = contextvars.ContextVar(
+    "battlelab_runner_admit", default=None
+)
+#: The answer a refused runner step gets instead of the route's: nothing was dispatched.
+ACT_REFUSED_STATUS = 409
 #: The scope key an HQ drive request's binding rides on (#2397): ``{pid, cid, generation,
 #: last_turn, verb}``, what the card bound, which the structured routes admit it by
 #: (`session_driver.check`). Like `IN_PROCESS`, no HTTP client can set it.
@@ -134,6 +145,16 @@ async def call(
     ``commander``: the Commander's own words on a call (#2341), carried as `COMMANDER`."""
     if commander and drive is not None:
         raise ValueError("a request is the Commander's or an HQ drive request, not both")
+    runner = RUNNER_ADMIT.get()
+    if runner is not None and method.upper() not in ("GET", "HEAD"):
+        # An act's runner step (#2768): the grant asked right before this effect, nothing awaited
+        # in between. Refused: the route is never called, and the runner settles as it does for
+        # any refused step (what already landed is reported, never undone or retried).
+        why = runner()
+        if why:
+            return Response(ACT_REFUSED_STATUS, {"detail": why, "code": "act_refused"})
+        if act_admit is None:
+            act_admit = runner
     if not path.startswith("/") or "?" in path or "#" in path:
         raise ValueError("a catalog path is an absolute path with no query")
     if form is not None and body is not None:

@@ -8,7 +8,11 @@ import {
   openMissionRail,
 } from "./mission-console";
 import { mockRoster } from "./roster";
+import { goToSection, isPhoneBar } from "./sectionNav";
 import { TOUCH_FLOOR } from "./touchTarget";
+
+/** The phone switcher (#2756): one button naming the current section. */
+const switcher = (page: Page) => page.locator('.hud-topbar [data-testid="section-switcher"]');
 
 /** THE TOP BAR'S nav, not "a link called Missions" (#1058).
  *
@@ -105,15 +109,11 @@ export async function setupSections(page: Page) {
   });
 }
 
-/** The top bar's sweep widths. 390 and 430 (#1294): the band where Ask's corner icon first ran the
- *  row short. FIVE sections since #2626 (Workflows, with a fourth chevron), so the sweep also
- *  stands on the first and last pixel of every band the tile sizes and the labelled bar's
- *  decorations change at (`App.css`): 359/360, 380/381, 440/441, 529/530, 800/801, 960/961,
- *  1030/1031, 1140/1141. */
-const SWEEP_WIDTHS = [
-  320, 359, 360, 375, 380, 381, 390, 412, 430, 440, 441, 529, 530, 640, 641, 800, 801, 960, 961,
-  1030, 1031, 1100, 1140, 1141, 1440,
-];
+/** The top bar's sweep widths: the LABELLED row only (#2756). At ≤800px the bar is one switcher,
+ *  swept by e2e/phone-topbar.spec.ts. FIVE sections since #2626 (Workflows, with a fourth chevron),
+ *  so the sweep stands on the first and last pixel of every band the labelled bar's decorations
+ *  change at (`App.css`): 800/801, 960/961, 1030/1031, 1140/1141. */
+const SWEEP_WIDTHS = [801, 960, 961, 1030, 1031, 1100, 1140, 1141, 1440];
 const SWEEP_CHEVRONS = ["HQ", "Sessions", "Workflows", "Library"];
 // EVERY SECTION (#1058), in the #1294 order: Dashboard leads, Library closes, and the map lives in
 // the Sessions menu rather than the row. Asserting a subset would let the rest regress.
@@ -153,7 +153,6 @@ async function measureTopBar(page: Page) {
 
       const header = document.querySelector(".hud-topbar")!;
       const nav = header.querySelector('nav[aria-label="Main sections"]')!;
-      const hs = getComputedStyle(header);
       const toggle = document.querySelector(".hud-topbar > .navToggle");
       const kept = [...header.querySelectorAll("[data-topbar-keep] button")];
       return {
@@ -161,7 +160,6 @@ async function measureTopBar(page: Page) {
         brand: box(document.querySelector(".hud-brand")!),
         cluster: box(header.querySelector(".hud-topbar-actions")!),
         declared: { family, size, spacing: size * 0.1 },
-        tiles: [hs.getPropertyValue("--tb-tile").trim(), hs.getPropertyValue("--tb-chev").trim()],
         chevrons: chevrons.map((name) => {
           const found = [...nav.querySelectorAll(`button[aria-label="${name} menu"]`)];
           const el = found[0];
@@ -215,12 +213,12 @@ async function measureTopBar(page: Page) {
   );
 }
 
-/** The sweep in five slices, each its own test with its own budget, so one slow runner minute
- *  can't time out all twenty-five widths at once. */
-const SWEEP_SLICES = Array.from({ length: 5 }, (_, i) => SWEEP_WIDTHS.slice(i * 5, i * 5 + 5));
+/** The sweep in three slices, each its own test with its own budget, so one slow runner minute
+ *  can't time out every width at once. */
+const SWEEP_SLICES = Array.from({ length: 3 }, (_, i) => SWEEP_WIDTHS.slice(i * 3, i * 3 + 3));
 
 for (const widths of SWEEP_SLICES) {
-  test(`section buttons share the brand row and keep their own declared typography at every width (#946, #967) — ${widths.join(", ")}`, async ({
+  test(`section buttons share the brand row and keep their own declared typography at every desktop width (#946, #967) — ${widths.join(", ")}`, async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -252,12 +250,6 @@ for (const widths of SWEEP_SLICES) {
         expect(glyph.x + glyph.width, `${name} chevron glyph inside at ${width}`).toBeLessThanOrEqual(cb.x + cb.width + 0.5);
         expect(c.hittable, `${name} chevron reachable at ${width}`).toBe(true);
       }
-      // The tile sizes are the measured ones for the band (#2626, shell-sections invariant).
-      if (width <= 800) {
-        expect(m.tiles, `tile and chevron at ${width}`).toEqual(
-          width <= 359 ? ["24px", "14px"] : width <= 440 ? ["26px", "16px"] : width <= 529 ? ["30px", "20px"] : ["38px", "24px"],
-        );
-      }
       // THE NAV'S OWN VALUES (#967). They were pinned to the mission Send's mono type (#944/#946);
       // that Send is now the session pane's Send, so the look is asserted as the values App.css
       // declares: --font-mono at --fs-micro (the NIGHTJAR type scale, #1531) and weight 400, 0.1em
@@ -287,8 +279,7 @@ for (const widths of SWEEP_SLICES) {
         expect(b.x + b.width, `${name} clear of the corner at ${width}`).toBeLessThanOrEqual(
           cluster.x,
         );
-        // The label is CLIPPED at ≤800px, never removed: the link keeps its name from its own text,
-        // with no `aria-label` standing in for it.
+        // The link keeps its name from its own text, with no `aria-label` standing in for it.
         expect(l.labelDisplay, `${name} label at ${width}`).not.toBeNull();
         expect(l.labelDisplay, `${name} label at ${width}`).not.toBe("none");
         expect(l.labelText?.trim(), `${name} label text at ${width}`).toBe(name);
@@ -324,17 +315,21 @@ test("ordinary buttons and section links glitch without losing hit areas (#946)"
   await selectMission(page, "Mission layout");
   await expect(page.getByTestId("console-title")).toHaveText("Mission layout");
   await page.getByTestId("composer-input").fill("Keep this draft");
+  // On a phone the sections are ONE switcher (#2756); the row's links and chevrons are desktop's.
+  const phone = isPhoneBar(page);
   const controls = [
     page.locator(".hud-topbar > .navToggle"),
     page.getByRole("button", { name: "Show full mission title" }),
     page.getByTestId("composer-send"),
-    barLink(page, "Sessions"),
-    // The split control's other half (#1069): both halves keep their whole hit area, including
-    // the seam between them.
-    page
-      .locator(".hud-topbar")
-      .getByRole("button", { name: "Sessions menu" }),
-    barLink(page, "HQ"),
+    ...(phone
+      ? [switcher(page)]
+      : [
+          barLink(page, "Sessions"),
+          // The split control's other half (#1069): both halves keep their whole hit area,
+          // including the seam between them.
+          page.locator(".hud-topbar").getByRole("button", { name: "Sessions menu" }),
+          barLink(page, "HQ"),
+        ]),
   ];
   for (const control of controls) {
     const result = await control.evaluate((el) => {
@@ -391,14 +386,12 @@ test("ordinary buttons and section links glitch without losing hit areas (#946)"
       }),
     ).toBe("none");
   }
-  await barLink(page, "Sessions").click();
-  await expect(
-    barLink(page, "Sessions"),
-  ).toHaveAttribute("aria-current", "page");
+  await goToSection(page, "sessions");
+  if (phone) await expect(switcher(page)).toHaveAttribute("aria-label", "Sections, current: Sessions");
+  else await expect(barLink(page, "Sessions")).toHaveAttribute("aria-current", "page");
   await openMissionsView(page);
-  await expect(
-    barLink(page, "HQ"),
-  ).toHaveAttribute("aria-current", "true");
+  if (phone) await expect(switcher(page)).toHaveAttribute("aria-label", "Sections, current: HQ");
+  else await expect(barLink(page, "HQ")).toHaveAttribute("aria-current", "true");
 });
 
 test("ambient and press feedback reach ordinary controls and respect reduced motion (#946)", async ({
@@ -420,16 +413,16 @@ test("ambient and press feedback reach ordinary controls and respect reduced mot
   await page.clock.fastForward(301);
   await expect(toggle).not.toHaveClass(/glitching/);
 
-  const missions = barLink(page, "HQ");
+  // On a phone the first control after the toggle is the section switcher (#2756; the logo is a
+  // link, not a glitch candidate); on the desktop row it is the first section, Dashboard.
+  const phone = isPhoneBar(page);
+  const missions = phone ? switcher(page) : barLink(page, "HQ");
   // The next ambient selection must skip a disabled ordinary button in the real DOM. With
-  // `Math.random` pinned to 0 it takes the first candidate after the toggle — the first section in
-  // the row, which is Ask since #1069.
+  // `Math.random` pinned to 0 it takes the first candidate after the toggle.
   await toggle.evaluate((el) => ((el as HTMLButtonElement).disabled = true));
   await page.clock.fastForward(7001);
   await expect(toggle).not.toHaveClass(/glitching/);
-  await expect(
-    barLink(page, "Dashboard"),
-  ).toHaveClass(/glitching/);
+  await expect(phone ? switcher(page) : barLink(page, "Dashboard")).toHaveClass(/glitching/);
   await page.clock.fastForward(301);
   await toggle.evaluate((el) => ((el as HTMLButtonElement).disabled = false));
   // A modal's inert background cannot be an ambient candidate.
@@ -449,7 +442,12 @@ test("ambient and press feedback reach ordinary controls and respect reduced mot
     await missions.evaluate((el) => getComputedStyle(el).animationName),
   ).toBe("hud-btn-glitch");
   await page.mouse.up();
-  await expect(missions).toHaveAttribute("aria-current", "page");
+  if (phone) {
+    // The switcher opens its sheet rather than navigating.
+    await expect(missions).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(missions).toHaveAttribute("aria-expanded", "false");
+  } else await expect(missions).toHaveAttribute("aria-current", "page");
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.clock.fastForward(7001);
@@ -522,18 +520,19 @@ test("sections restore mission search in both navigation directions", async ({
   await setupSections(page);
   await mockRoster(page); // the manifest-generated roster (#853 P4)
   await page.goto("/mission");
-  await expect(
-    barLink(page, "Sessions"),
-  ).toBeVisible();
-  await expect(
-    barLink(page, "HQ"),
-  ).toHaveAttribute("aria-current", "true");
+  // One switcher on a phone (#2756), the labelled row on desktop.
+  const phone = isPhoneBar(page);
+  if (phone) await expect(switcher(page)).toHaveAttribute("aria-label", "Sections, current: HQ");
+  else {
+    await expect(barLink(page, "Sessions")).toBeVisible();
+    await expect(barLink(page, "HQ")).toHaveAttribute("aria-current", "true");
+  }
   await openMissionRail(page);
   await page.getByRole("searchbox", { name: "Search missions" }).fill("layout");
   await expect(page.getByTestId("rail-mission")).toHaveCount(1);
   if (await page.getByRole("dialog").count())
     await page.keyboard.press("Escape");
-  await barLink(page, "Sessions").click();
+  await goToSection(page, "sessions");
   const openSessions = page.getByRole("button", {
     name: "Open session list",
     exact: true,
@@ -562,9 +561,8 @@ test("sections restore mission search in both navigation directions", async ({
   ).toHaveValue("session query");
   await openMissionsView(page);
   await page.goBack();
-  await expect(
-    barLink(page, "Sessions"),
-  ).toHaveAttribute("aria-current", "page");
+  if (phone) await expect(switcher(page)).toHaveAttribute("aria-label", "Sections, current: Sessions");
+  else await expect(barLink(page, "Sessions")).toHaveAttribute("aria-current", "page");
   if (isMobile) {
     await openSessions.click();
     await page.getByRole("dialog").waitFor({ state: "visible" });

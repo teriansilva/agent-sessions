@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openSettingsFromMenu } from "./settingsNav";
 import { NEW_SESSION_PATH } from "../src/lib/routes";
 import { TOUCH_FLOOR } from "./touchTarget";
+import { goToSection } from "./sectionNav";
 
 // Real-browser checks for TEMPLATES — the instruction-template gallery + editor (#905 P2).
 // Runs on desktop AND mobile: the one-column reflow, the bottom-sheet confirm and the 44px
@@ -140,14 +141,9 @@ async function mockTemplates(page: Page, templates: Tpl[]) {
 
 async function openGalleryFromTheShell(page: Page) {
   await page.goto(NEW_SESSION_PATH);
-  // #1058: all five sections ride the top bar at EVERY width — icon-only below 640px — so there
-  // is no drawer hop on mobile any more. Scoped to the bar's nav because the drawer renders the
-  // same five links, and on a phone with the drawer open both are in the accessibility tree.
-  await page
-    .getByRole("navigation", { name: "Main sections" })
-    // The Library section's label goes to Templates, its first entry (#1294).
-    .getByRole("link", { name: "Library", exact: true })
-    .click();
+  // The Library section's own link goes to Templates, its first entry (#1294): the bar's row
+  // above 800px, the switcher sheet's Library row on a phone (#2756).
+  await goToSection(page, "library");
   await expect(page).toHaveURL(/\/templates$/);
 }
 

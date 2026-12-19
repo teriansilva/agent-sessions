@@ -2,7 +2,7 @@
  *  adopted folders, adopt one more) and archive / delete. The same calls Settings → Projects' row
  *  made (#361, #448, #615, #1187); the controls are NIGHTJAR's (`Field`, `Switch`, plates). */
 import { Archive, ArchiveRestore, Plus, Star, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useConfigRefresh } from "../../app/config";
 import { FolderPickerModal } from "../../components/FolderPickerModal";
@@ -13,9 +13,11 @@ import { ConfirmDialog } from "../../components/templates/ConfirmDialog";
 import action from "../../components/ui/actionButton.module.css";
 import { api, ApiError } from "../../lib/api";
 import { shortCwd } from "../../lib/format";
+import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import { PROJECTS_PATH } from "../../lib/routes";
-import type { Folder, ProjectArchiveReport, ProjectEntity } from "../../types/api";
+import type { ProjectArchiveReport } from "../../types/api";
 import { BulkReport } from "./ProjectBits";
+import { useDiscoveredFolders, type ProjectRoster } from "./projectsData";
 import styles from "./projects.module.css";
 
 function errMessage(e: unknown, fallback: string): string {
@@ -29,11 +31,11 @@ type Patch = { name?: string; color?: string; folders?: string[]; default_folder
 export function ProjectGeneral({
   entity,
   starred,
-  onChanged,
+  roster,
 }: {
-  entity: ProjectEntity;
+  entity: ProjectPickerEntity;
   starred: boolean;
-  onChanged: () => Promise<unknown>;
+  roster: ProjectRoster;
 }) {
   const navigate = useNavigate();
   const refreshConfig = useConfigRefresh();
@@ -42,8 +44,9 @@ export function ProjectGeneral({
   const [name, setName] = useState(entity.name);
   const [syncedName, setSyncedName] = useState(entity.name);
   if (entity.name !== syncedName) {
+    // The counted list can arrive after editing started on the initial project details.
+    if (name === syncedName || name.trim() === entity.name) setName(entity.name);
     setSyncedName(entity.name);
-    setName(entity.name);
   }
   // Default project (#615 Phase 2): optimistic with rollback, then a config refresh — New session
   // reads it from the shared config. Switching it off clears the preference (the first project is
@@ -54,40 +57,29 @@ export function ProjectGeneral({
     setSyncedStarred(starred);
     setIsDefault(starred);
   }
-  const [folders, setFolders] = useState<Folder[]>([]);
-  const [others, setOthers] = useState<ProjectEntity[]>([]);
   const [folderSel, setFolderSel] = useState("");
   const [picking, setPicking] = useState<HTMLElement | null>(null);
   const [report, setReport] = useState<ProjectArchiveReport | null>(null);
   const [confirming, setConfirming] = useState<HTMLElement | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  useEffect(() => {
-    let alive = true;
-    // Unfiltered: curation offers every discovered dir. A folder belongs to at most one project
-    // (server-enforced 409), so only folders adopted NOWHERE — archived projects included — are
-    // offered.
-    api
-      .folders()
-      .then((d) => alive && setFolders(d.folders))
-      .catch(() => {});
-    api
-      .projectEntities({ includeArchived: true })
-      .then((d) => alive && setOthers(d.projects))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [entity.folders]);
-  const adopted = new Set([...others.flatMap((e) => e.folders), ...entity.folders]);
-  const adoptable = folders.map((f) => f.cwd).filter((c) => !adopted.has(c));
+  const sessions = roster.counts?.get(entity.id);
+  const archiveImpact = sessions === undefined
+    ? `Archives ${entity.name} and its sessions.`
+    : `Archives ${entity.name} and its ${sessions} session${sessions === 1 ? "" : "s"}.`;
+  // Only re-read discovery if the adopted paths change. The roster includes archived owners.
+  const folders = useDiscoveredFolders(JSON.stringify(entity.folders));
+  const adoptable = useMemo(() => {
+    const adopted = new Set(roster.data?.flatMap((e) => e.folders));
+    return (folders.data ?? []).map((f) => f.cwd).filter((c) => !adopted.has(c));
+  }, [folders.data, roster.data]);
 
   const patch = async (body: Patch) => {
     setBusy(true);
     setError(null);
     try {
       await api.patchProject(entity.id, body);
-      await onChanged();
+      await roster.reload();
       return true;
     } catch (e) {
       setError(errMessage(e, "Couldn’t update the project."));
@@ -121,7 +113,7 @@ export function ProjectGeneral({
     setBusy(true);
     try {
       setReport(archive ? await api.archiveProject(entity.id) : await api.unarchiveProject(entity.id));
-      await onChanged();
+      await roster.reload();
     } catch (e) {
       setError(errMessage(e, "Couldn’t update the project."));
     } finally {
@@ -150,7 +142,12 @@ export function ProjectGeneral({
         </p>
       )}
       {report && (
-        <BulkReport report={report} onRetry={() => void runBulk(report.archived)} onDismiss={() => setReport(null)} />
+        <BulkReport
+          report={report}
+          onRetry={() => void runBulk(report.archived)}
+          retryDisabled={busy || (report.archived && sessions === undefined)}
+          onDismiss={() => setReport(null)}
+        />
       )}
       <div className={styles.cols}>
         <Panel tone="quiet" className={styles.panel} aria-labelledby="identity-h">
@@ -287,7 +284,7 @@ export function ProjectGeneral({
               <button
                 type="button"
                 className={`${action.ghost} ${styles.alignEnd}`}
-                disabled={busy || !folderSel}
+                disabled={busy || !adoptable.includes(folderSel)}
                 onClick={() =>
                   void patch({ folders: [...entity.folders, folderSel] }).then((ok) => ok && setFolderSel(""))
                 }
@@ -309,15 +306,20 @@ export function ProjectGeneral({
           <div>
             <p className={styles.setTitle}>{entity.archived ? "Unarchive project" : "Archive project"}</p>
             <p className={styles.text}>
-              {entity.archived
-                ? `Brings ${entity.name} and its sessions back.`
-                : `Archives ${entity.name} and its ${entity.session_count} session${entity.session_count === 1 ? "" : "s"}. Session files stay on disk; Unarchive brings both back.`}
+              {entity.archived ? `Brings ${entity.name} and its sessions back.` : (
+                <>
+                  {archiveImpact} Session files stay on disk. Unarchive brings both back.
+                  {sessions === undefined && (roster.error
+                    ? " Retry the session count before archiving."
+                    : " Wait for the session count before archiving.")}
+                </>
+              )}
             </p>
           </div>
           <button
             type="button"
             className={action.ghost}
-            disabled={busy}
+            disabled={busy || (!entity.archived && sessions === undefined)}
             aria-label={`${entity.archived ? "Unarchive" : "Archive"} project ${entity.name}`}
             onClick={() => void runBulk(!entity.archived)}
           >

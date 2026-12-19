@@ -19,8 +19,11 @@
 import { useState } from "react";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 
+import { useBrand } from "../../app/brand";
 import { useConfig, useConfigRefresh } from "../../app/config";
 import { ApiError, api } from "../../lib/api";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import type { Workflow, WorkflowDefinitions, WorkflowNeed } from "../../types/workflows";
 import { FolderPickerModal } from "../FolderPickerModal";
 import auto from "../automations/automations.module.css";
@@ -40,6 +43,8 @@ function Needs({
   onAgents: () => void;
   onFixed: () => void;
 }) {
+  const t = useT();
+  const product = useBrand();
   const refreshConfig = useConfigRefresh();
   const config = useConfig();
   const [busy, setBusy] = useState(false);
@@ -59,7 +64,7 @@ function Needs({
       onFixed();
     } catch (e) {
       setError(
-        e instanceof ApiError && e.message ? e.message : "Couldn’t set the projects folder.",
+        e instanceof ApiError && e.message ? e.message : t("onboarding.workflow.rootFailed"),
       );
     } finally {
       setBusy(false);
@@ -78,9 +83,10 @@ function Needs({
           <strong>{n.title}</strong>
           {n.code === "project_root" ? (
             <span>
-              Workflows keep their files in a projects folder. BattleLab can make{" "}
-              <code>~/{DEFAULT_PROJECTS_FOLDER}</code> and use it. From then on the session list
-              shows sessions from that folder and from your projects.
+              {rich(
+                t("onboarding.workflow.rootNeed", { product: product.name, folder: DEFAULT_PROJECTS_FOLDER }),
+                [(s) => <code>{s}</code>],
+              )}
             </span>
           ) : (
             <span>{n.detail}</span>
@@ -93,7 +99,7 @@ function Needs({
                 onClick={onAgents}
                 data-testid="setup-workflow-agents"
               >
-                <ArrowLeft size={14} aria-hidden="true" /> Back to Agents
+                <ArrowLeft size={14} aria-hidden="true" /> {t("onboarding.workflow.backToAgents")}
               </button>
             </div>
           )}
@@ -106,7 +112,9 @@ function Needs({
                 disabled={busy}
                 data-testid="setup-workflow-make-folder"
               >
-                {busy ? "Setting up…" : `Create ~/${DEFAULT_PROJECTS_FOLDER}`}
+                {busy
+                  ? t("onboarding.workflow.settingUp")
+                  : t("onboarding.workflow.createFolder", { folder: DEFAULT_PROJECTS_FOLDER })}
               </button>
               <button
                 type="button"
@@ -115,7 +123,7 @@ function Needs({
                 disabled={busy}
                 data-testid="setup-workflow-choose-folder"
               >
-                Choose a folder…
+                {t("onboarding.workflow.chooseFolder")}
               </button>
             </div>
           )}
@@ -128,7 +136,7 @@ function Needs({
       ))}
       {picking !== false && (
         <FolderPickerModal
-          title="Choose your projects folder"
+          title={t("onboarding.workflow.pickerTitle")}
           aboveDialog
           onPick={(p) => {
             setPicking(false);
@@ -155,6 +163,7 @@ export function FirstWorkflowStep({
   onFinish: () => void;
   onInstalled: (wf: Workflow) => void;
 }) {
+  const t = useT();
   const { data, error, loading, reload } = useRead<WorkflowDefinitions>(
     "definitions",
     // A first workflow is one that needs nothing set up before it: a mission item needs a
@@ -163,7 +172,7 @@ export function FirstWorkflowStep({
       api
         .workflowDefinitions()
         .then((d) => ({ ...d, definitions: d.definitions.filter((x) => !x.mission) })),
-    "Couldn’t read the workflows.",
+    t("onboarding.workflow.readFailed"),
   );
   const [pickedId, setPickedId] = useState<string | null>(null);
   const picked = data?.definitions.find((d) => d.id === pickedId) ?? null;
@@ -192,7 +201,7 @@ export function FirstWorkflowStep({
         onClick={onFinish}
         data-testid="setup-workflow-finish"
       >
-        Finish without a workflow
+        {t("onboarding.workflow.finish")}
       </button>
       <span className={styles.grow} />
       <button
@@ -200,7 +209,7 @@ export function FirstWorkflowStep({
         className={styles.btn}
         onClick={picked ? () => setPickedId(null) : onBack}
       >
-        <ArrowLeft size={14} /> {picked ? "Other workflows" : "Back"}
+        <ArrowLeft size={14} /> {picked ? t("onboarding.workflow.others") : t("onboarding.common.back")}
       </button>
       {needs.length > 0 && (
         <button
@@ -210,7 +219,8 @@ export function FirstWorkflowStep({
           disabled={loading}
           data-testid="setup-workflow-recheck"
         >
-          <RefreshCw size={14} aria-hidden="true" /> {loading ? "Checking…" : "Check again"}
+          <RefreshCw size={14} aria-hidden="true" />{" "}
+          {loading ? t("onboarding.workflow.checking") : t("onboarding.workflow.checkAgain")}
         </button>
       )}
     </div>
@@ -225,14 +235,12 @@ export function FirstWorkflowStep({
           role="alert"
           data-testid="setup-workflow-error"
         >
-          <strong>Couldn’t load the workflows</strong>
-          <span>
-            {error}. Nothing was changed. You can finish setup and add a workflow later under
-            Workflows.
-          </span>
+          <strong>{t("onboarding.workflow.loadFailed")}</strong>
+          <span>{t("onboarding.workflow.loadFailedBody", { error })}</span>
           <div className={auto.noticeRow}>
             <button type="button" className={auto.ghost} onClick={reload} disabled={loading}>
-              <RefreshCw size={14} aria-hidden="true" /> {loading ? "Retrying…" : "Retry"}
+              <RefreshCw size={14} aria-hidden="true" />{" "}
+              {loading ? t("onboarding.workflow.retrying") : t("onboarding.workflow.retry")}
             </button>
           </div>
         </div>
@@ -243,7 +251,7 @@ export function FirstWorkflowStep({
     body = (
       <>
         <p className={styles.copy} role="status" data-testid="setup-workflow-loading">
-          Loading the workflows…
+          {t("onboarding.workflow.loading")}
         </p>
         {foot}
       </>
@@ -252,8 +260,7 @@ export function FirstWorkflowStep({
     body = (
       <>
         <p className={styles.copy} data-testid="setup-workflow-none">
-          This build has no workflows to add. Finish setup; Workflows lists them when
-          there are some.
+          {t("onboarding.workflow.none")}
         </p>
         {foot}
       </>
@@ -262,8 +269,9 @@ export function FirstWorkflowStep({
     body = (
       <>
         <p className={styles.copy}>
-          {needs.length === 1 ? "One thing is" : `${needs.length} things are`} missing before
-          {picked ? " this workflow" : " a workflow"} can run. Nothing was changed.
+          {picked
+            ? t("onboarding.workflow.missingThis", { count: needs.length })
+            : t("onboarding.workflow.missingAny", { count: needs.length })}
         </p>
         {fixes(needs)}
         {error && (
@@ -273,8 +281,8 @@ export function FirstWorkflowStep({
             role="alert"
             data-testid="setup-workflow-recheck-error"
           >
-            <strong>Couldn’t check again</strong>
-            <span>{error}. What is shown is the last answer; it may be out of date.</span>
+            <strong>{t("onboarding.workflow.recheckFailed")}</strong>
+            <span>{t("onboarding.workflow.recheckFailedBody", { error })}</span>
           </div>
         )}
         {foot}
@@ -288,7 +296,7 @@ export function FirstWorkflowStep({
           defn={picked}
           engines={data.engines}
           onBack={() => setPickedId(null)}
-          backLabel="Other workflows"
+          backLabel={t("onboarding.workflow.others")}
           onInstalled={onInstalled}
           renderNeeds={fixes}
           requestScope="first-run"
@@ -300,7 +308,7 @@ export function FirstWorkflowStep({
             onClick={onFinish}
             data-testid="setup-workflow-finish"
           >
-            Finish without a workflow
+            {t("onboarding.workflow.finish")}
           </button>
         </p>
       </div>
@@ -315,12 +323,8 @@ export function FirstWorkflowStep({
 
   return (
     <div className={styles.stepPane} data-testid="setup-workflow-step">
-      <h2 className={styles.h2}>{picked ? picked.title : "Your first workflow"}</h2>
-      <p className={styles.desc}>
-        {picked
-          ? picked.summary
-          : "A workflow does one job for you on a schedule. Pick one, answer a few questions, and see a first result."}
-      </p>
+      <h2 className={styles.h2}>{picked ? picked.title : t("onboarding.workflow.title")}</h2>
+      <p className={styles.desc}>{picked ? picked.summary : t("onboarding.workflow.desc")}</p>
       <div className={styles.stepBody}>{body}</div>
     </div>
   );

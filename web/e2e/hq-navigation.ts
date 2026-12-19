@@ -1,9 +1,12 @@
 import { expect, type Page } from "@playwright/test";
 
-/** Use the shell's HQ menu, so a Missions round trip exercises client-side navigation. */
+import { openSectionMenu, subEntry } from "./sectionNav";
+
+/** Use the shell's HQ menu (a phone: the switcher's sheet, #2756), so a Missions round trip
+ *  exercises client-side navigation. */
 export async function openMissionsView(page: Page) {
-  await page.locator(".hud-topbar").getByRole("button", { name: "HQ menu" }).click();
-  const link = page.getByRole("menu", { name: "HQ menu" }).getByRole("menuitem", { name: "Missions", exact: true });
+  const panel = await openSectionMenu(page, "mission");
+  const link = subEntry(panel, page, "mission", "missions");
   await expect(link).toHaveAttribute("href", "/mission");
   await link.click();
 }

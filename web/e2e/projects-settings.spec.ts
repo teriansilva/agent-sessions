@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { projectPicker, launchFolder } from "./newSessionForm";
 import { MCP_PATH, MEMORY_PATH, NEW_SESSION_PATH, PROJECTS_PATH, mcpServerPath, projectPath } from "../src/lib/routes";
 import { TOUCH_FLOOR } from "./touchTarget";
+import { openSectionMenu, sectionLink, subEntry } from "./sectionNav";
 
 // Real-browser check of HQ → Projects (#2143; it was Settings → Projects, #361/#448): the index (one
 // row = one link), a project's General tab (default folder, colour, default project, archive), the
@@ -218,17 +219,18 @@ test.describe("HQ → Projects (#2143; was Settings → Projects, #361/#448)", (
   test("the HQ sub-menu reaches Projects (a sheet on a phone); its items keep the touch floor", async ({ page, isMobile }) => {
     await projectsRoute(page, [SAMPLEPROJECT]);
     await page.goto("/mission");
-    await page.locator(".hud-topbar").getByRole("button", { name: "HQ menu" }).click();
-    const panel = page.getByTestId("section-menu-mission-panel");
+    // The HQ sub-menu on the desktop, the switcher's "Go to" sheet on a phone (#2756).
+    const panel = await openSectionMenu(page, "mission");
     if (isMobile) await expect(panel).toHaveAttribute("data-sheet", "");
-    const item = page.getByRole("menu", { name: "HQ menu" }).getByRole("menuitem", { name: "Projects", exact: true });
+    const item = subEntry(panel, page, "mission", "projects");
+    await expect(item).toHaveAccessibleName("Projects");
     await expect(item).toHaveAttribute("href", PROJECTS_PATH);
     if (isMobile) expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
     await item.click();
     await expect(page).toHaveURL(/\/projects$/);
     await expect(page.getByTestId("projects-index")).toBeVisible();
     // HQ stays the lit section on a page outside `/hq`.
-    await expect(page.locator(".hud-topbar").getByRole("link", { name: /HQ/ }).first()).toHaveAttribute("aria-current", /page|true/);
+    await expect(await sectionLink(page, "mission")).toHaveAttribute("aria-current", /page|true/);
   });
 
   test("the old Settings URL lands on HQ → Projects, and Settings no longer lists Projects", async ({ page }) => {
@@ -511,4 +513,40 @@ test.describe("MCP servers on the project page (#2163 P2)", () => {
     await expect(page.getByText("No MCP server is enabled for this project.")).toBeVisible();
     await expect(failed).toHaveCount(0);
   });
+});
+
+test("project links and detail are usable before counts finish, without losing edits (#2750)", async ({ page }) => {
+  await mockCommon(page);
+  await mockMemory(page);
+  const calls: string[] = [];
+  let release!: () => void;
+  const counted = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\/api\/projects(\?.*)?$/, async (r) => {
+    const params = new URL(r.request().url()).searchParams;
+    const lite = params.get("counts") === "0";
+    calls.push(lite ? "lite" : "counted");
+    if (!lite) await counted;
+    const entity: Partial<Entity> = { ...SAMPLEPROJECT };
+    if (lite) delete entity.session_count;
+    await r.fulfill({ json: { projects: [entity] } });
+  });
+
+  try {
+    await page.goto(PROJECTS_PATH);
+    const link = page.getByRole("link", { name: /SampleProject/ });
+    await expect(link).toBeVisible({ timeout: 5000 });
+    await expect.poll(() => [...calls].sort()).toEqual(["counted", "lite"]);
+    await link.click();
+    const name = page.getByRole("textbox", { name: "Project name for SampleProject" });
+    await expect(name).toBeVisible({ timeout: 5000 });
+    await name.fill("Unfinished rename");
+    await expect(page.getByText("0 sessions", { exact: true })).toHaveCount(0);
+    await expect.poll(() => [...calls].sort()).toEqual(["counted", "counted", "lite", "lite"]);
+    release();
+    await expect(page.getByText("2 sessions", { exact: true })).toBeVisible();
+    await expect(name).toHaveValue("Unfinished rename");
+    expect(calls).toHaveLength(4);
+  } finally {
+    release();
+  }
 });

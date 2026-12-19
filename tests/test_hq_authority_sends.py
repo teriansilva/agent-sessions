@@ -104,7 +104,7 @@ def test_under_ask_a_message_stays_a_card_and_nothing_is_sent(world, monkeypatch
     _messenger("telegram")
     _set("standard")
     cid, result = _message_turn(app, monkeypatch)
-    assert "ran" not in result and tg.sent == []
+    assert result["ran"] is False and "starts or sends" in result["why_not"] and tg.sent == []
     (card,) = [p for t in app.get(cid)["turns"] for p in t["proposals"]]
     assert card["state"] == "pending" and card["can_send"]
 
@@ -219,7 +219,8 @@ def test_an_external_scope_run_now_stays_a_card_under_starts_act(
     aid = _stored(enabled=True)
     _set(**STARTS)
     cid, script = _run_now(live, ai, aid)
-    assert "ran" not in json.loads(script.tool_results(2)[-1]["content"])
+    got = json.loads(script.tool_results(2)[-1]["content"])
+    assert got["ran"] is False and "external calls" in got["why_not"]
     (card,) = _cards(live, cid)
     assert card["state"] == "pending" and runs == []
 
@@ -441,7 +442,8 @@ def test_a_relay_into_a_terminal_session_stays_a_card(live, ai, mission):
     mission["state"]["api"] = False
     _set(**STARTS)
     cid, script = _relay(live, ai, mission["id"])
-    assert "ran" not in json.loads(script.tool_results(3)[-1]["content"])
+    got = json.loads(script.tool_results(3)[-1]["content"])
+    assert got["ran"] is False and "terminal" in got["why_not"]
     assert _cards(live, cid)[0]["state"] == "pending"
     assert mission["state"]["delivered"] == []
 

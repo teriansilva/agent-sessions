@@ -64,6 +64,30 @@ TAINT_GATED = frozenset(CLASSES) - {"reversible"}
 UNTRUSTED_SWITCHES = ("starts", "destructive", "runs_commands")
 #: Why a gated class asks first in a tainted conversation (D4), said on the card and to HQ.
 TAINT_REASON = "HQ read text from a session or connector in this conversation, so this asks first"
+#: Each class in the words a card uses to say why it asks first (the Settings rows' own names).
+CLASS_WORDS = {
+    "reversible": "reversible changes",
+    "starts": "starts or sends",
+    "destructive": "destructive changes",
+    "external": "external calls",
+    "widens": "changes that widen access",
+    "runs_commands": "running commands",
+}
+#: The modes (#2494 N1–N7, #2768). ``console``: HQ does everything directly, like a console
+#: agent: every class acts, the D4 card rule and the per-turn caps do not apply, and the
+#: always-a-card entries act too (`ask_orchestrator._act_refusal`). ``advanced``: the presets and
+#: the per-class grid below, exactly as before. The one hard limit holds in both: HQ can never
+#: write this block (`routes/hq_authority.py` refuses every in-process request).
+CONSOLE, ADVANCED = "console", "advanced"
+MODES = (CONSOLE, ADVANCED)
+#: What an absent block, or one stored before the mode existed, reads as. ``advanced`` keeps an
+#: upgrade on Ask first (D1) until the Commander's own approval of N7 makes console the default.
+DEFAULT_MODE = ADVANCED
+#: Console mode is a broad grant (every class acts, no D4 card, unattended terminal starts). It
+#: needs the Commander's OWN approving comment on #2494 (N1–N7, comment 163551). Until a release
+#: records it here, console mode can't be chosen and a stored ``console`` reads ``advanced``: the
+#: grant stays off.
+CONSOLE_APPROVED = False
 #: Presets set the classes together; any other mix reads as "custom". D10 (#2404): runs commands
 #: asks under Ask first and Standard and acts under Full control. A block stored before B3 has no
 #: runs_commands value, which reads ask: an upgraded Full control reads Custom until the Commander
@@ -266,6 +290,15 @@ def _coerce_untrusted(raw: object) -> dict[str, bool]:
     return {c: isinstance(stored, dict) and stored.get(c) is True for c in UNTRUSTED_SWITCHES}
 
 
+def _coerce_mode(raw: object) -> str:
+    """The mode (#2768): a stored ``console`` or ``advanced``; absent reads `DEFAULT_MODE`; any
+    other value reads ``advanced`` (fail closed: the grid, Ask first unless it says otherwise)."""
+    stored = raw.get("mode") if isinstance(raw, dict) else None
+    if stored is None:
+        return DEFAULT_MODE
+    return stored if stored in MODES else ADVANCED
+
+
 def preset_of(classes: dict[str, str]) -> str:
     for name, values in PRESETS.items():
         if all(classes.get(c) == v for c, v in values.items()):
@@ -281,6 +314,8 @@ class Snapshot:
     classes: tuple[tuple[str, str], ...]
     #: The D4 switches then (#2391): ``(class, on)``. Off unless stored ``true``.
     untrusted: tuple[tuple[str, bool], ...] = ()
+    #: The mode then (#2768): ``console`` or ``advanced``.
+    mode: str = ADVANCED
 
     def setting(self, klass: str) -> str:
         return dict(self.classes).get(klass, ASK)
@@ -290,7 +325,11 @@ class Snapshot:
 
     @property
     def preset(self) -> str:
-        return preset_of(dict(self.classes))
+        return CONSOLE if self.console else preset_of(dict(self.classes))
+
+    @property
+    def console(self) -> bool:
+        return self.mode == CONSOLE and self.revision >= 0 and CONSOLE_APPROVED
 
 
 def snapshot(path: Path | None = None) -> Snapshot:
@@ -299,19 +338,33 @@ def snapshot(path: Path | None = None) -> Snapshot:
         raw = prefs.read_block(KEY, path)
         classes, revision = _coerce(raw)
         untrusted = _coerce_untrusted(raw)
+        mode = _coerce_mode(raw)
     except Exception:  # noqa: BLE001 — fail closed: nothing acts
         classes, revision = {c: ASK for c in CLASSES}, -1
         untrusted = {c: False for c in UNTRUSTED_SWITCHES}
-    return Snapshot(revision, tuple(classes.items()), tuple(untrusted.items()))
+        mode = ADVANCED
+    return Snapshot(revision, tuple(classes.items()), tuple(untrusted.items()), mode)
 
 
 def acts(snap: Snapshot, klass: str) -> bool:
-    """Whether ``klass`` acts under ``snap`` in this version."""
+    """Whether ``klass`` acts under ``snap`` in this version. In console mode every class does
+    (#2768 N1); an unknown class never does."""
+    if snap.console:
+        return klass in CLASSES
     return klass in ACTABLE and snap.setting(klass) == ACT and snap.revision >= 0
 
 
+def any_acts(snap: Snapshot) -> bool:
+    """Whether any class acts under ``snap``: under Ask first every card is a card, and says
+    nothing about why."""
+    return any(acts(snap, c) for c in CLASSES)
+
+
 def taint_blocks(snap: Snapshot, klass: str, tainted: bool) -> bool:
-    """D4 (#2391): whether a tainted turn keeps ``klass`` on a card under ``snap``."""
+    """D4 (#2391): whether a tainted turn keeps ``klass`` on a card under ``snap``. Never in
+    console mode (#2768 N7: no D4 card rule there)."""
+    if snap.console:
+        return False
     return bool(tainted) and klass in TAINT_GATED and not snap.after_untrusted(klass)
 
 
@@ -321,6 +374,11 @@ def view(path: Path | None = None) -> dict:
     return {
         "classes": classes,
         "preset": preset_of(classes),
+        # #2768: console (HQ does everything directly) or advanced (the presets and the grid).
+        "mode": CONSOLE if snap.console else ADVANCED,
+        "default_mode": DEFAULT_MODE,
+        # Whether console mode can be chosen on this install yet (`CONSOLE_APPROVED`).
+        "console_available": CONSOLE_APPROVED,
         "revision": max(snap.revision, 0),
         "actable": [c for c in CLASSES if c in ACTABLE],
         "risky": [c for c in CLASSES if c in RISKY],
@@ -343,20 +401,29 @@ def _shell_state() -> dict:
 
 
 def update(body: object, path: Path | None = None) -> dict:
-    """Apply the Commander's write: ``{"revision", "preset"}``, ``{"revision", "classes"}`` or
-    ``{"revision", "untrusted": {<class>: bool}}`` (D4, #2391), compare-and-set on the revision
-    under the prefs lock. A preset sets the classes only; it never turns a D4 switch on or off.
-    Raises :class:`AuthorityError`."""
-    if not isinstance(body, dict) or set(body) - {"revision", "preset", "classes", "untrusted"}:
-        raise AuthorityError(422, "send revision with preset, classes or untrusted")
+    """Apply the Commander's write: ``{"revision", "preset"}``, ``{"revision", "classes"}``,
+    ``{"revision", "untrusted": {<class>: bool}}`` (D4, #2391) or ``{"revision", "mode"}``
+    (#2768), compare-and-set on the revision under the prefs lock. A preset sets the classes
+    only; it never turns a D4 switch on or off, and neither changes the mode. Raises
+    :class:`AuthorityError`."""
+    keys = ("preset", "classes", "untrusted", "mode")
+    if not isinstance(body, dict) or set(body) - {"revision", *keys}:
+        raise AuthorityError(422, "send revision with preset, classes, untrusted or mode")
     rev = body.get("revision")
     if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
         raise AuthorityError(422, "revision must be the revision you read")
-    if sum(k in body for k in ("preset", "classes", "untrusted")) != 1:
-        raise AuthorityError(422, "send one of preset, classes or untrusted")
+    if sum(k in body for k in keys) != 1:
+        raise AuthorityError(422, "send one of preset, classes, untrusted or mode")
     switches: dict[str, bool] = {}
     patch: dict[str, str] = {}
-    if "untrusted" in body:
+    mode: str | None = None
+    if "mode" in body:
+        if body["mode"] not in MODES:
+            raise AuthorityError(422, "mode must be console or advanced")
+        if body["mode"] == CONSOLE and not CONSOLE_APPROVED:
+            raise AuthorityError(422, "HQ does it is not available on this install yet")
+        mode = body["mode"]
+    elif "untrusted" in body:
         raw = body["untrusted"]
         if (
             not isinstance(raw, dict)
@@ -392,7 +459,11 @@ def update(body: object, path: Path | None = None) -> dict:
         untrusted = _coerce_untrusted(cur)
         classes.update(patch)
         untrusted.update(switches)
-        return {"classes": classes, "untrusted": untrusted, "revision": revision + 1}
+        out = {"classes": classes, "untrusted": untrusted, "revision": revision + 1}
+        kept = mode if mode is not None else (cur.get("mode") if isinstance(cur, dict) else None)
+        if kept in MODES:
+            out["mode"] = kept  # a stored choice stays; none stored keeps following the default
+        return out
 
     prefs.mutate_block(KEY, merge, path)
     if stale["v"]:

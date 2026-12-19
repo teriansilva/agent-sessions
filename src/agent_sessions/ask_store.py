@@ -139,9 +139,33 @@ RECORD_TYPES = frozenset(
     {
         "conversation", "user", "assistant", "tool", "status", "question", "proposal", "update",
         "steps_more", "screen", "interjection", "heard", "heard_link", "said", "counts",
-        "summary", "subagent",
+        "summary", "subagent", "batch",
     }
 )  # fmt: skip
+
+# One report back per batch of work HQ handed to sessions (#2727, epic #2494 P3, `hq_batches`):
+# closed words and server ids, plus each session's OWN words (its report or the start of its last
+# reply), guarded like any stored text and shown labelled as the session's, never as HQ's.
+#: A member's state when its batch reported. `working`: still at it when the batch's time ran out.
+BATCH_STATES = frozenset(
+    {"done", "finished", "asks", "blocked", "needs_you", "failed", "stopped", "unconfirmed",
+     "ended", "working"}
+)  # fmt: skip
+#: Why a batch reported: every member settled, or its time bound ran out first.
+BATCH_REASONS = frozenset({"all", "deadline"})
+BATCH_MEMBERS_MAX = 10
+BATCH_SAID_MAX = 280
+BATCH_QUESTION_MAX = 280
+BATCH_OPTION_MAX = 80
+BATCH_OPTIONS_MAX = 4
+#: A report id (`agent_reports.file`: 8 random bytes, hex).
+_REPORT_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+#: How the work reached a member (`hq_batches`): a start card, a drive send, a nudge.
+BATCH_VIAS = frozenset({"start", "send", "nudge"})
+#: Open batches one conversation keeps, members each, and card or action ids remembered as
+#: already batched (the oldest are forgotten first: discovery ignores anything that old anyway).
+BATCHES_OPEN_MAX = 8
+BATCH_SEEN_MAX = 600
 
 # HQ's subagents (#2398, epic #2070 B2): one record per change of a spawn handle's outcome, the
 # step record of the task that spawned it. A reader folds them by (turn id, handle), the newest
@@ -833,6 +857,8 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
         out["title"] = text(rec.get("title"), TITLE_MAX)
         out["agent"] = text(rec.get("agent"), TITLE_MAX)
         out["reason"] = text(rec.get("reason") or "", DETAIL_MAX)
+    elif kind == "batch":
+        _admit_batch(rec, out, text)
     elif kind == "steps_more":
         # The steps a turn ran past its stored ones (#2076): numbers and tool names only.
         out["turn_id"] = _turn_id(rec)
@@ -926,6 +952,141 @@ def append_summary(cid: str, rec: dict) -> dict | None:
         finally:
             os.close(fd)
     return admitted
+
+
+def _finite_ts(value: object, what: str) -> float:
+    if (
+        not isinstance(value, int | float)
+        or isinstance(value, bool)
+        or value != value
+        or not 0 <= value < 2**53
+    ):
+        raise ValueError(f"malformed {what}")
+    return float(value)
+
+
+def _admit_batch(rec: dict, out: dict, text) -> None:
+    """A batch report (#2727): which HQ turn handed the work out (``for_turn``: never
+    ``turn_id``, so turn views never take it for a step of that turn), why it reported, and one
+    row per member, each field closed or guarded. A question's options and the recommended one are
+    the session's words; ``recommended`` must be one of the options as stored."""
+    eid = rec.get("event_id")
+    if not (isinstance(eid, str) and _ACTION_ID_RE.match(eid)):
+        raise ValueError("a batch needs its event id")
+    out["event_id"] = eid
+    out["for_turn"] = _turn_id({"turn_id": rec.get("for_turn")})
+    if rec.get("reason") not in BATCH_REASONS:
+        raise ValueError("unknown batch reason")
+    out["reason"] = rec["reason"]
+    out["opened_at"] = _finite_ts(rec.get("opened_at"), "batch time")
+    more = rec.get("more", 0)
+    if type(more) is not int or not 0 <= more <= 10**6:
+        raise ValueError("malformed batch count")
+    out["more"] = more
+    members = rec.get("members")
+    if not isinstance(members, list) or not 1 <= len(members) <= BATCH_MEMBERS_MAX:
+        raise ValueError("malformed batch members")
+    rows: list[dict] = []
+    for m in members:
+        if not isinstance(m, dict):
+            raise ValueError("malformed batch member")
+        key, state = m.get("key"), m.get("state")
+        if not (isinstance(key, str) and _KEY_RE.match(key)):
+            raise ValueError("malformed batch member key")
+        if state not in BATCH_STATES:
+            raise ValueError("unknown batch member state")
+        row: dict = {"key": key, "state": state, "title": text(m.get("title"), TITLE_MAX)}
+        if m.get("said"):
+            row["said"] = text(m.get("said"), BATCH_SAID_MAX)
+        if m.get("said_from") in ("report", "reply"):
+            row["said_from"] = m["said_from"]
+        if state == "asks":
+            rid = m.get("report_id")
+            if not (isinstance(rid, str) and _REPORT_ID_RE.match(rid)):
+                raise ValueError("a batch question needs its report id")
+            options = m.get("options")
+            if not isinstance(options, list) or not 1 <= len(options) <= BATCH_OPTIONS_MAX:
+                raise ValueError("malformed batch question options")
+            row["report_id"] = rid
+            row["question"] = text(m.get("question"), BATCH_QUESTION_MAX)
+            row["options"] = [text(o, BATCH_OPTION_MAX) for o in options]
+            pick = m.get("recommended")
+            if pick:
+                shown = text(pick, BATCH_OPTION_MAX)
+                if shown in row["options"]:
+                    row["recommended"] = shown
+        rows.append(row)
+    out["members"] = rows
+
+
+def _admit_batch_state(raw: object) -> dict:
+    """The follows sidecar's batch state (#2727): the open batches and the ids already batched.
+    Strict: anything unexpected raises ValueError (the reader turns it into SidecarUnreadable, the
+    writer refuses), never a silently smaller state."""
+    if raw is None:
+        return {"seen": [], "open": []}
+    if not isinstance(raw, dict) or set(raw) - {"seen", "open"}:
+        raise ValueError("malformed batch state")
+    seen = raw.get("seen") or []
+    opened = raw.get("open") or []
+    if (
+        not isinstance(seen, list)
+        or len(seen) > BATCH_SEEN_MAX
+        or not all(isinstance(i, str) and _ACTION_ID_RE.match(i) for i in seen)
+    ):
+        raise ValueError("malformed batched ids")
+    if not isinstance(opened, list) or len(opened) > BATCHES_OPEN_MAX:
+        raise ValueError("malformed open batches")
+    out_open: list[dict] = []
+    for b in opened:
+        if not isinstance(b, dict):
+            raise ValueError("malformed open batch")
+        members = b.get("members")
+        if not isinstance(members, list) or len(members) > BATCH_MEMBERS_MAX:
+            raise ValueError("malformed open batch members")
+        more = b.get("more", 0)
+        if type(more) is not int or not 0 <= more <= 10**6:
+            raise ValueError("malformed open batch count")
+        rows = []
+        for m in members:
+            if not isinstance(m, dict):
+                raise ValueError("malformed open batch member")
+            mid, key, via, op = m.get("id"), m.get("key"), m.get("via"), m.get("op") or ""
+            if not (isinstance(mid, str) and _ACTION_ID_RE.match(mid)):
+                raise ValueError("malformed open batch member id")
+            if not (isinstance(key, str) and _KEY_RE.match(key)):
+                raise ValueError("malformed open batch member key")
+            if via not in BATCH_VIAS:
+                raise ValueError("unknown open batch member origin")
+            if not (isinstance(op, str) and (op == "" or _UUID_RE.match(op))):
+                raise ValueError("malformed open batch member turn")
+            misses = m.get("misses", 0)
+            if type(misses) is not int or not 0 <= misses <= 1000:
+                raise ValueError("malformed open batch member misses")
+            title = m.get("title") or ""
+            if not isinstance(title, str) or len(title) > TITLE_MAX:
+                raise ValueError("malformed open batch member title")
+            rows.append(
+                {
+                    "id": mid,
+                    "key": key,
+                    "via": via,
+                    "op": op,
+                    "since": _finite_ts(m.get("since"), "open batch member time"),
+                    "title": title,
+                    "misses": misses,
+                    "rolled": m.get("rolled") is True,
+                }
+            )
+        out_open.append(
+            {
+                "turn": _turn_id({"turn_id": b.get("turn")}),
+                "opened_at": _finite_ts(b.get("opened_at"), "open batch time"),
+                "members": rows,
+                "more": more,
+            }
+        )
+    return {"seen": list(seen), "open": out_open}
 
 
 def _bounded_int(value: object, what: str, *, low: int = 0) -> int:
@@ -2323,6 +2484,7 @@ def _empty_follows() -> dict:
         "updates": 0,
         "consumed": [],
         "outbox": [],
+        "batches": {"seen": [], "open": []},
     }
 
 
@@ -2358,6 +2520,11 @@ def read_follows(cid: str) -> dict:
         raise SidecarUnreadable("malformed")
     out["consumed"] = [c for c in consumed if isinstance(c, str)]
     out["outbox"] = [o for o in outbox if isinstance(o, dict)]
+    try:
+        # Unknown is not "nothing open" (#2727): a batch state that cannot be read is unreadable.
+        out["batches"] = _admit_batch_state(data.get("batches"))
+    except ValueError:
+        raise SidecarUnreadable("malformed batches") from None
     return out
 
 
@@ -2416,8 +2583,13 @@ def write_follows(cid: str, doc: dict) -> dict:
             "last_update_at": float(doc.get("last_update_at") or 0.0),
             "updates": int(doc.get("updates") or 0),
             "consumed": consumed,
-            # Pending update records, admitted exactly as the conversation will store them.
-            "outbox": [_admit(dict(o, type="update"), secrets) for o in doc.get("outbox") or []],
+            # Pending update records, admitted exactly as the conversation will store them: a
+            # follow update, or a batch report (#2727).
+            "outbox": [
+                _admit(dict(o, type="batch" if o.get("type") == "batch" else "update"), secrets)
+                for o in doc.get("outbox") or []
+            ],
+            "batches": _admit_batch_state(doc.get("batches")),
         }
         data = json.dumps(out, ensure_ascii=False).encode("utf-8", "replace")
         tmp = d / f".{cid}.{uuid.uuid4().hex}.tmp"

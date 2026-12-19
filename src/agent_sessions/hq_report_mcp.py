@@ -18,7 +18,7 @@ import os
 import socket
 import sys
 
-from .memory_mcp import PROTOCOL_VERSIONS, ToolError, _error, _result, _text, serve
+from .memory_mcp import PRODUCT, PROTOCOL_VERSIONS, ToolError, _error, _result, _text, serve
 
 ENV_SOCKET = "BATTLELAB_HQ_SOCKET"
 ENV_TOKEN_FILE = "BATTLELAB_HQ_TOKEN_FILE"  # noqa: S105 — a variable NAME
@@ -36,11 +36,12 @@ TIMEOUT_S = 15.0
 MEANING = {
     "unknown_capability": "this session cannot report to HQ; it was not started with the tool",
     "launch_ended": "this session's report access ended; it was restarted",
-    "launch_unconfirmed": "BattleLab could not confirm this session is running; try again",
+    "launch_unconfirmed": f"{PRODUCT} could not confirm this session is running; try again",
     "bad_request": (
         "that report is not valid: state is one of blocked, needs_decision, progress, done; "
         "a non-empty summary; needs_decision requires a question and 1–4 distinct non-empty "
-        "options (use blocked otherwise); question and options only with needs_decision"
+        "options (use blocked otherwise); question, options and recommended only with "
+        "needs_decision; recommended is one of the options, exactly"
     ),
     "too_long": "too long: summary and question are at most 280 characters, options 80",
     "rate_limited": "refused: too many reports — wait (one per 30 seconds, 20 an hour)",
@@ -48,8 +49,8 @@ MEANING = {
         "refused: that report contains a secret or looks like a credential, so nothing was "
         "sent; describe the situation without it"
     ),
-    "store_unavailable": "BattleLab cannot record reports right now; try again later",
-    "unavailable": "the BattleLab HQ report service is not reachable; try again later",
+    "store_unavailable": f"{PRODUCT} cannot record reports right now; try again later",
+    "unavailable": f"the {PRODUCT} HQ report service is not reachable; try again later",
 }
 DONE = {
     "blocked": (
@@ -64,10 +65,11 @@ DONE = {
     "done": "Reported.",
 }
 INSTRUCTIONS = (
-    "BattleLab HQ: the Commander follows this session through your reports, not by reading your "
+    f"{PRODUCT} HQ: the Commander follows this session through your reports, not by reading your "
     "output. Call hq_report (1) BEFORE you end a turn that needs the Commander, instead of only "
     "asking in your reply: state blocked when you cannot continue without them, state "
-    "needs_decision (a question and 1–4 short options) when they must choose; (2) once when "
+    "needs_decision (a question and 1–4 short options, and the option you recommend) when they "
+    "must choose; (2) once when "
     "the task you were given is finished: state done, one line on the outcome; (3) at a real "
     "milestone of long work: state progress, never for every step. After blocked or "
     "needs_decision, end your turn: the answer arrives as your next input. What you write is "
@@ -77,7 +79,7 @@ TOOLS = [
     {
         "name": "hq_report",
         "description": (
-            "Report this session's state to the Commander (BattleLab HQ). Call it before you end "
+            f"Report this session's state to the Commander ({PRODUCT} HQ). Call it before you end "
             "a turn that needs the Commander — blocked when you can't continue without them, "
             "needs_decision when they must choose (it requires a question and 1–4 short "
             'options — use blocked otherwise; their pick arrives as your next input, as "Decision: '
@@ -97,6 +99,12 @@ TOOLS = [
                     "type": "array",
                     "maxItems": 4,
                     "items": {"type": "string", "maxLength": 80},
+                },
+                "recommended": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "description": "needs_decision only: the option you recommend, exactly as "
+                    "written in options. Shown to the Commander as your recommendation.",
                 },
             },
             "required": ["state", "summary"],

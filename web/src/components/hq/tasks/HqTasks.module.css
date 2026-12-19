@@ -349,8 +349,16 @@
   }
 }
 @media (max-width: 800px) {
+  /* The phone bar's one fixed tile (App.css `--tb-tile`, #2756), a plain mark unless lit. */
   .mark {
+    width: var(--tb-tile, 44px);
+    min-width: 0;
     height: 44px;
-    min-width: 44px;
+    padding: 0;
+    gap: 4px;
+  }
+  .mark:not(.markOn):not(:hover) {
+    --nj-face: transparent;
+    --nj-edge: transparent;
   }
 }

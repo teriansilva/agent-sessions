@@ -433,7 +433,15 @@ export function signInView(
 export function signInOutcome(word: string | null): { ok: boolean; words: string } | null {
   switch (word) {
     case "ok":
-      return { ok: true, words: "Signed in. Run a check before sessions get this server." };
+      return {
+        ok: true,
+        words: "Signed in and checked. New sessions get this server; running sessions get it after a restart.",
+      };
+    case "unchecked":
+      return {
+        ok: false,
+        words: "Signed in, but the check did not pass, so sessions don't get this server yet. See the latest check, then run it again.",
+      };
     case "declined":
       return { ok: false, words: "The sign-in was not completed at the provider. Nothing changed." };
     case "refused":

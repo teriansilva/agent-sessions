@@ -305,11 +305,14 @@
 .inDock > .foot {
   flex: none;
 }
+/* No `overscroll-behavior` here: the panels are a scroll container even when nothing in them
+   overflows (a fractional pixel is enough), so a swipe or wheel that starts on an option latches
+   onto them; `contain` then kept it from ever reaching the dock body, and a question taller than
+   the dock could not be scrolled back up to its tabs. The dock body contains the chain instead. */
 .inDock > .panels {
   flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
-  overscroll-behavior: contain;
 }
 .inDock .actions {
   margin-top: 8px;

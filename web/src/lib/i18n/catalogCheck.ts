@@ -9,7 +9,8 @@
  *  - every message is in the subset, and a plural has exactly its language's categories
  *    (`Intl.PluralRules(<lang>)`), never "the same as English";
  *  - a key English gives a neutral variant has one in every language;
- *  - a translation uses the same placeholders as its English message;
+ *  - a translation uses the same placeholders, and the same markup tags (`<0>…</0>`, see
+ *    `rich.tsx`), as its English message;
  *  - a key the code names exists in English; a key nothing names is a warning. */
 import { parse, type Token } from "@messageformat/parser";
 import { checkMessage } from "./messageSubset";
@@ -47,6 +48,11 @@ export function placeholders(message: string): string[] {
   return [...names].sort();
 }
 
+/** The markup tags a message uses (`<0>`, `</0>`), sorted: what `rich()` renders as elements. */
+export function richTags(message: string): string[] {
+  return [...message.matchAll(/<\/?(\d+)>/g)].map((m) => m[0]).sort();
+}
+
 const logical = (id: string) => (id.endsWith(NEUTRAL_SUFFIX) ? id.slice(0, -NEUTRAL_SUFFIX.length) : id);
 
 export interface CheckResult {
@@ -77,6 +83,9 @@ export async function checkCatalogs(
         const want = placeholders(en[id]).join(",");
         const got = placeholders(msg).join(",");
         if (want !== got) errors.push(`${lang} ${id}: placeholders {${got}} differ from English {${want}}`);
+        const tagsWant = richTags(en[id]).join("");
+        const tagsGot = richTags(msg).join("");
+        if (tagsWant !== tagsGot) errors.push(`${lang} ${id}: markup ${tagsGot || "(none)"} differs from English ${tagsWant || "(none)"}`);
         const made = meta[lang]?.source?.[id];
         if (made !== (await englishHash(en[id]))) {
           errors.push(`${lang} ${id}: stale, English changed since it was translated (rerun i18n:translate)`);

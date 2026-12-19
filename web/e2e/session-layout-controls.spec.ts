@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ID, mockStructuredGuidance } from "./structuredGuidanceFixture";
 import { TOUCH_FLOOR } from "./touchTarget";
+import { isPhoneBar } from "./sectionNav";
 
 async function voice(page: Page) {
   await page.addInitScript(() => { window.SpeechRecognition = class {} as never; });
@@ -127,20 +128,17 @@ for (const theme of ["dark", "light"]) {
  });
 }
 
-test("HQ comes before Sessions at desktop and mobile widths", async ({ page }) => {
+test("HQ comes before Sessions in the desktop row", async ({ page }) => {
   await mockStructuredGuidance(page, "codex-api", "steer");
   await page.goto(`/s/codex-api/${ID}`);
+  // A phone has no row any more, and its sheet's order is pinned there (#2756).
+  test.skip(isPhoneBar(page), "the desktop row; the phone switcher is pinned by e2e/phone-topbar.spec.ts");
   const nav = page.getByTestId("section-nav");
-  const order = async () => {
-    await expect.poll(() => nav.locator(".section-nav-label").allTextContents())
-      .toEqual(["Dashboard", "HQ", "Sessions", "Workflows", "Library"]);
-    const m = (await nav.getByRole("link", { name: "HQ", exact: true }).boundingBox())!;
-    const s = (await nav.getByRole("link", { name: "Sessions", exact: true }).boundingBox())!;
-    expect(m.x + m.width).toBeLessThanOrEqual(s.x);
-  };
-  await order();
-  await page.setViewportSize({ width: 320, height: 640 });
-  await order();
+  await expect.poll(() => nav.locator(".section-nav-label").allTextContents())
+    .toEqual(["Dashboard", "HQ", "Sessions", "Workflows", "Library"]);
+  const m = (await nav.getByRole("link", { name: "HQ", exact: true }).boundingBox())!;
+  const s = (await nav.getByRole("link", { name: "Sessions", exact: true }).boundingBox())!;
+  expect(m.x + m.width).toBeLessThanOrEqual(s.x);
 });
 
 // Hermes 6763: the real "starting" note ("Type now — Send unlocks when the agent is ready.") is

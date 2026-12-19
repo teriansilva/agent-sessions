@@ -10,7 +10,7 @@
  *  A1c (#2396): Destructive acts (no "kept" note; External still has one); its own switch says it
  *  lets a hostile report get HQ to archive or delete; a card HQ ran reads Archived / Deleted by HQ.
  *  Screenshots in both themes go to the test's output dir (the issue and PR attach them). */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { mockShell } from "./callFixture";
 import { open as openCard, PID, shell } from "./askOperationShell";
@@ -144,6 +144,77 @@ for (const theme of ["dark", "light"] as const) {
     await section.screenshot({ path: info.outputPath(`hq-authority-stale-${theme}.png`) });
     await section.getByRole("button", { name: "Reload" }).click();
     await expect(section.getByTestId("hq-authority-preset-full")).toBeEnabled();
+  });
+}
+
+/** WCAG contrast of a text element against the first opaque background behind it. */
+async function contrast(el: Locator): Promise<number> {
+  return el.evaluate((node) => {
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    const rgba = (css: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = "#000";
+      ctx.fillStyle = css;
+      ctx.fillRect(0, 0, 1, 1);
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    };
+    let bgNode: Element | null = node;
+    let bg = [0, 0, 0, 0];
+    while (bgNode) {
+      bg = rgba(getComputedStyle(bgNode).backgroundColor);
+      if (bg[3] === 255) break;
+      bgNode = bgNode.parentElement;
+    }
+    const fg = rgba(getComputedStyle(node).color);
+    const lum = ([r, g, b]: number[]) =>
+      [r, g, b]
+        .map((v) => v / 255)
+        .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+        .reduce((acc, c, i) => acc + c * [0.2126, 0.7152, 0.0722][i], 0);
+    const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  });
+}
+
+for (const theme of ["dark", "light"] as const) {
+  // #2494: what stays a card whatever a row says is listed, readable and never cut off.
+  test(`authority: the always-a-card exceptions are listed and readable · ${theme}`, async ({ page }, info) => {
+    await authority(page, { ...ASK, reversible: "act", starts: "act" });
+    await page.goto("/settings/ai-hq");
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    const block = page.getByTestId("hq-authority-always-card");
+    await expect(block).toContainText("Always a card");
+    await expect(block).toContainText("the card says why");
+    const items = block.getByRole("listitem");
+    await expect(items).toHaveCount(6);
+    for (const text of ["needs your input", "mission", "terminal session", "workflow", "step list", "Create the card"]) {
+      await expect(block).toContainText(text);
+    }
+    for (const el of [block.locator("p").first(), items.first(), items.last()]) {
+      expect(await contrast(el), `${await el.textContent()}`).toBeGreaterThanOrEqual(4.5);
+    }
+    const report = await block.evaluate((root) => {
+      const vw = document.documentElement.clientWidth;
+      const cut: string[] = [];
+      for (const el of [root, ...root.querySelectorAll<HTMLElement>("p, li, span")]) {
+        const r = el.getBoundingClientRect();
+        if (r.width && (r.right > vw + 0.5 || r.left < -0.5)) cut.push(`${el.tagName} right=${Math.round(r.right)}`);
+        if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible")
+          cut.push(`${el.tagName} cut ${el.scrollWidth}>${el.clientWidth}`);
+      }
+      const doc = document.scrollingElement!;
+      return { cut, over: doc.scrollWidth - doc.clientWidth };
+    });
+    expect(report.cut, "cut off or past the edge").toEqual([]);
+    expect(report.over, "the page scrolls sideways").toBeLessThanOrEqual(0);
+    if (PHONE(page)) {
+      for (const b of await page.getByTestId("hq-authority").getByRole("radio").all()) {
+        expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+      }
+    }
+    await tall(page);
+    await page.getByTestId("hq-authority").screenshot({ path: info.outputPath(`hq-authority-always-card-${theme}.png`) });
+    await block.screenshot({ path: info.outputPath(`hq-authority-always-card-block-${theme}.png`) });
   });
 }
 

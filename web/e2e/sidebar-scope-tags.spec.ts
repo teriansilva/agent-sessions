@@ -358,3 +358,23 @@ test("on a phone every × is 44×44 and inside the field, long chips included; t
   });
   expect(open).toBeLessThanOrEqual(0);
 });
+
+test("a project pick during search sends only the text currently in the field (#2748)", async ({
+  page,
+}, testInfo) => {
+  await page.clock.install();
+  const queries = await setup(page, testInfo.project.name);
+  // Keep the 250 ms debounce pending even if the CI runner is slow between clicks.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  queries.length = 0;
+  const search = sidebar(page).getByRole("searchbox", { name: "Search sessions" });
+  await search.fill("  export  ");
+  await openScope(page);
+  await projectNode(page, "Sophia").click();
+
+  await expect.poll(() => queries.at(-1)?.get("project")).toBe("p-a");
+  await expect(sidebar(page).getByText("Rotate the runner certificates")).toHaveCount(0);
+  await page.clock.fastForward(500);
+  await expect(search).toHaveValue("  export  ");
+  expect(queries.map((q) => [q.get("project"), q.get("q")])).toEqual([["p-a", "export"]]);
+});

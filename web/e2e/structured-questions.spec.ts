@@ -449,6 +449,63 @@ test("#1463: several questions and a multi-select — Send waits for every answe
   expect(decisions[0].answers).toEqual([{ selected: ["Landing page", "Web app"] }, { selected: ["stable"] }]);
 });
 
+// A docked question taller than the dock opens pinned to its bottom (the actions), so the tabs and
+// the first options are above. The question's panels were their own scroll container with
+// `overscroll-behavior: contain`: a swipe or wheel that started on an option latched onto that
+// container, which had nothing to scroll, and never reached the dock — the options could not be
+// scrolled back into view on a phone. Every gesture here starts on an option, as a thumb does.
+test("a swipe or wheel on a docked question's options scrolls the dock up to its tabs", async ({ page, isMobile }, testInfo) => {
+  const option = (label: string) => ({
+    label, description: `${label}: a description long enough to wrap over two or three lines on a phone.`,
+  });
+  const questions = ["Email", "Scope", "Recipient"].map((header) => ({
+    question: `Which ${header.toLowerCase()} should the delivery of the secrets use, given the constraints?`,
+    header, multiSelect: false, options: ["A", "B", "C", "D"].map((x) => option(`${header} ${x}`)),
+  }));
+  await claudeAsks(page, { request: askRequest(questions) });
+  const dock = page.getByTestId("structured-question-dock");
+  const body = dock.locator(":scope > div").nth(1);
+  const firstTab = dock.getByRole("tab", { name: /Email/ });
+  await expect(askOptions(page)).toHaveCount(12);
+  // The dock overflows and opens at its bottom: the tabs are out of view.
+  await expect.poll(() => body.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeGreaterThan(100);
+  await expect.poll(() => body.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThan(2);
+  await expect(firstTab).not.toBeInViewport();
+
+  /** A point on an option that is visible inside the dock body. */
+  const onOption = async () => {
+    const b = (await body.boundingBox())!;
+    for (const o of await askOptions(page).all()) {
+      const r = await o.boundingBox();
+      if (!r || !(await o.isVisible())) continue;
+      const top = Math.max(r.y, b.y) + 8;
+      const bottom = Math.min(r.y + r.height, b.y + b.height) - 8;
+      if (bottom > top) return { x: r.x + r.width / 2, y: top };
+    }
+    throw new Error("no option is visible in the dock");
+  };
+  const cdp = isMobile ? await page.context().newCDPSession(page) : null;
+  for (let i = 0; i < 8; i++) {
+    const { x, y } = await onOption();
+    if (cdp) {
+      // A finger through Chromium's own touch input: drag down, so the content scrolls up.
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (let k = 1; k <= 10; k++) {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + 15 * k }] });
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.wheel(0, -150);
+    }
+    await page.waitForTimeout(300);
+  }
+  await cdp?.detach();
+  await expect.poll(() => body.evaluate((e) => e.scrollTop)).toBeLessThan(2);
+  await expect(firstTab).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath("dock-scrolled-to-tabs.png") });
+});
+
 test("#1463: an uncertain answer freezes the choices; Retry resends the identical decision", async ({ page }) => {
   const { decisions, reply } = await claudeAsks(page);
   reply("lost");

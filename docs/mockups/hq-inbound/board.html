@@ -126,6 +126,7 @@ addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.
 .tog{margin-left:auto;flex:none;width:52px;height:44px;display:flex;align-items:center}
 .tog i{width:44px;height:24px;border:1px solid var(--line-strong);background:var(--bg-1);position:relative;display:block}
 .tog i::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;background:var(--text-2)}
+.tog.held i{border-style:dashed;background:transparent}.tog.held i::after{background:var(--line-strong)}
 .tog.on i{background:var(--accent);border-color:var(--accent)}.tog.on i::after{left:23px;background:var(--on-accent)}
 .rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:8px 12px;background:var(--bg-2);border:1px solid var(--line)}
@@ -172,7 +173,7 @@ addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.
 </head>
 <body>
 <h1>HQ FROM TELEGRAM AND MATRIX — the switch, a messenger conversation, and what is dropped</h1>
-<p class="sub">P4 of #2494 (decisions R2, R9, R11, R12). The private Telegram chat or the two-person Matrix room that is already your notify route can also talk to HQ, under the same Authority as the app. Cards can be confirmed by a reply in the chat, with the raw data shown; only floor items need the app. The switch ships off.</p>
+<p class="sub">P4 of #2494 (R2, R9, and the direction in comment 163551: no cards, no confirms). The private Telegram chat or the two-person Matrix room that is already your notify route can also talk to HQ, under the same Authority as the app. HQ does what you ask and says what it did in one line; when it is unsure it asks in plain words and your next message answers. The only chat word is “stop”. The switch ships off.</p>
 <div class="board">
 
 <section><p class="label">1 · SETTINGS → CONNECTORS → TELEGRAM → NOTIFICATIONS → ANSWER HQ FROM THIS CHAT</p>
@@ -181,18 +182,28 @@ addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.
 <div class="sw"><div class="t"><b>Talk to HQ from this chat</b><small>Off. A message you send there becomes an HQ question, and HQ answers in the chat. Changing your password, the bot or the chat turns it off.</small></div><span class="tog" role="switch" aria-checked="false"><i></i></span></div>
 <ul class="rows">
 <li class="row"><span class="n">Questions, files and everything HQ may do</span><span class="lock">Your Authority setting</span><span class="e">As if you typed it in the app. Files arrive as HQ attachments.</span></li>
-<li class="row"><span class="n">Cards</span><span class="lock">Reply yes 1 / no 1</span><span class="e">Each card is shown in the chat with its real recipient, text, command or path. Floor items (widening access, credentials, spending, deleting outside BattleLab's undo, commands) are confirmed in the app.</span></li>
-<li class="row"><span class="n">Stop</span><span class="lock">Reply stop</span><span class="e">Stops HQ's running work and cancels sends it is holding.</span></li>
+<li class="row"><span class="n">Questions HQ asks</span><span class="lock">Your next message</span><span class="e">When it is unsure (which project, which meaning), HQ asks in plain words. Reply with a number or your own words. Nothing is confirmed from the chat.</span></li>
+<li class="row"><span class="n">Stop</span><span class="lock">Reply stop</span><span class="e">Stops HQ's running work and sets aside messages it hasn't started on.</span></li>
 <li class="row"><span class="n">Anyone else, another chat, a group</span><span class="lock">Dropped, never answered</span><span class="e">Logged below without its text.</span></li>
 </ul>
 <div class="sec">Recent messages</div>
 <ul class="log">
 <li class="ok"><b>Answered</b><span class="t">09:41 · 2 files · conversation “Rental: meter photos”</span></li>
-<li class="ok"><b>Answered</b><span class="t">09:12 · text · waits for you: 1 card</span></li>
+<li class="ok"><b>Answered</b><span class="t">09:12 · text</span></li>
 <li class="drop"><b>Dropped</b><span class="t">08:55 · another chat (a group) · not answered</span></li>
 <li class="drop"><b>Dropped</b><span class="t">Yesterday 22:10 · sent before this was switched on</span></li>
 </ul>
 <div class="acts"><span class="l">Inbound is checked every few seconds while it is on.</span><span class="btn primary">Turn on</span></div>
+</div></div></section>
+
+<section><p class="label">1b · THE SAME SECTION WHILE A BUILD CAN'T SWITCH IT ON (HELD)</p>
+<div class="frame"><div class="mhead"><b>Telegram · @battlelab_hq_bot</b><span class="tag">Notify on</span><span class="tag mut">HQ not available</span></div><div class="body">
+<p class="lead">Write to HQ in the chat your notifications go to, and HQ answers there. Files you send arrive as HQ attachments.</p>
+<div class="sw"><div class="t"><b>HQ reads and answers this chat</b><small>Talking to HQ from a chat isn’t available in this version yet. It is switched on in a later version.</small></div><span class="tog held" role="switch" aria-checked="false" aria-disabled="true"><i></i></span></div>
+<ul class="rows">
+<li class="row"><span class="n">Stop</span><span class="lock">Reply stop</span><span class="e">Works in the same build that can switch this on.</span></li>
+<li class="row"><span class="n">Anyone else, another chat, a group</span><span class="lock">Dropped, never answered</span><span class="e">Nothing is read while it is off.</span></li>
+</ul>
 </div></div></section>
 
 <section><p class="label">2 · THE TELEGRAM CHAT ON THE PHONE</p>
@@ -205,11 +216,11 @@ addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.
 <span class="who">You · 09:52</span>
 <div class="bub me">Delete the old ING imports project</div>
 <span class="who">BattleLab HQ · 09:52</span>
-<div class="bub">That needs your OK.<br><br>Card 1 · Send a message to session “Rental house · ledger”:<br>“Book the ING deposit export dated 2026-12-17, 1,104.18 EUR, as account 1810.”<br>Reply “yes 1” or “no 1”.<br><br>Card 2 · Delete the project “ING imports 2025” (3 archived sessions; BattleLab can't undo this). A deletion is confirmed in the app: https://battlelab.example/hq/c/ask_9f2c…</div>
+<div class="bub">Which one?<br>1) ING imports 2025<br>2) ING imports test<br>Reply with a number or your own words.<br>— https://battlelab.example/hq/c/ask_9f2c…</div>
 <span class="who">You · 09:53</span>
-<div class="bub me">yes 1</div>
+<div class="bub me">1</div>
 <span class="who">BattleLab HQ · 09:53</span>
-<div class="bub">Sent to “Rental house · ledger”.</div>
+<div class="bub">Deleted the project “ING imports 2025” and its 3 archived sessions.</div>
 <span class="who">BattleLab · 10:05</span>
 <div class="bub">BattleLab · 1 event<br>• Asks you a question · Session — https://battlelab.example/s/…</div>
 </div>
@@ -220,12 +231,13 @@ addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.
 <div class="frame"><div class="mhead"><b>Rental: meter photos</b><span class="tag">Telegram</span><span class="sp"></span><a class="lnk">Connector</a></div><div class="body">
 <div class="q2"><span class="via">From Telegram · 09:40</span><div class="say me"><div class="steps"><span class="step"><b>meter-1.jpg</b> 1.2 MB</span><span class="step"><b>meter-2.jpg</b> 1.1 MB</span></div>Meter readings for the upper flat, file them in Rental house</div></div>
 <div class="say hq">I handed both photos to the Rental house session and asked it to file the readings.</div>
-<div class="cardx"><span class="k">Done · starts or sends</span><span>Message to “Rental house · ledger” with 2 files</span><a class="lnk">Open session</a></div>
+<div class="cardx"><span class="k">Done</span><span>Sent “Rental house · ledger” the 2 files</span><a class="lnk">Open session</a></div>
 <div class="q2"><span class="via">From Telegram · 09:52</span><div class="say me">Delete the old ING imports project</div></div>
-<div class="cardx"><span class="k">Done · confirmed in Telegram (yes 1)</span><span>Message to “Rental house · ledger”: “Book the ING deposit export dated 2026-12-17, 1,104.18 EUR, as account 1810.”</span></div>
-<div class="cardx"><span class="k">Waits for you · confirm here</span><span>Delete the project “ING imports 2025” (3 archived sessions; no undo). A floor item is confirmed in the app, never by a chat reply.</span><div class="acts"><span class="btn">Decline</span><span class="btn primary">Delete</span></div></div>
+<div class="say hq">Which one? 1) ING imports 2025 2) ING imports test</div>
+<div class="q2"><span class="via">From Telegram · 09:53</span><div class="say me">1</div></div>
+<div class="cardx"><span class="k">Done</span><span>Deleted the project “ING imports 2025” and its 3 archived sessions</span></div>
 <div class="sec">In HQ's conversation list</div>
-<ul class="runs"><li class="run"><span><b>Rental: meter photos</b> <span class="tag">Telegram</span></span><span class="t">09:52 · 1 waits for you</span></li><li class="run"><span><b>how much rent came in?</b></span><span class="t">Yesterday 18:40</span></li></ul>
+<ul class="runs"><li class="run"><span><b>Rental: meter photos</b> <span class="tag">Telegram</span></span><span class="t">09:53</span></li><li class="run"><span><b>how much rent came in?</b></span><span class="t">Yesterday 18:40</span></li></ul>
 </div></div></section>
 
 <section><p class="label">4 · MATRIX: THE ROOM CHANGED, SO HQ STOPS LISTENING</p>

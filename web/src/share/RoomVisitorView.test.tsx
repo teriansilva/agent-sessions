@@ -1,6 +1,6 @@
 /** A room's public link, visitor side (#2527 P5): a name before writing, the @ list offers only
  *  the bots that answer this visitor, and a view link has no box. */
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { PublicRoom, Unlocked, VisitorShare } from "./publicApi";
@@ -81,15 +81,50 @@ function show(s: VisitorShare, onShare = vi.fn()) {
   return onShare;
 }
 
-test("a visitor without a name is asked for one before the box", async () => {
+test("a visitor without a name is asked for one in a dialog before the box (#2759)", async () => {
   const onShare = show(share({ name: null, name_required: true }));
-  const form = await screen.findByTestId("room-visitor-name");
+  await screen.findByTestId("room-visitor-guest-bar");
   expect(screen.queryByTestId("room-visitor-composer")).toBeNull();
+  expect(screen.queryAllByRole("textbox")).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button", { name: "Join to write" }));
+  const form = screen.getByTestId("room-visitor-name");
   api.setName.mockResolvedValueOnce({ share: share({ name: "Alex" }) });
   await userEvent.type(form.querySelector("input")!, "Alex");
   await userEvent.click(screen.getByRole("button", { name: "Continue" }));
   await waitFor(() => expect(api.setName).toHaveBeenCalledWith("CSRF", "Alex"));
   expect(onShare).toHaveBeenCalledWith(expect.objectContaining({ name: "Alex" }));
+});
+
+test("a named visitor changes their name in the same dialog; Cancel and Escape keep the draft (#2759)", async () => {
+  show(share());
+  const box = await screen.findByRole("combobox");
+  await userEvent.type(box, "a draft");
+  const change = screen.getByRole("button", { name: "change name" });
+
+  await userEvent.click(change);
+  const dialog = screen.getByTestId("room-visitor-name-dialog");
+  expect(within(dialog).getByRole("heading", { name: "Change your name" })).toBeInTheDocument();
+  expect(within(dialog).getByLabelText("Your name")).toHaveValue("Alex");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByTestId("room-visitor-name-dialog")).toBeNull();
+  await waitFor(() => expect(change).toHaveFocus());
+  expect(box).toHaveValue("a draft");
+
+  await userEvent.click(change);
+  fireEvent(screen.getByTestId("room-visitor-name-dialog"), new Event("cancel", { cancelable: true }));
+  expect(screen.queryByTestId("room-visitor-name-dialog")).toBeNull();
+  await waitFor(() => expect(change).toHaveFocus());
+  expect(box).toHaveValue("a draft");
+  expect(api.setName).not.toHaveBeenCalled();
+
+  // The same name again still lands in the room's textbox.
+  api.setName.mockResolvedValueOnce({ share: share() });
+  await userEvent.click(change);
+  await userEvent.click(within(screen.getByTestId("room-visitor-name-dialog")).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(box).toHaveFocus());
+  expect(api.setName).toHaveBeenCalledWith("CSRF", "Alex");
+  expect(box).toHaveValue("a draft");
+  expect(screen.queryByTestId("room-visitor-name-dialog")).toBeNull();
 });
 
 test("the @ list offers only the bots that answer this visitor", async () => {

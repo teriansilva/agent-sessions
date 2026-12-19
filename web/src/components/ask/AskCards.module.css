@@ -357,6 +357,63 @@
   color: var(--hud-text);
 }
 
+/* A batch report is one plain HQ message (#2494 N1/N2): lines in HQ's words with each session's
+ * own words quoted, then any open question with its options. Nothing to tap but Open. */
+.batchMsg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: 2px;
+}
+.batchMsg p {
+  margin: 0;
+}
+.batchList,
+.batchOptions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  padding-left: var(--sp-4);
+}
+.batchLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--sp-2);
+}
+.batchLineText {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: var(--fs-row);
+  line-height: 1.55;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.batchSaid {
+  white-space: pre-wrap;
+}
+.batchWhose {
+  color: var(--text-2);
+}
+.batchQuestion {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.batchOptions {
+  font-size: var(--fs-row);
+  line-height: 1.55;
+  color: var(--text-1);
+  list-style: decimal;
+}
+.batchWhen {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+
 /* An `assemble` card's team (#2130): the count line, then one row per step in plan order. */
 .teamHead {
   display: flex;

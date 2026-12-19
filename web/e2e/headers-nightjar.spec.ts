@@ -119,7 +119,9 @@ const LABELS = ["Dashboard", "HQ", "Sessions", "Workflows", "Library"];
 
 test.describe("the top bar (#1589)", () => {
 
-  for (const { width, touch } of WIDTHS) {
+  // The labelled row's widths (#2756): at ≤800px the sections are one switcher, pinned below ("the
+  // phone row") and by e2e/phone-topbar.spec.ts.
+  for (const { width, touch } of WIDTHS.filter((w) => w.width > 800)) {
     test(`v5 at ${width}px${touch ? " (touch)" : ""}: numbered plates, chevrons inside, no collisions`, async ({
       browser,
     }) => {
@@ -151,10 +153,6 @@ test.describe("the top bar (#1589)", () => {
           // plates and labels, no numerals.
           await expect(ix).toBeHidden();
           expect(lb.width, `${name} label shown at ${width}`).toBeGreaterThan(name === "HQ" ? 10 : 20);
-        } else {
-          // CLIPPED, not removed (shell-sections invariant), and the icon is the face.
-          expect(lb.width, `${name} label clipped at ${width}`).toBeLessThanOrEqual(1);
-          await expect(link.locator("svg").first()).toBeVisible();
         }
         const b = (await link.boundingBox())!;
         expect(b.x + b.width, `${name} clear of the corner at ${width}`).toBeLessThanOrEqual(corner.x + 0.5);
@@ -242,7 +240,11 @@ test.describe("the top bar (#1589)", () => {
       await expect(toggle).toHaveCount(1);
       const brand = (await page.locator(".hud-brand").boundingBox())!;
       const tb = (await toggle.boundingBox())!;
-      const firstSection = (await page.locator(".section-nav a").first().boundingBox())!;
+      // The first section control: the row's first link, or the phone's one switcher (#2756).
+      const firstSection = (await page
+        .locator('.section-nav a, .section-nav [data-testid="section-switcher"]')
+        .first()
+        .boundingBox())!;
       // Operator, 2026-10-24: the brand leads the bar; the toggle follows it, before the sections.
       expect(tb.x, `toggle after the logo at ${width}`).toBeGreaterThanOrEqual(brand.x + brand.width);
       expect(tb.x + tb.width, `toggle before the sections at ${width}`).toBeLessThanOrEqual(firstSection.x + 0.5);
@@ -450,8 +452,10 @@ test.describe("the phone row: one tile, one footer line", () => {
     as_of: 1,
   };
 
-  for (const width of [320, 360, 380, 381, 412, 440, 441, 600, 800]) {
-    test(`${width}px: one tile size, the initials fill theirs, a one-line footer without the version`, async ({
+  // #2756: one FIXED tile (36×44) at every phone width, so the sweep stands on the old band edges
+  // to prove nothing resizes there any more.
+  for (const width of [320, 359, 360, 380, 381, 412, 440, 441, 529, 530, 600, 800]) {
+    test(`${width}px: one fixed tile, the initials fill theirs, a one-line footer without the version`, async ({
       browser,
     }) => {
       onceOnDesktop();
@@ -468,21 +472,23 @@ test.describe("the phone row: one tile, one footer line", () => {
             return { x: r.x, w: r.width, h: r.height };
           }),
         );
+      // The list toggle and the corner (HQ, the bell, the operator): ONE fixed 36×44 tile at every
+      // width (#2756, operator 2026-12-18: "they always get larger or smaller").
       const tiles = [
-        ...(await boxes(".section-nav > a.nj-plate, .section-nav-split > a")),
+        ...(await boxes(".hud-topbar > .navToggle")),
         ...(await boxes(".hud-topbar-actions .nj-plate")),
       ];
-      expect(tiles, `eight tiles at ${width}`).toHaveLength(8); // five sections since #2626
+      expect(tiles, `four tiles at ${width}`).toHaveLength(4);
       for (const t of tiles) {
-        expect(t.w, `every tile one width at ${width}`).toBeCloseTo(tiles[0].w, 0);
-        expect(t.h, `every tile 44px tall at ${width}`).toBeGreaterThanOrEqual(TOUCH_FLOOR);
-        expect(t.h).toBeCloseTo(tiles[0].h, 0);
+        expect(t.w, `every tile 36px wide at ${width}`).toBeCloseTo(36, 0);
+        expect(t.h, `every tile 44px tall at ${width}`).toBeCloseTo(44, 0);
       }
-      const chevrons = await boxes(".section-nav-chevron");
-      expect(chevrons).toHaveLength(4);
-      expect(chevrons[3].w).toBeCloseTo(chevrons[0].w, 0);
-      expect(chevrons[2].w).toBeCloseTo(chevrons[0].w, 0);
-      expect(chevrons[1].w).toBeCloseTo(chevrons[0].w, 0);
+      // The sections are ONE switcher between them, no row of tiles and no chevrons.
+      await expect(page.locator(".section-nav-chevron")).toHaveCount(0);
+      const sw = await boxes('.hud-topbar [data-testid="section-switcher"]');
+      expect(sw, `one switcher at ${width}`).toHaveLength(1);
+      expect(sw[0].h, `switcher 44px tall at ${width}`).toBeCloseTo(44, 0);
+      const others = [...sw, ...(await boxes(".hud-topbar > .hud-brand"))];
 
       // The operator's initials fill its plate: one box, not a square inside a frame.
       const op = page.locator(".operator-slot .nj-plate");
@@ -492,7 +498,7 @@ test.describe("the phone row: one tile, one footer line", () => {
       expect(Math.abs(sb.height - ob.height), `initials fill the tile at ${width}`).toBeLessThanOrEqual(2);
 
       // Nothing overlaps along the row.
-      const row = [...tiles, ...chevrons].sort((a, b) => a.x - b.x);
+      const row = [...tiles, ...others].sort((a, b) => a.x - b.x);
       for (let i = 1; i < row.length; i++) {
         expect(row[i].x, `no overlap at ${width}`).toBeGreaterThanOrEqual(row[i - 1].x + row[i - 1].w - 0.5);
       }

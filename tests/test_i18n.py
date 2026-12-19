@@ -28,7 +28,7 @@ def prefs_path(tmp_home, monkeypatch):
 
 @pytest.fixture
 def ship(monkeypatch):
-    """Pretend the build ships these languages (L0 ships English only)."""
+    """Pretend the build ships these languages."""
 
     def use(*codes: str) -> None:
         monkeypatch.setattr(i18n, "shipped", lambda root=None: codes)
@@ -156,7 +156,8 @@ def test_sign_in_page_carries_the_language(prefs_path, auth_cfg, ship):
 # The prefs
 
 
-def test_ui_language_defaults_to_english_and_validates(prefs_path):
+def test_ui_language_defaults_to_english_and_validates(prefs_path, ship):
+    ship("en")  # "de" ships since #2614 L0: here it stands for any language the build lacks
     assert prefs.get_ui_language() == "en"
     assert prefs.set_ui_language("auto") == "auto"
     assert prefs.get_ui_language() == "auto"

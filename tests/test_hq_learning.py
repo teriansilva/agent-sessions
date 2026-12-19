@@ -115,9 +115,11 @@ def test_under_standard_it_is_a_card_the_commander_taps(live, ai):
     script = _learn(ai, {"as": "note", "title": "Upper flat water", "type": "finding"})
     cid = live.new()
     live.ask(cid, SAID)
-    assert "ran" not in _result(script)
+    got = _result(script)  # #2768: a card that waits says why
+    assert got["ran"] is False and got["why_not"].endswith("asks first for starts or sends"), got
     (card,) = _cards(live, cid)
     assert card["state"] == "pending" and not memory.notes(memory.HQ_SCOPE)
+    assert card["reason"] == got["why_not"]
     assert QUOTE in card["text"]
     assert _confirm(live, card["action_id"]).status_code == 202
     assert _settled(live, cid)["state"] == "done"

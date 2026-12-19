@@ -32,7 +32,7 @@ import { useProjectPlaybook } from "../../components/playbooks/useProjectPlayboo
 import action from "../../components/ui/actionButton.module.css";
 import { api } from "../../lib/api";
 import { VARIABLES_PATH } from "../../lib/routes";
-import type { ProjectEntity } from "../../types/api";
+import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import type { DeploymentStatus } from "../../types/playbookDeployment";
 import type { PlaybookDetail } from "../../types/playbooks";
 import { ReadFailed } from "./ProjectBits";
@@ -91,7 +91,7 @@ function hhmm(d: Date): string {
   return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
-export function ProjectPlaybookTab({ entity }: { entity: ProjectEntity }) {
+export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) {
   const data = usePlaybookDeployment(entity.id);
   const destination = entity.default_folder || entity.folders[0] || "";
   const book = useProjectPlaybook(destination, false, entity.id);
@@ -344,7 +344,7 @@ function ChoosePanel({
   busy,
   onApply,
 }: {
-  entity: ProjectEntity;
+  entity: ProjectPickerEntity;
   book: ProjectPlaybookState;
   globals: ReturnType<typeof usePlaybookGlobals>;
   busy: boolean;
@@ -459,7 +459,7 @@ function DeploymentPanel({
   onChanged,
   onRemoveFailed,
 }: {
-  entity: ProjectEntity;
+  entity: ProjectPickerEntity;
   status: DeploymentStatus;
   detail: PlaybookDetail | null;
   detailError: string | null;

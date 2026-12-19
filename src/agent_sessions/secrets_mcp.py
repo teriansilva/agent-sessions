@@ -22,7 +22,16 @@ import os
 import socket
 import sys
 
-from .memory_mcp import PROTOCOL_VERSIONS, ToolError, _error, _result, _text, one_line, serve
+from .memory_mcp import (
+    PRODUCT,
+    PROTOCOL_VERSIONS,
+    ToolError,
+    _error,
+    _result,
+    _text,
+    one_line,
+    serve,
+)
 from .variable_names import VARIABLE_NAME_MAX
 
 ENV_SOCKET = "BATTLELAB_SECRETS_SOCKET"
@@ -35,7 +44,7 @@ TIMEOUT_S = 15.0
 
 #: What a refusal code means, in words an agent can act on. Nothing else a refusal ever says.
 MEANING = {
-    "unknown_capability": "this session has no access to BattleLab secrets; restart it",
+    "unknown_capability": f"this session has no access to {PRODUCT} secrets; restart it",
     "launch_ended": "this session's access ended; restart the session",
     "no_project": "this session belongs to no project, so no secrets are offered to it",
     "project_changed": "this session moved to another project; restart it",
@@ -43,12 +52,14 @@ MEANING = {
     "access_off": "the operator has not given agents access to that secret",
     "not_bound": "that secret is not bound to this project",
     "needs_reentry": "that secret must be re-entered by the operator before it can be used",
-    "store_unavailable": "BattleLab cannot read its secrets right now; try again later",
-    "audit_unavailable": "BattleLab cannot record the request, so it was refused; try again later",
-    "storage_unavailable": "BattleLab has no private RAM-backed place for copies; ask the operator",
+    "store_unavailable": f"{PRODUCT} cannot read its secrets right now; try again later",
+    "audit_unavailable": f"{PRODUCT} cannot record the request, so it was refused; try again later",
+    "storage_unavailable": (
+        f"{PRODUCT} has no private RAM-backed place for copies; ask the operator"
+    ),
     "bad_request": "that request is not valid",
-    "unavailable": "the BattleLab secrets service is not reachable; try again later",
-    "launch_unconfirmed": "BattleLab could not confirm this session is running; try again",
+    "unavailable": f"the {PRODUCT} secrets service is not reachable; try again later",
+    "launch_unconfirmed": f"{PRODUCT} could not confirm this session is running; try again",
     # #1951: a session started from a specialist gets only what its grant set issued.
     "not_granted": "that secret was not granted to this session; ask the operator",
     "grant_revoked": "this session's access was revoked; start the session again for new access",
@@ -70,7 +81,7 @@ MEANING = {
     "credentials_missing": "this project has no credentials for that MCP server",
 }
 INSTRUCTIONS = (
-    "BattleLab secrets: credentials, keys, certificates and secret files the operator gave this "
+    f"{PRODUCT} secrets: credentials, keys, certificates and secret files the operator gave this "
     "project's agents access to. Call secret_list to see what is offered (names and descriptions "
     "only), then secret_path with a name to get the absolute path of a private copy, and pass "
     "that path to the command that needs it (for example --api-key-path, KUBECONFIG=, "

@@ -128,6 +128,67 @@ export type ConnectorDelivery = {
   audience?: "room";
 };
 
+/** Talk to HQ from this chat (#2739): the switch and the newest messages, never their text. */
+export type HqInboundMessage = {
+  at: number;
+  kind: "text" | "files" | "command" | "other";
+  files: number;
+  outcome: "answered" | "working" | "not_answered" | "dropped";
+  /** Why a message was dropped, in words; "" otherwise. */
+  reason: string;
+  /** The HQ conversation it went to; "" when it went nowhere. */
+  cid: string;
+};
+
+export type HqInbound = {
+  readable: true;
+  enabled: boolean;
+  /** On, and the route still holds (same chat, notifications on, same password). */
+  holds: boolean;
+  /** On but not holding: why, in words. */
+  why_not: string | null;
+  /** Why it can't be switched on now, in words; null when it can. */
+  eligible: string | null;
+  since: number | null;
+  recent: HqInboundMessage[];
+};
+
+/** The server's answer, checked before the page renders it: anything without the switch's
+ *  fields and a list of messages is unreadable (the section says so), never a broken page. */
+export function parseHqInbound(raw: unknown): HqInbound {
+  const r = raw as Partial<HqInbound> | null;
+  if (
+    typeof r !== "object" ||
+    r === null ||
+    typeof r.enabled !== "boolean" ||
+    typeof r.holds !== "boolean" ||
+    !Array.isArray(r.recent) ||
+    !r.recent.every((m) => typeof m === "object" && m !== null && typeof m.at === "number")
+  )
+    throw new Error("unreadable");
+  return r as HqInbound;
+}
+
+/** One message, in plain words. */
+export function inboundWords(m: HqInboundMessage): string {
+  const what =
+    m.kind === "command"
+      ? "A stop"
+      : m.kind === "files"
+        ? `Files: ${m.files}`
+        : "A message";
+  switch (m.outcome) {
+    case "answered":
+      return `${what} · answered`;
+    case "working":
+      return `${what} · HQ is on it`;
+    case "not_answered":
+      return `${what} · the answer may not have arrived`;
+    default:
+      return `${what} · dropped, not answered${m.reason ? ` (${m.reason})` : ""}`;
+  }
+}
+
 export const NOTIFY_CLASS_LABEL: Record<NotifyClass, string> = {
   "needs you": "Needs you — a session is waiting on you",
   "mission escalation": "Mission escalations",

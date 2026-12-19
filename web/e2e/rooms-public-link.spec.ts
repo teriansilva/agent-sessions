@@ -210,12 +210,16 @@ test("a visitor opens the room's link, names themselves, and wakes @manni", asyn
   await expect(answer.locator("strong")).toHaveText("Done.");
   await expect(answer.locator("table td").first()).toHaveText("Coupon");
   await expect(answer).not.toContainText("|---|");
+  // No text field until the visitor has a name (#2759): the guest bar, then the name dialog.
+  await expect(visitor.getByTestId("room-visitor-guest-bar").locator("input, textarea")).toHaveCount(0);
+  await visitor.getByRole("button", { name: "Join to write" }).click();
   const nameForm = visitor.getByTestId("room-visitor-name");
   await expect(nameForm).toBeVisible();
   await nameForm.locator("input").fill("Alex");
   await nameForm.getByRole("button", { name: "Continue" }).click();
   const box = visitor.getByRole("combobox");
   await expect(box).toBeVisible();
+  await expect(box).toBeFocused();
   await expect(visitor.getByTestId("room-visitor-answers")).toContainText("Bots that answer you: @manni.");
   await box.fill("");
   await box.pressSequentially("@");

@@ -76,6 +76,7 @@ import { OverviewActionsCtx } from "./overviewActions";
 import { ProjectGroupNode } from "./ProjectGroupNode";
 import { SessionNode } from "./SessionNode";
 import { STATE_WORD, type UnitState } from "./unitState";
+import { useOverviewProjects } from "./useOverviewProjects";
 import type { WindowRequest, WindowSeed } from "./useWorkspace";
 import { handBack } from "./handBack";
 import { WindowLayer } from "./WindowLayer";
@@ -324,31 +325,7 @@ function OverviewCanvasInner({
   }, [storeApi]);
 
 
-  // Non-archived project entities (#447) → empty ones still render as drag-target clusters in
-  // Projects mode. Fetched here (sessions alone can't surface a 0-session project) and refreshed
-  // after create/reassign so a just-made project appears immediately.
-  const [projects, setProjects] = useState<
-    { id: string; name: string; color?: string }[]
-  >([]);
-  const fetchProjects = useCallback(() => {
-    api
-      .projectEntities()
-      .then((r) =>
-        setProjects(
-          r.projects
-            .filter((p) => !p.archived)
-            .map((p) => ({
-              id: p.id,
-              name: p.name,
-              color: p.color || undefined,
-            })),
-        ),
-      )
-      .catch(() => {});
-  }, []);
-  useEffect(() => {
-    fetchProjects();
-  }, [fetchProjects]);
+  const { projects, fetchProjects } = useOverviewProjects();
 
   // The set of session cwds the map must DROP, resolved for the active mode (#335). `all` mode
   // drops the denylist (unchanged); `included` mode drops everything NOT in the allowlist. The map

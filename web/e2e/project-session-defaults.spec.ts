@@ -102,11 +102,14 @@ async function mockApp(
       return json(state.projects.find((p) => p.id === id));
     }
     if (path === "/api/projects") {
-      if (url.searchParams.get("counts") === "0" && state.failNext) {
+      // The Projects page also requests counts=0, including archived owners (#2750).
+      // Hold or fail only New session's active-only revalidation on the way back.
+      const picker = url.searchParams.get("counts") === "0" && !url.searchParams.has("include_archived");
+      if (picker && state.failNext) {
         state.failNext = false;
         return json({ detail: "projects store unavailable" }, 500);
       }
-      if (url.searchParams.get("counts") === "0" && state.hold) {
+      if (picker && state.hold) {
         const held = state.hold;
         state.hold = null;
         await held;
@@ -221,6 +224,7 @@ test.describe("New session follows the selected project's defaults (#1508)", () 
     await spaGo(page, PROJECTS_PATH);
     await expect(page.getByRole("heading", { level: 1, name: "Projects", exact: true })).toBeVisible();
     await spaGo(page, NEW_SESSION_PATH);
+    await expect.poll(() => state.hold === null).toBe(true);
     await expect(agentChecked(page, API)).toBeChecked();
     await expect(skip(page)).not.toBeChecked();
     await expect(page.getByRole("button", { name: /start session/i })).toBeDisabled();
@@ -233,6 +237,7 @@ test.describe("New session follows the selected project's defaults (#1508)", () 
     await spaGo(page, PROJECTS_PATH);
     await expect(page.getByRole("heading", { level: 1, name: "Projects", exact: true })).toBeVisible();
     await spaGo(page, NEW_SESSION_PATH);
+    await expect.poll(() => state.failNext).toBe(false);
     await expect(page.getByRole("button", { name: /start session/i })).toBeEnabled();
     await expect(agentChecked(page, API)).toBeChecked();
     await expect(skip(page)).not.toBeChecked();

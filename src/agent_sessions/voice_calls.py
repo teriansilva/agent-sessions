@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import math
@@ -180,6 +181,9 @@ UNFINISHED_PAUSE_S = 3.0
 DRAFT_TICK_S = 0.05
 #: A spoken confirmation's window, from the moment its read-back finished playing (#1397 P2).
 CHALLENGE_S = 20.0
+#: How long after a one-card offer a bare yes heard with no challenge to take it (talked over the
+#: read-back, or past its window) brings that card's read-back back instead of asking HQ (#2455).
+REOFFER_S = 90.0
 #: Words heard this soon after HQ's turn began, before it ran any tool, are the SAME request
 #: carried on after a pause ("…sessions with this handoff title." / "I want you to review all of
 #: them."): they go into that turn as a steer, never judged, so they can never be queued as a
@@ -425,6 +429,7 @@ from .voice_text import (  # noqa: E402,F401
     card_sentences,
     classify_confirmation,
     classify_decision,
+    is_affirmative,
     is_goodbye,
     is_no_speech_phrase,
     is_skip,
@@ -578,6 +583,15 @@ class Call:
     #: How many challenges this call has ever installed: only ever grows. A reply's verdict settles
     #: only if none was installed after its own — even one voided since (Hermes 7336).
     challenge_seq: int = 0
+    #: The last ONE-card offer the call made (#2455): ``{"cards", "queue", "gen", "at",
+    #: "turn_id"}``. A bare yes heard when no challenge took it (talked over the read-back, or
+    #: past its window) brings THIS card's read-back back instead of becoming an HQ question.
+    #: Cleared once the card is answered, skipped, left or tapped.
+    last_offer: dict | None = None
+    #: The session reservation (`missions.reserve_session`) an API session's decision holds from
+    #: before its last snapshot read until its route has answered (#2767): ``card id ->
+    #: (session, token)``. While it is held no mission can take the session over.
+    _holds: dict = field(default_factory=dict)
     #: How new the newest question or answer TAKEN is, in turn order: a spoken one is its worker
     #: turn, the "What needs me?" chip ranks after every turn begun before it. A judged non-answer
     #: whose turn is older than this steps aside; a newer one is still asked (independent review
@@ -931,6 +945,7 @@ class Call:
         self.generation += 1  # an HQ answer or offer in flight is not this party's
         self.challenge_seq += 1
         self.challenge = None
+        self.last_offer = None  # a yes to the old party's card brings nothing back (#2455)
         self.goodbye_pending = None
         self.interjection = None
         self.held = None
@@ -1516,6 +1531,9 @@ class Call:
         """A tap decided a card: a spoken challenge naming it is now inert."""
         if isinstance(card_id, str):
             self.tapped.add(card_id)
+            lo = self.last_offer
+            if lo is not None and any(c["id"] == card_id for c in lo["cards"]):
+                self.last_offer = None
         ch = self.challenge
         if ch is not None and any(c["id"] == card_id for c in ch["cards"]):
             await self.void_challenge()
@@ -1624,6 +1642,24 @@ class Call:
         self.touch()
         if await self._answer_challenge(text, late=late, turn=turn, heard_id=heard_id):
             self._link(heard_id, "confirm")
+            return
+        offer = self._reoffer_wanted(text, late=late, captioned=captioned)
+        if offer is not None:
+            # A bare yes to the card the call just offered, with no challenge to take it (#2455):
+            # it talked over the read-back (which voids it) or came after its window. Never an HQ
+            # question, and never a settlement: the card's read-back is said again, and only a
+            # yes after THAT settles it. A new generation first, before anything is awaited, as
+            # for any new words.
+            self.generation += 1
+            gen = self.generation
+            if turn is not None:
+                self.taken_turn = max(self.taken_turn, turn)
+            self._link(heard_id, "confirm")
+            await self.void_challenge()
+            await self.client(
+                {"t": "caption", "who": "you", "id": uuid.uuid4().hex[:12], "text": text}
+            )
+            self._side(self._reoffer(offer, gen))
             return
         if not captioned and is_stop_all_phrase(text, self.listen_languages):
             # "Stop everything" (#2103): every running HQ task is stopped and every question
@@ -2017,6 +2053,7 @@ class Call:
         self.muted = on
         if on:
             self.interjection = None
+            self.last_offer = None  # and a later yes no longer brings its card back (#2455)
             # Every mute revokes a yes already given (#2389, Hermes 8975): an unmute never brings
             # back an accepted batch's remaining cards, nor a settlement still being prepared.
             self.mutes += 1
@@ -2042,6 +2079,7 @@ class Call:
         conversation is flagged here, at once, and every queue is withdrawn."""
         if self.state == "ended":
             return False
+        self.last_offer = None  # a Stop also ends what a later yes could bring back (#2455)
         if self.leg is not None:
             return voice_session.stop_turn(self)  # the session's running turn (#2341)
         # Stop all's own fence first, with no await (#2103): the "no successor" marks and every
@@ -2724,6 +2762,7 @@ class Call:
         turn_id: str | None = None,
         gen: int | None = None,
         queue: list[dict] | None = None,
+        offered_at: float | None = None,
     ) -> None:
         """Read the cards back; the challenge arms once that read-back has played. `gen`: the
         question this offer answers — checked with no await between it and installing the
@@ -2768,6 +2807,18 @@ class Call:
         self.challenge = ch
         self.challenge_seq += 1
         ch["seq"] = self.challenge_seq
+        self.last_offer = (
+            {
+                "cards": cards,
+                "queue": list(queue or []),
+                "gen": self.generation,
+                # `offered_at`: a card brought back keeps its FIRST offer's time (#2455).
+                "at": time.monotonic() if offered_at is None else offered_at,
+                "turn_id": turn_id,
+            }  # fmt: skip
+            if len(cards) == 1
+            else None
+        )
         said = await self.say(line, kind="readback", turn_id=turn_id, sid=sid)
         if self.challenge is not ch:
             return  # voided or replaced while its read-back was being sent
@@ -3138,6 +3189,8 @@ class Call:
 
         if verdict == "other":
             return False
+        if verdict in ("confirm", "choose", "dismiss", "skip", "cancel", "all"):
+            self.last_offer = None  # answered: a later yes no longer brings it back (#2455)
         if verdict in ("dismiss", "ambiguous_dismiss", "dismiss_all") and not _dismissable(
             ch["cards"]
         ):
@@ -3335,6 +3388,28 @@ class Call:
             # the picker sends. The model never chose it: the judge only names an option.
             body = {"decision": "confirm", "inputs": {"folder": card["choice"]["label"]}}
             return "POST", f"/api/ask/proposals/{card['id']}/decide", body
+        if card.get("via") == "report":
+            # An agent's report (#2767): the route a tap on its option uses — the report and the
+            # option's NUMBER; the words typed come from the stored report, never from here.
+            body = {"report_id": card["report_id"], "option": card["choice"]["option"]}
+            return "POST", f"/api/needs-you/{card['session']}/report/answer", body
+        if card.get("via") == "api":
+            # An API session's request (#2767): the pane's own decision route, bound to the
+            # request read back (id, turn, payload digest). Allow is ONCE (`approve`), never a
+            # standing grant; a question's answer is the option's label exactly as read.
+            choice = card["choice"]
+            if kind == "permission" and choice.get("decision") not in ("approve", "reject"):
+                return None
+            if not await self._api_hold(card):
+                return "changed"
+            body = {"decision_id": str(uuid.uuid4()), "turn_id": card["turn_id"],
+                    "request_id": card["request_id"],
+                    "expected_digest": card["payload_digest"]}  # fmt: skip
+            if kind == "permission":
+                body["decision"] = choice["decision"]
+            else:
+                body.update(decision="answer", answers=[{"selected": [choice["label"]]}])
+            return "POST", f"/api/structured/sessions/{card['session']}/decisions", body
         if kind in ("permission", "menu"):
             # The screen's own route and payload: the RECORDED option's number and label. The
             # route re-checks the live screen against what the escalation recorded (#1213).
@@ -3352,6 +3427,117 @@ class Call:
             return "POST", f"/api/ask/proposals/{card['id']}/decide", body
         # operation
         return "POST", f"/api/ask/proposals/{card['id']}/decide", {"decision": "confirm"}
+
+    def _reoffer_wanted(self, text: str, *, late: bool, captioned: bool) -> dict | None:
+        """The one-card offer a bare yes brings back (#2455), or None. Called only for words the
+        offer's challenge did not take (none armed, talked over, past its window, begun before
+        it armed). Only: words heard now (not a late transcript, not a judged reply handed back
+        as a question — the judge already said it was no answer), known to be English and a bare
+        yes (`is_affirmative`), with no newer question since the offer (its generation), within
+        `REOFFER_S`, the card not tapped, and one whose live state can be re-read (an HQ card of
+        this conversation, a Needs-you item)."""
+        lo = self.last_offer
+        if lo is None or late or captioned or self.state == "ended":
+            return None
+        if lo["gen"] != self.generation or time.monotonic() - lo["at"] > REOFFER_S:
+            return None
+        card = lo["cards"][0]
+        if card["id"] in self.tapped:
+            return None
+        if _card_ref(card) is None and card.get("kind") not in NEEDS_YOU_KINDS:
+            return None  # a nudge or a connector message: no store state to re-read it by
+        if not self._confirmation_language_ok() or not is_affirmative(text):
+            return None
+        return lo
+
+    async def _reoffer(self, offer: dict, gen: int) -> None:
+        """Read the offered card back again and arm it (#2455), if it still waits: an HQ card
+        still pending in the store (and re-checked again before its route, `offered`), a
+        Needs-you item still the one its live row waits on. Gone or settled: a FIXED line, and
+        nothing is offered."""
+        card = offer["cards"][0]
+        fresh = await self._still_offerable(card)
+        if gen != self.generation or self.state == "ended":
+            return  # something newer took the call meanwhile
+        if fresh is None:
+            self.last_offer = None
+            await self.say(call_line("reply.changed_left", self._line_lang([card])),
+                           kind="outcome")  # fmt: skip
+            return
+        # The window runs from the FIRST offer: bringing a card back never extends it.
+        await self.offer([fresh], turn_id=offer.get("turn_id"), gen=gen, queue=offer["queue"],
+                         offered_at=offer["at"])  # fmt: skip
+
+    async def _still_offerable(self, card: dict) -> dict | None:
+        """The card as it may be offered again now, or None. An HQ card: pending and not replaced
+        in this conversation's store (unreadable: None). A Needs-you item: rebuilt from the LIVE
+        list, only while its row still waits on the same decision. Anything else: None."""
+        from . import asgi_call
+
+        if card["id"] in self.tapped:
+            return None
+        if _card_ref(card) is not None:
+            again = {**card, "offered": True}  # re-checked again right before its route
+            return again if await self._still_open(again) else None
+        if card.get("kind") not in NEEDS_YOU_KINDS:
+            return None
+        try:
+            resp = await asgi_call.call(
+                self.app, self.operator, "GET", "/api/pulse/needs-you", None
+            )
+        except Exception:  # noqa: BLE001
+            return None
+        if resp.status != 200 or not isinstance(resp.body, dict):
+            return None
+        rows = [r for r in resp.body.get("rows") or [] if isinstance(r, dict)]
+        return next((c for c in needs_you_cards(rows, self.language) if c["id"] == card["id"]),
+                    None)  # fmt: skip
+
+    async def _api_hold(self, card: dict) -> bool:
+        """Right before an API session's decision route (#2767): reserve the session
+        (`missions.reserve_session`, which refuses in the same transaction a session a mission
+        holds, or one somebody else is changing), THEN re-read its live snapshot: it must still
+        wait on the very request read back (same id, turn and payload digest). A mission's
+        adoption honours the reservation, so no mission takes the session over between this and
+        the route's answer (its permissions stay on the mission console, the floor). Held, the
+        reservation is released by `_release_hold` once the route answered. A request answered
+        on screen meanwhile or replaced, a session a mission holds or somebody is changing, or
+        anything unreadable: nothing is sent, and nothing is left reserved."""
+        from . import asgi_call, missions
+
+        session = card["session"]
+        try:
+            token = await asyncio.to_thread(missions.reserve_session, session, HOLD_HOLDER)
+        except Exception:  # noqa: BLE001 — held, busy or unreadable ownership authorises nothing
+            return False
+        self._holds[card["id"]] = (session, token)
+        try:
+            resp = await asgi_call.call(
+                self.app, self.operator, "GET", f"/api/structured/sessions/{session}", None
+            )
+        except Exception:  # noqa: BLE001
+            resp = None
+        snap = resp.body if resp is not None and resp.status == 200 else None
+        waiting = isinstance(snap, dict) and any(
+            isinstance(r, dict)
+            and r.get("request_id") == card["request_id"]
+            and r.get("turn_id") == card["turn_id"]
+            and r.get("payload_digest") == card["payload_digest"]
+            for r in snap.get("pending_requests") or ()
+        )
+        if not waiting:
+            await self._release_hold(card["id"])
+        return waiting
+
+    async def _release_hold(self, card_id: str) -> None:
+        """Give back the reservation `_api_hold` took for this card, if any. Only its own token
+        frees it (`missions.release_session`); one that can't be released ages out."""
+        from . import missions
+
+        hold = self._holds.pop(card_id, None)
+        if hold is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(missions.release_session, *hold)
 
     async def _still_open(self, card: dict) -> bool:
         """A card HQ offered AGAIN (`offer_cards`, #2389) is re-checked in the store right before
@@ -3383,12 +3569,14 @@ class Call:
         if req is None:
             return
         if req == "changed" or not await self._still_open(card):
+            await self._release_hold(card["id"])
             await self.client({"t": "settled", "card": card["id"], "ok": False, "status": 0})
             await self.say(call_line("reply.changed_left", self._line_lang([card])),
                            kind="outcome")  # fmt: skip
             return
         method, path, body = req
         if snap is not None and not self._settle_fence_holds(snap):
+            await self._release_hold(card["id"])
             return  # something newer took the call while this settlement was being prepared
         ref, hid = _card_ref(card), card.get("heard_id")
         if ref is not None and isinstance(hid, str):
@@ -3400,6 +3588,8 @@ class Call:
         except Exception:  # noqa: BLE001 — never speak an exception; say it failed
             log.warning("voice confirmation route failed", exc_info=True)
             resp = None
+        finally:
+            await self._release_hold(card["id"])  # the route answered (or raised): give it back
         ok = settled_ok(card, resp)
         await self.client({"t": "settled", "card": card["id"], "ok": ok,
                            "status": resp.status if resp else 0,
@@ -3507,6 +3697,8 @@ class Call:
             return "stopped"
         if card["id"] in self.tapped:
             return "skipped"
+        if card.get("via") in ("api", "report"):
+            return "failed"  # never batched (not a judged kind): settled one at a time only
         req = await self._request(card)
         if req is None:
             return "failed"
@@ -4062,6 +4254,7 @@ class Call:
         if self.state == "ended":
             return
         self.challenge = None  # a dropped call settles nothing
+        self.last_offer = None
         self.state = "ended"
         if self.call_turn is not None:
             # Nobody waits on the line any more: a wait for the AI endpoint ends NOW (#2480),
@@ -4895,6 +5088,206 @@ def _menu_card(row: dict, lang: object = None) -> dict | None:
             "ask": ask}  # fmt: skip
 
 
+# --- an API session's open request and an agent's own report (#2767) ---------------------------
+#
+# Read and answered like #1681's items, through the routes a tap uses: an API session's request
+# through `POST /api/structured/sessions/{key}/decisions`, bound to its request id, turn and payload
+# digest; an agent's `needs_decision` report through `POST /api/needs-you/{session}/report/answer`.
+# The cards reuse the `permission` and `menu` kinds (their grammar, broader-grant veto, judge and
+# one-row queue), told apart by `via`. Their ids can never be a ledger action's.
+
+#: Who holds an API session's reservation while a spoken decision goes to its route
+#: (`Call._api_hold`); never a ``mission:`` holder, so the reservation itself refuses a session a
+#: mission holds.
+HOLD_HOLDER = "voice-call"
+#: A card id for an API session's request, and for an agent's report.
+API_CARD_PREFIX = "request:"
+REPORT_CARD_PREFIX = "report:"
+
+#: The most options a report offers (`agent_reports`: 1–4).
+REPORT_OPTIONS_MAX = 4
+#: The longest a question and its options may be, read out together (about 40 s of speech): a
+#: longer one is decided on the screen, whatever each part's own length.
+DECISION_TOLD_MAX = 600
+
+
+def _card_key(prefix: str, *parts: str) -> str:
+    """A card's id: a digest of everything that names what it decides. Native request ids repeat
+    per turn and per connection, so one id alone could be another session's request, or this
+    session's next one: the card names the session, the turn, the request and its bytes."""
+    digest = hashlib.sha256("\0".join(parts).encode("utf-8", "surrogatepass")).hexdigest()
+    return prefix + digest[:32]
+
+
+def _api_request(row: dict) -> dict | None:
+    """The row's projected open API request (`pending_question`), only on a row it names: no
+    pending decision of the ledger's own, and the row's kind is the request's."""
+    req = row.get("api_request")
+    if not isinstance(req, dict) or row.get("action"):
+        return None
+    if row.get("kind") not in ("approval", "question"):
+        return None
+    return req
+
+
+def _api_words(req: dict) -> str | None:
+    """A permission's request as read out: its command and folder exactly as the payload carries
+    them (`voice_session.request_words`, the session leg's rule), and only when `verbatim` reads
+    that whole too. Otherwise ``None``: it is decided on the screen."""
+    payload = req.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    words = voice_session.request_words({"payload": payload})
+    return words if words is not None and verbatim(words) == words else None
+
+
+def _api_question(req: dict, *, answering: bool = True) -> tuple[str, list[str]] | None:
+    """The ONE single-select question an API session asks, its text and every option read
+    verbatim; ``None`` otherwise (screen). ``answering``: also answerable by voice — it takes
+    ``answers`` and no option is explained beyond its label (the read-out says labels only, so
+    an option's description would go unheard)."""
+    asked = req.get("questions")
+    if not isinstance(asked, list) or len(asked) != 1:
+        return None
+    q = asked[0]
+    if not isinstance(q, dict) or q.get("multi") is not False:
+        return None
+    if answering and (not req.get("exact") or q.get("described") is not False):
+        return None
+    question = verbatim(str(q.get("question") or ""))
+    labels = q.get("options")
+    if question is None or not isinstance(labels, list):
+        return None
+    if not 1 <= len(labels) <= MENU_OPTIONS_TOLD:
+        return None
+    said = [verbatim(lbl) if isinstance(lbl, str) else None for lbl in labels]
+    if any(lbl is None or lbl != raw for lbl, raw in zip(said, labels, strict=True)):
+        return None  # a label is sent back as the answer: it must be exactly what was read
+    return question, said  # type: ignore[return-value]
+
+
+def _api_binding(row: dict, req: dict) -> dict:
+    return {"session": row["id"], "request_id": req["request_id"], "turn_id": req["turn_id"],
+            "payload_digest": req["payload_digest"]}  # fmt: skip
+
+
+def _api_card(row: dict, lang: object = None) -> dict | None:
+    """An API session's open request a voice may answer (#2767): a permission whose command reads
+    back whole and whose refusal is offered (allow once only when that is offered too; never a
+    standing grant), or one single-select question with every option read verbatim. Anything
+    else is decided on the screen, refusing included, as a terminal dialog is (#1681)."""
+    req = _api_request(row)
+    if req is None or not isinstance(row.get("id"), str):
+        return None
+    cid = _card_key(API_CARD_PREFIX, row["id"], req["turn_id"], req["request_id"],
+                    req["payload_digest"])  # fmt: skip
+    if req.get("kind") == "permission":
+        words = _api_words(req)
+        if not req.get("reject") or words is None:
+            return None
+        allow = {"as": "allow", "decision": "approve"} if req.get("approve") else None
+        line = f"{_who(row)} asks permission to run: {_sentence(words)}"
+        ask = call_line("ask.allow_once" if allow else "ask.refuse_only", lang)
+        return {"id": cid, "kind": "permission", "via": "api", "verb": "decide", "line": line,
+                "allow": allow, "deny": {"as": "refuse", "decision": "reject"}, "ask": ask,
+                **_api_binding(row, req)}  # fmt: skip
+    if req.get("kind") == "question":
+        asked = _api_question(req)
+        if asked is None:
+            return None
+        question, labels = asked
+        options = [{"option": i + 1, "label": lbl, "as": "pick"} for i, lbl in enumerate(labels)]
+        ask = call_line("ask.menu", lang, options=or_list(labels, lang))
+        line = _sentence(f"{_who(row)} asks: {_sentence(question)}")
+        if len(f"{line} {ask}") > DECISION_TOLD_MAX:
+            return None  # one read-back must not hold the call: the screen
+        return {"id": cid, "kind": "menu", "via": "api", "verb": "decide",
+                "line": line, "options": options, "ask": ask,
+                **_api_binding(row, req)}  # fmt: skip
+    return None
+
+
+def _report_words(rep: object) -> tuple[str, list[str]] | None:
+    """A `needs_decision` report's question and its 1–4 options, ONLY when every one reads back
+    verbatim. The report's words are the agent's: read as a quote, never followed."""
+    if not isinstance(rep, dict) or rep.get("state") != "needs_decision":
+        return None
+    question = verbatim(str(rep.get("question") or ""))
+    options = rep.get("options")
+    if question is None or not isinstance(options, list):
+        return None
+    if not 1 <= len(options) <= REPORT_OPTIONS_MAX:
+        return None
+    labels = [verbatim(o) if isinstance(o, str) else None for o in options]
+    if any(lbl is None for lbl in labels):
+        return None
+    return question, labels  # type: ignore[return-value]
+
+
+def _report_card(row: dict, lang: object = None) -> dict | None:
+    """An agent's `needs_decision` report a voice may answer (#2767): the row shows it (no pending
+    decision, its kind is the report's), its options can be delivered now (`report_answer`, the
+    route's own rule), and the question and every option read back verbatim."""
+    rep = row.get("report")
+    if row.get("action") or row.get("kind") != "report_decision" or not isinstance(rep, dict):
+        return None
+    if not isinstance(row.get("id"), str) or not isinstance(rep.get("id"), str) or not rep["id"]:
+        return None
+    if (row.get("report_answer") or {}).get("available") is not True:
+        return None
+    words = _report_words(rep)
+    if words is None:
+        return None
+    question, labels = words
+    options = [{"option": i + 1, "label": lbl, "as": "pick"} for i, lbl in enumerate(labels)]
+    line = _sentence(f"{_who(row)} asks you to decide: {_sentence(question)}")
+    ask = call_line("ask.menu", lang, options=or_list(labels, lang))
+    if len(f"{line} {ask}") > DECISION_TOLD_MAX:
+        return None  # one read-back must not hold the call: the screen
+    return {"id": _card_key(REPORT_CARD_PREFIX, row["id"], rep["id"]),
+            "kind": "menu", "via": "report",
+            "verb": "decide", "line": line, "options": options, "ask": ask,
+            "session": row["id"], "report_id": rep["id"]}  # fmt: skip
+
+
+def _api_sentence(row: dict, req: dict) -> str:
+    who = _who(row)
+    if req.get("kind") == "permission":
+        words = _api_words(req)
+        if words is None:
+            return f"{who} wants a permission I can't read out. You'll need to look at that one."
+        return f"{who} asks permission to run: {_sentence(words)} {_ON_SCREEN}"
+    asked = req.get("questions") if isinstance(req.get("questions"), list) else []
+    if len(asked) > 1:
+        return f"{who} asks {len(asked)} questions. You'll need to look at them."
+    one = _api_question(req, answering=False)
+    if one is None:
+        return f"{who} asks a question I can't read out. You'll need to look at that one."
+    question, labels = one
+    told = f"{_sentence(f'{who} asks: {_sentence(question)}')} {ordinal_list(labels)}"
+    if len(told) > DECISION_TOLD_MAX:
+        return f"{who} asks a question too long to read out. You'll need to look at that one."
+    return f"{told} {_ON_SCREEN}"
+
+
+def _report_sentence(row: dict) -> str:
+    who = _who(row)
+    rep = row.get("report") if isinstance(row.get("report"), dict) else {}
+    if row.get("kind") == "report_blocked":
+        summary = verbatim(str(rep.get("summary") or ""))
+        if summary is None:
+            return f"{who} says it is blocked, in words I can't read out. {_ON_SCREEN}"
+        return f"{who} says it is blocked: {_sentence(summary)} {_ON_SCREEN}"
+    words = _report_words(rep)
+    if words is None:
+        return f"{who} asks you to decide something I can't read out. You'll need to look at it."
+    question, labels = words
+    told = f"{_sentence(f'{who} asks you to decide: {_sentence(question)}')} {ordinal_list(labels)}"
+    if len(told) > DECISION_TOLD_MAX:
+        return f"{who} asks you to decide something too long to read out. {_ON_SCREEN}"
+    return f"{told} {_ON_SCREEN}"
+
+
 def needs_you_sentence(row: dict) -> str:
     """What one Needs-you item is waiting on, as FIXED sentences (#1681): the item's own words
     inside them only where `verbatim` reads them in full, else a fixed screen-only line. A
@@ -4915,6 +5308,11 @@ def needs_you_sentence(row: dict) -> str:
         return (
             f"{_sentence(f'{who} asks: {_sentence(question)}')} {ordinal_list(labels)} {_ON_SCREEN}"
         )
+    api = _api_request(row)
+    if api is not None:
+        return _api_sentence(row, api)
+    if kind in ("report_decision", "report_blocked") and not action:
+        return _report_sentence(row)
     if kind == "approval":
         return f"{who} wants you to confirm something I can't read out. You'll need to look at it."
     if kind == "question":
@@ -4933,7 +5331,13 @@ def needs_you_cards(rows: list[dict], lang: object = None) -> list[dict]:
     offers the decision (`offer_decisions`, #2137)."""
     cards: list[dict] = []
     for r in rows:
-        card = _question_card(r, lang) or _permission_card(r, lang) or _menu_card(r, lang)
+        card = (
+            _question_card(r, lang)
+            or _permission_card(r, lang)
+            or _menu_card(r, lang)
+            or _api_card(r, lang)
+            or _report_card(r, lang)
+        )
         if card is not None:
             cards.append(card)
     return cards
@@ -4946,6 +5350,10 @@ _PROPOSAL_KINDS = ("session", "operation", "pick", "picked", "suggest", "message
 def _result_state(card: dict, body: dict):
     """The settled state in a route's answer: a delivery record's `state`, or — for proposal
     cards — the `{"proposal": view}` the decide route returns."""
+    if card.get("via") == "report":
+        return body.get("outcome")  # `delivered`, `uncertain` or `stale` (#1882)
+    if card.get("via") == "api":
+        return body.get("handoff")  # `sent`, else the decision's hand-off is not known
     if card["kind"] in _PROPOSAL_KINDS:
         prop = body.get("proposal")
         return prop.get("state") if isinstance(prop, dict) else None
@@ -4964,6 +5372,8 @@ def settled_ok(card: dict, resp) -> bool:
     if resp.status == 202:
         return True  # accepted; `_follow` says the end
     body = resp.body if isinstance(resp.body, dict) else {}
+    if card.get("via") == "api":
+        return _result_state(card, body) == "sent"
     if card["kind"] in ("nudge", "needs_you", "permission", "menu"):
         return _result_state(card, body) == "delivered"
     if card.get("dismiss"):
@@ -4976,6 +5386,8 @@ def outcome_sentence(card: dict, resp, lang: object = None) -> str:
     language (``lang``) for an HQ card; a Needs-you decision's lines stay English, as its grammar
     is (#2342)."""
     if resp is None:
+        if card.get("via") in ("api", "report"):
+            return UNSURE_LINE  # the write may have landed: never "still waiting" (#2767)
         return call_line("out.not_through", lang)
     if resp.status == 202:
         return call_line("out.accepted", lang)  # not finished: `final_sentence` says the end
@@ -4985,9 +5397,15 @@ def outcome_sentence(card: dict, resp, lang: object = None) -> str:
             if _result_state(card, body) == "delivered":
                 return call_line("out.sent", lang)
             return call_line("out.not_sent", lang)
-        if card["kind"] in ("permission", "menu"):
+        if card.get("via") in ("api", "report"):
+            if card["via"] == "report" and _result_state(card, body) == "stale":
+                return NOT_SENT_LINE  # the route's own proof that nothing was typed (#1882)
+            if resp.truncated or not settled_ok(card, resp):
+                return UNSURE_LINE  # sent, maybe: never "it failed", never resent (#2767)
+        elif card["kind"] in ("permission", "menu"):
             if _result_state(card, body) != "delivered":
                 return "It wasn't sent. Check the session."
+        if card["kind"] in ("permission", "menu"):
             choice = card.get("choice") or {}
             if choice.get("as") == "allow":
                 return "Allowed, once."
@@ -4998,19 +5416,33 @@ def outcome_sentence(card: dict, resp, lang: object = None) -> str:
         if card.get("dismiss") and state == "dismissed":
             return call_line("out.dismissed", lang)
         return final_sentence(card, state, lang)
+    if card.get("via") == "report":
+        # Only the route's own `stale` code proves nothing was typed (#1882); `spent`, `uncertain`
+        # and an unreadable store (503) may mean an answer already went.
+        body = resp.body if isinstance(resp.body, dict) else {}
+        if resp.status == 409 and body.get("code") == "stale":
+            return NOT_SENT_LINE
+        if resp.status == 409 or resp.status >= 500:
+            return UNSURE_LINE
+    if card.get("via") == "api" and resp.status >= 500:
+        return UNSURE_LINE  # a write that raised may still have landed: never resent
     if card["kind"] in ("permission", "menu"):
         # FIXED sentences, never the route's `detail` (#1683 review): a refusal can quote the
         # live screen's label, which is the agent's text.
         body = resp.body if isinstance(resp.body, dict) else {}
         if body.get("state") == "indeterminate":
-            return (
-                "I can't tell whether that reached the session. Check it before " "deciding again."
-            )
+            return UNSURE_LINE
         if resp.status in (404, 409):
-            return "Nothing was sent. The session changed, or it was already decided."
+            return NOT_SENT_LINE
     if resp.status == 409:
         return call_line("out.changed_not_sent", lang)
     return call_line("out.not_through_status", lang, status=resp.status)
+
+
+#: A Needs-you decision's route refused before anything reached the session, and one whose
+#: outcome is not known (#1683, #2767). FIXED: never the route's `detail`, never resent.
+NOT_SENT_LINE = "Nothing was sent. The session changed, or it was already decided."
+UNSURE_LINE = "I can't tell whether that reached the session. Check it before deciding again."
 
 
 #: An accepted card's end, by its stored state: `voice_text.CALL_LINES` keys ``final.<state>``.

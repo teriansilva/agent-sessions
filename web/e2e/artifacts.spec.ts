@@ -10,6 +10,7 @@ import { ARTIFACTS_PATH, artifactPath } from "../src/lib/routes";
 import { headAction, FILES_ACTION } from "./headActions";
 import { CONFIG, commonMocks } from "./mission-directions";
 import { mockRoster } from "./roster";
+import { isPhoneBar } from "./sectionNav";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { animationsSettled } from "./nightjarShell";
 
@@ -365,6 +366,7 @@ test("an artifact's page lights Library → Reports", async ({
   await mockBase(page);
   await mockArtifacts(page);
   await page.goto(artifactPath(SITE_ID));
+  test.skip(isPhoneBar(page), "the desktop row; the phone switcher is pinned by e2e/phone-topbar.spec.ts");
   await expect(
     page.locator('.hud-topbar [data-section="library"]'),
   ).toHaveAttribute("aria-current", "true");

@@ -42,6 +42,7 @@ import {
 import { mockAutomations } from "./automations";
 import { animationsSettled } from "./nightjarShell";
 import { mockRoster } from "./roster";
+import { isPhoneBar, openSectionMenu } from "./sectionNav";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { WF_AUTOMATION_ID, mockWorkflows, workflow } from "./workflows";
 
@@ -128,20 +129,11 @@ async function setup(page: Page) {
 
 const bar = (page: Page) => page.locator(".hud-topbar");
 
-/** Open a section's sub-menu from its chevron (a bottom sheet on a phone). */
-async function openMenu(page: Page, id: "workflows" | "library") {
-  // The phone drawer is modal and makes the header inert; close it first.
-  if ((await page.locator(".app.navOpen").count()) > 0) {
-    await page.keyboard.press("Escape");
-    await expect(page.locator(".app.navOpen")).toHaveCount(0);
-  }
-  await bar(page).locator(`[data-testid="section-menu-${id}"]`).click();
-  const panel = page.locator(`[data-testid="section-menu-${id}-panel"]`);
-  await expect(panel).toBeVisible();
-  return panel;
-}
+/** Open a section's sub-menu from its chevron (on a phone the switcher's sheet, #2756). */
+const openMenu = (page: Page, id: "workflows" | "library") => openSectionMenu(page, id);
 
-/** The lit section, and the menu entry that says "page". */
+/** The lit section, and the menu entry that says "page". On a phone both are in the switcher's
+ *  sheet, and the section's own entry IS its row (#2756). */
 async function expectLit(
   page: Page,
   section: "workflows" | "library",
@@ -149,16 +141,20 @@ async function expectLit(
   own: boolean,
 ) {
   const other = section === "workflows" ? "library" : "workflows";
-  await expect(bar(page).locator(`[data-section="${section}"]`)).toHaveAttribute(
+  const phone = isPhoneBar(page);
+  const panel = phone ? await openMenu(page, section) : null;
+  const rows = panel ?? bar(page);
+  await expect(rows.locator(`[data-section="${section}"]`)).toHaveAttribute(
     "aria-current",
     own ? "page" : "true",
   );
-  await expect(bar(page).locator(`[data-section="${other}"]`)).not.toHaveAttribute("aria-current");
-  await expect(bar(page).locator('[data-section="mission"]')).not.toHaveAttribute("aria-current");
-  const panel = await openMenu(page, section);
-  await expect(panel.locator('a[aria-current="page"]')).toHaveText(entry);
+  await expect(rows.locator(`[data-section="${other}"]`)).not.toHaveAttribute("aria-current");
+  await expect(rows.locator('[data-section="mission"]')).not.toHaveAttribute("aria-current");
+  const menu = panel ?? (await openMenu(page, section));
+  if (phone && own) await expect(menu.locator('a[aria-current="page"]')).toHaveAttribute("data-section", section);
+  else await expect(menu.locator('a[aria-current="page"]')).toHaveText(entry);
   await page.keyboard.press("Escape");
-  await expect(panel).toHaveCount(0);
+  await expect(menu).toHaveCount(0);
 }
 
 /** WCAG contrast of a text element against the first opaque background behind it. */
@@ -219,6 +215,7 @@ test("the bar has five sections; Workflows opens its list, and its menu is Workf
 }) => {
   await setup(page);
   await page.goto(TEMPLATES_PATH);
+  test.skip(isPhoneBar(page), "the desktop row; the phone switcher is pinned by e2e/phone-topbar.spec.ts");
   const nav = bar(page).getByRole("navigation", { name: "Main sections" });
   await expect(nav.locator(".section-nav-label")).toHaveText(["Dashboard", "HQ", "Sessions", "Workflows", "Library"]);
 
@@ -255,6 +252,7 @@ test("Library holds seven entries: Reports is back between Memory and Tools and 
 }) => {
   await setup(page);
   await page.goto(WORKFLOWS_PATH);
+  test.skip(isPhoneBar(page), "the desktop row; the phone switcher is pinned by e2e/phone-topbar.spec.ts");
   const panel = await openMenu(page, "library");
   await expect(panel.getByRole("menuitem")).toHaveText([
     "Prompt Templates",
@@ -299,6 +297,7 @@ test("Library holds seven entries: Reports is back between Memory and Tools and 
 test("the sub-menus work from the keyboard", async ({ page }) => {
   await setup(page);
   await page.goto(TEMPLATES_PATH);
+  test.skip(isPhoneBar(page), "the desktop row; the phone switcher is pinned by e2e/phone-topbar.spec.ts");
   if ((await page.locator(".app.navOpen").count()) > 0) await page.keyboard.press("Escape");
   const chevron = bar(page).locator('[data-testid="section-menu-workflows"]');
   await chevron.focus();

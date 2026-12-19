@@ -312,6 +312,31 @@ def test_a_direct_instance_without_home_free_pairs_with_a_relay_only_one(world):
     assert not w.relay.peer_calls
 
 
+def test_an_unreachable_direct_address_in_the_invite_still_offers_the_reverse(world):
+    """A Home Free box often has a direct address only its own LAN can reach. Its invite lists
+    that address and the relay: the direct dial fails, the relay is unusable here, and the
+    pairing must still say to pair the other way round, not only that Home Free is missing."""
+    w = world()
+    direct, hidden = w.box("alpha-box", direct=True, agent=False), w.box("beta-box")
+    hidden.fed.addresses = ep.clean([{"t": "direct", "url": "ws://127.0.0.1:1/ws/fed"}])
+    _wait(lambda: direct.reachable() == ["direct"] and hidden.reachable() == ["direct", "relay"])
+    invite = hidden.app.post("/invites").json()
+    accepted = direct.app.post("/pairings", {"invite": invite["invite"]})
+    assert accepted.status_code == 200, accepted.text
+    failed = _wait(
+        lambda: (p := _pairing(direct, accepted.json()["id"])) and p["state"] == "failed" and p
+    )
+    assert failed["reverse"] is True
+    assert "create an invite here" in failed["error"]
+    assert not w.relay.peer_calls
+
+    # The other way round pairs: the relay box dials the reachable direct address.
+    _pair(direct, hidden)
+    _wait(lambda: _connected(direct))
+    _wait(lambda: _connected(hidden))
+    assert _ping(direct) == {} and _ping(hidden) == {}
+
+
 def test_no_reverse_hint_without_a_direct_address(world):
     """Pairing the other way round needs an address the inviter can dial. Without one the
     pairing fails as before, with no offer the page could not keep."""

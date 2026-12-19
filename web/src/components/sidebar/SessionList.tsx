@@ -11,6 +11,7 @@ import { motionMode } from "../../theme/motion";
 import {
   type CSSProperties,
   Fragment,
+  memo,
   type ReactNode,
   useCallback,
   useEffect,
@@ -179,17 +180,21 @@ interface RowProps {
    *  so the route-change effect in App won't fire (#283). */
   onNavigate?: () => void;
   /** Physical list item ref used by the sidebar FLIP reorder animation (#607). */
-  rowRef?: (el: HTMLLIElement | null) => void;
+  rowRef?: (id: string, el: HTMLLIElement | null) => void;
+  /** Relative times must advance even when the row data is unchanged (#159). */
+  clockTick: number;
   /** Subagents (#2325): how deep this row sits under its main session (0 = a main session),
    *  its breadcrumb when it is shown out of tree order, and its own disclosure state. */
   depth?: number;
   crumb?: string;
   subagentOpen?: boolean;
   subagentMode?: SubagentMode;
-  onToggleSubagents?: () => void;
+  onToggleSubagents?: (id: string, open: boolean) => void;
 }
 
-function Row({
+// A pending keystroke changes the field above the list. Reuse unchanged rows until
+// the query result, selection, clock or their own menus and subscriptions change.
+const Row = memo(function Row({
   s,
   active,
   onRename,
@@ -208,6 +213,10 @@ function Row({
   subagentMode = "nested",
   onToggleSubagents,
 }: RowProps) {
+  const bindRow = useCallback(
+    (el: HTMLLIElement | null) => rowRef?.(s.id, el),
+    [rowRef, s.id],
+  );
   // Re-render when the engine roster lands or changes (#853 P4): this renders agent names,
   // badges or colours, which come from the roster, not from a client-side list.
   useEngineRoster();
@@ -294,7 +303,7 @@ function Row({
   if (editMode !== "none") {
     const isTag = editMode === "tag";
     return (
-      <li ref={rowRef} className={styles.rowWrap}>
+      <li ref={bindRow} className={styles.rowWrap}>
         <form
           className={styles.editRow}
           onSubmit={(e) => {
@@ -372,7 +381,7 @@ function Row({
 
   return (
     <li
-      ref={rowRef}
+      ref={bindRow}
       className={styles.rowWrap}
       data-depth={depth || undefined}
       data-testid={depth ? "subagent-row" : undefined}
@@ -577,7 +586,7 @@ function Row({
             s={s}
             open={subagentOpen}
             mode={subagentMode}
-            onToggle={onToggleSubagents}
+            onToggle={() => onToggleSubagents(s.id, subagentOpen)}
           />
         </div>
       ) : null}
@@ -597,7 +606,7 @@ function Row({
       </div>
     </li>
   );
-}
+});
 
 interface SessionListProps {
   /** Close the mobile off-canvas drawer on tap. Threaded onto New session and the session
@@ -648,6 +657,7 @@ export function SessionList({
     filters,
     loading,
     error,
+    moreError,
     hasMore,
     loadMore,
     update,
@@ -750,7 +760,7 @@ export function SessionList({
   const arrivalTimers = useRef<number[]>([]);
 
   const setRowRef = useCallback(
-    (id: string) => (el: HTMLLIElement | null) => {
+    (id: string, el: HTMLLIElement | null) => {
       if (el) rowRefs.current.set(id, el);
       else rowRefs.current.delete(id);
     },
@@ -911,7 +921,7 @@ export function SessionList({
   // Relative-time labels otherwise stay frozen ("2m ago", "2m ago", …) until something else
   // re-renders the list. Bump a counter every ~30s while the tab is visible so `relTime` is
   // recomputed without forcing an API call (#159). Background poll handles row order.
-  const [, setClockTick] = useState(0);
+  const [clockTick, setClockTick] = useState(0);
   useEffect(() => {
     if (typeof document === "undefined") return;
     let id: number | undefined;
@@ -969,6 +979,9 @@ export function SessionList({
     </div>
   );
 
+  const toggleSubagents = useCallback((id: string, open: boolean) => {
+    setSubagentToggled((prev) => ({ ...prev, [id]: !open }));
+  }, []);
   const subagentOpen = (s: Session) =>
     subagentToggled[s.id] ?? (s.attention_count ?? 0) > 0;
   // ONE row renderer for main sessions and their subagents (#2325), so a subagent row has the
@@ -993,14 +1006,13 @@ export function SessionList({
         }
         onSetProject={setProject}
         onNavigate={onNavigate}
-        rowRef={depth === 0 ? setRowRef(s.id) : undefined}
+        rowRef={depth === 0 ? setRowRef : undefined}
+        clockTick={clockTick}
         depth={depth}
         crumb={crumb}
         subagentOpen={subagentOpen(s)}
         subagentMode={subagentMode}
-        onToggleSubagents={() =>
-          setSubagentToggled((t) => ({ ...t, [s.id]: !subagentOpen(s) }))
-        }
+        onToggleSubagents={toggleSubagents}
       />
       {(s.child_count ?? 0) > 0 ? (
         <SubagentRows
@@ -1144,6 +1156,7 @@ export function SessionList({
           })}
           {hasMore && (
             <li className={styles.more}>
+              {moreError && <div role="alert" className={styles.empty}>{moreError}</div>}
               <button
                 type="button"
                 className={styles.moreBtn}

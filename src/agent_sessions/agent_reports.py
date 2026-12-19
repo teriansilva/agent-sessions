@@ -210,6 +210,23 @@ def history_checked(phys_key: str, *, now: float | None = None) -> list[dict]:
     return sorted(rows, key=lambda r: float(r["at"]), reverse=True)
 
 
+def all_checked(*, now: float | None = None) -> dict[str, list[tuple[dict, bool]]]:
+    """``physical key -> [(report, is_current)]``, newest first, from ONE strict read (#2727): the
+    current report and the ended ones still inside the history bound. Raises `StoreUnreadable`,
+    so a reader that would conclude something from absence (a batch report) waits instead."""
+    t = time.time() if now is None else now
+    out: dict[str, list[tuple[dict, bool]]] = {}
+    for phys, entry in _sessions(_read_strict(store_path())).items():
+        rows: list[tuple[dict, bool]] = []
+        cur = entry.get("current")
+        if _valid_report(cur):
+            rows.append((cur, True))  # type: ignore[arg-type]
+        rows += [(r, False) for r in entry.get("history") or [] if _valid_report(r) and _kept(r, t)]
+        if rows:
+            out[phys] = sorted(rows, key=lambda x: float(x[0]["at"]), reverse=True)
+    return out
+
+
 def history(phys_key: str, *, now: float | None = None) -> list[dict]:
     """The session's ended reports within the history bound, newest first — an expired one is
     never returned, whether or not `sweep` has removed it yet. Fail-soft."""
@@ -262,6 +279,9 @@ def public(rep: dict) -> dict:
         out["question"] = str(rep.get("question") or "")
         opts = rep.get("options")
         out["options"] = [o for o in opts if isinstance(o, str)] if isinstance(opts, list) else []
+        rec = rep.get("recommended")
+        if isinstance(rec, str) and rec in out["options"]:
+            out["recommended"] = rec
     return out
 
 
@@ -284,6 +304,22 @@ def clean(value: object) -> str:
     return " ".join("".join(out).split())
 
 
+def redaction_forms(secrets: list[str]) -> list[str]:
+    """The values to redact from CLEANED text: each registered value and its own cleaned form
+    (#2727 review). Cleaning collapses whitespace and drops control and format characters, so a
+    registered value holding a double space or a zero-width character survives cleaning only in
+    its cleaned form, which exact-value redaction of the original would never find. Longest first,
+    and a cleaned form shorter than `template_secrets.SECRET_MIN` is not added."""
+    from . import template_secrets
+
+    out = set(secrets)
+    for v in secrets:
+        c = clean(v)
+        if c != v and len(c) >= template_secrets.SECRET_MIN:
+            out.add(c)
+    return sorted(out, key=len, reverse=True)
+
+
 def _field(value: object, cap: int) -> str:
     text = clean(value)
     if len(text) > cap:
@@ -293,7 +329,13 @@ def _field(value: object, cap: int) -> str:
 
 def validate(args: object) -> dict:
     """The report an agent asked to file, normalized, or `Refused`. No guard yet (`file`)."""
-    if not isinstance(args, dict) or set(args) - {"state", "summary", "question", "options"}:
+    if not isinstance(args, dict) or set(args) - {
+        "state",
+        "summary",
+        "question",
+        "options",
+        "recommended",
+    }:
         raise Refused("bad_request")
     state = args.get("state")
     if state not in STATES:
@@ -304,8 +346,9 @@ def validate(args: object) -> dict:
     rep: dict = {"state": state, "summary": summary}
     question = args.get("question")
     options = args.get("options")
+    recommended = args.get("recommended")
     if state != "needs_decision":
-        if question not in (None, "") or options not in (None, []):
+        if question not in (None, "") or options not in (None, []) or recommended not in (None, ""):
             raise Refused("bad_request")
         return rep
     # A decision the Commander can MAKE: a question and 1–4 options, each a button on the card.
@@ -322,20 +365,31 @@ def validate(args: object) -> dict:
             raise Refused("bad_request")
         cleaned.append(text)
     rep["options"] = cleaned
+    # The session's own pick among its options (#2727, epic #2494 P3): shown as its claim, never
+    # pre-selected or sent. One of the options exactly, after the same cleaning, or refused.
+    if recommended not in (None, ""):
+        pick = clean(recommended)
+        if pick not in cleaned:
+            raise Refused("bad_request")
+        rep["recommended"] = pick
     return rep
 
 
 def _guarded(rep: dict) -> None:
     """Every field through the store boundary: a field it would change refuses the WHOLE report
     (`credential`), and redaction that cannot run refuses too (`store_unavailable`)."""
-    from . import ask_store
+    from . import ask_store, template_secrets
 
     texts = [rep["summary"], rep.get("question") or "", *(rep.get("options") or [])]
+    try:
+        forms = redaction_forms(template_secrets.redaction_values())
+    except Exception:  # noqa: BLE001 — redaction that cannot run authorizes nothing
+        raise Refused("store_unavailable") from None
     for text in texts:
         if not text:
             continue
         try:
-            if ask_store.guard_text(text, len(text)) != text:
+            if ask_store.guard_text(text, len(text), secrets=forms) != text:
                 raise Refused("credential")
         except ask_store.StoreRefused:
             raise Refused("store_unavailable") from None

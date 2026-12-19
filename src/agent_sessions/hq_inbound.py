@@ -1,4 +1,5 @@
-"""HQ from the Commander's messenger (#2739, P4 of #2494; R2, R10, R11 of #2494 comment 162544).
+"""HQ from the Commander's messenger (#2739, P4 of #2494; R2, R9, R10 of #2494 comment 162544, and
+the direction in comment 163551: no cards or confirms, HQ asks in plain words only when unsure).
 
 A message in the private Telegram chat that is already the Commander's notify route
 (`notify_routes`, `docs/invariants/notify-routes.md`) starts or continues an HQ conversation, and
@@ -32,10 +33,11 @@ twice. The turn is ``via: "telegram"``, its in-process requests carry an identit
 turn only (`hq_identity.mint`), and it acts under the Commander's own Authority block (R2) while
 the route still passes `route_ok` (`grant`).
 
-**The reply** is HQ's answer, the cards that wait for the Commander with their raw data (R12), HQ's
-question and the conversation's link. It must pass the HQ text boundary unchanged, else only the
-link is sent. It is ARMED (written ``sending``) before the request and never re-sent: a send whose
-outcome is unknown, or one a dead process left ``sending``, settles ``unconfirmed``.
+**The reply** is HQ's answer (what it did, in its own words), anything that still waits in the app,
+HQ's question in plain words and the conversation's link. The chat answers a question with its next
+message; there is no confirm word, only ``stop``. It must pass the HQ text boundary unchanged, else
+only the link is sent. It is ARMED (written ``sending``) before the request and never re-sent: a
+send whose outcome is unknown, or one a dead process left ``sending``, settles ``unconfirmed``.
 """
 
 from __future__ import annotations
@@ -58,11 +60,11 @@ log = logging.getLogger(__name__)
 
 VERSION = 1
 #: The messenger adapters inbound reads, and the turn's ``via`` for each.
-#: Whether the switch can be turned on at all in this build. OFF: the Commander has not approved
-#: R1–R13 of #2494 comment 162544 yet, and Stop and the floor (#2739 slice 2, through lane G's
-#: `hq_safeguards`) must be in the same build as the first enableable messenger turn. While off,
-#: the switch refuses ``not_available``, every route reads `route_ok` ``not_available``, and the
-#: owner loop does not start.
+#: Whether the switch can be turned on at all in this build. OFF: the Commander approved R1–R13
+#: (#2494 comment 163549), and Stop is in; it turns on in the build that also marks a messenger
+#: question in HQ ("From Telegram"), so no messenger turn exists before HQ can show where it came
+#: from. While off, the switch refuses ``not_available``, every route reads `route_ok`
+#: ``not_available``, and the owner loop does not start.
 ENABLEABLE = False
 
 VIA_OF = {"telegram-bot": "telegram"}
@@ -85,7 +87,8 @@ CARD_TEXT_MAX = 400
 #: Files one message may hand HQ (`ask_store.ATTACHMENTS_MAX`).
 FILES_MAX = 4
 #: Messages of one route not yet answered (received, being admitted, or a reply owed): at this
-#: many the route is not polled, so Telegram keeps the rest (it holds updates for 24 hours).
+#: many a NEW message is not taken (the chat gets `BUSY_LINE`). The route is still read, so the
+#: chat's stop word always arrives and runs.
 PENDING_MAX = 20
 FILE_NAME_MAX = 120
 #: Back-off after a failed poll, and the idle wait while nothing is on.
@@ -102,6 +105,11 @@ NEW_LINE = "New HQ conversation. Write your first question."
 FAILED_LINE = "HQ couldn't answer that: {why}"
 WITHHELD_LINE = "HQ's answer is in BattleLab (it can't be sent here as it is):"
 NO_ANSWER_LINE = "HQ finished without an answer."
+STOPPED_LINE = "Stopped HQ's work."
+BUSY_LINE = (
+    "HQ has too many messages from this chat still open, so this one wasn't taken. Send it again "
+    "once it has answered, or write “stop”."
+)
 
 #: Why a message was dropped (never answered), and the words the settings page shows.
 DROP_REASONS = {
@@ -111,10 +119,12 @@ DROP_REASONS = {
     "before_switch": "sent before this was switched on",
     "unsupported": "a kind of message HQ doesn't take",
     "route_off": "the route was off by then",
+    "stopped": "set aside by a stop before HQ started on it",
 }
 #: Message states. ``received`` waits for admission; ``admitting`` named its turn; ``admitted`` is
-#: HQ's; ``joined`` is an album part carried by its first part's turn; ``done`` needs nothing more.
-STATES = frozenset({"received", "admitting", "admitted", "joined", "done", "dropped"})
+#: HQ's; ``joined`` is an album part carried by its first part's turn; ``command`` is the chat's
+#: stop word (`parse_command`) waiting to run; ``done`` needs nothing more.
+STATES = frozenset({"received", "admitting", "admitted", "joined", "command", "done", "dropped"})
 REPLY_STATES = frozenset({"owed", "sending", "sent", "failed", "unconfirmed"})
 _KEY_RE = re.compile(r"c_[0-9a-f]{12}\|[0-9]{1,20}")
 _NS = uuid.UUID("6f1d3a2e-8b7c-4e59-9a41-2739a0b1c0de")
@@ -180,6 +190,10 @@ def _valid_route(r: object) -> bool:
 
 def _valid_message(m: object) -> bool:
     if not isinstance(m, dict) or m.get("state") not in STATES:
+        return False
+    if not isinstance(m.get("command", ""), str):
+        return False
+    if not isinstance(m.get("rev", 0), int) or isinstance(m.get("rev", 0), bool):
         return False
     reply = m.get("reply")
     if reply is not None and not (isinstance(reply, dict) and reply.get("state") in REPLY_STATES):
@@ -255,6 +269,64 @@ def _mutate(fn: Callable[[dict], object]) -> object:
         return out
 
 
+# ---- the consent fence --------------------------------------------------------------------------
+#
+# A message's consent (`route_ok_for`) is checked, and the turn it admits is begun, while this
+# flock is held. `set_switch` takes it too, so an off (or an off and on) lands before the check or
+# after `begin`, never between them (the turn's act grant then sees it at its next act). Its own
+# file, never the store's lock (which every short write takes).
+
+
+def _take_fence() -> int:
+    p = _path().with_name(_path().name + ".consent")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(p, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+@contextlib.contextmanager
+def _fence_sync():
+    fd = _take_fence()
+    try:
+        yield
+    finally:
+        os.close(fd)  # closing the descriptor releases the lock
+
+
+@contextlib.asynccontextmanager
+async def _fence():
+    fut = asyncio.ensure_future(asyncio.to_thread(_take_fence))
+    try:
+        fd = await asyncio.shield(fut)
+    except asyncio.CancelledError:
+        # Cancelled while the thread waits: the lock it then takes is released at once.
+        fut.add_done_callback(lambda f: f.cancelled() or f.exception() or os.close(f.result()))
+        raise
+    try:
+        yield
+    finally:
+        os.close(fd)
+
+
+async def _consent_now(m: dict) -> str | None:
+    """`route_ok_for` on a fresh read of both stores (call it inside `_fence`)."""
+    from .connectors import store
+
+    try:
+        doc = await asyncio.to_thread(read_strict)
+        conn = await asyncio.to_thread(store.read)
+    except (StoreUnreadable, store.StoreUnreadable):
+        return "unreadable"
+    iid = m["route"]
+    inst = next((i for i in conn["instances"] if i["id"] == iid), None)
+    return route_ok_for(m, doc["routes"].get(iid), inst)
+
+
 # ---- the switch ---------------------------------------------------------------------------------
 
 
@@ -273,6 +345,16 @@ def _fingerprint() -> str:
     from . import hq_identity
 
     return hq_identity.fingerprint("hq-inbound")
+
+
+def route_ok_for(m: dict, route: dict | None, inst: dict | None) -> str | None:
+    """`route_ok`, and the message arrived under the switch's CURRENT revision: turning the
+    switch off ends the consent its waiting work had, and turning it on again starts a new one
+    (a message, a parked reply or a command from before the off is never acted on)."""
+    why = route_ok(route, inst)
+    if why is None and m.get("rev", 0) != route["revision"]:  # type: ignore[index]
+        return "route_off"
+    return why
 
 
 def route_ok(route: dict | None, inst: dict | None) -> str | None:
@@ -369,7 +451,8 @@ def set_switch(iid: str, enabled: bool, generation: int) -> dict:
         doc["routes"][iid] = route
         return route
 
-    out = _mutate(apply)
+    with _fence_sync():
+        out = _mutate(apply)
     poke()
     return out  # type: ignore[return-value]
 
@@ -455,7 +538,9 @@ def check_message(route: dict, update: dict, now: float) -> tuple[str | None, di
     carries text and files only when the message passed every check."""
     msg = update.get("message")
     edited = update.get("edited_message")
-    kept: dict = {"date": now, "kind": "other", "text": "", "files": [], "group": "", "mid": 0}
+    kept: dict = {
+        "date": now, "kind": "other", "text": "", "files": [], "group": "", "mid": 0,
+    }  # fmt: skip
     if msg is None and isinstance(edited, dict):
         return "unsupported", kept
     if not isinstance(msg, dict):
@@ -491,6 +576,27 @@ def check_message(route: dict, update: dict, now: float) -> tuple[str | None, di
     return None, kept
 
 
+def parse_command(text: str) -> str:
+    """The chat's one word for HQ, or "": ``stop`` (R9, N6; lane G's stop word when it is in this
+    build). Exactly that: anything else, a "yes" included, is a message to HQ (N1: nothing in
+    the chat is a confirm)."""
+    word = text.strip()
+    stop = getattr(_safeguards(), "is_stop_word", None)
+    if (stop(word) if callable(stop) else word.lower().rstrip("!.") == "stop") is True:
+        return "stop"
+    return ""
+
+
+def _safeguards():
+    """Lane G's module (#2740) when it is in this build, else None: its checks are called through
+    their published names and never copied here."""
+    try:
+        from . import hq_safeguards  # type: ignore[attr-defined]
+    except ImportError:
+        return None
+    return hq_safeguards
+
+
 def turn_id_for(key: str) -> str:
     """The turn a message becomes, derived from its key: a retried admission is the same turn."""
     return str(uuid.uuid5(_NS, key))
@@ -506,6 +612,7 @@ def receive(iid: str, updates: list[dict], now: float | None = None) -> int:
     def apply(doc: dict) -> int:
         route = doc["routes"].get(iid)
         n = 0
+        open_ = _pending(doc, iid)
         top = doc["cursor"].get(iid, 0)
         for u in updates:
             uid = u.get("update_id")
@@ -520,7 +627,8 @@ def receive(iid: str, updates: list[dict], now: float | None = None) -> int:
                 "route": iid, "seen": t, "date": kept["date"], "kind": kept["kind"],
                 "text": "", "files": [], "group": "", "mid": 0, "state": "dropped",
                 "reason": why or "", "cid": "", "turn_id": "", "aids": [], "reply": None,
-                "note": "",
+                "note": "", "command": "",
+                "rev": route["revision"],  # its consent: an off/on ends it
             }  # fmt: skip
             if why is None:
                 # The Commander's words, held only until the turn is admitted, through the HQ
@@ -532,9 +640,19 @@ def receive(iid: str, updates: list[dict], now: float | None = None) -> int:
                     mid=kept["mid"],
                     state="received",
                 )
+                cmd = "" if kept["files"] else parse_command(kept["text"])
+                if cmd:
+                    # The chat's own words for HQ, run by `run_commands`: never a turn.
+                    rec.update(state="command", kind="command", command=cmd, text="")
                 if t - kept["date"] > STALE_S:
                     rec.update(state="done", text="", files=[], reply={"state": "owed",
                                "line": "stale"})  # fmt: skip
+                elif not cmd and open_ >= PENDING_MAX:
+                    # Bounded intake: refused in words, never queued; commands still run.
+                    rec.update(state="done", text="", files=[], reply={"state": "owed",
+                               "line": "text", "why": BUSY_LINE})  # fmt: skip
+                else:
+                    open_ += 1
                 n += 1
             doc["messages"][key] = rec
         doc["cursor"][iid] = top
@@ -568,25 +686,28 @@ def _prune(doc: dict, now: float) -> None:
 #: The app and runner a turn is begun with, bound by `run`.
 _APP: dict = {"app": None, "registry": None}
 #: Which route a conversation's messenger turns came from (this process; the store backs it).
-_ROUTE_OF: dict[str, str] = {}
+_ROUTE_OF: dict[str, tuple[str, int]] = {}
 
 
-def _route_of(cid: str) -> str | None:
-    iid = _ROUTE_OF.get(cid)
-    if iid is not None:
-        return iid
+def _route_of(cid: str) -> tuple[str, int] | None:
+    """``(route, revision)`` of the newest message admitted into ``cid``."""
+    got = _ROUTE_OF.get(cid)
+    if got is not None:
+        return got
     try:
         doc = read_strict()
     except StoreUnreadable:
         return None
-    for m in doc["messages"].values():
-        if m["cid"] == cid and m["state"] != "dropped":
-            return m["route"]
-    return None
+    mine = [m for m in doc["messages"].values() if m["cid"] == cid and m["state"] != "dropped"]
+    if not mine:
+        return None
+    m = max(mine, key=lambda m: m["seen"])
+    return m["route"], m.get("rev", 0)
 
 
-def live(iid: str) -> bool:
-    """Whether route ``iid`` still passes `route_ok` NOW. Blocking, cheap: two small reads."""
+def live(iid: str, rev: int) -> bool:
+    """Whether route ``iid`` still passes `route_ok` NOW, at revision ``rev`` (no off/on since).
+    Blocking, cheap: two small reads."""
     from .connectors import store
 
     try:
@@ -595,19 +716,21 @@ def live(iid: str) -> bool:
     except (StoreUnreadable, store.StoreUnreadable):
         return False
     inst = next((i for i in conn["instances"] if i["id"] == iid), None)
-    return route_ok(doc["routes"].get(iid), inst) is None
+    return route_ok_for({"rev": rev}, doc["routes"].get(iid), inst) is None
 
 
 def grant(cid: str, stopped=None):
     """The act grant of a messenger turn (R2): the Commander's own Authority snapshot, as for a
-    typed turn, while the route it came from still passes `route_ok`. None when the route is not
-    known (no act, cards only)."""
+    typed turn, while the route it came from still passes `route_ok` at the revision the turn's
+    message arrived under (an off/on ends it). None when the route is not known (no act, cards
+    only)."""
     from . import hq_authority
 
-    iid = _route_of(cid)
-    if iid is None:
+    got = _route_of(cid)
+    if got is None:
         return None
-    return hq_authority.ActGrant.now(lambda: live(iid), cid=cid, stopped=stopped)
+    iid, rev = got
+    return hq_authority.ActGrant.now(lambda: live(iid, rev), cid=cid, stopped=stopped)
 
 
 # ---- admission ----------------------------------------------------------------------------------
@@ -704,7 +827,7 @@ def _admitted(keys: list[str]) -> None:
             if m is None:
                 continue
             m.update(text="", files=[])
-            if i == 0:
+            if i == 0 and m["state"] == "admitting":
                 m["state"] = "admitted"
 
     _mutate(apply)
@@ -729,7 +852,7 @@ async def _admit_one(keys: list[str], now: float) -> None:
     iid = m["route"]
     route = doc["routes"].get(iid)
     inst = next((i for i in conn["instances"] if i["id"] == iid), None)
-    if route_ok(route, inst) is not None:
+    if route_ok_for(m, route, inst) is not None:
         for k in keys:
             await asyncio.to_thread(
                 _settle_msg, k, state="dropped", reason="route_off", text="", files=[]
@@ -754,15 +877,20 @@ async def _admit_one(keys: list[str], now: float) -> None:
             cid = await asyncio.to_thread(ask_store.create, None, channel=VIA_OF[_adapter(inst)])
         turn_id = turn_id_for(head)
 
-        def name(d: dict) -> None:
+        def name(d: dict) -> bool:
+            if d["messages"][head]["state"] != "received":
+                return False  # set aside by a stop (or taken) since it was read
             d["routes"][iid]["conversation"] = cid
             d["messages"][head].update(state="admitting", cid=cid, turn_id=turn_id)
             for k in keys[1:]:
                 # Kept whole until the turn is admitted: a retry after a crash reads them again.
-                d["messages"][k].update(state="joined", cid=cid, turn_id=turn_id)
+                if d["messages"][k]["state"] == "received":
+                    d["messages"][k].update(state="joined", cid=cid, turn_id=turn_id)
+            return True
 
-        await asyncio.to_thread(_mutate, name)
-    _ROUTE_OF[cid] = iid
+        if not await asyncio.to_thread(_mutate, name):
+            return
+    _ROUTE_OF[cid] = (iid, m.get("rev", 0))
     if m["state"] == "admitting":
         # A retry after a crash between `begin` and `admitted`: the turn, if HQ holds it, is
         # this message's already. Its id was derived from the message, so it is found by id.
@@ -790,28 +918,54 @@ async def _admit_one(keys: list[str], now: float) -> None:
     records = await asyncio.to_thread(ask_store.read, cid)
     answers, option, ask_text = _answering(records, text)
     registry = _APP["registry"]
-    try:
-        task, view = await ask_orchestrator.begin(
-            cid,
-            turn_id,
-            ask_text,
-            working_keys=actuator.working_keys(registry) if registry is not None else set(),
-            busy_keys=actuator.busy_keys(registry) if registry is not None else set(),
-            answers=answers,
-            option=option,
-            contact=hq_contacts.speaker(prefs.get_hq_contact(), time.time()),
-            via=VIA_OF[_adapter(inst)],
-            attachments=aids or None,
-            operator=hq_identity.mint(),
-            app=_APP["app"],
-        )
-    except ask_orchestrator.TurnError as e:
-        if e.status == 409 and "another process" in e.detail:
-            return  # it runs elsewhere: taken up on a later pass
-        await asyncio.to_thread(
-            _settle_msg, head, state="done", text="",
-            reply={"state": "owed", "line": "refused", "why": e.detail[:200]},
-        )  # fmt: skip
+
+    def still_mine() -> bool:
+        cur = read_strict()["messages"].get(head)
+        return cur is not None and cur["state"] == "admitting" and cur["turn_id"] == turn_id
+
+    async with _fence():
+        # The last word before the turn exists: still this consent (no off/on since it arrived),
+        # and not set aside by a stop while it waited (a file download, a busy pass).
+        why = await _consent_now(m)
+        if why is not None:
+            for k in keys:
+                await asyncio.to_thread(
+                    _settle_msg, k, state="dropped", reason="route_off", text="", files=[]
+                )
+            return
+        if not await asyncio.to_thread(still_mine):
+            return
+        try:
+            task, view = await ask_orchestrator.begin(
+                cid,
+                turn_id,
+                ask_text,
+                working_keys=actuator.working_keys(registry) if registry is not None else set(),
+                busy_keys=actuator.busy_keys(registry) if registry is not None else set(),
+                answers=answers,
+                option=option,
+                contact=hq_contacts.speaker(prefs.get_hq_contact(), time.time()),
+                via=VIA_OF[_adapter(inst)],
+                attachments=aids or None,
+                operator=hq_identity.mint(),
+                app=_APP["app"],
+            )
+        except ask_orchestrator.TurnError as e:
+            if e.status == 409 and "another process" in e.detail:
+                return  # it runs elsewhere: taken up on a later pass
+            await asyncio.to_thread(
+                _settle_msg, head, state="done", text="",
+                reply={"state": "owed", "line": "refused", "why": e.detail[:200]},
+            )  # fmt: skip
+            return
+    if int(head.split("|")[1]) < _STOP_MARK.get(iid, -1):
+        # A stop came while `begin` ran. `begin` has just returned and nothing awaited since, so
+        # the turn's task has not run yet: its flag is set before its first model request.
+        ask_orchestrator.request_stop(cid, turn_id)
+        return
+    if not await asyncio.to_thread(still_mine):
+        # Set aside since (another process's stop, or one before a restart): stopped too.
+        await ask_orchestrator.stop(cid, turn_id)
         return
     await asyncio.to_thread(_admitted, keys)
     if task is not None:
@@ -822,11 +976,12 @@ async def _admit_one(keys: list[str], now: float) -> None:
 
 
 def _card_line(n: int, p: dict, cut: bool = True) -> str:
-    """One waiting card with its RAW data (R12): what it does, to what, and its full text."""
+    """One card that waits in the app (an install with cards under Advanced, N7), with its RAW
+    data: what it does, to what, and its text. Information only: the chat decides nothing."""
     kind = p.get("kind")
     title = " ".join(str(p.get("title") or "").split())
     body = " ".join(str(p.get("text") or "").split())
-    body = body[:CARD_TEXT_MAX] if cut else body
+    body = body[:CARD_TEXT_MAX] + "…" if cut and len(body) > CARD_TEXT_MAX else body
     if kind == "operation":
         what = p.get("label") or p.get("verb") or "Change"
         head = f"{what}: {title}" if title else str(what)
@@ -844,9 +999,10 @@ def _card_line(n: int, p: dict, cut: bool = True) -> str:
 
 
 def compose(view: dict, cid: str, origin: str, note: str = "", cut: bool = True) -> str:
-    """The reply to one settled turn: HQ's answer, the cards that wait (raw data), HQ's question
-    and its numbered options, and the conversation's link. ``cut=False`` is the same reply with
-    nothing shortened: what the text boundary checks before anything is cut."""
+    """The reply to one settled turn: HQ's answer (what it did, in its own words), anything that
+    waits in the app, HQ's question in plain words and its numbered options, and the
+    conversation's link. ``cut=False`` is the same reply with nothing shortened: what the text
+    boundary checks before anything is cut."""
     link = f"{origin}/hq/c/{cid}"
     parts: list[str] = []
     status = view.get("status")
@@ -870,6 +1026,8 @@ def compose(view: dict, cid: str, origin: str, note: str = "", cut: bool = True)
         parts.append("Waiting for you in BattleLab:\n" + "\n".join(lines))
     ask = view.get("ask")
     if ask and not ask.get("answered"):
+        # HQ asks in plain words when it is unsure, or before something on the Commander's "Ask
+        # me before …" list (N2, N5); the next message from this chat answers it.
         q = str(ask.get("question") or "")
         opts = [f"{i + 1}) {o}" for i, o in enumerate(ask.get("options") or [])]
         reply_hint = "Reply with a number" + (
@@ -895,6 +1053,8 @@ def _fixed(line: str, why: str = "") -> str:
         return STALE_LINE
     if line == "new":
         return NEW_LINE
+    if line == "text":
+        return why
     return ADMIT_REFUSED_LINE.format(why=why or "it was refused")
 
 
@@ -952,7 +1112,7 @@ async def _send_reply(key: str, text: str) -> None:
     route = doc["routes"].get(iid)
     conn = await asyncio.to_thread(store.read)
     inst = next((i for i in conn["instances"] if i["id"] == iid), None)
-    if route_ok(route, inst) is not None:
+    if route_ok_for(m, route, inst) is not None:
         await asyncio.to_thread(_settle_msg, key, reply={"state": "failed", "code": "route_off"})
         return
     link = f"{store.app_origin()}/hq/c/{m['cid']}" if m["cid"] else ""
@@ -973,7 +1133,7 @@ async def _send_reply(key: str, text: str) -> None:
 
     def final_check(fenced: bool) -> None:
         del fenced
-        if not live(iid):
+        if not live(iid, m.get("rev", 0)):
             raise connector_http.ConnectorError("notify_off", "the route changed; nothing was sent")
         if not _clean(text, m["cid"]):
             raise connector_http.ConnectorError("secret", "the text changed; nothing was sent")
@@ -1010,6 +1170,100 @@ def recover() -> int:
     return _mutate(apply)  # type: ignore[return-value]
 
 
+# ---- the chat's one word: stop ----------------------------------------------------------------
+
+
+async def run_commands(iid: str | None = None, *, only_stop: bool = False) -> int:
+    """Run every ``command`` record (of route ``iid``, or all; only ``stop`` when asked), in
+    arrival order. Returns how many ran."""
+    try:
+        doc = await asyncio.to_thread(read_strict)
+    except StoreUnreadable:
+        return 0
+    msgs = doc["messages"]
+    keys = sorted(
+        (k for k, m in msgs.items() if m["state"] == "command"
+         and (iid is None or m["route"] == iid)
+         and (not only_stop or m["command"] == "stop")),
+        key=lambda k: (msgs[k]["route"], int(k.split("|")[1])),
+    )  # fmt: skip
+    n = 0
+    for k in keys:
+        try:
+            await _run_command(k)
+            n += 1
+        except Exception:  # noqa: BLE001 — one never stops the others
+            log.warning("hq inbound: a chat command failed", exc_info=True)
+    return n
+
+
+async def _run_command(key: str) -> None:
+    from .connectors import store
+
+    doc = await asyncio.to_thread(read_strict)
+    conn = await asyncio.to_thread(store.read)
+    m = doc["messages"].get(key)
+    if m is None or m["state"] != "command":
+        return
+    iid = m["route"]
+    inst = next((i for i in conn["instances"] if i["id"] == iid), None)
+    if route_ok_for(m, doc["routes"].get(iid), inst) is not None:
+        await asyncio.to_thread(_settle_msg, key, state="dropped", reason="route_off")
+        return
+    if m["command"] != "stop":
+        await asyncio.to_thread(_settle_msg, key, state="dropped", reason="unsupported")
+        return
+    # Marked first, with no await before it: an admission whose `begin` returns from now on finds
+    # the mark and flags its turn stopped before the turn's task ever runs (`_admit_one`). Then
+    # set aside, durably, every message of this chat from before the stop that HQ hasn't started
+    # on, then Stop: a turn that began before the mark is running work, which Stop stops.
+    seq = int(key.split("|")[1])
+    _STOP_MARK[iid] = max(_STOP_MARK.get(iid, -1), seq)
+    aside = await asyncio.to_thread(_set_aside, iid, seq)
+    line = await _stop()
+    if aside:
+        line += f" Messages set aside: {aside}."
+    await asyncio.to_thread(_settle_msg, key, state="done",
+                            reply={"state": "owed", "line": "text", "why": line})  # fmt: skip
+
+
+#: Per route, the key number of the newest stop this process ran (memory only: `_set_aside` is
+#: the durable half). A message keyed below it never gets a running turn.
+_STOP_MARK: dict[str, int] = {}
+
+
+def _set_aside(iid: str, before: int) -> int:
+    """Drop every message of route ``iid`` keyed before ``before`` that no turn holds yet
+    (``received``, ``admitting``, ``joined``); returns how many. Blocking."""
+
+    def apply(doc: dict) -> int:
+        n = 0
+        for k, m in doc["messages"].items():
+            route, seq = k.split("|")
+            if route != iid or int(seq) >= before:
+                continue
+            if m["state"] in ("received", "admitting", "joined"):
+                n += m["state"] != "joined"
+                m.update(state="dropped", reason="stopped", text="", files=[])
+        return n
+
+    return _mutate(apply)  # type: ignore[return-value]
+
+
+async def _stop() -> str:
+    """R9: lane G's Stop when it is in this build (it also cancels held sends and pauses HQ's own
+    work), else Stop all as the app has it today."""
+    from . import ask_orchestrator
+
+    stop = getattr(_safeguards(), "stop", None)
+    out = await stop("messenger") if callable(stop) else await ask_orchestrator.stop_all()
+    out = out if isinstance(out, dict) else {}
+    ran, queued = out.get("stopped"), out.get("withdrawn")
+    if isinstance(ran, int) and isinstance(queued, int):
+        return STOPPED_LINE + f" {ran} running, {queued} waiting."
+    return STOPPED_LINE
+
+
 # ---- the passes ---------------------------------------------------------------------------------
 
 
@@ -1020,7 +1274,8 @@ async def work_once(now: float | None = None) -> dict:
         doc = await asyncio.to_thread(read_strict)
     except StoreUnreadable:
         return {"skipped": "store unreadable"}
-    out = {"admitted": 0, "replied": 0}
+    out = {"admitted": 0, "replied": 0, "commands": await run_commands()}
+    doc = await asyncio.to_thread(read_strict)
     msgs = doc["messages"]
     order = sorted(msgs, key=lambda k: (msgs[k]["route"], int(k.split("|")[1])))
     groups: dict[tuple[str, str], list[str]] = {}
@@ -1054,10 +1309,10 @@ async def work_once(now: float | None = None) -> dict:
         owes = (m["state"] == "admitted" and not reply) or reply.get("state") == "owed"
         if not owes:
             continue
-        text = await _reply_text(k, m)
-        if text is None:
+        got = await _reply_text(k, m)
+        if got is None:
             continue
-        await _send_reply(k, text)
+        await _send_reply(k, got)
         out["replied"] += 1
     return out
 
@@ -1075,13 +1330,14 @@ async def poll_once(iid: str) -> int:
     inst = next((i for i in conn["instances"] if i["id"] == iid), None)
     if route_ok(route, inst) is not None:
         return -1
-    if _pending(doc, iid) >= PENDING_MAX:
-        return -1  # unacknowledged, Telegram keeps them: read again once these are answered
     bound = notify_routes._bound(inst, "inbound", route["destination"])
     got = await telegram.updates(bound, doc["cursor"].get(iid))
     if not got:
         return 0
     n = await asyncio.to_thread(receive, iid, got)
+    # A stop word runs HERE, right after the write that recorded it: before any admission, file
+    # download or model turn the work pass may be busy with (R9, the 1 s budget).
+    await run_commands(iid, only_stop=True)
     poke()
     return n
 
@@ -1089,7 +1345,9 @@ async def poll_once(iid: str) -> int:
 def _pending(doc: dict, iid: str) -> int:
     def open_(m: dict) -> bool:
         r = m.get("reply") or {}
-        if m["state"] in ("received", "admitting") or (m["state"] == "admitted" and not r):
+        if m["state"] in ("received", "admitting", "command"):
+            return True
+        if m["state"] == "admitted" and not r:
             return True
         return r.get("state") in ("owed", "sending")
 

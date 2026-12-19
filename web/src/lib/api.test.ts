@@ -45,8 +45,8 @@ test("logout clears the sent-message history", async () => {
 
 // #1007 Phase 2: the map cancels its paging sequence through `api.sessions`' signal. The fetch
 // binding is swappable at runtime (`setApiFetch` — the Home Free tunnel), so the signal must reach
-// whichever implementation is bound WHEN THE REQUEST IS MADE, not one captured earlier. And the
-// sidebar, which passes no signal, must send exactly what it always sent.
+// whichever implementation is bound WHEN THE REQUEST IS MADE. Callers without a signal keep
+// the original request shape.
 test("api.sessions hands its signal to the fetch bound at call time; without one the request is unchanged", async () => {
   const page = () =>
     Response.json({ sessions: [], next_offset: null, total: 0, facets: { projects: [], engines: [] } });
@@ -64,7 +64,7 @@ test("api.sessions hands its signal to the fetch bound at call time; without one
     expect(before).toHaveBeenCalledTimes(1);
     expect(after.mock.calls[0][1]?.signal).toBe(ctl.signal);
 
-    // The sidebar's call: no signal key at all, so its request (and its 15 s poll) is untouched.
+    // A caller can still omit the signal entirely.
     await api.sessions({ limit: 20, offset: 0 });
     expect(after.mock.calls[1][1]).toEqual({ credentials: "same-origin" });
   } finally {
@@ -218,6 +218,22 @@ test("needsYouDismiss sends the decisions and report the row showed, and nothing
       {},
     ]);
     expect(fetch.mock.calls[0][0]).toBe("/api/pulse/needs-you/claude%3As1/dismiss");
+  } finally {
+    setApiFetch(null);
+  }
+});
+
+test("the bell wait adds the sidebar cursor only for a server that supports it (#2751)", async () => {
+  const request = vi.fn<ApiFetch>(async () => Response.json({ notifications: [], unread: 0 }));
+  const { signal } = new AbortController();
+  try {
+    setApiFetch(request);
+    await api.notificationsWait("a+b", 25, signal);
+    const old = "/api/pulse/notifications?wait=25&since=a%2Bb";
+    expect(request.mock.calls[0][0]).toBe(old);
+    await api.notificationsWait("a+b", 25, signal, "0000000000000abc");
+    expect(request.mock.calls[1][0]).toBe(old + "&sessions_since=0000000000000abc");
+    expect(request.mock.calls[1][1]?.signal).toBe(signal);
   } finally {
     setApiFetch(null);
   }

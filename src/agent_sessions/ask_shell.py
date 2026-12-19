@@ -60,7 +60,7 @@ async def file_read(turn, args: dict) -> tuple[dict, dict]:
 
 
 async def _stage_and_maybe_run(turn, fields: dict, label: str, shown: dict) -> tuple[dict, dict]:
-    from .ask_orchestrator import _append, _maybe_act, _ToolRefused
+    from .ask_orchestrator import _append, _maybe_act, _ToolRefused, _waits
 
     try:
         staged = await hq_shell.stage(
@@ -69,7 +69,7 @@ async def _stage_and_maybe_run(turn, fields: dict, label: str, shown: dict) -> t
     except hq_shell.Refused as e:
         raise _ToolRefused(str(e), e.code) from None
     acted = await _maybe_act(turn, staged["id"], label)
-    if acted is not None:
+    if acted is not None and not _waits(acted):
         result = acted[0] | shown | {"card": staged["id"]}
         meta: dict = {"count": 1}
         if "untrusted_output" in result:
@@ -79,7 +79,7 @@ async def _stage_and_maybe_run(turn, fields: dict, label: str, shown: dict) -> t
             meta["exit"] = result["exit_code"]
         return result, meta
     return (
-        {"proposed": True, **shown, "card": staged["id"], "note": _WAITS_NOTE,
+        {"proposed": True, **shown, "card": staged["id"], "note": _WAITS_NOTE, **_waits(acted),
          **({"on_call": SHELL_CALL_NOTE} if turn.via == "call" else {})},
         {"count": 1},
     )  # fmt: skip

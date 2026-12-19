@@ -1,6 +1,6 @@
 # Missions in HQ
 
-Open **HQ → Missions** from the HQ menu in the top bar (a bottom sheet on a phone).
+Open **HQ → Missions** from the HQ menu in the top bar (on a phone, from the section button's **Go to** sheet).
 Conversations, Missions, [Notifications](/guide/hq#notifications) and
 [Projects](/guide/projects#project-administration-hq-projects) are views of HQ, each its own
 page. Existing `/mission?m=<id>` and `/pulse` links still open the same

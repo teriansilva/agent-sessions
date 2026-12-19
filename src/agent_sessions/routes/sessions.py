@@ -1159,7 +1159,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # force a second cold walk. The pin replaces ONLY this line. Everything below — metadata,
         # projects, `_scope_filter()`, mission stamps, filters, sort — still runs on every request,
         # which is what keeps the pin a performance cache and never an authorization one (#991).
-        # No `snapshot` (the sidebar) → the unchanged path, and no token in the response.
+        # No `snapshot` (ordinary sidebar pages) → the unchanged path, and no token in the response.
         pinned: dict[str, str] = {}
         if snapshot is None:
             walk = engines.scan_all_cached()

@@ -370,3 +370,75 @@ describe("SectionNav", () => {
     ).toHaveLength(0);
   });
 });
+
+/** THE PHONE FORM (#2756): at ≤800px the row is ONE switcher and the sections live in its sheet. */
+describe("SectionNav on a phone", () => {
+  const phoneMedia = (query: string) =>
+    ({
+      matches: query.includes("max-width: 800px"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }) as unknown as MediaQueryList;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const renderPhone = (active: Parameters<typeof SectionNav>[0]["active"], activeSub: Parameters<typeof SectionNav>[0]["activeSub"] = null) => {
+    vi.stubGlobal("matchMedia", phoneMedia);
+    vi.spyOn(api, "notifications").mockResolvedValue({ notifications: [], unread: 3 });
+    return render(
+      <MemoryRouter>
+        <SectionNav active={active} activeSub={activeSub} sessionsPath="/s/claude/abc" onNavigate={() => {}} />
+      </MemoryRouter>,
+    );
+  };
+
+  test("the bar holds one switcher naming the current section, and no section links or chevrons", () => {
+    renderPhone("library", "skills");
+    const nav = screen.getByRole("navigation", { name: "Main sections" });
+    expect(within(nav).queryAllByRole("link")).toHaveLength(0);
+    const buttons = within(nav).getAllByRole("button");
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toHaveAccessibleName("Sections, current: Library");
+    expect(buttons[0]).toHaveTextContent("Library");
+    expect(buttons[0]).toHaveAttribute("aria-haspopup", "menu");
+  });
+
+  test("a route in no section (Settings) names no current section", () => {
+    renderPhone(null);
+    expect(screen.getByTestId("section-switcher")).toHaveAccessibleName("Sections");
+  });
+
+  test("the sheet: four sections (Dashboard is the logo's), each with its OTHER entries, and the marks of where you are", async () => {
+    renderPhone("library", "skills");
+    await userEvent.click(screen.getByTestId("section-switcher"));
+    const menu = await screen.findByRole("menu", { name: "Go to" });
+    const rows = menu.querySelectorAll("a[data-section]");
+    expect([...rows].map((a) => a.textContent)).toEqual(["HQ", "Sessions", "Workflows", "Library"]);
+    expect([...rows].map((a) => a.getAttribute("href"))).toEqual(["/hq", "/s/claude/abc", "/workflows", "/templates"]);
+    // The section's own destination is its row, never listed twice.
+    const kids = [...menu.querySelectorAll("a[data-subsection]")].map((a) => a.getAttribute("data-subsection"));
+    expect(kids).toEqual(["missions", "dispatches", "projects", "map", "rooms", "automations", "skills", "specialists", "playbooks", "memory", "artifacts", "mcp"]);
+    for (const own of ["hq", "sessions", "workflows", "templates"]) expect(kids).not.toContain(own);
+    // Every line is a menu item; the grid wrappers are not.
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(16);
+    // On Library → Skills: Skills is the page, Library is "in here", nothing else is marked.
+    expect(menu.querySelector('[data-subsection="skills"]')).toHaveAttribute("aria-current", "page");
+    expect(menu.querySelector('[data-section="library"]')).toHaveAttribute("aria-current", "true");
+    expect(menu.querySelectorAll("[aria-current]")).toHaveLength(2);
+    // The bell's unread count rides on HQ → Notifications, in words too.
+    const note = within(menu).getByRole("menuitem", { name: /^Notifications/ });
+    expect(await within(note).findByTestId("section-sub-count")).toHaveTextContent("3, 3 unread");
+  });
+
+  test("on a section's own destination its row is the page", async () => {
+    renderPhone("mission", "hq");
+    await userEvent.click(screen.getByTestId("section-switcher"));
+    const menu = await screen.findByRole("menu", { name: "Go to" });
+    expect(menu.querySelector('[data-section="mission"]')).toHaveAttribute("aria-current", "page");
+    expect(menu.querySelectorAll("[aria-current]")).toHaveLength(1);
+  });
+});

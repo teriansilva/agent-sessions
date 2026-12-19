@@ -668,3 +668,120 @@
   --nj-edge: var(--status-down);
   color: var(--danger-text);
 }
+
+/* THE NAME STEP (#2759). Until the visitor has a name the composer slot holds no text field, only
+   the guest bar and its Join to write. The name is asked in the share bundle's own native
+   <dialog> (NameDialog.tsx) with HudDialog's chrome (docs/design.md §6 "Popups"), built from the
+   global NIGHTJAR classes this bundle already loads: a centred frame above 800px, a bottom sheet
+   at ≤800px. Tokens only. */
+.guestBar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  background: var(--bg-1);
+  border-top: 1px solid var(--line-strong);
+}
+.guestText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.guestTag {
+  font: 500 var(--fs-micro) / 1.3 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.guestLine {
+  font-size: var(--fs-row);
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+.nameDialog {
+  composes: nj-frame nj-deploy nj-fade-ok from global;
+  width: min(440px, calc(100% - 2 * var(--sp-5)));
+  max-width: none;
+  max-height: min(86vh, 720px);
+  margin: auto;
+  padding: var(--sp-4) var(--sp-5);
+  color: var(--text-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.nameDialog::backdrop {
+  background: var(--scrim);
+}
+.nameDialog .label {
+  margin-top: 0;
+}
+/* The callsign head: a hazard notch, then the dialog's name in display caps (HudDialog `.tag`). */
+.nameTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+  font: 600 var(--fs-label) / 1.2 var(--font-display);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-1);
+}
+.nameTitle::before {
+  content: "";
+  flex: none;
+  width: 22px;
+  height: 10px;
+  background: repeating-linear-gradient(-45deg, var(--hud) 0 3px, transparent 3px 6px);
+  opacity: 0.85;
+}
+.nameLede {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-body);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+/* 16px: a phone must not zoom into it (docs/design.md §4, `--fs-input`). */
+.nameInput {
+  width: 100%;
+  font-size: var(--fs-input);
+}
+.nameStatus {
+  margin: var(--sp-2) 0 0;
+  font: 500 var(--fs-micro) / 1.3 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--hud-text);
+}
+.nameActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+
+@media (max-width: 800px) {
+  /* A bottom sheet: full width, flush to the floor, one cut corner (top left), actions stacked
+     full width with the primary on top (HudDialog's phone form). */
+  .nameDialog {
+    width: 100%;
+    max-height: 88vh;
+    margin: auto 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    padding-bottom: calc(var(--sp-4) + env(safe-area-inset-bottom, 0px));
+    clip-path: polygon(var(--c) 0, 100% 0, 100% 100%, 0 100%, 0 var(--c));
+    animation: global(nj-sheet-up) var(--t-slow) var(--ease-out) both;
+  }
+  .nameActions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .nameActions > button {
+    justify-content: center;
+  }
+}

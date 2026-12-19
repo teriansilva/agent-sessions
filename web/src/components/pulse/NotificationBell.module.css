@@ -395,10 +395,16 @@
 }
 
 @media (max-width: 800px) {
-  /* In the top bar the corner plates are the row's one tile (App.css `--tb-tile`). */
+  /* In the top bar the corner controls are the row's one fixed tile (App.css `--tb-tile`, #2756). */
   .btn {
     width: var(--tb-tile, 44px);
     height: 44px;
+  }
+  /* …and plain icons there: the section switcher is the phone bar's one plate. A lit control (its
+     panel open) and a hovered one keep the plate. */
+  .btn:not(.btnOn):not(:hover):not([aria-expanded="true"]) {
+    --nj-face: transparent;
+    --nj-edge: transparent;
   }
   .toolbar .tool,
   .toolbar .confirmYes,

@@ -42,7 +42,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import hq_dispatch
+from . import brand, hq_dispatch
 from .atomicjson import atomic_write_json, json_write_lock
 
 log = logging.getLogger("agent_sessions.notify_routes")
@@ -429,7 +429,8 @@ def compose(
     done = n > 0 and all(
         snap["class"] in RESOLVABLE and tag in resolved for tag, snap in members
     )  # fmt: skip
-    head = "BattleLab · ✓ resolved" if done else f"BattleLab · {n} event{'s' if n != 1 else ''}"
+    product = brand.current().name  # #2551 W1
+    head = f"{product} · ✓ resolved" if done else f"{product} · {n} event{'s' if n != 1 else ''}"
     out = [head]
     for tag, snap in members:
         mark = "✓ " if snap["class"] in RESOLVABLE and tag in resolved else ""

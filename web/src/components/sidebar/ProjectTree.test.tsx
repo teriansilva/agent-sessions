@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Filters } from "../../hooks/useSessionsList";
+import { parentLookup } from "../../lib/scopeSelection";
 import { ProjectTree } from "./ProjectTree";
+import { groupTree, treeMatches, type TreeFacets } from "./projectTreeMatch";
 
 const EMPTY: Filters = { q: "", project: "", engine: "", mission: "", cluster: "", archived: false };
 const TC = "tc_0a1b2c3d4e5f";
@@ -21,11 +23,23 @@ const FACETS = {
   ],
 };
 
-function tree(over: Partial<Parameters<typeof ProjectTree>[0]> = {}) {
+function tree({ facets = FACETS, ...over }: Partial<Parameters<typeof ProjectTree>[0]> & {
+  facets?: TreeFacets;
+} = {}) {
   const onChange = vi.fn();
+  const known = (over.clusters ?? true) && facets.clusters !== undefined;
   render(
     <MemoryRouter>
-      <ProjectTree filters={EMPTY} facets={FACETS} clusters configured onChange={onChange} {...over} />
+      <ProjectTree
+        filters={EMPTY}
+        known={known}
+        shown={treeMatches(groupTree(facets, known), over.query ?? "")}
+        parentOf={parentLookup(facets.clusters, over.filters?.clusterParents)}
+        clusters
+        configured
+        onChange={onChange}
+        {...over}
+      />
     </MemoryRouter>,
   );
   return onChange;

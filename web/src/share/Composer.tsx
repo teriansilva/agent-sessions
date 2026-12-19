@@ -1,6 +1,8 @@
 import { FileText, History, Image as ImageIcon, Paperclip, X, Zap } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { appendSent, confirmOperation, readSent, sentKey, type SentMessage } from "../lib/sentHistory";
+import { GuestBar, NameDialog } from "./NameDialog";
+import { useNameStep } from "./useNameStep";
 import { PublicError, publicApi, type PublicSnapshot, type VisitorShare } from "./publicApi";
 import styles from "./ShareViewer.module.css";
 
@@ -27,8 +29,9 @@ function storedLabel(stored: string): string {
 
 /** A `send` link's composer (#1404 P4).
  *
- *  Nobody types into a session anonymously: until the visitor names themselves the composer is a
- *  name field (mockup B5), with the note that a name is self-chosen. Then: text, images, Stop for
+ *  Nobody types into a session anonymously: until the visitor names themselves the composer slot is
+ *  the guest bar, and the name is asked in a dialog it opens (#2759: a name field in the composer's
+ *  place was read as the message box). Then: text, images, Stop for
  *  the running turn, Send. A send that may have landed (network drop, 5xx) keeps its retry key, so
  *  sending the same words again is a no-op on the server rather than a second message. */
 export function Composer({
@@ -57,11 +60,11 @@ export function Composer({
   /** The link's Call button (#2518 P3), when it offers calls. */
   callButton?: ReactNode;
 }) {
-  const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState(share.name ?? "");
+  const step = useNameStep({ csrf, share, onShare, refused, onRecheck });
+  const box = useRef<HTMLTextAreaElement | null>(null);
   const [text, setText] = useState("");
   const [images, setImages] = useState<Pending[]>([]);
-  const [busy, setBusy] = useState<"name" | "send" | "upload" | "stop" | null>(null);
+  const [busy, setBusy] = useState<"send" | "upload" | "stop" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const retry = useRef<{ key: string; identity: string } | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -85,6 +88,11 @@ export function Composer({
       }),
     [],
   );
+
+  // Every successful save of a name lands the visitor in the message box (#2759).
+  useEffect(() => {
+    if (step.focusTick) box.current?.focus();
+  }, [step.focusTick]);
 
   const held = snap.held_uploads;
   useEffect(() => {
@@ -110,63 +118,28 @@ export function Composer({
     setError(e instanceof PublicError && e.status > 0 ? e.message : fallback);
   };
 
-  const saveName = async () => {
-    const n = name.trim();
-    if (!n || busy) return;
-    setBusy("name");
-    setError(null);
-    try {
-      const r = await publicApi.setName(csrf, n);
-      setRenaming(false);
-      onShare(r.share);
-    } catch (e) {
-      fail(e, "Couldn’t save your name — try again.");
-    } finally {
-      setBusy(null);
-    }
-  };
+  const needsName = share.name_required || !share.name;
+  const dialog = step.open ? (
+    <NameDialog
+      kind={step.open}
+      where="this session"
+      name={step.name}
+      onName={step.setName}
+      saving={step.saving}
+      error={step.error}
+      onSave={() => void step.save()}
+      onCancel={step.cancel}
+      testId="share-name-form"
+      inputId="share-name"
+    />
+  ) : null;
 
-  if (share.name_required || !share.name || renaming) {
+  if (needsName) {
     return (
-      <form
-        className={styles.composer}
-        data-testid="share-name-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void saveName();
-        }}
-      >
-        <label className={styles.label} htmlFor="share-name">
-          Your name — shown with your messages
-        </label>
-        <div className={styles.row}>
-          <input
-            id="share-name"
-            className={styles.input}
-            value={name}
-            maxLength={40}
-            autoComplete="nickname"
-            onChange={(e) => setName(e.target.value)}
-          />
-          <button type="submit" className={styles.primary} disabled={!name.trim() || busy === "name"}>
-            Continue
-          </button>
-          {renaming && (
-            <button type="button" className={styles.ghost} onClick={() => setRenaming(false)}>
-              Cancel
-            </button>
-          )}
-        </div>
-        {error && (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        )}
-        <p className={styles.hint}>
-          You can watch without a name. To send messages, tell the owner who you are. Anyone can
-          type any name, so it isn’t a verified identity.
-        </p>
-      </form>
+      <>
+        <GuestBar what="the agent" onJoin={() => step.openDialog("join")} testId="share-guest-bar" />
+        {dialog}
+      </>
     );
   }
 
@@ -325,6 +298,7 @@ export function Composer({
   const attachLabel = takesFiles ? "Attach files" : "Attach images";
 
   return (
+    <>
     <form
       className={styles.composer}
       data-testid="share-composer"
@@ -408,6 +382,7 @@ export function Composer({
       )}
       <div className={styles.row}>
         <textarea
+          ref={box}
           className={`${styles.input} ${styles.textarea}`}
           aria-label="Message the agent"
           placeholder="Message the agent…"
@@ -492,10 +467,12 @@ export function Composer({
       )}
       <p className={styles.hint}>
         Sending as <b>{share.name}</b> ·{" "}
-        <button type="button" className={styles.linkBtn} onClick={() => setRenaming(true)}>
+        <button type="button" className={styles.linkBtn} onClick={() => step.openDialog("rename")}>
           change name
         </button>
       </p>
     </form>
+    {dialog}
+    </>
   );
 }

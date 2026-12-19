@@ -83,7 +83,7 @@ test("a map sequence asks for a pin, then passes back the NEWEST token on every 
   expect(sentSnapshots()[4]).toBe("new");
 });
 
-test("only a query that asks for a pin carries one: the sidebar's URL is unchanged (#1007)", () => {
+test("only a query that asks for a pin carries one: the single-page sidebar URL is unchanged (#1007)", () => {
   expect(sessionsUrl({ limit: 20, offset: 0 })).toBe("/api/sessions?limit=20&offset=0&archived=0");
   expect(sessionsUrl({ limit: 200, offset: 200, archived: false, snapshot: "t1" })).toBe(
     "/api/sessions?limit=200&offset=200&archived=0&snapshot=t1",
@@ -100,4 +100,42 @@ test.each([true, false])("Overview commits one bounded response (partial %s)", a
   expect(sessionsUrl(mockSessions.mock.calls[0][0])).toBe(
     "/api/sessions?limit=200&offset=0&archived=0&snapshot=new&overview=1",
   );
+});
+
+test("returning to Overview revalidates once behind the map, independently of sidebar hints (#2751)", async () => {
+  const { act } = await import("@testing-library/react");
+  const { SESSION_LIST_CHANGED_EVENT } = await import("../lib/sessionListEvents");
+  let hidden = false;
+  const visibility = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  const change = () => document.dispatchEvent(new Event("visibilitychange"));
+  mockSessions.mockReset();
+  let finish!: (data: SessionsPage) => void;
+  mockSessions.mockResolvedValueOnce(page(1, null))
+    .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    .mockResolvedValueOnce(page(3, null));
+  try {
+    const view = render(<Shell open />);
+    await screen.findByText("s1");
+    window.dispatchEvent(new Event(SESSION_LIST_CHANGED_EVENT));
+    hidden = true;
+    change();
+    expect(mockSessions).toHaveBeenCalledTimes(1);
+    hidden = false;
+    await act(async () => { change(); });
+    expect(mockSessions).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("titles")).toHaveTextContent("s1");
+    await act(async () => {
+      hidden = true; change();
+      hidden = false; change();
+    });
+    expect(mockSessions).toHaveBeenCalledTimes(2);
+    expect(mockSessions.mock.calls[1][1]?.signal?.aborted).toBe(false);
+    await act(async () => finish(page(2, null)));
+    await screen.findByText("s3");
+    view.unmount();
+    change();
+    expect(mockSessions).toHaveBeenCalledTimes(3);
+  } finally {
+    visibility.mockRestore();
+  }
 });

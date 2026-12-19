@@ -8,6 +8,7 @@ import { expect, test } from "@playwright/test";
 
 import { commonMocks } from "./mission-directions";
 import { NEW_SESSION_PATH } from "../src/lib/routes";
+import { isPhoneBar } from "./sectionNav";
 
 const MENUS = ["sessions", "workflows", "library"] as const;
 
@@ -18,6 +19,8 @@ test.beforeEach(async ({ page }) => {
 for (const id of MENUS) {
   test(`the ${id} section menu stays inside the viewport`, async ({ page }) => {
     await page.goto(NEW_SESSION_PATH);
+    // A phone has no chevrons since #2756: one switcher opens a bottom sheet instead.
+    test.skip(isPhoneBar(page), "the desktop row; the phone switcher is pinned by e2e/phone-topbar.spec.ts");
     if ((await page.locator(".app.navOpen").count()) > 0) {
       await page.keyboard.press("Escape");
       await expect(page.locator(".app.navOpen")).toHaveCount(0);

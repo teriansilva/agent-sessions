@@ -12,7 +12,7 @@ import { ProjectDefaults } from "./ProjectDefaults";
 import { ProjectGeneral } from "./ProjectGeneral";
 import { ProjectMemory } from "./ProjectMemory";
 import { ProjectPlaybookTab } from "./ProjectPlaybookTab";
-import { ProjectSwatch, ReadFailed, StaleNotice, TabLabel } from "./ProjectBits";
+import { CountsFailed, ProjectSwatch, ReadFailed, TabLabel } from "./ProjectBits";
 import { useProjectEntities } from "./projectsData";
 import styles from "./projects.module.css";
 
@@ -46,14 +46,14 @@ export default function ProjectPage() {
     return (
       <div className={styles.page} data-testid="project-page">
         {back}
-        {entities.data === null && entities.error ? (
+        {entities.error ? (
           <ReadFailed
             title="Couldn’t load the project"
             detail={`${entities.error}. Nothing was changed.`}
             onRetry={entities.retry}
             testId="project-read-failed"
           />
-        ) : entities.data === null ? (
+        ) : !entities.counts ? (
           <p className={styles.quiet}>Loading the project…</p>
         ) : (
           <Panel tone="quiet" rail="none" className={styles.empty} data-testid="project-missing">
@@ -67,6 +67,7 @@ export default function ProjectPage() {
     );
   }
   const folders = `${entity.folders.length} folder${entity.folders.length === 1 ? "" : "s"}`;
+  const sessions = entities.counts?.get(entity.id);
   return (
     <div className={styles.page} data-testid="project-page">
       {back}
@@ -95,14 +96,12 @@ export default function ProjectPage() {
           <Folder size={13} aria-hidden="true" /> {folders}
         </span>
         <span className="nj-chip">
-          {entity.session_count} session{entity.session_count === 1 ? "" : "s"}
+          {sessions === undefined
+            ? entities.error ? "Session count unavailable" : "Counting sessions…"
+            : `${sessions} session${sessions === 1 ? "" : "s"}`}
         </span>
       </div>
-      {entities.error && (
-        <StaleNotice onRetry={entities.retry}>
-          Couldn’t refresh the project — {entities.error}. Showing the last one read.
-        </StaleNotice>
-      )}
+      {entities.error && <CountsFailed error={entities.error} onRetry={entities.retry} />}
       <Tabs
         className={styles.tabs}
         label={`${entity.name} settings`}
@@ -117,7 +116,7 @@ export default function ProjectPage() {
           ) : id === "memory" ? (
             <ProjectMemory key={entity.id} entity={entity} />
           ) : (
-            <ProjectGeneral key={entity.id} entity={entity} starred={starred} onChanged={entities.reload} />
+            <ProjectGeneral key={entity.id} entity={entity} starred={starred} roster={entities} />
           )
         }
       />

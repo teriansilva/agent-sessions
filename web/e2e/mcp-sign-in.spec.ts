@@ -138,7 +138,7 @@ test("sign in at the provider and come back signed in; then bind, check and enab
 
   // Away to the provider and back: the outcome is said once and the word leaves the address.
   await expect(page).toHaveURL(new RegExp(`${mcpServerPath(rec.id)}\\?tab=projects$`));
-  await expect(page.getByTestId("mcp-flash")).toContainText("Signed in. Run a check");
+  await expect(page.getByTestId("mcp-flash")).toContainText("Signed in and checked");
   await expect(block).toHaveAttribute("data-state", "in");
   await expect(page.getByTestId("mcp-sign-in-state")).toContainText("Signed in");
   await expect(block).toContainText("id.example.test");
@@ -203,10 +203,12 @@ test("a refused renewal is amber in the list and on the page, with Sign in again
     await tallEnough(page.getByTestId("mcp-sign-out"));
     await noSidewaysScroll(page);
   }
-  // Recovery: one press, the provider, and back signed in. A new sign-in needs a new check.
+  // Recovery: one press, the provider, and back signed in and checked. The new grant staled the
+  // old check; the sign-in ran a new one, so the project gets the server again with no Run check.
   await page.getByTestId("mcp-sign-in-start").click();
   await expect(block).toHaveAttribute("data-state", "in");
-  await expect(page.locator('[data-testid="mcp-project-row"][data-project="p_atlas"]')).not.toHaveAttribute("data-check", "passed");
+  await expect(page.getByTestId("mcp-flash")).toContainText("Signed in and checked");
+  await expect(page.locator('[data-testid="mcp-project-row"][data-project="p_atlas"]')).toHaveAttribute("data-check", "passed");
 });
 
 test("Sign out says whether the provider confirmed, and the page is signed out either way", async ({ page }) => {

@@ -2,6 +2,7 @@ import { ChevronDown, X } from "lucide-react";
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type FocusEvent,
@@ -22,19 +23,14 @@ import {
   toggleProject,
   type ScopeSelection,
 } from "../../lib/scopeSelection";
-import {
-  clusterName,
-  clusterProjectName,
-  projectName,
-  type ScopeFacets,
-} from "./scopeNames";
+import { clusterName, clusterProjectName, projectName } from "./scopeNames";
 import { ProjectTree } from "./ProjectTree";
-import { firstMatch } from "./projectTreeMatch";
+import { firstMatch, groupTree, treeMatches, type TreeFacets } from "./projectTreeMatch";
 import styles from "./ScopeTags.module.css";
 
 interface Props {
   filters: Filters;
-  facets: ScopeFacets & Parameters<typeof ProjectTree>[0]["facets"];
+  facets: TreeFacets;
   /** Session clusters are on (#1997): clusters are offered and named. */
   clustersOn: boolean;
   /** The AI endpoint is set, so HQ can group sessions (the tree's note when it is not). */
@@ -87,7 +83,13 @@ export function ScopeTags({
     }
   }
 
-  const parentOf = parentLookup(facets.clusters, filters.clusterParents);
+  const parentOf = useMemo(
+    () => parentLookup(facets.clusters, filters.clusterParents),
+    [facets.clusters, filters.clusterParents],
+  );
+  const known = clustersOn && facets.clusters !== undefined;
+  const groups = useMemo(() => groupTree(facets, known), [facets, known]);
+  const shown = useMemo(() => (open ? treeMatches(groups, query) : []), [open, groups, query]);
   // Adding a tag clears a mission single choice, as the tree does; a removal leaves it (#2438).
   const apply = (next: ScopeSelection) =>
     onChange({
@@ -98,7 +100,7 @@ export function ScopeTags({
   // Enter picks what the tree shows first, by the tree's own matching (`firstMatch`): the same
   // node a click on the first match would press, and the same reducer behind it.
   const pickFirst = () => {
-    const m = firstMatch(facets, clustersOn && facets.clusters !== undefined, query);
+    const m = firstMatch(shown, query);
     if (!m) return false;
     if (m.kind === "mission")
       onChange({ ...selectionPatch(pickMissionProject(m.project), parentOf), mission: m.id });
@@ -324,7 +326,9 @@ export function ScopeTags({
         <div id={treeId} className={styles.drop} role="group" aria-label="Projects and clusters">
           <ProjectTree
             filters={filters}
-            facets={facets}
+            shown={shown}
+            known={known}
+            parentOf={parentOf}
             clusters={clustersOn}
             configured={configured}
             query={query}

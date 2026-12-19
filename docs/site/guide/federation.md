@@ -92,6 +92,8 @@ address, and the relay is not used at all.
 
 If you start the other way round, accepting the relay-only instance's invite fails, and the
 card says why. Press **Create an invite here** and accept that invite on the other instance.
+The same applies when the Home Free instance also lists a direct address your instance can't
+reach, such as an address only its own LAN can use.
 
 ### What is encrypted, and by what
 

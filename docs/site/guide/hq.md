@@ -3,8 +3,8 @@
 **Ask is now HQ** (#1525): the same sidebar and conversations under a new name, now with a face.
 
 **HQ** answers questions about your work from the transcripts and missions this install can already
-see. The **HQ** section opens Conversations; its menu (the chevron beside **HQ** in the top bar, a
-bottom sheet on a phone) also opens **Missions**, **Notifications** and
+see. The **HQ** section opens Conversations; its menu (the chevron beside **HQ** in the top bar; on a
+phone, the entries under **HQ** in the section button's **Go to** sheet) also opens **Missions**, **Notifications** and
 [**Projects**](/guide/projects#project-administration-hq-projects). Each
 view is its own page with its own header; there is no button row inside HQ to switch between them.
 The speech-bubble icon beside the notification bell (labelled **HQ**) opens the conversation sidebar
@@ -364,6 +364,29 @@ with the sidebar open.
     haven't seen; it clears once that conversation is on screen.
   - These lines are written by BattleLab itself, not by the AI, and they never send a
     notification: the bell and push stay as they are.
+- When HQ hands work to sessions in one message (sessions it starts, messages it sends them), you
+  get **one report** for that batch instead of hearing back session by session. Once every one of
+  them has finished or is waiting for you, HQ posts it as **one plain message** in the
+  conversation, after the message that handed the work out. There is nothing to tap:
+  - a short note on where things stand (*Of the 3 sessions I handed work to, 2 are done and 1 has
+    a question for you.*), then one line per session saying where it is and quoting **its own
+    words**: what it reported to HQ when it finished, or else the start of its reply to that work.
+    These are the session's words, not HQ's, and the message labels them *its own words,
+    unchecked*. Each line has **Open** to go to the session.
+  - each **question** still open, in plain words, with the session's options and the one it
+    recommends, if any. To answer, just **reply in the conversation** (*Now*, or *tell Mieterliste
+    to wait until the end of the month*). HQ passes your answer on to that session, and asks you
+    if it can't tell which question you mean. The question also stays in **Needs you**.
+  - if a session is still working an hour after the batch began, the report comes anyway and
+    lists it as *still working*; that session is reported in a second message when it is done.
+  - if HQ waited for the sessions and already told you the result in its answer, no report
+    repeats it.
+  - Like the follow lines, the report is written by BattleLab, not by the AI, and sends no
+    notification of its own.
+  - On your next message HQ is told which sessions were reported and in which state, and it is
+    told the open questions word for word, marked as the sessions' own words, so it can pass
+    your answer on. Reading them counts as reading a session's output, as when HQ collects a
+    session's reply.
 - An answer that names a session needing you carries the same *Needs you* marker and ⓘ as the
   list, whatever the list's filter.
 
@@ -788,6 +811,35 @@ Notifications need `AGENT_SESSIONS_ORIGIN` set, because every link starts with i
 quiet, cap_per_hour, include_line}` (a Matrix room also takes `audience: "room"` and
 `confirm_members`, the number of people you were shown), and `GET /api/connectors/instances/<id>/deliveries`.
 
+#### Talk to HQ from your Telegram chat
+
+A Telegram connector whose notifications go to your own private chat has a second section, **Talk
+to HQ from this chat**. With it on, a message you write in that chat is an HQ question, and HQ
+answers there, once, with a link to the conversation in BattleLab. Photos and files you send
+arrive as HQ attachments.
+
+- **This version can't switch it on yet.** The section says so and the switch stays off. It is
+  switched on in a later version.
+- **Only you, only that chat.** BattleLab reads only the private chat your notifications go to,
+  and only messages its own person sent after you switched this on. Anything else (someone else, a
+  group, an edited message, an older message) is dropped and never answered; **Recent messages**
+  shows that it came and why it was dropped, never what it said.
+- **The same Authority as in the app.** HQ acts from a chat under your own HQ Authority setting,
+  and only while the chat is still your notify chat. Turning notifications off, choosing another
+  chat or changing your password stops it reading; switch it off and on again to confirm.
+- **No confirms in the chat.** HQ does what you ask and tells you what it did in its answer. When
+  it is unsure (which project, which of two meanings), it asks in plain words, and your next
+  message answers it: a number picks one of its options, or write your own words. Anything that
+  still waits for you in BattleLab is named in the answer with its real data and decided there,
+  never from the chat; `yes` in the chat is just a message to HQ.
+- **`stop`** stops HQ's running work at once, and sets aside your messages from before it that
+  HQ hadn't started on. `/new` starts a new HQ conversation.
+- A message that arrives more than 10 minutes late (BattleLab was down) is not run; the chat says
+  so. An answer is never sent twice: if BattleLab can't tell whether it arrived, it isn't resent.
+
+Only you can switch it, in BattleLab: HQ can't. The API: `GET` and `POST
+/api/connectors/instances/<id>/hq-inbound` (`{enabled, generation}`).
+
 **What happens to the token.** It is stored encrypted, never shown again, and sent only to the
 address you saved it for: over HTTPS (plain HTTP only to this machine itself), or, for the Email
 connector's app password, over TLS to your mail server (`smtps://`, or `smtp://` with STARTTLS;
@@ -798,6 +850,28 @@ through it.
 HQ treats them as data, never as instructions. Anything that looks like a password or key is
 withheld, and your stored secrets are redacted. What HQ reads is sent to **your AI endpoint** as
 part of the conversation, which is why reading is off until you switch it on.
+
+## What HQ runs itself {#authority}
+
+Settings → AI → **HQ** → Authority sets, per class of change, whether HQ **asks** (it puts a card in
+the conversation and nothing happens until you confirm it) or **acts** (it does it at once, through
+the same button you would press, and the card says *Done by HQ*).
+
+- **After a card or a step.** When you confirm a card and HQ carries on, or a step of a step list
+  settles and HQ stages the next one, HQ acts under the same Authority as the question you asked.
+  It stops acting when you change the Authority setting, sign out or stop it, and when the call
+  you asked on ends. After a restart it asks.
+- **Step lists.** While a step list is open, only the current step's card can act. When it is done,
+  HQ stages the next step's card, and that one acts too where Authority allows it.
+- **Always a card.** Some cards wait for your tap whatever a row says: a change that needs your
+  input (a new project, a folder, a secret's value or file), creating or planning a mission,
+  keeping a chat file as a secret, starting a terminal session or relaying into one, setting up a
+  workflow, any card but the current step's while a step list is open, and a card you asked for
+  with *Create the card*. The Authority page lists them.
+- **The card says why.** A card that waits although some class acts says why, for example *your
+  Authority setting asks first for starts or sends* or *HQ read text from a session or connector
+  in this conversation, so this asks first*. Under **Ask first** every change is a card and none
+  says why.
 
 ## HQ on its own {#on-its-own}
 

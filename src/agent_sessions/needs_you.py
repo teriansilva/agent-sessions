@@ -195,8 +195,9 @@ def build(
     pending decision the dismissal did not cover is never hidden either.
 
     ``api_requests`` maps a card id to the open requests of its LIVE API session (#2668 P3):
-    ``{"kind": "approval" | "question", "since": float | None}``, read from the session's own
-    journal. An open request puts the session here whatever its review says: the agent is
+    ``{"kind": "approval" | "question", "since": float | None, "request": dict | None}``, read
+    from the session's own journal; ``request`` (`pending_question`, #2767) rides the row as
+    ``api_request``. An open request puts the session here whatever its review says: the agent is
     blocked on the operator, so it needs them now, not when a review next runs. Its kind is the
     request's, never a screen's.
     """
@@ -248,6 +249,9 @@ def build(
                 "action": _public_action(action) if action else None,
                 "report": report,
                 "api_kind": api.get("kind") if api else None,
+                # The ONE open request, projected (#2767): what a call reads out and answers. Only
+                # on a row the request names (no pending decision of the ledger's own).
+                "api_request": api.get("request") if api and action is None else None,
             }
         )
 

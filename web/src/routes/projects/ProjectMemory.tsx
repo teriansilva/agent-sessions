@@ -15,7 +15,7 @@ import { api, ApiError } from "../../lib/api";
 import { setProjectMemory, useProjectMemory } from "../../lib/projectMemoryStore";
 import { AUTOMATIONS_PATH, automationPath, MCP_PATH, MEMORY_PATH, mcpServerPath, VARIABLES_PATH } from "../../lib/routes";
 import { projectRowView, serversForProject } from "../../components/mcp/mcpModel";
-import type { ProjectEntity } from "../../types/api";
+import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import type { Automation } from "../../types/automations";
 import type { SharedVariable } from "../../types/variables";
 import { ReadFailed } from "./ProjectBits";
@@ -24,7 +24,7 @@ import styles from "./projects.module.css";
 
 /** An automation targets a project when it starts a mission in it, or a session in one of its
  *  folders. */
-function targets(a: Automation, entity: ProjectEntity): boolean {
+function targets(a: Automation, entity: ProjectPickerEntity): boolean {
   const act = a.action;
   if (!act) return false;
   if (act.kind === "start_mission") return act.project_id === entity.id;
@@ -37,7 +37,7 @@ function actionLine(a: Automation): string {
   return a.paused ? `${kind} · paused` : kind;
 }
 
-export function ProjectMemory({ entity }: { entity: ProjectEntity }) {
+export function ProjectMemory({ entity }: { entity: ProjectPickerEntity }) {
   return (
     <div className={styles.body}>
       <MemoryPanel entity={entity} />
@@ -50,7 +50,7 @@ export function ProjectMemory({ entity }: { entity: ProjectEntity }) {
   );
 }
 
-function MemoryPanel({ entity }: { entity: ProjectEntity }) {
+function MemoryPanel({ entity }: { entity: ProjectPickerEntity }) {
   const rows = useMemoryRows();
   const row = rows.data?.find((m) => m.id === entity.id) ?? null;
   const shared = useProjectMemory(entity.id);
@@ -139,7 +139,7 @@ function MemoryPanel({ entity }: { entity: ProjectEntity }) {
   );
 }
 
-function VariablesPanel({ entity }: { entity: ProjectEntity }) {
+function VariablesPanel({ entity }: { entity: ProjectPickerEntity }) {
   const read = useRead<SharedVariable[]>(
     useCallback(() => api.variables().then((d) => d.variables.filter((v) => v.projects?.includes(entity.id))), [entity.id]),
     "The shared library didn’t answer.",
@@ -189,7 +189,7 @@ function VariablesPanel({ entity }: { entity: ProjectEntity }) {
 /** The project's MCP servers (#2163 P2): read-only, one row per server chosen for this project, with
  *  where its credentials come from and whether a new session here gets its tools. Enabling,
  *  credentials and checks are edited on the server's own Library page — one editor, no copies. */
-function McpServersPanel({ entity }: { entity: ProjectEntity }) {
+function McpServersPanel({ entity }: { entity: ProjectPickerEntity }) {
   const read = useRead<ReturnType<typeof serversForProject>>(
     useCallback(() => api.mcpServers(entity.id).then((d) => serversForProject(d.servers, entity.id)), [entity.id]),
     "The MCP server registry didn’t answer.",
@@ -242,9 +242,15 @@ function McpServersPanel({ entity }: { entity: ProjectEntity }) {
   );
 }
 
-function AutomationsPanel({ entity }: { entity: ProjectEntity }) {
+function AutomationsPanel({ entity }: { entity: ProjectPickerEntity }) {
+  // Count completion replaces the entity object. Only a change of id or adopted folders
+  // changes which automations target it.
+  const [target, setTarget] = useState(entity);
+  if (target.id !== entity.id || JSON.stringify(target.folders) !== JSON.stringify(entity.folders)) {
+    setTarget(entity);
+  }
   const read = useRead<Automation[]>(
-    useCallback(() => api.automations().then((d) => d.automations.filter((a) => targets(a, entity))), [entity]),
+    useCallback(() => api.automations().then((d) => d.automations.filter((a) => targets(a, target))), [target]),
     "The automations store didn’t answer.",
   );
   const list = read.data ?? [];

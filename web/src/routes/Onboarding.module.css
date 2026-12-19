@@ -202,6 +202,59 @@
 .stepBody {
   margin-top: 16px;
 }
+/* The first step's head (#2614): title and description, and the compact language picker beside
+ * them; above them on a phone, so the picker is the first thing a reader of another language finds. */
+.stepHead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+.stepHeadText {
+  flex: 1;
+  min-width: 0;
+}
+.stepAside {
+  flex: none;
+}
+.lang {
+  position: relative;
+  display: block;
+}
+.lang select {
+  width: auto;
+  min-height: 44px; /* the touch-target floor every setup control meets (e2e/measure.ts) */
+  padding: 6px 30px 6px 32px;
+  appearance: none;
+  font-size: var(--fs-row);
+  cursor: pointer;
+}
+.langIcon,
+.langChevron {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-2);
+  pointer-events: none;
+}
+.langIcon {
+  left: 10px;
+}
+.langChevron {
+  right: 9px;
+}
+@media (max-width: 800px) {
+  .stepHead {
+    flex-direction: column-reverse;
+  }
+  .stepAside {
+    align-self: flex-end;
+  }
+}
+@media (max-width: 800px), (pointer: coarse) {
+  .lang select {
+    min-height: 44px;
+  }
+}
 
 /* Agent rows. */
 .rows {

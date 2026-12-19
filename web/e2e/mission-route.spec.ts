@@ -12,6 +12,7 @@ import { openMissionsView } from "./hq-navigation";
  */
 import { expect, test, type Page } from "@playwright/test";
 import { MISSION, missionList, missionRow, mockMissions } from "./mission-console";
+import { isPhoneBar, sectionLink } from "./sectionNav";
 import { NEW_SESSION_PATH } from "../src/lib/routes";
 
 const FIRST = "msn_" + "a".repeat(32);
@@ -70,11 +71,14 @@ function missionDetailRequests(page: Page): string[] {
 test("the Missions section lives at /mission", async ({ page }) => {
   await setup(page);
   await page.goto(NEW_SESSION_PATH);
-  const link = page.getByRole("navigation", { name: "Main sections" }).getByRole("link", { name: "HQ", exact: true });
+  // HQ's own link: the row's on the desktop, the switcher sheet's HQ row on a phone (#2756).
+  const link = await sectionLink(page, "mission");
+  await expect(link).toHaveAccessibleName("HQ");
   await expect(link).toHaveAttribute("href", "/hq");
+  if (isPhoneBar(page)) await page.keyboard.press("Escape");
   await openMissionsView(page);
   await expect(page).toHaveURL(/\/mission$/);
-  await expect(link).toHaveAttribute("aria-current", "true");
+  await expect(await sectionLink(page, "mission")).toHaveAttribute("aria-current", "true");
 });
 
 test("/pulse redirects to /mission and keeps ?m=, which selects that mission", async ({ page }) => {

@@ -75,6 +75,11 @@ class Act:
     def revision(self) -> int:
         return int(self.grant.snapshot.revision)  # type: ignore[attr-defined]
 
+    @property
+    def console(self) -> bool:
+        """Whether the turn began in console mode (#2768): HQ does everything directly."""
+        return bool(getattr(self.grant.snapshot, "console", False))  # type: ignore[attr-defined]
+
     def claimed(self, row: dict, cid: str, *, op: str, label: str, title: str) -> bool:
         """The claim's log line, before any effect: False means it was not written, and the
         caller returns the card to pending (fail closed). Blocking."""

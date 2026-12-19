@@ -98,6 +98,16 @@ export function useOverviewSessions(): OverviewSessions {
     const mine = begin();
     const forScope = scopeKey; // the scope this sequence is asking under
     const mineRun = runKey;
+    // The map owns its own revalidation. Coming back to a visible tab is like
+    // entering the map again. Let a pending read finish, then catch up once.
+    let reading = true;
+    let returned = false;
+    const onVisibility = () => {
+      if (document.hidden) return;
+      if (reading) returned = true;
+      else refetch();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     (async () => {
       let acc: Session[] = [];
       let offset = 0;
@@ -146,10 +156,16 @@ export function useOverviewSessions(): OverviewSessions {
         setSettledRun(mineRun);
         // Preserve the prior good result. Only a failure with nothing showable is surfaced.
         if (!usableRef.current) setError("Couldn’t load sessions.");
+      } finally {
+        reading = false;
+        if (returned && !signal.aborted && !document.hidden) refetch();
       }
     })();
-    return () => ctl.abort();
-  }, [gen, scopeKey, runKey, begin, commit]);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      ctl.abort();
+    };
+  }, [gen, scopeKey, runKey, begin, commit, refetch]);
 
   return {
     sessions: usable?.sessions ?? [],

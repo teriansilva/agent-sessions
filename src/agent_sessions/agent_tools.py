@@ -37,7 +37,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import memory, specialist_scope
+from . import brand, memory, memory_mcp, specialist_scope
 from .plugins import kinds
 
 log = logging.getLogger(__name__)
@@ -348,6 +348,11 @@ def _with_base_env(env: dict[str, str]) -> dict[str, str]:
     env["PATH"] = os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin"
     env["HOME"] = os.environ.get("HOME") or str(Path.home())
     env["LANG"] = os.environ.get("LANG") or "C.UTF-8"
+    # A renamed brand's name for the server's own text (#2551 W1): the server never loads the
+    # brand, and a stock one keeps today's minimal env (its default name is BattleLab's).
+    current = brand.current()
+    if current.renamed:
+        env[memory_mcp.PRODUCT_ENV] = current.name
     return env
 
 

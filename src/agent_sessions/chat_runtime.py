@@ -59,6 +59,7 @@ from . import (
     prompts,
     rate_wait,
     review,
+    session_list_changes,
 )
 from .plugins import admission
 from .structured_types import ExecutionGuard, normalize_context
@@ -900,6 +901,8 @@ async def _begin_owned(
     _admit_provider(prov)
     async with _caller_admission(execution_admission):
         await _admitted_write(prov, chat_store.append, root, session_id, *recs)
+    if text is not None:  # A new user record, never Retry or an existing turn.
+        session_list_changes.publish()
     _start(
         key,
         _run(

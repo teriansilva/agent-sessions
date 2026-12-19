@@ -7,6 +7,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { ROOMS_PATH } from "../src/lib/routes";
 import { CONFIG, commonMocks } from "./mission-directions";
 import { mockRoster } from "./roster";
+import { openSectionMenu, subEntry } from "./sectionNav";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { animationsSettled } from "./nightjarShell";
 
@@ -187,9 +188,9 @@ test("a room from empty to a bot's answer", async ({ page }) => {
   await page.goto(ROOMS_PATH);
   await expect(page.getByTestId("rooms-none")).toBeVisible();
 
-  // Rooms sits under Sessions in the bar.
-  await page.getByRole("button", { name: "Sessions menu" }).click();
-  await expect(page.getByRole("menuitem", { name: "Rooms" })).toHaveAttribute("href", ROOMS_PATH);
+  // Rooms sits under Sessions in the bar (a phone: in the switcher's sheet, #2756).
+  const menu = await openSectionMenu(page, "sessions");
+  await expect(subEntry(menu, page, "sessions", "rooms")).toHaveAttribute("href", ROOMS_PATH);
   await page.keyboard.press("Escape");
 
   await page.getByTestId("room-new").first().click();

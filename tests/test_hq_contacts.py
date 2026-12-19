@@ -94,7 +94,9 @@ def test_no_shipped_prompt_says_you_are_ask():
     no shipped default anywhere in the registry introduces "Ask"."""
     for pid in prompts.IDS:
         assert "You are Ask" not in prompts.get(pid).default, pid
-    assert prompts.get("ask_orchestrator").default.startswith("You answer for HQ inside BattleLab")
+    # the product is named through `{product}`, rendered from the brand on the wire (#2551 W1)
+    assert prompts.get("ask_orchestrator").default.startswith("You answer for HQ inside {product}")
+    assert prompts.effective("ask_orchestrator").startswith("You answer for HQ inside BattleLab")
 
 
 def test_the_persona_prompts_are_exactly_the_contacts():

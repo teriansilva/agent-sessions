@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { EMPTY_MISSIONS, missionList, missionRow } from "./mission-console";
 import { NEW_SESSION_PATH } from "../src/lib/routes";
+import { goToSection } from "./sectionNav";
 
 /** #1233 — switching sections keeps the session list.
  *
@@ -103,9 +104,6 @@ const sidebarRows = (page: Page) =>
 const listBox = (page: Page) =>
   page.locator('aside.sidebar ul[aria-label$=" sessions"]');
 
-const sectionLink = (page: Page, section: string) =>
-  page.locator(`[data-testid="section-nav"] a[data-section="${section}"]`);
-
 /** Load a second page into the list, opening the phone drawer first where there is one. */
 async function loadTwoPages(page: Page, mobile: boolean) {
   await page.goto(NEW_SESSION_PATH);
@@ -118,7 +116,7 @@ async function loadTwoPages(page: Page, mobile: boolean) {
 
 /** Back to Sessions, and the SAME list: 40 rows and not one listing request since `settled`. */
 async function expectSurvived(page: Page, reqs: Req[], settled: number) {
-  await sectionLink(page, "sessions").click();
+  await goToSection(page, "sessions");
   await expect(page).toHaveURL(new RegExp(`${NEW_SESSION_PATH}$`));
   // Shown again — the URL moves before the render that un-hides the list commits, and a count
   // alone would also pass on a list still `display: none`.
@@ -170,7 +168,7 @@ test.describe("section switches keep the session list (#1233)", () => {
       await loadTwoPages(page, mobile);
       const settled = reqs.length;
 
-      await sectionLink(page, section).click();
+      await goToSection(page, section);
       await expect(page).toHaveURL(path);
       // display:none at both widths — the docked column and the phone drawer are this one aside.
       await expect(page.locator("aside.sidebar")).toBeHidden();
@@ -216,7 +214,7 @@ test.describe("section switches keep the session list (#1233)", () => {
     await page.goto(NEW_SESSION_PATH);
     await openMissionsView(page);
     await expect(rows).toHaveCount(1);
-    await sectionLink(page, "sessions").click();
+    await goToSection(page, "sessions");
     await expect(page).toHaveURL(new RegExp(`${NEW_SESSION_PATH}$`));
 
     await openMissionsView(page);

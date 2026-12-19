@@ -81,6 +81,7 @@ import type {
 } from "./librarySharing";
 import type { RemoteFrameAnswer } from "./federationScreen";
 import type { ConnectorCatalog, ConnectorDelivery, ConnectorInstance, ConnectorTestResult, NotifyBody, RecipientCandidate } from "./connectors";
+import { parseHqInbound } from "./connectors";
 import type { DeploymentReceipt, DeploymentRemoval, DeploymentReview, DeploymentStatus, PlaybookInputs } from "../types/playbookDeployment";
 // Typed client for the FastAPI `/api/*` surface. Same-origin; cookie session auth.
 // Mutations (later) attach the CSRF token + are origin-checked server-side.
@@ -2022,6 +2023,16 @@ export const api = {
     getJsonWithDetail<{ deliveries: ConnectorDelivery[] }>(
       `/api/connectors/instances/${enc(id)}/deliveries`,
     ),
+  // Talk to HQ from this chat (#2739): only the Commander's own request may switch it.
+  connectorHqInbound: (id: string) =>
+    getJsonWithDetail<unknown>(`/api/connectors/instances/${enc(id)}/hq-inbound`).then(
+      parseHqInbound,
+    ),
+  setConnectorHqInbound: (id: string, enabled: boolean, generation: number) =>
+    mutateJson<unknown>("POST", `/api/connectors/instances/${enc(id)}/hq-inbound`, {
+      enabled,
+      generation,
+    }).then(parseHqInbound),
   removeConnector: (id: string) =>
     mutateJson<{ removed: string }>("DELETE", `/api/connectors/instances/${enc(id)}`),
   publicGallery: () => getJsonWithDetail<GalleryIndex>("/api/gallery"),
@@ -2968,11 +2979,13 @@ export const api = {
     getJson<{ projects: ProjectEntity[] }>(
       `/api/projects${opts?.includeArchived ? "?include_archived=1" : ""}`,
     ),
-  /** The launch picker's projects (#1436): the same entities WITHOUT `session_count`, so the
-   *  server skips its session walk. Only the New session form reads this — see
+  /** Read project details without the session count walk (#1436, #2748).
+   *  Used for launch, Overview and Move to project. See
    *  `projectPickerStore` for why the type is separate. */
-  projectPickerEntities: () =>
-    getJson<{ projects: ProjectPickerEntity[] }>("/api/projects?counts=0"),
+  projectPickerEntities: (opts?: { includeArchived?: boolean }) =>
+    getJson<{ projects: ProjectPickerEntity[] }>(
+      `/api/projects?counts=0${opts?.includeArchived ? "&include_archived=1" : ""}`,
+    ),
   /** Create an entity (#361). "From a folder" is just `folders: [cwd]`; adopting a folder
    *  (or one nested under/above) already owned by another project is a 409 whose detail
    *  string names the conflict. CSRF-guarded. */
@@ -3310,9 +3323,9 @@ export const api = {
   /** One page of the session listing. `init.signal` cancels the request (#1007 Phase 2: the map
    *  aborts its paging sequence when the route unmounts), the same seam `filesRead`/`gitDiff` use.
    *  It reaches whichever fetch is bound AT CALL TIME — `getJson` reads the `apiFetch` binding per
-   *  request, so a `setApiFetch` swap to the Home Free tunnel is honoured. Omitted, the request is
-   *  exactly what it was before: the sidebar's `useSessionsList` passes nothing. An abort stops the
-   *  browser waiting; it cannot stop a server scan already running in a worker thread. */
+   *  request, so a `setApiFetch` swap to the Home Free tunnel is honoured. The sidebar cancels
+   *  superseded reads. An abort stops the browser waiting but cannot stop a server scan already
+   *  running in a worker thread. */
   sessions: (q?: SessionsQuery, init?: RequestInit) =>
     getJson<SessionsPage>(sessionsUrl(q), init),
   /** ONE session row by id (#867) — what the session pane reads when the sidebar's page
@@ -3742,9 +3755,10 @@ export const api = {
   notifications: () => getJson<NotificationList>("/api/pulse/notifications"),
   /** The bell read that WAITS (#2668 P3): the server answers as soon as its store moves past
    *  `since` (the last answer's `version`), or after `waitS` seconds with no change. */
-  notificationsWait: (since: string, waitS: number, signal: AbortSignal) =>
+  notificationsWait: (since: string, waitS: number, signal: AbortSignal, sessionsSince?: string) =>
     getJson<NotificationList>(
-      `/api/pulse/notifications?wait=${waitS}&since=${encodeURIComponent(since)}`,
+      `/api/pulse/notifications?wait=${waitS}&since=${encodeURIComponent(since)}` +
+        (sessionsSince ? `&sessions_since=${encodeURIComponent(sessionsSince)}` : ""),
       { signal },
     ),
   /** Mark notifications read; omit `ids` to mark all. CSRF-guarded. */

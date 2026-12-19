@@ -6,13 +6,17 @@ and "which of these was the API refactor" stops being answerable. Projects are t
 ## Project administration: HQ → Projects
 
 Every project's setup is on one page: **HQ → Projects** (`/projects`), from the HQ menu in the top bar
-(a bottom sheet on a phone). It replaces Settings → Projects; an old `/settings/projects` link opens
+(on a phone, from the section button's **Go to** sheet). It replaces Settings → Projects; an old `/settings/projects` link opens
 it.
 
 - **Projects** lists every project as one row: its colour and name (a star marks the default
   project), its folders, what new sessions start as, its playbook (with **Update → v*N*** when a newer
   revision waits) and whether its memory is on. A row opens the project's page. Archived projects sit
   under **Archived**, with **Unarchive**. **New project** opens the wizard.
+  You can open a project and edit its settings while BattleLab counts its sessions. An ellipsis in
+  the Sessions column means the count is pending. A dash means it is unavailable. Use **Retry**
+  to request the count again. **Archive project** becomes available once you can see how many
+  sessions it affects.
 - **Folders & discovery** holds the project roots, the folder exclusions and the overview
   visibility (the [table below](#visibility-three-settings-that-are-easy-to-confuse) says what each
   does). A folder a project has adopted is managed on that project's page; an unassigned folder can be

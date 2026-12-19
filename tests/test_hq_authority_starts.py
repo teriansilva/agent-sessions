@@ -277,9 +277,11 @@ def test_under_ask_a_start_stays_a_card_and_nothing_starts(live, ai, api_world):
     script = _start_turn(ai)
     cid = live.new()
     live.ask(cid, "start a session in api")
-    assert "ran" not in _session_result(script)
+    got = _session_result(script)  # #2494: a card that waits says why
+    assert got["ran"] is False and got["why_not"].endswith("asks first for starts or sends")
     (card,) = _cards(live, cid)
     assert card["state"] == "pending" and "decided_by" not in card
+    assert card["reason"] == got["why_not"]
     assert api_world["starts"] == 0 and hq_acts.recent() == []
 
 
@@ -291,14 +293,16 @@ def test_a_bypass_start_and_a_terminal_start_stay_cards(live, ai, api_world, mon
     script = _start_turn(ai)
     cid = live.new()
     live.ask(cid, "start a session in api")
-    assert "ran" not in _session_result(script)
+    got = _session_result(script)
+    assert got["ran"] is False and "widen access" in got["why_not"]
     assert hq_authority.effective_class(_entry(live, cid)) == "widens"
     # The same terminal agent with bypass off: still a card (#1613 D17).
     prefs.set_agent_defaults({"bypass": False})
     script = _start_turn(ai)
     cid2 = live.new()
     live.ask(cid2, "start a session in api")
-    assert "ran" not in _session_result(script)
+    got = _session_result(script)
+    assert got["ran"] is False and "terminal session" in got["why_not"]
     assert [c["state"] for c in _cards(live, cid) + _cards(live, cid2)] == ["pending", "pending"]
     assert api_world["launches"] == [] and api_world["starts"] == 0
 

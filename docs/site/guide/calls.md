@@ -187,6 +187,24 @@ there wants "send it", not a bare "yes".
 On a call in German, HQ reads its cards, asks its questions and says what happened in German
 too ("Soll ich das abschicken?"). A messenger message still uses the English words above.
 
+**"What needs me?" reads the question itself.** For a session waiting on you, HQ says which
+session and what exactly it asks, in the agent's own words:
+
+- an API session asking permission: the command and the folder it runs in ("docs in web asks
+  permission to run: npm test, in /srv/app. Should I allow it, just this once?");
+- an API session's question: the question and its options ("Which one: Postgres or SQLite?");
+- an agent's report to HQ: its question and options, or what it says it is blocked on.
+
+Answer by voice as above. Allowing is once only, and a mission's sessions are answered on the
+mission's own console, never on a call. A question that can't be read out word for word (code
+in a command, a file change, options with explanations, several questions at once, or too long
+to say in one go) is named, and you answer it on screen. If the answer may or may not have
+reached the session (the connection dropped, say), HQ says "I can't tell whether that reached
+the session" and never sends it again.
+
+If you say "yes" while HQ is still reading a card back, the card is read again so you can hear
+all of it; say yes once it has finished.
+
 Ask for a new session without naming an agent or a project and HQ takes the ones you used for
 your most recent session, and tells you which it took.
 

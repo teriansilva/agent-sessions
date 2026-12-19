@@ -88,16 +88,26 @@ function formatCounts(counts: Record<string, number>): string {
     .join(" · ");
 }
 
+export function CountsFailed({ error, onRetry }: { error: string; onRetry: () => void }) {
+  return (
+    <StaleNotice onRetry={onRetry}>
+      Couldn’t load session counts. {error}. Showing the last project details read.
+    </StaleNotice>
+  );
+}
+
 /** The archive / unarchive report (#361 Phase 2): the per-member counts, the failed members and a
  *  blind Retry of the SAME endpoint (idempotent: the done set reports `already_*`). */
 export function BulkReport({
   report,
   onRetry,
   onDismiss,
+  retryDisabled,
 }: {
   report: ProjectArchiveReport;
   onRetry: () => void;
   onDismiss: () => void;
+  retryDisabled?: boolean;
 }) {
   const failed = report.sessions.filter((s) => s.result === "failed");
   return (
@@ -116,7 +126,7 @@ export function BulkReport({
       )}
       <div className={styles.actions}>
         {failed.length > 0 && (
-          <button type="button" className={`${action.ghost} ${action.compact}`} onClick={onRetry}>
+          <button type="button" className={`${action.ghost} ${action.compact}`} onClick={onRetry} disabled={retryDisabled}>
             <RotateCw size={13} aria-hidden="true" /> Retry
           </button>
         )}

@@ -90,6 +90,43 @@ test("typing narrows the tree locally and asks nothing of the server (#2449)", (
   expect(onChange).not.toHaveBeenCalled();
 });
 
+test("typing and Enter share one grouping until facets or cluster availability change", () => {
+  let walks = 0;
+  const mission = {
+    id: "m", title: "Shadow mission", state: "running", count: 2,
+    by_project: new Proxy({ "p-a": 1, "p-b": 1 }, {
+      ownKeys(target) {
+        walks++;
+        return Reflect.ownKeys(target);
+      },
+    }),
+  };
+  const first = { ...facets, missions: [mission] };
+  const { rerender, el, onChange } = tags(base, { facets: first });
+  for (const value of ["s", "sh", "shadow"]) fireEvent.change(input(), { target: { value } });
+  expect(screen.getAllByTestId("cluster-mission-node")).toHaveLength(2);
+  expect(walks).toBe(1);
+  // Move the matching cluster ahead of the mission in the first project.
+  const next = { ...first, clusters: [{ ...facets.clusters[1], project_id: "p-a" }] };
+  rerender(el(base, { facets: next }));
+  expect(walks).toBe(2);
+  fireEvent.keyDown(input(), { key: "Enter" });
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({
+    clusters: ["tc_b1"], clusterParents: { tc_b1: "p-a" },
+  }));
+  expect(walks).toBe(2);
+  fireEvent.change(input(), { target: { value: "shadow" } });
+  rerender(el(base, { facets: next, clustersOn: false }));
+  expect(screen.queryByTestId("cluster-node")).toBeNull();
+  fireEvent.keyDown(input(), { key: "Enter" });
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ projects: ["p-a"], mission: "m" }));
+  expect(walks).toBe(3);
+  rerender(el(base, { facets: next }));
+  fireEvent.change(input(), { target: { value: "pilot" } });
+  expect(screen.getByTestId("cluster-node")).toHaveTextContent("Shadow pilot");
+  expect(walks).toBe(4);
+});
+
 test("a tree pick keeps the dropdown open; a picked node says so (#2449)", () => {
   const { onChange, rerender, el } = tags(base);
   open();

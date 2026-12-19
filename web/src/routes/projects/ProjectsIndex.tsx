@@ -17,18 +17,20 @@ import { api, ApiError } from "../../lib/api";
 import { shortCwd } from "../../lib/format";
 import { describeLaunchDefaults } from "../../lib/launchDefaults";
 import type { WizardEntryState } from "../../lib/newProject";
+import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import { NEW_PROJECT_PATH, projectPath, type ProjectsIndexTab } from "../../lib/routes";
 import { useProjectMemory } from "../../lib/projectMemoryStore";
-import type { ProjectArchiveReport, ProjectEntity } from "../../types/api";
+import type { ProjectArchiveReport } from "../../types/api";
 import type { MemoryProject } from "../../types/memory";
 import { FoldersDiscovery } from "./FoldersDiscovery";
-import { BulkReport, ProjectSwatch, ReadFailed, StaleNotice, TabLabel } from "./ProjectBits";
+import { BulkReport, CountsFailed, ProjectSwatch, ReadFailed, TabLabel } from "./ProjectBits";
 import {
   splitProjects,
   useMemoryRows,
   usePlaybookFleet,
   useProjectEntities,
   type ProjectPlaybookInfo,
+  type ProjectRoster,
   type Read,
 } from "./projectsData";
 import styles from "./projects.module.css";
@@ -37,7 +39,8 @@ export default function ProjectsIndex() {
   const [params, setParams] = useSearchParams();
   const tab: ProjectsIndexTab = params.get("tab") === "folders" ? "folders" : "projects";
   const entities = useProjectEntities();
-  const count = entities.data ? splitProjects(entities.data).active.length : undefined;
+  const active = entities.data?.filter((e) => !e.archived).length;
+  const count = active === 0 && !entities.counts ? undefined : active;
   const choose = (next: ProjectsIndexTab) =>
     setParams(next === "folders" ? { tab: "folders" } : {}, { replace: true });
   return (
@@ -75,13 +78,15 @@ export default function ProjectsIndex() {
           { id: "projects", label: <TabLabel long="Projects" count={count} /> },
           { id: "folders", label: <TabLabel long="Folders & discovery" short="Folders" /> },
         ]}
-        panel={(id) => (id === "folders" ? <FoldersDiscovery /> : <ProjectList entities={entities} />)}
+        panel={(id) =>
+          id === "folders" ? <FoldersDiscovery projects={entities} /> : <ProjectList entities={entities} />
+        }
       />
     </div>
   );
 }
 
-function ProjectList({ entities }: { entities: Read<ProjectEntity[]> & { reload: () => Promise<unknown> } }) {
+function ProjectList({ entities }: { entities: ProjectRoster }) {
   const config = useConfig();
   const memory = useMemoryRows();
   const fleet = usePlaybookFleet();
@@ -106,7 +111,7 @@ function ProjectList({ entities }: { entities: Read<ProjectEntity[]> & { reload:
     [entities],
   );
 
-  if (entities.data === null) {
+  if (entities.data === null || (!entities.data.length && !entities.counts)) {
     if (entities.error)
       return (
         <ReadFailed
@@ -121,11 +126,7 @@ function ProjectList({ entities }: { entities: Read<ProjectEntity[]> & { reload:
   const { active, archived } = splitProjects(entities.data);
   return (
     <div className={styles.body}>
-      {entities.error && (
-        <StaleNotice onRetry={entities.retry}>
-          Couldn’t refresh the project list — {entities.error}. Showing the last one read.
-        </StaleNotice>
-      )}
+      {entities.error && <CountsFailed error={entities.error} onRetry={entities.retry} />}
       {error && (
         <p className="nj-error" role="alert">
           {error}
@@ -138,7 +139,9 @@ function ProjectList({ entities }: { entities: Read<ProjectEntity[]> & { reload:
           onDismiss={() => setReport(null)}
         />
       )}
-      {active.length === 0 ? (
+      {active.length === 0 && !entities.counts ? (
+        !entities.error && <p className={styles.quiet}>Loading projects…</p>
+      ) : active.length === 0 ? (
         <Panel tone="quiet" rail="none" className={styles.empty} data-testid="projects-empty">
           <p className={styles.emptyTitle}>No projects yet</p>
           <p className={styles.quiet}>
@@ -164,6 +167,8 @@ function ProjectList({ entities }: { entities: Read<ProjectEntity[]> & { reload:
               <ProjectRow
                 key={e.id}
                 entity={e}
+                sessions={entities.counts?.get(e.id)}
+                countsFailed={!!entities.error}
                 starred={e.id === starred}
                 global={global}
                 memory={memory}
@@ -205,12 +210,16 @@ function ProjectList({ entities }: { entities: Read<ProjectEntity[]> & { reload:
 
 function ProjectRow({
   entity: e,
+  sessions,
+  countsFailed,
   starred,
   global,
   memory,
   fleet,
 }: {
-  entity: ProjectEntity;
+  entity: ProjectPickerEntity;
+  sessions: number | undefined;
+  countsFailed: boolean;
   starred: boolean;
   global: { engine: string | null; bypass: boolean };
   memory: Read<MemoryProject[]>;
@@ -266,8 +275,17 @@ function ProjectRow({
           <MemoryCell pid={e.id} memory={memory} />
         </span>
         <span className={`${styles.n} ${styles.num} ${styles.isSessions}`}>
-          {e.session_count}
-          <span className="nj-sr-only"> session{e.session_count === 1 ? "" : "s"}</span>
+          {sessions === undefined ? (
+            <>
+              <span aria-hidden="true">{countsFailed ? "—" : "…"}</span>
+              <span className="nj-sr-only">{countsFailed ? "Session count unavailable" : "Counting sessions…"}</span>
+            </>
+          ) : (
+            <>
+              {sessions}
+              <span className="nj-sr-only"> session{sessions === 1 ? "" : "s"}</span>
+            </>
+          )}
         </span>
         <ChevronRight size={16} className={styles.chev} aria-hidden="true" />
       </Link>

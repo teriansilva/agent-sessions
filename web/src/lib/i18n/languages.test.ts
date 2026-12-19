@@ -17,7 +17,7 @@ describe("the shipped languages", () => {
   });
 
   test("auto follows the browser among what ships, else English", () => {
-    expect(langs.resolveLanguage("auto", ["de-AT", "en-GB"])).toBe("en");
+    expect(langs.resolveLanguage("auto", ["de-AT", "en-GB"])).toBe("de");
     expect(langs.resolveLanguage("auto", ["fr"])).toBe("en");
     expect(langs.resolveLanguage("auto", [])).toBe("en");
     expect(langs.resolveLanguage("en", ["de"])).toBe("en");

@@ -57,7 +57,7 @@ export default function McpSignInReturn() {
             <p>{words}</p>
           </div>
         ) : (
-          <Loader kind="skeleton" label="Completing the sign-in" rows={2} />
+          <Loader kind="skeleton" label="Completing the sign-in and checking the server" rows={2} />
         )}
       </div>
     </div>

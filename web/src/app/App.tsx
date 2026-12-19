@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   createBrowserRouter,
+  Link,
   Navigate,
   Route,
   RouterProvider,
@@ -149,6 +150,7 @@ import { useBoot } from "../components/shell/useBoot";
 import { Loader } from "../components/hud/Loader";
 import shellStates from "./ShellStates.module.css";
 import { SectionNav } from "../components/shell/SectionNav";
+import { useT } from "../lib/i18n/useT";
 import {
   activeSection,
   activeSubsection,
@@ -266,6 +268,7 @@ const LEGACY_VIEW_KEY = "tr-sidebar-view";
  *  The session lives in the URL (/s/:engine/:id); "/" is the new-session landing. */
 function Layout() {
   const brand = useBrand();
+  const t = useT();
   const [navOpen, setNavOpen] = useState(false);
   const call = useCall();
   // Footer version surface (#661): the running version + the tap-to-reload update chip.
@@ -717,14 +720,22 @@ function Layout() {
               the Chevron Plate mark (themed: the kit's dark plate on light) and the outlined
               wordmark — never recoloured, rounded or stretched. The name is text for assistive
               tech; the images are decoration. A phone keeps the mark alone: the sections, HQ, the
-              bell and the operator tile need the width (#1058). */}
-          <span className="hud-brand">
-            <span className="sr-only">{brand.name}</span>
+              bell and the operator tile need the width (#1058).
+              It IS the Dashboard link at every width (#2756, operator 2026-12-18): the phone bar has
+              no Dashboard entry of its own, so the logo is the one tap home. */}
+          <Link
+            className="hud-brand"
+            to={DASHBOARD_PATH}
+            title={t("shell.nav.dashboard")}
+            data-testid="brand-home"
+            onClick={closeMobileDrawer}
+          >
+            <span className="sr-only">{`${brand.name}: ${t("shell.nav.dashboard")}`}</span>
             <BrandMark size={28} themed className="brand-mark" />
             <span className="wm">
               <BrandWordmark height={13} />
             </span>
-          </span>
+          </Link>
           {/* The list toggle sits AFTER the logo (operator, 2026-10-24): the brand leads the bar, and
               the toggle is a corner-tile plate like HQ and the bell, lit while its list is open.
               No toggle on Settings (#1129): the surface it drives does not exist there in either

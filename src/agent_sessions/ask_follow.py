@@ -232,18 +232,20 @@ def _admit_row(cid: str, r: dict) -> str:
     )
 
 
-def _follow_delivered_nudges() -> None:
+def _follow_delivered_nudges() -> dict | None:
     """The live path: settled Ask nudges still in the ledger. Reads the ledger WITHOUT its lock and
     then takes follows locks, so the lock order stays ledger → follows (compaction's) and never
-    the reverse. An unreadable ledger is skipped for this pass."""
+    the reverse. An unreadable ledger is skipped for this pass. Returns the rows it read (None:
+    unreadable), which the batch pass (`hq_batches`) reads too, so the ledger is read once."""
     from . import orchestrator_ledger
 
     status, rows = orchestrator_ledger.latest_by_id_checked()
     if status != "ok":
-        return
+        return None
     for cid, r in _nudge_rows(rows.values()):
         with contextlib.suppress(Exception):
             _admit_row(cid, r)
+    return rows
 
 
 def project_for_compaction(doomed: list[dict]) -> bool:
@@ -300,6 +302,7 @@ def state(cid: str) -> dict:
         "follows": [],
         "since": {},
         "unread": False,
+        "batching": False,
         "last_update_at": 0.0,
         "seen_at": 0.0,
     }
@@ -327,6 +330,9 @@ def state(cid: str) -> dict:
             if f.get("key") and isinstance(f.get("since"), int | float)
         },
         "unread": doc["last_update_at"] > doc["seen_at"],
+        # #2727: a batch of HQ's handed-out work has not reported yet: the open screen keeps
+        # reading, so its card lands without a reload.
+        "batching": bool(doc["batches"]["open"]),
         "last_update_at": doc["last_update_at"],
         # #2103: the seen cursor itself, for a client that shows a newer SETTLEMENT.
         "seen_at": doc["seen_at"],
@@ -421,6 +427,7 @@ def pass_once(
     catalog: list[dict] | None = None,
     complete: bool = True,
     now: float | None = None,
+    api: dict[str, dict[str, dict]] | None = None,
 ) -> int:
     """One follower pass. ``activity`` is :func:`output_times`, read on the loop. Returns the number
     of updates written. Blocking.
@@ -428,14 +435,23 @@ def pass_once(
     ``complete`` says whether ``catalog`` is the WHOLE set. Only a complete read may count a
     session's absence toward ``ended``, which is irreversible. The default read is strict
     (``pulse.build_cards(strict=True)``): an engine or the metadata read incompletely falls back to
-    the fail-soft catalog for this pass's other transitions, and absence counts nothing."""
+    the fail-soft catalog for this pass's other transitions, and absence counts nothing.
+
+    The same pass settles the batch reports (#2727, `hq_batches`) from the same catalog; ``api``
+    is :func:`hq_batches.api_facts`, read on the loop."""
+    from . import hq_batches
     from .actuator import BUSY_WINDOW_S
 
     now = time.time() if now is None else now
     _follow_started_sessions()
-    _follow_delivered_nudges()
+    ledger = _follow_delivered_nudges()
     followed = _followed()
-    if not followed:
+    batching: dict = {}
+    try:
+        batching = hq_batches.targets(ledger, now)
+    except Exception as e:  # noqa: BLE001 — the follows still run
+        log.warning("hq batch targets could not be read (%s)", type(e).__name__)
+    if not followed and not batching:
         return 0
     if catalog is None:
         from . import pulse, pulse_chat
@@ -457,6 +473,15 @@ def pass_once(
             written += _pass_conversation(cid, activity, cards, now, BUSY_WINDOW_S, complete)
         except Exception as e:  # noqa: BLE001 — one conversation never stops the others
             log.warning("ask follow pass failed for a conversation (%s)", type(e).__name__)
+    written += hq_batches.pass_targets(
+        batching,
+        activity=activity,
+        cards=cards,
+        complete=complete,
+        api=api or {},
+        now=now,
+        quiet_after=BUSY_WINDOW_S,
+    )
     return written
 
 
@@ -469,10 +494,16 @@ def _flush(cid: str, doc: dict, *, fresh: bool = False) -> None:
         return
     have: set = set()
     if not fresh:
-        have = {r.get("event_id") for r in ask_store.read(cid) if r.get("type") == "update"}
+        have = {
+            r.get("event_id") for r in ask_store.read(cid) if r.get("type") in ("update", "batch")
+        }
     missing = [o for o in doc["outbox"] if o.get("event_id") not in have]
     if missing:
-        ask_store.append(cid, *({**o, "type": "update"} for o in missing))
+        # A batch report (#2727, `hq_batches`) rides the same outbox; everything else is an update.
+        ask_store.append(
+            cid,
+            *({**o, "type": "batch" if o.get("type") == "batch" else "update"} for o in missing),
+        )
     doc["outbox"] = []
     ask_store.write_follows(cid, doc)
 
@@ -560,8 +591,11 @@ async def run(registry) -> None:
         if not loop_enabled():
             continue
         try:
+            from . import hq_batches
+
             activity = output_times(registry)
-            await asyncio.to_thread(pass_once, activity)
+            api = await hq_batches.api_facts_safe()  # the batch reports' API facts (#2727)
+            await asyncio.to_thread(pass_once, activity, api=api)
             fails = 0
         except asyncio.CancelledError:
             raise

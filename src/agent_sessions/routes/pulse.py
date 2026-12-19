@@ -43,6 +43,7 @@ from .. import (
     pulse_chat,
     review,
     session_input,
+    session_list_changes,
     webpush,
     work_recap,
 )
@@ -426,12 +427,14 @@ NOTIFY_WAIT_STEP_S = 0.25
 
 def live_api_requests(strict: bool = False) -> tuple[dict[str, dict], set[str]]:
     """The open requests of every LIVE API session (#2668 P3), read from its own journal:
-    ``({session key: {"kind", "since"}}, {keys that could not be read})``.
+    ``({session key: {"kind", "since", "request"}}, {keys that could not be read})``.
+    ``request``: the bounded projection of its ONE open request (`pending_question`, #2767),
+    what a call reads out and answers; ``None`` with several open.
 
     Only sessions whose worker runs can hold an open request, so this reads at most one snapshot
     per running worker. An unreadable one is reported, not dropped: the sync keeps its open
     episode (unknown is not "nobody") without refusing every other session's."""
-    from .. import mission_observe, native_questions, native_runtime
+    from .. import mission_observe, native_questions, native_runtime, pending_question
 
     found: dict[str, dict] = {}
     unknown: set[str] = set()
@@ -451,6 +454,7 @@ def live_api_requests(strict: bool = False) -> tuple[dict[str, dict], set[str]]:
         found[key] = {
             "kind": "question" if asks else "approval",
             "since": mission_observe.api_facts(snap)["last_turn_at"],
+            "request": pending_question.api_request(requests),
         }
     return found, unknown
 
@@ -1591,6 +1595,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         request: Request,
         wait: float | None = None,
         since: str | None = None,
+        sessions_since: str | None = None,
         _: str = Depends(logged_in),
     ) -> JSONResponse:
         """The bell. With ``wait`` and the ``since`` version of the last answer (#2668 P3), it
@@ -1598,19 +1603,23 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         `NOTIFY_WAIT_MAX_S`) with no change. The version is taken BEFORE the read, so a write
         landing between the two makes the next wait return at once instead of missing it. The
         body's ``version`` tells the client this server waits; without it (an older server) the
-        client keeps its interval poll."""
+        client keeps its interval poll. An optional independent sidebar cursor (#2751) can
+        wake the same read without changing the bell or its version."""
         if wait is not None and since:
             loop = asyncio.get_running_loop()
             deadline = loop.time() + min(max(wait, 0.0), NOTIFY_WAIT_MAX_S)
             while (
                 notifications.store_version() == since
+                and not session_list_changes.changed_since(sessions_since)
                 and loop.time() < deadline
                 and not await request.is_disconnected()
             ):
                 await asyncio.sleep(NOTIFY_WAIT_STEP_S)
         version = notifications.store_version()
+        sessions_version = session_list_changes.version()
         body = await asyncio.to_thread(_bell)
         body["version"] = version
+        body["sessions_version"] = sessions_version
         return JSONResponse(body)
 
     @app.post("/api/pulse/notifications/read")

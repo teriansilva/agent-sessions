@@ -23,7 +23,7 @@ import os
 import socket
 import sys
 
-from .memory_mcp import PROTOCOL_VERSIONS, ToolError, _error, _result, _text, serve
+from .memory_mcp import PRODUCT, PROTOCOL_VERSIONS, ToolError, _error, _result, _text, serve
 
 ENV_SOCKET = "BATTLELAB_SHELF_SOCKET"
 ENV_TOKEN_FILE = "BATTLELAB_SHELF_TOKEN_FILE"  # noqa: S105 — a variable NAME
@@ -65,11 +65,11 @@ MEANING: dict[str, str] = {
     "shelf_full": "this mission's shelf is full (2,000 items)",
     "not_in_mission": "this session no longer belongs to a mission, so it cannot shelve items",
     "unknown_capability": "this session cannot shelve items; it was not started with the tool",
-    "store_unavailable": "BattleLab cannot record shelf items right now; try again later",
-    "unavailable": "the BattleLab shelf service is not reachable; try again later",
+    "store_unavailable": f"{PRODUCT} cannot record shelf items right now; try again later",
+    "unavailable": f"the {PRODUCT} shelf service is not reachable; try again later",
 }
 INSTRUCTIONS = (
-    "BattleLab shelf: this session works on a mission. Put every result the operator should see "
+    f"{PRODUCT} shelf: this session works on a mission. Put every result the operator should see "
     "on the mission's shelf with shelf_add: files you produced (images, video, audio, documents), "
     "links (a pull request, a deploy, a page) and text (an answer, a report, a finding). Give each "
     "a short title and one line saying why it matters. Files must be inside the project. The "

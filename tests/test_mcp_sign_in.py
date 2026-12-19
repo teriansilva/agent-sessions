@@ -908,6 +908,71 @@ def test_the_routes_sign_in_and_out_and_never_return_a_token(env, provider, auth
     assert refused.status_code == 422 and "no sign-in" in refused.json()["detail"]
 
 
+def _logged_in(auth_cfg):
+    """A logged-in test client and the headers a mutation needs."""
+    from fastapi.testclient import TestClient
+
+    from agent_sessions.main import create_app
+
+    client = TestClient(create_app(auth_cfg), base_url="https://testserver")
+    client.post(
+        "/login",
+        data={"username": "marcus", "password": "hunter2"},
+        headers={"Origin": auth_cfg.origin},
+        follow_redirects=False,
+    )
+    csrf = client.get("/api/config").json()["csrf"]
+    return client, {"X-CSRF-Token": csrf, "Origin": auth_cfg.origin}
+
+
+def _sign_in_by_route(client, headers, fx, sid: str):
+    started = client.post(f"/api/mcp/servers/{sid}/sign-in", headers=headers)
+    code, state = fx.approve(started.json()["authorize_url"])
+    return client.post(
+        "/api/mcp/oauth/callback", json={"state": state, "code": code}, headers=headers
+    )
+
+
+def test_a_new_sign_in_is_checked_before_the_answer_so_new_launches_get_the_server(
+    env, provider, auth_cfg
+):
+    # A session launched between a new sign-in and the next passing check silently went without
+    # the server: the new grant staled the check and only the operator's Check renewed it.
+    fx = provider(long_tokens=True)
+    rec, grant = _ready(env, fx)
+    client, headers = _logged_in(auth_cfg)
+    done = _sign_in_by_route(client, headers, fx, rec["id"])
+    assert done.status_code == 200
+    assert done.json() == {"server_id": rec["id"], "outcome": "ok"}
+    assert _stored_grant()["grant_id"] != grant["grant_id"]  # a new grant...
+    row = mcp_registry.status(mcp_registry.get(rec["id"]), [env["beta"]])["projects"][0]
+    assert row["check"] == "passed" and row["delivered"] is True  # ...already checked
+    token = _session(env, "claude:b1")
+    assert secrets_broker.handle(token, "mcp", rec["id"])["ok"] is True
+
+
+def test_a_new_sign_in_whose_check_fails_says_so_and_stays_signed_in(
+    env, provider, auth_cfg, monkeypatch
+):
+    fx = provider(long_tokens=True)
+    rec, grant = _ready(env, fx)
+    ran: list[str] = []
+
+    async def failing(sid, scope):
+        ran.append(scope)
+        return {"server": sid, "scope": scope, "outcome": "failed"}
+
+    monkeypatch.setattr(mcp_check, "run_check", failing)
+    client, headers = _logged_in(auth_cfg)
+    done = _sign_in_by_route(client, headers, fx, rec["id"])
+    assert done.json() == {"server_id": rec["id"], "outcome": "unchecked"}
+    # the shared scope first, then the enabled project still without a passing check
+    assert ran == [mcp_registry.SHARED, env["beta"]]
+    assert _stored_grant()["grant_id"] != grant["grant_id"]  # the sign-in is kept
+    token = _session(env, "claude:b1")
+    assert secrets_broker.handle(token, "mcp", rec["id"])["error"] == "check_required"
+
+
 def test_a_401_without_a_sign_in_setting_hints_at_one(env, provider):
     fx = provider()
     _library_secret()

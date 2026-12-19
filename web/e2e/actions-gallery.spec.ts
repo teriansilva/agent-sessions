@@ -15,6 +15,7 @@ import type { ActionGallery } from "../src/types/actions";
 import type { Route } from "@playwright/test";
 // The built-in ones (#2248 P1); the plugin actions have their own spec (`action-plugins.spec.ts`).
 import { BUILTIN_GALLERY as ACTION_GALLERY, mockActions } from "./actions";
+import { isPhoneBar, openSectionMenu, subEntry } from "./sectionNav";
 import {
   PROJECT,
   automation,
@@ -177,15 +178,18 @@ test("Actions has no menu entry: its address opens the list and lights Workflows
   await setup(page);
   await page.goto(ACTIONS_PATH);
   await expect(cards(page)).toHaveCount(4);
-  await expect(page.locator('.hud-topbar [data-section="workflows"]')).toHaveAttribute("aria-current", "true");
-  await expect(page.locator('.hud-topbar [data-section="library"]')).not.toHaveAttribute("aria-current");
-  if ((await page.locator(".app.navOpen").count()) > 0) await page.keyboard.press("Escape");
-  await page.locator('.hud-topbar [data-testid="section-menu-workflows"]').click();
-  const menu = page.locator('[data-testid="section-menu-workflows-panel"]');
-  await expect(menu.locator("a[data-subsection]")).toHaveText(["Workflows", "Automations"]);
-  await expect(menu.locator('a[data-subsection="automations"]')).toHaveAttribute("aria-current", "page");
-  for (const id of ["section-menu-workflows-panel", "section-menu-library-panel"])
-    await expect(page.locator(`[data-testid="${id}"] a[href="${ACTIONS_PATH}"]`)).toHaveCount(0);
+  // The bar row and the exact sub-menu are the desktop form; the phone sheet is pinned by
+  // e2e/phone-topbar.spec.ts (#2756). Both forms light Automations and list no Actions entry.
+  if (!isPhoneBar(page)) {
+    await expect(page.locator('.hud-topbar [data-section="workflows"]')).toHaveAttribute("aria-current", "true");
+    await expect(page.locator('.hud-topbar [data-section="library"]')).not.toHaveAttribute("aria-current");
+  }
+  const menu = await openSectionMenu(page, "workflows");
+  if (!isPhoneBar(page)) await expect(menu.locator("a[data-subsection]")).toHaveText(["Workflows", "Automations"]);
+  await expect(subEntry(menu, page, "workflows", "automations")).toHaveAttribute("aria-current", "page");
+  await expect(menu.locator(`a[href="${ACTIONS_PATH}"]`)).toHaveCount(0);
+  if (!isPhoneBar(page))
+    await expect(page.locator(`[data-testid="section-menu-library-panel"] a[href="${ACTIONS_PATH}"]`)).toHaveCount(0);
 });
 
 // ---- the wizard's What step ---------------------------------------------------------------------

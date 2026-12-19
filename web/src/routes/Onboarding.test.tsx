@@ -643,6 +643,21 @@ test("usage analytics: the choice and the exits are frozen while the save is pen
   expect(api.setAnalyticsConsent).toHaveBeenCalledWith(true);
 });
 
+test("usage analytics: Where it goes names the provider's collector when the brand points analytics elsewhere (#2551 W6)", () => {
+  renderWizard(vi.fn(), cfg({ analytics: { ...UNDECIDED, collector_host: "stats.example.com" } as AppConfig["analytics"] }));
+  const where = within(screen.getByTestId("setup-analytics")).getByText(/The Umami server at/);
+  expect(where).toHaveTextContent(
+    "The Umami server at stats.example.com, which the provider of this app runs; they decide what it and the web server in front of it keep. Up to three delivery attempts a day.",
+  );
+  expect(within(where).getByText("stats.example.com").tagName).toBe("B");
+  expect(screen.queryByText(/BattleLab team/)).toBeNull();
+});
+
+test("usage analytics: Where it goes names the BattleLab team's server on a stock install", () => {
+  renderWizard(vi.fn(), cfg({ analytics: UNDECIDED }));
+  expect(within(screen.getByTestId("setup-analytics")).getByText(/self-hosted Umami server/)).toBeInTheDocument();
+});
+
 test("usage analytics: an onboarded operator replaying setup also starts with nothing picked", () => {
   renderWizard(vi.fn(), cfg({ onboarded: true, analytics: UNDECIDED }));
   expect(share()).not.toBeChecked();

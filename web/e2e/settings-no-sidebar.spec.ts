@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { NEW_SESSION_PATH } from "../src/lib/routes";
+import { goToSection } from "./sectionNav";
 
 /** #1129 — Settings renders WITHOUT the session sidebar.
  *
@@ -155,9 +156,7 @@ test.describe("Settings has no session sidebar (#1129)", () => {
     await expect(page.locator("header .navToggle")).toHaveCount(0);
 
     // The way back is the section nav's Sessions entry — and the sidebar is whole again.
-    await page
-      .locator('[data-testid="section-nav"] a[data-section="sessions"]')
-      .click();
+    await goToSection(page, "sessions");
     await expect(page.locator("header .navToggle")).toHaveCount(1);
     await page.locator("header .navToggle").click();
     await expect(page.locator("aside.sidebar")).toBeVisible();
@@ -182,9 +181,7 @@ test.describe("Settings has no session sidebar (#1129)", () => {
     await expect(page.locator("aside.sidebar")).toBeHidden();
 
     // → back to a session route via the section nav. Same 40 rows, no bootstrap fetch.
-    await page
-      .locator('[data-testid="section-nav"] a[data-section="sessions"]')
-      .click();
+    await goToSection(page, "sessions");
     await expect(page).toHaveURL(new RegExp(`${NEW_SESSION_PATH}$`));
     await expect(sidebarRows(page)).toHaveCount(40);
 

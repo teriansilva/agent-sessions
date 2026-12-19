@@ -173,8 +173,8 @@ setting to **Sign in** instead of Credential:
    `<name>_sign_in`).
 2. Saving a Sign in setting takes you to the server's page. There, **Projects → Sign in…** goes
    to the provider's own page. Sign in and allow BattleLab there. You come back to the server's
-   page, signed in.
-3. **Run check**, then enable the server per project as usual.
+   page, signed in and checked: the sign-in runs the server's check before it returns.
+3. Enable the server per project as usual.
 
 BattleLab keeps the sign-in and renews the token by itself, also for sessions that run for
 hours. No token is shown, copied or pasted, and agents never get it.
@@ -187,9 +187,13 @@ hours. No token is shown, copied or pasted, and agents never get it.
   did not confirm.
 - **Needs sign-in** (amber) means the provider refused to renew, for example because the
   sign-in was revoked there or expired after a long time unused. Sessions say so in one line.
-  Press **Sign in…** again; a new sign-in needs a new check.
+  Press **Sign in…** again.
 - A new sign-in, like a changed credential, needs a passing check before sessions get the
-  server again. A renewal doesn't.
+  server again. A renewal doesn't. The sign-in runs that check itself, for the shared settings
+  and every project the server is on, so new sessions get the server as soon as you are back.
+  If the check fails, the page says so and sessions don't get the server until a check passes.
+- Sessions that were already running keep the servers they started with. Restart one to give
+  it the server after a new sign-in.
 
 **Which servers this works with.** Servers that follow the MCP authorization standard with a
 browser sign-in, PKCE and self-registration of the client. If a server needs a client that was

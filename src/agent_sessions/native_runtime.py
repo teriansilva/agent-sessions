@@ -65,6 +65,7 @@ from . import (
     risk_marks,
     secrets_broker,
     session_capacity,
+    session_list_changes,
     share_guardrails,
 )
 from .plugins import api_source, kinds, storage
@@ -4741,6 +4742,8 @@ async def submit(
                 permission_operation,
                 no_relaunch,
             )
+            if receipt["handoff"] != "not_sent":  # Replays above never reach this handoff.
+                session_list_changes.publish()
             break
         except NativeError as exc:
             if "revision changed" not in exc.detail:

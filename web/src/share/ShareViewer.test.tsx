@@ -130,9 +130,10 @@ describe("Composer", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("opened again in another tab");
   });
 
-  test("a nameless send visitor gets the name form, not the composer", () => {
+  test("a nameless send visitor gets the guest bar, not the composer (#2759)", () => {
     renderComposer({ name: null, name_required: true });
-    expect(screen.getByLabelText("Your name — shown with your messages")).toBeInTheDocument();
+    expect(screen.getByTestId("share-guest-bar")).toBeInTheDocument();
+    expect(screen.queryAllByRole("textbox")).toHaveLength(0);
     expect(screen.queryByLabelText("Message the agent")).toBeNull();
   });
 });

@@ -1677,7 +1677,8 @@ export const SWEEP = [
   // folds into one Actions menu on a touch tablet). Sweep with `--widths 1440,1100,834,412,390,320`
   // (touch at ≤1180) for the tablet and phone forms; the default 1440 / 390 covers both ends.
   { id: "headers:topbar", path: S1, height: 140 },
-  { id: "headers:topbar-menu", path: S1, open: [{ role: "button", name: "Library menu" }] },
+  // On a phone the sections are one switcher (#2756): its "Go to" sheet is the menu there.
+  { id: "headers:topbar-menu", path: S1, open: [{ role: "button", name: "Library menu" }], openPhone: [{ testId: "section-switcher" }] },
   { id: "headers:session-head", path: S1, height: 200 },
   // ---- /headers ----
   // The compose bar open: textarea, key chips, Talk and Send.

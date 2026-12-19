@@ -172,9 +172,9 @@ EXPECTED_DEFAULT_SHA = {
     "session_clusters": "bd2b2428631c010a",  # #1997: group a project's sessions by topic
     "template_suggest": "5242b5733770c518",
     "template_write": "e10cb48cfb9a0319",
-    "chat_agent": "21d3108b920e805c",  # #1209: the API agent (no tools)
-    "chat_agent_edits": "6166ce4f34051115",  # #1230: file proposals
-    "chat_agent_tools": "1fcc0475343bb699",  # #1222: the API agent with read tools
+    "chat_agent": "acfd9a7251b6c74d",  # #1209: the API agent (no tools) · #2551 W1: {product}
+    "chat_agent_edits": "20f5cf0d376b9761",  # #1230: file proposals · #2551 W1: {product}
+    "chat_agent_tools": "d1dabd7c6b80a1cf",  # #1222 + #2551 W1
     "pulse_recap": "9be97db184a142c7",  # #1086
     # #1069: Ask covers missions too — both stages name the mission kind and its content.
     # #2016: an empty list beats a weak match; a match is about what the question asks, not
@@ -211,10 +211,10 @@ EXPECTED_DEFAULT_SHA = {
     # #2390: a change HQ ran itself under the Commander's Authority setting is reported as ran.
     # #2397: the "driving a session" paragraph. #2398: the subagents paragraph.
     # #2731: the workflow gallery paragraph (list_workflows, propose_workflow).
-    "ask_orchestrator": "9c564de7062f9c51",
+    "ask_orchestrator": "027b5ae919703091",  # #2551 W1: {product}
     # #2028: HQ's question router; #2249 adds the `manual` route.
-    "ask_route": "323bd1e25e69c20c",
-    "ask_manual": "ecdacbff7fc45ebe",  # #2249: a no-tool answer from the installed manual
+    "ask_route": "299d33146d0a11ee",  # #2551 W1: {product}
+    "ask_manual": "8f6ac304cbeca325",  # #2249 + #2551 W1
     # #1525: the HQ contacts; #1634: each a character, not an archetype, with the rules in each.
     "hq_persona_asia_woman": "e34bfd7e81807815",
     "hq_persona_asia_man": "eba5c28d6ff47fe6",
@@ -238,7 +238,7 @@ EXPECTED_DEFAULT_SHA = {
     "voice_decision_judge": "e02cd81e21ee408b",  # #1715 P2: what a reply decides for an agent
     "voice_confirm_judge": "7d166766d9e1df5c",  # #1715; #2389: the cards as data, all, N to 20
     "hq_call_interject": "7e47474a9554c821",  # #2113: the Commander speaks while HQ works
-    "room_bot": "ac5a42de0437242e",  # #2527: a bot in a room
+    "room_bot": "3c07d3a5520a8cce",  # #2527: a bot in a room · #2551 W1: {product}
     "room_guardrails": "b52e03289728fee3",  # #2605: frames a room's and a bot's guardrails
     "session_call": "5596d7de8d55d980",  # #2341: an API session answers a call; #2464
     "shared_session": "386fff4a5ba5cbee",  # #2518: a shared user's turn; + each says who sent it

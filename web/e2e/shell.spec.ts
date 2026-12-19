@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { NEW_SESSION_PATH } from "../src/lib/routes";
+import { isPhoneBar, openSectionMenu, sectionLink, subEntry } from "./sectionNav";
 
 /** Phase-0 smoke: the SPA shell renders and routes work on both desktop + mobile
  *  viewports (the harness that ends blind mobile iteration). Backend-dependent
@@ -88,31 +89,31 @@ test("opens the fullscreen session map from the Sessions sub-menu at every width
   await expect(bar.getByRole("link", { name: "Map", exact: true })).toHaveCount(
     0,
   );
-  const chevron = bar.getByRole("button", { name: "Sessions menu" });
-  await chevron.click();
-  const menu = page.getByRole("menu", { name: "Sessions menu" });
-  await expect(menu.getByRole("menuitem")).toHaveText([
-    "Sessions",
-    "Sessions map",
-    "Rooms",
-  ]);
+  // A phone opens the switcher's sheet instead; its entries are pinned by
+  // e2e/phone-topbar.spec.ts (#2756).
+  const menu = await openSectionMenu(page, "sessions");
+  if (!isPhoneBar(page))
+    await expect(menu.getByRole("menuitem")).toHaveText([
+      "Sessions",
+      "Sessions map",
+      "Rooms",
+    ]);
   // The panel is portalled out of the top bar's stacking context: a real click must LAND on it,
   // not on the pane underneath (#752/#987). `click()` would fail if something else was on top.
-  await menu.getByRole("menuitem", { name: "Sessions map" }).click();
+  await subEntry(menu, page, "sessions", "map").click();
   await expect(page).toHaveURL(/\/overview$/);
   // The overview surface mounts (loading/empty/error state — never a blank route).
   await expect(page.locator(".tr-overview")).toBeVisible();
   await expect(menu).toHaveCount(0);
   // On the map the Sessions parent says "the page is under me", not "I am the page".
-  await expect(
-    bar.getByRole("link", { name: "Sessions", exact: true }),
-  ).toHaveAttribute("aria-current", "true");
+  await expect(await sectionLink(page, "sessions")).toHaveAttribute("aria-current", "true");
 });
 
 test("the Sessions label still goes straight to the sessions view; Escape closes its menu back onto the chevron (#1069)", async ({
   page,
 }) => {
   await page.goto("/dashboard");
+  test.skip(isPhoneBar(page), "the desktop row; the phone switcher is pinned by e2e/phone-topbar.spec.ts");
   const bar = page.locator(".hud-topbar");
   // Dashboard leads the row.
   await expect(bar.locator(".section-nav > *").first()).toContainText("Dashboard");
@@ -180,11 +181,16 @@ test("HQ keeps its accessible name and opens the Missions menu at every width", 
   await page.goto(NEW_SESSION_PATH);
   for (const width of [320, 412, 800, 801, 1440]) {
     await page.setViewportSize({ width, height: 740 });
-    const bar = page.locator(".hud-topbar");
-    const link = bar.getByRole("link", { name: "HQ", exact: true });
+    // Above 800px the row's HQ link and its chevron's menu; at ≤800px the switcher sheet's HQ row
+    // and the Missions entry under it (#2756).
+    const panel = await openSectionMenu(page, "mission");
+    const link = isPhoneBar(page)
+      ? panel.locator('a[data-section="mission"]')
+      : page.locator(".hud-topbar").getByRole("link", { name: "HQ", exact: true });
+    await expect(link).toHaveAccessibleName("HQ");
     await expect(link).toHaveAttribute("href", "/hq");
-    await bar.getByRole("button", { name: "HQ menu" }).click();
-    await expect(page.getByRole("menu", { name: "HQ menu" }).getByRole("menuitem", { name: "Missions", exact: true })).toHaveAttribute("href", "/mission");
+    await expect(subEntry(panel, page, "mission", "missions")).toHaveAccessibleName("Missions");
+    await expect(subEntry(panel, page, "mission", "missions")).toHaveAttribute("href", "/mission");
     await page.keyboard.press("Escape");
   }
 });

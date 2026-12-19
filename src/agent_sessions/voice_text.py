@@ -723,6 +723,28 @@ def is_skip(said: str) -> bool:
     return "?" not in raw and rest in _SKIP_PHRASES
 
 
+#: A bare yes to a card the call offered but did not arm (#2455): at least one of these…
+_AFFIRM_YES = frozenset({"yes", "yeah", "yep", "yup", "ok", "okay", "sure", "start", "started",
+                         "send", "confirm", "confirmed", "approve", "approved", "go",
+                         "do"})  # fmt: skip
+#: …and nothing but these besides.
+_AFFIRM_REST = frozenset({"please", "it", "this", "that", "the", "one", "session", "card", "ahead",
+                          "now", "alright", "right", "fine"})  # fmt: skip
+AFFIRM_MAX_WORDS = 8
+
+
+def is_affirmative(said: str) -> bool:
+    """A bare yes, matched on the WHOLE utterance, never by a model (#2455): "yes", "okay, start
+    it", "okay okay okay started", "go ahead". No question, no negation, nothing else: "not yet",
+    "don't start it" and "what does it do?" are not. It only ever brings a card's read-back back
+    (`voice_calls.Call._reoffer`); it never settles anything."""
+    raw, words = _words(said)
+    if not words or "?" in raw or len(words) > AFFIRM_MAX_WORDS:
+        return False
+    seen = set(words)
+    return seen <= _AFFIRM_YES | _AFFIRM_REST and bool(seen & _AFFIRM_YES)
+
+
 def classify_decision(said: str, card: dict) -> tuple[str, dict | None]:
     """What a spoken reply decides about ONE permission or menu card (#1681 P2):
 

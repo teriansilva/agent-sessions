@@ -221,8 +221,16 @@ describe("a signed-in server", () => {
     const d = detail(A, "Alpha", SIGN_IN);
     d.status.sign_in = { variable: "alpha_sign_in", signed_in: true, signed_in_at: 1_790_000_000 };
     open(d, "?sign_in=ok");
-    expect(await screen.findByTestId("mcp-flash")).toHaveTextContent("Signed in. Run a check");
+    expect(await screen.findByTestId("mcp-flash")).toHaveTextContent("Signed in and checked");
     expect(await screen.findByTestId("mcp-sign-in")).toBeInTheDocument();
+  });
+
+  test("a sign-in whose check did not pass says so as an error, not as done", async () => {
+    const d = detail(A, "Alpha", SIGN_IN);
+    d.status.sign_in = { variable: "alpha_sign_in", signed_in: true, signed_in_at: 1_790_000_000 };
+    open(d, "?sign_in=unchecked");
+    expect(await screen.findByTestId("mcp-action-error")).toHaveTextContent("the check did not pass");
+    expect(screen.queryByTestId("mcp-flash")).not.toBeInTheDocument();
   });
 
   test("a refused sign-in is an error in words; an unknown word says nothing", async () => {

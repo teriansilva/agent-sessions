@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { failedNow, readsLabel, statusLine, testFailure, type ConnectorInstance } from "./connectors";
+import {
+  failedNow,
+  parseHqInbound,
+  readsLabel,
+  statusLine,
+  testFailure,
+  type ConnectorInstance,
+} from "./connectors";
 
 function inst(over: Partial<ConnectorInstance> = {}): ConnectorInstance {
   return {
@@ -79,5 +86,16 @@ describe("statusLine for a messenger (#1832)", () => {
     // A failed test still wins, whatever the category.
     const failed = { generation: 3, ok: false, code: "rejected", at: 2 };
     expect(statusLine(inst({ status: "needs_test", last_test: failed }), "messenger").tone).toBe("down");
+  });
+});
+
+describe("parseHqInbound (#2739)", () => {
+  const ok = { readable: true, enabled: false, holds: false, why_not: null, eligible: null, since: null, recent: [] };
+  it("passes the switch's answer through", () => {
+    expect(parseHqInbound(ok)).toEqual(ok);
+  });
+  it("refuses anything else, so the section says it couldn't read and the page still renders", () => {
+    for (const bad of [null, "x", { catalog: [], instances: [] }, { ...ok, recent: null }, { ...ok, recent: [{}] }])
+      expect(() => parseHqInbound(bad)).toThrow();
   });
 });

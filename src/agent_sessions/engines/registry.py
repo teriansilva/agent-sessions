@@ -1179,8 +1179,8 @@ def scan_all_cached() -> list[Session]:
 # The token is ``secrets.token_urlsafe``: it carries no scope, names no session and grants nothing.
 # Anything that is not a live token — ``new``, garbage, an expired or evicted token, a token minted
 # under another home — takes the normal ``scan_all_cached()`` path and mints a fresh one. It never
-# errors and never answers empty. Callers that pass no token (the sidebar, the single-row lookup,
-# the terminal's authorization walk) never read or populate this store.
+# errors and never answers empty. Without a token, ordinary pages, single-row lookups and
+# the terminal’s authorization walk never read or populate this store.
 #
 # Bounded twice, so no client can grow it or keep an entry alive:
 # * LIFETIME — a fixed 60 s from mint, never extended by use. The walk is paid BEFORE the mint, so

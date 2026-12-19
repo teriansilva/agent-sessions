@@ -195,7 +195,7 @@ test("archiving a row in a partially loaded list keeps the next unloaded row rea
   await waitFor(() =>
     expect(result.current.sessions.map((s) => s.title)).toEqual(["B", "C"]),
   );
-  expect(mockSessions).toHaveBeenLastCalledWith(
+  expect(mockSessions.mock.calls.at(-1)?.[0]).toEqual(
     expect.objectContaining({ offset: 1 }),
   );
 });
@@ -237,6 +237,170 @@ test("favoriting a row flips sticky and floats it to the top; unfavoriting clear
   expect(result.current.sessions.find((s) => s.title === "C")?.sticky).toBe(
     false,
   );
+});
+
+test("Load more can interrupt a hinted refresh without losing the change (#2751)", async () => {
+  const { SESSION_LIST_CHANGED_EVENT } = await import("../lib/sessionListEvents");
+  vi.useFakeTimers();
+  try {
+    const interrupted = deferred();
+    const initial = {
+      ...pageOf(Array.from({ length: 20 }, (_, i) => sess(String(i)))), next_offset: 20, total: 40,
+    };
+    const extra = pageOf(Array.from({ length: 20 }, (_, i) => sess(String(i + 20))));
+    mockSessions.mockResolvedValueOnce(initial).mockReturnValueOnce(interrupted.promise)
+      .mockResolvedValueOnce(extra).mockResolvedValueOnce(pageOf([sess("newest")]));
+    const { result } = renderHook(() => useSessionsList());
+    await act(async () => {});
+    window.dispatchEvent(new Event(SESSION_LIST_CHANGED_EVENT));
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(mockSessions).toHaveBeenCalledTimes(2);
+    await act(async () => result.current.loadMore());
+    expect(mockSessions.mock.calls[1][1]?.signal?.aborted).toBe(true);
+    await act(async () => interrupted.resolve(initial));
+    expect(result.current.sessions).toHaveLength(40);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(mockSessions).toHaveBeenCalledTimes(4);
+    expect(mockSessions.mock.calls[3][0]).toMatchObject({ offset: 0, limit: 40 });
+    expect(result.current.sessions[0].title).toBe("newest");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("returning during the initial read queues one refresh even without bell support (#2751)", async () => {
+  vi.useFakeTimers();
+  let hidden = false;
+  const visibility = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  try {
+    const first = deferred();
+    mockSessions.mockReturnValueOnce(first.promise).mockResolvedValueOnce(pageOf([sess("fresh")]));
+    const { result } = renderHook(() => useSessionsList());
+    for (hidden of [true, false, true, false]) document.dispatchEvent(new Event("visibilitychange"));
+    await act(() => vi.advanceTimersByTimeAsync(16_000));
+    expect(mockSessions).toHaveBeenCalledTimes(1);
+    await act(async () => first.resolve(pageOf([sess("original")])));
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(mockSessions).toHaveBeenCalledTimes(2);
+    expect(result.current.sessions[0].title).toBe("fresh");
+  } finally {
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test("a successful follow-up clears the visible request's load error (#2751)", async () => {
+  const { SESSION_LIST_CHANGED_EVENT } = await import("../lib/sessionListEvents");
+  vi.useFakeTimers();
+  try {
+    mockSessions.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(pageOf([sess("fresh")]));
+    const { result } = renderHook(() => useSessionsList());
+    window.dispatchEvent(new Event(SESSION_LIST_CHANGED_EVENT));
+    await act(async () => {});
+    expect(result.current.error).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(result.current.sessions[0].title).toBe("fresh");
+    expect(result.current.error).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+
+test("session hints coalesce and refresh the current filtered list without extra idle polls (#2751)", async () => {
+  const { SESSION_LIST_CHANGED_EVENT } = await import("../lib/sessionListEvents");
+  const hint = () => window.dispatchEvent(new Event(SESSION_LIST_CHANGED_EVENT));
+  vi.useFakeTimers();
+  try {
+    mockSessions.mockResolvedValue(pageOf([sess("first")]));
+    const { result, unmount } = renderHook(() => useSessionsList());
+    await act(async () => result.current.update({ projects: ["p-a"], q: "export" }));
+    mockSessions.mockClear();
+    mockSessions.mockResolvedValueOnce(pageOf([sess("second device")]));
+    await act(async () => {
+      hint(); hint(); hint();
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(mockSessions).toHaveBeenCalledTimes(1);
+    expect(mockSessions.mock.calls[0][0]).toMatchObject({ project: "p-a", q: "export", offset: 0 });
+    expect(result.current.sessions[0].title).toBe("second device");
+    await act(() => vi.advanceTimersByTimeAsync(14_000));
+    expect(mockSessions).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(mockSessions).toHaveBeenCalledTimes(2);
+    hint();
+    unmount();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mockSessions).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("hints arriving during bootstrap or Load more wait for the full loaded depth (#2751)", async () => {
+  const { SESSION_LIST_CHANGED_EVENT } = await import("../lib/sessionListEvents");
+  const hint = () => window.dispatchEvent(new Event(SESSION_LIST_CHANGED_EVENT));
+  vi.useFakeTimers();
+  try {
+    const bootstrap = deferred();
+    const more = deferred();
+    const initial = {
+      ...pageOf(Array.from({ length: 20 }, (_, i) => sess(String(i)))), next_offset: 20, total: 40,
+    };
+    const extra = pageOf(Array.from({ length: 20 }, (_, i) => sess(String(i + 20))));
+    mockSessions.mockReturnValueOnce(bootstrap.promise).mockResolvedValueOnce(initial)
+      .mockReturnValueOnce(more.promise).mockResolvedValueOnce(pageOf([sess("newest")]));
+    const { result } = renderHook(() => useSessionsList());
+    hint();
+    await act(async () => bootstrap.resolve(initial));
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(mockSessions).toHaveBeenCalledTimes(2);
+    act(() => result.current.loadMore());
+    await act(async () => {
+      hint(); hint();
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(mockSessions).toHaveBeenCalledTimes(3);
+    expect(mockSessions.mock.calls[2][1]?.signal?.aborted).toBe(false);
+    await act(async () => more.resolve(extra));
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(mockSessions).toHaveBeenCalledTimes(4);
+    expect(mockSessions.mock.calls[3][0]).toMatchObject({ offset: 0, limit: 40 });
+    expect(result.current.sessions[0].title).toBe("newest");
+    expect(result.current.loading).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a hint never starts a hidden read or duplicates a newer query (#2751)", async () => {
+  const { SESSION_LIST_CHANGED_EVENT } = await import("../lib/sessionListEvents");
+  const hint = () => window.dispatchEvent(new Event(SESSION_LIST_CHANGED_EVENT));
+  vi.useFakeTimers();
+  let hidden = false;
+  const visibility = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  try {
+    mockSessions.mockResolvedValue(pageOf([]));
+    const { result } = renderHook(() => useSessionsList());
+    await act(async () => {});
+    hint();
+    await act(async () => result.current.update({ tag: "new" }));
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(mockSessions).toHaveBeenCalledTimes(2);
+    hint();
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    hint();
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(mockSessions).toHaveBeenCalledTimes(2);
+    hidden = false;
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(mockSessions).toHaveBeenCalledTimes(3);
+  } finally {
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
 });
 
 // ---- #159: live polling + visibility-aware pause + silent failures ----
@@ -614,7 +778,7 @@ test("an announced row change patches, re-sorts or drops the row, as the list's 
   await act(async () => {
     result.current.loadMore();
   });
-  expect(mockSessions).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 1 }));
+  expect(mockSessions.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ offset: 1 }));
 });
 
 test("an announced Unarchive of a session this list does not carry re-reads the list (#2173)", async () => {
@@ -631,7 +795,7 @@ test("an announced Unarchive of a session this list does not carry re-reads the 
   await waitFor(() =>
     expect(result.current.sessions.map((s) => s.title)).toEqual(["Z", "A"]),
   );
-  expect(mockSessions).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
+  expect(mockSessions.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ offset: 0 }));
 });
 
 // ---- Filter by tag (#2338) ----
@@ -646,7 +810,7 @@ test("a tag filter goes to the server at once, and its facet reaches the bar (#2
   act(() => result.current.update({ tag: "bug" }));
   // A dropdown pick is not debounced like the search box.
   await waitFor(() =>
-    expect(mockSessions).toHaveBeenLastCalledWith(
+    expect(mockSessions.mock.calls.at(-1)?.[0]).toEqual(
       expect.objectContaining({ tag: "bug", offset: 0 }),
     ),
   );
@@ -670,7 +834,7 @@ test("tagging a row re-reads the list: a patch cannot move the tag facet or filt
   // …and the server's answer brings the new option.
   await waitFor(() => expect(result.current.facets.tags).toEqual([{ tag: "bug", key: "bug", count: 1 }]));
   expect(mockSessions.mock.calls.length).toBe(calls + 1);
-  expect(mockSessions).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
+  expect(mockSessions.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ offset: 0 }));
 });
 
 test("a tag save that resolves after the filter changed re-reads the CURRENT filter (#2338 review)", async () => {
@@ -709,7 +873,7 @@ test("a tag save that resolves after the filter changed re-reads the CURRENT fil
   });
   // The re-read after the save asks for the filter in force now, and the rows stay in it.
   await waitFor(() =>
-    expect(mockSessions).toHaveBeenLastCalledWith(
+    expect(mockSessions.mock.calls.at(-1)?.[0]).toEqual(
       expect.objectContaining({ tag: "release", offset: 0 }),
     ),
   );
@@ -819,7 +983,7 @@ test("the list asks for sessions you started by default; All asks for every sess
   });
   const { result } = renderHook(() => useSessionsList());
   await waitFor(() =>
-    expect(mockSessions).toHaveBeenLastCalledWith(
+    expect(mockSessions.mock.calls.at(-1)?.[0]).toEqual(
       expect.objectContaining({ origin: "operator", offset: 0 }),
     ),
   );
@@ -828,7 +992,7 @@ test("the list asks for sessions you started by default; All asks for every sess
 
   act(() => result.current.update({ origin: "automation" }));
   await waitFor(() =>
-    expect(mockSessions).toHaveBeenLastCalledWith(expect.objectContaining({ origin: "automation" })),
+    expect(mockSessions.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ origin: "automation" })),
   );
   act(() => result.current.update({ origin: "all" }));
   await waitFor(() => {
@@ -839,7 +1003,7 @@ test("the list asks for sessions you started by default; All asks for every sess
   // Clear returns to the default, so the automation sessions are hidden again.
   act(() => result.current.clear());
   await waitFor(() =>
-    expect(mockSessions).toHaveBeenLastCalledWith(expect.objectContaining({ origin: "operator" })),
+    expect(mockSessions.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ origin: "operator" })),
   );
 });
 
@@ -887,7 +1051,7 @@ test("several picks go to the server together; Shared keeps them for Active (#24
   const { result } = renderHook(() => useSessionsList());
   act(() => result.current.update({ projects: ["p-a", "p-b"], clusters: ["tc_0a1b2c3d4e5f"] }));
   await waitFor(() =>
-    expect(mockSessions).toHaveBeenLastCalledWith(
+    expect(mockSessions.mock.calls.at(-1)?.[0]).toEqual(
       expect.objectContaining({ project: ["p-a", "p-b"], cluster: "tc_0a1b2c3d4e5f", offset: 0 }),
     ),
   );
@@ -911,4 +1075,220 @@ test("the list leaves out a room's bots unless a room is picked in the Room filt
   await waitFor(() =>
     expect(mockSessions.mock.calls.at(-1)?.[0]).toMatchObject({ room: "0123456789abcdef0123456789abcdef" }),
   );
+});
+
+test("a pick and Clear each flush the current search once, even mid-debounce (#2748)", async () => {
+  vi.useFakeTimers();
+  try {
+    mockSessions.mockResolvedValue(pageOf([]));
+    const { result } = renderHook(() => useSessionsList());
+    await act(async () => {});
+    mockSessions.mockClear();
+    const update = (patch: Partial<Filters>) => act(async () => result.current.update(patch));
+    const requests = () => mockSessions.mock.calls.map(([q]) => [q?.project, q?.q]);
+    await update({ q: "  export  " });
+    await update({ projects: ["p-a"] });
+    expect(requests()).toEqual([["p-a", "export"]]);
+    await update({ q: "export " });
+    await update({ projects: ["p-a"] });
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(requests()).toEqual([["p-a", "export"]]);
+
+    await update({ q: "draft" });
+    await act(async () => result.current.clear());
+    expect(requests()).toEqual([["p-a", "export"], [undefined, ""]]);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(mockSessions).toHaveBeenCalledTimes(2);
+    // Clear is immediate also when there were no other filters to reset.
+    await update({ q: "one" });
+    await act(() => vi.advanceTimersByTimeAsync(250));
+    await update({ q: "two" });
+    await act(async () => result.current.clear());
+    expect(requests().slice(2)).toEqual([[undefined, "one"], [undefined, ""]]);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(mockSessions).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a long poll survives two ticks but a visible filter replaces it and polling resumes (#2748)", async () => {
+  vi.useFakeTimers();
+  try {
+    const slow = deferred();
+    const visible = deferred();
+    mockSessions.mockResolvedValueOnce(pageOf([sess("initial")]))
+      .mockReturnValueOnce(slow.promise)
+      .mockReturnValueOnce(visible.promise)
+      .mockResolvedValue(pageOf([sess("refreshed")]));
+    const { result } = renderHook(() => useSessionsList());
+    await act(async () => {});
+    await act(() => vi.advanceTimersByTimeAsync(45_000));
+    expect(mockSessions).toHaveBeenCalledTimes(2);
+    const signal = mockSessions.mock.calls[1][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    await act(async () => result.current.update({ projects: ["next"] }));
+    expect(signal?.aborted).toBe(true);
+    expect(result.current.loading).toBe(true);
+    await act(async () => visible.resolve(pageOf([sess("visible")])));
+    expect(result.current.loading).toBe(false);
+    // The superseded transport ignores abort and stays pending across another tick.
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    await act(async () => slow.resolve(pageOf([sess("stale")])));
+    expect(mockSessions).toHaveBeenCalledTimes(4);
+    expect(result.current.sessions[0].title).toBe("refreshed");
+    expect(result.current.error).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a successful poll recovers from a visible filter failure (#2748)", async () => {
+  vi.useFakeTimers();
+  try {
+    mockSessions.mockResolvedValueOnce(pageOf([sess("other")]))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(pageOf([sess("matched")]));
+    const { result } = renderHook(() => useSessionsList());
+    await act(async () => {});
+    await act(async () => result.current.update({ tag: "release" }));
+    expect(result.current.error).toBe("Failed to load sessions.");
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(result.current.sessions.map((s) => s.title)).toEqual(["matched"]);
+    expect(result.current.error).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an aborted visible read cannot mask the next error or strand polling (#2748)", async () => {
+  vi.useFakeTimers();
+  try {
+    const stale = deferred();
+    const poll = deferred();
+    mockSessions.mockReturnValueOnce(stale.promise)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockReturnValueOnce(poll.promise);
+    const { result, unmount } = renderHook(() => useSessionsList());
+    await act(async () => result.current.update({ tag: "release" }));
+    expect(mockSessions.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.error).toBe("Failed to load sessions.");
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(mockSessions).toHaveBeenCalledTimes(3);
+    const signal = mockSessions.mock.calls[2][1]?.signal;
+    unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      stale.resolve(pageOf([sess("obsolete")]));
+      poll.resolve(pageOf([]));
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(mockSessions).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+async function deepSidebar() {
+  const inventory = Array.from({ length: 270 }, (_, i) => sess(String(i)));
+  mockSessions.mockImplementation(async ({ offset = 0, limit = 20, snapshot } = {}) => {
+    if (limit > 200) throw new Error("limit exceeded");
+    const rows = inventory.slice(offset, offset + limit);
+    return {
+      ...pageOf(rows),
+      snapshot: snapshot === "new" ? "walk" : snapshot,
+      total: inventory.length,
+      next_offset: offset + rows.length < inventory.length ? offset + rows.length : null,
+    };
+  });
+  const { result } = renderHook(() => useSessionsList());
+  await act(async () => {});
+  for (let n = 0; n < 10; n++) await act(async () => result.current.loadMore());
+  expect(result.current.sessions).toHaveLength(220);
+  mockSessions.mockClear();
+  const reads = () => mockSessions.mock.calls.map(([q]) => [q?.offset, q?.limit, q?.snapshot]);
+  return { result, inventory, reads };
+}
+
+test("poll and visibility refresh the whole loaded range with independent pins (#2752)", async () => {
+  vi.useFakeTimers();
+  try {
+    const { result, inventory, reads } = await deepSidebar();
+    inventory.unshift(sess("new"));
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(reads()).toEqual([[0, 200, "new"], [200, 20, "walk"]]);
+    expect(result.current.sessions).toEqual(inventory.slice(0, 220));
+    inventory.unshift(sess("newer"));
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(reads().slice(2)).toEqual([[0, 200, "new"], [200, 20, "walk"]]);
+    expect(result.current.sessions).toEqual(inventory.slice(0, 220));
+    await act(async () => result.current.loadMore());
+    expect(reads().at(-1)).toEqual([220, 20, undefined]);
+    expect(result.current.sessions).toEqual(inventory.slice(0, 240));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a duplicate across pages does not shrink the next stable refresh (#2752)", async () => {
+  const { result, inventory, reads } = await deepSidebar();
+  const original = inventory[200];
+  inventory[200] = inventory[199];
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(result.current.sessions).toHaveLength(219);
+  inventory[200] = original;
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(reads().slice(2)).toEqual([[0, 200, "new"], [200, 20, "walk"]]);
+  expect(result.current.sessions).toEqual(inventory.slice(0, 220));
+});
+
+test("a failed second page keeps the old list and Load more retries reconciliation (#2752)", async () => {
+  const { announceSessionMissionChanged } = await import("../lib/missionEvents");
+  const { result, inventory, reads } = await deepSidebar();
+  const original = result.current.sessions;
+  inventory.unshift(sess("recent"));
+  mockSessions.mockResolvedValueOnce({
+    ...pageOf(inventory.slice(0, 200)), next_offset: 200, snapshot: "held",
+  }).mockRejectedValueOnce(new Error("offline"));
+  await act(async () => announceSessionMissionChanged("claude:recent", null));
+  expect(result.current.sessions).toEqual(original);
+  expect(result.current.error).toBeNull();
+  expect(result.current.loading).toBe(false);
+  mockSessions.mockResolvedValueOnce({
+    ...pageOf(inventory.slice(0, 200)), next_offset: 200, snapshot: "retry",
+  }).mockRejectedValueOnce(new Error("still offline"));
+  await act(async () => result.current.loadMore());
+  expect(result.current.sessions).toEqual(original);
+  expect(result.current.error).toBeNull();
+  expect(result.current.moreError).toBeTruthy();
+  expect(result.current.hasMore).toBe(true);
+  await act(async () => result.current.loadMore());
+  expect(reads()).toEqual([
+    [0, 200, "new"], [200, 20, "held"],
+    [0, 200, "new"], [200, 40, "retry"],
+    [0, 200, "new"], [200, 40, "walk"],
+  ]);
+  expect(result.current.moreError).toBeNull();
+  expect(result.current.sessions).toEqual(inventory.slice(0, 240));
+});
+
+test("a deep read outlasting a poll tick cannot request more after a filter change (#2752)", async () => {
+  vi.useFakeTimers();
+  try {
+    const { result, reads, inventory } = await deepSidebar();
+    const held = deferred();
+    mockSessions.mockReturnValueOnce(held.promise).mockResolvedValueOnce(pageOf([sess("filtered")]));
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(reads()).toEqual([[0, 200, "new"]]);
+    await act(async () => result.current.update({ tag: "urgent" }));
+    await act(async () => held.resolve({
+      ...pageOf(inventory.slice(0, 200)), next_offset: 200, snapshot: "late",
+    }));
+    expect(reads()).toEqual([[0, 200, "new"], [0, 20, undefined]]);
+    expect(result.current.sessions).toEqual([sess("filtered")]);
+    expect(result.current.loading).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });

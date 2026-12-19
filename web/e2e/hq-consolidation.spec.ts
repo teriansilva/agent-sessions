@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
 import { mockShell } from "./callFixture";
+import { isPhoneBar, openSectionMenu, subEntry } from "./sectionNav";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { MISSION, missionList, missionRow, mockMissions, openMissionRail } from "./mission-console";
 
@@ -138,28 +139,32 @@ test("HQ has no in-page view strip; every HQ view is reachable from the top bar'
   await page.goto("/hq");
   await expect(page.getByTestId("hq-page")).toBeVisible();
   const views = [
-    ["Conversations", /\/hq$/, "hq-page"],
-    ["Missions", /\/mission$/, null],
-    ["Notifications", /\/hq\/d$/, "hq-notifications"],
+    ["hq", "Conversations", /\/hq$/, "hq-page"],
+    ["missions", "Missions", /\/mission$/, null],
+    ["dispatches", "Notifications", /\/hq\/d$/, "hq-notifications"],
     // Project administration (#2143): a view of HQ at `/projects`, outside `/hq`.
-    ["Projects", /\/projects$/, "projects-index"],
-    ["Conversations", /\/hq$/, "hq-list"],
+    ["projects", "Projects", /\/projects$/, "projects-index"],
+    ["hq", "Conversations", /\/hq$/, "hq-list"],
   ] as const;
-  for (const [name, url, testId] of views) {
-    await page.locator(".hud-topbar").getByRole("button", { name: "HQ menu" }).click();
-    const menu = page.getByRole("menu", { name: "HQ menu" });
-    // Desktop: the anchored popover; a phone: AnchoredMenu's bottom sheet (the drawer holds sessions only).
-    const panel = page.getByTestId("section-menu-mission-panel");
+  for (const [sub, name, url, testId] of views) {
+    // Desktop: the HQ sub-menu's anchored popover; a phone: the switcher's "Go to" sheet, where
+    // Conversations is HQ's own row (#2756).
+    const panel = await openSectionMenu(page, "mission");
     if (isMobile) await expect(panel).toHaveAttribute("data-sheet", "");
     else await expect(panel).not.toHaveAttribute("data-sheet");
-    const items = menu.getByRole("menuitem");
-    expect(await items.evaluateAll((els) => els.map((e) => e.getAttribute("href")))).toEqual(["/hq", "/mission", "/hq/d", "/projects"]);
+    if (!isPhoneBar(page)) {
+      const items = page.getByRole("menu", { name: "HQ menu" }).getByRole("menuitem");
+      expect(await items.evaluateAll((els) => els.map((e) => e.getAttribute("href")))).toEqual(["/hq", "/mission", "/hq/d", "/projects"]);
+    }
     // The unread count rides on Notifications, in words for assistive tech.
-    await expect(menu.getByRole("menuitem", { name: /^Notifications\W*3 unread$/ })).toBeVisible();
+    await expect(panel.getByRole("menuitem", { name: /^Notifications\W*3 unread$/ })).toBeVisible();
     if (isMobile)
-      for (const box of await items.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height)))
+      for (const box of await panel.getByRole("menuitem").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height)))
         expect(box).toBeGreaterThanOrEqual(TOUCH_FLOOR);
-    await menu.getByRole("menuitem", { name: new RegExp(`^${name}`) }).click();
+    const entry = subEntry(panel, page, "mission", sub);
+    // On a phone Conversations has no entry of its own: HQ's row is that link.
+    if (!isPhoneBar(page) || sub !== "hq") await expect(entry).toContainText(name);
+    await entry.click();
     await expect(page).toHaveURL(url);
     if (testId) await expect(page.getByTestId(testId)).toBeVisible();
     // No view strip anywhere: the sub-menu is the only switcher.

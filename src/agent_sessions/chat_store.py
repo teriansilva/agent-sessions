@@ -55,6 +55,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import metadata as _metadata
+from . import session_list_changes
 from .scanner import Session, fs_created_at
 from .structured_types import normalize_context
 
@@ -183,6 +184,8 @@ def create(
         sync_directory(root)
     finally:
         temporary.unlink(missing_ok=True)
+    # Native and HTTP chat publish their header here. An existing id never reaches this point.
+    session_list_changes.publish()
 
 
 def sync_directory(root: Path) -> None:

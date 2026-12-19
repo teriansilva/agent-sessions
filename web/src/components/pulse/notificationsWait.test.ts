@@ -7,6 +7,7 @@ vi.mock("../../lib/api", () => ({
 }));
 
 import { api } from "../../lib/api";
+import { SESSION_LIST_CHANGED_EVENT } from "../../lib/sessionListEvents";
 import type { NotificationList, PulseNotification } from "../../types/api";
 import {
   NOTIFICATIONS_POLL_MS,
@@ -15,6 +16,7 @@ import {
   NOTIFICATIONS_WAIT_RETRY_MS,
   NOTIFICATIONS_WAIT_S,
   getNotifications,
+  refreshNotifications,
   subscribeNotifications,
 } from "./notificationsStore";
 
@@ -198,4 +200,115 @@ test("the last reader leaving aborts the open wait, and a later mount starts afr
   expect(waits).toHaveLength(2);
   expect(waits[1].since).toBe("w1");
   again();
+});
+
+const cursor = (n: number) => n.toString(16).padStart(16, "0");
+const hinted = (n: number, version = "bell") => ({
+  ...answer(["pending"], version),
+  sessions_version: cursor(n),
+});
+
+test("sidebar hints share one bell wait and its gap, with an independent baseline (#2751)", async () => {
+  vi.mocked(api.notifications).mockResolvedValue(hinted(1));
+  const waits = held();
+  const wake = vi.fn();
+  window.addEventListener(SESSION_LIST_CHANGED_EVENT, wake);
+  const leave = subscribeNotifications(() => {});
+  try {
+    await opened();
+    expect(wake).not.toHaveBeenCalled(); // first supported read is only the baseline
+    expect(vi.mocked(api.notificationsWait).mock.calls[0][3]).toBe(cursor(1));
+    waits[0].settle(hinted(1, "new-bell"));
+    await vi.advanceTimersByTimeAsync(NOTIFICATIONS_WAIT_GAP_MS);
+    expect(wake).not.toHaveBeenCalled(); // notification-only change
+    expect(waits[1].since).toBe("new-bell");
+    const bell = getNotifications();
+    waits[1].settle(hinted(4, "new-bell"));
+    await settle();
+    expect(wake).toHaveBeenCalledTimes(1); // several writes, one wake
+    expect(wake.mock.calls[0][0]).toBeInstanceOf(Event);
+    expect(wake.mock.calls[0][0]).not.toHaveProperty("detail");
+    expect(getNotifications()).toEqual(bell);
+    expect(waits).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(NOTIFICATIONS_WAIT_GAP_MS);
+    expect(vi.mocked(api.notificationsWait).mock.calls[2][3]).toBe(cursor(4));
+    waits[2].settle(hinted(0, "new-bell")); // different process or restart
+    await vi.advanceTimersByTimeAsync(NOTIFICATIONS_WAIT_GAP_MS);
+    expect(vi.mocked(api.notificationsWait).mock.calls[3][3]).toBe(cursor(4));
+    waits[3].settle(hinted(4, "new-bell"));
+    await settle();
+    expect(wake).toHaveBeenCalledTimes(1);
+  } finally {
+    leave();
+    window.removeEventListener(SESSION_LIST_CHANGED_EVENT, wake);
+  }
+});
+
+test("unsupported, late, hidden and previous-generation answers cannot wake the list", async () => {
+  vi.mocked(api.notifications).mockResolvedValue(answer([], "existing-bell"));
+  const waits = held();
+  const wake = vi.fn();
+  window.addEventListener(SESSION_LIST_CHANGED_EVENT, wake);
+  let leave = subscribeNotifications(() => {});
+  try {
+    await opened();
+    expect(vi.mocked(api.notificationsWait).mock.calls[0][3]).toBeUndefined();
+    waits[0].settle(hinted(2)); // first supported answer after an upgrade
+    await vi.advanceTimersByTimeAsync(NOTIFICATIONS_WAIT_GAP_MS);
+    vi.mocked(api.notifications).mockResolvedValue(hinted(3));
+    await refreshNotifications();
+    expect(wake).toHaveBeenCalledTimes(1);
+    waits[1].settle(hinted(9)); // superseded by the successful refresh
+    await vi.advanceTimersByTimeAsync(NOTIFICATIONS_WAIT_GAP_MS);
+    expect(vi.mocked(api.notificationsWait).mock.calls[2][3]).toBe(cursor(3));
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.mocked(api.notifications).mockResolvedValue(hinted(4));
+    await refreshNotifications();
+    expect(wake).toHaveBeenCalledTimes(1);
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await opened();
+    expect(vi.mocked(api.notificationsWait).mock.calls[3][3]).toBe(cursor(4));
+    let finish!: (answer: NotificationList) => void;
+    vi.mocked(api.notifications).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const old = refreshNotifications();
+    await settle();
+    leave();
+    vi.mocked(api.notifications).mockResolvedValue(hinted(8));
+    leave = subscribeNotifications(() => {});
+    await settle();
+    finish(hinted(9));
+    await old;
+    expect(wake).toHaveBeenCalledTimes(1);
+  } finally {
+    leave();
+    window.removeEventListener(SESSION_LIST_CHANGED_EVENT, wake);
+  }
+});
+
+test("a transport that resolves an aborted wait cannot advance the sidebar cursor", async () => {
+  vi.mocked(api.notifications).mockResolvedValue(hinted(1));
+  let finish!: (answer: NotificationList) => void;
+  vi.mocked(api.notificationsWait).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  const wake = vi.fn();
+  window.addEventListener(SESSION_LIST_CHANGED_EVENT, wake);
+  const leave = subscribeNotifications(() => {});
+  try {
+    await opened();
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(vi.mocked(api.notificationsWait).mock.calls[0][2].aborted).toBe(true);
+    finish(hinted(9));
+    await settle();
+    expect(wake).not.toHaveBeenCalled();
+    vi.mocked(api.notifications).mockResolvedValue(hinted(2));
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(wake).toHaveBeenCalledTimes(1);
+  } finally {
+    leave();
+    window.removeEventListener(SESSION_LIST_CHANGED_EVENT, wake);
+  }
 });
