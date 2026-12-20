@@ -13,10 +13,17 @@ export type HqAuthorityClass =
   | "runs_commands";
 export type HqAuthorityValue = "ask" | "act";
 export type HqAuthorityPreset = "ask_first" | "standard" | "full" | "custom";
+/** #2768: "console" = HQ does it (no cards, no taps); "advanced" = the presets and the grid. */
+export type HqAuthorityMode = "console" | "advanced";
 export interface HqAuthority {
   classes: Record<HqAuthorityClass, HqAuthorityValue>;
   /** Derived from `classes`: a mix that matches no preset is `custom`. */
   preset: HqAuthorityPreset;
+  /** #2768: absent on an older server, which reads as advanced. */
+  mode?: HqAuthorityMode;
+  default_mode?: HqAuthorityMode;
+  /** #2768: false while "HQ does it" waits for the Commander's approval on this install. */
+  console_available?: boolean;
   revision: number;
   /** The classes HQ can act on in this version; a stored `act` for any other is kept, not run. */
   actable: HqAuthorityClass[];
@@ -32,7 +39,8 @@ export interface HqAuthority {
 export type HqAuthorityPatch =
   | { revision: number; preset: Exclude<HqAuthorityPreset, "custom"> }
   | { revision: number; classes: Partial<Record<HqAuthorityClass, HqAuthorityValue>> }
-  | { revision: number; untrusted: Partial<Record<HqAuthorityClass, boolean>> };
+  | { revision: number; untrusted: Partial<Record<HqAuthorityClass, boolean>> }
+  | { revision: number; mode: HqAuthorityMode };
 /** Settings → AI → HQ → Safeguards (#2740, epic #2494 N5/N6): Stop, the runaway pause, Ask me before. */
 export type HqLimit =
   | "turns_hour"

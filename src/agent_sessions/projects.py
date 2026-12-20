@@ -665,6 +665,8 @@ def update(
     forget_learned: object = None,
     expect_folders: object = None,
     expect_dir: object = None,
+    expect_name: object = None,
+    expect_color: object = None,
     path: Path | None = None,
 ) -> Project:
     """Patch an entity: rename / recolor / adopt+release folders / set the default launch folder /
@@ -710,6 +712,12 @@ def update(
             )
             if sorted(_normalize_folder(f) for f in expect_folders) != stored:
                 raise ProjectError("its folders changed since they were read", status=409)
+        # #2768: a write that was decided on a name or colour it read (an Undo, a staged card)
+        # states it; another change since wins and nothing is written, checked under this lock.
+        if expect_name is not None and raw.get("name") != expect_name:
+            raise ProjectError("it was renamed since it was read", status=409)
+        if expect_color is not None and (raw.get("color") or "") != expect_color:
+            raise ProjectError("its colour changed since it was read", status=409)
         if name is not None:
             raw["name"] = _validate_name(name)
         if color is not None:

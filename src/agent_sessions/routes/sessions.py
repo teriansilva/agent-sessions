@@ -2186,6 +2186,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             "forget_learned",
             "if_folders",
             "if_dir",
+            "if_name",
+            "if_color",
         }
         if unknown:
             raise HTTPException(status_code=422, detail=f"unknown fields: {sorted(unknown)}")
@@ -2214,6 +2216,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                     expect_folders=payload.get("if_folders"),
                     # #1692: a folder confirmed as EXISTING must still be one, under that lock.
                     expect_dir=payload.get("if_dir"),
+                    # #2768: the name / colour the write was decided on, under that same lock.
+                    expect_name=payload.get("if_name"),
+                    expect_color=payload.get("if_color"),
                 )
             )
         except projects.ProjectError as e:

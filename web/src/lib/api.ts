@@ -3619,6 +3619,14 @@ export const api = {
       inputs ? { decision, inputs } : { decision },
     );
   },
+  /** Undo an action HQ ran itself (#2768): the server runs its exact inverse as your tap. 409 when
+   *  it was undone already or changed again since. */
+  askUndo: (id: string) =>
+    mutateJson<{ proposal: AskOperationDecision }>(
+      "POST",
+      `/api/ask/proposals/${enc(id)}/undo`,
+      {},
+    ),
   /** A Library card's draft (#1611): the files, the diff or the automation's scope lines. 409 when
    *  the draft no longer matches its card. */
   askProposalContent: (id: string) =>

@@ -9,6 +9,9 @@
  *  that asks first saying why.
  *  A1c (#2396): Destructive acts (no "kept" note; External still has one); its own switch says it
  *  lets a hostile report get HQ to archive or delete; a card HQ ran reads Archived / Deleted by HQ.
+ *  #2768: the mode comes first. "HQ does it" hides the presets and the grid and lists what stays in
+ *  place; Advanced shows them as before; each is one CAS write of the mode. In console mode an act
+ *  is one line in the conversation with Undo, and Undo is one POST whose inverse reads as a line.
  *  Screenshots in both themes go to the test's output dir (the issue and PR attach them). */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
@@ -37,7 +40,13 @@ function derive(classes: Classes): string {
 async function authority(
   page: Page,
   start: Classes,
-  opts: { conflict?: boolean; acts?: unknown[]; untrusted?: boolean } = {},
+  opts: {
+    conflict?: boolean;
+    acts?: unknown[];
+    untrusted?: boolean;
+    mode?: "console" | "advanced";
+    consoleAvailable?: boolean;
+  } = {},
 ) {
   const saves: Record<string, unknown>[] = [];
   let classes = { ...start };
@@ -46,9 +55,13 @@ async function authority(
     destructive: false,
   };
   let revision = 4;
+  let mode = opts.mode;
   const view = () => ({
     classes,
     preset: derive(classes),
+    ...(mode
+      ? { mode, default_mode: "advanced", console_available: opts.consoleAvailable ?? true }
+      : {}),
     revision,
     actable: ["reversible", "starts", "destructive"],
     risky: ["destructive", "external", "widens"],
@@ -62,7 +75,9 @@ async function authority(
     saves.push(body);
     if (opts.conflict || body.revision !== revision)
       return r.fulfill({ status: 409, json: { detail: "authority changed; reload" } });
-    if (body.untrusted) {
+    if (typeof body.mode === "string") {
+      mode = body.mode as "console" | "advanced";
+    } else if (body.untrusted) {
       untrusted = { ...untrusted, ...(body.untrusted as Record<string, boolean>) };
     } else if (typeof body.preset === "string") {
       const act = (c: string) =>
@@ -554,4 +569,161 @@ for (const theme of ["dark", "light"] as const) {
       await c.screenshot({ path: info.outputPath(`hq-a1c-${op}-${theme}.png`) });
     });
   }
+}
+
+// ---- #2768: console mode -------------------------------------------------------------------------
+
+async function noSideways(page: Page, root: Locator) {
+  const report = await root.evaluate((el) => {
+    const vw = document.documentElement.clientWidth;
+    const cut: string[] = [];
+    for (const n of [el, ...el.querySelectorAll<HTMLElement>("p, li, span, button")]) {
+      const r = n.getBoundingClientRect();
+      if (r.width && (r.right > vw + 0.5 || r.left < -0.5)) cut.push(`${n.tagName} right=${Math.round(r.right)}`);
+      if (n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).overflowX !== "visible")
+        cut.push(`${n.tagName} cut ${n.scrollWidth}>${n.clientWidth}`);
+    }
+    const doc = document.scrollingElement!;
+    return { cut, over: doc.scrollWidth - doc.clientWidth };
+  });
+  expect(report.cut, "cut off or past the edge").toEqual([]);
+  expect(report.over, "the page scrolls sideways").toBeLessThanOrEqual(0);
+}
+
+for (const theme of ["dark", "light"] as const) {
+  test(`authority: the mode comes first; HQ does it hides the grid, Advanced shows it · ${theme}`, async ({ page }, info) => {
+    const saves = await authority(page, { ...ASK, reversible: "act" }, { mode: "console" });
+    await page.goto("/settings/ai-hq");
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    const section = page.getByTestId("hq-authority");
+    const consoleMode = section.getByTestId("hq-authority-mode-console");
+    await expect(consoleMode).toHaveAttribute("aria-checked", "true");
+    const inPlace = section.getByTestId("hq-authority-in-place");
+    await expect(inPlace).toContainText("HQ can never change its own settings");
+    await expect(inPlace.getByRole("listitem")).toHaveCount(4);
+    await expect(section.getByTestId("hq-authority-preset-standard")).toHaveCount(0);
+    await expect(section.getByTestId("hq-authority-row-reversible")).toHaveCount(0);
+    await expect(section.getByTestId("hq-authority-always-card")).toHaveCount(0);
+    await expect(section.getByTestId("hq-authority-locked")).toBeVisible();
+    for (const el of [inPlace.getByRole("listitem").first(), consoleMode.locator("span").last()]) {
+      expect(await contrast(el), `${await el.textContent()}`).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const b of await section.getByRole("radio").all()) {
+      expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+    }
+    await noSideways(page, section);
+    await tall(page);
+    await section.screenshot({ path: info.outputPath(`hq-authority-console-${theme}.png`) });
+
+    await section.getByTestId("hq-authority-mode-advanced").click();
+    await expect.poll(() => saves.length).toBe(1);
+    expect(saves[0]).toEqual({ revision: 4, mode: "advanced" });
+    await expect(section.getByTestId("hq-authority-mode-advanced")).toHaveAttribute("aria-checked", "true");
+    await expect(section.getByTestId("hq-authority-preset-standard")).toHaveAttribute("aria-checked", "true");
+    await expect(section.getByTestId("hq-authority-always-card")).toBeVisible();
+    await expect(section.getByTestId("hq-authority-in-place")).toHaveCount(0);
+    await noSideways(page, section);
+    await section.screenshot({ path: info.outputPath(`hq-authority-advanced-${theme}.png`) });
+
+    await section.getByTestId("hq-authority-mode-console").click();
+    await expect.poll(() => saves.length).toBe(2);
+    expect(saves[1]).toEqual({ revision: 5, mode: "console" });
+  });
+
+  test(`authority: when a release turns HQ does it off, it is shown but cannot be picked · ${theme}`, async ({ page }) => {
+    const saves = await authority(page, { ...ASK, reversible: "act" }, { mode: "advanced", consoleAvailable: false });
+    await page.goto("/settings/ai-hq");
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    const section = page.getByTestId("hq-authority");
+    await expect(section.getByTestId("hq-authority-mode-advanced")).toHaveAttribute("aria-checked", "true");
+    await expect(section.getByTestId("hq-authority-mode-console")).toBeDisabled();
+    const note = section.getByTestId("hq-authority-mode-unavailable");
+    await expect(note).toContainText("turned off in this release");
+    expect(await contrast(note)).toBeGreaterThanOrEqual(4.5);
+    await expect(section.getByTestId("hq-authority-preset-standard")).toHaveAttribute("aria-checked", "true");
+    await section.getByTestId("hq-authority-mode-console").click({ force: true });
+    await page.waitForTimeout(300);
+    expect(saves).toEqual([]);
+    await noSideways(page, section);
+  });
+
+  test(`console mode: an act is one line with Undo, and Undo reads as a line · ${theme}`, async ({ page }, info) => {
+    const fake = await shell(page, {
+      action_id: PID,
+      kind: "operation",
+      op: "project.rename",
+      risk: "reversible",
+      label: "Rename project",
+      verb: "Rename",
+      title: "web",
+      text: "Renames web to “storefront”.",
+      needs: [],
+      state: "done",
+      summary: "Renamed.",
+      reason: "",
+      can_confirm: false,
+      can_dismiss: false,
+      decided_by: "hq",
+      line: true,
+      can_undo: true,
+    });
+    const undos: string[] = [];
+    await page.route(`**/api/ask/proposals/${PID}/undo`, (r) => {
+      undos.push(r.request().method());
+      const t = fake.conversations[0].turns[0];
+      Object.assign(t.proposals![0], { undone: true, can_undo: false });
+      t.proposals!.push({
+        action_id: "b".repeat(32),
+        kind: "operation",
+        op: "project.rename",
+        risk: "reversible",
+        label: "Rename project",
+        verb: "Rename",
+        title: "storefront",
+        text: "Renames storefront to “web”.",
+        needs: [],
+        state: "done",
+        summary: "Renamed.",
+        reason: "",
+        can_confirm: false,
+        can_dismiss: false,
+        line: true,
+        undo_of: true,
+      });
+      return r.fulfill({ status: 202, json: { proposal: { state: "deciding" } } });
+    });
+    await page.goto("/dashboard");
+    const panel = await openAsk(page);
+    await pickConversation(panel);
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    const line = panel.getByTestId("ask-act-line").first();
+    await expect(line).toBeVisible();
+    await expect(panel.getByTestId("ask-operation")).toHaveCount(0);
+    await expect(line).toContainText("Rename project · web");
+    await expect(line.getByTestId("ask-act-line-outcome")).toHaveText("Done");
+    const undo = line.getByTestId("ask-act-undo");
+    const box = (await undo.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+    expect(box.width).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+    // The ghost button's colour transitions (--t-fast) after the theme switch above: read it settled.
+    await expect.poll(() => contrast(undo)).toBeGreaterThanOrEqual(4.5);
+    await expect.poll(() => contrast(line.getByTestId("ask-act-line-outcome"))).toBeGreaterThanOrEqual(4.5);
+    await noSideways(page, panel.getByTestId("ask-act-line-wrap").first());
+    await line.screenshot({ path: info.outputPath(`hq-act-line-${theme}.png`) });
+
+    await undo.click();
+    await expect.poll(() => undos).toEqual(["POST"]);
+    const lines = panel.getByTestId("ask-act-line");
+    await expect(lines).toHaveCount(2);
+    await expect(lines.first()).toHaveAttribute("data-undone", "true");
+    await expect(lines.first().getByTestId("ask-act-line-outcome")).toHaveText("Undone");
+    await expect(lines.first().getByTestId("ask-act-undo")).toHaveCount(0);
+    await expect(lines.nth(1)).toContainText("Undo: Rename project · storefront");
+    await expect(panel.getByRole("button", { name: "Undo" })).toHaveCount(0);
+    for (const l of await lines.all()) {
+      expect(await contrast(l.getByTestId("ask-act-line-outcome"))).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const w of await panel.getByTestId("ask-act-line-wrap").all()) await noSideways(page, w);
+    await panel.screenshot({ path: info.outputPath(`hq-act-line-undone-${theme}.png`) });
+  });
 }

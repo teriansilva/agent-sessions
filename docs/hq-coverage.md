@@ -442,6 +442,7 @@ POST   /api/ask/conversations/{cid}/turns/{turn_id}/stop                        
 POST   /api/ask/conversations/{cid}/turns/{turn_id}/withdraw                     n/a  # HQ itself (take back one queued question, #2103)
 GET    /api/ask/proposals/{pid}/content                                           n/a  # HQ itself (a library card's draft, #1611)
 POST   /api/ask/proposals/{pid}/decide                                            n/a  # HQ itself
+POST   /api/ask/proposals/{pid}/undo                                              n/a  # HQ itself (the Commander's Undo of an act, #2768)
 GET    /api/ask/unread                                                            n/a  # HQ itself
 GET    /api/hq/acts                                                               have  # list_acts: what HQ ran itself (#2390)
 GET    /api/hq/authority                                                          n/a  # HQ itself: its Authority setting, read server-side at the write boundary (#2390)

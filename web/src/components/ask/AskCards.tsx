@@ -925,6 +925,81 @@ const RISK_STAMP: Record<AskOperationCard["risk"], { label: string; tone?: "down
   external: { label: "External", tone: "hud" },
 };
 
+/** The states an action's one line draws (#2768): settled. Running, waiting and a move that can
+ *  be finished keep the card. */
+const LINE_STATES = new Set([
+  "done",
+  "partly_done",
+  "failed",
+  "stale",
+  "interrupted",
+  "unconfirmed",
+  "refused",
+]);
+
+/** An action HQ ran itself in console mode, or an Undo of one, as ONE line (#2768, #2494 N1): a
+ *  mark, what it did, its outcome, and Undo where the action has an exact inverse. The words are
+ *  the server's (the label, the target, the route's own outcome). */
+function ActLine({
+  p,
+  word,
+  tone,
+  deciding,
+  error,
+  onUndo,
+}: {
+  p: AskOperationCard;
+  word: string;
+  tone: Tone;
+  deciding: boolean;
+  error: string | null;
+  onUndo?: () => void;
+}) {
+  const undone = Boolean(p.undone);
+  const ok = tone === "ok";
+  const mark = undone ? "↺" : ok ? "✓" : "!";
+  const said = undone ? "Undone" : p.summary && !ok ? p.summary : word;
+  return (
+    <div data-testid="ask-act-line-wrap">
+      <div
+        className={c.actLine}
+        data-testid="ask-act-line"
+        data-state={p.state}
+        data-tone={tone}
+        data-undone={undone ? "true" : undefined}
+      >
+        <span className={c.actMark} aria-hidden>
+          {mark}
+        </span>
+        <span className={c.actText}>
+          {p.undo_of ? "Undo: " : ""}
+          {p.label}
+          {p.title ? ` · ${p.title}` : ""}
+          <span className={c.actMeta} data-testid="ask-act-line-outcome">
+            {said}
+          </span>
+        </span>
+        {p.can_undo && onUndo ? (
+          <button
+            type="button"
+            className={c.actUndo}
+            disabled={deciding}
+            onClick={onUndo}
+            data-testid="ask-act-undo"
+          >
+            Undo
+          </button>
+        ) : null}
+      </div>
+      {error ? (
+        <p className={c.actError} role="alert" data-testid="ask-act-line-error">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function OperationCard({
   p,
   deciding,
@@ -932,6 +1007,7 @@ export function OperationCard({
   onConfirm,
   onDismiss,
   onAskAgain,
+  onUndo,
   watch = "",
   fold,
 }: {
@@ -944,6 +1020,8 @@ export function OperationCard({
   /** An out-of-date specialist card (#1938) offers "Ask HQ again": an ordinary follow-up message
    *  in this conversation. Absent where the card has no conversation to send it in. */
   onAskAgain?: () => void;
+  /** Undo of an action HQ ran itself (#2768): offered on its one line where it has an inverse. */
+  onUndo?: () => void;
   /** What a Library card's derived content depends on besides its draft (`LibraryContent`). */
   watch?: string;
   /** One of several specialist cards of a turn (#1938): it folds to one row, with this ordinal.
@@ -1009,6 +1087,30 @@ export function OperationCard({
     // What HQ kept of the Commander's words (#2729, N1–N7 on #2494): one line with Undo, never a
     // card. Only an entry still waiting is drawn as a card.
     return <LearnLine p={p} word={out.word} detail={out.detail(p)} led={LED[out.tone]} />;
+  }
+  if (
+    p.line &&
+    out &&
+    fold === undefined &&
+    LINE_STATES.has(p.state) &&
+    !p.content &&
+    !p.team &&
+    !p.library &&
+    !p.mission &&
+    !p.workflow
+  ) {
+    // Console mode (#2768): no card. A save, a mission, a team or a workflow keeps its card for
+    // what it links to.
+    return (
+      <ActLine
+        p={p}
+        word={out.word}
+        tone={out.tone}
+        deciding={deciding}
+        error={error}
+        onUndo={onUndo}
+      />
+    );
   }
   return (
     <div

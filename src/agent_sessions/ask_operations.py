@@ -756,7 +756,7 @@ def _ops() -> tuple[Operation, ...]:
             "reversible",
             p,
             ("name",),
-            lambda k, f, x: ("PATCH", f"/api/projects/{k}", {"name": f["name"]}),
+            lambda k, f, x: ("PATCH", f"/api/projects/{k}", {"name": f["name"], **_if(x, "name")}),
             lambda f, x: f"Renames {x.get('name', 'it')} to “{f['name']}”.",
             lambda st, b, x: _plain(st, b, "Renamed."),
         ),
@@ -769,7 +769,11 @@ def _ops() -> tuple[Operation, ...]:
             "reversible",
             p,
             ("color",),
-            lambda k, f, x: ("PATCH", f"/api/projects/{k}", {"color": f["color"]}),
+            lambda k, f, x: (
+                "PATCH",
+                f"/api/projects/{k}",
+                {"color": f["color"], **_if(x, "color")},
+            ),
             lambda f, x: f"Sets its colour to {f['color']}."
             if f["color"]
             else "Clears its " "colour.",
@@ -1078,6 +1082,14 @@ def binding(
         raise ask_store.StoreRefused(f"{e} — nothing was staged") from None
 
 
+def _if(facts: dict, name: str) -> dict:
+    """The precondition a project write carries (#2768): the ``name`` / ``color`` the card was
+    staged with, which the store compares under its own lock, so a change since wins (409) and
+    nothing is overwritten. Absent when the facts did not read it."""
+    v = facts.get(name)
+    return {f"if_{name}": v} if isinstance(v, str) else {}
+
+
 def changed(before: dict, now: dict | None) -> str:
     """Why the facts the card showed no longer hold, or ""."""
     if now is None:
@@ -1343,6 +1355,16 @@ def view(row: dict) -> dict:
         out["reason"] = TEAM_HIDDEN  # why Confirm is gone, before anyone taps
     if row.get("decided_by") == "hq" and state != PENDING:
         out["decided_by"] = "hq"  # HQ ran it on the Commander's Authority setting (#2390)
+    from . import ask_undo
+
+    if (row.get("decided_by") == "hq" and row.get("act_mode") == "console") or row.get("undo_of"):
+        out["line"] = True  # one line in the conversation, not a card (#2768, N1)
+    if ask_undo.offers(row):
+        out["can_undo"] = True  # one line with Undo (#2768): the Commander's tap on its inverse
+    if row.get("undone_by"):
+        out["undone"] = True
+    if row.get("undo_of"):
+        out["undo_of"] = True  # the inverse an Undo ran: shown as one line too
     if row.get("files"):
         # The files a send hands to the session (#2572): names, kinds and sizes, never ids.
         out["files"] = [
@@ -2050,6 +2072,8 @@ async def _act_operation(cid: str, row: dict, fd: int, carried, operator, app):
         decided_at=time.time(),
         decided_by="hq",
         authority_rev=rev,
+        # Console mode (#2768): its card reads as one line, with Undo where it has an inverse.
+        **({"act_mode": "console"} if console else {}),
         reason="",
     )
     if claimed is None:
@@ -2239,6 +2263,14 @@ async def _run(
                 await asyncio.to_thread(
                     ask_proposals._update, cid, pid, settled_at=time.time(), **outcome
                 )
+            if row.get("undo_of"):
+                # An Undo's inverse (#2768): its act reads undone only once this settled done.
+                from . import ask_undo
+
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(
+                        ask_undo.settled, cid, row, str(outcome.get("state") or "")
+                    )
         if act is not None:
             await asyncio.to_thread(
                 act.settled, pid, cid, op=op.id, label=op.label, title=row.get("title") or "",

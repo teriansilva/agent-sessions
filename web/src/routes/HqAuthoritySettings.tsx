@@ -2,7 +2,9 @@
  *  HQ stages a card and nothing happens until the Commander confirms it; under Act, HQ runs it at
  *  once and the conversation shows it as done by HQ. The server owns the classes, which of them
  *  can act in this version, and the revision every write is compared against (409 when stale).
- *  HQ itself can never change this page's setting (the route refuses HQ's in-process calls). */
+ *  HQ itself can never change this page's setting (the route refuses HQ's in-process calls). The
+ *  mode comes first (#2768): "HQ does it" acts on everything with no card, and the presets and
+ *  the grid are its "Advanced" alternative. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Stamp } from "../components/hud/Meters";
 import { ApiError, api } from "../lib/api";
@@ -10,11 +12,35 @@ import type {
   HqAct,
   HqAuthority,
   HqAuthorityClass,
+  HqAuthorityMode,
   HqAuthorityPatch,
   HqAuthorityPreset,
   HqAuthorityValue,
 } from "../types/hq";
 import styles from "./Settings.module.css";
+
+/** The mode comes first (#2768, #2494 N1–N7). */
+const MODES: { id: HqAuthorityMode; label: string; detail: string }[] = [
+  {
+    id: "console",
+    label: "HQ does it",
+    detail:
+      "Like a console agent. HQ does what you ask directly: sessions, projects, missions, files, the shell, messages. No cards and no taps. When it is unsure, it asks you in words.",
+  },
+  {
+    id: "advanced",
+    label: "Advanced",
+    detail:
+      "Choose per kind of change whether HQ asks first: Ask first, Standard, Full control or your own mix.",
+  },
+];
+/** What holds in "HQ does it" (#2494 N3, N6). */
+const ALWAYS_IN_PLACE = [
+  "HQ can never change its own settings: this page, its instructions, its pause.",
+  "Secrets by reference only. HQ never reads a value; it asks you to enter one.",
+  "Stop ends what HQ is doing, at once.",
+  "Every action is in Recent acts below and in its conversation, with Undo where it has one.",
+];
 
 const PRESETS: { id: Exclude<HqAuthorityPreset, "custom">; label: string; detail: string }[] = [
   { id: "ask_first", label: "Ask first", detail: "Every change is a card. Nothing happens until you confirm it." },
@@ -234,6 +260,9 @@ export function HqAuthoritySettings() {
     }
   };
 
+  const mode: HqAuthorityMode = state?.mode === "console" ? "console" : "advanced";
+  const setMode = (id: HqAuthorityMode) =>
+    state && mode !== id && void save({ revision: state.revision, mode: id });
   const setPreset = (id: Exclude<HqAuthorityPreset, "custom">) =>
     state && state.preset !== id && void save({ revision: state.revision, preset: id });
   const setClass = (id: HqAuthorityClass, value: HqAuthorityValue) =>
@@ -243,6 +272,8 @@ export function HqAuthoritySettings() {
   const setUntrusted = (id: HqAuthorityClass, on: boolean) =>
     state && void save({ revision: state.revision, untrusted: { [id]: on } });
   const off = busy || stale || !state;
+  /** #2768: "HQ does it" is offered only once the Commander approved it for this install. */
+  const consoleOff = state?.console_available === false && mode !== "console";
 
   return (
     <section className={styles.section} aria-labelledby="hq-authority-h" data-testid="hq-authority">
@@ -261,6 +292,49 @@ export function HqAuthoritySettings() {
         </div>
       )}
       {state && (
+        <div className={styles.aiField}>
+          <span className={styles.aiFieldLabel} id="hq-authority-mode-h">
+            Mode
+          </span>
+          <div
+            className={styles.authorityPresets}
+            role="radiogroup"
+            aria-labelledby="hq-authority-mode-h"
+          >
+            {MODES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                role="radio"
+                aria-checked={mode === m.id}
+                className={styles.authorityPreset}
+                disabled={off || (m.id === "console" && consoleOff)}
+                onClick={() => setMode(m.id)}
+                data-testid={`hq-authority-mode-${m.id}`}
+              >
+                <span className={styles.authorityPresetName}>{m.label}</span>
+                <span className={styles.authorityPresetDetail}>{m.detail}</span>
+              </button>
+            ))}
+          </div>
+          {consoleOff && (
+            <p className={styles.hint} data-testid="hq-authority-mode-unavailable">
+              HQ does it is turned off in this release. HQ works in Advanced.
+            </p>
+          )}
+        </div>
+      )}
+      {state && mode === "console" && (
+        <div className={styles.authorityLocked} data-testid="hq-authority-in-place">
+          <span className={styles.authorityLockLabel}>Always in place</span>
+          <ul>
+            {ALWAYS_IN_PLACE.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {state && mode === "advanced" && (
         <>
           <div className={styles.aiField}>
             <span className={styles.aiFieldLabel} id="hq-authority-preset-h">
@@ -386,15 +460,17 @@ export function HqAuthoritySettings() {
         </p>
       )}
 
-      <div className={styles.authorityLocked} data-testid="hq-authority-always-card">
-        <span className={styles.authorityLockLabel}>Always a card</span>
-        <p>Whatever a row above says, these wait for your tap, and the card says why:</p>
-        <ul>
-          {ALWAYS_CARD.map((l) => (
-            <li key={l}>{l}</li>
-          ))}
-        </ul>
-      </div>
+      {mode === "advanced" && (
+        <div className={styles.authorityLocked} data-testid="hq-authority-always-card">
+          <span className={styles.authorityLockLabel}>Always a card</span>
+          <p>Whatever a row above says, these wait for your tap, and the card says why:</p>
+          <ul>
+            {ALWAYS_CARD.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className={styles.authorityLocked} data-testid="hq-authority-locked">
         <span className={styles.authorityLockLabel}>Locked</span>

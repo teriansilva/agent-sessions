@@ -85,14 +85,15 @@ CLASS_WORDS = {
 #: write this block (`routes/hq_authority.py` refuses every in-process request).
 CONSOLE, ADVANCED = "console", "advanced"
 MODES = (CONSOLE, ADVANCED)
-#: What an absent block, or one stored before the mode existed, reads as. ``advanced`` keeps an
-#: upgrade on Ask first (D1) until the Commander's own approval of N7 makes console the default.
-DEFAULT_MODE = ADVANCED
-#: Console mode is a broad grant (every class acts, no D4 card, unattended terminal starts). It
-#: needs the Commander's OWN approving comment on #2494 (N1–N7, comment 163551). Until a release
-#: records it here, console mode can't be chosen and a stored ``console`` reads ``advanced``: the
-#: grant stays off.
-CONSOLE_APPROVED = False
+#: What an absent block, or one stored before the mode existed, reads as (N7: the default for
+#: this install). An upgraded install with a stored Authority block and no mode therefore reads
+#: console; the Commander can go back to Advanced in Settings, and the classes are kept.
+DEFAULT_MODE = CONSOLE
+#: Console mode is a broad grant (every class acts, no D4 card, unattended terminal starts). The
+#: Commander approved it in their own comment on #2494 (164571, 2026-12-19, approving N1–N7 in
+#: 163551). A release that sets this False makes console unavailable again: a ``console`` write
+#: is 422 and a stored ``console`` reads ``advanced``.
+CONSOLE_APPROVED = True
 #: Operations HQ runs itself in every Authority mode and after untrusted text (#2729, N1–N7 on
 #: #2494): what they keep is the Commander's own words, verbatim from the message of the turn they
 #: began, and the line that shows it has Undo. Pinned in `tests/test_hq_learning.py`.
@@ -435,7 +436,7 @@ def update(body: object, path: Path | None = None) -> dict:
         if body["mode"] not in MODES:
             raise AuthorityError(422, "mode must be console or advanced")
         if body["mode"] == CONSOLE and not CONSOLE_APPROVED:
-            raise AuthorityError(422, "HQ does it is not available on this install yet")
+            raise AuthorityError(422, "HQ does it is turned off in this release")
         mode = body["mode"]
     elif "untrusted" in body:
         raw = body["untrusted"]

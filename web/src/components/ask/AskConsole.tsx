@@ -1547,6 +1547,36 @@ export function AskConsole({
     [load, reconcile],
   );
 
+  /** Undo of an action HQ ran itself (#2768): the server runs its exact inverse as this tap. A
+   *  refusal (undone already, changed again since) is said under the line; the re-read shows the
+   *  inverse's own line. */
+  const undoOperation = useCallback(
+    async (pid: string) => {
+      const id = cidRef.current;
+      setDeciding((s) => new Set(s).add(pid));
+      let error: string | null = null;
+      try {
+        await api.askUndo(pid);
+      } catch (e) {
+        error = e instanceof Error && e.message ? e.message : "That did not go through.";
+      } finally {
+        setDeciding((s) => {
+          const n = new Set(s);
+          n.delete(pid);
+          return n;
+        });
+        setCardErrors((m) => {
+          const n = new Map(m);
+          if (error) n.set(pid, error);
+          else n.delete(pid);
+          return n;
+        });
+        if (id && cidRef.current === id) void load(id);
+      }
+    },
+    [load],
+  );
+
   /** An operation card's tap (#1559): the decision and what the card asked the operator for (a
    *  picked folder) — never what to run. 202 = running; the re-read and the poll follow it. A
    *  refusal that did not change the card (a 422 for a missing folder) is said under it. */
@@ -1913,6 +1943,7 @@ export function AskConsole({
           error={cardErrors.get(p.action_id) ?? null}
           onConfirm={(inputs) => void decideOperation(p.action_id, "confirm", inputs)}
           onDismiss={() => void decideOperation(p.action_id, "dismiss")}
+          onUndo={() => void undoOperation(p.action_id)}
           onAskAgain={configured ? () => void ask(askAgainText(p), []) : undefined}
           watch={p.op.startsWith("playbook.") ? watch : ""}
           fold={foldable(siblings).get(p.action_id)}

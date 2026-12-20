@@ -888,9 +888,32 @@ part of the conversation, which is why reading is off until you switch it on.
 
 ## What HQ runs itself {#authority}
 
-Settings → AI → **HQ** → Authority sets, per class of change, whether HQ **asks** (it puts a card in
-the conversation and nothing happens until you confirm it) or **acts** (it does it at once, through
-the same button you would press, and the card says *Done by HQ*).
+Settings → AI → **HQ** → Authority starts with the **mode**.
+
+- **HQ does it.** HQ works like a console agent. It does what you ask directly, with no cards and
+  no taps: sessions (terminal sessions included), projects, missions, files, the shell, messages.
+  When it can't pick something itself, it asks you in words. That happens for a secret's value or
+  file, or a folder when more than one could fit. Each thing it did is **one line** in the
+  conversation, for example *✓ Rename project · web Done*. Where the action has an exact inverse,
+  the line has **Undo**. The inverse runs as your own tap, and once it has run the line reads
+  *Undone*. If the inverse could not run, the line keeps its Undo.
+  Undo covers:
+  - archive (session or project);
+  - favourite;
+  - the AI review and mission control switches of a session;
+  - a project's name or colour, only while it still shows what HQ set (a session rename has no
+    Undo).
+
+  HQ can never change its own settings, including this mode. It uses secrets by reference only.
+  Stop ends what it is doing, and every action is in Recent acts.
+
+  *HQ does it* is the default. After an upgrade HQ works this way until you pick Advanced; your
+  Advanced settings are kept for when you do.
+- **Advanced.** Choose, per class of change, whether HQ **asks** or **acts**. When it asks, it puts
+  a card in the conversation and nothing happens until you confirm it. When it acts, it does it at
+  once through the same button you would press, and the card says *Done by HQ*. The presets *Ask
+  first*, *Standard* and *Full control* set the classes together. The rest of this section
+  describes Advanced.
 
 - **After a card or a step.** When you confirm a card and HQ carries on, or a step of a step list
   settles and HQ stages the next one, HQ acts under the same Authority as the question you asked.

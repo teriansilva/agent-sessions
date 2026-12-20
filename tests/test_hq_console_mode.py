@@ -54,13 +54,6 @@ from test_hq_authority_starts import _cards, _session_result, _start_turn
 CID = "ask_" + "1" * 32
 
 
-@pytest.fixture(autouse=True)
-def _approved(monkeypatch):
-    """These tests pin console mode as it works once the Commander approved it (#2494 163551);
-    `test_console_mode_is_off_until_it_is_approved` pins the shipped state."""
-    monkeypatch.setattr(hq_authority, "CONSOLE_APPROVED", True)
-
-
 def _write(**body) -> dict:
     return hq_authority.update({"revision": hq_authority.view()["revision"], **body})
 
@@ -72,7 +65,7 @@ def _console() -> dict:
 # ---- the setting --------------------------------------------------------------------------------
 
 
-def test_console_mode_is_off_until_it_is_approved(monkeypatch, live):
+def test_a_release_that_turns_console_off_makes_it_unavailable(monkeypatch, live):
     monkeypatch.setattr(hq_authority, "CONSOLE_APPROVED", False)
     v = hq_authority.view()
     assert v["console_available"] is False and v["mode"] == "advanced"
@@ -90,16 +83,36 @@ def test_console_mode_is_off_until_it_is_approved(monkeypatch, live):
     assert not hq_authority.acts(snap, "external") and hq_authority.view()["mode"] == "advanced"
 
 
-def test_the_mode_reads_the_default_until_it_is_chosen():
-    assert hq_authority.DEFAULT_MODE == "advanced", "console becomes the default only on approval"
+@pytest.mark.shipped_authority
+def test_console_mode_is_approved_and_the_default():
+    """N7 (#2494, the Commander's own approval in 164571): console is available and an install
+    with no Authority block reads it. Stored values and junk still read as before."""
+    assert hq_authority.CONSOLE_APPROVED is True
+    assert hq_authority.DEFAULT_MODE == "console"
     v = hq_authority.view()
-    assert v["mode"] == "advanced" and v["default_mode"] == "advanced"
-    assert hq_authority._coerce_mode({}) == hq_authority.DEFAULT_MODE
-    assert hq_authority._coerce_mode({"mode": "console"}) == "console"
+    assert v["mode"] == "console" and v["default_mode"] == "console"
+    assert v["console_available"] is True
+    assert hq_authority.snapshot().console
+    assert hq_authority._coerce_mode({}) == "console"
+    assert hq_authority._coerce_mode({"mode": "advanced"}) == "advanced"
     for junk in ("Console", 1, True, [], {"a": 1}, "full"):
         assert hq_authority._coerce_mode({"mode": junk}) == "advanced", junk
     # An unreadable block is never console: nothing acts.
     assert not hq_authority.Snapshot(-1, (), (), "console").console
+
+
+@pytest.mark.shipped_authority
+def test_with_the_shipped_default_a_rename_acts_and_advanced_still_waits(live, ai):
+    """A fresh install: HQ's staged rename runs at once with no write of the mode; choosing
+    Advanced (its stored Ask first) brings the card back."""
+    pid = _project(live, "scratch")
+    cid, got = _propose_project(live, ai, "rename", name="tidy")
+    assert _result(got["script"])["ran"] == "done"
+    assert projects.load()[pid].name == "tidy" and _card(live, cid)["decided_by"] == "hq"
+    _write(mode="advanced")
+    cid, got = _propose_project(live, ai, "rename", name="again")
+    assert "ran" not in _result(got["script"])
+    assert projects.load()[pid].name == "tidy" and _card(live, cid)["state"] == "pending"
 
 
 def test_the_mode_is_a_compare_and_set_write_of_its_own():
@@ -409,3 +422,18 @@ def test_a_runner_act_asks_the_grant_before_each_of_its_effects(live, ai, monkey
     assert project.name == "scratch" and project.color == "#336699"
     card = _card(live, cid)
     assert card["state"] == "partly_done" and card["decided_by"] == "hq"
+
+
+@pytest.mark.shipped_authority
+def test_with_the_shipped_default_a_learned_note_keeps_its_own_line_and_undo(live, ai):
+    """#2774's learn entries act in every mode; under the console default they still draw as
+    their own learn line (its Undo forgets only that note), never the catalog's Undo."""
+    import test_hq_learning as learning
+
+    script = learning._learn(ai, {"as": "note", "title": "Upper flat water", "type": "finding"})
+    cid = live.new()
+    live.ask(cid, learning.SAID)
+    assert learning._result(script).get("ran"), learning._result(script)
+    (card,) = learning._cards(live, cid)
+    assert card["state"] == "done" and card["decided_by"] == "hq"
+    assert card["quote"] == learning.QUOTE and "can_undo" not in card

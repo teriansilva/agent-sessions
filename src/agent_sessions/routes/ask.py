@@ -860,6 +860,36 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         )
         return JSONResponse({"proposal": view}, status_code=status)
 
+    @app.post("/api/ask/proposals/{pid}/undo")
+    async def undo_proposal(
+        pid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        """Undo an action HQ ran itself (#2768): the Commander's tap on its exact inverse. Never
+        HQ's: an in-process request is refused, as on the Authority route."""
+        from .. import ask_undo
+
+        if asgi_call.in_process(request.scope):
+            return JSONResponse({"detail": "only you can undo what HQ did"}, status_code=403)
+        if not ask_proposals.valid_pid(pid):
+            return JSONResponse({"detail": "no such proposal"}, status_code=404)
+        try:
+            status, view = await ask_undo.undo(
+                pid, operator=asgi_call.Operator.from_scope(request.scope), app=request.app
+            )
+        except ask_proposals.ProposalError as e:
+            return JSONResponse({"detail": e.detail}, status_code=e.status)
+        except ask_store.StoreRefused as e:
+            return _refused(e)
+        except ask_store.SidecarUnreadable:
+            return JSONResponse(
+                {"detail": "the proposal could not be read just now; nothing was undone"},
+                status_code=503,
+            )
+        return JSONResponse({"proposal": view}, status_code=status)
+
     @app.post("/api/ask/conversations/{cid}/steps/end")
     async def end_steps(
         cid: str,

@@ -1893,6 +1893,8 @@ def _admit_by_hq(e: dict, out: dict) -> None:
         rev = e.get("authority_rev")
         if type(rev) is int and 0 <= rev < 10**12:
             out["authority_rev"] = rev
+        if e.get("act_mode") == "console":
+            out["act_mode"] = "console"  # #2768: it ran in console mode
 
 
 def _admit_message(e: dict, pid: str, tid: str, secrets: list[str]) -> dict:
@@ -2246,6 +2248,15 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
         if not (isinstance(mid, str) and missions.MISSION_ID_RE.match(mid)):
             raise ValueError("malformed mission id")
         out["mission_id"] = mid
+    # An Undo of an act (#2768): the inverse's id on the act, the act's id on the inverse. Absent
+    # on every other entry, so an older sidecar reads byte for byte the same.
+    for key in ("undone_by", "undo_of"):
+        other = e.get(key)
+        if other is None:
+            continue
+        if not (isinstance(other, str) and _ACTION_ID_RE.match(other)) or other == pid:
+            raise ValueError(f"malformed {key}")
+        out[key] = other
     return out
 
 

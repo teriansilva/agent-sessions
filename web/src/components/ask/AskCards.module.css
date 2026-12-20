@@ -1337,6 +1337,63 @@
   text-transform: none;
   color: var(--text-2);
 }
+
+/* An action HQ ran itself, as one line (#2768, #2494 N1): a mark, what it did and its outcome,
+ * and Undo where the action has an exact inverse. No card, no buttons but Undo. */
+.actLine {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  margin-top: var(--sp-2);
+  padding-left: var(--sp-3);
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+  font-size: var(--fs-row);
+  color: var(--text-1);
+  min-width: 0;
+}
+.actMark {
+  flex: none;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--ok-text);
+}
+.actLine[data-tone="warn"] .actMark,
+.actLine[data-tone="bad"] .actMark {
+  color: var(--warn-text);
+}
+.actLine[data-undone="true"],
+.actLine[data-undone="true"] .actMark {
+  color: var(--text-2);
+}
+.actText {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--sp-2) 0;
+  overflow-wrap: anywhere;
+}
+.actMeta {
+  margin-left: var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--text-2);
+}
+.actUndo {
+  composes: ghost from "../ui/actionButton.module.css";
+  flex: none;
+  align-self: stretch;
+  min-height: 44px;
+}
+.actUndo:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.actError {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-label);
+  color: var(--warn-text);
+}
 /* A learn card (#2729): the Commander's own words it keeps, quoted as said. */
 .learnQuote {
   margin: 0 0 var(--sp-2);

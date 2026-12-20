@@ -578,6 +578,21 @@ def _accounts_without_a_pick_stay_on_the_default_login(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _authority_default_stays_advanced(request, monkeypatch):
+    """#2768: an install with no Authority block reads console mode (N7, approved on #2494 in
+    164571): every staged card acts at once. The HQ suites were written against the Advanced
+    default (Ask first: a card waits for the Commander's tap) and assert exactly that by the
+    hundred, so by default an absent block still reads Advanced here. The suites about the
+    shipped default (`pytest.mark.shipped_authority`) run it as shipped; a test that wants
+    console writes the mode itself."""
+    if request.node.get_closest_marker("shipped_authority") is not None:
+        return
+    from agent_sessions import hq_authority
+
+    monkeypatch.setattr(hq_authority, "DEFAULT_MODE", hq_authority.ADVANCED)
+
+
+@pytest.fixture(autouse=True)
 def _real_store_tripwire():
     """Fail the test that touched a real store, even if the app swallowed the exception."""
     st = _state()

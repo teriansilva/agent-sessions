@@ -1389,6 +1389,14 @@ export interface AskOperationCard {
   /** HQ ran it itself under the Commander's Authority setting (#2390), instead of waiting for a
    *  tap. Absent on a card the Commander decided. */
   decided_by?: "hq";
+  /** #2768: a done act with an exact inverse; its one line offers Undo (the Commander's tap). */
+  can_undo?: boolean;
+  /** #2768: this act was undone (its inverse ran or is running). */
+  undone?: boolean;
+  /** #2768: the inverse an Undo ran; shown as one line too. */
+  undo_of?: boolean;
+  /** #2768: HQ ran it in console mode (or it is an Undo): drawn as one line, not a card. */
+  line?: boolean;
   /** A learn card (#2729): the Commander's own words it keeps, verbatim. */
   quote?: string;
   /** A settled learn card (#2729): the notebook and note, for Open in Memory, and the turn the
@@ -1574,6 +1582,10 @@ export type AskOperationDecision = Pick<
   | "team_revision"
   | "forge_warning"
   | "decided_by"
+  | "can_undo"
+  | "undone"
+  | "undo_of"
+  | "line"
 >;
 
 /** A message HQ proposes through a messenger connector (#1833): the exact text a tap sends.

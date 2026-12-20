@@ -145,6 +145,9 @@ markers = [
     # #2499: a new session with no account picked is refused. Tests not about accounts keep the
     # pre-#2499 default login (tests/conftest.py); the account suites carry this marker.
     "real_accounts: the account store's no-pick refusal runs unpatched (#2499)",
+    # #2768: an absent Authority block reads console (N7). Tests not about that default keep
+    # the Advanced default (tests/conftest.py); the default's own tests carry this marker.
+    "shipped_authority: the shipped Authority default (console mode) runs unpatched (#2768)",
 ]
 
 [tool.ruff]
