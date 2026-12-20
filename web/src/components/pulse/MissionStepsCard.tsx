@@ -187,9 +187,6 @@ function BudgetMeter({
   );
 }
 
-/** Show flow / Hide flow, remembered for the visit only (memory, never stored). */
-let flowShown = true;
-
 type Pending =
   | { kind: "stop"; step: MissionStep; run: StepRun }
   | {
@@ -222,7 +219,9 @@ export function MissionStepsCard({
   const [interrupt, setInterrupt] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const label = useId();
-  const [flow, setFlow] = useState(flowShown);
+  // Show flow / Hide flow lives with this card: shown again on every visit and for every
+  // mission (the console keys the card by mission). Never stored.
+  const [flow, setFlow] = useState(true);
   // A node's tap: the step's row, scrolled into view and focused. Nothing else.
   const toRow = useCallback(
     (stepId: string) => {
@@ -324,10 +323,7 @@ export function MissionStepsCard({
             className={`${action.ghost} ${styles.btn} ${styles.flowToggle}`}
             aria-expanded={flow}
             data-testid="flow-toggle"
-            onClick={() => {
-              flowShown = !flow;
-              setFlow(!flow);
-            }}
+            onClick={() => setFlow(!flow)}
           >
             {flow ? "Hide flow" : "Show flow"}
           </button>

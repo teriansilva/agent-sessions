@@ -228,6 +228,28 @@ test("two steps: the flow is shown, and Hide flow / Show flow turns it off and o
   expect(screen.getByTestId("mission-flow")).toBeTruthy();
 });
 
+test("a hidden flow is shown again when the page is opened again", async () => {
+  vi.mocked(api.missionSteps).mockResolvedValue(
+    board([step("o1.a"), step("o1.b", ["o1.a"])]),
+  );
+  const first = render(
+    <MemoryRouter>
+      <MissionStepsCard missionId="msn_flow" />
+    </MemoryRouter>,
+  );
+  await screen.findByTestId("mission-flow");
+  await userEvent.click(screen.getByRole("button", { name: "Hide flow" }));
+  expect(screen.queryByTestId("mission-flow")).toBeNull();
+  first.unmount();
+  render(
+    <MemoryRouter>
+      <MissionStepsCard missionId="msn_other" />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByTestId("mission-flow")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Hide flow" })).toBeTruthy();
+});
+
 test("a poll that changes only states moves nothing", () => {
   const before = STATES.map((s) => ({ ...s, derived: "waiting", runs: [] }));
   const picture = () =>
