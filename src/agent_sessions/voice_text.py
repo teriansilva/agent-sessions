@@ -716,6 +716,29 @@ def broader_grant(said: str) -> bool:
     return bool(_BROADER_ANY.search(folded))
 
 
+#: "Always allow" said explicitly (#2767 P4, N4): one of these…
+_ALWAYS_WORDS = frozenset({"always", "immer", "dauerhaft", "stets"})
+#: …and nothing but these besides: allow words and fillers, English and German.
+_ALWAYS_REST = frozenset({"allow", "allowed", "it", "that", "this", "one", "yes", "yeah", "ok",
+                          "okay", "please", "erlauben", "erlaube", "erlaubt", "zulassen", "ja",
+                          "bitte", "das", "es", "fur"})  # fmt: skip
+
+
+def is_always_allow(said: str) -> bool:
+    """The caller said, in so many words, to allow it ALWAYS (#2767 P4, the Commander's N4 on
+    #2494): "always allow", "allow it always", "yes, always", "immer erlauben", "für immer". The
+    WHOLE utterance, never a model: no question, no negation, no other scope ("for this
+    session", "everything", "don't ask again" are not this)."""
+    if "?" in said:
+        return False
+    folded = re.sub(r"[^a-z0-9 ]", " ", said.lower().translate(_FOLD)).split()
+    if not folded or len(folded) > AFFIRM_MAX_WORDS:
+        return False
+    return any(w in _ALWAYS_WORDS for w in folded) and all(
+        w in _ALWAYS_WORDS or w in _ALWAYS_REST for w in folded
+    )
+
+
 def is_skip(said: str) -> bool:
     """ "Skip" / "next": move on to the next item, leaving this one on the screen."""
     raw, words = _words(said)
@@ -736,8 +759,9 @@ AFFIRM_MAX_WORDS = 8
 def is_affirmative(said: str) -> bool:
     """A bare yes, matched on the WHOLE utterance, never by a model (#2455): "yes", "okay, start
     it", "okay okay okay started", "go ahead". No question, no negation, nothing else: "not yet",
-    "don't start it" and "what does it do?" are not. It only ever brings a card's read-back back
-    (`voice_calls.Call._reoffer`); it never settles anything."""
+    "don't start it" and "what does it do?" are not. It brings a card's read-back back
+    (`voice_calls.Call._reoffer`), and it answers only a card whose read-back had played to the
+    end before the yes began (#2767 P4)."""
     raw, words = _words(said)
     if not words or "?" in raw or len(words) > AFFIRM_MAX_WORDS:
         return False
@@ -870,6 +894,9 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "ask.folder": "Which folder: {options}",
         "lead.picked": "In {folder}.",
         "ask.allow_once": "Should I allow it, just this once?",
+        "ask.allow_always": "Should I allow it, just this once? Or say always allow, and I'll "
+        "{grant}.",
+        "reply.always_how": "Say allow for just this once, or always allow for from now on.",
         "ask.refuse_only": "I can only refuse that one by voice. Should I?",
         "ask.send_answer": "Want me to send that answer?",
         "ask.menu": "Which one: {options}",
@@ -979,6 +1006,9 @@ CALL_LINES: dict[str, dict[str, str]] = {
         "ask.folder": "Welcher Ordner: {options}",
         "lead.picked": "In {folder}.",
         "ask.allow_once": "Soll ich das erlauben, nur dieses eine Mal?",
+        "ask.allow_always": "Soll ich das erlauben, nur dieses eine Mal? Oder sag immer erlauben, "
+        "dann gilt ab jetzt: {grant}.",
+        "reply.always_how": "Sag erlauben für nur dieses Mal, oder immer erlauben für ab jetzt.",
         "ask.refuse_only": "Das kann ich per Stimme nur ablehnen. Soll ich?",
         "ask.send_answer": "Soll ich die Antwort abschicken?",
         "ask.menu": "Welche: {options}",

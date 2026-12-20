@@ -139,7 +139,7 @@ RECORD_TYPES = frozenset(
     {
         "conversation", "user", "assistant", "tool", "status", "question", "proposal", "update",
         "steps_more", "screen", "interjection", "heard", "heard_link", "said", "counts",
-        "summary", "subagent", "batch",
+        "summary", "subagent", "batch", "learned",
     }
 )  # fmt: skip
 
@@ -438,6 +438,105 @@ def _key_list(values: object, *, missions_: bool = False) -> list[str]:
     return out
 
 
+def _admit_descriptors(atts: object, text: Callable[[object, int], str]) -> list[dict]:
+    """Files shared with a question (#1707): descriptors only — the bytes never enter the JSONL.
+    An id is a server-made UUID hex, the name stored text, the kind one of three."""
+    if not isinstance(atts, list) or len(atts) > ATTACHMENTS_MAX:
+        raise ValueError("malformed attachments")
+    admitted: list[dict] = []
+    for a in atts:
+        if not isinstance(a, dict):
+            raise ValueError("malformed attachment")
+        aid = a.get("id")
+        if not (isinstance(aid, str) and _AID_RE.match(aid)):
+            raise ValueError("malformed attachment id")
+        kind = a.get("kind")
+        if kind not in ATTACHMENT_KINDS:
+            raise ValueError("unknown attachment kind")
+        size = a.get("size")
+        if not (
+            isinstance(size, int) and not isinstance(size, bool) and 0 < size <= 10 * 1024 * 1024
+        ):
+            raise ValueError("malformed attachment size")
+        if "secret" in a and type(a["secret"]) is not bool:
+            raise ValueError("malformed attachment secret flag")
+        admitted.append(
+            {
+                "id": aid,
+                "name": text(a.get("name"), 200),
+                "kind": kind,
+                "size": size,
+                # #1786: shared as a secret — its bytes never reach a model.
+                **({"secret": True} if a.get("secret") is True else {}),
+            }
+        )
+    return admitted
+
+
+#: A routing question (#2728): the project ids it offered, and how its answer is recorded.
+_PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+
+def valid_route_project_id(pid: object) -> bool:
+    return isinstance(pid, str) and _PROJECT_ID_RE.match(pid) is not None
+
+
+_COLOR_RE = re.compile(r"^(#[0-9a-f]{3}|#[0-9a-f]{6})?$")
+ROUTE_ABOUT_MAX = 60
+ROUTE_PROJECTS_MAX = 3
+ROUTE_DROPPED_MAX = ATTACHMENTS_MAX
+
+
+def _admit_question_route(route: object, text: Callable[[object, int], str]) -> dict:
+    """What HQ's routing question (`hq_routing.ask_where`) offered: the topic, 1–3 projects
+    (id, name, colour) in option order, and the ids of the files that go with the answer."""
+    if not isinstance(route, dict):
+        raise ValueError("malformed route")
+    projects_ = route.get("projects")
+    if not isinstance(projects_, list) or not 1 <= len(projects_) <= ROUTE_PROJECTS_MAX:
+        raise ValueError("malformed route projects")
+    rows: list[dict] = []
+    for p in projects_:
+        if not isinstance(p, dict) or not (
+            isinstance(p.get("id"), str) and _PROJECT_ID_RE.match(p["id"])
+        ):
+            raise ValueError("malformed route project")
+        color = p.get("color") or ""
+        if not (isinstance(color, str) and _COLOR_RE.match(color)):
+            raise ValueError("malformed route project colour")
+        rows.append({"id": p["id"], "name": text(p.get("name"), OPTION_MAX), "color": color})
+    files = route.get("files") or []
+    if not isinstance(files, list) or len(files) > ATTACHMENTS_MAX:
+        raise ValueError("malformed route files")
+    if not all(isinstance(f, str) and _AID_RE.match(f) for f in files):
+        raise ValueError("malformed route file id")
+    return {
+        "about": text(route.get("about"), ROUTE_ABOUT_MAX),
+        "projects": rows,
+        "files": list(dict.fromkeys(files)),
+    }
+
+
+def _admit_answer_route(route: object, text: Callable[[object, int], str]) -> dict:
+    """How the Commander answered a routing question: the project picked (or none), whether they
+    asked to remember its topic (the request: what was remembered is the turn's ``learned``
+    record, written after this one is durable), and the names of files that could no longer go
+    along."""
+    if not isinstance(route, dict):
+        raise ValueError("malformed route answer")
+    pid = route.get("project")
+    if pid is not None and not (isinstance(pid, str) and _PROJECT_ID_RE.match(pid)):
+        raise ValueError("malformed route answer project")
+    dropped = route.get("dropped") or []
+    if not isinstance(dropped, list) or len(dropped) > ROUTE_DROPPED_MAX:
+        raise ValueError("malformed route answer files")
+    return {
+        "project": pid,
+        "remember": route.get("remember") is True and pid is not None,
+        "dropped": [text(d, 200) for d in dropped],
+    }
+
+
 def _admit(rec: dict, secrets: list[str]) -> dict:
     """The record as it may be written, or ValueError for a record no caller should produce."""
     kind = rec.get("type")
@@ -512,38 +611,16 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
         # JSONL. An id is a server-made UUID hex, the name stored text, the kind one of three.
         atts = rec.get("attachments")
         if atts is not None:
-            if not isinstance(atts, list) or len(atts) > ATTACHMENTS_MAX:
-                raise ValueError("malformed attachments")
-            admitted: list[dict] = []
-            for a in atts:
-                if not isinstance(a, dict):
-                    raise ValueError("malformed attachment")
-                aid = a.get("id")
-                if not (isinstance(aid, str) and _AID_RE.match(aid)):
-                    raise ValueError("malformed attachment id")
-                kind = a.get("kind")
-                if kind not in ATTACHMENT_KINDS:
-                    raise ValueError("unknown attachment kind")
-                size = a.get("size")
-                if not (
-                    isinstance(size, int)
-                    and not isinstance(size, bool)
-                    and 0 < size <= 10 * 1024 * 1024
-                ):
-                    raise ValueError("malformed attachment size")
-                if "secret" in a and type(a["secret"]) is not bool:
-                    raise ValueError("malformed attachment secret flag")
-                admitted.append(
-                    {
-                        "id": aid,
-                        "name": text(a.get("name"), 200),
-                        "kind": kind,
-                        "size": size,
-                        # #1786: shared as a secret — its bytes never reach a model.
-                        **({"secret": True} if a.get("secret") is True else {}),
-                    }
-                )
-            out["attachments"] = admitted
+            out["attachments"] = _admit_descriptors(atts, text)
+        # The files a routing question carried into its answer (#2728): descriptors of blobs an
+        # earlier turn of this conversation claimed, never claimed again (`claimed_ids` reads
+        # only `attachments`).
+        carried = rec.get("carried")
+        if carried is not None:
+            out["carried"] = _admit_descriptors(carried, text)
+        route = rec.get("route")
+        if route is not None:
+            out["route"] = _admit_answer_route(route, text)
     elif kind == "question":
         out["turn_id"] = _turn_id(rec)
         qid = rec.get("question_id")
@@ -556,6 +633,9 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
             raise ValueError("malformed question options")
         out["options"] = [text(o, OPTION_MAX) for o in options]
         out["allow_text"] = rec.get("allow_text") is True
+        route = rec.get("route")
+        if route is not None:
+            out["route"] = _admit_question_route(route, text)
     elif kind == "proposal":
         out["turn_id"] = _turn_id(rec)
         aid, key, pkind = rec.get("action_id"), rec.get("key"), rec.get("kind")
@@ -642,6 +722,13 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
             out["title"] = text(rec.get("title"), TITLE_MAX)
             out["agent"] = text(rec.get("agent"), TITLE_MAX)
             out["text"] = text(rec.get("text"), BRIEF_MAX)
+    elif kind == "learned":
+        # #2728: what a routing answer's Remember did, appended once the answer is durable
+        # (`hq_routing.settle_remember`). A bool; the topic and project are the answer's own.
+        out["turn_id"] = _turn_id(rec)
+        if not isinstance(rec.get("remembered"), bool):
+            raise ValueError("malformed learned record")
+        out["remembered"] = rec["remembered"]
     elif kind == "status":
         out["turn_id"] = _turn_id(rec)
         status = rec.get("status")

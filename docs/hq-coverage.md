@@ -88,6 +88,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Rename / colour a project | PATCH /api/projects/{pid} | P1 W |
 | Project launch defaults (agent, model, effort) | PATCH /api/projects/{pid} `launch_defaults` | P2 W |
 | Project launch default **bypass on** | PATCH … `launch_defaults.bypass=true` | **never** (widens permission); turning it off is P2 W |
+| What HQ sends here (#2728): a project's own description and the topics learned from the Commander's routing answers; forget one | PATCH /api/projects/{pid} `handles`, `forget_learned` | read: have (`list_projects.handles`, `route_options`); write: **never** (what routes work to a project is the Commander's own, refused in-process; HQ asks with `ask_where` in plain words and only the Commander's own written answer, matched by the server, writes a learned topic) |
 | Adopt / release a folder; set default folder | PATCH … `folders`, `default_folder` | P1 W (folder on the card) |
 | Default project for new sessions | POST /api/prefs `default_project_id` | P1 W |
 | Archive / unarchive a project (+ members), retry failed members | POST /api/projects/{pid}/archive, …/unarchive | P1 W (partly done) |
@@ -155,6 +156,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Sessions can report to HQ (#1882) | POST /api/prefs `hq_reports` | P2 W off only (turning it on gives new launches a capability: never) |
 | HQ's Authority (#2390): presets, Ask / Act per class | GET/PUT /api/hq/authority | **never** (locked: HQ never changes its own authority, in either direction) |
 | What HQ did on its own (#2390) | GET /api/hq/acts | have (`list_acts`) |
+| HQ's backstops (#2740): Stop and Resume, the runaway pause's limits, the Ask me before list | GET/PUT /api/hq/safeguards, POST /api/hq/stop, /api/hq/resume | **never** (locked: HQ never changes its own backstops, stops or resumes itself; every write refuses in-process calls); reads n/a |
 | HQ on its own (#2726): the switch, the optional stricter row and digest; standing instructions | GET/PUT /api/hq/initiative, POST /api/hq/initiative/pause, POST /api/hq/instructions, PUT/DELETE /api/hq/instructions/{iid} | **never** (locked: HQ never writes what it may do on its own; every write refuses in-process calls); reads n/a |
 | Question routing (#2028): on/off, model, thinking | POST /api/prefs `hq_route` | P2 W (the model from the endpoint's own list, as `ai_review.model`) |
 | Typed HQ turns and mission conversations (#2040): model, thinking | POST /api/prefs `hq_models` | P2 W (the model from the endpoint's own list, as `ai_review.model`; no new authority) |
@@ -264,7 +266,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Memory: projects, notes, inbox, quarantine; export | GET /api/memory*, …/export | P3 R |
 | Memory: bounded on-demand notebook discovery, indexed search and current note read | shared Memory service | **have** (#2036: current-turn refs; no startup preload) |
 | HQ memory: explicit remember and confirmable correction / forget | common admission; existing cards | **have** (#2036; HQ scope only, no operational authority) |
-| Learn from a correction: keep the Commander's own words as a standing rule (HQ notebook, type `rule`) or a note (HQ or a project's notebook) | POST /api/memory/{pid}/notes | **have** (#2729, `learn_from_correction`, `learn.rule` / `learn.note`, *starts*; the standing rules ride with every turn HQ sends a native API session) |
+| Learn from a correction: keep the Commander's own words as a standing rule (HQ notebook, type `rule`) or a note (HQ or a project's notebook) | POST /api/memory/{pid}/notes | **have** (#2729, `learn_from_correction`, `learn.rule` / `learn.note`, *starts*, saved at once in every mode (`ALWAYS_ACTS`), one line with Undo; the standing rules ride with every turn HQ sends a native API session) |
 | Memory capture and embedding connection, test and key | /api/memory/_hq/capture; /api/memory-search/settings and …/test | **never** (operator changes consent and outbound destination) |
 | Memory: on/off, edit / delete note, clear all, quarantine rewrite / delete, import preview and import, ingest | PUT/PATCH/DELETE/POST /api/memory/{pid}/* | P3 W (clear is destructive) |
 | Playbooks: list, detail, authoring schema | GET /api/playbooks, /api/playbooks/{pid}, …/authoring/schema | have (`list_playbooks`, `playbook_detail`, `playbook_schema`, #1611) |
@@ -443,6 +445,10 @@ GET    /api/ask/unread                                                          
 GET    /api/hq/acts                                                               have  # list_acts: what HQ ran itself (#2390)
 GET    /api/hq/authority                                                          n/a  # HQ itself: its Authority setting, read server-side at the write boundary (#2390)
 PUT    /api/hq/authority                                                          never  # locked: HQ never changes its own authority; the route refuses in-process calls (#2390)
+GET    /api/hq/safeguards                                                         n/a  # HQ itself: its backstops, read server-side at every act and turn (#2740)
+PUT    /api/hq/safeguards                                                         never  # locked: HQ never changes its own limits or Ask me before list; refuses in-process calls (#2740)
+POST   /api/hq/stop                                                               never  # locked: the Commander's Stop; refuses in-process calls (#2740)
+POST   /api/hq/resume                                                             never  # locked: HQ never resumes itself; refuses in-process calls (#2740)
 GET    /api/hq/initiative                                                         n/a  # HQ itself: on its own, read server-side (#2726)
 PUT    /api/hq/initiative                                                         never  # locked: HQ never changes what it may do on its own; refuses in-process calls (#2726)
 POST   /api/hq/initiative/pause                                                   never  # the Commander's Pause now; refuses in-process calls (#2726)

@@ -65,11 +65,15 @@ class Act:
 
     def admits(self, row: dict, facts: dict | None = None) -> str:
         """Empty when the entry's EFFECTIVE class (derived now, from ``facts`` when given) may
-        act now, else why not. Blocking but cheap: it sits right before an effect, no await."""
-        from . import hq_authority
+        act now, else why not: the grant (#2390), then the pause (#2740: HQ's own act while it
+        is paused). Blocking but cheap: it sits right before an effect, no await."""
+        from . import hq_authority, hq_safeguards
 
         klass = hq_authority.effective_class(row, facts)
-        return self.grant.admits(klass, bool(self.record.get("tainted")))  # type: ignore[attr-defined]
+        # A learn entry (#2729, `ALWAYS_ACTS`) asks neither the setting nor D4; passed only then.
+        always = {"always": True} if hq_authority.always_acts(row) else {}
+        why = self.grant.admits(klass, bool(self.record.get("tainted")), **always)  # type: ignore[attr-defined]
+        return why or hq_safeguards.admits(self.record)
 
     @property
     def revision(self) -> int:

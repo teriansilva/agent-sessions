@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from .. import (
     aitasks,
     archive,
+    asgi_call,
     assessment,
     automations_store,
     autosort,
@@ -2181,11 +2182,21 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             "folders",
             "default_folder",
             "launch_defaults",
+            "handles",
+            "forget_learned",
             "if_folders",
             "if_dir",
         }
         if unknown:
             raise HTTPException(status_code=422, detail=f"unknown fields: {sorted(unknown)}")
+        if ("handles" in payload or "forget_learned" in payload) and asgi_call.in_process(
+            request.scope
+        ):
+            # What HQ sends here (#2728) is the Commander's alone: HQ never changes what routes
+            # work to a project, so no catalog entry can reach these fields.
+            raise HTTPException(
+                status_code=403, detail="what HQ sends here is changed only by the Commander"
+            )
         try:
             # OFF THE LOOP (#974): the project store's flock may be held by a plan write.
             p = await asyncio.to_thread(
@@ -2196,6 +2207,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                     folders=payload.get("folders"),
                     default_folder=payload.get("default_folder"),  # #448
                     launch_defaults=payload.get("launch_defaults"),  # #1508: a preselection only
+                    handles=payload.get("handles"),  # #2728: what HQ sends here
+                    forget_learned=payload.get("forget_learned"),
                     # #1559: a precondition, checked under the store's lock — a caller that read
                     # the folders and builds a whole new list gets 409, never a lost update.
                     expect_folders=payload.get("if_folders"),

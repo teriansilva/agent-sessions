@@ -576,6 +576,12 @@ from Word, Excel or a spreadsheet pastes as text, not as a picture of it.
   file, and **nothing** is started or sent. A batch is never handed over half. A message that
   carries files counts as untrusted input, so under your Authority setting HQ asks first. It acts
   at once only where you let it act after untrusted input.
+- **Without naming a project** (#2728). Send the files and say nothing about where they go: HQ
+  picks the project from what each project says it handles (**What HQ sends here** on the
+  project's General tab, see [Projects](/guide/projects#what-hq-sends-here)). It passes on only
+  what clearly fits. When it can't tell, it asks you once in plain words, naming the projects.
+  Write back which one ("the rental house"): the files go along with your answer, and HQ won't
+  ask about that kind of item again.
 
 ## HQ contacts
 
@@ -833,7 +839,8 @@ arrive as HQ attachments.
   still waits for you in BattleLab is named in the answer with its real data and decided there,
   never from the chat; `yes` in the chat is just a message to HQ.
 - **`stop`** stops HQ's running work at once, and sets aside your messages from before it that
-  HQ hadn't started on. `/new` starts a new HQ conversation.
+  HQ hadn't started on. Like **Stop HQ** in Settings, it also pauses the work HQ starts itself
+  until you resume it ([Safeguards](#safeguards)); your own messages still get answers. `/new` starts a new HQ conversation.
 - A message that arrives more than 10 minutes late (BattleLab was down) is not run; the chat says
   so. An answer is never sent twice: if BattleLab can't tell whether it arrived, it isn't resent.
 
@@ -897,6 +904,40 @@ turn itself only from a **standing instruction** you wrote there, never from any
 In this version HQ keeps the switch, the row and your instructions but doesn't start turns on its
 own yet; the section says so. A later update adds the triggers, the conversations marked
 *started by HQ* and what HQ tells you about them.
+
+### Stop, the runaway pause and Ask me before {#safeguards}
+
+Settings → AI → **HQ** → Safeguards holds the backstops for HQ's own work: the turns it starts
+itself. None of them adds a card or a confirm step. What you type, say on a call or write in your
+Telegram chat with HQ is never counted and never paused.
+
+- **Stop HQ** ends everything HQ is doing right now: every running turn and command, and every
+  queued question. It also pauses HQ's own work until you tap **Resume**. Your own questions still
+  get answers while it's paused. Something already happening when you tap it (a message being
+  sent, a file being written) finishes; nothing new starts. Sessions HQ started keep running:
+  stop those from their own pane. If the pause can't be saved (a full disk, say), the running
+  work is still stopped and the page tells you the pause wasn't saved. Writing just **stop** in
+  your Telegram chat with HQ does the same.
+- **The runaway pause.** If HQ's own work loops or spikes, HQ pauses itself and sends you **one**
+  notification saying why. While paused, HQ's own work does nothing and tells you so in words.
+  **Resume** starts the counts over. Each limit is a number you can change; 0 turns that limit
+  off.
+
+| Limit | Default | Counts, on HQ's own work only |
+|---|---|---|
+| Turns it starts itself an hour | 10 | turns HQ starts from your standing instructions (over it, HQ holds the next one and says so, without pausing) |
+| Messages an hour | 20 | messages HQ sends |
+| Sessions an hour | 10 | sessions HQ starts or sends to |
+| Acts in 10 minutes | 30 | everything HQ does |
+| The same act in an hour | 3 | the same action with the same content |
+| Model calls a day | 400 | HQ's requests to your AI endpoint |
+
+- **Ask me before …** is a list of things HQ checks with you first, for example "sending to people
+  outside" or "deleting files". It's empty by default. Before a listed step, HQ asks you one short
+  question in plain words, in the conversation, on the call or in the messenger, and goes on with
+  your answer. Everything else it just does. An item can't contain a password or a key.
+
+HQ can't change any of this, and can't stop or resume itself. Only you can, on this page.
 
 ## HQ token use
 

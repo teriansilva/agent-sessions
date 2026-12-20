@@ -165,12 +165,15 @@ const MEMORY_GRAPH = {
 const HQ_MEMORY_VIEW = {
   project: { id: "_hq", name: "HQ", color: "" }, specialist: null, notebooks: [], enabled: true,
   capture: { enabled: false, revision: 0, generation: 0 },
-  notes: [{ slug: "primary-sources", name: "Include primary sources", description: "Research preference", type: "decision", body: "Please include primary sources with research findings.", size: 53, created: MEMORY_AT - 1200, updated: MEMORY_AT - 600, revision: 1, session: { key: "", engine: "", kind: "", resolved: false }, links: [], source: { kind: "explicit", source: "HQ conversation", quote: "Please include primary sources with research findings." } }],
+  notes: [{ slug: "primary-sources", name: "Include primary sources", description: "Research preference", type: "decision", body: "Please include primary sources with research findings.", size: 53, created: MEMORY_AT - 1200, updated: MEMORY_AT - 600, revision: 1, session: { key: "", engine: "", kind: "", resolved: false }, links: [], source: { kind: "explicit", source: "HQ conversation", quote: "Please include primary sources with research findings." } },
+    // A standing rule (#2729): the Commander's own words, kept from a correction.
+    { slug: "be-practical", name: "Be practical", description: "", type: "rule", body: "Be practical, not legalistic.", size: 29, created: MEMORY_AT - 900, updated: MEMORY_AT - 900, revision: 1, session: { key: "", engine: "", kind: "", resolved: false }, links: [], source: { kind: "learned", source: "HQ conversation", quote: "Be practical, not legalistic." } }],
   pending: [], refused: [], quarantine: [], withheld: { notes: 0, reason: "" }, instructions: "",
   limits: { note_bytes: 4096, notes: 1000, inbox_files: 20 },
+  rules: { max: 20, chars: 600, sent: ["be-practical"], left_out: [], withheld: 0, unreadable: false },
 };
 const HQ_MEMORY_API = {
-  "/api/memory": { projects: [{ id: "_hq", name: "HQ", color: "", enabled: true, notes: 1, pending: 0, quarantined: 0, last_write: MEMORY_AT - 600 }, ...MEMORY_GRAPH["/api/memory"].projects] },
+  "/api/memory": { projects: [{ id: "_hq", name: "HQ", color: "", enabled: true, notes: 2, pending: 0, quarantined: 0, last_write: MEMORY_AT - 600 }, ...MEMORY_GRAPH["/api/memory"].projects] },
   "/api/memory/_hq": HQ_MEMORY_VIEW,
   "/api/memory/_hq/ingest": { view: HQ_MEMORY_VIEW },
 };

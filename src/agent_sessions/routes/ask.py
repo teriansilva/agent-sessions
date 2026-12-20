@@ -481,7 +481,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if why:
                 status = 404 if why == "no such mission" else 503 if "just now" in why else 422
                 return JSONResponse({"detail": why}, status_code=status)
-        return turn_id, text, answers, option, contact, attachments, mission or "", None  # type: ignore[return-value]
+        return turn_id, text, answers, option, contact, attachments, mission or "", None
 
     async def _begin(cid: str, request: Request):
         """``(task, settled view)`` or the JSONResponse that refuses the turn."""
@@ -502,6 +502,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 option=option,
                 contact=contact,
                 attachments=attachments,
+                # #2728: only the Commander's own message answers HQ's routing question and is
+                # remembered; HQ's in-process calls never are.
+                commander=not asgi_call.in_process(request.scope),
                 operator=asgi_call.Operator.from_scope(request.scope),
                 app=request.app,
                 mission=mission,

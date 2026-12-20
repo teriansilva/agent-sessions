@@ -1154,6 +1154,17 @@ export interface AskQuestionCard {
   options: string[];
   allow_text: boolean;
   answered: boolean;
+  /** HQ's routing question (#2728), asked in plain words: the projects HQ named, the topic, and
+   *  the names of the question's files that go with the Commander's written answer. */
+  route?: AskRouteQuestion;
+}
+
+export interface AskRouteQuestion {
+  about: string;
+  projects: { id: string; name: string; color?: string }[];
+  files: string[];
+  /** What the Commander's settled answer did. */
+  outcome?: { project_id: string | null; remembered: boolean; dropped: string[] };
 }
 
 /** A message Ask proposed for a session (#1443 Phase 2), with the ledger action's LIVE state —
@@ -1378,6 +1389,11 @@ export interface AskOperationCard {
   /** HQ ran it itself under the Commander's Authority setting (#2390), instead of waiting for a
    *  tap. Absent on a card the Commander decided. */
   decided_by?: "hq";
+  /** A learn card (#2729): the Commander's own words it keeps, verbatim. */
+  quote?: string;
+  /** A settled learn card (#2729): the notebook and note, for Open in Memory, and the turn the
+   *  note came from, so Undo forgets only the note this card saved. */
+  memory?: { scope: string; slug: string; rule: boolean; turn: string };
 }
 
 /** What a Library card shows of its draft (#1611): the files, the diff against what HQ read, or an
@@ -1711,6 +1727,9 @@ export interface AskConversationTurn {
   contact?: string;
   /** Files shared with the question (#1707) — their descriptors, as stored. */
   attachments?: AskAttachment[];
+  /** An answer to HQ's routing question (#2728): the files it carried on, and what it did. */
+  carried?: AskAttachment[];
+  route?: { project: string | null; remembered: boolean; dropped: string[] };
   /** What the turn asked the Commander's screen to show (#2102): each stored directive's closed
    *  fields beside the title the conversation already holds for its target. A REQUEST, never a
    *  result, and never executed when read: only a live `screen` event is. Absent from an older
@@ -2223,6 +2242,17 @@ export interface ProjectEntity {
    *  one follows the global agent defaults; a model or effort only ever sits beside the project's
    *  own engine. Only a PRESELECTION on the New session form — no launch path reads it. */
   launch_defaults?: LaunchDefaults;
+  /** What HQ sends here (#2728): the Commander's own words; "" says nothing. */
+  handles?: string;
+  /** Topics learned from the Commander's answers to HQ's routing question, newest first. */
+  learned?: LearnedRoute[];
+}
+
+/** One learned routing topic (#2728): `at` is epoch seconds. */
+export interface LearnedRoute {
+  id: string;
+  about: string;
+  at: number;
 }
 
 export interface LaunchDefaults {

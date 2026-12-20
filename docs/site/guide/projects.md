@@ -25,7 +25,7 @@ it.
 A project's own page (`/projects/<id>`) has four tabs:
 
 - **General**: name, colour, default project, default folder, the project's folders (add or
-  release one), and archive or delete.
+  release one), [what HQ sends here](#what-hq-sends-here), and archive or delete.
 - **Session defaults**: what new sessions in the project start with (see
   [Session defaults](#session-defaults)) and its artifacts default, saved together. If one of the two
   saves fails, the other stays saved, and the page says which one didn't save.
@@ -256,6 +256,34 @@ own: each project row shows its folder, and the line beside **Start session** na
 session will start in. A project with no default folder falls back to your global default folder,
 and that line says so. With neither, Start stays disabled and the line links to the project's page
 in **HQ → Projects**, where you set its folder.
+
+## What HQ sends here
+
+When you send HQ something without naming a project ("file these", a photo of a meter, a bank
+export), HQ decides where it goes. It reads one thing per project: **What HQ sends here**, on the
+project's **General** tab. Write it as you would tell a person, up to 500 characters: "Receipts,
+bank exports, meter photos and letters for the rental house."
+
+- **One clear fit**: HQ passes the work on with its files. It continues idle work it already
+  drives in that project, or starts something new there. Your Authority setting decides whether that
+  is a card you confirm or something HQ does at once (a message with files counts as untrusted
+  input, so it asks first unless you let *Starts or sends* act after untrusted input).
+- **Not sure**: HQ asks you once, in plain words in the conversation: "Is the utility contract
+  for the rental house or private papers?" It names up to three projects, and under the question
+  you see the files that go with your answer. There is nothing to tap: just write back, for
+  example "the rental house". The files go along with your answer and HQ passes them on as above.
+  HQ remembers your answer, so that kind of item goes to the project you named without asking
+  again. An answer that names none of the projects, or two of them, or says "not", remembers
+  nothing and leaves the files with HQ.
+- **No fit**: the item stays with HQ, unfiled. HQ never guesses between two projects.
+
+Under the text, **Learned from your answers** lists the topics you picked this project for when HQ
+asked, with the date. HQ sends similar items here without asking again. A topic lives on one
+project at a time: picking another project for it later moves it. **Forget** removes one, and HQ
+asks you again next time. The line under an answered question links here (**Change in project
+settings**). Only you can change either part: HQ cannot write what routes work to a
+project. HQ also never continues work you are typing in, or work a mission holds. It starts
+something new instead.
 
 ## Session defaults
 

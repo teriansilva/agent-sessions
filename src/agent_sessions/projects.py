@@ -26,6 +26,7 @@ import fcntl
 import json
 import logging
 import os
+import re
 import secrets
 import time
 from contextlib import contextmanager
@@ -79,6 +80,13 @@ class Project:
     # `model_preselection`). No unattended launch path reads it (pinned by a test), and every
     # launch still sends what the operator confirmed.
     launch_defaults: dict = field(default_factory=dict)
+    # What HQ sends here (#2728, epic #2494 P2): the Commander's own words, read by HQ's routing.
+    # Written only by the Commander (the PATCH refuses in-process requests). "" = says nothing.
+    handles: str = ""
+    # Topics learned from the Commander's answers to HQ's routing question (#2728): each
+    # ``{"id", "about", "at"}``, newest first, at most ``LEARNED_MAX``. Only an answer writes one
+    # (`learn`); the Commander removes one with ``forget_learned``.
+    learned: tuple[dict, ...] = ()
 
     def as_dict(self) -> dict:
         return {
@@ -90,6 +98,8 @@ class Project:
             "archived": self.archived,
             "created_at": self.created_at,
             "launch_defaults": dict(self.launch_defaults),
+            "handles": self.handles,
+            "learned": [dict(e) for e in self.learned],
         }
 
 
@@ -148,6 +158,77 @@ def _validate_color(color: object) -> str:
 
 
 LAUNCH_DEFAULT_KEYS = ("engine", "model", "effort", "bypass")
+
+#: What HQ sends here (#2728): the longest declaration, and the learned topics kept per project.
+HANDLES_MAX = 500
+LEARNED_MAX = 12
+ABOUT_MAX = 60
+_LEARNED_ID = re.compile(r"lr-[0-9a-f]{12}")
+#: The learn log (#2728): which routing answers were applied and which topics the Commander forgot,
+#: kept apart from the removable, capped ``learned`` entries so that settling an answer again can
+#: neither apply it twice nor bring back a topic forgotten since. Each list keeps the newest
+#: ``LEARN_LOG_MAX``; ``floor`` is the newest time ever dropped from either, and an unknown answer
+#: at or before it is refused (it can no longer be told apart from one already applied).
+LEARN_LOG_KEY = "learn_log"
+LEARN_LOG_MAX = 256
+_ANSWER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64}$")
+#: What :func:`learn` did with an answer.
+LEARNED, ALREADY, SUPERSEDED, UNKNOWN = "learned", "already", "superseded", "unknown"
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def validate_handles(raw: object) -> str:
+    """The declaration as stored: whitespace runs folded to one space, trimmed, at most
+    :data:`HANDLES_MAX` characters. Control characters (other than whitespace) are refused,
+    never stripped: the Commander sees exactly what HQ reads."""
+    if not isinstance(raw, str):
+        raise ProjectError("handles must be a string", status=422)
+    if _CONTROL.search(raw):
+        raise ProjectError("handles must be plain text", status=422)
+    text = " ".join(raw.split())
+    if len(text) > HANDLES_MAX:
+        raise ProjectError(f"handles is longer than {HANDLES_MAX} characters", status=422)
+    return text
+
+
+def validate_about(raw: object) -> str:
+    """A learned topic: one line of 1–:data:`ABOUT_MAX` characters, whitespace folded."""
+    if not isinstance(raw, str) or _CONTROL.search(raw):
+        raise ProjectError("the topic must be plain text", status=422)
+    text = " ".join(raw.split())
+    if not text or len(text) > ABOUT_MAX:
+        raise ProjectError(f"the topic must be 1–{ABOUT_MAX} characters", status=422)
+    return text
+
+
+def _coerce_handles(raw: object) -> str:
+    """Read-path: a hand-edited or damaged value degrades to "" (says nothing), never a 500."""
+    try:
+        return validate_handles(raw) if raw is not None else ""
+    except ProjectError:
+        return ""
+
+
+def _coerce_learned(raw: object) -> tuple[dict, ...]:
+    """Read-path: only well-formed entries, newest first, at most :data:`LEARNED_MAX`."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for e in raw if isinstance(raw, list) else []:
+        if not isinstance(e, dict) or not isinstance(e.get("id"), str):
+            continue
+        if not _LEARNED_ID.fullmatch(e["id"]) or e["id"] in seen:
+            continue
+        try:
+            about = validate_about(e.get("about"))
+        except ProjectError:
+            continue
+        at = e.get("at")
+        if not isinstance(at, int | float) or isinstance(at, bool):
+            at = 0.0
+        seen.add(e["id"])
+        out.append({"id": e["id"], "about": about, "at": float(at)})
+    out.sort(key=lambda e: -e["at"])
+    return tuple(out[:LEARNED_MAX])
 
 
 def bypass_preselection(project: Project) -> bool | None:
@@ -343,6 +424,8 @@ def _from_raw(pid: str, raw: dict) -> Project:
         folders=folders,
         default_folder=default_folder,
         launch_defaults=_coerce_launch_defaults(raw.get("launch_defaults")),
+        handles=_coerce_handles(raw.get("handles")),
+        learned=_coerce_learned(raw.get("learned")),
         archived=bool(raw.get("archived", False)),
         created_at=(
             float(raw["created_at"])
@@ -578,6 +661,8 @@ def update(
     default_folder: object = None,
     archived: object = None,
     launch_defaults: object = None,
+    handles: object = None,
+    forget_learned: object = None,
     expect_folders: object = None,
     expect_dir: object = None,
     path: Path | None = None,
@@ -594,6 +679,11 @@ def update(
     ``folders`` patch that would drop the project's current explicit default folder is rejected
     unless the same request sets a new default (the default must always be one of the folders)."""
     path = path or _default_path()
+    handles_v = validate_handles(handles) if handles is not None else None
+    if forget_learned is not None and not (
+        isinstance(forget_learned, str) and _LEARNED_ID.fullmatch(forget_learned)
+    ):
+        raise ProjectError("forget_learned must be a learned topic's id", status=422)
     launch_v: dict | None = None
     if launch_defaults is not None:
         # Before the lock: it may ask an API client for its models (#1508). The stored engine is
@@ -689,9 +779,146 @@ def update(
                 raw["launch_defaults"] = launch_v
             else:
                 raw.pop("launch_defaults", None)
+        if handles_v is not None:
+            if handles_v:
+                raw["handles"] = handles_v
+            else:
+                raw.pop("handles", None)
+        if forget_learned is not None:
+            # Removing an entry that is already gone changes nothing: a repeated Forget is fine.
+            learned = _coerce_learned(raw.get("learned"))
+            kept = [e for e in learned if e["id"] != forget_learned]
+            for gone in (e for e in learned if e["id"] == forget_learned):
+                # Logged (#2728), so an answer older than this Forget never brings it back.
+                log = _learn_log(data)
+                _log_add(log, "forgets", {"about": gone["about"].casefold(), "at": time.time()})
+                data[LEARN_LOG_KEY] = log
+            if kept:
+                raw["learned"] = kept
+            else:
+                raw.pop("learned", None)
         data["projects"][pid] = raw
         _rewrite_in_place(fh, data)
         return _from_raw(pid, raw)
+
+
+def _learn_log(data: dict) -> dict:
+    """The store's learn log, read strictly enough to trust and never raising: a damaged entry is
+    dropped and raises the floor to now, so nothing older is applied on a guess."""
+    raw = data.get(LEARN_LOG_KEY)
+    raw = raw if isinstance(raw, dict) else {}
+    floor = raw.get("floor")
+    floor = float(floor) if isinstance(floor, int | float) and not isinstance(floor, bool) else 0.0
+    damaged = LEARN_LOG_KEY in data and not isinstance(data.get(LEARN_LOG_KEY), dict)
+
+    def entries(name: str, key: str, check) -> list[dict]:
+        nonlocal damaged
+        out = []
+        items = raw.get(name, [])
+        if not isinstance(items, list):
+            damaged = True
+            items = []
+        for e in items:
+            at = e.get("at") if isinstance(e, dict) else None
+            if not (isinstance(at, int | float) and not isinstance(at, bool)) or not check(
+                e.get(key)
+            ):
+                damaged = True
+                continue
+            out.append({key: e[key], "at": float(at)})
+        return out
+
+    log = {
+        "answers": entries("answers", "id", lambda v: isinstance(v, str) and _ANSWER_ID.match(v)),
+        "forgets": entries(
+            "forgets", "about", lambda v: isinstance(v, str) and 0 < len(v) <= ABOUT_MAX
+        ),
+        "floor": floor,
+    }
+    if damaged:
+        log["floor"] = max(floor, time.time())
+    return log
+
+
+def _log_add(log: dict, name: str, entry: dict) -> None:
+    """Add one entry, keeping the newest ``LEARN_LOG_MAX``; what drops raises the floor."""
+    items = sorted([*log[name], entry], key=lambda e: -e["at"])
+    for gone in items[LEARN_LOG_MAX:]:
+        log["floor"] = max(log["floor"], gone["at"])
+    log[name] = items[:LEARN_LOG_MAX]
+
+
+def learn(
+    pid: str,
+    about: object,
+    *,
+    answer_id: str,
+    at: float | None = None,
+    path: Path | None = None,
+) -> str:
+    """Remember that the Commander picked ``pid`` for items like ``about`` (#2728): the one writer
+    of ``learned``, called only once the Commander's answer to HQ's routing question is durable.
+
+    ``answer_id`` (``<conversation>:<turn>``) names the answer and ``at`` is its own time (default
+    now). The answer is recorded in the store's learn log in the same write as its effect, so it
+    is applied at most once: settled again, it returns :data:`ALREADY` and changes nothing, even
+    after a Forget. The newest event wins: an answer older than the topic's entry on any project,
+    or than a Forget of the topic, changes nothing (:data:`SUPERSEDED`). An unknown answer at or
+    before the log's floor is refused (:data:`UNKNOWN`, nothing written). Otherwise the topic is
+    removed from any other project and an existing entry here moves to the top with its id kept
+    (:data:`LEARNED`). At most :data:`LEARNED_MAX` per project; the oldest drops. An unknown or
+    archived project is refused (nothing written)."""
+    about_v = validate_about(about)
+    if not (isinstance(answer_id, str) and _ANSWER_ID.match(answer_id)):
+        raise ValueError("malformed answer id")
+    key = about_v.casefold()
+    path = path or _default_path()
+    with _exclusive(path) as fh:
+        data = _read_locked(fh)
+        log = _learn_log(data)
+        if any(e["id"] == answer_id for e in log["answers"]):
+            return ALREADY
+        now = time.time() if at is None else float(at)
+        if now <= log["floor"]:
+            return UNKNOWN
+        raw = data["projects"].get(pid)
+        if not isinstance(raw, dict):
+            raise ProjectError("that project no longer exists", status=404)
+        if raw.get("archived"):
+            raise ProjectError("that project is archived", status=409)
+        newer = any(e["about"] == key and e["at"] >= now for e in log["forgets"]) or any(
+            e["about"].casefold() == key and e["at"] > now
+            for other in data["projects"].values()
+            if isinstance(other, dict)
+            for e in _coerce_learned(other.get("learned"))
+        )
+        _log_add(log, "answers", {"id": answer_id, "at": now})
+        data[LEARN_LOG_KEY] = log
+        if newer:
+            _rewrite_in_place(fh, data)
+            return SUPERSEDED
+        for other_id, other in data["projects"].items():
+            if other_id == pid or not isinstance(other, dict) or "learned" not in other:
+                continue
+            kept = [
+                e for e in _coerce_learned(other.get("learned")) if e["about"].casefold() != key
+            ]
+            if kept:
+                other["learned"] = kept
+            else:
+                other.pop("learned", None)
+        mine = list(_coerce_learned(raw.get("learned")))
+        same = next((e for e in mine if e["about"].casefold() == key), None)
+        entry = {
+            "id": same["id"] if same else f"lr-{secrets.token_hex(6)}",
+            "about": about_v,
+            "at": now,
+        }
+        mine = [entry, *(e for e in mine if e is not same)][:LEARNED_MAX]
+        raw["learned"] = mine
+        data["projects"][pid] = raw
+        _rewrite_in_place(fh, data)
+        return LEARNED
 
 
 def _deployed_destination(pid: str) -> str | None:

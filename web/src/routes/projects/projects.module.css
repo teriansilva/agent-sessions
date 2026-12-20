@@ -995,3 +995,63 @@
     flex: 1 1 auto;
   }
 }
+
+/* What HQ sends here (#2728): the declaration's counter and Save, and the learned topics. */
+.routingActs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.count {
+  font: var(--fs-meta) / 1.4 var(--font-mono);
+  color: var(--text-2);
+}
+.subhead {
+  margin: 0;
+  font: 600 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--hud-text);
+}
+.learned {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.learned li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--sp-3);
+  align-items: center;
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+.learned b {
+  font-size: var(--fs-row);
+  font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.learned span {
+  grid-column: 1;
+  font: var(--fs-meta) / 1.4 var(--font-mono);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.learned button {
+  grid-row: 1 / 3;
+  grid-column: 2;
+}
+.learnedEmpty {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-3);
+  border: 1px dashed var(--line-strong);
+}

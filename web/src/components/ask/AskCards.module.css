@@ -217,6 +217,41 @@
   gap: var(--sp-2);
   margin-top: var(--sp-2);
 }
+
+/* HQ's routing question (#2728): plain words in the conversation, never a card. The Commander
+ * answers by writing back; the line under it says what the answer did. */
+.routeAsk {
+  margin-top: var(--sp-2);
+}
+.routeNote {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.routeDone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  margin-top: var(--sp-3);
+  font-size: var(--fs-label);
+  color: var(--ok-text);
+}
+.routeDropped {
+  flex-basis: 100%;
+  color: var(--warn-text);
+}
+.inlineLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent-text);
+}
+.inlineLink:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
 /* The free-text answer: the `nj-field` look (composes cannot reach a descendant selector). */
 .freeRow input {
   flex: 1 1 auto;
@@ -1301,4 +1336,61 @@
   letter-spacing: 0;
   text-transform: none;
   color: var(--text-2);
+}
+/* A learn card (#2729): the Commander's own words it keeps, quoted as said. */
+.learnQuote {
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border-left: 3px solid var(--hud-dim);
+  font-size: var(--fs-row);
+  line-height: 1.45;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+/* What HQ kept of them (N1–N7 on #2494): one line, never a card. What was kept, the words, then
+   Open in Memory and Undo at its end; it wraps on a phone, never scrolls sideways. */
+.learnLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border-left: 3px solid var(--hud-dim);
+  font-size: var(--fs-label);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.learnHead {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-1);
+}
+.learnSaid {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: var(--fs-row);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.learnWhy {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--text-2);
+}
+.learnActs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-left: auto;
+}
+/* What Undo did: said in words, never colour alone. */
+.learnDone b {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-1);
 }

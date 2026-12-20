@@ -47,6 +47,8 @@ class Rules:
     omitted: int = 0
     #: Rules no read shows now: the secret check withholds them, or their source is gone.
     withheld: int = 0
+    #: The slugs of the rules left out (``omitted``), for the Memory page.
+    omitted_slugs: tuple[str, ...] = ()
 
 
 def current() -> Rules:
@@ -59,7 +61,8 @@ def current() -> Rules:
     with memory._fenced():
         known = template_secrets.redaction_values()
     items: list[dict] = []
-    omitted = withheld = used = 0
+    left_out: list[str] = []
+    withheld = used = 0
     with service.readonly(memory.HQ_SCOPE) as conn:
         for row in memory._note_rows(conn, kind=memory.RULE_TYPE):  # newest-changed first
             try:
@@ -70,7 +73,7 @@ def current() -> Rules:
             text = " ".join(note["body"].split())
             size = len(text.encode())
             if len(text) > memory.RULE_CHARS_MAX or used + size > RULES_BYTES_MAX:
-                omitted += 1
+                left_out.append(note["slug"])
                 continue
             used += size
             items.append(
@@ -81,7 +84,7 @@ def current() -> Rules:
                     "revision": note["revision"],
                 }
             )
-    return Rules(items, omitted, withheld)
+    return Rules(items, len(left_out), withheld, tuple(left_out))
 
 
 def read() -> Rules | None:
@@ -99,6 +102,26 @@ def read() -> Rules | None:
     except Exception:  # noqa: BLE001 — guidance only: a handoff never fails on it
         log.warning("standing rules could not be read", exc_info=True)
         return None
+
+
+def status() -> dict:
+    """What the Memory page says about the standing rules (#2729): the limits, the slugs sent in
+    the order a session reads them, the ones left out by the size budget, how many no read shows,
+    and whether they could be read at all. Blocking."""
+    rules = read()
+    out = {
+        "max": memory.MAX_RULES,
+        "chars": memory.RULE_CHARS_MAX,
+        "sent": [],
+        "left_out": [],
+        "withheld": 0,
+        "unreadable": rules is None,
+    }
+    if rules is not None:
+        out["sent"] = [r["slug"] for r in reversed(rules.items)]
+        out["left_out"] = list(rules.omitted_slugs)
+        out["withheld"] = rules.withheld
+    return out
 
 
 def preamble(rules: Rules | None) -> str | None:

@@ -297,6 +297,9 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         "list_missions": "read",
         "mission_status": "read",
         "list_projects": "read",
+        # #2728: where work goes: projects with the Commander's words, sessions HQ drives.
+        "route_options": "read",
+        "ask_where": "ends_turn",
         "ask_operator": "ends_turn",
         # #1668: on a CALL turn only, refused elsewhere: ends that call after its farewell.
         "end_call": "call",

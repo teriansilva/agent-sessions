@@ -1,0 +1,199 @@
+/* HQ's standing rules on Library → Memory (#2729). NIGHTJAR: a quiet frame in the Library's label
+ * voice, the same as Agent access. Warnings are the degraded edge with words, never colour alone.
+ * Tokens only; no radius, no gradient, no motion of its own. */
+.rules {
+  composes: nj-frame-quiet from global;
+  --c: var(--cut-sm);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-3);
+  min-width: 0;
+}
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.eyebrow {
+  margin: 0;
+  font: 500 var(--fs-label) / 1.2 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.count {
+  font: 500 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.lede {
+  margin: 0;
+  color: var(--text-1);
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+}
+.warn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--status-degraded);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  color: var(--text-1);
+}
+.warn b {
+  font: 600 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--warn-text);
+}
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rule {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--sp-2) var(--sp-3);
+  align-items: start;
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+.rule:last-child {
+  border-bottom: 0;
+}
+.no {
+  min-width: 2ch;
+  font: 600 var(--fs-meta) / 1.5 var(--font-mono);
+  color: var(--text-2);
+  text-align: right;
+}
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.name {
+  font: 600 var(--fs-micro) / 1.4 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.body {
+  color: var(--text-1);
+  font-size: var(--fs-row);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.meta {
+  font: 400 var(--fs-micro) / 1.6 var(--font-mono);
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+}
+.notSent {
+  font-weight: 600;
+  color: var(--warn-text);
+}
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent-text);
+}
+.link:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  justify-content: flex-end;
+}
+.danger {
+  color: var(--danger-text);
+}
+.empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-3);
+  border: 1px dashed var(--line-strong);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.empty b {
+  color: var(--text-1);
+}
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.hint {
+  flex: 1 1 220px;
+  margin: 0;
+  font-size: var(--fs-label);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-row);
+  color: var(--text-2);
+  min-width: 0;
+}
+.field input,
+.field textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--text-1);
+  background: var(--bg-2);
+  font: inherit;
+  font-size: var(--fs-body);
+}
+.field textarea {
+  resize: vertical;
+}
+.field input:hover,
+.field textarea:hover {
+  border-color: var(--hud-dim);
+}
+.why {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-1);
+  border-left: 3px solid var(--status-down);
+  padding-left: var(--sp-2);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}

@@ -1158,13 +1158,33 @@ export function AskConsole({
           // a question marks that question answered — as the server derives it on the next read.
           // Only a SETTLED answer answers — a failed one leaves the question open to try again.
           const answered = settled.status === "done" ? (settled.answers ?? null) : null;
+          // A routing answer (#2728) says what it did, as the next read derives it.
+          const routed = settled.route;
           setTurns((prev) =>
             (prev.some((t) => t.id === turnId)
               ? prev.map((t) => (t.id === turnId ? done : t))
               : [...prev, done]
             ).map((t) =>
               answered && t.ask?.question_id === answered && !t.ask.answered
-                ? { ...t, ask: { ...t.ask, answered: true } }
+                ? {
+                    ...t,
+                    ask: {
+                      ...t.ask,
+                      answered: true,
+                      ...(t.ask.route && routed
+                        ? {
+                            route: {
+                              ...t.ask.route,
+                              outcome: {
+                                project_id: routed.project,
+                                remembered: routed.remembered,
+                                dropped: routed.dropped,
+                              },
+                            },
+                          }
+                        : {}),
+                    },
+                  }
                 : t,
             ),
           );

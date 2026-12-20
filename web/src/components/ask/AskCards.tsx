@@ -32,10 +32,12 @@ import type {
 } from "../../types/api";
 
 import { FolderPickerModal } from "../FolderPickerModal";
+import { LearnLine, LearnQuote } from "./LearnCard";
 import { LibraryContent, OpenInLibrary, OpenWorkflow } from "./LibraryContent";
 import { FoldRow } from "./SpecialistContent";
 import { Link } from "react-router-dom";
 import { settingsPath } from "../../routes/settingsTabs";
+import { projectPath } from "../../lib/routes";
 import { MISSION_ID_RE, missionLink } from "../../lib/missionLink";
 import { Led, type LedTone, Stamp } from "../hud/Meters";
 import c from "./AskCards.module.css";
@@ -60,6 +62,7 @@ export function QuestionCard({
 }) {
   const [text, setText] = useState("");
   const off = disabled || ask.answered;
+  if (ask.route) return <RouteQuestion ask={ask} />;
   // The draft is never cleared on send: a failed answer keeps it to retry, and once the question
   // is ANSWERED (settled) the box is not rendered at all.
   return (
@@ -115,6 +118,54 @@ export function QuestionCard({
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/** HQ's routing question (#2728): which project an item goes to, asked in plain words in the
+ *  conversation (no card, no buttons). The question itself is HQ's answer text above, so it is not
+ *  repeated here; this is only the quiet line under it: the files that go with the answer while it
+ *  is open, then what the answer did. The Commander answers by writing back; the server matches
+ *  the answer to one of the projects HQ named and remembers it, which the Commander can forget in
+ *  the project's settings. */
+function RouteQuestion({ ask }: { ask: AskQuestionCard }) {
+  const route = ask.route!;
+  const outcome = ask.answered ? route.outcome : undefined;
+  const picked = outcome?.project_id
+    ? route.projects.find((p) => p.id === outcome.project_id)
+    : undefined;
+  const files = !ask.answered && route.files.length > 0;
+  if (!files && !outcome) return null;
+  return (
+    <div className={c.routeAsk} data-testid="ask-question" data-route="">
+      {files ? (
+        <p className={c.routeNote} data-testid="ask-route-files">
+          Your answer takes along: {route.files.join(", ")}
+        </p>
+      ) : null}
+      {outcome ? (
+        <div className={c.routeDone} role="status" data-testid="ask-route-outcome">
+          {picked && outcome.remembered ? (
+            <>
+              <span>
+                Remembered: {route.about} → {picked.name}
+              </span>
+              <Link className={c.inlineLink} to={projectPath(picked.id)}>
+                Change in project settings
+              </Link>
+            </>
+          ) : picked ? (
+            <span>Your answer: {picked.name}. Not remembered.</span>
+          ) : (
+            <span>Not remembered: your answer named none of these projects.</span>
+          )}
+          {outcome.dropped.length > 0 ? (
+            <span className={c.routeDropped}>
+              Could no longer go along: {outcome.dropped.join(", ")}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -954,6 +1005,11 @@ export function OperationCard({
   // HQ ran it itself under the Commander's Authority setting (#2390): no tap was asked for.
   const byHq = p.decided_by === "hq";
   const edge = out?.tone === "warn" ? c.edgeWarn : out?.tone === "bad" ? c.edgeBad : "";
+  if (out && p.op.startsWith("learn.")) {
+    // What HQ kept of the Commander's words (#2729, N1–N7 on #2494): one line with Undo, never a
+    // card. Only an entry still waiting is drawn as a card.
+    return <LearnLine p={p} word={out.word} detail={out.detail(p)} led={LED[out.tone]} />;
+  }
   return (
     <div
       className={`${c.card} ${edge} ${fold !== undefined ? c.fold : ""}`}
@@ -1009,6 +1065,7 @@ export function OperationCard({
         <p className={c.lead} data-testid="ask-operation-text">
           {p.text}
         </p>
+        <LearnQuote quote={p.quote} />
         {byHq ? <ByHqNote testId="ask-operation-by-hq" /> : null}
         {p.state === "pending" ? (
           <FilesNote files={p.files} verb="with this message" />

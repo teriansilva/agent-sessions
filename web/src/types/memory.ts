@@ -5,6 +5,9 @@ export type NoteType = "decision" | "finding" | "pitfall" | "reference" | "rule"
 export const HQ_MEMORY_SCOPE = "_hq";
 export interface MemorySource { kind: string; source: string; quote: string }
 export interface MemoryCapture { enabled: boolean; revision: number; generation: number }
+/** HQ's standing rules (#2729): the limits, the slugs sent (in the order a session reads them),
+ *  those left out by the size budget, how many no read shows, and whether they could be read. */
+export interface MemoryRules { max: number; chars: number; sent: string[]; left_out: string[]; withheld: number; unreadable: boolean }
 export interface MemorySearchSettings { base_url: string; model: string; api_key_set: boolean; needs_reentry: boolean; configured: boolean; dimensions: number; vectors?: { available: boolean; reason: string } }
 export interface MemorySearchResult {
   hits: { scope: string; slug: string; name: string; excerpt: string; href: string; source: MemorySource | null }[];
@@ -66,6 +69,8 @@ export interface MemoryNotebook {
 
 export interface MemoryView {
   capture?: MemoryCapture;
+  /** HQ's notebook only (#2729). */
+  rules?: MemoryRules;
   project: { id: string; name: string; color: string };
   /** The specialist whose notebook this is, or null for the project's own. */
   specialist: string | null;

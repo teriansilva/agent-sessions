@@ -17,6 +17,7 @@ import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import { PROJECTS_PATH } from "../../lib/routes";
 import type { ProjectArchiveReport } from "../../types/api";
 import { BulkReport } from "./ProjectBits";
+import { ProjectRouting } from "./ProjectRouting";
 import { useDiscoveredFolders, type ProjectRoster } from "./projectsData";
 import styles from "./projects.module.css";
 
@@ -299,6 +300,8 @@ export function ProjectGeneral({
           </p>
         </Panel>
       </div>
+
+      <ProjectRouting entity={entity} onChanged={roster.reload} />
 
       <Panel tone="quiet" className={styles.panel} aria-labelledby="danger-h">
         <Callsign as="h2" id="danger-h" title="Archive or delete" />

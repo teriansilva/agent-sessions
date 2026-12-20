@@ -265,6 +265,9 @@ ASIDE_MIN_WORDS = WHOLE_MIN_WORDS
 FIND_STEPS = frozenset({"catalog", "content"})
 #: What HQ says once the Commander stopped its running turn (#2076). The call stays open.
 STOPPED_LINE = "Stopped."
+#: "Stop everything" stopped HQ's turns but its pause could not be recorded (#2740): HQ's own
+#: work is NOT paused, and the Commander hears so instead of a plain "Stopped.".
+STOP_UNPAUSED_LINE = "Stopped, but I couldn't record the pause, so HQ may start work again."
 #: What HQ says when a task finished whose answer the Commander is no longer waiting on — they
 #: asked something newer meanwhile (#2103). Fixed and number-free; the answer is on screen, and
 #: is spoken only if they ask for it.
@@ -430,6 +433,7 @@ from .voice_text import (  # noqa: E402,F401
     classify_confirmation,
     classify_decision,
     is_affirmative,
+    is_always_allow,
     is_goodbye,
     is_no_speech_phrase,
     is_skip,
@@ -1515,6 +1519,17 @@ class Call:
         now = time.monotonic()
         ch["armed_at"] = now
         ch["armed_turn"] = self.user_turn  # every turn up to this one began before arming
+        lo = self.last_offer
+        if (
+            lo is not None
+            and ch.get("clarifying") is None
+            and not lo.get("clarified")
+            and [c["id"] for c in lo["cards"]] == [c["id"] for c in ch["cards"]]
+        ):
+            # The card's OWN read-back played to the end (P4, N4): a later yes answers the
+            # question it asked, not a re-read. A clarification HQ asked since ("Which one
+            # should I drop?") is another question: it never makes a yes an answer.
+            lo["armed_turn"] = self.user_turn
         ch["expires_at"] = now + CHALLENGE_S
         await self.client(
             {
@@ -1643,23 +1658,32 @@ class Call:
         if await self._answer_challenge(text, late=late, turn=turn, heard_id=heard_id):
             self._link(heard_id, "confirm")
             return
-        offer = self._reoffer_wanted(text, late=late, captioned=captioned)
+        offer = self._reoffer_wanted(text, late=late, captioned=captioned, turn=turn)
         if offer is not None:
             # A bare yes to the card the call just offered, with no challenge to take it (#2455):
             # it talked over the read-back (which voids it) or came after its window. Never an HQ
-            # question, and never a settlement: the card's read-back is said again, and only a
-            # yes after THAT settles it. A new generation first, before anything is awaited, as
-            # for any new words.
+            # question. Talked over, the card's read-back is said again, and only a yes after
+            # THAT settles it; after a read-back heard in full, it answers the card (P4). A new
+            # generation first, before anything is awaited, as for any new words.
             self.generation += 1
             gen = self.generation
             if turn is not None:
                 self.taken_turn = max(self.taken_turn, turn)
+            # Heard in full, and this yes began after it had (P4, N4): it ANSWERS the card. Its
+            # fence is the reply's, taken now before any await and checked again at the LAST
+            # boundary before the route (`settle`): no turn begun, nothing typed, no mute, no
+            # newer question or challenge since, and within the offer's own window.
+            heard = offer.get("armed_turn")
+            answer = heard is not None and turn is not None and turn > heard
+            snap = {"starts": self.user_starts, "typed": self.typed_turns, "gen": gen,
+                    "seq": self.challenge_seq, "mutes": self.mutes, "turn": turn,
+                    "expires_at": offer["at"] + REOFFER_S}  # fmt: skip
             self._link(heard_id, "confirm")
             await self.void_challenge()
             await self.client(
                 {"t": "caption", "who": "you", "id": uuid.uuid4().hex[:12], "text": text}
             )
-            self._side(self._reoffer(offer, gen))
+            self._side(self._reoffer(offer, gen, answer=snap if answer else None))
             return
         if not captioned and is_stop_all_phrase(text, self.listen_languages):
             # "Stop everything" (#2103): every running HQ task is stopped and every question
@@ -2106,7 +2130,12 @@ class Call:
         turn_id = committing.turn_id if committing is not None else None
         turn_id = turn_id or ask_orchestrator.running_turn(self.cid)
         if d is None and turn_id is None and not elsewhere:
-            return False
+            if not everything:
+                return False
+            # Nothing running, but "stop everything" still pauses what HQ starts itself (#2740):
+            # `hq_safeguards.stop("call")`, idempotent, said as a stop.
+            self._side(self._stop_turn(None, None, None, said, False, True, announce))
+            return True
         flagged = turn_id is not None and ask_orchestrator.request_stop(
             self.cid, turn_id, committing=committing is not None
         )
@@ -2145,9 +2174,16 @@ class Call:
                 # turn): asked again now that the commit has ended.
                 stopped = await ask_orchestrator.stop(self.cid, turn_id) or stopped
         if everything:
-            # The queues go, and the turns flagged in `stop_turn` settle (bounded wait).
-            done = await ask_orchestrator.stop_all()
-            stopped = stopped or bool(done["stopped"] or done["withdrawn"])
+            # HQ's own Stop (#2740): its self-started work is paused ("you stopped HQ on a call"),
+            # every lane's stop hook runs, then the queues go and the turns flagged in
+            # `stop_turn` settle (`ask_orchestrator.stop_all`, bounded wait).
+            from . import hq_safeguards
+
+            done = await hq_safeguards.stop("call")
+            if done["pause_failed"]:
+                await self.say(STOP_UNPAUSED_LINE, kind="status")
+                return
+            stopped = True  # HQ's own work is paused now, whether or not a turn was running
         # Said only when a turn really was stopped or discarded: one that answered first, or
         # whose commit failed, was not stopped, and its own outcome speaks for it.
         if stopped and announce:
@@ -2884,7 +2920,11 @@ class Call:
             # broader grant is refused FIRST, in any language, before the grammar and the judge:
             # it is never allow-once (#1715 P2). The English grammar decides at once; anything
             # else — any wording, any language — goes to ONE decision judgement.
-            if first["kind"] == "permission" and broader_grant(text):
+            if first["kind"] == "permission" and first.get("always") and is_always_allow(text):
+                # Said in so many words, and offered by the read-back (P4, N4): the grant read.
+                verdict, idx = "choose", 0
+                first = {**first, "choice": first["always"]}
+            elif first["kind"] == "permission" and broader_grant(text):
                 verdict, idx = "broader", None
             elif first["kind"] == "needs_you":
                 verdict, idx = (
@@ -3264,7 +3304,9 @@ class Call:
         line = {
             "all": call_line("reply.one_at_a_time", lang, pick=pick),
             "dismiss_all": call_line("reply.drop_one_at_a_time", lang, drop=drop),
-            "broader": call_line("reply.broader", lang),
+            "broader": call_line(
+                "reply.always_how" if ch["cards"][0].get("always") else "reply.broader", lang
+            ),
             "no_allow": call_line("reply.no_allow", lang),
             "ambiguous_dismiss": drop,
             "pick_again": call_line("reply.which_again", lang),
@@ -3275,6 +3317,12 @@ class Call:
         # What the re-armed challenge answers is THIS question now (Hermes 8973): the batch
         # question no longer stands, and the judge is shown the line HQ just asked.
         ch.update(clarifying=verdict, readback=line)
+        lo = self.last_offer
+        if lo is not None:
+            # The card's own question no longer stands (Hermes on #2780): a later bare yes at
+            # most reads the card again, it never answers it.
+            lo.pop("armed_turn", None)
+            lo["clarified"] = True
         await self.client({"t": "challenge", "cards": []})
         said = await self.say(line, kind="outcome", sid=sid)
         if self.challenge is ch and said is None:
@@ -3395,11 +3443,18 @@ class Call:
             return "POST", f"/api/needs-you/{card['session']}/report/answer", body
         if card.get("via") == "api":
             # An API session's request (#2767): the pane's own decision route, bound to the
-            # request read back (id, turn, payload digest). Allow is ONCE (`approve`), never a
-            # standing grant; a question's answer is the option's label exactly as read.
+            # request read back (id, turn, payload digest). Allow is ONCE (`approve`), or the ONE
+            # standing grant the read-back named, only for "always allow" said explicitly (P4,
+            # N4); a question's answer is the option's label exactly as read.
             choice = card["choice"]
-            if kind == "permission" and choice.get("decision") not in ("approve", "reject"):
+            if kind == "permission" and choice.get("decision") not in (
+                "approve",
+                "reject",
+                "always",
+            ):
                 return None
+            if choice.get("decision") == "always" and choice != card.get("always"):
+                return None  # only ever the grant the read-back said
             if not await self._api_hold(card):
                 return "changed"
             body = {"decision_id": str(uuid.uuid4()), "turn_id": card["turn_id"],
@@ -3407,6 +3462,8 @@ class Call:
                     "expected_digest": card["payload_digest"]}  # fmt: skip
             if kind == "permission":
                 body["decision"] = choice["decision"]
+                if choice["decision"] == "always":
+                    body["grant"] = choice["grant"]
             else:
                 body.update(decision="answer", answers=[{"selected": [choice["label"]]}])
             return "POST", f"/api/structured/sessions/{card['session']}/decisions", body
@@ -3428,7 +3485,9 @@ class Call:
         # operation
         return "POST", f"/api/ask/proposals/{card['id']}/decide", {"decision": "confirm"}
 
-    def _reoffer_wanted(self, text: str, *, late: bool, captioned: bool) -> dict | None:
+    def _reoffer_wanted(
+        self, text: str, *, late: bool, captioned: bool, turn: int | None = None
+    ) -> dict | None:
         """The one-card offer a bare yes brings back (#2455), or None. Called only for words the
         offer's challenge did not take (none armed, talked over, past its window, begun before
         it armed). Only: words heard now (not a late transcript, not a judged reply handed back
@@ -3441,6 +3500,8 @@ class Call:
             return None
         if lo["gen"] != self.generation or time.monotonic() - lo["at"] > REOFFER_S:
             return None
+        if turn is not None and turn != self.user_turn:
+            return None  # overtaken: a newer turn began before these words landed
         card = lo["cards"][0]
         if card["id"] in self.tapped:
             return None
@@ -3450,11 +3511,19 @@ class Call:
             return None
         return lo
 
-    async def _reoffer(self, offer: dict, gen: int) -> None:
+    async def _reoffer(self, offer: dict, gen: int, *, answer: dict | None = None) -> None:
         """Read the offered card back again and arm it (#2455), if it still waits: an HQ card
         still pending in the store (and re-checked again before its route, `offered`), a
         Needs-you item still the one its live row waits on. Gone or settled: a FIXED line, and
-        nothing is offered."""
+        nothing is offered.
+
+        ``answer`` (P4, N4): the yes came after the card's read-back had played to the end, so the
+        Commander heard it whole. Then the yes ANSWERS it, with no second read-back, when the
+        card is unchanged (same id, the same words read) and a yes has one meaning for it: its
+        own question asked "Should I allow it, just this once?" (allow once) or "Should I?"
+        refuse only, or it is an HQ card (confirm). A menu is read again: a yes names no
+        option. ``answer`` is the call as of the yes; a turn begun, typing or a mute since
+        authorises nothing."""
         card = offer["cards"][0]
         fresh = await self._still_offerable(card)
         if gen != self.generation or self.state == "ended":
@@ -3463,6 +3532,15 @@ class Call:
             self.last_offer = None
             await self.say(call_line("reply.changed_left", self._line_lang([card])),
                            kind="outcome")  # fmt: skip
+            return
+        decided = _yes_answer(card, fresh) if answer is not None else None
+        if decided is not None:
+            if not self._settle_fence_holds(answer):
+                return  # the Commander did something since the yes: it authorises nothing
+            self.last_offer = None
+            # The same fence again inside `settle`, after its own awaits (an API session's
+            # reservation and live read), right before the route.
+            self._side(self._settle_then_next(decided, offer["queue"], gen, answer))
             return
         # The window runs from the FIRST offer: bringing a card back never extends it.
         await self.offer([fresh], turn_id=offer.get("turn_id"), gen=gen, queue=offer["queue"],
@@ -5166,6 +5244,36 @@ def _api_question(req: dict, *, answering: bool = True) -> tuple[str, list[str]]
     return question, said  # type: ignore[return-value]
 
 
+def _yes_answer(card: dict, fresh: dict) -> dict | None:
+    """What a bare yes means for a card heard in full (P4, N4), or ``None`` (read it again): the
+    card must be unchanged since it was read (same id, line and question), and its question must
+    have one yes: allow once (offered), refuse (refuse only), or an HQ card's own confirm."""
+    if fresh.get("id") != card.get("id") or (fresh.get("line"), fresh.get("ask")) != (
+        card.get("line"),
+        card.get("ask"),
+    ):
+        return None
+    if fresh.get("kind") == "permission":
+        choice = fresh.get("allow") or fresh.get("deny")
+        return {**fresh, "choice": choice} if isinstance(choice, dict) else None
+    if fresh.get("kind") in JUDGED_KINDS and fresh.get("kind") != "nudge" and _card_ref(fresh):
+        return fresh
+    return None
+
+
+def _grant_words(grant: object) -> str | None:
+    """A standing grant as read out (P4): the runtime's own label (`native_grants`: fixed words and
+    the rule it adds), its quote marks dropped and its separators read as commas, its first letter
+    lowered to follow "and I'll". ``None`` when `verbatim` can't say that whole."""
+    label = grant.get("label") if isinstance(grant, dict) else None
+    if not isinstance(label, str) or not label.strip():
+        return None
+    words = " ".join(label.replace("`", "").replace(" · ", ", ").split())
+    if verbatim(words) != words:
+        return None
+    return words[:1].lower() + words[1:]
+
+
 def _api_binding(row: dict, req: dict) -> dict:
     return {"session": row["id"], "request_id": req["request_id"], "turn_id": req["turn_id"],
             "payload_digest": req["payload_digest"]}  # fmt: skip
@@ -5188,9 +5296,19 @@ def _api_card(row: dict, lang: object = None) -> dict | None:
         allow = {"as": "allow", "decision": "approve"} if req.get("approve") else None
         line = f"{_who(row)} asks permission to run: {_sentence(words)}"
         ask = call_line("ask.allow_once" if allow else "ask.refuse_only", lang)
+        # "Always allow" (P4, N4): the ONE grant the request proposes, said in the read-back in
+        # the runtime's own words, and given only when the caller says it explicitly.
+        granted = _grant_words(req.get("always")) if allow else None
+        always = None
+        if granted is not None:
+            long_ask = call_line("ask.allow_always", lang, grant=granted)
+            if len(f"{line} {long_ask}") <= DECISION_TOLD_MAX:
+                ask = long_ask
+                always = {"as": "always", "decision": "always", "grant": req["always"]["id"],
+                          "words": granted}  # fmt: skip
         return {"id": cid, "kind": "permission", "via": "api", "verb": "decide", "line": line,
-                "allow": allow, "deny": {"as": "refuse", "decision": "reject"}, "ask": ask,
-                **_api_binding(row, req)}  # fmt: skip
+                "allow": allow, "always": always, "deny": {"as": "refuse", "decision": "reject"},
+                "ask": ask, **_api_binding(row, req)}  # fmt: skip
     if req.get("kind") == "question":
         asked = _api_question(req)
         if asked is None:
@@ -5409,6 +5527,8 @@ def outcome_sentence(card: dict, resp, lang: object = None) -> str:
             choice = card.get("choice") or {}
             if choice.get("as") == "allow":
                 return "Allowed, once."
+            if choice.get("as") == "always":
+                return "Always allowed."
             if choice.get("as") == "refuse":
                 return "Refused."
             return _sentence(f"Chosen: {choice.get('label')}")

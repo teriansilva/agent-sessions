@@ -32,7 +32,7 @@ Downloaded exports, external backups and copies already written in chat have sep
 ### Standing rules: HQ learns from your corrections
 
 When you correct HQ (*“No. Be practical, not legalistic.”*, *“the upper flat has its own water
-contract”*), HQ offers to keep it so you don't say it twice. Your exact words are kept, never
+contract”*), HQ keeps it so you don't say it twice. Your exact words are kept, never
 HQ's rewording, and only words from a message you wrote: never text HQ read in a session, a mail
 or a file.
 
@@ -44,15 +44,28 @@ or a file.
 - **As a note**: in HQ's notebook, or in a project's notebook, which that project's sessions read.
   A project's memory must be on.
 
-Keeping one counts as a **starts** action in **Settings → AI → HQ → Authority**: under *Full
-control* HQ keeps it and tells you (*Done by HQ*); otherwise you see a card and tap **Save rule** or
-**Save note**. After HQ has read text from a session or connector in the conversation, it asks
-first unless that class's "also after untrusted text" switch is on.
+HQ keeps it at once, whatever your setting in **Settings → AI → HQ → Authority**: there is no
+card to confirm. The conversation shows one line: **Kept as a standing rule** (or **Kept as a
+note**), your words, **Open in Memory** and **Undo**. Undo forgets the note that line saved, with
+no question first. If that note was already forgotten, or another note has taken its name since,
+the line says **Already gone** and changes nothing. If it could not be kept (20 rules already, or
+the words look like they hold a secret), the line says why and nothing is saved.
 
-To see, edit or forget your rules, open **Library → Memory → HQ**. Forgetting a rule stops it at
-the next turn HQ sends, and the same message can't create it again. A session whose agent takes
-no such note (a chat agent) gets HQ's message without the rules, and so does every session while
-the rules can't be read.
+**Library → Memory → HQ** lists your **Standing rules** at the top, numbered in the order a session
+reads them, each with where it came from, **Edit** and **Forget**. **Add rule** saves a new one in
+your own words. The section also says:
+
+- **Full** when there are 20 rules: forget one before you add another. Until then HQ's offers to
+  keep a rule fail and say why.
+- **Rules not sent** when a rule does not fit the size limit for one message (6,000 bytes for all
+  rules together; the rule is marked *Not sent* and is left out whole, never cut), or when a rule
+  no longer passes the secret check or its conversation was deleted (it is not shown).
+- **Rules can't be read right now** when the notebook can't be read: HQ and the sessions it
+  messages then work without them.
+
+Forgetting a rule stops it at the next turn HQ sends, and the same message can't create it again.
+A session whose agent takes no such note (a chat agent) gets HQ's message without the rules, and
+so does every session while the rules can't be read.
 
 If your HQ endpoint cannot use tools, enable **Settings → AI → HQ → Question routing** for
 memory recall and explicit remembers. With routing off, manage notes in Library → Memory.

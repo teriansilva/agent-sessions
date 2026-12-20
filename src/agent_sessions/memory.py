@@ -2082,6 +2082,10 @@ def view(pid: str) -> dict:
         from . import memory_service
 
         out["capture"] = memory_service.capture_settings()
+        from . import hq_rules
+
+        # The standing rules (#2729): which are sent, in order, and which are not, and why.
+        out["rules"] = hq_rules.status()
     if not _exists(pid):
         return out
     return _view_built(pid, out, _inventory_snapshot())

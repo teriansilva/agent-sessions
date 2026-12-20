@@ -9,6 +9,9 @@ import type {
   HqInitiativePatch,
   HqInstruction,
   HqInstructionDraft,
+  HqPause,
+  HqSafeguards,
+  HqSafeguardsPatch,
 } from "../types/hq";
 import { appUrl } from "./appBase";
 import { getRelaySnapshot, relayEnd, relaySignOut } from "../homefree/relayStatus";
@@ -87,7 +90,7 @@ import type { DeploymentReceipt, DeploymentRemoval, DeploymentReview, Deployment
 // Mutations (later) attach the CSRF token + are origin-checked server-side.
 import type { AuthoringSchema, DirectPrompt, Files, PromptComparison, Variable } from "../components/playbooks/playbookDraft";
 import type { PluginCatalog, PluginReview, PluginOperation, PluginAction, PluginActivation, PluginActivationPreview } from "../types/plugins";
-import type { ImportPreview, ImportResult, MemoryProject, MemoryView, NoteEdit } from "../types/memory";
+import type { ImportPreview, ImportResult, MemoryNote, MemoryProject, MemoryView, NoteEdit, NoteType } from "../types/memory";
 import type {
   ActivationScope,
   Artifact,
@@ -1404,6 +1407,14 @@ export const api = {
   hqAuthority: () => getJson<HqAuthority>("/api/hq/authority"),
   setHqAuthority: (patch: HqAuthorityPatch) =>
     mutateJson<HqAuthority>("PUT", "/api/hq/authority", patch),
+  /** Settings → AI → HQ → Safeguards (#2740): compare-and-set on `revision` (409 when stale). */
+  hqSafeguards: () => getJson<HqSafeguards>("/api/hq/safeguards"),
+  setHqSafeguards: (patch: HqSafeguardsPatch) =>
+    mutateJson<HqSafeguards>("PUT", "/api/hq/safeguards", patch),
+  /** Stop: end every running HQ turn and command, and pause HQ's own work. */
+  stopHq: () => mutateJson<{ paused: HqPause }>("POST", "/api/hq/stop", {}),
+  /** End the pause; the counts start over. */
+  resumeHq: () => mutateJson<HqSafeguards>("POST", "/api/hq/resume", {}),
   /** The acts HQ made on its own, newest first (#2390). */
   hqActs: () => getJson<{ acts: HqAct[] }>("/api/hq/acts"),
   /** HQ on its own (#2726): the switch, the optional stricter row and digest, the instructions. */
@@ -2829,6 +2840,11 @@ export const api = {
     mutateJson<{ enabled: boolean }>("PUT", `/api/memory/${enc(pid)}/enabled`, { enabled }),
   editMemoryNote: (pid: string, slug: string, edit: NoteEdit) =>
     mutateJson<{ slug: string }>("PATCH", `/api/memory/${enc(pid)}/notes/${enc(slug)}`, edit),
+  /** A new note as the operator (#2729): the Memory page's Add rule. Never replaces one by name. */
+  addMemoryNote: (pid: string, note: { title: string; body: string; type: NoteType }) =>
+    mutateJson<{ state: string; scope: string; slug: string; revision: number }>("POST", `/api/memory/${enc(pid)}/notes`, note),
+  /** One note as it reads now: its revision and its source (a learn card's Undo, #2729). */
+  memoryNote: (pid: string, slug: string) => getJsonWithDetail<MemoryNote>(`/api/memory/${enc(pid)}/notes/${enc(slug)}`),
   deleteMemoryNote: (pid: string, slug: string, revision?: number) => deleteVoid(`/api/memory/${enc(pid)}/notes/${enc(slug)}`, revision === undefined ? undefined : { revision }),
   setMemoryCapture: (enabled: boolean) => mutateJson<import("../types/memory").MemoryCapture>("PUT", "/api/memory/_hq/capture", { enabled }),
   searchMemory: (query: string, scopes?: string[]) => mutateJson<import("../types/memory").MemorySearchResult>("POST", "/api/memory-search", { query, scopes, limit: 10 }),
@@ -3081,6 +3097,10 @@ export const api = {
       default_folder?: string;
       /** Replaces the whole block (#1508); `{}` clears it. */
       launch_defaults?: LaunchDefaults;
+      /** What HQ sends here (#2728); `""` clears it. */
+      handles?: string;
+      /** Removes one learned topic by its id (#2728). */
+      forget_learned?: string;
     },
   ) =>
     announceProjects(

@@ -178,8 +178,8 @@ def refusal(op_id: str, cid: str, facts: dict, fields: dict, *, own_turn: bool =
         )
     if driver == "other":
         return (
-            "another HQ conversation drives that session; adopt it from here only when the "
-            "Commander asks",
+            "another HQ conversation drives that session; adopt it from here first, only when "
+            "the Commander asks or to route their work to it",
             "other_conversation",
         )
     if driver != "here":

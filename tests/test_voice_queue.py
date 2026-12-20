@@ -15,7 +15,7 @@ import re
 
 import pytest
 
-from agent_sessions import ask_orchestrator, ask_store, voice_calls, voice_text
+from agent_sessions import ask_orchestrator, ask_store, hq_safeguards, voice_calls, voice_text
 from test_ask_draft_turns import held, run  # noqa: F401 — fixtures
 from test_ask_orchestrator import ai, answer, app  # noqa: F401 — fixtures
 from test_voice_confirm import Rig
@@ -176,18 +176,44 @@ def test_stop_everything_stops_the_running_task_and_withdraws_the_queue(rig, hel
     assert rig.call.state == "listening" and rig.call.ending is None  # the call goes on
     heard = [m["text"] for m in rig.to_client if m.get("t") == "caption" and m.get("who") == "you"]
     assert heard[-1] == "Stop everything."  # captioned, never asked of HQ
+    # HQ's own Stop (#2740): what HQ starts itself is paused too, by the call.
+    pause = hq_safeguards.paused()
+    assert pause is not None and pause["by"] == "call"
+    assert pause["reason"] == hq_safeguards.STOP_REASONS["call"]
 
 
-def test_stop_everything_with_nothing_running_is_asked_of_hq(rig, ai):
+def test_stop_everything_with_nothing_running_still_pauses_hqs_own_work(rig, ai):
+    # #2740: nothing running is no reason to let HQ start work again on its own. The words are
+    # HQ's Stop, never asked of HQ.
     async def scenario():
-        script = ai(answer("Nothing is running, Commander."))
+        script = ai(answer("never said"))
+        assert hq_safeguards.paused() is None
         await _speak(rig, "Stop everything.")
         await _until(lambda: rig.said_text() != [])
         return script
 
     script = run(scenario())
-    assert rig.said_text() == ["Nothing is running, Commander."]
-    assert "Stop everything." in str(script.bodies[0]["messages"][-1]["content"])
+    assert rig.said_text() == ["Stopped."] and script.bodies == []
+    pause = hq_safeguards.paused()
+    assert pause is not None and pause["by"] == "call"
+    assert rig.call.state != "ended" and rig.call.ending is None
+
+
+def test_stop_everything_says_so_when_the_pause_could_not_be_recorded(rig, ai, monkeypatch):
+    def unwritable(*_a, **_k):
+        raise OSError("read-only store")
+
+    monkeypatch.setattr(hq_safeguards, "_pause", unwritable)
+
+    async def scenario():
+        script = ai(answer("never said"))
+        await _speak(rig, "Stop everything.")
+        await _until(lambda: rig.said_text() != [])
+        return script
+
+    script = run(scenario())
+    assert rig.said_text() == [voice_calls.STOP_UNPAUSED_LINE] and script.bodies == []
+    assert hq_safeguards.paused() is None
 
 
 def test_a_call_that_ended_leaves_its_questions_queued_and_is_never_spoken_to(rig, held):

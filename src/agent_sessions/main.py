@@ -125,6 +125,7 @@ from .routes import hq_authority as hq_authority_routes
 from .routes import hq_contacts as hq_contacts_routes
 from .routes import hq_dispatches as hq_dispatches_routes
 from .routes import hq_initiative as hq_initiative_routes
+from .routes import hq_safeguards as hq_safeguards_routes
 from .routes import link as link_routes
 from .routes import maintenance as maintenance_routes
 from .routes import memory as memory_routes
@@ -1017,6 +1018,9 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # HQ's Dispatches (#1837): the lines HQ wrote about notifications, read only.
     hq_dispatches_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     hq_authority_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
+    # HQ's backstops (#2740): Stop, the runaway pause and the Ask me before list. Every write
+    # refuses HQ's own in-process calls.
+    hq_safeguards_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     # HQ on its own (#2726): standing instructions, the switch and its Authority row. The live
     # password hash is the consent's binding (I7): a change voids the switch's consent.
     hq_initiative_routes.register(

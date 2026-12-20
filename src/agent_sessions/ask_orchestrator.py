@@ -78,7 +78,9 @@ from . import (
     hq_contacts,
     hq_inbound,
     hq_learning,
+    hq_routing,
     hq_rules,
+    hq_safeguards,
     hq_subagents,
     hq_taint,
     hq_usage,
@@ -133,6 +135,8 @@ TRUSTED_READS = frozenset(
         "list_workflows",
         # #2398: subagents' states, handles and outcomes; never their text (collect taints).
         "wait",
+        # #2728: projects with the Commander's own words and the sessions HQ drives (no titles).
+        "route_options",
     }
 )  # fmt: skip
 #: Refusal codes after which a proposal MAY have been staged (an append whose outcome could not be
@@ -2426,6 +2430,12 @@ async def _list_projects(turn: _Turn, args: dict) -> tuple[dict, dict]:
     options = await asyncio.to_thread(_project_rows)
     turn.projects = options
     last = (await _last_used(turn)).get("project_id") or None
+    # What each project handles, in the Commander's words (#2728): configured, so still trusted.
+    said = {
+        pid: d["handles"]
+        for pid, d in (await asyncio.to_thread(hq_routing.declarations)).items()
+        if d["handles"]
+    }
     rows = [
         {
             "index": i,
@@ -2433,6 +2443,7 @@ async def _list_projects(turn: _Turn, args: dict) -> tuple[dict, dict]:
             "folder": p.get("folder") or "",
             "archived": p["archived"],
             "can_start_session": p["startable"],
+            **({"handles": said[p["id"]]} if p["id"] in said else {}),
             **({"last_used": True} if last and p["id"] == last else {}),
         }
         for i, p in enumerate(options)
@@ -5099,7 +5110,9 @@ async def _act_refusal(turn: _Turn, row: dict) -> str:
     if turn.grant is None:
         return "card_asked" if turn.create_card is not None else "no_grant"
     klass = hq_authority.effective_class(row)
-    if not hq_authority.acts(turn.grant.snapshot, klass):
+    # Keeping the Commander's own words (#2729, N1–N7 on #2494) asks neither the setting nor D4.
+    always = hq_authority.always_acts(row)
+    if not always and not hq_authority.acts(turn.grant.snapshot, klass):
         return "asks"
     kind = row.get("kind")
     console = turn.grant.snapshot.console
@@ -5124,7 +5137,7 @@ async def _act_refusal(turn: _Turn, row: dict) -> str:
             return "terminal"  # a terminal start stays a card (#1613 D17)
     elif kind not in ("message", "command"):
         return "card_only"
-    if hq_authority.taint_blocks(turn.grant.snapshot, klass, turn.tainted):
+    if not always and hq_authority.taint_blocks(turn.grant.snapshot, klass, turn.tainted):
         return "taint"
     if console:
         pass  # no per-turn cap in console mode (#2768 N7): the runaway pause (#2740) replaces it
@@ -5199,6 +5212,12 @@ def _act_wait_reason(why: str, row: dict) -> str:
 #: keeps going and settles on its card, and the turn says it is still going. Chosen before
 #: measuring.
 ACT_TURN_BUDGET_S = 120.0
+#: What the model is told when it kept the Commander's words (#2729, N1–N7 on #2494).
+_ACT_LEARN_NOTE = (
+    "HQ kept the Commander's words at once; it always does, with nothing to confirm. Report this "
+    "outcome as it is; it is the route's own result. The conversation shows it as one line with "
+    "Undo."
+)
 #: What the model is told per kind when an act it made settled or still runs (#2391).
 _ACT_DONE_NOTE = (
     "HQ ran this itself, as the Commander's Authority setting allows: no card to confirm. Report "
@@ -5269,6 +5288,19 @@ async def _maybe_act(
             "ran": False,
             "why_not": reason,
             "note": "The card waits for the Commander. Nothing has happened yet; never say it has.",
+        }, None
+    # The runaway guard (#2740, N6): HQ's own work is counted here. Paused, or over a limit (that
+    # pauses HQ, with one notice), the act does not run and HQ is told why. No card is added.
+    guard = await asyncio.to_thread(hq_safeguards.take_act, row, turn.via)
+    if guard:
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(ask_proposals.note_waits, turn.cid, pid, guard[:REASON_MAX])
+        return {
+            "proposed": True,
+            "action": label,
+            "ran": False,
+            "why_not": guard[:REASON_MAX],
+            "note": "Nothing has happened; never say it has. Say so in one plain sentence.",
         }, None
     operator, app = _operator(turn)
     kind = str(row.get("kind") or "")
@@ -5371,7 +5403,7 @@ async def _maybe_act(
         "ran": state,
         "outcome": said,
         **extra,
-        "note": _ACT_DONE_NOTE,
+        "note": _ACT_LEARN_NOTE if hq_authority.always_acts(row) else _ACT_DONE_NOTE,
     }, None
 
 
@@ -6345,6 +6377,7 @@ TOOLS: dict[str, Tool] = {
         *hq_learning.tools(Tool, _spec),  # #2729: keep a correction as a rule or a note
         *ask_docs.tools(Tool, _spec),  # #2249: the installed manual, read-only
         *ask_shell.tools(Tool, _spec),  # #2404: HQ's own shell, files and scripts
+        *hq_routing.tools(Tool, _spec),  # #2728: where work goes when no project is named
         Tool(
             "find_sessions",
             "read",
@@ -6941,8 +6974,8 @@ TOOLS: dict[str, Tool] = {
                 "include_orchestration/exclude_orchestration. For API sessions HQ drives, "
                 "send(message=one clear next step), interrupt running turn, withdraw(turn_id "
                 "of HQ's queued message). adopt for HQ to drive from this conversation only "
-                "on Commander request. Operator confirms/dismisses unless Authority lets HQ "
-                "act immediately (ran with outcome).",
+                "on Commander request or to route work to a session HQ drives. Operator "
+                "confirms/dismisses unless Authority lets HQ act immediately (ran with outcome).",
                 {
                     "action": {"type": "string", "enum": ask_operations.actions("session")},
                     **_KEY_PROP,
@@ -7723,6 +7756,7 @@ DRAFT_READ_TOOLS = frozenset(
         "list_memory_notebooks", "search_memory", "read_memory", "list_cards", "list_acts",
         "needs_you", "notifications", "note", "docs_search", "docs_read",
         "file_list", "file_read", "read_command_output",
+        "route_options",  # #2728: reads projects and sessions, writes nothing
     }
 )  # fmt: skip
 
@@ -8086,6 +8120,10 @@ def _exchanges(
             # (the note's own sanitizer is fail-closed).
             if r.get("attachments"):
                 note = ask_attachments.prompt_note(r["attachments"])
+                if note:
+                    text = f"{text}\n\n{note}"
+            if r.get("carried"):  # files a routing answer carried on (#2728)
+                note = ask_attachments.prompt_note(r["carried"])
                 if note:
                     text = f"{text}\n\n{note}"
             questions[tid] = text
@@ -8808,6 +8846,8 @@ def _user_content(turn: _Turn, shown: frozenset[str] = frozenset()) -> str:
     base = turn.question
     if turn.answering is not None:
         base = f'Answering your question "{turn.answering["question"]}": {turn.question}'
+        if turn.answering.get("routed") is not None:
+            base = f"{base}\n\n{hq_routing.answer_note(turn.answering)}"
     elif turn.replying_to:
         base = f'Answering your question "{turn.replying_to}": {turn.question}'
     if turn.waited_s is not None:
@@ -9497,6 +9537,8 @@ async def _run_turn(turn: _Turn) -> list[dict]:
             turn.plans_mission = bound
             await _focus_mission(turn, bound)
     turn.rules_note = hq_rules.turn_note(await asyncio.to_thread(hq_rules.read))
+    # The Commander's "Ask me before …" list (#2740, N5): carried as their words, never a card.
+    turn.rules_note += await asyncio.to_thread(hq_safeguards.ask_before_note)
     question, shown = _user_message(turn, cfg)
     convo: list[dict] = [
         # The persona first, the guarded prompt LAST of the system messages: its guard is then
@@ -9540,6 +9582,12 @@ async def _run_turn(turn: _Turn) -> list[dict]:
             "stream": False,
             "tools": tools,
         }
+        if hq_safeguards.is_own(turn.via):
+            # The runaway guard (#2740): HQ's own turns end while it is paused or past its daily
+            # model calls (that pauses it, one notice). The Commander's own turns never count.
+            why = await asyncio.to_thread(hq_safeguards.take_model_call, turn.via)
+            if why:
+                return fail(why, "safeguards")
         try:
             with hq_usage.hq_call(), review.capture_requests() as captured:  # #1531, #2137 P2
                 r = await _stoppable(turn, review.post_chat_response(cfg, body))
@@ -10057,6 +10105,36 @@ def turn_views(records: list[dict]) -> list[dict]:
                     for a in (r.get("attachments") or [])
                     if isinstance(a, dict)
                 ],
+                # #2728: a routing answer — the files it carried on and what was picked.
+                **(
+                    {
+                        "carried": [
+                            {
+                                "id": a.get("id"),
+                                "name": a.get("name") or "",
+                                "kind": a.get("kind") or "other",
+                                "size": a.get("size") or 0,
+                            }
+                            for a in (r.get("carried") or [])
+                            if isinstance(a, dict)
+                        ]
+                    }
+                    if r.get("carried")
+                    else {}
+                ),
+                # What Remember did comes from the turn's `learned` record, written once the
+                # answer was durable; until then (or without one) nothing was remembered.
+                **(
+                    {
+                        "route": {
+                            "project": r["route"].get("project"),
+                            "remembered": False,
+                            "dropped": list(r["route"].get("dropped") or []),
+                        }
+                    }
+                    if isinstance(r.get("route"), dict)
+                    else {}
+                ),
             }
             order.append(tid)
             continue
@@ -10103,6 +10181,9 @@ def turn_views(records: list[dict]) -> list[dict]:
         elif kind == "screen":
             with contextlib.suppress(ValueError):
                 t["shows"].append(ask_screen.admit(r))
+        elif kind == "learned":
+            if isinstance(t.get("route"), dict):  # #2728: what the answer's Remember did
+                t["route"]["remembered"] = r.get("remembered") is True
         elif kind == "question":
             t["ask"] = {
                 "question_id": r.get("question_id"),
@@ -10111,6 +10192,24 @@ def turn_views(records: list[dict]) -> list[dict]:
                 "allow_text": bool(r.get("allow_text")),
                 "answered": False,
             }
+            if isinstance(r.get("route"), dict):
+                # #2728: HQ's routing question — the topic, the projects in option order, and the
+                # names of this turn's files that go with the answer.
+                route = r["route"]
+                files = set(route.get("files") or [])
+                t["ask"]["route"] = {
+                    "about": route.get("about") or "",
+                    "projects": [
+                        {"id": p.get("id"), "name": p.get("name") or "", "color": p.get("color")}
+                        for p in route.get("projects") or []
+                        if isinstance(p, dict)
+                    ],
+                    "files": [
+                        a["name"]
+                        for a in [*t["attachments"], *(t.get("carried") or [])]
+                        if a.get("id") in files
+                    ],
+                }
         elif kind == "proposal":
             t["proposals"].append(
                 {
@@ -10159,9 +10258,23 @@ def turn_views(records: list[dict]) -> list[dict]:
     # Only a SETTLED answer answers: a failed or still-running one leaves the question open, so
     # the operator can answer again after a timeout or an interruption.
     answered = {t["answers"] for t in out if t.get("answers") and t.get("status") == "done"}
+    routed = {
+        t["answers"]: t["route"]
+        for t in out
+        if t.get("answers") and t.get("status") == "done" and t.get("route")
+    }
     for t in out:
         if t["ask"] is not None:
             t["ask"]["answered"] = t["ask"]["question_id"] in answered
+            got = routed.get(t["ask"]["question_id"])
+            if got is not None and "route" in t["ask"]:
+                # #2728: what the Commander's answer did — the project picked (or none), whether
+                # its topic is remembered, and files that could no longer go along.
+                t["ask"]["route"]["outcome"] = {
+                    "project_id": got.get("project"),
+                    "remembered": bool(got.get("remembered")),
+                    "dropped": list(got.get("dropped") or []),
+                }
     return out
 
 
@@ -10848,6 +10961,8 @@ async def _enqueue(
     contact: str,
     via: str | None,
     attachments: list[str] | None,
+    commander: bool = False,
+    implicit: bool = False,
     **ctx,
 ) -> dict:
     """Admit a question behind the running turn (#2103): its ``user`` record and its ``queued``
@@ -10866,6 +10981,7 @@ async def _enqueue(
     descriptors: list[dict] = []
 
     def decide(records: list[dict]) -> list[dict]:
+        nonlocal answering
         if _stored_digest(records, turn_id) is not None:
             raise TurnError(409, "that turn id was already used for a different question")
         views = turn_views(records)
@@ -10874,7 +10990,12 @@ async def _enqueue(
             and t.get("status") in ("done", "pending", "queued")
             for t in views
         ):
-            raise TurnError(409, "that question was already answered")
+            if not implicit:
+                raise TurnError(409, "that question was already answered")
+            # It only answered implicitly (#2728): another message answered first, so this one
+            # waits as an ordinary message.
+            answering = None
+            user.pop("answers", None)
         if len(views) >= ask_store.MAX_TURNS:
             raise TurnError(409, "this conversation is full — start a new one")
         if sum(1 for t in views if t.get("status") == "queued") >= QUEUE_MAX:
@@ -10885,6 +11006,10 @@ async def _enqueue(
             except ask_attachments.AttachmentRefused as e:
                 raise TurnError(422, e.detail) from None
             user["attachments"] = list(descriptors)
+        user.pop("route", None)
+        user.pop("carried", None)
+        descriptors[len(user.get("attachments") or []) :] = []
+        descriptors.extend(_admit_route(cid, answering, records, commander, user, text))
         return [user, {"type": "status", "turn_id": turn_id, "status": "queued"}]
 
     # The attachments fence across the claim AND the append, as a running turn's admission.
@@ -10892,6 +11017,7 @@ async def _enqueue(
         written = await asyncio.to_thread(ask_store.append_if, cid, decide)
     if not written:
         raise TurnError(409, "that question could not be queued")
+    await _settle_remember(cid, turn_id, answering, written)
     q = _Queued(
         turn_id=turn_id,
         text=text,
@@ -11082,7 +11208,86 @@ def _resolve_answer(
         raise TurnError(422, "pick one of the question's options")
     if not text:
         raise TurnError(422, "the answer is empty")
-    return text, {"question_id": answers, "question": q.get("question") or ""}
+    answering = {"question_id": answers, "question": q.get("question") or ""}
+    if isinstance(q.get("route"), dict):
+        # A routing question (#2728): which option was picked is resolved again at admission.
+        answering["route"] = q["route"]
+        answering["asked_in"] = q.get("turn_id")
+        answering["option"] = option
+    return text, answering
+
+
+def _open_route_question(records: list[dict]) -> str | None:
+    """The id of HQ's routing question (#2728) the newest turn ended on, while nothing answered
+    it: the Commander's next plain message answers it. None otherwise."""
+    views = turn_views(records)
+    last = views[-1] if views else None
+    ask = (last or {}).get("ask")
+    if last is None or last.get("status") != "done" or not ask or "route" not in ask:
+        return None
+    return None if ask.get("answered") else ask.get("question_id")
+
+
+def _admit_route(
+    cid: str,
+    answering: dict | None,
+    records: list[dict],
+    commander: bool,
+    user: dict,
+    text: str = "",
+) -> list[dict]:
+    """A routing question's answer (#2728), under the attachments fence and before the append
+    that writes ``user``: the project the Commander's words name (`hq_routing.match_reply`), the
+    pick re-read, the Remember request stored (the Commander's own message only), the question's
+    files carried. Nothing is learned here (`_settle_remember` runs after the append). Returns the
+    carried descriptors. Raises :class:`TurnError`."""
+    if answering is None or "route" not in answering:
+        return []
+    question = {"turn_id": answering.get("asked_in"), "route": answering["route"]}
+    option = answering.get("option")
+    written = option is None
+    if written:
+        # A written answer: the project it names, matched by the server, never chosen by a model.
+        option = hq_routing.match_reply(text, answering["route"].get("projects") or [])
+    try:
+        route, carried = hq_routing.admit_answer(
+            cid, question, records, option, commander, written=written
+        )
+    except hq_routing.AnswerRefused as e:
+        raise TurnError(e.status, str(e)) from None
+    user["route"] = route
+    if carried:
+        user["carried"] = carried
+    answering["routed"] = {
+        "project": next(
+            (
+                p["name"]
+                for p in answering["route"].get("projects") or []
+                if p.get("id") == route["project"]
+            ),
+            None,
+        ),
+        # What Remember did is known only once the answer is durable (`_settle_remember`).
+        "remembered": False,
+        "about": answering["route"].get("about") or "",
+        "dropped": route["dropped"],
+        "files": len(carried),
+    }
+    return carried
+
+
+async def _settle_remember(cid: str, turn_id: str, answering: dict | None, records: list) -> None:
+    """After an answer's append is durable (#2728): apply its Remember, and any an earlier
+    admission left unsettled, and say in ``answering`` what it did. A no-op without either."""
+    asked = bool(answering and (answering.get("routed") or {}).get("project"))
+    if not (asked or hq_routing.remember_unsettled(records)):
+        return
+    try:
+        got = await asyncio.to_thread(hq_routing.settle_remember, cid)
+    except (OSError, ValueError, ask_store.StoreRefused, ask_store.ConversationNotFound):
+        return
+    if answering is not None and answering.get("routed"):
+        answering["routed"]["remembered"] = got.get(turn_id, False)
 
 
 async def _admit_create_card(cid: str, records: list[dict], want: dict) -> dict:
@@ -11147,6 +11352,7 @@ async def begin(
     call_answers: str = "brief",
     replying_to: str | None = None,
     attachments: list[str] | None = None,
+    commander: bool = False,
     operator=None,
     app=None,
     draft: bool = False,
@@ -11198,6 +11404,21 @@ async def begin(
         # the running draft then refuses it under the lock below.
         await _discard_open_draft(cid)
     answering = None
+    implicit = False
+    if (
+        commander
+        and answers is None
+        and option is None
+        and not draft
+        and via is None
+        and create_card is None
+        and text.strip()
+    ):
+        # #2728: HQ asked in plain words where something goes; the Commander's next typed message
+        # is the answer (the newest turn, settled, ended on that question and nothing answered
+        # it). Implicit: if another message answered it meanwhile, this one is a plain message.
+        answers = _open_route_question(await asyncio.to_thread(ask_store.read, cid))
+        implicit = answers is not None
     if answers is not None or option is not None:
         # A question record never changes once written, so resolving outside the lock is exact.
         text, answering = _resolve_answer(
@@ -11232,6 +11453,8 @@ async def begin(
                 contact=contact,
                 via=via,
                 attachments=attachments,
+                commander=commander,
+                implicit=implicit,
                 working_keys=set(working_keys),
                 busy_keys=set(busy_keys or ()),
                 call_answers=call_answers,
@@ -11268,7 +11491,10 @@ async def begin(
             ):
                 # One SETTLED answer per question, decided under the turn lock: a stale tab cannot
                 # answer it again. A failed answer does not count, so a retry after it is admitted.
-                raise TurnError(409, "that question was already answered")
+                # A message that only answered implicitly (#2728) is then an ordinary one instead.
+                if not implicit:
+                    raise TurnError(409, "that question was already answered")
+                answering = None
             if len(turn_views(records)) >= ask_store.MAX_TURNS:
                 raise TurnError(409, "this conversation is full — start a new one")
             if after_turn is not None:
@@ -11327,9 +11553,15 @@ async def begin(
                         raise TurnError(422, e.detail) from None
                 if descriptors:
                     user["attachments"] = descriptors
+                carried = await asyncio.to_thread(
+                    _admit_route, cid, answering, records, commander and not draft, user, text
+                )
+                descriptors = [*descriptors, *carried]
                 head = (user, {"type": "status", "turn_id": turn_id, "status": "pending"})
                 if not draft:
                     await _append(cid, *head)
+            if not draft:  # a draft's answer never remembers (a call has no Remember control)
+                await _settle_remember(cid, turn_id, answering, records)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.close(lock_fd)

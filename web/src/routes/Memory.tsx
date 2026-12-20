@@ -19,6 +19,7 @@ import {
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { AgentAccessCard } from "../components/memory/AgentAccessCard";
 import { ImportCard } from "../components/memory/ImportCard";
+import { StandingRules } from "../components/memory/StandingRules";
 import { HQ_TYPE_ORDER, linkedFrom, TYPE_ORDER, TYPE_TAG } from "../components/memory/memoryGraph";
 import buttons from "../components/ui/actionButton.module.css";
 import { Loader } from "../components/hud/Loader";
@@ -237,7 +238,7 @@ export default function Memory() {
     if (!confirm || confirm.pid !== pid) return; // never act on a project other than the dialog's
     const id = confirm.pid;
     if (confirm.kind === "clear") { await api.clearMemory(id); setSelected(null); setStatus("Memory cleared.", id); }
-    if (confirm.kind === "delete") { await api.deleteMemoryNote(id, confirm.note.slug, confirm.note.revision); setSelected(null); setStatus(`Deleted “${confirm.note.name}”.`, id); }
+    if (confirm.kind === "delete") { await api.deleteMemoryNote(id, confirm.note.slug, confirm.note.revision); setSelected(null); setStatus(`${confirm.note.type === "rule" ? "Forgot the rule" : "Deleted"} “${confirm.note.name}”.`, id); }
     if (confirm.kind === "drop") { await api.dropQuarantined(id, confirm.id); setStatus(`Dropped ${confirm.filename}.`, id); }
     setConfirm(null); setTyped(""); await refresh(id);
   });
@@ -247,6 +248,23 @@ export default function Memory() {
     const { slug } = await api.releaseQuarantined(id, release.id, release.text);
     setRelease(null); await refresh(id); setSelected(slug); setStatus("Taken in as a note.", id);
   });
+
+  // A new standing rule (#2729): saved as the operator; the form shows a refusal itself.
+  const addRule = async (title: string, body: string) => {
+    await api.addMemoryNote(HQ_MEMORY_SCOPE, { title, body, type: "rule" });
+    await refresh(HQ_MEMORY_SCOPE);
+    setStatus(`Saved the rule “${title}”.`, HQ_MEMORY_SCOPE);
+  };
+  const rulesSection = hq && view?.rules && !view.specialist ? (
+    <StandingRules
+      rules={view.rules}
+      notes={notes}
+      busy={busy}
+      onAdd={addRule}
+      onEdit={n => { setSelected(n.slug); setDraft({ slug: n.slug, name: n.name, description: n.description, type: n.type, body: n.body, revision: n.revision }); }}
+      onForget={(n, from) => setConfirm({ kind: "delete", pid: HQ_MEMORY_SCOPE, note: n, returnTo: from })}
+    />
+  ) : null;
 
   const errorView = error ? <div className={styles.error} role="alert">{message(error)}</div> : null;
 
@@ -525,6 +543,7 @@ export default function Memory() {
                     ))}
                   </div>
                 )}
+                {(!mobile || (!current && shown === "list")) && rulesSection}
                 {mobile && current ? inspector : (
                   <>
                     {shown === "graph" && visible.length === 0 && <div className={styles.graphEmpty}><p>{emptyText}</p></div>}
@@ -557,9 +576,9 @@ export default function Memory() {
       )}
       {confirm && (
         <ConfirmDialog
-          tag={confirm.kind === "clear" ? "CLEAR MEMORY" : confirm.kind === "delete" ? "DELETE NOTE" : "DELETE QUARANTINED"}
-          title={confirm.kind === "clear" ? `Clear memory — ${clearName}?` : confirm.kind === "delete" ? `Delete “${confirm.note.name}”?` : `Delete ${confirm.filename}?`}
-          confirmLabel={confirm.kind === "clear" ? "Clear memory" : "Delete"}
+          tag={confirm.kind === "clear" ? "CLEAR MEMORY" : confirm.kind === "delete" ? (confirm.note.type === "rule" ? "FORGET RULE" : "DELETE NOTE") : "DELETE QUARANTINED"}
+          title={confirm.kind === "clear" ? `Clear memory — ${clearName}?` : confirm.kind === "delete" ? `${confirm.note.type === "rule" ? "Forget" : "Delete"} “${confirm.note.name}”?` : `Delete ${confirm.filename}?`}
+          confirmLabel={confirm.kind === "clear" ? "Clear memory" : confirm.kind === "delete" && confirm.note.type === "rule" ? "Forget rule" : "Delete"}
           danger
           busy={busy}
           returnFocusTo={confirm.returnTo}
@@ -571,7 +590,8 @@ export default function Memory() {
             <p>Deletes all {view.notes.length} notes, drops {view.pending.length} pending inbox files and {view.quarantine.length} quarantined items. Running sessions keep their paths; nothing old comes back. This can't be undone — <a href={api.memoryExportUrl(confirm.pid)} download>export first</a> if you want a copy.</p>
             <label className={styles.field}><span>Type <b>{clearName}</b> to confirm</span><input value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" /></label>
           </>}
-          {confirm.kind === "delete" && <p>The note is removed from memory. A retry of the same source never brings it back. Chat copies and external backups have separate retention.</p>}
+          {confirm.kind === "delete" && confirm.note.type === "rule" && <p>HQ stops following it and stops sending it to sessions. Messages already sent keep it. The message it came from can't bring it back.</p>}
+          {confirm.kind === "delete" && confirm.note.type !== "rule" && <p>The note is removed from memory. A retry of the same source never brings it back. Chat copies and external backups have separate retention.</p>}
           {confirm.kind === "drop" && <p>The held-back file is discarded and never taken in.</p>}
           {errorView}
         </ConfirmDialog>

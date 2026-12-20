@@ -28,6 +28,8 @@ export interface FakeTurn {
     options: string[];
     allow_text: boolean;
     answered: boolean;
+    /** HQ's routing question (#2728). */
+    route?: Record<string, unknown>;
   } | null;
   proposals?: Record<string, unknown>[];
   answers?: string | null;
@@ -246,8 +248,12 @@ export function fulfillAsk(
   }
   const turn = {
     ...turnOf(text, result, req.turn_id),
-    answers: req.answers ?? null,
+    // A plain message can answer HQ's open routing question (#2728): the SERVER decides that, so a
+    // result may name the question it answered.
+    answers: req.answers ?? (result.answers as string | undefined) ?? null,
     contact: req.contact ?? "off",
+    // An answer to HQ's routing question (#2728): what it did, as the server stores it.
+    ...(result.route ? { route: result.route } : {}),
   };
   if (c) {
     c.turns = [...c.turns.filter((t) => t.turn_id !== turn.turn_id), turn];

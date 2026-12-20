@@ -126,7 +126,8 @@ enter that server's key again or remove it.
   another is queued behind it, in order, like one you typed (up to three; after that HQ says it
   already has questions waiting). "Stop" stops only what HQ is working on: the next question
   then starts. Say **"stop everything"** ("cancel everything"; in German "alles stoppen") to
-  stop that and take back everything waiting. Each answer is spoken in turn. If a question you
+  stop that and take back everything waiting. It is the same as HQ's own Stop: HQ also pauses
+  the work it starts by itself until you resume it, even when nothing was running. Each answer is spoken in turn. If a question you
   spoke was waiting behind something you typed and you have asked a newer one since, HQ only
   says "I have that answer now." for the older one and its answer is on screen: ask for it if
   you want to hear it. If you hang up, questions still waiting run anyway and their answers are
@@ -179,8 +180,9 @@ Answer in your own words ("yeah, go", "sure", "do it"). HQ never reads you a num
 offers choices as "Claude or Codex?". A question from one of your sessions is asked the same way
 ("Should I allow it, just this once?", "Which one: main or release?", "Want me to send that
 answer?") and answered in your own words, in any language: "yes", "ja, einmal", "the release
-one", "später". Allowing more than this once ("always", "immer", "don't ask again") is never done
-by voice: HQ says so, and you tap it on the screen. Only a message HQ would send through a
+one", "später". Allowing more than this once ("always", "immer", "don't ask again") isn't done by
+voice for a terminal session's dialog: HQ says so, and you tap it on the screen. An API session's
+"always allow" is below. Only a message HQ would send through a
 messenger connector, alone or with other cards, still names its words: "Send it, or cancel?"
 there wants "send it", not a bare "yes".
 
@@ -195,15 +197,21 @@ session and what exactly it asks, in the agent's own words:
 - an API session's question: the question and its options ("Which one: Postgres or SQLite?");
 - an agent's report to HQ: its question and options, or what it says it is blocked on.
 
-Answer by voice as above. Allowing is once only, and a mission's sessions are answered on the
-mission's own console, never on a call. A question that can't be read out word for word (code
+Answer by voice as above, in one go: nothing is asked twice. When an API session's request
+proposes allowing it from now on, HQ says what that covers, in the agent's own words ("Or say
+always allow, and I'll always allow npm and any command starting with it, saved to this project,
+only you"), and "always allow" said in so many words does that. "Allow it" or "yes" allows it
+once. A mission's sessions are answered on the mission's own console, never on a call. A question that can't be read out word for word (code
 in a command, a file change, options with explanations, several questions at once, or too long
 to say in one go) is named, and you answer it on screen. If the answer may or may not have
 reached the session (the connection dropped, say), HQ says "I can't tell whether that reached
 the session" and never sends it again.
 
 If you say "yes" while HQ is still reading a card back, the card is read again so you can hear
-all of it; say yes once it has finished.
+all of it; say yes once it has finished. A "yes" a little later, after HQ has read it to the end,
+answers it straight away (allowing a permission once), for about a minute and a half after HQ
+first read it. A session's question with options is read again instead, because a yes doesn't
+say which option.
 
 Ask for a new session without naming an agent or a project and HQ takes the ones you used for
 your most recent session, and tells you which it took.

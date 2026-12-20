@@ -10,18 +10,23 @@ The rows are real Needs-you rows (`needs_you.build`), the API request projected 
 * the read-out: the agent's words inside fixed sentences, only where `verbatim` reads them whole,
   within one read-back's budget; anything else "You'll need to look at that one";
 * the voice answer, one row per challenge, armed only after its read-back played:
-  - an API permission: allow ONCE (`approve`, never a grant) or refuse, through `/decisions`
-    with `expected_digest`, after re-reading the live request and mission membership;
+  - an API permission: allow ONCE (`approve`) or refuse, through `/decisions` with
+    `expected_digest`, the session reserved and the live request re-read; "always allow" said
+    explicitly gives the ONE grant the read-back named (P4, N4), nothing else;
   - an API question: an option by number, `answers` with that label exactly as read;
   - a report: an option by number through `/report/answer`, the route's outcome said as it is;
 * writes whose outcome is not known are said so ("I can't tell…") and never resent;
 * HQ never answers: only the Commander's reply to the armed challenge reaches a route;
 * the agent's words never reach the notification facts;
 * #2455's re-offer: only a bare yes, English, one card, no newer question, within its window,
-  not tapped, muted or stopped since; it only reads the card back.
+  not tapped, muted or stopped since. Over the read-back it reads the card back; after the
+  card's OWN read-back played in full (never a clarification) it answers it (P4), under the
+  reply's whole fence to the route.
 """
 
 from __future__ import annotations
+
+import time
 
 import pytest
 
@@ -144,6 +149,8 @@ def _routes(r: Rig, monkeypatch, *, snap: dict | None = None, decide=None, answe
         if method == "GET" and path == f"/api/structured/sessions/{API}":
             r.routes.append((method, path, b))
             snap = {"pending_requests": [_perm_req()]} if r.snap is None else r.snap
+            if getattr(r, "during_read", None) is not None:
+                await r.during_read()
             if adopt_during_read:
                 try:
                     missions.adopt(_mission(), API)
@@ -200,7 +207,8 @@ def test_the_projection_names_one_permission_by_its_binding():
     proj = pending_question.api_request([_perm_req()])
     assert proj == {"request_id": "req-1", "turn_id": "turn-1", "payload_digest": DIGEST,
                     "kind": "permission", "approve": True, "reject": True,
-                    "payload": {"command": "npm test", "cwd": "/srv/app"}}  # fmt: skip
+                    "payload": {"command": "npm test", "cwd": "/srv/app"},
+                    "always": None}  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -940,3 +948,282 @@ def test_a_judged_non_answer_is_never_brought_back(monkeypatch):
     run(go())
     assert r.asked == ["Start a docs session", "okay started"]
     assert not [p for m, p, _ in r.routes if m == "POST"]
+
+
+# --- P4 (N4, #2494 comment 163551): "always allow" said explicitly --------------------------------
+
+GRANT = {"id": "g0123456789abcdef", "scope": "persistent",
+         "label": "Always allow `npm` and any command starting with it · saved to this project, "
+                  "only you (.claude/settings.local.json)"}  # fmt: skip
+GRANT_SAID = ("always allow npm and any command starting with it, saved to this project, "
+              "only you (.claude/settings.local.json)")  # fmt: skip
+
+
+def _granting(*grants: dict) -> dict:
+    return _perm_req(always=list(grants or (GRANT,)))
+
+
+@pytest.mark.parametrize(
+    "said, yes",
+    [
+        ("Always allow", True),
+        ("allow it always", True),
+        ("Yes, always.", True),
+        ("always", True),
+        ("Immer erlauben", True),
+        ("für immer", True),
+        ("allow it", False),
+        ("don't always allow it", False),
+        ("not always", False),
+        ("allow it for this session", False),
+        ("always allow everything", False),
+        ("always?", False),
+    ],
+)
+def test_always_allow_is_only_said_in_so_many_words(said, yes):
+    assert voice_text.is_always_allow(said) is yes
+
+
+def test_the_projection_carries_the_one_grant_the_request_offers():
+    assert pending_question.api_request([_granting()])["always"] == {
+        "id": GRANT["id"], "label": GRANT["label"]}  # fmt: skip
+    two = dict(GRANT, id="g" + "1" * 16)
+    assert pending_question.api_request([_granting(GRANT, two)])["always"] is None
+    assert pending_question.api_request([_granting(dict(GRANT, id="x"))])["always"] is None
+    no_choice = _perm_req(always=[GRANT], choices=("approve", "reject"))
+    assert pending_question.api_request([no_choice])["always"] is None
+
+
+def test_always_allow_said_explicitly_gives_the_grant_the_read_back_named(monkeypatch):
+    r = _rig(monkeypatch, _api_body(_granting()), snap={"pending_requests": [_granting()]})
+
+    async def go():
+        await r.ask("What needs me?")
+        await r.readback_played()
+        await r.ask("Always allow it.")
+
+    run(go())
+    assert r.said_text()[1].endswith(f"Or say always allow, and I'll {GRANT_SAID}.")
+    (body,) = _decision_posts(r)
+    assert body["decision"] == "always" and body["grant"] == GRANT["id"]
+    assert body["expected_digest"] == DIGEST
+    assert r.said_text()[-1] == "Always allowed."
+
+
+def test_allow_still_means_once_when_always_is_on_offer(monkeypatch):
+    r = _rig(monkeypatch, _api_body(_granting()), snap={"pending_requests": [_granting()]})
+
+    async def go():
+        await r.ask("What needs me?")
+        await r.readback_played()
+        await r.ask("Allow it.")
+
+    run(go())
+    (body,) = _decision_posts(r)
+    assert body["decision"] == "approve" and "grant" not in body
+
+
+@pytest.mark.parametrize("said", ["allow it for this session", "allow everything",
+                                  "don't ask again"])  # fmt: skip
+def test_another_broader_allow_is_told_how_to_say_it(said, monkeypatch):
+    r = _rig(monkeypatch, _api_body(_granting()))
+
+    async def go():
+        await r.ask("What needs me?")
+        await r.readback_played()
+        await r.ask(said)
+
+    run(go())
+    assert _decision_posts(r) == []
+    assert r.said_text()[-1] == voice_text.call_line("reply.always_how")
+
+
+@pytest.mark.parametrize(
+    "req",
+    [
+        _granting(GRANT, dict(GRANT, id="g" + "1" * 16)),  # two grants: which one?
+        _granting(dict(GRANT, label="Always allow `rm *` · this session only")),  # markup
+        _perm_req(always=[GRANT], choices=("reject", "always")),  # no allow at all
+    ],
+)
+def test_always_is_not_given_when_the_read_back_could_not_name_it(req, monkeypatch):
+    r = _rig(monkeypatch, _api_body(req), snap={"pending_requests": [req]})
+
+    async def go():
+        await r.ask("What needs me?")
+        await r.readback_played()
+        await r.ask("Always allow it.")
+
+    run(go())
+    assert "always allow" not in r.said_text()[1].lower()
+    assert all(b["decision"] != "always" for b in _decision_posts(r))
+
+
+# --- P4 (N4): a yes after a read-back heard in full answers it ---------------------------------
+
+
+def _expire(r: Rig) -> None:
+    r.call.challenge["expires_at"] = time.monotonic() - 0.01
+
+
+def test_a_yes_after_the_window_answers_a_card_heard_in_full(monkeypatch):
+    r = _rig(monkeypatch, _api_body(_perm_req()))
+
+    async def go():
+        await r.ask("What needs me?")
+        await r.readback_played()
+        _expire(r)
+        reads = len(r.said_text())
+        await r.ask("Yes.")
+        assert len([t for t in r.said_text()[reads:] if "asks permission" in t]) == 0
+
+    run(go())
+    assert r.asked == [voice_calls.NEEDS_YOU_CHIP]  # never an HQ question
+    assert [b["decision"] for b in _decision_posts(r)] == ["approve"]
+    assert r.said_text()[-1] == "Allowed, once."
+
+
+def test_a_yes_after_the_window_refuses_a_card_that_only_asked_to_refuse(monkeypatch):
+    req = _perm_req(choices=("reject",))
+    r = _rig(monkeypatch, _api_body(req), snap={"pending_requests": [req]})
+
+    async def go():
+        await r.ask("What needs me?")
+        await r.readback_played()
+        _expire(r)
+        await r.ask("Okay.")
+
+    run(go())
+    assert [b["decision"] for b in _decision_posts(r)] == ["reject"]
+
+
+def test_a_yes_after_the_window_on_a_question_reads_it_again(monkeypatch):
+    r = _rig(monkeypatch, _api_body(_ask_req(), kind="question"),
+             snap={"pending_requests": [_ask_req()]})  # fmt: skip
+
+    async def go():
+        await r.ask("What needs me?")
+        first = r.said_text()[-1]
+        await r.readback_played()
+        _expire(r)
+        await r.ask("Yes.")
+        assert r.said_text()[-1] == first  # a yes names no option: read it again
+
+    run(go())
+    assert _decision_posts(r) == []
+
+
+def test_a_yes_after_the_window_for_a_changed_request_decides_nothing(monkeypatch):
+    r = _rig(monkeypatch, _api_body(_perm_req()))
+
+    async def go():
+        await r.ask("What needs me?")
+        await r.readback_played()
+        _expire(r)
+        r.needs_body = _api_body(_perm_req(payload_digest="sha256:other"))
+        await r.ask("Yes.")
+
+    run(go())
+    assert _decision_posts(r) == []
+    assert r.said_text()[-1] == CHANGED
+
+
+async def _speak_up(r: Rig) -> None:
+    await r.ev(t="user_started")
+
+
+async def _type(r: Rig) -> None:
+    r.call.on_typed_turn()
+
+
+async def _mute_and_back(r: Rig) -> None:
+    r.call.on_mute(True)
+    r.call.on_mute(False)
+
+
+@pytest.mark.parametrize("revoke", [_speak_up, _type, _mute_and_back])
+def test_a_late_yes_is_void_once_anything_happens_before_its_route(revoke, monkeypatch):
+    """Hermes on #2780: the late yes carries the reply's whole fence to the LAST boundary. The
+    live snapshot read is parked while the Commander speaks, types or mutes: nothing is sent."""
+    r = _rig(monkeypatch, _api_body(_perm_req()))
+
+    async def go():
+        await r.ask("What needs me?")
+        await r.readback_played()
+        _expire(r)
+        r.during_read = lambda: revoke(r)
+        await r.ask("Yes.")
+
+    run(go())
+    assert [p for m, p, _ in r.routes if m == "GET" and p.endswith(API)]  # the read happened
+    assert _decision_posts(r) == []
+
+
+def test_an_overtaken_late_yes_answers_nothing(monkeypatch):
+    r = _rig(monkeypatch, _api_body(_perm_req()))
+
+    async def go():
+        await r.ask("What needs me?")
+        await r.readback_played()
+        _expire(r)
+        await r.ev(t="user_started")
+        yes_turn = r.turn
+        await r.ev(t="user_started")  # a newer turn began before the yes landed
+        await r.ev(t="utterance", text="Yes.", turn=yes_turn)
+        await r.side()
+
+    run(go())
+    assert _decision_posts(r) == []
+
+
+def test_a_late_yes_past_the_offers_window_answers_nothing(monkeypatch):
+    r = _rig(monkeypatch, _api_body(_perm_req()))
+
+    async def go():
+        await r.ask("What needs me?")
+        await r.readback_played()
+        _expire(r)
+        r.call.last_offer["at"] -= voice_calls.REOFFER_S + 1
+        await r.ask("Yes.")
+
+    run(go())
+    assert _decision_posts(r) == []
+
+
+def test_a_yes_after_a_clarification_never_answers_the_card(monkeypatch):
+    """Hermes on #2780: "dismiss all" on one card asks "Which one should I drop?"; a late yes to
+    THAT question must not confirm the card's own action. The positive control is above."""
+    pid = "0" * 31 + "9"
+    r = Rig(monkeypatch, {"proposals": [{"kind": "session", "action_id": pid,
+                                         "title": "docs refresh",
+                                         "text": "Refresh the install docs."}]})  # fmt: skip
+    monkeypatch.setattr(ask_proposals, "views", lambda cid: ("ok", {pid: {"state": "pending"}}))
+    r.verdict = ("dismiss_all", None)
+
+    async def go():
+        await r.ask("Start a docs session")
+        await r.readback_played()
+        await r.ask("dismiss all")  # HQ: "I can only drop one at a time. Which one…?"
+        await r.readback_played()  # the clarification played in full
+        _expire(r)
+        await r.ask("Yes.")
+
+    run(go())
+    assert [p for m, p, _ in r.routes if m == "POST"] == []
+
+
+def test_a_late_yes_confirms_an_hq_card_heard_in_full(monkeypatch):
+    pid = "0" * 31 + "9"
+    r = Rig(monkeypatch, {"proposals": [{"kind": "session", "action_id": pid,
+                                         "title": "docs refresh",
+                                         "text": "Refresh the install docs."}]})  # fmt: skip
+    monkeypatch.setattr(ask_proposals, "views", lambda cid: ("ok", {pid: {"state": "pending"}}))
+
+    async def go():
+        await r.ask("Start a docs session")
+        await r.readback_played()
+        _expire(r)
+        await r.ask("Yes.")
+
+    run(go())
+    assert [p for m, p, _ in r.routes if m == "POST"] == [f"/api/ask/proposals/{pid}/decide"]

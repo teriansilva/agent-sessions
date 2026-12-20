@@ -995,6 +995,94 @@
   flex: none;
   accent-color: var(--accent);
 }
+/* Safeguards (#2740): every control is a 44 px target on its own. */
+.guardList {
+  list-style: none;
+  margin: var(--sp-2) 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.guardRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--border-subtle);
+}
+.guardBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+.guardRow > button,
+.guardBar > button,
+.guardBar > input {
+  min-height: 44px;
+}
+.guardValue {
+  flex: 1 1 16ch;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.guardLimits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+.guardLimit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 44px;
+}
+.guardLimit > span {
+  flex: 1 1 20ch;
+  min-width: 0;
+}
+.guardNow {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--text-2);
+}
+.guardNumber {
+  flex: 0 0 auto;
+  width: 10ch;
+  min-height: 44px;
+}
+.guardLimits > button {
+  align-self: flex-start;
+  min-height: 44px;
+}
+.guardPaused {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--warn-text);
+  color: var(--text-1);
+}
+.guardPaused > p {
+  flex: 1 1 24ch;
+  margin: 0;
+}
+.guardPaused > button {
+  min-height: 44px;
+}
+.guardStop {
+  composes: dangerFilled from "../components/ui/actionButton.module.css";
+  min-height: 44px;
+}
 .aiExcludedList {
   list-style: none;
   margin: 8px 0 0;

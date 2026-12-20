@@ -1,13 +1,12 @@
-"""HQ learns from the Commander's corrections (#2729, epic #2494 P15).
-
-Pinned here: a correction becomes a standing rule (HQ's notebook, type ``rule``) or a note only
-from the Commander's own words in this turn; the learn card is *starts* (I9): it acts under starts
-= act and is a card otherwise, and D4 keeps it a card after untrusted text; the route takes the
-learned provenance only from HQ's in-process request and re-checks the quote against the stored
-turn; ``rule`` exists only in HQ's notebook and is never taken in from an agent's note, an import
-or a capture; one admission policy (20 rules, 600 characters) for every writer; forget wins; the
-rules ride, as an agent-only note, with every start and send HQ makes to a native API session,
-bounded in bytes, whole rules left out; and HQ's own turn carries them as data.
+"""HQ learns from the Commander's corrections (#2729, epic #2494 P15). Pinned here: a correction
+becomes a standing rule (HQ's notebook, type ``rule``) or a note only from the Commander's own words
+in this turn; it is saved at once in every Authority mode and after untrusted text (N1–N7 on #2494),
+never a card to confirm, while Stop and a logout still refuse it; the route takes the learned
+provenance only from HQ's in-process request and re-checks the quote against the stored turn;
+``rule`` exists only in HQ's notebook and is never taken in from an agent's note, an import or a
+capture; one admission policy (20 rules, 600 characters) for every writer; forget wins; the rules
+ride, as an agent-only note, with every start and send HQ makes to a native API session, bounded in
+bytes, whole rules left out; and HQ's own turn carries them as data.
 """
 
 # ruff: noqa: F811 — imported isolated pytest fixtures
@@ -100,8 +99,16 @@ def test_under_starts_act_hq_keeps_the_rule_itself_and_says_so(live, ai):
     assert result.get("ran"), result
     (card,) = _cards(live, cid)
     assert card["state"] == "done" and card["decided_by"] == "hq"
-    assert card["memory"] == {"scope": "_hq", "slug": "be-practical", "rule": True}
     (rule,) = _rules()
+    note = service.read(service.operator(), memory.HQ_SCOPE, rule["slug"])
+    # The card shows the words it kept, and names the note and its turn for Undo (slice 2).
+    assert card["quote"] == QUOTE
+    assert card["memory"] == {
+        "scope": "_hq",
+        "slug": "be-practical",
+        "rule": True,
+        "turn": note["source"]["source"].partition("/")[2],
+    }
     assert rule["body"] == QUOTE and rule["name"] == "Be practical"
     note = service.read(service.operator(), memory.HQ_SCOPE, rule["slug"])
     assert note["source"]["kind"] == "learned"
@@ -110,35 +117,56 @@ def test_under_starts_act_hq_keeps_the_rule_itself_and_says_so(live, ai):
     assert row["op"] == "learn.rule" and row["state"] == "done"
 
 
-def test_under_standard_it_is_a_card_the_commander_taps(live, ai):
-    _set("standard")  # reversible acts; starts asks
+@pytest.mark.parametrize("preset", ["ask_first", "standard"])
+def test_in_every_mode_it_is_saved_at_once_never_a_card_n1_n7(live, ai, preset):
+    # N1–N7 on #2494: keeping the Commander's own words asks nothing, whatever the setting.
+    _set(preset)
     script = _learn(ai, {"as": "note", "title": "Upper flat water", "type": "finding"})
     cid = live.new()
     live.ask(cid, SAID)
-    got = _result(script)  # #2768: a card that waits says why
-    assert got["ran"] is False and got["why_not"].endswith("asks first for starts or sends"), got
+    result = _result(script)
+    assert result.get("ran") and "always does" in result["note"], result
     (card,) = _cards(live, cid)
-    assert card["state"] == "pending" and not memory.notes(memory.HQ_SCOPE)
-    assert card["reason"] == got["why_not"]
-    assert QUOTE in card["text"]
-    assert _confirm(live, card["action_id"]).status_code == 202
-    assert _settled(live, cid)["state"] == "done"
+    assert card["state"] == "done" and card["decided_by"] == "hq"
+    assert card["quote"] == QUOTE and card["memory"]["scope"] == "_hq"
     (note,) = memory.notes(memory.HQ_SCOPE)
     assert note["type"] == "finding" and note["body"] == QUOTE
+    (row,) = hq_acts.recent()
+    assert row["op"] == "learn.note" and row["state"] == "done"
 
 
-def test_after_untrusted_text_it_asks_first_d4(live, ai):
-    _set(**STARTS)
+def test_after_untrusted_text_it_is_still_saved_at_once(live, ai):
+    _set("ask_first")
     ai(
         calls(("list_sessions", {})),  # agent-authored titles: the turn is tainted
         call("learn_from_correction", {"quote": QUOTE, "as": "rule", "title": "Be practical"}),
-        answer("Please confirm."),
+        answer("Kept."),
     )
     cid = live.new()
     live.ask(cid, SAID)
     (card,) = _cards(live, cid)
-    assert card["state"] == "pending" and hq_authority.TAINT_REASON in card["reason"]
-    assert not _rules()
+    assert card["state"] == "done" and not card.get("reason")
+    (rule,) = _rules()
+    assert rule["body"] == QUOTE
+    # The acts log says it ran after untrusted text.
+    assert [r["tainted"] for r in hq_acts._lines(hq_acts.path())] == [True, True]
+
+
+def test_stop_and_a_logout_still_refuse_a_learn(monkeypatch):
+    row = {"kind": "operation", "op": "learn.rule"}
+    assert hq_authority.always_acts(row)
+    assert not hq_authority.always_acts({"kind": "operation", "op": "memory.edit"})
+    _set("ask_first")
+    grant = hq_authority.ActGrant.now()
+    assert grant.admits("starts", True, always=True) == ""
+    assert grant.admits("starts", True) != ""  # anything else still asks
+    stopped = hq_authority.ActGrant.now(stopped=lambda: True)
+    assert stopped.admits("starts", always=True) == hq_authority.STOPPED_REASON
+    ended = hq_authority.ActGrant.now(live=lambda: False)
+    assert "ended" in ended.admits("starts", always=True)
+    asyncio.run(hq_authority.logged_out())
+    assert "signed out" in grant.admits("starts", always=True)
+    assert "signed out" in hq_acts.Act(grant, {"tainted": True}).admits(row)
 
 
 @pytest.mark.parametrize(
@@ -189,17 +217,25 @@ def test_a_project_note_needs_its_memory_on(live, ai):
     assert note["body"] == QUOTE and note["type"] == "finding"
 
 
-def test_a_card_on_a_cleared_notebook_is_stale_forget_wins(live, ai):
-    _set("standard")
+def test_a_learn_bound_to_a_cleared_notebook_is_refused_forget_wins(live, ai):
+    _set(**STARTS)
     service.submit(service.operator(), memory.HQ_SCOPE, title="x", body="y", origin="o")
-    _learn(ai)
+    before = _generation()
+    _learn(ai, {"title": "Kept once"})
     cid = live.new()
     live.ask(cid, SAID)
-    (card,) = _cards(live, cid)
     memory.clear(memory.HQ_SCOPE)
-    _confirm(live, card["action_id"])
-    assert _settled(live, cid)["state"] == "stale"
-    assert not _rules()
+    turn_id = live.get(cid)["turns"][-1]["turn_id"]
+    status, _ = _create(
+        {
+            "title": "Be practical",
+            "body": QUOTE,
+            "type": "rule",
+            "learned": {"source": f"{cid}/{turn_id}", "quote": QUOTE},
+            "generation": before,
+        }
+    )
+    assert status in (409, 422) and not _rules()
 
 
 def test_a_forgotten_learned_rule_is_not_kept_again_from_the_same_words(live, ai):
@@ -514,6 +550,26 @@ def test_a_retry_after_a_rule_changed_is_refused_never_resent(monkeypatch):
     assert exc.value.status == 409
 
 
+def test_the_memory_page_says_which_rules_are_sent_and_which_are_not(monkeypatch):
+    _rule("first", "Be brief.")
+    _rule("second", "Agents never pay.")
+    _rule("third", "Keep every answer short. " * 20)
+    monkeypatch.setattr(hq_rules, "RULES_BYTES_MAX", 520)
+    rules = memory.view(memory.HQ_SCOPE)["rules"]
+    # Newest first fill the budget: the third fits, the second too; the first is left out whole.
+    assert rules["sent"] == ["second", "third"]
+    assert rules["left_out"] == ["first"]
+    assert rules["withheld"] == 0 and rules["unreadable"] is False
+    assert (rules["max"], rules["chars"]) == (memory.MAX_RULES, memory.RULE_CHARS_MAX)
+
+    def broken():
+        raise OSError("disk")
+
+    monkeypatch.setattr(hq_rules, "current", broken)
+    rules = memory.view(memory.HQ_SCOPE)["rules"]
+    assert rules["unreadable"] is True and rules["sent"] == []
+
+
 def test_an_unreadable_rule_set_sends_none(monkeypatch):
     _rule("brief", "Be brief.")
 
@@ -584,3 +640,4 @@ def test_the_learn_entries_are_starts_and_actable():
         op = ask_operations.CATALOG[op_id]
         assert not (op.inputs or op.follow_up or op.run or op.draft), op_id
     assert ask_orchestrator.TOOLS["learn_from_correction"].kind == "proposal"
+    assert hq_authority.ALWAYS_ACTS == {"learn.rule", "learn.note"}

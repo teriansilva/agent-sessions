@@ -32,6 +32,11 @@ Commander switched that class's ``untrusted`` switch on (``{"untrusted": {"start
 by default, RISKY). A missing, malformed or non-boolean value reads as off. Screen and reversible
 act in a tainted turn (epic §1).
 
+**Always acts** (:data:`ALWAYS_ACTS`, #2729, the Commander's N1–N7 on #2494): keeping the
+Commander's own words as a standing rule or a note runs at once in every mode and after untrusted
+text, shown as one line with Undo, never a card to confirm. Its class stays *starts* (shown and
+logged); only the setting and D4 are not asked. Stop, a logout and an ended call still refuse it.
+
 **Revocation.** A logout bumps an in-memory epoch (:func:`logged_out`, a logout hook): sessions
 are stateless, so a cookie stays valid after a sign-out and the epoch is what refuses an act a
 turn begun before it would still make. Nothing here survives a restart, and neither does a turn.
@@ -88,6 +93,10 @@ DEFAULT_MODE = ADVANCED
 #: records it here, console mode can't be chosen and a stored ``console`` reads ``advanced``: the
 #: grant stays off.
 CONSOLE_APPROVED = False
+#: Operations HQ runs itself in every Authority mode and after untrusted text (#2729, N1–N7 on
+#: #2494): what they keep is the Commander's own words, verbatim from the message of the turn they
+#: began, and the line that shows it has Undo. Pinned in `tests/test_hq_learning.py`.
+ALWAYS_ACTS = frozenset({"learn.rule", "learn.note"})
 #: Presets set the classes together; any other mix reads as "custom". D10 (#2404): runs commands
 #: asks under Ask first and Standard and acts under Full control. A block stored before B3 has no
 #: runs_commands value, which reads ask: an upgraded Full control reads Custom until the Commander
@@ -261,6 +270,11 @@ class AuthorityError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
         self.status = status
+
+
+def always_acts(row: dict) -> bool:
+    """Whether this entry runs at once whatever the Authority setting (:data:`ALWAYS_ACTS`)."""
+    return row.get("kind") == "operation" and str(row.get("op") or "") in ALWAYS_ACTS
 
 
 def class_of(op_id: str) -> str:
@@ -524,17 +538,21 @@ class ActGrant:
     ) -> ActGrant:
         return cls(snapshot(), logout_epoch(), live or _always, cid, stopped or _never)
 
-    def admits(self, klass: str, tainted: bool = False) -> str:
+    def admits(self, klass: str, tainted: bool = False, *, always: bool = False) -> str:
         """Empty when ``klass`` may act now, else why not (said to HQ; the card waits). ``tainted``:
         the turn read untrusted text (D4, #2391), OR'd with the conversation's live flag read now
-        (#2398). The task's stop flag refuses too (#2398). Blocking but cheap: a flag, a stat and
-        one small prefs read, so it can sit right before the effect with no await."""
+        (#2398). The task's stop flag refuses too (#2398). ``always``: an :data:`ALWAYS_ACTS`
+        entry, which asks neither the setting nor D4; Stop, a logout and an ended call still
+        refuse it. Blocking but cheap: a flag, a stat and one small prefs read, so it can sit
+        right before the effect with no await."""
         try:
             stopped = bool(self.stopped())
         except Exception:  # noqa: BLE001 — fail closed
             stopped = True
         if stopped:
             return STOPPED_REASON
+        if always:
+            return self._still_signed_in()
         if not tainted and self.cid:
             from . import hq_taint
 
@@ -548,6 +566,9 @@ class ActGrant:
             return "the Commander changed the Authority setting during this question"
         if taint_blocks(now, klass, tainted):
             return TAINT_REASON
+        return self._still_signed_in()
+
+    def _still_signed_in(self) -> str:
         if logout_epoch() != self.epoch:
             return "the Commander signed out after this question began"
         try:

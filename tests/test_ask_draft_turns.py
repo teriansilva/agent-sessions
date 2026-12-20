@@ -29,6 +29,7 @@ GATED = {
     "propose_hq_memory_change",
     "learn_from_correction",  # #2729: stages a learn card
     "ask_operator",
+    "ask_where",  # #2728: puts a question to the Commander, so it waits for the commit
     "assemble",
     "assign",
     "clear_override",

@@ -33,6 +33,40 @@ export type HqAuthorityPatch =
   | { revision: number; preset: Exclude<HqAuthorityPreset, "custom"> }
   | { revision: number; classes: Partial<Record<HqAuthorityClass, HqAuthorityValue>> }
   | { revision: number; untrusted: Partial<Record<HqAuthorityClass, boolean>> };
+/** Settings → AI → HQ → Safeguards (#2740, epic #2494 N5/N6): Stop, the runaway pause, Ask me before. */
+export type HqLimit =
+  | "turns_hour"
+  | "sends_hour"
+  | "starts_hour"
+  | "acts_10min"
+  | "repeats_hour"
+  | "model_calls_day";
+export interface HqPause {
+  at: number;
+  reason: string;
+  by: string;
+}
+export interface HqSafeguards {
+  revision: number;
+  /** Each limit on HQ's own work (0: off), its default and the count in its window now. */
+  limits: Record<HqLimit, number>;
+  limit_defaults: Record<HqLimit, number>;
+  limit_max: number;
+  usage: Partial<Record<HqLimit, number>>;
+  /** What HQ checks with the Commander first, in plain words. */
+  ask_before: string[];
+  ask_before_max: number;
+  ask_before_chars: number;
+  /** Set while HQ's own work is paused. */
+  paused: HqPause | null;
+  /** The stored document could not be read: HQ does nothing on its own. */
+  unreadable: boolean;
+}
+export interface HqSafeguardsPatch {
+  revision: number;
+  limits?: Partial<Record<HqLimit, number>>;
+  ask_before?: string[];
+}
 /** One act HQ made on its own (#2390): read back from the acts log. */
 export interface HqAct {
   ts: number;

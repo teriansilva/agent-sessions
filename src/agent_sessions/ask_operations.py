@@ -1376,15 +1376,20 @@ def view(row: dict) -> dict:
         out["library"] = {"kind": "specialist", "id": str(row.get("target") or "")}
     if op is not None and op.group == "secret" and state in (DONE, UNCONFIRMED):
         out["library"] = {"kind": "secret", "id": str(row.get("target") or "")}
-    if op is not None and op.group == "learn" and state in (DONE, UNCONFIRMED):
-        # What a learn card kept (#2729): its notebook and note, for Open in Memory and Undo.
-        from . import hq_learning
+    if op is not None and op.group == "learn":
+        # A learn card (#2729) shows the Commander's own words it keeps (guarded when staged).
+        out["quote"] = str((row.get("fields") or {}).get("quote") or "")
+        if state in (DONE, UNCONFIRMED, FAILED):
+            # Its notebook and note, for Open in Memory, and for Undo on a done card: the turn
+            # it came from tells the note it saved from one that took its name later.
+            from . import hq_learning
 
-        out["memory"] = {
-            "scope": str(row.get("target") or ""),
-            "slug": hq_learning.slug_of(row.get("fields") or {}),
-            "rule": (row.get("fields") or {}).get("type") == "rule",
-        }
+            out["memory"] = {
+                "scope": str(row.get("target") or ""),
+                "slug": hq_learning.slug_of(row.get("fields") or {}),
+                "rule": (row.get("fields") or {}).get("type") == "rule",
+                "turn": str(row.get("turn_id") or ""),
+            }
     if op is not None and op.group == "workflow" and state in (DONE, PARTLY_DONE, UNCONFIRMED):
         # What a gallery card set up (#2731): its automation, and the setup while it is
         # unfinished. Both ids are the installer's own, derived from the card's request id.
