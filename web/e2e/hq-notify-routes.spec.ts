@@ -154,6 +154,8 @@ test("Telegram: switch notifications on to your private chat, with quiet hours a
   );
   await n.getByTestId("connector-notify-enabled").check();
   await n.getByRole("checkbox", { name: "Automation failures" }).uncheck();
+  // What HQ did on its own is opt-in: listed, never ticked by default (#2726).
+  await expect(n.getByRole("checkbox", { name: /^HQ on its own/ })).not.toBeChecked();
   await n.getByTestId("connector-notify-quiet").check();
   await n.getByLabel("Quiet hours start").fill("22:30");
   await n.getByTestId("connector-notify-cap").fill("5");

@@ -847,6 +847,7 @@ export interface HqDispatchMember {
     | "mission escalation"
     | "automation failed"
     | "automation message"
+    | "hq on its own"
     | string;
   title: string;
   reason: string;

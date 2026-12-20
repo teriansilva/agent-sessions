@@ -5290,15 +5290,12 @@ _STEP_PLAN: contextvars.ContextVar[tuple | None] = contextvars.ContextVar(
 
 async def _initiative_refusal(turn: _Turn, row: dict, klass: str) -> str:
     """The extra checks on a card a turn HQ started itself (#2726) staged, or "". By default the
-    turn acts as the Commander's own Authority block says, as a typed turn does (#2494 R2), with
-    one hold: a message stays a card. The approved R7 (comment 162544, approved in 163549) lets a
-    self-started message act only behind its undo window, which isn't built yet (#2740); N1
-    (comment 163551), which drops the hold, has no approval of its own yet. With the optional
-    stricter row on, a card outside the instruction's projects is ``outside`` and, after untrusted
-    text, only reversible changes and starts act. The safeguards every autonomous context gets
-    (#2740) are not here: they sit beside this check in `_maybe_act`."""
-    if row.get("kind") == "message":
-        return "card_only"
+    turn acts as the Commander's own Authority block says, as a typed turn does (#2494 R2), a
+    message included: N1 (comment 163551, the Commander's approval in 164571) drops the hold an
+    earlier revision kept until R7's undo window. With the optional stricter row on, a card outside
+    the instruction's projects is ``outside`` and, after untrusted text, only reversible changes and
+    starts act. The safeguards every autonomous context gets (#2740) are not here: they sit beside
+    this check in `_maybe_act`."""
     if getattr(turn.grant, "strict", False):
         if not await _inside_instruction(turn, row):
             return "outside"
@@ -10855,6 +10852,7 @@ async def _settle_turn(turn: _Turn, lock_fd: int) -> dict:
             # #2103: the Commander is told once if this outcome stays unseen (`hq_tasks`).
             from . import hq_tasks
 
+            # A turn HQ started itself gets its own notice there (#2726, `hq_initiative_turns`).
             hq_tasks.on_settled(turn.cid, turn.turn_id)
         if turn.end_call and view:
             view = {**view, "end_call": True}  # to the call alone (#1668), never stored

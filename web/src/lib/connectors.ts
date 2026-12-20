@@ -70,8 +70,15 @@ export const NOTIFY_CLASSES = [
   "needs you",
   "mission escalation",
   "automation failed",
+  "hq on its own",
 ] as const;
 export type NotifyClass = (typeof NOTIFY_CLASSES)[number];
+/** What a route carries before the Commander picks (#2726): HQ on its own is opt-in. */
+export const NOTIFY_CLASSES_DEFAULT: readonly NotifyClass[] = [
+  "needs you",
+  "mission escalation",
+  "automation failed",
+];
 export const NOTIFY_WINDOWS = [0, 30, 60, 120, 300, 600] as const;
 
 export type NotifyQuiet = { from: string; to: string; tz: string };
@@ -193,6 +200,7 @@ export const NOTIFY_CLASS_LABEL: Record<NotifyClass, string> = {
   "needs you": "Needs you — a session is waiting on you",
   "mission escalation": "Mission escalations",
   "automation failed": "Automation failures",
+  "hq on its own": "HQ on its own — what HQ found itself, in its words, and the digest",
 };
 
 /** A saved recipient a route may use: a Telegram private chat, a Matrix room (checked for just

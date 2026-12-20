@@ -344,6 +344,12 @@ def push_line(row: dict) -> str:
         return f"{LABEL[src['kind']]} · {name}" if name else LABEL[src["kind"]]
     if src["kind"] == "session":
         return f"Session · {proj}" if proj else "Session"
+    if src["kind"] == "hq":
+        # HQ on its own (#2726): the standing instruction's name (the Commander's own words) or the
+        # digest's server-built counts. A name, never HQ's words: those stay in the bell and on
+        # the Commander's private routes, never with a push service (#726).
+        name = safe_name(src["name"])
+        return f"{LABEL['hq']} · {name}" if name else proj
     return proj
 
 
@@ -367,6 +373,10 @@ def copy_label(base: str, row: dict, *, failed: bool, cap: int) -> str:
         head, sep = base, " · "
     elif kind == "session":
         return f"{base} · Session"[:cap]
+    elif kind == "hq" and name:
+        # HQ on its own (#2726): the standing instruction's name (the Commander's own words) or
+        # the digest's server-built counts.
+        head, sep = base, " · "
     else:
         return base[:cap]
     if not name:

@@ -98,8 +98,10 @@ NOTIFY_KEYS = frozenset(
     {"destination", "identity", "generation", "classes", "window_s", "quiet", "cap_per_hour",
      "include_line", "since", "off"}
 )  # fmt: skip
-#: The bell classes a route can carry (`hq_dispatch` classes; watches join in P3c).
-NOTIFY_CLASSES = ("needs you", "mission escalation", "automation failed")
+#: The bell classes a route can carry (`hq_dispatch` classes; watches join in P3c). "hq on its own"
+#: (#2726) is opt-in: a new route does not carry it until the Commander ticks it.
+NOTIFY_CLASSES = ("needs you", "mission escalation", "automation failed", "hq on its own")
+NOTIFY_CLASSES_DEFAULT = ("needs you", "mission escalation", "automation failed")
 #: WHO READS A ROUTE'S COPIES (#2627 part 2). ``private`` is the rule every route had: one
 #: destination of the Commander's own. ``room`` is a Matrix room with other members, which the
 #: Commander picks and confirms per connection.
@@ -891,7 +893,8 @@ def destination_kind_ok(inst: dict, rec: dict) -> bool:
 
 def _notify_defaults() -> dict:
     return {
-        "destination": "", "identity": None, "generation": 0, "classes": list(NOTIFY_CLASSES),
+        "destination": "", "identity": None, "generation": 0,
+        "classes": list(NOTIFY_CLASSES_DEFAULT),
         "window_s": NOTIFY_WINDOW_DEFAULT, "quiet": None, "cap_per_hour": NOTIFY_CAP_DEFAULT,
         "include_line": False, "since": 0, "off": None,
     }  # fmt: skip

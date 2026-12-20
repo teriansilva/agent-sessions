@@ -393,8 +393,10 @@ def _ensure_root() -> None:
 
 def _mask_ids(text: str) -> str:
     """Mission ids are identifiers, not secrets: a 32-hex run behind ``msn_`` would otherwise read
-    as a random-looking credential and withhold an ordinary answer that names a mission."""
-    return re.sub(r"msn_[0-9a-f]{32}", "msn_id", text)
+    as a random-looking credential and withhold an ordinary answer that names a mission. An HQ
+    conversation id (``ask_``, #2726: the link a forwarded "HQ on its own" copy opens) is the
+    same."""
+    return re.sub(r"ask_[0-9a-f]{32}", "ask_id", re.sub(r"msn_[0-9a-f]{32}", "msn_id", text))
 
 
 def guard_text(value: object, cap: int, *, secrets: list[str] | None = None) -> str:

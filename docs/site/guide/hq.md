@@ -823,8 +823,8 @@ Everyone in that room can read the copies, so BattleLab makes you look first:
 Only Matrix has this choice. A Telegram group or channel and mail to addresses that are not your
 own are refused.
 
-**Which, and how many.** Choose the kinds (needs you, mission escalations, automation failures),
-a bundle window (events within it arrive as one message), quiet hours in your own time zone, and
+**Which, and how many.** Choose the kinds (needs you, mission escalations, automation failures,
+and [HQ on its own](#on-its-own), which a route carries only once you tick it), a bundle window (events within it arrive as one message), quiet hours in your own time zone, and
 an hourly limit. A notification skipped by quiet hours or the limit stays in the bell and is never
 sent later.
 
@@ -967,23 +967,41 @@ turn itself only from a **standing instruction** you wrote there, never from any
   saved count: a trigger still waiting when you edit, pause or resume it is dropped.
 - **One at a time**, and at most 10 in any hour. Past that HQ holds and tells you once that day in
   the bell.
-- **What it may do**: what your Authority setting allows HQ, the same as on a turn you start, except
-  that a message to anyone waits for you for now. When it is unsure (which project, which of two
-  meanings, something missing), it asks you in plain words in that conversation. HQ never stops a
-  session's running turn on a turn it started itself, and it can't change these settings, its
-  instructions or Pause. With **Stricter rules** on, the row there decides instead and HQ acts only
-  inside the instruction's projects; what waits says why. Everything it does goes into **What HQ did
-  on its own** with the instruction's name.
+- **What it may do**: what your Authority setting allows HQ, the same as on a turn you start,
+  messages included. When it is unsure (which project, which of two meanings, something missing), it
+  asks you in plain words in that conversation. HQ never stops a session's running turn on a turn it
+  started itself, and it can't change these settings, its instructions or Pause. With **Stricter
+  rules** on, the row there decides instead and HQ acts only inside the instruction's projects; what
+  waits says why. Everything it does goes into **What HQ did on its own** with the instruction's
+  name.
 - **Changing your mind**: editing, pausing or deleting the instruction, changing the row, pausing
   HQ or changing your password stops a running turn from doing anything more, a message on its
   way into a session included. **Pause now** also stops it at its next step.
-- In this version HQ tells you about a turn it started itself only when it ends on a question for
-  you; the next update lets it tell you what it found, in its own words.
+- **Telling you.** A turn HQ started itself puts one notification in the bell (and a push) only
+  when it has something for you: it asks you a question, it left a card waiting, or it answered
+  anything but "Nothing to report." The notification names the instruction and says in HQ's own
+  words what it found (its first 240 characters), and opens the conversation. A push on your
+  phone or browser shows the instruction's name only; HQ's words are in the bell. If BattleLab
+  restarts just as a turn ends, the notification still comes once it is back. Anything that looks
+  like a password or a key is never in it: then it says only why HQ started and what waits.
+- **The daily digest**, if you turned it on, is one notification at the time you set, saying
+  how many turns HQ started since the last one, how many things it did and how many wait for you,
+  per instruction. A card that still waits is counted every day until you settle it. Nothing
+  happened and nothing waits: no digest. It comes with the switch off
+  too, for what happened before you turned it off.
+- **On your messengers.** Tick **HQ on its own** on a
+  [notification route](#notifications-to-your-own-telegram-matrix-or-mail) and both reach your
+  Telegram, Matrix or mail as "HQ on its own · *instruction name*" with the link, then a line
+  "HQ: …" with HQ's words (or the digest's counts). A Matrix room shared with other people gets the
+  first line and the link only, never HQ's words. Existing and new routes don't carry it until you
+  tick it.
 
 **Example: review every infrastructure PR.** Write an instruction "Review every new PR in the infra
 repos and tell me what needs me", name the infra project and run it every hour. HQ lists the open
 PRs through your [Forgejo or GitHub connector](#connectors), reads the ones it has not
-covered in that conversation yet and answers there.
+covered in that conversation yet and answers there. With **HQ on its own** ticked on your
+Telegram route, your phone says "HQ on its own · Review infra PRs" and what HQ found whenever
+there is something, and the link opens HQ's review.
 
 ### Stop, the runaway pause and Ask me before {#safeguards}
 

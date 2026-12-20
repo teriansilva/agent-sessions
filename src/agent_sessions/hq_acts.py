@@ -232,6 +232,21 @@ def _compact(p: Path, now: float) -> None:
         fsync_dir(p.parent)
 
 
+def count(since: float, until: float, *, via: str, state: str) -> int:
+    """How many acts of ``via`` begun between ``since`` and ``until`` ended in ``state``, over the
+    whole retained log (filtered before anything is cut, unlike :func:`recent`'s page): the daily
+    digest's totals (#2726). Bounded by the log's own retention. Blocking."""
+    now = time.time()
+    n = 0
+    for r in _fold(_lines(path())):
+        ts = float(r["ts"])
+        if now - ts > RETENTION_S or not since <= ts <= until or r.get("via") != via:
+            continue
+        if _resolve(r).get("state") == state:
+            n += 1
+    return n
+
+
 def recent(limit: int = 50, since: float | None = None) -> list[dict]:
     """The newest acts, folded and resolved, at most ``limit`` (≤ READ_MAX). Blocking."""
     p = path()

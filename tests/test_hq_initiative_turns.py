@@ -5,7 +5,7 @@ name it (closed shape); the grant of a self-started turn refuses every act once 
 instruction, the Commander's Authority block or the password moved; by default (R2 of #2494 comment
 162544) it follows the Commander's own Authority block with D4, and with the optional stricter row
 on, the row decides and after untrusted text only reversible changes and starts act; no card of its
-own except a message, until R7's undo window or N1's approval; nothing starts while the safeguard
+own (N1, approved in #2494 comment 164571); nothing starts while the safeguard
 layer is paused, and each start takes a slot of its turn budget (`hq_safeguards`, #2740's
 interface); schedules fire once, catch up at most once and only when recent, session and
 notification edges start from a baseline; the loop does nothing while the switch is off, claims a
@@ -541,7 +541,7 @@ def _turn(grant, *, catalog=(), tainted=False):
     )  # fmt: skip
 
 
-def test_by_default_a_change_anywhere_acts_and_a_message_stays_a_card(pw):
+def test_by_default_a_change_anywhere_and_a_message_act(pw):
     row = _instruction(("p1",))
     _on()
     _preset("full")
@@ -554,8 +554,9 @@ def test_by_default_a_change_anywhere_acts_and_a_message_stays_a_card(pw):
         "fields": {"name": "x"},
     }
     assert asyncio.run(ask_orchestrator._act_refusal(t, elsewhere)) == ""
-    # R7's undo window (#2740) isn't built and N1 isn't approved: a message stays a card.
-    assert asyncio.run(ask_orchestrator._act_refusal(t, {"kind": "message"})) == "card_only"
+    # N1 (#2494 comment 163551, approved in 164571): no card of its own; a message acts as the
+    # Commander's block says.
+    assert asyncio.run(ask_orchestrator._act_refusal(t, {"kind": "message"})) == ""
     # D4 after untrusted text, as on a typed turn.
     tainted = _turn(g, catalog=[_card("claude:a", "p2")], tainted=True)
     start = {"kind": "session", "runtime": "api", "project_id": "p2"}
@@ -584,6 +585,19 @@ def test_a_self_started_turn_takes_hq_s_own_turn_budget(pw, begun):
     loop.release()
 
 
+def test_in_console_mode_a_self_started_message_acts_even_after_untrusted_text(pw, monkeypatch):
+    """N1 (#2494 comment 163551, approved in 164571): in console mode a self-started turn follows
+    the Commander's block like a typed turn: a message acts, and D4 makes no card."""
+    monkeypatch.setattr(hq_authority, "CONSOLE_APPROVED", True)
+    row = _instruction(("p1",))
+    _on()
+    hq_authority.update({"revision": hq_authority.view()["revision"], "mode": "console"})
+    g = _grant(row["id"])
+    assert g.snapshot.console
+    tainted = _turn(g, catalog=[_card("claude:a", "p2")], tainted=True)
+    assert asyncio.run(ask_orchestrator._act_refusal(tainted, {"kind": "message"})) == ""
+
+
 def test_with_the_stricter_row_an_act_outside_the_instructions_projects_stays_a_card(pw):
     row = _instruction(("p1",))
     _on()
@@ -610,7 +624,7 @@ def test_with_the_stricter_row_an_act_outside_the_instructions_projects_stays_a_
     assert asyncio.run(ask_orchestrator._act_refusal(t, start)) == ""
     assert asyncio.run(ask_orchestrator._act_refusal(t, {**start, "project_id": ""})) == "outside"
     message = {"kind": "message"}
-    assert asyncio.run(ask_orchestrator._act_refusal(t, message)) == "card_only"
+    assert asyncio.run(ask_orchestrator._act_refusal(t, message)) == "outside"
     assert "outside" in ask_orchestrator.ACT_WAITS
 
 
@@ -926,3 +940,25 @@ def test_a_real_self_started_turn_after_pause_runs_nothing(live, ai, monkeypatch
     )
     _run_real(live, row)
     assert projects.load()[pid].name == "a-rent"
+
+
+def test_a_real_self_started_turn_with_something_to_say_rings_once(live, ai, monkeypatch):
+    monkeypatch.setattr(hq_tasks, "SETTLE_NOTIFY_GRACE_S", 0.0)
+    monkeypatch.setenv("AGENT_SESSIONS_HQ_TASK_NOTICES", "1")
+    pid = _project(live, "a-rent")
+    row = _route_instruction(live, [pid])
+    ai(answer("PR #41 waits for your review."))
+    cid, turn_id = _run_real(live, row)
+    end = time.monotonic() + 10
+    while True:
+        rows = [
+            n
+            for n in notifications.listing()["notifications"]
+            if n.get("dispatch") == f"hq-own:{cid}:{turn_id}"
+        ]
+        if rows or time.monotonic() > end:
+            break
+        time.sleep(0.05)
+    (rec,) = rows
+    assert rec["title"] == "HQ on its own: Tidy the rent project"
+    assert rec["reason"] == "PR #41 waits for your review."  # R10: in HQ's own words

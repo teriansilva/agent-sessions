@@ -123,6 +123,11 @@ CLASS_AUTOMATION = "automation failed"
 #: the age: NEVER the message, its template values or anything a webhook delivered. Those are
 #: third-party text, and they reach the operator only on the bell row (display, never model input).
 CLASS_AUTOMATION_MESSAGE = "automation message"
+#: HQ on its own (#2726): a turn HQ started itself has something for the Commander, or the daily
+#: digest. HQ already wrote its answer in the turn's conversation, so it gets NO line here: it is
+#: never enqueued or reconciled, and a notify route sends its label without waiting for one.
+CLASS_HQ_INITIATIVE = "hq on its own"
+NO_LINE_CLASSES = frozenset({CLASS_HQ_INITIATIVE})
 #: Each class's facts, exactly. A REDUCED (reconciled) member carries a subset: what the row's
 #: structured fields give, never anything parsed out of its title or reason.
 FACT_KEYS: dict[str, frozenset[str]] = {
@@ -130,6 +135,8 @@ FACT_KEYS: dict[str, frozenset[str]] = {
     CLASS_ESCALATION: frozenset({"class", "mission", "project", "engine", "age_min"}),
     CLASS_AUTOMATION: frozenset({"class", "automation", "outcome", "age_min"}),
     CLASS_AUTOMATION_MESSAGE: frozenset({"class", "automation", "age_min"}),
+    # Never enqueued (`NO_LINE_CLASSES`); listed so a notify route's member snapshot is valid.
+    CLASS_HQ_INITIATIVE: frozenset({"class", "age_min"}),
 }
 #: The reduced shape a reconciled member gets: the row's structured fields only.
 REDUCED_KEYS: dict[str, frozenset[str]] = {
@@ -137,6 +144,7 @@ REDUCED_KEYS: dict[str, frozenset[str]] = {
     CLASS_ESCALATION: frozenset({"class", "project", "engine", "age_min"}),
     CLASS_AUTOMATION: frozenset({"class", "age_min"}),
     CLASS_AUTOMATION_MESSAGE: frozenset({"class", "age_min"}),
+    CLASS_HQ_INITIATIVE: frozenset({"class", "age_min"}),
 }
 #: An automation run's outcome, as the automations store spells it.
 OUTCOMES = frozenset({"failed", "refused", "partial"})
@@ -145,6 +153,8 @@ _CLASS_OF_PREFIX = {
     "escalation:": CLASS_ESCALATION,
     "automation:": CLASS_AUTOMATION,
     "automsg:": CLASS_AUTOMATION_MESSAGE,
+    "hq-own:": CLASS_HQ_INITIATIVE,
+    "hq-digest:": CLASS_HQ_INITIATIVE,
 }
 
 #: A bundle id: server-minted, opaque, the only id a link carries.
@@ -155,6 +165,9 @@ LINK_RES = (
     re.compile(r"/s/[a-z0-9][a-z0-9_-]{0,39}/[A-Za-z0-9._:@-]{1,200}"),
     re.compile(r"/mission/automations/[a-z0-9]{1,64}"),
     re.compile(r"/mission"),
+    # HQ on its own (#2726): the turn's conversation, or HQ's page for the digest.
+    re.compile(r"/hq/c/ask_[0-9a-f]{32}"),
+    re.compile(r"/hq"),
 )
 _CODE_RE = re.compile(r"[a-z0-9_]{1,40}")
 _CLAIM_STATES = frozenset({"attempt", "written", "failed", "gave_up"})
@@ -797,6 +810,8 @@ def enqueue(
     if not notifications.valid_dispatch_tag(tag):
         log.warning("hq dispatches: an invalid tag was not enqueued")
         return None
+    if class_of(tag) in NO_LINE_CLASSES:
+        return None  # HQ on its own (#2726): never a line
     given = now
     _point("enqueue")
     p = path or _path()
@@ -894,6 +909,8 @@ def _housekeep(now: float, path: Path | None = None) -> list[str]:
                 tag = row.get("dispatch")
                 if not notifications.valid_dispatch_tag(tag) or tag in doc["member_of"]:
                     continue
+                if class_of(tag) in NO_LINE_CLASSES:
+                    continue  # HQ on its own (#2726): HQ already answered; no line
                 ts = row.get("ts")
                 if not _num(ts) or float(ts) <= floor or float(ts) > now - RECONCILE_GRACE_S:
                     continue

@@ -54,6 +54,12 @@ DISPATCH_TAG_RES = (
     re.compile(r"automation:[a-z0-9]{1,64}:[^:]+"),
     # A "Tell HQ" automation's message (#2221): `automsg:<automation id>:<run id>`, one per run.
     re.compile(r"automsg:[a-z0-9]{1,64}:[0-9a-f]{32}"),
+    # HQ on its own (#2726): a self-started turn's report, `hq-own:<conversation>:<turn id>`, and
+    # the daily digest, `hq-digest:<local day>`. Fixed from ids before the row write.
+    re.compile(
+        r"hq-own:ask_[0-9a-f]{32}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    ),
+    re.compile(r"hq-digest:[0-9]{4}-[0-9]{2}-[0-9]{2}"),
 )
 DISPATCH_TAG_MAX = 300
 
@@ -1768,6 +1774,7 @@ def push_body(notification: dict) -> str:
 #: (`web/src/lib/routes.ts` `hqConversationPath`): a row's third target kind (#2103).
 HQ_CID_RE = re.compile(r"^ask_[0-9a-f]{32}$")
 HQ_CONVERSATION_PATH = "/hq/c/"
+HQ_PAGE_PATH = "/hq"
 #: A row about a session ANOTHER instance shares with this one (#2059) names no local session:
 #: its action id carries the peer id and the grant id (both server-validated shapes), and its
 #: link is the remote pane. When the share has ended that pane shows its unavailable state.
@@ -1779,6 +1786,8 @@ def _link(notification: dict, base_url: str = "") -> str:
     cid = str(notification.get("hq_conversation") or "")
     if HQ_CID_RE.match(cid):
         return f"{base_url}{HQ_CONVERSATION_PATH}{cid}"
+    if str(notification.get("action_id") or "").startswith("hq-digest:"):
+        return f"{base_url}{HQ_PAGE_PATH}"  # HQ on its own's daily digest (#2726)
     m = _AUTOMATION_ACTION_RE.match(str(notification.get("action_id") or ""))
     if m and not notification.get("session_id"):
         return f"{base_url}{AUTOMATION_PATH}{m.group(1)}"

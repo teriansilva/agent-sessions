@@ -27,6 +27,7 @@ import contextlib
 import logging
 import os
 import time
+from collections.abc import Callable
 
 from . import ask_orchestrator, ask_store, notifications
 
@@ -99,6 +100,13 @@ def _seen_at(cid: str) -> float:
         return 0.0
 
 
+#: Turns whose settle notice is their producer's own (#2726: ``initiative``, a turn HQ started
+#: itself), never the ordinary one. The producer registers ``report(cid, records, view)`` in
+#: :data:`OWN_NOTICES` when it is imported, so this module reaches nothing more.
+OWN_NOTICE_VIAS = frozenset({"initiative"})
+OWN_NOTICES: dict[str, Callable[[str, list[dict], dict], dict | None]] = {}
+
+
 def unseen(views: list[dict], seen_at: float, now: float) -> list[dict]:
     """The settled turns a notification is due for: each ran, settled within
     :data:`RECONCILE_WINDOW_S`, and the seen cursor has not reached its SETTLEMENT."""
@@ -123,11 +131,24 @@ def notify_unseen(cid: str, turn_id: str | None = None) -> list[dict]:
     due = unseen(views, _seen_at(cid), time.time())
     if turn_id is not None:
         due = [v for v in due if v["turn_id"] == turn_id]
-    # A turn HQ started itself (#2726, I6) is reported by the daily digest, not one row each; only
-    # one that ends waiting on the Commander's answer gets its own.
-    due = [v for v in due if v.get("via") != "initiative" or outcome(v) == "question"]
     written = []
     for v in due:
+        if v.get("via") in OWN_NOTICE_VIAS:
+            # A turn HQ started itself (#2726, R10) has its own notice (its producer's `report`,
+            # with its dispatch tag), only when it has something for the Commander, and never
+            # the ordinary one. The same unseen, window and once-per-key checks, so the start-up
+            # reconcile recovers it too.
+            own = OWN_NOTICES.get(str(v["via"]))
+            if own is None:
+                continue
+            try:
+                rec = own(cid, records, v)
+            except Exception:  # noqa: BLE001 — the answer is in the conversation either way
+                log.warning("HQ on its own: the report was not written", exc_info=True)
+                continue
+            if rec is not None:
+                written.append(rec)
+            continue
         try:
             rec = notifications.add(
                 title=TITLES[outcome(v)],

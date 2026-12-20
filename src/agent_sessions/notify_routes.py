@@ -80,10 +80,14 @@ CLASS_AUTOMATION_MESSAGE = hq_dispatch.CLASS_AUTOMATION_MESSAGE
 #: The classes a member can RESOLVE in. An automation failure never does: its copy is never edited.
 RESOLVABLE = frozenset({CLASS_NEEDS_YOU, CLASS_ESCALATION})
 #: Each class's fixed label: never a row's title, reason or any session text.
+#: HQ on its own (#2726): a self-started turn's report or the daily digest. No settlement (its
+#: copy is never edited), and no HQ line: HQ answered in the conversation the link opens.
+CLASS_HQ_INITIATIVE = hq_dispatch.CLASS_HQ_INITIATIVE
 CLASS_LABEL = {
     CLASS_ESCALATION: "Mission escalation",
     CLASS_AUTOMATION: "Automation failed",
     CLASS_AUTOMATION_MESSAGE: "Message from an automation",
+    CLASS_HQ_INITIATIVE: "HQ on its own",
 }
 NEEDS_YOU_FALLBACK = "A session needs you"
 #: A member snapshot's label, at most (`_valid_snap`).
@@ -370,8 +374,8 @@ class Resolver:
 
     def __call__(self, tag: str) -> str:
         cls = hq_dispatch.class_of(tag)
-        if cls in (CLASS_AUTOMATION, CLASS_AUTOMATION_MESSAGE):
-            return "open"  # an automation's failure or message has no settlement
+        if cls in (CLASS_AUTOMATION, CLASS_AUTOMATION_MESSAGE, CLASS_HQ_INITIATIVE):
+            return "open"  # an automation's failure or message, or HQ's report: no settlement
         if cls == CLASS_NEEDS_YOU:
             if self.episodes is None:
                 return "unknown"
@@ -422,7 +426,8 @@ def compose(
     origin: str,
 ) -> str:
     """The plain text of a copy: the fixed kind label and one link per member, then HQ's lines
-    (``(signed by, line, bundle id)``) when the route includes them. A resolved member's line is
+    (``(signed by, line, bundle id)``) when the route includes them, and on a private copy what HQ
+    said itself on a turn it started (``("", words, "")``, #2726 R10). A resolved member's line is
     prefixed ``✓``; when every member is resolved the header reads ``✓ resolved``. An automation
     failure is never marked, so a copy holding one keeps its header."""
     n = len(members)
@@ -437,7 +442,7 @@ def compose(
         link = f" — {origin}{snap['link']}" if snap["link"] else ""
         out.append(f"• {mark}{snap['label']}{link}")
     for by, line, bid in lines:
-        out.append(f"HQ ({by}): {line} — {origin}/hq/d/{bid}")
+        out.append(f"HQ ({by}): {line} — {origin}/hq/d/{bid}" if bid else f"HQ: {line}")
     return "\n".join(out)
 
 
@@ -891,6 +896,8 @@ def _hq_lines(
     out: list[tuple[str, str, str]] = []
     waiting = False
     for tag in members:
+        if hq_dispatch.class_of(tag) in hq_dispatch.NO_LINE_CLASSES:
+            continue  # HQ on its own (#2726): never a line to wait for
         bid = doc["member_of"].get(tag) if doc is not None else None
         claim = doc["claims"].get(bid) if doc is not None and isinstance(bid, str) else None
         state = claim.get("state") if isinstance(claim, dict) else None
@@ -904,6 +911,23 @@ def _hq_lines(
                 out.append((hq_dispatch._short(str(line.get("contact") or "HQ")), text, bid))
     if waiting and now - sealed_at < LINE_WAIT_S:
         return None
+    return out
+
+
+def _own_lines(rows: list[dict], tags: list[str]) -> list[tuple[str, str, str]]:
+    """What HQ said itself on a turn it started, and its digest (#2726, #2494 R10: to the
+    Commander's own private routes in HQ's own words): each live ``hq on its own`` member's bell
+    row body, on one line, cut to ``LINE_MAX``, and only when it passes the HQ text boundary
+    unchanged. Never for a room copy (the caller's rule). Blocking."""
+    by_tag = {r.get("dispatch"): r for r in rows if isinstance(r, dict) and r.get("dispatch")}
+    out: list[tuple[str, str, str]] = []
+    for tag in tags:
+        if hq_dispatch.class_of(tag) != CLASS_HQ_INITIATIVE:
+            continue
+        row = by_tag.get(tag) or {}
+        text = " ".join(str(row.get("reason") or "").split())[: hq_dispatch.LINE_MAX]
+        if text and _clean(text):
+            out.append(("", text, ""))
     return out
 
 
@@ -969,6 +993,8 @@ async def _deliver(rb: str, now: float) -> str:
         await asyncio.to_thread(_settle, rb, state="failed", code="needs_origin")
         return "failed"
     members = [(t, doc["snap"][f"{b['route']}|{t}"]) for t in live]
+    if audience != store.AUDIENCE_ROOM and bell is not None:
+        lines = lines + await asyncio.to_thread(_own_lines, bell[0], live)
     text = compose(members, set(), lines, origin)
     if not await asyncio.to_thread(_clean, text):
         await asyncio.to_thread(_settle, rb, state="failed", code="secret")
@@ -1075,7 +1101,17 @@ async def _reconcile(now: float, conn: dict, bell: tuple[list[dict], dict] | Non
             continue
         members = [(t, doc["snap"][f"{route}|{t}"]) for t in d["sent"]]
         origin = store.app_origin()
-        text = compose(members, set(resolved), [], origin) if origin else ""
+        # What HQ said itself (#2726 R10) stays in the edited copy while its member is live, on
+        # a private copy only, each line through the text boundary again (`_own_lines`): a
+        # sibling settling never takes HQ's answer out of the Commander's messenger.
+        own = (
+            []
+            if d.get("audience", store.AUDIENCE_PRIVATE) == store.AUDIENCE_ROOM
+            else await asyncio.to_thread(
+                _own_lines, bell[0], [t for t in d["sent"] if states[t] == "open"]
+            )
+        )
+        text = compose(members, set(resolved), own, origin) if origin else ""
         bound = _bound(inst, "edit", d["destination"])
         out: dict
         if not text or bound.adapter not in connector_http.EDITS:

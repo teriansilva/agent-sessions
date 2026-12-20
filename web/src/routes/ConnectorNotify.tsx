@@ -21,6 +21,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "../lib/api";
 import {
   NOTIFY_CLASSES,
+  NOTIFY_CLASSES_DEFAULT,
   NOTIFY_CLASS_LABEL,
   NOTIFY_WINDOWS,
   deliveryWords,
@@ -84,7 +85,7 @@ export function ConnectorNotify({
   const [enabled, setEnabled] = useState(!!n?.enabled);
   const [dest, setDest] = useState(n?.destination || eligible[0]?.id || "");
   const [classes, setClasses] = useState<Set<NotifyClass>>(
-    () => new Set(n?.classes ?? NOTIFY_CLASSES),
+    () => new Set(n?.classes ?? NOTIFY_CLASSES_DEFAULT),
   );
   const [windowS, setWindowS] = useState(n?.window_s ?? 60);
   const [quietOn, setQuietOn] = useState(!!n?.quiet);
