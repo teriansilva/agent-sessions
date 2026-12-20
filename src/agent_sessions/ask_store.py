@@ -122,10 +122,10 @@ STEPS_MORE_NAMES_MAX = 128
 #: phone and WhatsApp channels (#1397 P5) add theirs here when they exist. `card` = not a question
 #: at all: the server's continuation after a confirmed draft-mission card (#1950,
 #: `ask_orchestrator.continue_after_card`), its text server-written.
-VIAS = frozenset({"call", "card", "telegram"})
+VIAS = frozenset({"call", "card", "telegram", "matrix"})
 #: The messengers a conversation can be HQ's chat with (#2739, `hq_inbound`): its header says so,
 #: and every messenger turn in it carries the same `via`.
-CHANNELS = frozenset({"telegram"})
+CHANNELS = frozenset({"telegram", "matrix"})
 #: A user record's step-list key (#2251, `ask_steps.owed`): what settled, and where.
 STEPS_KEY_RE = re.compile(r"^(next|hold|done):[0-9a-f]{16}:s[0-9a-f]{8}:[0-9a-f]{16}$")
 STEPS_SEEN_MAX = 8

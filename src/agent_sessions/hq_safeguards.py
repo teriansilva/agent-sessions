@@ -45,9 +45,10 @@ log = logging.getLogger(__name__)
 
 #: The Commander's own turns: typed in the app, spoken on a live call, the server's continuation
 #: after a card they confirmed (``card``), or written in their own Telegram chat (``telegram``,
-#: #2760: only that person in that private chat is admitted, under the same Authority as the app).
-#: Everything else is HQ's own work (a self-started turn, a proactive pass, …).
-COMMANDER_VIAS: frozenset[str | None] = frozenset({None, "call", "card", "telegram"})
+#: #2760) or Matrix room (``matrix``, #2739): only that person in that private chat or two-person
+#: room is admitted, under the same Authority as the app. Everything else is HQ's own work (a
+#: self-started turn, a proactive pass, …).
+COMMANDER_VIAS: frozenset[str | None] = frozenset({None, "call", "card", "telegram", "matrix"})
 
 #: Each limit's default and window (seconds). 0 turns a limit off.
 LIMITS = {

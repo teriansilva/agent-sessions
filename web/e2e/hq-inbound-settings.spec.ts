@@ -12,6 +12,8 @@ const PHONE = (page: Page) => (page.viewportSize()?.width ?? 1280) <= 800;
 
 const TG = { id: "telegram", label: "Telegram", publisher: "battlelab", version: "1", category: "messenger", adapter: "telegram-bot", origin_mode: "fixed", fixed_origin: "https://api.telegram.org", auth: { kind: "path-token", scopes: ["bot-token"] }, capabilities: { read: [], send: ["message"] }, setup: "Create a bot." }; // prettier-ignore
 
+const MX = { id: "matrix", label: "Matrix", publisher: "battlelab", version: "1", category: "messenger", adapter: "matrix-cs", origin_mode: "operator", fixed_origin: null, auth: { kind: "token-header", scopes: ["access-token"] }, capabilities: { read: [], send: ["message"] }, setup: "Sign in the bot." }; // prettier-ignore
+
 const INST = {
   id: "c_111111111111",
   manifest_id: "telegram",
@@ -60,7 +62,11 @@ type Inbound = {
 
 type Srv = { inbound: Inbound; posts: Record<string, unknown>[] };
 
-async function mock(page: Page, inbound: Partial<Inbound> = {}): Promise<Srv> {
+async function mock(
+  page: Page,
+  inbound: Partial<Inbound> = {},
+  inst: Record<string, unknown> = INST,
+): Promise<Srv> {
   await mockShell(page);
   const srv: Srv = {
     inbound: {
@@ -97,7 +103,7 @@ async function mock(page: Page, inbound: Partial<Inbound> = {}): Promise<Srv> {
       return route.fulfill({ json: srv.inbound });
     }
     return route.fulfill({
-      json: { catalog: [TG], instances: [INST], disclosure: "What HQ reads is sent to your AI endpoint." },
+      json: { catalog: [TG, MX], instances: [inst], disclosure: "What HQ reads is sent to your AI endpoint." },
     });
   });
   return srv;
@@ -249,3 +255,19 @@ for (const theme of ["dark", "light"] as const) {
     await checks(page, s);
   });
 }
+
+test("a Matrix connector has the same section", async ({ page }) => {
+  await mock(page, {}, {
+    ...INST,
+    manifest_id: "matrix",
+    origin: "https://matrix.example.org",
+    tested: { login: "@hq:example.org", repos: 0, at: 1 },
+    recipients: [{ id: "!dm:example.org", label: "Ada", kind: "room" }],
+    notify: { ...INST.notify, destination: "!dm:example.org", identity: { id: "!dm:example.org", label: "Ada", member: "@ada:example.org" } },
+  }); // prettier-ignore
+  const s = await open(page);
+  await expect(s.getByTestId("connector-hq-inbound-rules")).toContainText(
+    "a room that is no longer just you and the bot",
+  );
+  await checks(page, s);
+});

@@ -1736,8 +1736,9 @@ export interface AskConversationTurn {
    *  server. Parsed field by field (`app/screenDirective.ts`). */
   shows?: unknown[];
   /** How the turn began (#1397, #1950): absent = typed, `call` = spoken on a call, `card` = the
-   *  server's continuation after a confirmed draft-mission card — not the Commander's words. */
-  via?: "call" | "card" | null;
+   *  server's continuation after a confirmed draft-mission card — not the Commander's words;
+   *  `telegram` / `matrix` = written in the Commander's own chat (#2739). */
+  via?: "call" | "card" | "telegram" | "matrix" | null;
   /** On a settled view only, never stored (#1950): this turn's draft card was tapped while it
    *  was still answering, and the server has just started HQ's continuation, so the client reads
    *  the conversation again at once instead of waiting for nothing. */
@@ -1765,7 +1766,7 @@ export interface HqTask {
     | "withdrawn"
     | "not_started";
   question: string;
-  via?: "call" | "card" | null;
+  via?: "call" | "card" | "telegram" | "matrix" | null;
   /** #2475: the Commander asked for a step's card. */
   create_card?: boolean;
   conversation: string;

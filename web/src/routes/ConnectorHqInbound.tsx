@@ -1,5 +1,5 @@
-/** Talk to HQ from this chat (#2739): a Telegram connector's private notify chat may also write
- *  to HQ, and HQ answers there.
+/** Talk to HQ from this chat (#2739): a Telegram connector's private notify chat, or a Matrix
+ *  connector's room of just the bot and the Commander, may also write to HQ, and HQ answers there.
  *
  *  **Off until the Commander turns it on, and only here.** The switch is the server's: the page
  *  sends `{enabled, generation}` and shows what the server answers. HQ can't switch it (the route
@@ -140,8 +140,9 @@ export function ConnectorHqInbound({
         </li>
         <li>“stop” stops HQ’s running work.</li>
         <li>
-          Messages from anyone else, from a group, or from before you switched
-          this on are dropped and never answered.
+          Messages from anyone else, from a group, from a room that is no
+          longer just you and the bot, or from before you switched this on are
+          dropped and never answered.
         </li>
       </ul>
       {error ? (

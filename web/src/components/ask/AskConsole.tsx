@@ -225,6 +225,8 @@ export interface AskTurn {
   /** The server's continuation after a confirmed card (#1950): its question is the server's
    *  note, not the Commander's words, so it renders as a slim line, never a "You" bubble. */
   continuation?: boolean;
+  /** #2739: the messenger the Commander wrote this question in, when not typed here. */
+  from?: "telegram" | "matrix" | null;
   /** #2475: the step whose card the Commander asked for, when that began this turn. */
   createCard?: string | null;
   /** #2103: it waits behind the running turn (`queued`), or never ran (`withdrawn`, `not_started`).
@@ -234,6 +236,9 @@ export interface AskTurn {
    *  through: a question that is still queued or running acknowledges nothing. */
   settledAt?: number | null;
 }
+
+/** The messenger a question came from (#2739), as its "You" line names it. */
+const MESSENGER = { telegram: "Telegram", matrix: "Matrix" } as const;
 
 /** How often a turn this page is not streaming is read again until it settles. */
 const POLL_MS = 2000;
@@ -296,6 +301,7 @@ function fromServer(t: AskConversationTurn): AskTurn {
     attachments: t.attachments ?? [],
     shows: (t.shows ?? []).map(showOf).filter((s): s is ScreenShow => s !== null),
     continuation: t.via === "card",
+    from: t.via === "telegram" || t.via === "matrix" ? t.via : null,
     createCard: t.create_card ?? null,
     queue: queueStateOf(t.status),
     settledAt: typeof t.settled_at === "number" ? t.settled_at : null,
@@ -2228,7 +2234,12 @@ export function AskConsole({
                     aria-label={t.queue ? `You — ${queueLabel(t.queue)}` : "You"}
                     data-queue={t.queue ?? undefined}
                   >
-                    <div className={`${styles.eventHead} ${a.label}`}>You</div>
+                    <div className={`${styles.eventHead} ${a.label}`}>
+                      You
+                      {t.from ? (
+                        <span data-testid="ask-from"> · From {MESSENGER[t.from]}</span>
+                      ) : null}
+                    </div>
                     <div className={`${styles.eventText} ${a.text}`}>{t.question}</div>
                     <AttachmentList
                       cid={cid ?? null}

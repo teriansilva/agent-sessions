@@ -59,17 +59,17 @@ from .atomicjson import atomic_write_json, json_write_lock
 log = logging.getLogger(__name__)
 
 VERSION = 1
-#: The messenger adapters inbound reads, and the turn's ``via`` for each.
-#: Whether the switch can be turned on at all in this build. OFF: the Commander approved R1–R13
-#: (#2494 comment 163549), and Stop is in; it turns on in the build that also marks a messenger
-#: question in HQ ("From Telegram"), so no messenger turn exists before HQ can show where it came
-#: from. While off, the switch refuses ``not_available``, every route reads `route_ok`
-#: ``not_available``, and the owner loop does not start.
-ENABLEABLE = False
+#: Whether the switch can be turned on at all in this build. ON: the Commander approved R1–R13
+#: (#2494 comment 163549) and N1–N7, no confirms (comment 164571), Stop is in, and HQ marks a
+#: messenger question ("You · From Telegram", from the turn's ``via``). Off, the switch refuses
+#: ``not_available``, every route reads `route_ok` ``not_available``, and the owner loop does not
+#: start.
+ENABLEABLE = True
 
-VIA_OF = {"telegram-bot": "telegram"}
+#: The messenger adapters inbound reads, and the turn's ``via`` for each.
+VIA_OF = {"telegram-bot": "telegram", "matrix-cs": "matrix"}
 VIAS = frozenset(VIA_OF.values())
-LABEL_OF = {"telegram": "Telegram"}
+LABEL_OF = {"telegram": "Telegram", "matrix": "Matrix"}
 #: A message older than this when first seen is not run (it waited while nothing listened).
 STALE_S = 600
 #: An album's parts arrive as separate updates: one turn once no new part came for this long.
@@ -110,6 +110,10 @@ BUSY_LINE = (
     "HQ has too many messages from this chat still open, so this one wasn't taken. Send it again "
     "once it has answered, or write “stop”."
 )
+GAP_LINE = (
+    "More messages came at once than could be read back, so HQ ran none of them. Send again "
+    "what still matters (and “stop”, if you meant it)."
+)
 
 #: Why a message was dropped (never answered), and the words the settings page shows.
 DROP_REASONS = {
@@ -120,6 +124,9 @@ DROP_REASONS = {
     "unsupported": "a kind of message HQ doesn't take",
     "route_off": "the route was off by then",
     "stopped": "set aside by a stop before HQ started on it",
+    "members_changed": "the room's members changed",
+    "members_unknown": "the room's members couldn't be checked",
+    "gap": "part of a burst that couldn't all be read",
 }
 #: Message states. ``received`` waits for admission; ``admitting`` named its turn; ``admitted`` is
 #: HQ's; ``joined`` is an album part carried by its first part's turn; ``command`` is the chat's
@@ -193,6 +200,8 @@ def _valid_message(m: object) -> bool:
         return False
     if not isinstance(m.get("command", ""), str):
         return False
+    if not isinstance(m.get("eid", ""), str):
+        return False
     if not isinstance(m.get("rev", 0), int) or isinstance(m.get("rev", 0), bool):
         return False
     reply = m.get("reply")
@@ -224,7 +233,9 @@ def _shape(raw: object) -> dict:
     if not all(isinstance(k, str) and _valid_route(r) for k, r in routes.items()):
         raise StoreUnreadable("a route is malformed")
     if not all(
-        isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)
+        isinstance(k, str)
+        and (isinstance(v, str) if k.endswith("#since") else isinstance(v, int))
+        and not isinstance(v, bool)
         for k, v in cursor.items()
     ):
         raise StoreUnreadable("a cursor is malformed")
@@ -403,7 +414,7 @@ def eligible(inst: dict) -> str | None:
     if not ENABLEABLE:
         return "Talking to HQ from a chat isn't available in this version yet."
     if _adapter(inst) not in VIA_OF:
-        return "Talking to HQ works from Telegram for now."
+        return "Talking to HQ works from Telegram and Matrix."
     if not store.notify_on(inst):
         return "Turn notifications to your own chat on first: HQ answers in that chat."
     if store.notify_audience(inst) != store.AUDIENCE_PRIVATE:
@@ -602,11 +613,51 @@ def turn_id_for(key: str) -> str:
     return str(uuid.uuid5(_NS, key))
 
 
-def receive(iid: str, updates: list[dict], now: float | None = None) -> int:
-    """Record one batch of updates and advance the cursor, in ONE locked write. Returns how many
-    new messages passed the checks. A key already stored is skipped (sent again after a crash)."""
+def _record(
+    iid: str, why: str | None, kept: dict, t: float, open_: int, rev: int
+) -> tuple[dict, int]:
+    """One create-only record for a message read: ``(record, open count after it)``. Dropped:
+    without its text. Passing: the Commander's words, held only until the turn is admitted,
+    through the HQ text boundary already (credential-shaped text is withheld, as in the app).
+    ``rev`` is the switch's revision it arrived under: its consent, which an off/on ends."""
     from . import ask_store
 
+    rec = {
+        "route": iid, "seen": t, "date": kept["date"], "kind": kept["kind"],
+        "text": "", "files": [], "group": "", "mid": 0, "state": "dropped",
+        "reason": why or "", "cid": "", "turn_id": "", "aids": [], "reply": None,
+        "note": "", "command": "", "rev": rev,
+    }  # fmt: skip
+    if kept.get("eid"):
+        rec["eid"] = kept["eid"]
+    if why is not None:
+        return rec, open_
+    rec.update(
+        text=ask_store.guard_text(kept["text"], 4000),
+        files=kept["files"][: FILES_MAX + 4],
+        group=kept["group"],
+        mid=kept["mid"],
+        state="received",
+    )
+    cmd = "" if kept["files"] else parse_command(kept["text"])
+    if cmd:
+        # The chat's own words for HQ, run by `run_commands`: never a turn.
+        rec.update(state="command", kind="command", command=cmd, text="")
+    if t - kept["date"] > STALE_S:
+        rec.update(state="done", text="", files=[], reply={"state": "owed", "line": "stale"})
+    elif not cmd and open_ >= PENDING_MAX:
+        # Bounded intake: refused in words, never queued; commands still run.
+        rec.update(state="done", text="", files=[], reply={"state": "owed",
+                   "line": "text", "why": BUSY_LINE})  # fmt: skip
+    else:
+        open_ += 1
+    return rec, open_
+
+
+def receive(iid: str, updates: list[dict], now: float | None = None) -> int:
+    """Record one batch of Telegram updates and advance the cursor, in ONE locked write. Returns
+    how many new messages passed the checks. A key already stored is skipped (sent again after a
+    crash)."""
     t = time.time() if now is None else now
 
     def apply(doc: dict) -> int:
@@ -623,39 +674,114 @@ def receive(iid: str, updates: list[dict], now: float | None = None) -> int:
             if key in doc["messages"] or route is None:
                 continue
             why, kept = check_message(route, u, t)
-            rec = {
-                "route": iid, "seen": t, "date": kept["date"], "kind": kept["kind"],
-                "text": "", "files": [], "group": "", "mid": 0, "state": "dropped",
-                "reason": why or "", "cid": "", "turn_id": "", "aids": [], "reply": None,
-                "note": "", "command": "",
-                "rev": route["revision"],  # its consent: an off/on ends it
-            }  # fmt: skip
-            if why is None:
-                # The Commander's words, held only until the turn is admitted, through the HQ
-                # text boundary already (credential-shaped text is withheld, as in the app).
-                rec.update(
-                    text=ask_store.guard_text(kept["text"], 4000),
-                    files=kept["files"][: FILES_MAX + 4],
-                    group=kept["group"],
-                    mid=kept["mid"],
-                    state="received",
-                )
-                cmd = "" if kept["files"] else parse_command(kept["text"])
-                if cmd:
-                    # The chat's own words for HQ, run by `run_commands`: never a turn.
-                    rec.update(state="command", kind="command", command=cmd, text="")
-                if t - kept["date"] > STALE_S:
-                    rec.update(state="done", text="", files=[], reply={"state": "owed",
-                               "line": "stale"})  # fmt: skip
-                elif not cmd and open_ >= PENDING_MAX:
-                    # Bounded intake: refused in words, never queued; commands still run.
-                    rec.update(state="done", text="", files=[], reply={"state": "owed",
-                               "line": "text", "why": BUSY_LINE})  # fmt: skip
-                else:
-                    open_ += 1
-                n += 1
+            rec, open_ = _record(iid, why, kept, t, open_, route["revision"])
+            n += why is None
             doc["messages"][key] = rec
         doc["cursor"][iid] = top
+        _prune(doc, t)
+        return n
+
+    return _mutate(apply)  # type: ignore[return-value]
+
+
+# ---- Matrix --------------------------------------------------------------------------------
+
+#: A reply's quoted fallback, which Matrix clients put before the reply's own words.
+_FALLBACK_RE = re.compile(r"(?:>[^\n]*\n)+\n")
+_MX_FILES = {"m.image": "image", "m.file": "file", "m.audio": "audio", "m.video": "video"}
+
+
+def check_event(
+    route: dict, ev: dict, member: str, room: str, now: float
+) -> tuple[str | None, dict]:
+    """``(why it is dropped, or None; what is kept)`` for one Matrix room event. ``room`` is the
+    live member check of this batch (`notify_routes._identity`): ``same``, ``changed`` or
+    ``unknown``; anything but ``same`` drops every message of the batch, never "probably same"."""
+    kept: dict = {
+        "date": now, "kind": "other", "text": "", "files": [], "group": "", "mid": 0,
+        "eid": str(ev.get("event_id") or "")[:255],
+    }  # fmt: skip
+    ts = ev.get("origin_server_ts")
+    kept["date"] = float(ts) / 1000 if _num(ts) else 0.0
+    content = ev.get("content") if isinstance(ev.get("content"), dict) else {}
+    rel = content.get("m.relates_to") if isinstance(content.get("m.relates_to"), dict) else {}
+    if ev.get("type") != "m.room.message" or rel.get("rel_type") == "m.replace":
+        return "unsupported", kept
+    if ev.get("sender") != member:
+        return "other_sender", kept
+    if room != "same":
+        return ("members_changed" if room == "changed" else "members_unknown"), kept
+    if kept["date"] < route["at"]:
+        return "before_switch", kept
+    body = content.get("body") if isinstance(content.get("body"), str) else ""
+    to = rel.get("m.in_reply_to") if isinstance(rel.get("m.in_reply_to"), dict) else {}
+    eid_to = to.get("event_id") if isinstance(to.get("event_id"), str) else ""
+    if eid_to and body.startswith(">"):
+        m = _FALLBACK_RE.match(body)
+        body = body[m.end() :] if m else body
+    msgtype = content.get("msgtype")
+    files: list[dict] = []
+    if msgtype in _MX_FILES and isinstance(content.get("url"), str):
+        info = content.get("info") if isinstance(content.get("info"), dict) else {}
+        name = content.get("filename") if isinstance(content.get("filename"), str) else body
+        name = "".join(c for c in str(name) if c.isprintable())[:FILE_NAME_MAX]
+        size = info.get("size")
+        files = [
+            {
+                "id": content["url"][:300],
+                "name": name or _MX_FILES[msgtype],
+                "size": size if isinstance(size, int) and not isinstance(size, bool) else 0,
+            }
+        ]
+        # A caption is a body that differs from the file name (Matrix v1.10).
+        body = body if content.get("filename") and body != content.get("filename") else ""
+    elif msgtype != "m.text":
+        return "unsupported", kept
+    if not body.strip() and not files:
+        return "unsupported", kept
+    kept.update(kind="files" if files else "text", text=body, files=files)
+    return None, kept
+
+
+def receive_matrix(
+    iid: str, events: list[dict], next_batch: str, *, bot: str, member: str, room: str,
+    now: float | None = None, gap: bool = False,
+) -> int:  # fmt: skip
+    """Record one `/sync` batch of the route's room and store its ``next_batch``, in ONE locked
+    write. The bot's own events are not recorded; an event id already stored is skipped (a lost
+    token makes an initial sync, which sends recent events again). ``gap``: the batch was limited
+    and what it left out couldn't be read back (`matrix.backfill`), so none of its messages is
+    run: a stop still is, and the newest message gets one line saying so (`GAP_LINE`)."""
+    t = time.time() if now is None else now
+
+    def apply(doc: dict) -> int:
+        route = doc["routes"].get(iid)
+        n = 0
+        open_ = _pending(doc, iid)
+        seq = doc["cursor"].get(iid, 0)
+        seen = {m.get("eid") for m in doc["messages"].values() if m["route"] == iid}
+        last = ""
+        for ev in events:
+            eid = ev.get("event_id")
+            if route is None or not isinstance(eid, str) or not eid or eid in seen:
+                continue
+            if ev.get("sender") == bot:
+                continue  # HQ's own replies and notifications
+            seen.add(eid)
+            why, kept = check_event(route, ev, member, room, t)
+            rec, open_ = _record(iid, why, kept, t, open_, route["revision"])
+            n += why is None
+            if gap and rec["state"] in ("received", "done"):
+                rec.update(state="dropped", reason="gap", text="", files=[], reply=None)
+                last = f"{iid}|{seq}"
+            doc["messages"][f"{iid}|{seq}"] = rec
+            seq += 1
+        if gap and last:
+            doc["messages"][last].update(
+                state="done", reason="", reply={"state": "owed", "line": "text", "why": GAP_LINE}
+            )
+        doc["cursor"][iid] = seq
+        doc["cursor"][f"{iid}#since"] = next_batch
         _prune(doc, t)
         return n
 
@@ -782,9 +908,10 @@ async def _fetch_files(
 ) -> tuple[list[str], int]:
     """Read and publish the files of a message as staged HQ attachments. ``(aids, left out)``."""
     from . import ask_attachments, connector_http, notify_routes
-    from .connectors.adapters import telegram
+    from .connectors.adapters import matrix, telegram
 
     bound = notify_routes._bound(inst, "inbound", dest)
+    read = matrix.media if _adapter(inst) == "matrix-cs" else telegram.file_bytes
     aids: list[str] = []
     missed = 0
     for f in files[:FILES_MAX]:
@@ -792,7 +919,7 @@ async def _fetch_files(
             missed += 1
             continue
         try:
-            data = await telegram.file_bytes(bound, f["id"], ask_attachments.MAX_FILE_BYTES)
+            data = await read(bound, f["id"], ask_attachments.MAX_FILE_BYTES)
         except connector_http.ConnectorError:
             missed += 1
             continue
@@ -1120,6 +1247,14 @@ async def _send_reply(key: str, text: str) -> None:
         text = f"{WITHHELD_LINE} {link}" if link else _fixed("")
     text = _cut(text, link)
     dest = route["destination"]
+    if _adapter(inst) == "matrix-cs":
+        # The room is read again before the reply: exactly the bot and the pinned member,
+        # unencrypted. Anything else, or members that can't be read, sends nothing.
+        who = await notify_routes._identity(notify_routes._bound(inst, "reply", dest), inst, dest)
+        if who != "same":
+            code = "destination_changed" if who == "changed" else "members_unknown"
+            await asyncio.to_thread(_settle_msg, key, reply={"state": "failed", "code": code})
+            return
 
     def arm(d: dict) -> bool:
         mm = d["messages"].get(key)
@@ -1140,8 +1275,19 @@ async def _send_reply(key: str, text: str) -> None:
 
     bound = notify_routes._bound(inst, "reply", dest)
     idem = hashlib.sha256(key.encode()).hexdigest()[:32]
+
+    async def recheck() -> bool:
+        # Before a Matrix repeat after an unconfirmed first send: the room is read live again,
+        # and a room no longer {bot, pinned member} (or one that can't be read) gets no repeat.
+        if not await asyncio.to_thread(live, iid, m.get("rev", 0)):
+            return False
+        return await notify_routes._identity(bound, inst, dest) == "same"
+
     try:
-        out = await connector_http._send(bound, dest, text, idem, final_check=final_check)
+        out = await connector_http._send(
+            bound, dest, text, idem, final_check=final_check,
+            recheck=recheck if _adapter(inst) == "matrix-cs" else None,
+        )  # fmt: skip
     except Exception:  # noqa: BLE001 — an armed send always settles, never re-sent
         log.warning("hq inbound: a reply ended unexpectedly", exc_info=True)
         out = {"outcome": "unconfirmed", "code": "error", "message_id": ""}
@@ -1322,7 +1468,7 @@ async def poll_once(iid: str) -> int:
     Raises `connector_http.ConnectorError` on a failed poll."""
     from . import notify_routes
     from .connectors import store
-    from .connectors.adapters import telegram
+    from .connectors.adapters import matrix, telegram
 
     doc = await asyncio.to_thread(read_strict)
     conn = await asyncio.to_thread(store.read)
@@ -1330,11 +1476,38 @@ async def poll_once(iid: str) -> int:
     inst = next((i for i in conn["instances"] if i["id"] == iid), None)
     if route_ok(route, inst) is not None:
         return -1
-    bound = notify_routes._bound(inst, "inbound", route["destination"])
-    got = await telegram.updates(bound, doc["cursor"].get(iid))
-    if not got:
-        return 0
-    n = await asyncio.to_thread(receive, iid, got)
+    dest = route["destination"]
+    bound = notify_routes._bound(inst, "inbound", dest)
+    if _adapter(inst) == "matrix-cs":
+        events, nb, gap = await matrix.messages(bound, dest, doc["cursor"].get(f"{iid}#since"))
+        lost = False
+        if gap is not None:
+            # A limited timeline: read back what it left out, oldest first, before the cursor
+            # moves past it. Not closed (too much, or no token): nothing from the batch runs.
+            mine = (m for m in doc["messages"].values() if m["route"] == iid)
+            known = {m["eid"] for m in mine if m.get("eid")}
+            # Back to the switch, or as far as a message could still run (`STALE_S`).
+            floor = max(route["at"], time.time() - STALE_S) * 1000
+            back, whole = [], False
+            if gap:
+                back, whole = await matrix.backfill(bound, dest, gap, known, floor)
+            lost = not whole
+            events = back + events
+        bot, member = inst["tested"]["login"], inst["notify"]["identity"]["member"]
+        # Who is in the room NOW, read once for the batch, only when someone but the bot wrote:
+        # anything but exactly {bot, pinned member}, unencrypted, drops the batch's messages.
+        theirs = any(e.get("sender") != bot for e in events)
+        room = await notify_routes._identity(bound, inst, dest) if theirs else "same"
+        n = await asyncio.to_thread(
+            lambda: receive_matrix(iid, events, nb, bot=bot, member=member, room=room, gap=lost)
+        )
+        if not theirs:
+            return 0
+    else:
+        got = await telegram.updates(bound, doc["cursor"].get(iid))
+        if not got:
+            return 0
+        n = await asyncio.to_thread(receive, iid, got)
     # A stop word runs HERE, right after the write that recorded it: before any admission, file
     # download or model turn the work pass may be busy with (R9, the 1 s budget).
     await run_commands(iid, only_stop=True)

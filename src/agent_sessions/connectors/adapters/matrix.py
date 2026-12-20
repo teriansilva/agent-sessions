@@ -5,7 +5,9 @@ facts only, under ``/_matrix/client/v3``:
   recipient allowlist is bound to (another account or homeserver is a new consent);
 * ``GET joined_rooms`` — the rooms the bot is in;
 * per room, ``GET rooms/{id}/state/m.room.name``, ``…/state/m.room.encryption`` and
-  ``…/joined_members`` — its name, whether it is encrypted, and how many people would read.
+  ``…/joined_members`` — its name, whether it is encrypted, and how many people would read;
+* HQ inbound (#2739), on the inbound fence only: ``GET sync`` filtered to ONE room's messages
+  (`messages`), and a file the Commander sent (``/_matrix/client/v1/media/download``, `media`).
 
 **Encrypted rooms are not eligible** (#1746 D13), and neither is a room whose encryption could not
 be CHECKED: a 403, a timeout or any other failure of that lookup makes the room unavailable, never
@@ -105,3 +107,115 @@ async def candidates(bound: Bound) -> list[dict]:
         if len(out) >= ROOMS_MAX:
             break
     return out
+
+
+#: One `/sync` long poll (#2739): seconds the homeserver may hold it, and events per batch.
+SYNC_TIMEOUT_S = 6
+SYNC_LIMIT = 50
+#: A limited timeline's gap is read back at most this many pages of `SYNC_LIMIT` (#2739).
+BACKFILL_PAGES = 4
+MXC_RE = re.compile(r"mxc://([A-Za-z0-9.:-]{1,255})/([A-Za-z0-9_-]{1,255})")
+
+
+def sync_filter(room_id: str) -> str:
+    """Only ``room_id``'s message events: no state, presence, receipts or account data."""
+    import json
+
+    none: dict = {"types": []}
+    return json.dumps(
+        {
+            "room": {
+                "rooms": [room_id],
+                "timeline": {"limit": SYNC_LIMIT, "types": ["m.room.message"]},
+                "state": none, "ephemeral": none, "account_data": none,
+            },
+            "presence": none,
+            "account_data": none,
+        },
+        separators=(",", ":"),
+    )  # fmt: skip
+
+
+async def messages(
+    bound: Bound, room_id: str, since: str | None
+) -> tuple[list[dict], str, str | None]:
+    """``(the room's new message events, the next batch token, the gap)`` (#2739). ``since``
+    None is an initial sync (the room's latest events; the caller drops those from before its
+    switch). The token is stored by the caller in the same write as the events, before it asks
+    again. The gap is None when the timeline is complete; for a LIMITED one (more events came
+    than one batch holds) it is the ``prev_batch`` token to read the omitted ones back from
+    (`backfill`), or "" when the homeserver gave none."""
+    if not valid_room(room_id):
+        raise ConnectorError("refused", "not a room id")
+    params: dict = {"filter": sync_filter(room_id), "timeout": SYNC_TIMEOUT_S * 1000}
+    if since:
+        params["since"] = since
+    got = await connector_http._request(bound, "GET", f"{API}/sync", params)
+    if not isinstance(got, dict) or not isinstance(got.get("next_batch"), str):
+        raise ConnectorError("bad_reply", "the homeserver did not answer a sync")
+    nb = got["next_batch"]
+    if not 0 < len(nb) <= 400:
+        raise ConnectorError("bad_reply", "the homeserver did not answer a sync")
+    room = ((got.get("rooms") or {}).get("join") or {}).get(room_id) or {}
+    events = (room.get("timeline") or {}).get("events") if isinstance(room, dict) else None
+    out = [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
+    tl = room.get("timeline") if isinstance(room, dict) else None
+    gap = None
+    if isinstance(tl, dict) and tl.get("limited") is True:
+        prev = tl.get("prev_batch")
+        gap = prev if isinstance(prev, str) and 0 < len(prev) <= 400 else ""
+    return out, nb, gap
+
+
+async def backfill(
+    bound: Bound, room_id: str, start: str, known: set[str], since_ms: float
+) -> tuple[list[dict], bool]:
+    """``(the message events a limited sync left out, oldest first; whether that is all of
+    them)`` (#2739): read back from ``start`` (its ``prev_batch``) until an event already
+    ``known``, one from before ``since_ms``, or the room's start (a page without ``end``; an
+    empty page with one is read past). Not all of them when that takes more than
+    `BACKFILL_PAGES` pages or a page's ``end`` is malformed: the gap is not closed, and the
+    caller runs nothing from the batch but a stop."""
+    import json
+
+    if not valid_room(room_id):
+        raise ConnectorError("refused", "not a room id")
+    found: list[dict] = []
+    token = start
+    flt = json.dumps({"types": ["m.room.message"]}, separators=(",", ":"))
+    for _ in range(BACKFILL_PAGES):
+        params = {"dir": "b", "from": token, "limit": SYNC_LIMIT, "filter": flt}
+        got = await connector_http._request(
+            bound, "GET", f"{API}/rooms/{seg(room_id)}/messages", params
+        )
+        chunk = got.get("chunk") if isinstance(got, dict) else None
+        if not isinstance(chunk, list):
+            raise ConnectorError("bad_reply", "the homeserver did not answer a backfill")
+        for ev in chunk:  # newest first
+            if not isinstance(ev, dict):
+                continue
+            ts = ev.get("origin_server_ts")
+            if ev.get("event_id") in known or (isinstance(ts, int | float) and ts < since_ms):
+                return found[::-1], True
+            found.append(ev)
+        # No `end`: the room's start. An empty page with an `end` is NOT the start (the filter can
+        # leave a page empty): read on. A malformed `end` closes nothing.
+        end = got.get("end")
+        if end is None:
+            return found[::-1], True
+        if not isinstance(end, str) or not 0 < len(end) <= 400:
+            return found[::-1], False
+        token = end
+    return found[::-1], False
+
+
+async def media(bound: Bound, mxc: str, limit: int) -> bytes:
+    """One file the Commander sent (#2739), by its ``mxc://`` address, at most ``limit``."""
+    m = MXC_RE.fullmatch(mxc) if isinstance(mxc, str) else None
+    if m is None:
+        raise ConnectorError("refused", "not a Matrix media address")
+    path = f"/_matrix/client/v1/media/download/{m.group(1)}/{m.group(2)}"
+    data = await connector_http._request(bound, "GET", path, reply="text")
+    if not isinstance(data, bytes) or len(data) > limit:
+        raise ConnectorError("too_large", "that file is larger than HQ takes")
+    return data

@@ -174,7 +174,7 @@ def test_routes_read_write_and_never_from_hq(live, monkeypatch):
 
 def test_the_commanders_own_turns_are_never_counted(notices):
     _limits(acts_10min=1, repeats_hour=1, model_calls_day=1)
-    for via in (None, "call", "card", "telegram"):
+    for via in (None, "call", "card", "telegram", "matrix"):
         for _ in range(5):
             assert hq_safeguards.take_act(_rename(), via) == ""
             assert hq_safeguards.take_model_call(via) == ""

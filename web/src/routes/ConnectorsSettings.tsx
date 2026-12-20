@@ -550,7 +550,8 @@ export function ConnectorCard({
               onChanged={onChanged}
             />
           )}
-          {manifest?.adapter === "telegram-bot" && inst.notify && (
+          {(manifest?.adapter === "telegram-bot" || manifest?.adapter === "matrix-cs") &&
+            inst.notify && (
             <ConnectorHqInbound
               key={`${inst.id}:${inst.generation}:${inst.notify.enabled}:${inst.notify.destination}`}
               inst={inst}

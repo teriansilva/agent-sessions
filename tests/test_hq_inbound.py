@@ -24,7 +24,19 @@ from agent_sessions import (
 )
 from agent_sessions.connectors import store
 from test_ask_orchestrator import Script, answer, call
-from test_notify_routes import ORIGIN, TG_TOKEN, Providers, enable, run, tg_route
+from test_notify_routes import (
+    BOT,
+    DM,
+    EVE,
+    ME,
+    ORIGIN,
+    TG_TOKEN,
+    Providers,
+    enable,
+    mx_route,
+    run,
+    tg_route,
+)
 
 CHAT = 42
 PHOTO = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
@@ -41,6 +53,58 @@ class Telegram(Providers):
         self.files: dict[str, bytes] = {}
         self.downloads: list[str] = []
         self.next_id = 1000
+        # Matrix: the room's timeline, and every `since` a sync was asked with.
+        self.timeline: list[dict] = []
+        self.syncs: list[object] = []
+        self.backfills: list[str] = []
+        # `from` tokens whose backfill page is empty but goes on (a filter can leave one empty).
+        self.empty_pages: set[str] = set()
+        # A send's hook (a Matrix room changing between a send and its repeat).
+        self.on_send = None
+
+    def say(self, sender: str = ME, **content) -> str:
+        eid = f"$in{len(self.timeline)}"
+        self.timeline.append({
+            "type": "m.room.message", "event_id": eid, "sender": sender,
+            "origin_server_ts": int(time.time() * 1000) + 1000,
+            "content": {"msgtype": "m.text", **content},
+        })  # fmt: skip
+        return eid
+
+    def matrix(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/_matrix/client/v3/sync":
+            since = request.url.params.get("since")
+            self.syncs.append(since)
+            start = int(since[1:]) if since else 0
+            limit = json.loads(request.url.params["filter"])["room"]["timeline"]["limit"]
+            events = self.timeline[start:]
+            tl: dict = {"events": events[-limit:]}
+            if len(events) > limit:  # a limited timeline: the newest `limit`, and where they begin
+                tl.update(limited=True, prev_batch=f"p{len(self.timeline) - limit}")
+            return httpx.Response(200, json={
+                "next_batch": f"s{len(self.timeline)}", "rooms": {"join": {DM: {"timeline": tl}}},
+            })  # fmt: skip
+        if path == f"/_matrix/client/v3/rooms/{DM}/messages":
+            frm = request.url.params["from"]
+            self.backfills.append(frm)
+            if frm in self.empty_pages:
+                return httpx.Response(200, json={"chunk": [], "end": frm + "e"})
+            end = int(frm[1:].rstrip("e"))
+            begin = max(0, end - int(request.url.params["limit"]))
+            page: dict = {"chunk": self.timeline[begin:end][::-1]}  # newest first
+            if begin > 0:
+                page["end"] = f"p{begin}"
+            return httpx.Response(200, json=page)
+        if path.startswith("/_matrix/client/v1/media/download/"):
+            name = path.rsplit("/", 1)[1]
+            self.downloads.append(name)
+            data = self.files.get(name)
+            return httpx.Response(200, content=data) if data else httpx.Response(404)
+        out = super().matrix(request)
+        if "/send/m.room.message/" in path and self.on_send is not None:
+            self.on_send()
+        return out
 
     def push(self, **message) -> int:
         uid = self.next_id
@@ -103,9 +167,6 @@ def tg(monkeypatch, auth_cfg, tmp_path):
     monkeypatch.setitem(hq_inbound._APP, "app", app)
     monkeypatch.setattr(hq_inbound, "_ROUTE_OF", {})
     monkeypatch.setattr(hq_inbound, "_STOP_MARK", {})
-    # Off in this build (the Commander's approval of #2494 comment 162544, and slice 2's Stop and
-    # floor, come first); every test here but the one that pins that switches it on.
-    monkeypatch.setattr(hq_inbound, "ENABLEABLE", True)
     yield p
 
 
@@ -171,6 +232,7 @@ def route_doc(iid: str) -> dict:
 
 def test_this_build_cant_turn_it_on_and_runs_no_loop(tg, monkeypatch):
     monkeypatch.setattr(hq_inbound, "ENABLEABLE", False)
+    monkeypatch.setenv("AGENT_SESSIONS_HQ_INBOUND_LOOP", "1")  # only the build gate holds it
     iid = tg_route()
     inst = next(i for i in store.read()["instances"] if i["id"] == iid)
     with pytest.raises(hq_inbound.Refused) as e:
@@ -884,3 +946,233 @@ def test_an_off_and_on_while_an_admission_waits_on_a_download_starts_nothing(
     photo = next(m for m in messages().values() if m["kind"] == "files")
     assert (photo["state"], photo["reason"]) == ("dropped", "route_off")
     assert script.bodies == [] and replies(tg) == []
+
+
+# ---- Matrix (slice 3) ----------------------------------------------------------------------------
+
+
+def _mx_on() -> str:
+    iid = mx_route()
+    switch_on(iid)
+    return iid
+
+
+def mx_replies(p: Telegram) -> list[dict]:
+    return [b for k, _p, b in p.requests if k == "send"]
+
+
+def test_a_matrix_message_from_the_pinned_member_is_an_hq_turn_answered_in_the_room(tg, model):
+    model(answer("Rent came in."))
+    iid = _mx_on()
+    tg.say(body="how much rent came in?")
+    run(cycle(iid))
+    (m,) = messages().values()
+    turn = ask_orchestrator.turn_views(ask_store.read(m["cid"]))[0]
+    assert turn["via"] == "matrix" and turn["question"] == "how much rent came in?"
+    assert ask_store.read(m["cid"])[0].get("channel") == "matrix"
+    (sent,) = mx_replies(tg)
+    assert sent["body"].startswith("Rent came in.") and m["reply"]["state"] == "sent"
+    # Its own reply comes back in the next sync and is never recorded.
+    tg.timeline.append({"type": "m.room.message", "event_id": "$own", "sender": BOT,
+                        "origin_server_ts": int(time.time() * 1000) + 2000,
+                        "content": {"msgtype": "m.text", "body": sent["body"]}})  # fmt: skip
+    run(cycle(iid))
+    assert len(messages()) == 1 and len(mx_replies(tg)) == 1
+
+
+def test_matrix_drops_another_sender_an_edit_and_a_room_whose_members_changed(tg, model):
+    script = model(answer("unused"))
+    iid = _mx_on()
+    tg.say(sender=EVE, body="hi from eve")
+    tg.say(body="* edited", **{"m.relates_to": {"rel_type": "m.replace", "event_id": "$x"}})
+    run(cycle(iid))
+    tg.members = [BOT, ME, EVE]
+    tg.say(body="now with three people")
+    run(cycle(iid))
+    tg.members_status = 500
+    tg.say(body="members can't be read")
+    run(cycle(iid))
+    ms = [messages()[k] for k in sorted(messages(), key=lambda k: int(k.split("|")[1]))]
+    assert [m["reason"] for m in ms] == [
+        "other_sender", "unsupported", "members_changed", "members_unknown"
+    ]  # fmt: skip
+    assert all(m["state"] == "dropped" and m["text"] == "" for m in ms)
+    assert mx_replies(tg) == [] and script.bodies == []
+
+
+def test_a_lost_matrix_token_reads_again_but_records_nothing_twice(tg, model):
+    script = model(answer("one"))
+    iid = _mx_on()
+    tg.say(body="first")
+    run(cycle(iid))
+
+    def forget(d):
+        del d["cursor"][f"{iid}#since"]
+
+    hq_inbound._mutate(forget)
+    run(cycle(iid))
+    assert tg.syncs.count(None) == 2  # an initial sync again
+    assert len(messages()) == 1 and len(script.bodies) == 1 and len(mx_replies(tg)) == 1
+
+
+def test_a_matrix_reply_to_hqs_answer_is_read_without_its_quoted_fallback(tg, model):
+    script = model(answer("Two backups ran."), answer("The second one is from 02:00."))
+    iid = _mx_on()
+    tg.say(body="did the backups run?")
+    run(cycle(iid))
+    (key,) = messages()
+    first = messages()[key]["reply"]["message_id"]
+    tg.say(body="> <@hq:example.org> Two backups ran.\n\nwhen was the second one?",
+           **{"m.relates_to": {"m.in_reply_to": {"event_id": first}}})  # fmt: skip
+    run(cycle(iid))
+    assert script.bodies[1]["messages"][-1]["content"].startswith("when was the second one?")
+    assert mx_replies(tg)[-1]["body"].startswith("The second one is from 02:00.")
+
+
+def test_a_matrix_image_arrives_as_an_attachment_on_the_inbound_fence(tg, model):
+    model(answer("Filed."))
+    tg.files["abc123"] = PHOTO
+    iid = _mx_on()
+    tg.say(msgtype="m.image", body="meter.png", url="mxc://example.org/abc123",
+           info={"size": len(PHOTO)})  # fmt: skip
+    run(cycle(iid))
+    (m,) = messages().values()
+    turn = ask_orchestrator.turn_views(ask_store.read(m["cid"]))[0]
+    assert [(a["name"], a["size"]) for a in turn["attachments"]] == [("meter.png", len(PHOTO))]
+    assert tg.downloads == ["abc123"]
+    bound = connector_http.Bound(
+        instance_id="c_000000000001", generation=1, origin="https://matrix.example.org",
+        auth_scheme="bearer", label="Matrix", adapter="matrix-cs", for_read=False,
+    )  # fmt: skip
+    for path in (
+        "/_matrix/client/v3/sync",
+        f"/_matrix/client/v3/rooms/{DM}/messages",
+        "/_matrix/client/v1/media/download/a.org/b",
+    ):
+        with pytest.raises(connector_http.ConnectorError) as e:
+            run(connector_http._request(bound, "GET", path, reply="text"))
+        assert e.value.code == "refused"
+
+
+@pytest.mark.parametrize(
+    "between, sends, state",
+    [("same", 2, "sent"), ("changed", 1, "unconfirmed"), ("unknown", 1, "unconfirmed")],
+)
+def test_a_matrix_repeat_after_an_unconfirmed_send_reads_the_room_again(
+    tg, model, between, sends, state
+):
+    model(answer("done"))
+    iid = _mx_on()
+    tg.say(body="hello")
+    run(hq_inbound.poll_once(iid))
+    key = next(iter(messages()))
+    run(admit_only(key))
+    tg.send_status = 500  # the first send's end is unknown: Matrix may repeat it (same txn id)
+
+    def change() -> None:
+        tg.on_send = None
+        tg.send_status = 200
+        if between == "changed":
+            tg.members = [BOT, ME, EVE]
+        elif between == "unknown":
+            tg.members_status = 500
+
+    tg.on_send = change
+    run(hq_inbound.work_once(time.time() + 10))
+    assert len(mx_replies(tg)) == sends  # no repeat into a room that changed or can't be read
+    assert messages()[key]["reply"]["state"] == state
+
+
+def test_a_limited_matrix_sync_reads_its_gap_back_in_order_and_a_stop_in_it_runs(
+    tg, model, monkeypatch
+):
+    from agent_sessions.connectors.adapters import matrix
+
+    script = model(answer("Heating is at 19."))
+    monkeypatch.setattr(matrix, "SYNC_LIMIT", 1)
+    iid = _mx_on()
+    tg.say(body="restart the backups")
+    tg.say(body="stop")
+    tg.say(body="what is the heating at?")
+    run(cycle(iid))
+    assert tg.backfills == ["p2", "p1"]  # the two the sync left out, read back
+    ms = [messages()[k] for k in sorted(messages(), key=lambda k: int(k.split("|")[1]))]
+    assert [m["kind"] for m in ms] == ["text", "command", "text"]  # in the room's order
+    assert (ms[0]["state"], ms[0]["reason"]) == ("dropped", "stopped")
+    assert ms[2]["state"] == "admitted" and len(script.bodies) == 1
+    assert script.bodies[0]["messages"][-1]["content"].startswith("what is the heating at?")
+
+
+@pytest.mark.parametrize("pages", [4, 1])
+def test_an_empty_backfill_page_is_read_past_and_never_closes_the_gap(
+    tg, model, monkeypatch, pages
+):
+    from agent_sessions.connectors.adapters import matrix
+
+    script = model(answer("Heating is at 19."))
+    monkeypatch.setattr(matrix, "SYNC_LIMIT", 1)
+    monkeypatch.setattr(matrix, "BACKFILL_PAGES", pages)
+    tg.empty_pages = {"p2"}
+    iid = _mx_on()
+    tg.say(body="restart the backups")
+    tg.say(body="stop")
+    tg.say(body="what is the heating at?")
+    run(cycle(iid))
+    ms = [messages()[k] for k in sorted(messages(), key=lambda k: int(k.split("|")[1]))]
+    if pages == 4:  # read on past the empty page: the stop and what came before it are found
+        assert tg.backfills == ["p2", "p2e", "p1"]
+        assert [m["kind"] for m in ms] == ["text", "command", "text"]
+        assert (ms[0]["state"], ms[0]["reason"]) == ("dropped", "stopped")
+        assert ms[2]["state"] == "admitted" and len(script.bodies) == 1
+    else:  # the budget ends on the empty page: the gap is open, so nothing from it runs
+        assert tg.backfills == ["p2"]
+        assert [(m["kind"], m["state"]) for m in ms] == [("text", "done")]
+        assert script.bodies == []
+        assert any(b["body"].startswith(hq_inbound.GAP_LINE) for b in mx_replies(tg))
+
+
+def test_a_matrix_gap_that_cant_be_read_back_runs_nothing_but_its_stop(tg, model, monkeypatch):
+    from agent_sessions.connectors.adapters import matrix
+
+    script = model(answer("never"))
+    monkeypatch.setattr(matrix, "SYNC_LIMIT", 1)
+    monkeypatch.setattr(matrix, "BACKFILL_PAGES", 1)
+    iid = _mx_on()
+    for body in ("first", "second", "stop", "third"):
+        tg.say(body=body)
+    run(cycle(iid))
+    assert tg.backfills == ["p3"]  # one page: "stop"; "first" and "second" are not reached
+    ms = [messages()[k] for k in sorted(messages(), key=lambda k: int(k.split("|")[1]))]
+    assert [(m["kind"], m["state"]) for m in ms] == [("command", "done"), ("text", "done")]
+    assert ms[1]["text"] == "" and script.bodies == []
+    (said,) = [b["body"] for b in mx_replies(tg) if b["body"].startswith("More messages")]
+    assert said.startswith(hq_inbound.GAP_LINE)
+    assert hq_inbound.read_strict()["cursor"][f"{iid}#since"] == "s4"  # the cursor moves on
+
+
+def test_a_matrix_question_is_answered_while_hqs_own_work_is_paused(tg, model):
+    from agent_sessions import hq_safeguards
+
+    script = model(answer("Rent came in."))
+    iid = _mx_on()
+    run(hq_safeguards.stop("app"))  # HQ's own work paused
+    assert hq_safeguards.paused() is not None
+    tg.say(body="how much rent came in?")
+    run(cycle(iid))
+    assert len(script.bodies) == 1  # the Commander's own question still gets its model call
+    assert mx_replies(tg)[-1]["body"].startswith("Rent came in.")
+    assert hq_safeguards.usage()["model_calls_day"] == 0  # and is not counted as HQ's own
+    assert hq_safeguards.take_model_call("self") != ""  # HQ's own work stays refused
+
+
+def test_a_matrix_reply_is_not_sent_once_the_room_changed(tg, model):
+    model(answer("done"))
+    iid = _mx_on()
+    tg.say(body="hello")
+    run(hq_inbound.poll_once(iid))
+    key = next(iter(messages()))
+    run(admit_only(key))
+    tg.members = [BOT, ME, EVE]
+    run(hq_inbound.work_once(time.time() + 10))
+    assert messages()[key]["reply"] == {"state": "failed", "code": "destination_changed"}
+    assert mx_replies(tg) == []

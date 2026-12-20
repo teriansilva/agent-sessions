@@ -501,6 +501,8 @@ os.environ.setdefault("AGENT_SESSIONS_HQ_DISPATCH_LOOP", "0")
 os.environ.setdefault("AGENT_SESSIONS_HQ_TASK_NOTICES", "0")
 # The notify-route worker (#1841): a test drives `notify_routes.pass_once` itself.
 os.environ.setdefault("AGENT_SESSIONS_NOTIFY_ROUTES_LOOP", "0")
+# HQ from the messenger (#2739): a test drives `hq_inbound.poll_once` / `work_once` itself.
+os.environ.setdefault("AGENT_SESSIONS_HQ_INBOUND_LOOP", "0")
 # The rooms dispatcher (#2527): a test drives `rooms.pass_once` itself.
 os.environ.setdefault("AGENT_SESSIONS_ROOMS_LOOP", "0")
 # The automation scheduler (#1201) fires unattended work from the lifespan. No test that merely

@@ -61,9 +61,12 @@ PATHS = {
         r"/(?:getMe|getUpdates|getFile|file/[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,128})"
     ),
     # Matrix (#1832): who the bot is, its rooms, and per room its name, encryption and members.
+    # `sync`, a room's `messages` (a gap's backfill) and a media download (#2739): the Commander's
+    # messages and files, inbound fence only.
     "matrix-cs": re.compile(
-        r"/_matrix/client/v3/(?:account/whoami|joined_rooms"
-        r"|rooms/[A-Za-z0-9._~%-]+/(?:state/m\.room\.(?:name|encryption)|joined_members))"
+        r"/_matrix/client/v3/(?:account/whoami|joined_rooms|sync"
+        r"|rooms/[A-Za-z0-9._~%-]+/(?:state/m\.room\.(?:name|encryption)|joined_members|messages))"
+        r"|/_matrix/client/v1/media/download/[A-Za-z0-9.:-]{1,255}/[A-Za-z0-9_-]{1,255}"
     ),
 }
 #: The methods each kind may send (#1829). PUT, DELETE, MOVE, COPY, MKCOL, PROPPATCH, POST: never.
@@ -98,6 +101,8 @@ HEADERS = {
 #: A Telegram FILE download (#2739): `/file/<dir>/<name>`, the bot token put after `/file`. Only
 #: on the inbound fence, and with its own larger cap and deadline (`FILE_MAX`, `FILE_TIMEOUT_S`).
 _TG_FILE_RE = re.compile(r"/file/[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,128}")
+#: A Matrix media download (#2739): the same fence, cap and deadline as a Telegram file.
+_MX_MEDIA_RE = re.compile(r"/_matrix/client/v1/media/download/.+")
 #: The largest file read (#2739): the HQ attachment cap, `ask_attachments.MAX_FILE_BYTES`.
 FILE_MAX = 10 * 1024 * 1024
 FILE_TIMEOUT_S = 60.0
@@ -314,14 +319,19 @@ async def _request(
     if method not in METHODS.get(bound.adapter, ()):
         raise ConnectorError("refused", "connectors only read")
     tg_file = bound.adapter == "telegram-bot" and _TG_FILE_RE.fullmatch(path) is not None
+    mx_media = bound.adapter == "matrix-cs" and _MX_MEDIA_RE.fullmatch(path) is not None
     if bound.adapter == "telegram-bot" and path in ("/getFile", "/getUpdates") or tg_file:
         # The Commander's own messages and files (#2739) are read on the INBOUND fence only;
         # recipient discovery (`getUpdates` without an offset) is the one other reader.
         if path != "/getUpdates" and bound.for_notify != "inbound":
             raise ConnectorError("refused", "not a path this connector reads")
-    if tg_file and reply != "text":
+    mx_inbound = path == "/_matrix/client/v3/sync" or path.endswith("/messages")
+    if bound.adapter == "matrix-cs" and (mx_media or mx_inbound) and bound.for_notify != "inbound":
+        raise ConnectorError("refused", "not a path this connector reads")
+    big = tg_file or mx_media
+    if big and reply != "text":
         raise ConnectorError("refused", "a file is read as bytes")
-    body_max = FILE_MAX if tg_file else BODY_MAX
+    body_max = FILE_MAX if big else BODY_MAX
     if reply not in REPLIES:
         raise ConnectorError("refused", "not a reply this transport reads")
     body: bytes | None = None
@@ -350,7 +360,7 @@ async def _request(
     try:
         # ONE budget for everything: resolving (a stalled resolver must not hold an HQ tool),
         # the token fetch, connecting, and reading the body.
-        async with asyncio.timeout(FILE_TIMEOUT_S if tg_file else TOTAL_TIMEOUT_S):
+        async with asyncio.timeout(FILE_TIMEOUT_S if big else TOTAL_TIMEOUT_S):
             dest = await net_vetting.vet(
                 url,
                 resolve=_resolve,

@@ -817,17 +817,19 @@ Notifications need `AGENT_SESSIONS_ORIGIN` set, because every link starts with i
 quiet, cap_per_hour, include_line}` (a Matrix room also takes `audience: "room"` and
 `confirm_members`, the number of people you were shown), and `GET /api/connectors/instances/<id>/deliveries`.
 
-#### Talk to HQ from your Telegram chat
+#### Talk to HQ from your Telegram chat or Matrix room
 
-A Telegram connector whose notifications go to your own private chat has a second section, **Talk
-to HQ from this chat**. With it on, a message you write in that chat is an HQ question, and HQ
-answers there, once, with a link to the conversation in BattleLab. Photos and files you send
-arrive as HQ attachments.
+A Telegram or Matrix connector whose notifications go to your own private chat (or your room of
+just you and the bot) has a second section, **Talk to HQ from this chat**. With it on, a message
+you write there is an HQ question, and HQ answers there, once, with a link to the conversation in
+BattleLab. Photos and files you send arrive as HQ attachments.
 
-- **This version can't switch it on yet.** The section says so and the switch stays off. It is
-  switched on in a later version.
+- **Marked in HQ.** A question you wrote in the chat reads **You · From Telegram** (or **From
+  Matrix**) in its HQ conversation, so you can tell it from one you typed in BattleLab.
 - **Only you, only that chat.** BattleLab reads only the private chat your notifications go to,
-  and only messages its own person sent after you switched this on. Anything else (someone else, a
+  and only messages its own person sent after you switched this on. For Matrix, BattleLab checks
+  the room's members whenever you write: if anyone else is in it, or it became encrypted, nothing
+  is read or answered. Anything else (someone else, a
   group, an edited message, an older message) is dropped and never answered; **Recent messages**
   shows that it came and why it was dropped, never what it said.
 - **The same Authority as in the app.** HQ acts from a chat under your own HQ Authority setting,
@@ -843,6 +845,9 @@ arrive as HQ attachments.
   until you resume it ([Safeguards](#safeguards)); your own messages still get answers. `/new` starts a new HQ conversation.
 - A message that arrives more than 10 minutes late (BattleLab was down) is not run; the chat says
   so. An answer is never sent twice: if BattleLab can't tell whether it arrived, it isn't resent.
+- In Matrix, if a lot of messages arrive at once (while BattleLab was down, say), BattleLab reads
+  back the ones it missed, in order. If there are too many to read back, HQ runs none of them
+  except a `stop`, and tells you in the room to send again what still matters.
 
 Only you can switch it, in BattleLab: HQ can't. The API: `GET` and `POST
 /api/connectors/instances/<id>/hq-inbound` (`{enabled, generation}`).
