@@ -42,6 +42,7 @@ export const TOOL_LABELS: Record<string, { label: string; noun?: [string, string
   list_projects: { label: "Listing your projects", noun: ["project", "projects"] },
   route_options: { label: "Working out which project this goes to", noun: ["project", "projects"] },
   ask_where: { label: "Asking you which project this goes to" },
+  my_work: { label: "Checking the work you handed out", noun: ["session", "sessions"] },
   list_folders: { label: "Listing your folders", noun: ["folder", "folders"] },
   list_agents: { label: "Listing the agents", noun: ["agent", "agents"] },
   list_agent_models: { label: "Listing an agent's models", noun: ["model", "models"] },

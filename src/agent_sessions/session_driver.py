@@ -402,13 +402,14 @@ def view(key: str) -> dict:
     return view_of(key, record(key), held, room)
 
 
-def views(keys) -> dict[str, dict]:
+def views(keys, recs: dict[str, dict] | None = None) -> dict[str, dict]:
     """Many sessions' drivers in ONE store read and ONE membership read (`list_sessions`), never a
-    read per row and never a rewrite. Blocking."""
+    read per row and never a rewrite. ``recs``: the store as the caller already read it
+    (`records()`), so a caller that read it once never reads it twice. Blocking."""
     from . import missions
 
     keys = list(keys)
-    recs = records()
+    recs = records() if recs is None else recs
     from . import rooms
 
     try:

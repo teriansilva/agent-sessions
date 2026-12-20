@@ -78,6 +78,7 @@ from . import (
     hq_contacts,
     hq_inbound,
     hq_learning,
+    hq_manager,
     hq_routing,
     hq_rules,
     hq_safeguards,
@@ -137,6 +138,7 @@ TRUSTED_READS = frozenset(
         "wait",
         # #2728: projects with the Commander's own words and the sessions HQ drives (no titles).
         "route_options",
+        "my_work",
     }
 )  # fmt: skip
 #: Refusal codes after which a proposal MAY have been staged (an append whose outcome could not be
@@ -2056,6 +2058,14 @@ async def _wait(turn: _Turn, args: dict) -> tuple[dict, dict]:
         for s in states:
             if s.get("key"):
                 s["driver"] = _driver_said(turn, views.get(s["key"]) or {})
+        # #2737: the turn's age and the current assignment's report state, from the same facts
+        # projection `my_work` uses (one reports read for the whole call).
+        reports = await asyncio.to_thread(hq_manager.reports_by_phys)
+        now = hq_manager.now()
+        for s in states:
+            if s.get("key") and s.get("state") not in ("queued", "starting", "not_started"):
+                rows = None if reports is None else reports.get(engines.physical_key(s["key"]), [])
+                hq_manager.facts(s, snaps.get(s["key"]), rows, now)
     out = {
         "mode": mode,
         "items": states,
@@ -6378,6 +6388,7 @@ TOOLS: dict[str, Tool] = {
         *ask_docs.tools(Tool, _spec),  # #2249: the installed manual, read-only
         *ask_shell.tools(Tool, _spec),  # #2404: HQ's own shell, files and scripts
         *hq_routing.tools(Tool, _spec),  # #2728: where work goes when no project is named
+        *hq_manager.tools(Tool, _spec),  # #2737: what HQ drives from this conversation
         Tool(
             "find_sessions",
             "read",
@@ -7757,6 +7768,7 @@ DRAFT_READ_TOOLS = frozenset(
         "needs_you", "notifications", "note", "docs_search", "docs_read",
         "file_list", "file_read", "read_command_output",
         "route_options",  # #2728: reads projects and sessions, writes nothing
+        "my_work",  # #2737: reads the work HQ handed out, writes nothing
     }
 )  # fmt: skip
 

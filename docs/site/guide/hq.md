@@ -583,6 +583,29 @@ from Word, Excel or a spreadsheet pastes as text, not as a picture of it.
   Write back which one ("the rental house"): the files go along with your answer, and HQ won't
   ask about that kind of item again.
 
+## HQ hands work out {#hands-work-out}
+
+HQ behaves like a manager (#2737). Project work goes to sessions, not into HQ's own answer; HQ
+itself does only quick things, like one lookup or one answer.
+
+- **Each independent item gets its own session, at the same time.** HQ starts an API session per
+  item in the project it belongs to (see [Sharing files](#sharing-files) for how it picks the
+  project), or sends the next step to a session it already drives there. Under your Authority
+  setting each start or send is a card you confirm, or something HQ does at once.
+- **It keeps the list.** HQ can look up every session it drives from this conversation, from
+  earlier questions too. For each one it sees its project, whether the session is working (and for how
+  many minutes), idle, waiting for an answer or unreadable, and the state of the session's
+  report on its current job. It sees no titles and no words. To read what a session said, HQ
+  opens its result, and that counts as untrusted text.
+- **It chases a stuck session once.** A session that went idle without reporting its job done
+  gets one message asking for the result. HQ tells you about a session that has been working
+  for a long time, and stops it only when you ask. A session waiting for an answer is yours to
+  answer: HQ never answers it for you.
+- **It reports once.** HQ's answer has one line per item: what happened, and what needs you.
+  For work that is still running, it says so once. The results then come back in the
+  conversation as [one report for the batch](#the-sidebar), and HQ doesn't report a finished
+  item again.
+
 ## HQ contacts
 
 Your **HQ contact** is the General who answers in HQ: the portrait in the header and on the

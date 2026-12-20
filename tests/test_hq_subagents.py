@@ -869,3 +869,33 @@ def test_a_starting_or_unreadable_session_is_never_reported_gone(live, ai, api_w
     # Only a 404 for a settled start is gone.
     state["raise"] = runtime.StructuredError(404, "no such native session")
     assert read()["state"] == "gone"
+
+
+# ---- P12 (#2737): a later turn finds the work earlier turns handed out ------------------------
+
+
+def test_a_fresh_turn_finds_the_work_handed_out_earlier_through_my_work(
+    live, ai, api_world, monkeypatch
+):
+    from agent_sessions import mission_structured
+
+    _set(**STARTS)
+    script = _spawn_turn(ai, n=2)
+    cid = live.new()
+    assert live.ask(cid, "file these two items").status_code == 200
+    keys = [result(script, f"s{i}")["key"] for i in range(2)]
+    assert all(keys) and len(set(keys)) == 2
+    # `api_world`'s stand-in API sessions live under the agent's own key.
+    monkeypatch.setattr(mission_structured, "is_api_key", lambda k: k in keys)
+    # The next question: HQ has no handles from that task, but my_work lists both sessions.
+    script = ai(call("my_work", {}, cid="m"), answer("Both are with their sessions."))
+    assert live.ask(cid, "how is it going?").status_code == 200
+    got = result(script, "m")
+    assert sorted(r["key"] for r in got["sessions"]) == sorted(keys)
+    assert {r["task"] for r in got["sessions"]} == {"task 1"}
+    assert all("report" in r and "state" in r for r in got["sessions"])
+    # Another conversation sees none of them.
+    other = live.new()
+    script = ai(call("my_work", {}, cid="m"), answer("Nothing."))
+    assert live.ask(other, "how is it going?").status_code == 200
+    assert result(script, "m")["sessions"] == []

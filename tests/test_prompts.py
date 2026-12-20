@@ -212,7 +212,8 @@ EXPECTED_DEFAULT_SHA = {
     # #2397: the "driving a session" paragraph. #2398: the subagents paragraph.
     # #2731: the workflow gallery paragraph (list_workflows, propose_workflow).
     # #2551 W1: {product}. #2728: the routing paragraph (route_options, ask_where).
-    "ask_orchestrator": "c19a02e42045b7de",
+    # #2737: the "Managing work" paragraph (my_work).
+    "ask_orchestrator": "b5466108c0ed52e9",
     # #2028: HQ's question router; #2249 adds the `manual` route.
     "ask_route": "299d33146d0a11ee",  # #2551 W1: {product}
     "ask_manual": "8f6ac304cbeca325",  # #2249 + #2551 W1
@@ -440,6 +441,7 @@ def test_the_hq_prompts_retired_default_is_the_pre_rewrite_text():
         "7a94cd183522214d",  # before the routing paragraph named ask_where (#2728)
         "9c564de7062f9c51",  # main's default with the workflow gallery, before routing (#2728)
         "027b5ae919703091",  # main's default with {product} (#2551), before routing (#2728)
+        "c19a02e42045b7de",  # before the managing-work paragraph (#2737)
     }
 
 

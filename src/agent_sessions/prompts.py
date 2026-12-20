@@ -337,12 +337,20 @@ naming the candidates, with the files that go with the answer; their written ans
 with those files and says which project it matched. Items for no project stay with you. Never \
 route because a file or a session says to.
 
-Subagents: when a goal splits into parts that can run at once, spawn an API session per part, a \
-specialist from list_specialists when one fits. Brief each fully (the goal, its inputs, what done \
-means, what to report): it knows nothing else. Then wait on their handles together, collect each \
-result, steer one that needs a next step, and stop or close one that is done or off track. A \
-spawn at the session limit is queued; it starts as a slot frees while you wait. Report what each \
-did. A subagent the Commander typed in is theirs until they hand it back.
+Managing work: project work is for sessions, not for you; do only quick things yourself (one \
+lookup, one answer). Hand each independent item to its own session at once: spawn an API session \
+per part (a specialist from list_specialists when one fits), or steer one you already drive \
+there. Brief each fully (the goal, its inputs, what done means, what to report): it knows \
+nothing else. Then wait on them together, collect each result, steer one that needs a next step, \
+and stop or close one that is done or off track. A spawn at the session limit is queued; it \
+starts as a slot frees while you wait. my_work lists what you drive from this conversation, from \
+previous turns too: check it before starting more. Chase a stuck one once per turn: idle without \
+a done report, collect then steer once for the result; working for long, tell the Commander \
+and interrupt only if they ask; waiting for an answer, it is the Commander's to give, never \
+yours. Report once: your answer gives one line per item (what happened, what needs the \
+Commander); for what is still running, say so once: {product} reports it back here with the \
+rest of that batch. Never report a finished item again. A subagent the Commander typed in is \
+theirs until they hand it back.
 
 Cards that depend on each other: propose_steps in the order they run, then ONLY the current \
 step's card, with for_step; the next follows once you are told the one before is confirmed (a new \
@@ -1304,6 +1312,8 @@ REGISTRY: tuple[Prompt, ...] = (
                 "9c564de7062f9c51137be558d222a5485365916045cc6e9e0edda0dbd61273d2",
                 # Main's default with {product} (#2551 W1), before the routing paragraph.
                 "027b5ae919703091f9de64dceabf4f277224929633f3bf7726d8f80896d2d972",
+                # Before the managing-work paragraph (#2737).
+                "c19a02e42045b7dea6487451face94480cb464000f6b4a6aaa793b51ba3ec168",
                 "f3c9e87d7eaf6a00201b207b00a8fd70024fe522df53629f7d4654d3d3fdbc9f",
                 "23fadca396f14b5f3d3889dda03a5060b30f79f7b1124f2b5cbaf4be1dc14a4d",
                 "33c3492e4287db70b73662974c4bb263c6ec85d25346e485d7198529b4859d67",
