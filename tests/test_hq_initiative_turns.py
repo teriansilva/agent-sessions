@@ -659,6 +659,9 @@ def _parked_nudge(monkeypatch, grant, *, interrupt=False, via="initiative", text
     async def cat():
         return [card]
 
+    async def one(key):  # `_Turn.card` (#2788): one session's card, as the catalog holds it
+        return card if key == card["id"] else None
+
     async def no_drive(*a, **k):
         return None
 
@@ -679,7 +682,7 @@ def _parked_nudge(monkeypatch, grant, *, interrupt=False, via="initiative", text
     )
     monkeypatch.setattr(actuator, "deliver", deliver)
     turn = SimpleNamespace(
-        grant=grant, via=via, tainted=False, catalog=cat, keys={PARKED},
+        grant=grant, via=via, tainted=False, catalog=cat, card=one, keys={PARKED},
         cid=ask_store.create(), turn_id="t1", app=None, matches={}, cards=0,
     )  # fmt: skip
     args = {"key": PARKED, "text": text or "File the finished rent notes."}

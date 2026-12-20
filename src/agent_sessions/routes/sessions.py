@@ -1418,7 +1418,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             kids = {m["id"]: proj.descendants(m["id"]) for m in scoped}
             reports = agent_reports.latest_notes()
             titles = {k: r["title"] for k, r in proj.by_id.items()}
-            found = session_index.search(q or "", scoped, kids, reports=reports, titles=titles)
+            # HQ's candidates (#2788) come from this search's own listings, in its snapshot.
+            found = session_index.search(
+                q or "", scoped, kids, reports=reports, titles=titles, candidates=candidates
+            )
         # The project/cluster field (#2438): ONE facet whose values OR together. `cluster=none`
         # stays today's single, exclusive "not clustered" choice (the route refused any mix).
         p_vals = _scope_values(project)
@@ -1639,7 +1642,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 # least one of the words, ranked, at most `CANDIDATES_MAX` — never filler.
                 # `partial`: the best of them as rows, each with the words it holds — what HQ
                 # answers from when no session holds every word, with no model call.
-                part = session_index.partial(q or "", scoped, kids, reports=reports, titles=titles)
+                part = found.partial or []
                 search["candidates"] = [c["id"] for c, _ in part]
                 search["partial"] = [
                     {**c, "held": held} for c, held in part[: session_index.PARTIAL_MAX]

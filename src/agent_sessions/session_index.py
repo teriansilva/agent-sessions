@@ -624,6 +624,9 @@ class Result:
     scores: dict[str, float] = field(default_factory=dict)
     #: The main ids whose conversation (or an in-scope child's) is not in the index whole.
     unsearched: list[str] = field(default_factory=list)
+    #: `partial`'s answer, when the caller asked for candidates and no session holds every word
+    #: (#2788): computed in the search's own read transaction from its own word listings.
+    partial: list[tuple[dict, list[str]]] | None = None
 
     def order_key(self, row: dict) -> tuple:
         m = self.matches[row["id"]]
@@ -740,6 +743,7 @@ def _term_keys(
     *,
     scores: bool = False,
     spans: tuple | None = None,
+    listed: bool = False,
 ) -> dict[str, float] | None:
     """The sessions whose messages hold ``term`` (``key → best bm25`` when ``scores``, else 0.0).
 
@@ -751,7 +755,10 @@ def _term_keys(
     sessions through their spans, so no content row is read per match.
 
     ``within``: only those sessions, each checked by a `rowid BETWEEN` seek; None (degraded, never
-    a silently partial answer) past `WITHIN_KEYS_MAX` sessions or `WITHIN_SECONDS_MAX`."""
+    a silently partial answer) past `WITHIN_KEYS_MAX` sessions or `WITHIN_SECONDS_MAX`.
+
+    ``listed`` (with ``scores``): this snapshot already listed the word (not too common), so only
+    its bm25 statement runs (#2788)."""
     q = _quote(term)
     spans = spans if spans is not None else _spans(con)
     out: dict[str, float] = {}
@@ -777,12 +784,19 @@ def _term_keys(
             if row is not None and row[0] is not None:
                 out[key] = row[0]
         return out
-    ids = _records(
-        con, "r", "SELECT rowid AS r FROM msg WHERE msg MATCH ? LIMIT ?", (q, ROWS_COMMON_MAX + 1)
+    ids = (
+        None
+        if listed and scores
+        else _records(
+            con,
+            "r",
+            "SELECT rowid AS r FROM msg WHERE msg MATCH ? LIMIT ?",
+            (q, ROWS_COMMON_MAX + 1),
+        )
     )
-    if len(ids) > ROWS_COMMON_MAX:
+    if ids is not None and len(ids) > ROWS_COMMON_MAX:
         return None
-    if scores and ids:
+    if scores and (ids or ids is None):
         # %.17g: the score round-trips exactly, so ties rank as bm25 ranked them.
         recs = _records(
             con,
@@ -823,9 +837,37 @@ def search(
     titles: dict | None = None,
     use_index: bool = True,
     scores: bool = False,
+    candidates: bool = False,
 ) -> Result:
     """Match ``query`` against the scoped main ``rows`` and the in-scope ``children`` of each
-    (main id → child rows). Only those keys can match; see the module docstring for the rules."""
+    (main id → child rows). Only those keys can match; see the module docstring for the rules.
+
+    ``candidates``: when no session holds every word, also answer `partial` (`Result.partial`)
+    from this search's own word listings, in its read transaction (#2788): each word is listed
+    once per request, and the ranking never mixes two snapshots of the index."""
+    return _search(
+        query,
+        rows,
+        children,
+        reports=reports,
+        titles=titles,
+        use_index=use_index,
+        scores=scores,
+        want_partial="if_none" if candidates else "never",
+    )
+
+
+def _search(
+    query: str,
+    rows: list[dict],
+    children: dict[str, list[dict]] | None,
+    *,
+    reports: dict | None,
+    titles: dict | None,
+    use_index: bool,
+    scores: bool,
+    want_partial: str,
+) -> Result:
     ts = terms(query)
     children = children or {}
     if not ts:
@@ -855,18 +897,21 @@ def search(
     mode, degraded = "titles", None
     conv: dict[str, dict[str, float]] = {}  # term -> main id -> best bm25
     prog = None
-    if use_index and longs and fts_available() and index_path().exists():
-        prog = progress(set(owner))
-        if prog.indexed:
-            mode = "index"
-            con = _open()
-            try:
+    listed: dict[str, dict[str, float] | None] = {}
+    con = spans = None
+    try:
+        if use_index and longs and fts_available() and index_path().exists():
+            prog = progress(set(owner))
+            if prog.indexed:
+                mode = "index"
+                con = _open()
                 # ONE read snapshot for the spans and every word's lookup (WAL): a pass that
                 # replaces a session meanwhile is either wholly seen or not at all, so a rowid is
-                # never mapped through a span that no longer holds it.
+                # never mapped through a span that no longer holds it. `partial`'s bm25 reads run
+                # in it too (#2788).
                 con.execute("BEGIN")
                 spans = _spans(con)
-                listed: dict[str, dict[str, float] | None] = {
+                listed = {
                     t: _term_keys(con, t, SEARCH_TERM_KEYS_MAX, scores=scores, spans=spans)
                     for t in longs
                 }
@@ -897,24 +942,41 @@ def search(
                                 spans=spans,
                             )
                             if ks is None:
-                                # Too many sessions to check it in, or out of time: degraded, never
-                                # an answer that quietly ignored the word.
+                                # Too many sessions to check it in, or out of time: degraded,
+                                # never an answer that quietly ignored the word.
                                 mode, degraded = "titles", "common"
                                 conv = {}
                                 break
                             conv[t] = _by_main(ks, owner)
-            finally:
-                con.rollback()
-                con.close()
+        result = _result(ts, rows, found, norm_details, conv, owner, prog)
+        result.mode, result.degraded, result.short, result.handoffs = (
+            mode,
+            degraded,
+            has_short,
+            handoffs,
+        )
+        if want_partial == "always" or (want_partial == "if_none" and not result.matches):
+            result.partial = _partial_from(ts, rows, found, listed, owner, con, spans)
+        return result
+    finally:
+        if con is not None:
+            con.rollback()
+            con.close()
+
+
+def _result(ts, rows, found, norm_details, conv, owner, prog) -> Result:
+    """The matches from the title/detail hits (``found``, left unchanged) and the conversation
+    hits (``conv``: word → main id → best bm25)."""
+    where_of = {rid: {t: set(tiers) for t, tiers in w.items()} for rid, w in found.items()}
     scores: dict[str, float] = {}
     for t, by_main in conv.items():
         for rid, score in by_main.items():
-            found[rid].setdefault(t, set()).add("conversation")
+            where_of[rid].setdefault(t, set()).add("conversation")
             scores[rid] = min(score, scores.get(rid, score))
     matches: dict[str, Match] = {}
     for r in rows:
         rid = r["id"]
-        where = found[rid]
+        where = where_of[rid]
         if not all(t in where for t in ts):
             continue
         if all("title" in where[t] for t in ts):
@@ -929,7 +991,55 @@ def search(
         else:
             matches[rid] = Match("conversation", "you")
     unsearched = sorted({owner[k] for k in prog.incomplete_keys if k in owner}) if prog else []
-    return Result(mode, matches, degraded, prog, has_short, handoffs, scores, unsearched)
+    return Result("titles", matches, progress=prog, scores=scores, unsearched=unsearched)
+
+
+def _partial_from(ts, rows, found, listed, owner, con, spans) -> list[tuple[dict, list[str]]]:
+    """`partial`'s answer from a search's own pieces (#2788), exactly as one `search` per word
+    with scores would give it: a word's holders are its title/detail hits (``found``) and, when
+    the word could be listed alone (``listed``; a word too common to list counts in titles and
+    details only, never through the multiword search's restricted check), its conversation
+    sessions, scored by ONE bm25 statement in the search's read transaction (``con``)."""
+    per_term: dict[str, tuple[dict[str, str], dict[str, float]]] = {}
+    for t in ts:
+        conv: dict[str, float] = {}
+        if listed.get(t) and con is not None:
+            # Listed already: only its bm25 is read, never the listing again.
+            scored = _term_keys(con, t, SEARCH_TERM_KEYS_MAX, scores=True, spans=spans, listed=True)
+            conv = _by_main(scored or {}, owner)
+        tiers: dict[str, str] = {}
+        for r in rows:
+            rid = r["id"]
+            where = found[rid].get(t, set())
+            if "title" in where:
+                tiers[rid] = "title"
+            elif where & {"title", "details"}:
+                tiers[rid] = "details"
+            elif rid in conv:
+                tiers[rid] = "conversation"
+        per_term[t] = (tiers, conv)
+    return _rank_partial(rows, per_term)
+
+
+def _rank_partial(
+    rows: list[dict], per_term: dict[str, tuple[dict[str, str], dict[str, float]]]
+) -> list[tuple[dict, list[str]]]:
+    """Rank the mains holding at least one word: by how many distinct words they hold, then tier,
+    then the lowest bm25, then the newest — at most `CANDIDATES_MAX`. ``per_term``: word → (main
+    id → its tier for the word, main id → its best bm25 for the word)."""
+    scored: list[tuple] = []
+    by_id = {r["id"]: r for r in rows}
+    held: dict[str, list[str]] = {}
+    for rid, r in by_id.items():
+        words = [t for t, (tiers, _sc) in per_term.items() if rid in tiers]
+        if not words:
+            continue
+        held[rid] = words
+        tier = min(_TIER_RANK[per_term[t][0][rid]] for t in words)
+        best = min((sc[rid] for _tiers, sc in per_term.values() if rid in sc), default=0.0)
+        scored.append((-len(words), tier, best, -float(r.get("last_mtime") or 0), rid))
+    scored.sort()
+    return [(by_id[s[-1]], held[s[-1]]) for s in scored[:CANDIDATES_MAX]]
 
 
 def _by_main(keys: dict[str, float], owner: dict[str, str]) -> dict[str, float]:
@@ -1198,23 +1308,19 @@ def partial(
     words it holds (in the query's order), ranked by how many distinct words they hold, then tier,
     then the lowest bm25, then the newest — at most `CANDIDATES_MAX`. Sessions matching no word
     are never added."""
-    ts = terms(query)
-    scored: list[tuple] = []
-    per_term: dict[str, Result] = {
-        t: search(t, rows, children, reports=reports, titles=titles, scores=True) for t in ts
-    }
-    by_id = {r["id"]: r for r in rows}
-    held: dict[str, list[str]] = {}
-    for rid, r in by_id.items():
-        words = [t for t, res in per_term.items() if rid in res.matches]
-        if not words:
-            continue
-        held[rid] = words
-        tier = min(_TIER_RANK[per_term[t].matches[rid].tier] for t in words)
-        best = min((res.scores[rid] for res in per_term.values() if rid in res.scores), default=0.0)
-        scored.append((-len(words), tier, best, -float(r.get("last_mtime") or 0), rid))
-    scored.sort()
-    return [(by_id[s[-1]], held[s[-1]]) for s in scored[:CANDIDATES_MAX]]
+    return (
+        _search(
+            query,
+            rows,
+            children,
+            reports=reports,
+            titles=titles,
+            use_index=True,
+            scores=False,
+            want_partial="always",
+        ).partial
+        or []
+    )
 
 
 def candidates(query: str, rows: list[dict], children=None, *, reports=None, titles=None) -> list:

@@ -848,6 +848,27 @@ class _Turn:
             self._catalog = await asyncio.to_thread(in_scope_cards, cards)
         return self._catalog
 
+    async def card(self, key: str) -> dict | None:
+        """ONE session's in-scope card, as `catalog()` holds it (#2788). Read by key while the
+        catalog is not loaded: the key and its parent through each provider's `lookup`
+        (`pulse_chat.known_cards`, #2683), never a walk of every engine. Under load that walk
+        took seconds for a tool that names one session. The catalog answers when it is already
+        loaded this turn, and whenever the read by key does not find an in-scope card (a
+        provider without `lookup`, a damaged store, out of scope), so a card the catalog holds is
+        never missed."""
+        if self._catalog is None:
+            from .routes.pulse import in_scope_cards
+
+            subset = await asyncio.to_thread(
+                pulse_chat.known_cards, {key}, working_keys=self.working_keys
+            )
+            if subset:
+                scoped = await asyncio.to_thread(in_scope_cards, subset)
+                found = next((c for c in scoped if c.get("id") == key), None)
+                if found is not None:
+                    return found
+        return next((c for c in await self.catalog() if c.get("id") == key), None)
+
 
 def _str_arg(args: dict, name: str, cap: int, *, required: bool = True) -> str:
     v = args.get(name)
@@ -1187,7 +1208,7 @@ def _guarded_screen(screen: str) -> str:
 
 async def _session_status(turn: _Turn, args: dict) -> tuple[dict, dict]:
     key = _known_key(turn, args)
-    card = next((c for c in await turn.catalog() if c.get("id") == key), None)
+    card = await turn.card(key)
     if card is None:
         raise _ToolRefused(
             "that session is not available — archived, excluded, or outside the roots",
@@ -3129,7 +3150,7 @@ async def _show_title(turn: _Turn, directive: dict) -> str:
         )
         if not title:
             with contextlib.suppress(Exception):
-                card = next((c for c in await turn.catalog() if c.get("id") == key), None)
+                card = await turn.card(key)
                 title = str((card or {}).get("title") or "")
     elif directive["op"] == "open" and directive["target"]["type"] == "mission":
         mid = directive["target"]["id"]
@@ -3745,7 +3766,8 @@ async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
     redirected = await _nudge_to_drive(turn, key, text, interrupt)
     if redirected is not None:
         return redirected
-    card = next((dict(c) for c in await turn.catalog() if c.get("id") == key), None)
+    found = await turn.card(key)
+    card = dict(found) if found is not None else None
     refusal = await asyncio.to_thread(_nudge_refusal, turn, key, card, interrupt=interrupt)
     if refusal is not None:
         raise _ToolRefused(f"refused: {refusal[0]}", refusal[1])
