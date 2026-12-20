@@ -5,6 +5,7 @@ import type {
   HqAct,
   HqAuthority,
   HqAuthorityPatch,
+  HqFollowups,
   HqInitiative,
   HqInitiativePatch,
   HqInstruction,
@@ -1434,6 +1435,13 @@ export const api = {
     mutateJson<{ deleted: string }>(
       "DELETE",
       `/api/hq/instructions/${encodeURIComponent(id)}?revision=${revision}`,
+    ),
+  /** Follow-ups HQ left itself (#2792): the list, and the Commander's Cancel. */
+  hqFollowups: () => getJson<HqFollowups>("/api/hq/followups"),
+  cancelHqFollowup: (id: string, revision: number) =>
+    mutateJson<{ cancelled: string }>(
+      "DELETE",
+      `/api/hq/followups/${encodeURIComponent(id)}?revision=${revision}`,
     ),
   voiceSettings: () => getJson<VoiceSettings>("/api/voice/settings"),
   saveVoiceSettings: (patch: VoiceSettingsPatch) =>

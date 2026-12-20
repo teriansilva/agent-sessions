@@ -116,6 +116,31 @@ export interface HqInstruction {
   /** When its next schedule falls due (epoch seconds); null without a schedule. */
   next_due?: number | null;
 }
+/** A follow-up HQ left itself (#2792). `why` is HQ's own note, never the Commander's words. */
+export interface HqFollowup {
+  id: string;
+  title: string;
+  why: string;
+  /** Epoch seconds; null when a look was interrupted, stopped or failed and none is set yet. */
+  next_look: number | null;
+  /** Its time passed while HQ on its own was off, paused or down: one late look when it's on. */
+  late: boolean;
+  projects: string[];
+  /** The conversation HQ left it in. */
+  cid: string | null;
+  /** Left after HQ read untrusted text: its look starts with that care. */
+  tainted: boolean;
+  last: { outcome: "done" | "stopped" | "failed" | "interrupted"; at: number } | null;
+  /** A look at it runs now. */
+  looking: boolean;
+  revision: number;
+  created_at: number;
+}
+export interface HqFollowups {
+  unreadable: boolean;
+  open_max: number;
+  followups: HqFollowup[];
+}
 export interface HqInitiative {
   enabled: boolean;
   /** `needs_consent`: on, but the password changed since it was turned on (I7). */

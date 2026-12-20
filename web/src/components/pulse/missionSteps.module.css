@@ -39,6 +39,15 @@
   border: 1px solid var(--line);
   min-width: 0;
 }
+/* A row a flow node's tap landed on (#2795): focused by script, so it shows where it is. */
+.step:focus {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+/* Show flow / Hide flow sits at the end of the head. */
+.flowToggle {
+  margin-left: auto;
+}
 .live {
   border-left: 3px solid var(--status-up);
 }

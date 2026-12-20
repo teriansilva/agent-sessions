@@ -69,6 +69,9 @@ export type MissionStep = {
     exhausted: boolean;
     text: string;
   } | null;
+  /** The rework rule itself (#2795), from the plan revision: where it sends work back to, on
+   *  which evidence, for how many rounds. Absent or null where the step has none. */
+  rework_edge?: { to: string; when: string; max_rounds: number } | null;
   /** HQ already started this step under the approval and won't again (server text). */
   runner_text?: string | null;
   runs: StepRun[];
@@ -98,5 +101,7 @@ export type MissionSteps = {
   /** The plan approval in force, and who starts the ready steps under it (#1951 slice B). */
   approval?: { id: string; revision: number } | null;
   runner?: string | null;
+  /** Each objective's title and order, from the same plan revision (#2795). */
+  objectives?: { id: string; title: string; after: string[] }[];
   steps: MissionStep[];
 };

@@ -28,9 +28,10 @@ import type {
   StepRun,
 } from "../../types/missionSteps";
 import action from "../ui/actionButton.module.css";
+import { MissionFlow } from "./MissionFlow";
+import { OPEN, shortKey, stateOf, whyText } from "./missionStepState";
 import styles from "./missionSteps.module.css";
 
-const OPEN = new Set(["claimed", "running", "unknown"]);
 /** How often the board re-reads while a step runs (the supervisor settles done steps). */
 const POLL_MS = 5000;
 /** How often an idle board re-reads: a plan or a team written elsewhere (HQ, another tab) shows up,
@@ -49,34 +50,6 @@ function hours(seconds: number): string {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   return h ? `${h} h ${m} m` : `${m} m`;
-}
-
-function shortKey(key: string): string {
-  const [engine, id = ""] = key.split(":");
-  return id.length > 12 ? `${engine}:${id.slice(0, 4)}…${id.slice(-4)}` : key;
-}
-
-function stateOf(step: MissionStep): {
-  word: string;
-  tone: "live" | "warn" | "";
-} {
-  const last = step.runs[step.runs.length - 1];
-  if (last && OPEN.has(last.state)) {
-    return {
-      word: last.state,
-      tone: last.state === "unknown" ? "warn" : "live",
-    };
-  }
-  // A launch the plan approval refused before anything was claimed (#1951 slice B).
-  if (step.refusal && step.derived !== "done")
-    return { word: "refused", tone: "warn" };
-  if (last && (last.state === "refused" || last.state === "failed")) {
-    if (step.derived !== "done") return { word: last.state, tone: "warn" };
-  }
-  if (step.derived === "done") return { word: "done", tone: "live" };
-  if (step.hold_text) return { word: "held", tone: "" };
-  if (step.derived === "failed") return { word: "failed", tone: "warn" };
-  return { word: step.derived, tone: "" };
 }
 
 function RunLine({ run }: { run: StepRun }) {
@@ -214,6 +187,9 @@ function BudgetMeter({
   );
 }
 
+/** Show flow / Hide flow, remembered for the visit only (memory, never stored). */
+let flowShown = true;
+
 type Pending =
   | { kind: "stop"; step: MissionStep; run: StepRun }
   | {
@@ -246,6 +222,17 @@ export function MissionStepsCard({
   const [interrupt, setInterrupt] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const label = useId();
+  const [flow, setFlow] = useState(flowShown);
+  // A node's tap: the step's row, scrolled into view and focused. Nothing else.
+  const toRow = useCallback(
+    (stepId: string) => {
+      const row = document.getElementById(`${label}-row-${stepId}`);
+      if (!row) return;
+      row.scrollIntoView?.({ block: "nearest" });
+      row.focus({ preventScroll: true });
+    },
+    [label],
+  );
 
   useEffect(() => {
     let alive = true;
@@ -311,6 +298,8 @@ export function MissionStepsCard({
   if (!agent.length) return null;
   const assigned = agent.filter((s) => s.assignment !== null).length;
   const conc = data.concurrency;
+  // THE FLOW (#2795): a picture of two or more steps. One step is its own row and nothing more.
+  const drawn = data.steps.length >= 2;
 
   return (
     <section
@@ -329,7 +318,28 @@ export function MissionStepsCard({
             under your approval
           </span>
         ) : null}
+        {drawn ? (
+          <button
+            type="button"
+            className={`${action.ghost} ${styles.btn} ${styles.flowToggle}`}
+            aria-expanded={flow}
+            data-testid="flow-toggle"
+            onClick={() => {
+              flowShown = !flow;
+              setFlow(!flow);
+            }}
+          >
+            {flow ? "Hide flow" : "Show flow"}
+          </button>
+        ) : null}
       </div>
+      {drawn && flow ? (
+        <MissionFlow
+          steps={data.steps}
+          objectives={data.objectives}
+          onPick={toRow}
+        />
+      ) : null}
       {data.runner ? (
         <p className={styles.tsum} data-testid="steps-runner">
           {data.runner} Every tool request still asks you.
@@ -446,6 +456,7 @@ export function MissionStepsCard({
           const st = stateOf(s);
           const last = s.runs[s.runs.length - 1];
           const lastOpen = last && OPEN.has(last.state);
+          const why = whyText(s);
           const rowTone =
             st.tone === "live" && lastOpen
               ? styles.live
@@ -457,6 +468,8 @@ export function MissionStepsCard({
               key={s.id}
               className={`${styles.step} ${rowTone} ${s.actor !== "agent" ? styles.quiet : ""}`}
               data-testid={`step-${s.id}`}
+              id={`${label}-row-${s.id}`}
+              tabIndex={-1}
             >
               <div className={styles.sline}>
                 <span className={styles.stitle}>{s.title}</span>
@@ -552,16 +565,9 @@ export function MissionStepsCard({
                   {s.hold_text}
                 </p>
               ) : null}
-              {s.actor === "agent" &&
-              s.why_not &&
-              !lastOpen &&
-              s.derived !== "done" ? (
+              {why ? (
                 <p className={styles.why} data-testid="step-why">
-                  {s.why_not === "waiting for an earlier step" && s.after.length
-                    ? `Waits for ${s.after.join(" and ")}.`
-                    : s.why_not.startsWith("waiting") || s.derived !== "ready"
-                      ? capital(s.why_not)
-                      : `${capital(s.why_not)}: Start becomes available when that changes.`}
+                  {why}
                 </p>
               ) : null}
               {s.actor === "agent" &&
@@ -863,8 +869,4 @@ export function MissionStepsCard({
       </dialog>
     </section>
   );
-}
-
-function capital(s: string): string {
-  return s ? s[0].toUpperCase() + s.slice(1) : s;
 }

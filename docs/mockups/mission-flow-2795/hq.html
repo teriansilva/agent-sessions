@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflows mockups</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+button,a,select,input{font-family:inherit;font-size:inherit;line-height:inherit;color:inherit}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0}
+.mhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mhead b{font:600 15px "Liberation Sans",sans-serif}
+.mhead .sp{margin-left:auto}
+.tag{font:600 10px var(--font-mono);letter-spacing:.14em;color:var(--hud-text);border:1px solid var(--hud-dim);padding:2px 6px;text-transform:uppercase;white-space:nowrap}
+.tag.mut{color:var(--text-2);border-color:var(--line-strong)}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--hud-text);margin-top:4px}
+.lead{margin:0;font-size:13px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:color-mix(in srgb,var(--text-1) 5%,var(--bg-1));font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);white-space:nowrap}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.acts .l{margin-right:auto;font-size:12px;color:var(--text-2)}
+a.lnk{color:var(--accent-text);text-decoration:underline;font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.d-up{background:var(--status-up)}.d-deg{background:var(--status-degraded)}.d-draft{background:var(--status-draft)}
+/* rail of setup steps */
+.rail{display:flex;gap:0;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.rail span{padding:10px 14px;font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);border-right:1px solid var(--line)}
+.rail span.done{color:var(--ok-text)}
+.rail span.cur{color:var(--accent-text);box-shadow:inset 0 -2px 0 var(--accent)}
+/* workflow cards */
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.card{background:var(--bg-2);border:1px solid var(--line-strong);padding:12px;display:flex;flex-direction:column;gap:6px;min-height:112px;min-width:0}
+.card.on{border-color:var(--accent)}
+.card.hq{border-style:dashed}
+.card h3{margin:0;font:600 14px "Liberation Sans",sans-serif}
+.card p{margin:0;font-size:12px;color:var(--text-2)}
+.card .meta{margin-top:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font:11px var(--font-mono);color:var(--text-2)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{min-height:44px;display:inline-flex;align-items:center;padding:0 12px;border:1px solid var(--line-strong);font:600 11px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.chip.on{border-color:var(--accent);color:var(--accent-text)}
+/* setup form */
+.q{display:flex;flex-direction:column;gap:4px}
+.q > span{font-size:13px;color:var(--text-1)}
+.q small{font-size:12px;color:var(--text-2)}
+.in{min-height:44px;display:flex;align-items:center;padding:8px 10px;background:var(--bg-2);border:1px solid var(--line-strong);font-size:13px;min-width:0}
+.in.sel::after{content:"▾";margin-left:auto;color:var(--text-2)}
+.in.area{align-items:flex-start;min-height:66px}
+.does{margin:0;padding:10px 12px 10px 28px;border:1px solid var(--line);background:var(--bg-2);font-size:13px;display:flex;flex-direction:column;gap:4px}
+.team{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 12px;align-items:center;border:1px solid var(--line);background:var(--bg-2);padding:10px 12px;font-size:13px}
+.team .r{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.team .a{font:12px var(--font-mono);color:var(--text-1)}
+.team a{white-space:nowrap}
+.adv{display:flex;align-items:center;min-height:44px;font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);border-top:1px solid var(--line)}
+.adv::before{content:"▸";margin-right:8px}
+/* list + detail */
+.wf{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px;background:var(--bg-2);border:1px solid var(--line);align-items:center}
+.wf h3{margin:0;font:600 14px "Liberation Sans",sans-serif;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wf .st{font:11px var(--font-mono);color:var(--text-2)}
+.wf .res{grid-column:1/-1;font-size:13px;color:var(--text-1);border-left:2px solid var(--line-strong);padding-left:8px}
+.wf .res b{font-weight:600}
+.wf.warn .res{border-color:var(--status-degraded)}
+.runs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.run{background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;display:flex;flex-direction:column;gap:4px;min-width:0;font-size:13px}
+.run .t{font:11px var(--font-mono);color:var(--text-2)}
+.steps{display:flex;gap:6px;flex-wrap:wrap}
+.step{padding:3px 8px;border:1px solid var(--line-strong);font:11px var(--font-mono);color:var(--text-2);display:inline-flex;gap:6px;align-items:center}
+.step b{color:var(--text-1);font-weight:600}
+.ok{color:var(--ok-text)}.wn{color:var(--warn-text)}
+.say{align-self:flex-start;max-width:92%;background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;font-size:13px}
+.say.me{align-self:flex-end;border-color:var(--line-strong)}
+
+/* flow graph: nodes joined by arrows; a dashed bracket is the rework edge */
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr);align-items:stretch;row-gap:0}
+.node{border:1px solid var(--line-strong);background:var(--bg-2);padding:8px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.node b{font:600 12px "Liberation Sans",sans-serif}
+.node span{font:11px var(--font-mono);color:var(--text-2);overflow-wrap:anywhere}
+.node em{font:600 10px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;font-style:normal;color:var(--text-2);display:flex;gap:5px;align-items:center;margin-top:2px}
+.node.cur{border-color:var(--text-1)}
+.node.you{border-style:dashed}
+.arr{display:flex;align-items:center;justify-content:center;color:var(--text-2);font:12px var(--font-mono)}
+.arr::before{content:"→"}
+.back{grid-column:5/8;border:1px dashed var(--text-2);border-top:0;height:22px;margin:0 30px;position:relative}
+.back span{position:absolute;left:50%;transform:translateX(-50%);bottom:-9px;background:var(--bg-1);padding:0 6px;font:10px var(--font-mono);color:var(--text-2);white-space:nowrap}
+.flowwrap{display:flex;flex-direction:column;gap:14px;padding-bottom:6px}
+.note{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;padding:10px 12px;background:var(--bg-2);border:1px solid var(--line);align-items:center;font-size:13px}
+.note .src{grid-column:1/-1;font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--hud-text)}
+.note .to{grid-column:1/-1;font:11px var(--font-mono);color:var(--text-2)}
+.mobile .flow{grid-template-columns:minmax(0,1fr)}
+.mobile .arr{height:18px}.mobile .arr::before{content:"↓"}
+.mobile .back{grid-column:1;border:0;height:auto;margin:6px 0 0}
+.mobile .back span{position:static;transform:none;white-space:normal;padding:0}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .cards{grid-template-columns:minmax(0,1fr)}
+.mobile .acts .btn{flex:1 1 auto}
+.mobile .team{grid-template-columns:minmax(0,1fr) auto}
+.mobile .team .r{grid-column:1/-1}
+.mobile .rail span{padding:10px 8px;letter-spacing:.06em}
+
+.fhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.flowwrap{border:1px solid var(--line);background:var(--bg-2);padding:14px 12px 12px;min-width:0}
+.flow{display:flex;align-items:stretch;gap:0;min-width:0}
+.node{flex:1 1 0;min-width:0;border:1px solid var(--line-strong);background:var(--bg-1);padding:10px;display:flex;flex-direction:column;gap:4px;min-height:44px}
+.node.live{border-left:3px solid var(--status-up)}
+.node.bad{border-left:3px solid var(--status-degraded)}
+.node.quiet{border-style:dashed}
+.nt{font:600 13px "Liberation Sans",sans-serif;overflow-wrap:anywhere}
+.nid,.nm{font:11px var(--font-mono);color:var(--text-2);overflow-wrap:anywhere}
+.ns{display:inline-flex;align-items:center;gap:6px;font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-1)}
+.d-down{background:var(--status-down)}.d-unk{background:var(--status-unknown)}
+.round{font:600 10px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--warn-text);border:1px solid var(--line-strong);padding:2px 6px;align-self:flex-start}
+.why{font-size:12px;color:var(--text-2)}
+.lnk44{display:inline-flex;align-items:center;min-height:44px}
+.arr{flex:0 0 28px;display:flex;align-items:center;justify-content:center;color:var(--text-2)}
+.arr::before{content:"→";font:16px var(--font-mono)}
+.back{border:1px dashed var(--status-degraded);border-bottom:0;margin:0 12% 0 6%;padding:4px 8px;font:11px var(--font-mono);color:var(--warn-text);position:relative;top:0}
+.back span::before{content:"↩ "}
+.obj{margin:6px 0 0;font:600 10px var(--font-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--hud-text)}
+.obj .after{color:var(--text-2);letter-spacing:.06em;text-transform:none;margin-left:8px}
+.rows{display:flex;flex-direction:column;gap:6px}
+.row{border:1px solid var(--line);padding:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:13px;min-height:44px}
+.note{border-left:3px solid var(--status-degraded);padding:8px 10px;background:var(--bg-2);font-size:12px;color:var(--text-2)}
+.mobile .board{grid-template-columns:1fr}
+.mobile .flow{flex-direction:column}
+.mobile .node{flex:0 0 auto}
+.note{display:flex;flex-direction:column;gap:2px}
+.mobile .arr{flex-basis:24px}
+.mobile .arr::before{content:"↓"}
+.mobile .back{margin:0;border:1px dashed var(--status-degraded);border-bottom:0}
+</style>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+<body>
+<h1>MISSION PAGE — the procedure as a flow, with live state per step</h1>
+<p class="sub">A read-only picture above the step list, drawn from the same read the list uses. Every state word is the server's; a colour never stands alone. The list stays the place where a step is started, held or opened.</p>
+<div class="board">
+<section><p class="label">1 · A RUNNING MISSION: STEPS, ORDER, THE REWORK EDGE AND ITS ROUND</p>
+<div class="frame"><div class="mhead"><b>Steps</b><span class="tag mut">Mission</span><span class="sp btn">Hide flow</span></div><div class="body">
+<div class="flowwrap"><div class="back"><span>Rework: the review finds gaps · max 3 → Draft the CV</span></div><div class="flow"><div class="node "><div class="nt">Draft the CV</div><div class="nid">o1.cv</div><div class="ns"><i class="dot d-up"></i>Done</div><div class="nm">Writer v2 · episode 2</div></div><div class="arr" aria-hidden="true"></div><div class="node "><div class="nt">Collect documents</div><div class="nid">o1.documents</div><div class="ns"><i class="dot d-up"></i>Done</div></div><div class="arr" aria-hidden="true"></div><div class="node live"><div class="nt">Review</div><div class="nid">o1.review</div><div class="ns"><i class="dot d-draft"></i>Running</div><div class="round">Rework 2 of 3</div><div class="nm">Reviewer v3 · episode 2</div><span class="lnk44"><a class="lnk">Open session</a></span></div><div class="arr" aria-hidden="true"></div><div class="node quiet"><div class="nt">Send it</div><div class="nid">o1.send</div><div class="ns"><i class="dot d-unk"></i>The operator’s step</div></div></div></div>
+<p class="lead">Tapping a step scrolls to its row in the list below. The dashed line is the rework rule the playbook declares: where it sends work back to, on what finding, and how many rounds.</p>
+<div class="rows"><div class="row"><b>Review</b><span class="ns"><i class="dot d-draft"></i>Running</span><span class="round">Rework 2 of 3</span><span class="nm">Reviewer v3 · episode 2 · <a class="lnk">Open session</a></span></div><div class="row"><b>Send it</b><span class="ns"><i class="dot d-unk"></i>The operator’s step</span></div></div>
+</div></div></section>
+<section><p class="label">2 · STATES: HELD FOR YOU, WAITING, FAILED WITH THE ROUNDS USED UP</p>
+<div class="frame"><div class="body">
+<div class="flowwrap"><div class="flow"><div class="node "><div class="nt">Plan</div><div class="nid">o1.plan</div><div class="ns"><i class="dot d-up"></i>Done</div></div><div class="arr" aria-hidden="true"></div><div class="node bad"><div class="nt">Build</div><div class="nid">o1.build</div><div class="ns"><i class="dot d-deg"></i>Held</div><div class="why">Ask me before this step starts is on. Start it from the list below.</div></div><div class="arr" aria-hidden="true"></div><div class="node quiet"><div class="nt">Check</div><div class="nid">o1.check</div><div class="ns"><i class="dot d-unk"></i>Waiting</div><div class="why">Waits for Build.</div></div></div></div>
+<div class="flowwrap"><div class="back"><span>Rework: the review finds gaps · max 3 → Draft</span></div><div class="flow"><div class="node "><div class="nt">Draft</div><div class="nid">o1.draft</div><div class="ns"><i class="dot d-up"></i>Done</div></div><div class="arr" aria-hidden="true"></div><div class="node bad"><div class="nt">Review</div><div class="nid">o1.review</div><div class="ns"><i class="dot d-down"></i>Failed</div><div class="round out">Rework 3 of 3 · used up</div><div class="why">A question is open for you.</div></div></div></div>
+<p class="lead">Held, failed and used-up steps carry the orange edge and their reason in words. A step waiting on another says which.</p>
+</div></div></section>
+<section><p class="label">3 · SEVERAL OBJECTIVES: ONE FLOW EACH, IN THEIR ORDER</p>
+<div class="frame"><div class="body">
+<p class="obj">Objective 1 · Research brief</p><div class="flowwrap"><div class="flow"><div class="node "><div class="nt">Research</div><div class="nid">o1.research</div><div class="ns"><i class="dot d-up"></i>Done</div></div><div class="arr" aria-hidden="true"></div><div class="node live"><div class="nt">Write</div><div class="nid">o1.write</div><div class="ns"><i class="dot d-draft"></i>Running</div><div class="nm">Reviewer v3 · episode 2</div><span class="lnk44"><a class="lnk">Open session</a></span></div></div></div><p class="obj">Objective 2 · Publish <span class="after">after Objective 1</span></p><div class="flowwrap"><div class="flow"><div class="node quiet"><div class="nt">Format</div><div class="nid">o2.format</div><div class="ns"><i class="dot d-unk"></i>Waiting</div></div><div class="arr" aria-hidden="true"></div><div class="node quiet"><div class="nt">Publish</div><div class="nid">o2.publish</div><div class="ns"><i class="dot d-unk"></i>Waiting</div></div></div></div>
+<p class="lead">No line is drawn between objectives: "after Objective 1" is said in words, as the plan says it.</p>
+</div></div></section>
+<section><p class="label">4 · NOTHING TO DRAW, AND A READ THAT FAILED</p>
+<div class="frame"><div class="body">
+<p class="lead">One step, or no agent step: no flow and no button; the list is all there is.</p>
+<div class="note"><b>Couldn’t read the steps just now.</b> Showing the last read. It is tried again by itself.</div>
+<div class="flowwrap"><div class="flow"><div class="node "><div class="nt">Research</div><div class="nid">o1.research</div><div class="ns"><i class="dot d-up"></i>Done</div></div><div class="arr" aria-hidden="true"></div><div class="node live"><div class="nt">Write</div><div class="nid">o1.write</div><div class="ns"><i class="dot d-draft"></i>Running</div></div></div></div>
+<p class="lead">While the first read is under way the card shows its usual loading line and no flow. The flow never moves by itself: a state change repaints a node in place, it does not re-arrange the picture.</p>
+</div></div></section>
+</div>
+</body></html>

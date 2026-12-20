@@ -35,6 +35,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agent_sessions import (
+    ask_followups,
     ask_orchestrator,
     ask_store,
     hq_contacts,
@@ -386,13 +387,20 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         "list_cards": "read",  # #2120: this conversation's cards and their ids
         "list_acts": "read",  # #2390: what HQ ran itself, from the acts log
         "note": "read",  # #2136: HQ's own working note for the turn (never progress)
+        # #2792: follow-ups HQ leaves itself: data it keeps, offered only while HQ on its own is on.
+        "followup_add": "followup",
+        "followup_update": "followup",
+        "followup_close": "followup",
+        "followup_list": "read",
     }
-    # A call turn is offered every tool; a typed turn all but the call-only ones (#1668).
+    # A call turn is offered every tool; a typed turn all but the call-only ones (#1668). With HQ
+    # on its own off (the default), no follow-up tool (#2792).
+    followups = ask_followups.TOOL_NAMES
     on_call = [s["function"]["name"] for s in ask_orchestrator.tool_specs("call")]
-    assert on_call == list(ask_orchestrator.TOOLS)
+    assert on_call == [n for n in ask_orchestrator.TOOLS if n not in followups]
     typed = [s["function"]["name"] for s in ask_orchestrator.tool_specs()]
     call_only = ("end_call", "offer_decisions", "offer_cards", "put_through")
-    assert typed == [n for n in ask_orchestrator.TOOLS if n not in call_only]
+    assert typed == [n for n in ask_orchestrator.TOOLS if n not in call_only + tuple(followups)]
 
 
 def test_every_request_offers_exactly_the_read_tools_and_the_guarded_prompt(app, ai):
@@ -404,7 +412,9 @@ def test_every_request_offers_exactly_the_read_tools_and_the_guarded_prompt(app,
     body = script.bodies[0]
     # A typed turn: every tool except the call-only ones (#1668: `end_call`).
     assert [t["function"]["name"] for t in body["tools"]] == [
-        n for n in ask_orchestrator.TOOLS if n not in ask_orchestrator.CALL_ONLY_TOOLS
+        n
+        for n in ask_orchestrator.TOOLS
+        if n not in ask_orchestrator.CALL_ONLY_TOOLS and n not in ask_followups.TOOL_NAMES
     ]
     assert "end_call" not in [t["function"]["name"] for t in body["tools"]]
     assert body["messages"][0] == {
@@ -650,7 +660,8 @@ def test_twenty_calls_in_one_round_all_run(app, ai):
 def test_the_removed_caps_are_gone():
     for name in ("MAX_TOOL_ROUNDS", "MAX_CALLS_PER_ROUND", "MAX_PROPOSALS_PER_TURN"):
         assert not hasattr(ask_orchestrator, name)
-    assert set(ask_orchestrator._BUDGETS) == {"memory", "send", "screen"}  # #2102: shows
+    # #2102: shows; #2792: follow-ups HQ leaves itself
+    assert set(ask_orchestrator._BUDGETS) == {"memory", "send", "screen", "followup"}
     assert ask_orchestrator.MAX_SENDS_PER_TURN == 10 and ask_orchestrator._BUDGETS["memory"][1] == 3
 
 

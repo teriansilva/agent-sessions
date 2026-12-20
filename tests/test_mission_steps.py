@@ -465,6 +465,35 @@ def test_the_board_names_a_folder_another_mission_holds(monkeypatch):
     assert not posting["can_start"] and "another mission" in posting["why_not"]
 
 
+def test_the_board_carries_each_steps_rework_rule_from_the_plan_revision():
+    """#2795: the flow on the mission page draws the rule; it is the plan revision's own row."""
+    mid, doc = _mission()
+    view = mission_steps.view_sync(mid)
+    planned = {s["id"]: s["rework"] for s in doc["steps"]}
+    assert any(planned.values()), "the fixture flow lost its rework rule"
+    for s in view["steps"]:
+        rule = planned[s["id"]]
+        if rule is None:
+            assert s["rework_edge"] is None
+        else:
+            assert s["rework_edge"] == {
+                "to": rule["to"],
+                "when": rule["when"],
+                "max_rounds": rule["max_rounds"],
+            }
+    edge = next(s for s in view["steps"] if s["id"] == "o1.review")["rework_edge"]
+    assert edge["to"] == "o1.cv" and edge["max_rounds"] == 3
+    # The flow's headings: each objective's title and order, from the same revision.
+    assert view["objectives"] == [
+        {
+            "id": o["id"],
+            "title": o["procedure"]["title"],
+            "after": list(o.get("after") or []),
+        }
+        for o in doc["objectives"]
+    ]
+
+
 def test_a_consent_bound_into_the_claim_must_still_be_in_force():
     mid, _ = _mission()
     with pytest.raises(missions.StepRefused) as e:

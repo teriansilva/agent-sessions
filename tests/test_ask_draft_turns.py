@@ -28,6 +28,10 @@ GATED = {
     "inspect_skill_repo",
     "propose_hq_memory_change",
     "learn_from_correction",  # #2729: stages a learn card
+    # #2792: follow-ups HQ leaves itself; each write waits for the commit.
+    "followup_add",
+    "followup_update",
+    "followup_close",
     "ask_operator",
     "ask_where",  # #2728: puts a question to the Commander, so it waits for the commit
     "assemble",

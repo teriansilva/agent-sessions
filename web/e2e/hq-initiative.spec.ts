@@ -70,6 +70,10 @@ async function initiative(page: Page, opts: { conflict?: boolean; instructions?:
     revision += 1;
     return r.fulfill({ json: view() });
   });
+  // #2792: the follow-ups HQ left itself, listed under the instructions (none here).
+  await page.route("**/api/hq/followups*", (r) =>
+    r.fulfill({ json: { unreadable: false, open_max: 50, followups: [] } }),
+  );
   await page.route("**/api/hq/initiative/pause", (r) => {
     writes.push({ method: "POST", url: "pause", body: null });
     enabled = false;
@@ -236,6 +240,7 @@ for (const theme of ["dark", "light"] as const) {
     const writes = await initiative(page, { instructions: [] });
     const section = await open(page, theme);
     await expect(section.getByTestId("hq-instructions-empty")).toBeVisible();
+    await expect(section.getByTestId("hq-followups-empty")).toBeVisible();
     await section.getByTestId("hq-instruction-new").click();
     const editor = section.getByTestId("hq-instruction-editor");
     await expect(section.getByTestId("hq-instruction-save")).toBeDisabled();

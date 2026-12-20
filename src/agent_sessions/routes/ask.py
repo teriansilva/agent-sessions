@@ -242,7 +242,7 @@ def _conversation_body(cid: str, records: list[dict], cards: tuple | None = None
     for r in records:
         if r.get("type") == "conversation" and isinstance(r.get("initiative"), dict):
             # Started by HQ (#2726): titled by its instruction, never by the server's note.
-            started = {"instruction": str(r["initiative"].get("instruction") or "")}
+            started = ask_store.started_by(r["initiative"])
             title = " ".join(str(r.get("title") or "").split())[: ask_store.LIST_TITLE_MAX]
             break
         if r.get("type") == "user" and isinstance(r.get("text"), str):

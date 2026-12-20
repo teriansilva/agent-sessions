@@ -1003,6 +1003,31 @@ covered in that conversation yet and answers there. With **HQ on its own** ticke
 Telegram route, your phone says "HQ on its own · Review infra PRs" and what HQ found whenever
 there is something, and the link opens HQ's review.
 
+### Follow-ups HQ leaves itself {#follow-ups}
+
+While **HQ acts on its own** is on, HQ can leave itself a **follow-up** when it tells you it will
+look at something again: "I'll check the export on Monday at 09:00". At that time HQ starts a turn
+itself to look at it, like a standing instruction, with the same Authority, safeguards and Pause.
+
+- **Where you see them**: Settings → AI → **HQ** → On its own → **Follow-ups HQ left itself**. Each
+  shows what HQ will look at, HQ's own note (its words, not yours), the next look, the projects
+  and a link to the conversation it came from. **Cancel** stops every later look. What HQ already
+  did stays.
+- **One look each.** The look is a conversation marked **Started by HQ**, "for a follow-up it left
+  itself". In that turn HQ closes the follow-up or sets the next look. Left as it was, the one
+  look closes it.
+- **When HQ is off, paused or BattleLab was down**, a follow-up whose time passed gets one late
+  look once HQ on its own is on again, one at a time, oldest first. Nothing is caught up in a
+  burst.
+- **A look that didn't finish** (BattleLab restarted mid-look, you stopped it, or it failed) isn't
+  retried by itself. The list says so, the daily digest counts it, and HQ's next turn sees it and
+  sets a new look. You can cancel it.
+- **Limits**: at most 50 open follow-ups, a short title and note, and a next look at most a year
+  ahead. A note that looks like a password or a key is refused. HQ can't change your settings
+  through a follow-up, and it can't use your Cancel.
+- **After untrusted text**: a follow-up HQ left after reading a session, a file or a notification
+  is marked so, and its look starts with the same care as a turn that read it.
+
 ### Stop, the runaway pause and Ask me before {#safeguards}
 
 Settings → AI → **HQ** → Safeguards holds the backstops for HQ's own work: the turns it starts

@@ -132,6 +132,9 @@ INSTRUCTION_ID_RE = re.compile(r"^in_[0-9a-f]{12}$")
 INITIATIVE_TRIGGERS = frozenset(
     {"schedule", "session_finished", "session_needs_you", "notification"}
 )
+#: A follow-up HQ left itself (#2792), `hq_followups`' own id shape; a look at one is a
+#: self-started turn whose reference names it instead of an instruction, with trigger "followup".
+FOLLOWUP_ID_RE = re.compile(r"^fu_[0-9a-f]{12}$")
 #: A user record's step-list key (#2251, `ask_steps.owed`): what settled, and where.
 STEPS_KEY_RE = re.compile(r"^(next|hold|done):[0-9a-f]{16}:s[0-9a-f]{8}:[0-9a-f]{16}$")
 STEPS_SEEN_MAX = 8
@@ -994,21 +997,34 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
 
 def _admit_initiative(raw: object, *, with_trigger: bool) -> dict:
     """A self-started turn's or conversation's instruction reference (#2726): ``{"instruction",
-    "revision"}`` and, on a turn, ``"trigger"``. ValueError for anything else."""
-    keys = {"instruction", "revision", "trigger"} if with_trigger else {"instruction", "revision"}
+    "revision"}`` and, on a turn, ``"trigger"``; or a look at a follow-up HQ left itself (#2792):
+    ``{"followup", "revision"}`` and, on a turn, ``"trigger": "followup"``. ValueError for
+    anything else."""
+    kind = "followup" if isinstance(raw, dict) and "followup" in raw else "instruction"
+    keys = {kind, "revision", "trigger"} if with_trigger else {kind, "revision"}
     if not isinstance(raw, dict) or set(raw) != keys:
         raise ValueError("malformed instruction reference")
-    iid, rev = raw["instruction"], raw["revision"]
-    if not (isinstance(iid, str) and INSTRUCTION_ID_RE.match(iid)):
-        raise ValueError("malformed instruction id")
+    iid, rev = raw[kind], raw["revision"]
+    shape = FOLLOWUP_ID_RE if kind == "followup" else INSTRUCTION_ID_RE
+    if not (isinstance(iid, str) and shape.match(iid)):
+        raise ValueError(f"malformed {kind} id")
     if not isinstance(rev, int) or isinstance(rev, bool) or not 0 < rev < 10**9:
-        raise ValueError("malformed instruction revision")
-    out = {"instruction": iid, "revision": rev}
+        raise ValueError(f"malformed {kind} revision")
+    out = {kind: iid, "revision": rev}
     if with_trigger:
-        if raw["trigger"] not in INITIATIVE_TRIGGERS:
+        allowed = {"followup"} if kind == "followup" else INITIATIVE_TRIGGERS
+        if raw["trigger"] not in allowed:
             raise ValueError("unknown trigger")
         out["trigger"] = raw["trigger"]
     return out
+
+
+def started_by(ref: dict) -> dict:
+    """What a conversation list says about one HQ started itself: its instruction (#2726) or its
+    follow-up (#2792)."""
+    if ref.get("followup"):
+        return {"instruction": "", "followup": str(ref["followup"])}
+    return {"instruction": str(ref.get("instruction") or "")}
 
 
 def _admit_ctx(raw: object) -> dict:
@@ -1597,7 +1613,7 @@ def summary(cid: str, path: Path, mtime: float) -> dict:
             if isinstance(rec.get("initiative"), dict):
                 # Started by HQ (#2726): titled by its instruction's name, never its first turn's
                 # text (the server's note).
-                started = {"instruction": str(rec["initiative"].get("instruction") or "")}
+                started = started_by(rec["initiative"])
                 title = " ".join(str(rec.get("title") or "").split())[:LIST_TITLE_MAX]
                 break
         if rec.get("type") == "user" and isinstance(rec.get("text"), str):

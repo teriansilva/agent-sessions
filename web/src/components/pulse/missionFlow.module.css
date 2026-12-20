@@ -1,0 +1,210 @@
+/* THE FLOW (#2795; mockups docs/mockups/mission-flow-2795/). Tokens only. Status colour means
+   state, as on the board below: the up edge a running step, the warn edge a held, refused, failed
+   or used-up one. The rework rule is a rule, not a state, so its dashed line is neutral. Nothing
+   here moves: positions come from the plan, and a state change repaints a node where it stands. */
+.flows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.objective {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.obj {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--hud-text);
+  overflow-wrap: anywhere;
+}
+.after {
+  margin-left: var(--sp-2);
+  letter-spacing: 0.06em;
+  text-transform: none;
+  color: var(--text-2);
+}
+.wrap {
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  min-width: 0;
+}
+.rules,
+.flow {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  min-width: 0;
+}
+.rules {
+  row-gap: var(--sp-1);
+}
+.rule {
+  grid-column: var(--from) / var(--to);
+  margin: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px dashed var(--line-strong);
+  border-bottom: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.inset {
+  margin-left: 24px;
+}
+.flow {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  row-gap: var(--sp-2);
+}
+.col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+/* The order between levels: an arrow in the gap before every level but the first. */
+.next {
+  padding-left: 24px;
+}
+.next::before {
+  content: "→";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: var(--fs-title);
+  color: var(--text-2);
+}
+.node {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-1);
+  min-width: 0;
+}
+.live {
+  border-left: 3px solid var(--status-up);
+}
+.bad {
+  border-left: 3px solid var(--warn-text);
+}
+.quiet {
+  border-style: dashed;
+}
+.pick {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--sp-1);
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.pick:focus-visible,
+.open:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+.nt {
+  font-size: var(--fs-row);
+  font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.nid,
+.nm {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.ns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-1);
+}
+.round {
+  align-self: flex-start;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.roundOut {
+  color: var(--warn-text);
+}
+.why {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.open {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: var(--fs-meta);
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+@media (max-width: 800px) {
+  /* Top to bottom: one column, the arrow above every level but the first. */
+  .rules,
+  .flow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rule {
+    grid-column: 1;
+  }
+  .inset {
+    margin-left: 0;
+  }
+  .next {
+    padding-left: 0;
+    padding-top: 24px;
+  }
+  .next::before {
+    content: "↓";
+    inset: 0 0 auto 0;
+    width: auto;
+    height: 24px;
+  }
+}

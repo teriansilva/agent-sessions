@@ -10,6 +10,9 @@ row for turns HQ starts itself (R2), the optional digest and the standing instru
 * ``POST /api/hq/instructions`` — a new instruction.
 * ``PUT /api/hq/instructions/{id}`` / ``DELETE /api/hq/instructions/{id}?revision=`` — edit or
   remove one (compare-and-set).
+* ``GET /api/hq/followups`` — the follow-ups HQ left itself (#2792, `hq_followups`).
+* ``DELETE /api/hq/followups/{id}?revision=`` — the Commander cancels one (compare-and-set); a
+  look running on it is asked to stop at its next step, and its grant already refuses every act.
 
 Login, CSRF and Origin like every write, and **never from HQ itself**: an in-process request
 (`asgi_call`, how every HQ operation reaches a route) is refused 403 on every write, so HQ can
@@ -23,7 +26,7 @@ import asyncio
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import asgi_call, hq_initiative, hq_initiative_turns
+from .. import asgi_call, hq_followups, hq_initiative, hq_initiative_turns
 
 LOCKED_FROM_HQ = "HQ can't change what it may do on its own; only you can, in Settings"
 
@@ -124,3 +127,31 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except hq_initiative.InitiativeError as e:
             return _refuse(e)
         return JSONResponse({"deleted": iid})
+
+    @app.get("/api/hq/followups")
+    async def get_followups(_: str = Depends(logged_in)) -> JSONResponse:
+        return JSONResponse(await asyncio.to_thread(hq_followups.view))
+
+    @app.delete("/api/hq/followups/{fid}")
+    async def cancel_followup(
+        fid: str,
+        request: Request,
+        revision: int = -1,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        # HQ closes its own follow-ups with its tool; this route is the Commander's Cancel.
+        if asgi_call.in_process(request.scope):
+            return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
+        if not hq_followups.valid_id(fid):
+            return JSONResponse({"detail": "no such follow-up"}, status_code=404)
+        try:
+            await asyncio.to_thread(
+                hq_followups.close, fid, hq_followups.CANCELLED, revision=revision
+            )
+        except hq_followups.FollowupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=e.status)
+        look = hq_initiative_turns.looking_at()
+        if look == fid:
+            hq_initiative_turns.pause_running()  # its next step; its grant already refuses
+        return JSONResponse({"cancelled": fid})

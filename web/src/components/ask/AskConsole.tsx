@@ -248,6 +248,7 @@ const STARTED_BY: Record<string, string> = {
   session_finished: "a session finished",
   session_needs_you: "a session needs you",
   notification: "a notification",
+  followup: "for a follow-up it left itself",
 };
 
 /** How often a turn this page is not streaming is read again until it settles. */

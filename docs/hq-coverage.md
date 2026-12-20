@@ -158,6 +158,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | What HQ did on its own (#2390) | GET /api/hq/acts | have (`list_acts`) |
 | HQ's backstops (#2740): Stop and Resume, the runaway pause's limits, the Ask me before list | GET/PUT /api/hq/safeguards, POST /api/hq/stop, /api/hq/resume | **never** (locked: HQ never changes its own backstops, stops or resumes itself; every write refuses in-process calls); reads n/a |
 | HQ on its own (#2726): the switch, the optional stricter row and digest; standing instructions | GET/PUT /api/hq/initiative, POST /api/hq/initiative/pause, POST /api/hq/instructions, PUT/DELETE /api/hq/instructions/{iid} | **never** (locked: HQ never writes what it may do on its own; every write refuses in-process calls); reads n/a |
+| Follow-ups HQ left itself (#2792): the list, the Commander's Cancel | GET /api/hq/followups, DELETE /api/hq/followups/{fid} | have (`followup_add`, `followup_update`, `followup_close`, `followup_list`, offered only while HQ on its own is on; the route's Cancel is the Commander's and refuses in-process calls) |
 | Question routing (#2028): on/off, model, thinking | POST /api/prefs `hq_route` | P2 W (the model from the endpoint's own list, as `ai_review.model`) |
 | Typed HQ turns and mission conversations (#2040): model, thinking | POST /api/prefs `hq_models` | P2 W (the model from the endpoint's own list, as `ai_review.model`; no new authority) |
 | AI endpoint provider, URL and key; the egress acknowledgement; remove key; test | POST /api/prefs `ai_review`, POST /api/ai-review/endpoint/test | **never** (decides where HQ's own requests go, and who receives session content; `ai-key-origin.md`, `ai-providers.md`) |
@@ -457,6 +458,8 @@ POST   /api/hq/initiative/pause                                                 
 POST   /api/hq/instructions                                                       never  # standing instructions are the Commander's own consent (#2726)
 PUT    /api/hq/instructions/{iid}                                                 never  # standing instructions are the Commander's own consent (#2726)
 DELETE /api/hq/instructions/{iid}                                                 never  # standing instructions are the Commander's own consent (#2726)
+GET    /api/hq/followups                                                          n/a  # HQ itself: its follow-ups, which HQ reads with followup_list (#2792)
+DELETE /api/hq/followups/{fid}                                                    never  # the Commander's Cancel; HQ closes its own with followup_close; refuses in-process calls (#2792)
 GET    /api/hq/dispatches                                                         n/a  # HQ itself (its Dispatches, #1837)
 GET    /api/hq/dispatches/{bid}                                                   n/a  # HQ itself (one dispatch, #1837)
 POST   /api/hq/dispatches/seen                                                    n/a  # HQ itself (the unread cursor, #1837)

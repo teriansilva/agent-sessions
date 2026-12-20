@@ -1,5 +1,6 @@
 /** Settings → AI → HQ → On its own (#2726, epic #2494 P13): HQ starts a turn itself only from a
- *  standing instruction the Commander wrote. This section holds the switch (off by default;
+ *  standing instruction the Commander wrote, or for a follow-up it left itself (#2792). This
+ *  section holds the switch (off by default;
  *  turning it on is the consent), the optional daily digest, the optional stricter row for turns
  *  HQ starts itself (R2: off by default, so they follow the Authority block above; when on,
  *  external, widens and runs commands are always a card) and the instructions. The server owns
@@ -21,6 +22,7 @@ import type {
   HqTrigger,
   HqTriggerKind,
 } from "../types/hq";
+import { HqFollowupsList } from "./HqFollowupsList";
 import styles from "./Settings.module.css";
 
 const ROWS: { id: HqInitiativeClass; label: string; examples: string; risky?: boolean }[] = [
@@ -429,7 +431,8 @@ export function HqInitiativeSettings() {
     <section className={styles.section} aria-labelledby="hq-initiative-h" data-testid="hq-initiative">
       <h2 id="hq-initiative-h">On its own</h2>
       <p className={styles.hint}>
-        HQ starts a turn itself only from a standing instruction you wrote below. What it reads
+        HQ starts a turn itself only from a standing instruction you wrote below, or for a
+        follow-up it left itself (listed under them). What it reads
         while it works is untrusted. Every turn it starts is a conversation marked{" "}
         <b>started by HQ</b>, and every act lands in the acts log.
       </p>
@@ -608,7 +611,8 @@ export function HqInitiativeSettings() {
           <h3 className={styles.subhead}>Standing instructions</h3>
           {state.instructions.length === 0 && editing === null && (
             <p className={styles.hint} data-testid="hq-instructions-empty">
-              No instructions yet. Without one, HQ never starts a turn itself.
+              No instructions yet. Without one, HQ starts a turn itself only for a follow-up it left
+              itself.
             </p>
           )}
           <ul className={styles.initiativeList} aria-label="Standing instructions">
@@ -687,6 +691,7 @@ export function HqInitiativeSettings() {
               </button>
             </div>
           )}
+          <HqFollowupsList on={on} names={names} />
         </>
       )}
       {error && (

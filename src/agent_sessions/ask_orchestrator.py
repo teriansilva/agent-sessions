@@ -64,6 +64,7 @@ from . import (
     ai_providers,
     ask_attachments,
     ask_docs,
+    ask_followups,
     ask_memory,
     ask_mission,
     ask_operations,
@@ -605,6 +606,7 @@ class _Turn:
     #: `show` may open. The title is data for the Commander's screen, never an instruction.
     artifacts: dict[str, str] = field(default_factory=dict)
     memories: int = 0
+    followups: int = 0  # #2792: follow-up writes this turn
     memory_chars: int = 0
     memory_refs: dict = field(default_factory=dict)
     memory_books: dict = field(default_factory=dict)
@@ -6551,6 +6553,7 @@ TOOLS: dict[str, Tool] = {
         *ask_docs.tools(Tool, _spec),  # #2249: the installed manual, read-only
         *ask_shell.tools(Tool, _spec),  # #2404: HQ's own shell, files and scripts
         *hq_routing.tools(Tool, _spec),  # #2728: where work goes when no project is named
+        *ask_followups.tools(Tool, _spec),  # #2792: follow-ups HQ leaves itself
         *hq_manager.tools(Tool, _spec),  # #2737: what HQ drives from this conversation
         Tool(
             "find_sessions",
@@ -7874,6 +7877,13 @@ for _name, _tool in TOOLS.items():  # every card-staging tool's `for_step` (#225
 #: for proposals — a card does nothing until the Commander decides it.
 _BUDGETS = {
     "memory": ("memories", 3, "memory writes", "too_many_memories"),
+    # #2792: follow-ups HQ leaves itself (data it keeps, never a setting).
+    "followup": (
+        "followups",
+        ask_followups.PER_TURN,
+        "follow-up changes",
+        "too_many_followups",
+    ),
     "send": ("sends", MAX_SENDS_PER_TURN, "messages", "too_many_sends"),
     # #2102: what a turn may ask the Commander's screen to show. A no-effect kind: it changes no
     # platform state, so a refused call gives its slot back like any refusal that wrote nothing.
@@ -7881,11 +7891,11 @@ _BUDGETS = {
 }
 #: Kinds whose call can have an effect. A step of one that went through, or whose refusal may
 #: have left something behind, is ALWAYS stored (#2076); every other step is a no-effect step.
-EFFECT_KINDS = frozenset({"send", "proposal", "memory", "ends_turn", "steps"})
+EFFECT_KINDS = frozenset({"send", "proposal", "memory", "ends_turn", "steps", "followup"})
 #: …of which the kinds whose REFUSAL may have left something behind (an unconfirmed outcome, a
 #: card written before the refusal). Each is bounded: a send or memory slot it then keeps, or one
 #: of the conversation's card slots.
-BOUNDED_EFFECT_KINDS = frozenset({"send", "proposal", "memory"})
+BOUNDED_EFFECT_KINDS = frozenset({"send", "proposal", "memory", "followup"})
 #: Kinds a Stop abandons mid-flight: reads. Their late result is discarded, never recorded.
 ABANDONED_ON_STOP = frozenset({"read"})
 #: The cards a running tool wrote (`_append` notes them here): a refusal AFTER its card was
@@ -7897,7 +7907,7 @@ CALL_ONLY_TOOLS = frozenset({"end_call", "offer_decisions", "offer_cards", "put_
 #: Tool kinds a continuation turn (`via: "card"`, #1950) may not run: the ones with an effect
 #: that no card confirms. It reads, asks and stages cards; every write stays a tap.
 #: `screen` (#2102) too: nobody asked the server's own continuation to move their screen.
-CONTINUATION_REFUSED_KINDS = frozenset({"send", "memory", "screen"})
+CONTINUATION_REFUSED_KINDS = frozenset({"send", "memory", "screen", "followup"})
 #: Tools a continuation may not run although their kind is allowed: a memory correction card's
 #: provenance check reads the turn's question as the Commander's words, and a continuation's
 #: question is the server's note.
@@ -7935,18 +7945,22 @@ DRAFT_READ_TOOLS = frozenset(
         "file_list", "file_read", "read_command_output",
         "route_options",  # #2728: reads projects and sessions, writes nothing
         "my_work",  # #2737: reads the work HQ handed out, writes nothing
+        "followup_list",  # #2792: reads the follow-ups HQ keeps, writes nothing
     }
 )  # fmt: skip
 
 
 def tool_specs(via: str | None = None) -> list[dict]:
-    """The tools a turn is offered: the call-only ones only on a call turn, and on a turn HQ
-    started itself (#2726) none it may not run there (`_initiative_refused`)."""
+    """The tools a turn is offered: the call-only ones only on a call turn, on a turn HQ
+    started itself (#2726) none it may not run there (`_initiative_refused`), and the follow-up
+    tools (#2792) only while HQ on its own is on."""
+    followups = ask_followups.offered()
     return [
         t.spec
         for t in TOOLS.values()
         if (via == "call" or t.name not in CALL_ONLY_TOOLS)
         and not (via == "initiative" and _initiative_refused(t))
+        and (followups or t.name not in ask_followups.TOOL_NAMES)
     ]
 
 

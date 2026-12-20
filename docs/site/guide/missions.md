@@ -207,6 +207,13 @@ Under the approval card, the **Steps** card lists every step of the plan. Each a
 **its own API session**, started from its specialist (its agent, model, effort and skills) in its
 project's folder.
 
+- **The flow.** With two or more steps, a picture of the plan sits above the list: one box per
+  step in the plan's order (left to right; top to bottom on a phone), each with the same state
+  word as its row. A dashed line is a rework rule: the evidence it turns on, the most rounds it
+  allows, and the step it sends work back to. A step that is held, refused, failed or out of
+  rework rounds has an orange edge and says why. With several objectives there is one flow each,
+  in their order. Tap a box to go to that step's row; steps are started, held and stopped in the
+  list only. **Hide flow** puts the picture away until you leave the page.
 - **Start step** starts a step that is ready, when every step before it is done. The card sends
   the plan revision and the folder it showed; if either moved, nothing starts and you read it
   again. No permission bypass applies: every tool request still asks you.

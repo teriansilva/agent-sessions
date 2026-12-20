@@ -1028,6 +1028,18 @@ def view_sync(mission_id: str) -> dict:
                 ),
                 "refusal": refusal,
                 "rework": rework.get(s["id"]),
+                # THE RULE ITSELF (#2795): where this step's rework sends work back to, on which
+                # evidence, for how many rounds. The plan revision's own row, read-only; the
+                # mission page's flow draws it and decides nothing from it.
+                "rework_edge": (
+                    None
+                    if s.get("rework") is None
+                    else {
+                        "to": s["rework"]["to"],
+                        "when": s["rework"]["when"],
+                        "max_rounds": s["rework"]["max_rounds"],
+                    }
+                ),
                 "runs": [public_run(r) for r in mine],
             }
         )
@@ -1072,6 +1084,15 @@ def view_sync(mission_id: str) -> dict:
         if approval is None
         else {"id": approval["id"], "revision": int(approval["revision"])},
         "runner": runner,
+        # Each objective's title and order, from the same revision (#2795): the flow's headings.
+        "objectives": [
+            {
+                "id": o["id"],
+                "title": o["procedure"]["title"],
+                "after": list(o.get("after") or []),
+            }
+            for o in doc["objectives"]
+        ],
         "steps": steps,
     }
 

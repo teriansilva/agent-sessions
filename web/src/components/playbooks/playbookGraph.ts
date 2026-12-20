@@ -28,15 +28,13 @@ export function dependencyError(
   return "";
 }
 
-export function graphLayout(steps: Step[]) {
+/** Each step's level: the longest path over `after` that reaches it. Steps a cycle keeps from
+ *  being placed share one level past the last; `cyclic` says there were some. Shared with the
+ *  mission page's flow (#2795), which reads levels only. */
+export function stepLevels(steps: { id: string; after?: string[] }[]) {
   const remaining = new Set(steps.map((s) => s.id));
   const levels = new Map<string, number>();
   const ids = new Set(remaining);
-  const missing = steps.some(
-    (s) =>
-      (s.after ?? []).some((id) => !ids.has(id)) ||
-      (s.rework && !ids.has(s.rework.to)),
-  );
   // Bounded by the flow's 30-step contract. Invalid drafts still render every node.
   for (let pass = 0; pass < steps.length; pass++) {
     let changed = false;
@@ -56,6 +54,17 @@ export function graphLayout(steps: Step[]) {
   const cyclic = remaining.size > 0;
   const fallback = Math.max(-1, ...levels.values()) + 1;
   for (const id of remaining) levels.set(id, fallback);
+  return { levels, cyclic };
+}
+
+export function graphLayout(steps: Step[]) {
+  const ids = new Set(steps.map((s) => s.id));
+  const missing = steps.some(
+    (s) =>
+      (s.after ?? []).some((id) => !ids.has(id)) ||
+      (s.rework && !ids.has(s.rework.to)),
+  );
+  const { levels, cyclic } = stepLevels(steps);
   const rows = new Map<number, number>();
   const positions = new Map<string, { x: number; y: number }>();
   for (const s of steps) {

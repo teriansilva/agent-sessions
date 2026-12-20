@@ -43,6 +43,11 @@ export const TOOL_LABELS: Record<string, { label: string; noun?: [string, string
   route_options: { label: "Working out which project this goes to", noun: ["project", "projects"] },
   ask_where: { label: "Asking you which project this goes to" },
   my_work: { label: "Checking the work you handed out", noun: ["session", "sessions"] },
+  // #2792: follow-ups HQ leaves itself.
+  followup_add: { label: "Leaving itself a follow-up" },
+  followup_update: { label: "Moving a follow-up's next look" },
+  followup_close: { label: "Closing a follow-up" },
+  followup_list: { label: "Reading its follow-ups", noun: ["follow-up", "follow-ups"] },
   list_folders: { label: "Listing your folders", noun: ["folder", "folders"] },
   list_agents: { label: "Listing the agents", noun: ["agent", "agents"] },
   list_agent_models: { label: "Listing an agent's models", noun: ["model", "models"] },
