@@ -195,8 +195,13 @@ export async function startStack(
     /** Added to the app's (and the returned `env`'s) environment, e.g. the connect page's URL a
      *  relay-only box links through (#2508). */
     appEnv?: Record<string, string>;
+    /** Start the app through `tests/appmode/serve_api.py`: the same app, able to run real API
+     *  sessions on a scripted Claude, so a workflow can be set up and its automation can run
+     *  (#2642). Test-only; see that file. Terminal sessions keep the stand-in they always had. */
+    api?: boolean;
   } = {},
 ): Promise<Stack> {
+  if (opts.api && opts.localGitRemotes) throw new Error("startStack: api and localGitRemotes are separate launchers");
   // Declared before the fence so `killAll` can reach them from the failure path.
   const procs: ChildProcess[] = [];
   /** Kill every group started so far and WAIT for them to be gone. Safe to call twice, and
@@ -212,6 +217,9 @@ export async function startStack(
     await killGroupsAndWait(procs);
     if (runtimeDir) await reapRunOwnedMasters(runtimeDir);
   };
+  /** Where the API stack's workers put their private sockets (`opts.api`). Short and outside the
+   *  temp home on purpose: an AF_UNIX path is at most 107 bytes. Removed with the runtime dir. */
+  let socketsDir = "";
   /** The app's runtime dir (dtach sockets + the #1006 hooks-void), declared before the fence for
    *  exactly the reason `procs` is: the failure path has to be able to remove it. */
   let runtimeDir = "";
@@ -273,6 +281,7 @@ export async function startStack(
   // measured: `appmode-git.spec.ts` failed with the repository still on `master`.
   mkdirSync(join(homedir(), ".cache"), { recursive: true });
   runtimeDir = mkdtempSync(join(homedir(), ".cache", "bl-e2e-rt-"));
+  if (opts.api) socketsDir = mkdtempSync("/tmp/blapi-");
 
   // A stand-in agent, resolved fail-closed (an absolute path, required by the manifest's
   // `binary.env_var`). Without it the app searches Claude's manifest paths and launches the
@@ -326,9 +335,11 @@ export async function startStack(
     "uv",
     [
       "run",
-      ...(opts.localGitRemotes
-        ? ["python", "tests/appmode/serve_local_git.py"]
-        : ["agent-sessions", "serve"]),
+      ...(opts.api
+        ? ["python", "tests/appmode/serve_api.py", "--sockets", socketsDir]
+        : opts.localGitRemotes
+          ? ["python", "tests/appmode/serve_local_git.py"]
+          : ["agent-sessions", "serve"]),
       "--host",
       "127.0.0.1",
       "--port",
@@ -383,6 +394,7 @@ export async function startStack(
       // `removeTree` stays as the belt: bounded, best-effort, never throws.
       removeTree(home);
       removeTree(runtimeDir);
+      if (socketsDir) removeTree(socketsDir);
     },
   };
   }
@@ -394,6 +406,7 @@ export async function startStack(
     async () => {
       await killAll();
       if (runtimeDir) removeTree(runtimeDir);
+      if (socketsDir) removeTree(socketsDir);
     },
   );
 }

@@ -99,29 +99,31 @@ def _host_api_sessions(runtime_dir: str) -> FakeHost:
     script.write_text(f"#!{sys.executable}\n" + (TESTS / "fake_native.py").read_text())
     script.chmod(0o755)
     os.environ["AGENT_SESSIONS_CODEX_BIN"] = str(script)
-    _pick_a_codex_account()
+    pick_an_account("codex", "CODEX_HOME")
     host = FakeHost(runtime_dir)
     native_runtime.HOST = host
     return host
 
 
-def _pick_a_codex_account() -> None:
-    """#2499: no new session starts without an account the operator picked. This instance's Codex
-    gets one, as an operator adds and picks it in Settings: a home under this instance's own
-    accounts directory, laid over its own (sandboxed) default Codex home. The scripted agent
-    runs in it like any account (the API tests' `account_home` frames)."""
+def pick_an_account(engine: str, home_env: str) -> None:
+    """#2499: no new session starts without an account the operator picked. This instance's
+    ``engine`` (Codex here, Claude in ``serve_api.py``) gets one, as an operator adds and picks it
+    in Settings: a home under this instance's own accounts directory, laid over its own
+    (sandboxed) default home. The scripted agent runs in it like any account (the API tests'
+    `account_home` frames)."""
     from agent_sessions import agent_account_store, agent_accounts
     from agent_sessions.engines import registry
 
-    # Only this instance's own HOME: a CODEX_HOME inherited from the runner would aim the default
-    # home (and so the account's shared entries) somewhere else.
-    os.environ.pop("CODEX_HOME", None)
+    # Only this instance's own HOME: a home variable (``home_env``: CODEX_HOME, CLAUDE_CONFIG_DIR)
+    # inherited from the runner would aim the default home (and so the account's shared entries)
+    # somewhere else.
+    os.environ.pop(home_env, None)
     assert agent_accounts.root().is_relative_to(Path.home())
-    codex = registry.get("codex")
-    rec = agent_accounts.recipe(codex.manifest.accounts_kind)
+    prov = registry.get(engine)
+    rec = agent_accounts.recipe(prov.manifest.accounts_kind)
     agent_accounts.default_home(rec).mkdir(parents=True, exist_ok=True)  # "started once"
-    account = agent_account_store.add(codex, "Scripted")["id"]
-    agent_account_store.set_new_sessions(codex, account)
+    account = agent_account_store.add(prov, "Scripted")["id"]
+    agent_account_store.set_new_sessions(prov, account)
 
 
 def _publish(filename: str, text: str, title: str, why: str) -> dict:
