@@ -1114,6 +1114,8 @@ export interface AskConversationSummary {
   updated_at: number;
   /** A followed session changed since this conversation was last seen (#1443 Phase 4). */
   unread?: boolean;
+  /** #2739: HQ's chat in the Commander's own messenger; absent for one held in the app. */
+  channel?: "telegram" | "matrix";
 }
 
 /** A followed session changed (#1443 Phase 4). A KIND and the session's title — the words are

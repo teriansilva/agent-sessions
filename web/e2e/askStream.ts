@@ -52,6 +52,8 @@ export interface FakeConversation {
   /** The update budget is spent (#1517). */
   followsExhausted?: boolean;
   unread?: boolean;
+  /** #2739: HQ's chat in the Commander's own messenger. */
+  channel?: "telegram" | "matrix";
   /** #2251: HQ's step lists, as the server derives them. */
   step_lists?: Record<string, unknown>[];
   /** #2398: every spawn handle of the conversation's tasks. */
@@ -82,6 +84,7 @@ function summary(c: FakeConversation) {
     created_at: c.created_at,
     updated_at: c.updated_at,
     unread: Boolean(c.unread),
+    ...(c.channel ? { channel: c.channel } : {}),
   };
 }
 

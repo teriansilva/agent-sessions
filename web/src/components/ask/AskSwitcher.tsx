@@ -27,6 +27,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AskConversationSummary } from "../../types/api";
 
 import { GROUP_LABEL, arrange, stamp } from "./askSwitcherList";
+import { MESSENGER, messengerOf } from "./messenger";
 import a from "./AskConsole.module.css";
 
 export function AskSwitcher({
@@ -262,6 +263,7 @@ export function AskSwitcher({
                   {s.rows.map((c) => {
                     const i = rows.indexOf(c);
                     const cur = c.id === currentId;
+                    const ch = messengerOf(c.channel);
                     return (
                       <div
                         key={c.id}
@@ -284,6 +286,11 @@ export function AskSwitcher({
                             <span className={a.menuUnread} data-testid="ask-switcher-unread">
                               <span className={a.menuUnreadDot} aria-hidden="true" />
                               New updates
+                            </span>
+                          ) : null}
+                          {ch ? (
+                            <span className={a.menuNow} data-testid="ask-switcher-channel">
+                              {MESSENGER[ch]}
                             </span>
                           ) : null}
                           {cur ? <span className={a.menuNow}>On screen</span> : null}

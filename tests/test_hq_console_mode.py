@@ -12,6 +12,8 @@ Pinned here:
   from the card's own choices, and a secret's value or file, or a folder with no single fit, is
   asked for in words;
 - Stop, a changed revision and a logout still refuse; every act is in the acts log;
+- a runner's grant withdrawn mid-run refuses its next effect, the secret move's release of the
+  chat copy included (no in-process request, so it asks the grant itself under the fences);
 - advanced mode is exactly as before.
 """
 
@@ -34,9 +36,11 @@ from agent_sessions import (
 )
 from test_ask_operations import (  # noqa: F401 — fixtures are used by name
     _card,
+    _confirm,
     _project,
     _propose_project,
     _result,
+    _settled,
     live,
 )
 from test_ask_orchestrator import (  # noqa: F401 — fixtures are used by name
@@ -437,3 +441,69 @@ def test_with_the_shipped_default_a_learned_note_keeps_its_own_line_and_undo(liv
     (card,) = learning._cards(live, cid)
     assert card["state"] == "done" and card["decided_by"] == "hq"
     assert card["quote"] == learning.QUOTE and "can_undo" not in card
+
+
+# ---- the production runners with the grant withdrawn mid-run (Hermes on #2777) ------------------
+
+
+def _withdraw(how: str) -> None:
+    if how == "authority":
+        _write(preset="standard")  # the Commander changes the Authority setting
+    else:
+        hq_authority._LOGOUT_EPOCH["n"] += 1  # the Commander signs out
+
+
+@pytest.mark.parametrize("how", ["authority", "logout"])
+@pytest.mark.parametrize("where", ["after_the_upload", "under_the_fences"])
+def test_a_secret_move_withdrawn_before_its_release_keeps_the_chat_copy(
+    live, ai, monkeypatch, how, where
+):
+    """The move's release of the chat copy is no in-process request, so `asgi_call.call` never
+    asked the grant before it: the grant is asked right before it, under the store's fences, and
+    a withdrawal after the upload (or even after the verify) releases nothing."""
+    from agent_sessions import ask_attachments, ask_secrets, template_vars
+    from test_ask_secret_files import KEY, _blob, _shared_key, _vault_bytes
+
+    _console()
+    armed = {"on": False, "fired": 0}
+    real_rev, real_bytes = ask_secrets._committed_rev, template_vars.file_bytes
+    released: list = []
+    real_release = ask_attachments.release_secret_held
+
+    def committed_rev(vid):
+        # The upload landed; the next effect is the release.
+        if where == "after_the_upload":
+            _withdraw(how)
+            armed["fired"] += 1
+        else:
+            armed["on"] = True
+        return real_rev(vid)
+
+    def file_bytes(rec, **kw):
+        if armed["on"]:  # the verify, under the fences: nothing awaits until the release
+            armed["on"] = False
+            _withdraw(how)
+            armed["fired"] += 1
+        return real_bytes(rec, **kw)
+
+    def release(cid, aid):
+        released.append(aid)
+        return real_release(cid, aid)
+
+    monkeypatch.setattr(ask_secrets, "_committed_rev", committed_rev)
+    monkeypatch.setattr(template_vars, "file_bytes", file_bytes)
+    monkeypatch.setattr(ask_attachments, "release_secret_held", release)
+    cid, att, _script = _shared_key(live, ai)
+    card = _settled(live, cid)
+    assert armed["fired"] == 1, card
+    assert card["decided_by"] == "hq", card
+    assert released == [], "the grant was withdrawn: nothing is released"
+    assert card["state"] == "unsettled", card
+    assert "chat copy was kept" in card["summary"], card
+    assert _blob(live, cid, att["id"], "?meta=1").status_code == 200  # still in the chat
+    assert _vault_bytes("asc_api_key") == KEY  # what landed before stays, reported
+    # The Commander's own tap finishes it from the note: released once, nothing duplicated.
+    assert _confirm(live, card["action_id"]).status_code in (200, 202)
+    done = _settled(live, cid)
+    assert done["state"] == "done" and released == [att["id"]], done
+    assert _blob(live, cid, att["id"], "?meta=1").status_code == 404

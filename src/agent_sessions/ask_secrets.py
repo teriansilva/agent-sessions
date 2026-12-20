@@ -376,11 +376,24 @@ def _committed_rev(vid: str) -> int | None:
     return int(rec["file"]["rev"])
 
 
+#: What `_verify_and_release` answers when an HQ act's grant refused the release, followed by
+#: why (#2768): the record stays committed and the chat copy is kept.
+RELEASE_REFUSED = "refused: "
+
+
 def _verify_and_release(cid: str, aid: str, committed: dict, data: bytes) -> str:
     """Verify, then release, with the store's write fences HELD across both (Hermes on #1816):
     the record this move committed is still there at the revision it committed and opens to
     exactly the chat copy's bytes — and nothing can delete or replace it before the chat copy is
-    released. ``"released"`` / ``"gone"`` (already released) / ``"retry"`` / ``"mismatch"``."""
+    released. ``"released"`` / ``"gone"`` (already released) / ``"retry"`` / ``"mismatch"``, or
+    `RELEASE_REFUSED` and why.
+
+    The release is the one effect of the move that is not an in-process request, so
+    `asgi_call.call` does not ask an act's grant before it (#2768, Hermes on #2777). It is asked
+    here instead: `asgi_call.RUNNER_ADMIT` (an HQ act's runner; `asyncio.to_thread` carries the
+    context into this thread) is read last, under the fences, right before the release, with
+    nothing in between. Stop, a changed Authority, a logout, an ended call or HQ's pause refuse
+    it, and the chat copy stays. A tap's own run sets no check and is unchanged."""
     from . import ask_attachments, ask_store, template_vars
 
     if not ask_store.valid_cid(cid):
@@ -397,6 +410,10 @@ def _verify_and_release(cid: str, aid: str, committed: dict, data: bytes) -> str
             or template_vars.file_bytes(rec, checked=True) != data
         ):
             return "mismatch"
+        admit = asgi_call.RUNNER_ADMIT.get()
+        why = admit() if admit is not None else ""
+        if why:
+            return RELEASE_REFUSED + why
         return ask_attachments.release_secret_held(cid, aid)
 
 
@@ -615,6 +632,11 @@ async def _move_steps(cid: str, aid: str, f: dict, x: dict, app, operator, noted
         return failed(
             f"The Library's copy of {shown} was changed or removed before the move finished, so "
             "the chat copy was kept. Check it in the Library."
+        )
+    if released.startswith(RELEASE_REFUSED):
+        return unsettled(
+            f"Stored in the Library as {shown}, but the chat copy was kept: "
+            f"{released.removeprefix(RELEASE_REFUSED)}. Confirm again to finish."
         )
     if released == "retry":
         return unsettled(

@@ -848,7 +848,8 @@ you write there is an HQ question, and HQ answers there, once, with a link to th
 BattleLab. Photos and files you send arrive as HQ attachments.
 
 - **Marked in HQ.** A question you wrote in the chat reads **You · From Telegram** (or **From
-  Matrix**) in its HQ conversation, so you can tell it from one you typed in BattleLab.
+  Matrix**) in its HQ conversation, so you can tell it from one you typed in BattleLab. The
+  conversation itself shows **Telegram** (or **Matrix**) in HQ's conversation list and switcher.
 - **Only you, only that chat.** BattleLab reads only the private chat your notifications go to,
   and only messages its own person sent after you switched this on. For Matrix, BattleLab checks
   the room's members whenever you write: if anyone else is in it, or it became encrypted, nothing

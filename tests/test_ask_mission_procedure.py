@@ -2142,3 +2142,55 @@ def test_a_card_confirmed_while_its_turn_ran_joins_the_continuation_being_begun(
     assert [x["id"] for x in conv["turns"][1]["mission_matches"]] == [ma]
     assert [x["id"] for x in conv["turns"][2]["mission_matches"]] == [mb]
     assert ask_orchestrator._PENDING_CONTINUE == {}
+
+
+def _withdraw(how: str) -> None:
+    from agent_sessions import hq_authority
+
+    if how == "authority":  # the Commander changes the Authority setting
+        hq_authority.update({"revision": hq_authority.view()["revision"], "preset": "standard"})
+    else:  # the Commander signs out
+        hq_authority._LOGOUT_EPOCH["n"] += 1
+
+
+@pytest.mark.parametrize("how", ["authority", "logout"])
+@pytest.mark.parametrize("step", ["create", "apply"])
+def test_an_act_withdrawn_before_a_runner_step_dispatches_nothing_more(hq, monkeypatch, how, step):
+    """HQ runs the draft card itself (console mode, #2768) through the production runner; the
+    grant is withdrawn right before one of its two steps, so that step is never dispatched
+    (`asgi_call.RUNNER_ADMIT`): before the create nothing is written, before the apply the draft
+    that landed is reported and nothing more is written."""
+    from agent_sessions import asgi_call, hq_authority
+
+    hq_authority.update({"revision": hq_authority.view()["revision"], "mode": "console"})
+    _deploy(hq.folder, {"application": FLOW})
+    _model(monkeypatch, *_first_turn(procedure_index=0), answer("Done."))
+    real = asgi_call.call
+    seen: dict = {}
+    path_of = {"create": "/api/missions", "apply": "/procedure"}
+
+    async def call(app, operator, method, path, body, **kw):
+        mine = method == "POST" and path.endswith(path_of[step])
+        if mine:
+            _withdraw(how)
+        r = await real(app, operator, method, path, body, **kw)
+        if mine:
+            seen[step] = r.status
+        return r
+
+    monkeypatch.setattr(asgi_call, "call", call)
+    cid = hq.new()
+    assert hq.ask(cid, "plan it").status_code == 200
+    conv = _wait(hq, cid, _settled)
+    (card,) = _cards(hq, cid)
+    assert card["decided_by"] == "hq", card
+    assert seen == {step: asgi_call.ACT_REFUSED_STATUS}, "refused before the route"
+    listed = missions.safe_list_missions()["missions"]
+    if step == "create":
+        assert listed == [] and card["state"] == "failed", card
+    else:
+        (m,) = listed
+        assert card["state"] == "partly_done" and card["mission"] == {"id": m["id"]}, card
+        assert "was not applied" in card["summary"]
+        assert _revision(m["id"]) is None
+    assert len(conv["turns"]) == 1

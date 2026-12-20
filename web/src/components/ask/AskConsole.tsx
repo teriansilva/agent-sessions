@@ -169,6 +169,7 @@ import { HqTasksStrip } from "../hq/tasks/HqTasksStrip";
 import { HqPortrait } from "../hq/HqPortrait";
 import { useHqContact } from "../hq/useHqContact";
 import { RevealText } from "./RevealText";
+import { MESSENGER, messengerOf } from "./messenger";
 import { CallButton } from "../call/CallButton";
 import { ASK_OPEN_CONVERSATION_EVENT, takeAskConversation } from "../call/callContext";
 
@@ -237,9 +238,6 @@ export interface AskTurn {
   settledAt?: number | null;
 }
 
-/** The messenger a question came from (#2739), as its "You" line names it. */
-const MESSENGER = { telegram: "Telegram", matrix: "Matrix" } as const;
-
 /** How often a turn this page is not streaming is read again until it settles. */
 const POLL_MS = 2000;
 /** How many times a settled turn holding a done draft-mission card is read again, POLL_MS apart,
@@ -301,7 +299,7 @@ function fromServer(t: AskConversationTurn): AskTurn {
     attachments: t.attachments ?? [],
     shows: (t.shows ?? []).map(showOf).filter((s): s is ScreenShow => s !== null),
     continuation: t.via === "card",
-    from: t.via === "telegram" || t.via === "matrix" ? t.via : null,
+    from: messengerOf(t.via),
     createCard: t.create_card ?? null,
     queue: queueStateOf(t.status),
     settledAt: typeof t.settled_at === "number" ? t.settled_at : null,

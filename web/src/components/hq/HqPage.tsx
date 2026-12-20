@@ -49,6 +49,7 @@ import { HQ_FOCUS_COMPOSER_EVENT, takeHqComposerFocus } from "../ask/askPanel";
 import { hqTarget } from "./hqRoute";
 import { NotificationsView } from "./NotificationsView";
 import { HqTasksStrip } from "./tasks/HqTasksStrip";
+import { MESSENGER, messengerOf } from "../ask/messenger";
 import s from "./HqPage.module.css";
 
 function when(ts: number): string {
@@ -195,6 +196,7 @@ export default function HqPage() {
             <ul className={s.rows}>
               {rows.map((c) => {
                 const cur = c.id === conversationId;
+                const ch = messengerOf(c.channel);
                 return (
                   <li key={c.id}>
                     <Link
@@ -208,6 +210,7 @@ export default function HqPage() {
                         {c.unread ? (
                           <span className={s.dot} aria-label="New updates" role="img" />
                         ) : null}
+                        {ch ? <span data-testid="hq-list-channel">{MESSENGER[ch]} ·</span> : null}
                         {when(c.updated_at)}
                       </span>
                     </Link>
