@@ -207,6 +207,11 @@ export default function HqPage() {
                     >
                       <span className={s.rowTitle}>{c.title || "Untitled conversation"}</span>
                       <span className={s.rowMeta}>
+                        {c.started_by_hq ? (
+                          <span className={s.rowStarted} data-testid="hq-list-started">
+                            Started by HQ
+                          </span>
+                        ) : null}
                         {c.unread ? (
                           <span className={s.dot} aria-label="New updates" role="img" />
                         ) : null}

@@ -155,6 +155,12 @@
   font-size: var(--fs-micro);
   color: var(--text-2);
 }
+/* A conversation HQ started itself (#2726): words, never a colour alone. */
+.rowStarted {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
 /* An unseen update from a followed session — the label says so too (`aria-label`). */
 .dot {
   width: 8px;

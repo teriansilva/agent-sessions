@@ -23,7 +23,7 @@ import asyncio
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import asgi_call, hq_initiative
+from .. import asgi_call, hq_initiative, hq_initiative_turns
 
 LOCKED_FROM_HQ = "HQ can't change what it may do on its own; only you can, in Settings"
 
@@ -39,9 +39,9 @@ def _refuse(e: hq_initiative.InitiativeError) -> JSONResponse:
     return JSONResponse({"detail": str(e)}, status_code=e.status)
 
 
-def register(app: FastAPI, *, logged_in, csrf_guard, secret_key: str, password: dict) -> None:
-    hq_initiative.bind_password(lambda: str(password.get("hash") or ""), secret_key)
-
+def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
+    # The consent's binding and a self-started turn's identity are `hq_identity`'s, bound once
+    # in `main.py` (#2739).
     @app.get("/api/hq/initiative")
     async def get_initiative(_: str = Depends(logged_in)) -> JSONResponse:
         return JSONResponse(await asyncio.to_thread(hq_initiative.view))
@@ -56,9 +56,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, secret_key: str, password: 
             return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
         body = await _body(request)
         try:
-            return JSONResponse(await asyncio.to_thread(hq_initiative.update_settings, body))
+            view = await asyncio.to_thread(hq_initiative.update_settings, body)
         except hq_initiative.InitiativeError as e:
             return _refuse(e)
+        if view["state"] != "on":
+            hq_initiative_turns.pause_running()  # I5: the running one stops at its next step
+        return JSONResponse(view)
 
     @app.post("/api/hq/initiative/pause")
     async def pause_initiative(
@@ -69,9 +72,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, secret_key: str, password: 
         if asgi_call.in_process(request.scope):
             return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
         try:
-            return JSONResponse(await asyncio.to_thread(hq_initiative.pause))
+            view = await asyncio.to_thread(hq_initiative.pause)
         except hq_initiative.InitiativeError as e:
             return _refuse(e)
+        hq_initiative_turns.pause_running()  # I5: the running one stops at its next step
+        return JSONResponse(view)
 
     @app.post("/api/hq/instructions")
     async def create_instruction(

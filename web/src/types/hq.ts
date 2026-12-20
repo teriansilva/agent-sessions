@@ -83,8 +83,10 @@ export interface HqAct {
   title: string;
   state: string;
   outcome: string;
-  via: "typed" | "call";
+  via: "typed" | "call" | "initiative";
   conversation: string;
+  /** #2726: the standing instruction a turn HQ started itself ran under. */
+  instruction?: string;
 }
 
 /** Settings → AI → HQ → On its own (#2726, epic #2494 P13): the switch, the optional stricter row

@@ -142,8 +142,13 @@ def append(row: dict) -> bool:
         "authority_rev": int(row.get("authority_rev") or 0),
         "preset": str(row.get("preset") or "")[:16],
         "tainted": bool(row.get("tainted")),
-        "via": "call" if row.get("via") == "call" else "typed",
+        "via": row.get("via") if row.get("via") in ("call", "initiative") else "typed",
     }
+    if out["via"] == "initiative":
+        # #2726: which standing instruction the turn HQ started itself ran under.
+        iid = row.get("instruction")
+        if isinstance(iid, str) and ask_store.INSTRUCTION_ID_RE.fullmatch(iid):
+            out["instruction"] = iid
     if not out["pid"]:
         return False
     p = path()
@@ -256,6 +261,8 @@ def recent(limit: int = 50, since: float | None = None) -> list[dict]:
                 "outcome": r.get("outcome") or "",
                 "via": r.get("via") or "typed",
                 "conversation": r.get("cid") or "",
+                # #2726: the standing instruction a turn HQ started itself ran under.
+                **({"instruction": r["instruction"]} if r.get("instruction") else {}),
             }
         )
     return out

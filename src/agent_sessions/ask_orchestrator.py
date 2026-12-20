@@ -3597,6 +3597,20 @@ def _hq_authority(live: dict) -> tuple[bool, str]:
     return True, ""
 
 
+def _initiative_authority(check):
+    """`_hq_authority` plus the delivery check of HQ's own work (#2726: the turn's grant, #2740:
+    the safeguards' pause)."""
+
+    def authority(live: dict) -> tuple[bool, str]:
+        ok, why = _hq_authority(live)
+        if not ok:
+            return ok, why
+        reason = check()
+        return (False, reason) if reason else (True, "")
+
+    return authority
+
+
 def _sent_result(rec: dict) -> dict:
     """What the model is told about one send: the ledger's outcome, never a hopeful reading."""
     state = rec.get("state")
@@ -3660,6 +3674,29 @@ async def _nudge_to_drive(
             "is a drive send (propose_session_change send)"}, meta  # fmt: skip
 
 
+async def _initiative_nudge_check(turn: _Turn, card: dict | None) -> None:
+    """A turn HQ started itself (#2726) messages a session only while its grant still admits it
+    (the switch on, the instruction unchanged, not stopped); with the optional stricter row on,
+    only a session of its instruction's projects. Raises the refusal."""
+    grant = turn.grant
+    projects = getattr(grant, "projects", None)
+    project = (card or {}).get("project")
+    if getattr(grant, "strict", False) and (
+        not projects
+        or not isinstance(project, dict)
+        or project.get("kind") != "project"
+        or str(project.get("id") or "") not in projects
+    ):
+        raise _ToolRefused(
+            "refused: on a turn HQ started itself, HQ messages only sessions in the projects its "
+            "standing instruction names",
+            "outside",
+        )
+    why = await asyncio.to_thread(grant.admits, "reversible", turn.tainted)
+    if why:
+        raise _ToolRefused(f"refused: {why}", "initiative")
+
+
 async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
     """Send a message into one session no mission holds (#1960). It is a ledger `answer` action,
     recorded first and then delivered AT ONCE through `actuator.deliver` with HQ's own authority
@@ -3694,6 +3731,17 @@ async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
             "send it; the operator can type it themselves",
             "credential",
         )
+    if turn.via == "initiative":  # #2726: before any path, the drive's included
+        if interrupt:
+            # Only the Commander's instruction stops an agent's turn (`actuator.deliver`); a turn
+            # HQ started itself is not one, so it never reaches delivery to be refused there.
+            raise _ToolRefused(
+                "refused: on a turn HQ started itself, HQ never stops a session's running turn",
+                "initiative",
+            )
+        await _initiative_nudge_check(
+            turn, next((c for c in await turn.catalog() if c.get("id") == key), None)
+        )
     redirected = await _nudge_to_drive(turn, key, text, interrupt)
     if redirected is not None:
         return redirected
@@ -3703,6 +3751,16 @@ async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
         raise _ToolRefused(f"refused: {refusal[0]}", refusal[1])
     assert card is not None
     facts = card["_nudge"]
+    # The runaway guard (#2740, N6) counts HQ's own sends here, as `_maybe_act` counts its acts:
+    # a direct send is one session message of HQ's own work. Paused, or over a limit (which pauses
+    # HQ, with one notice), nothing is recorded or sent. The Commander's own turns are not counted.
+    guard = await asyncio.to_thread(
+        hq_safeguards.take_act,
+        {"kind": "operation", "op": "session.send", "target": key, "text": text},
+        turn.via,
+    )
+    if guard:
+        raise _ToolRefused(f"refused: {guard[:REASON_MAX]}", "safeguards")
     now = time.time()
     project = card.get("project") or {}
     rec = {
@@ -3812,11 +3870,33 @@ async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
             "pending",
         )
     registry = getattr(getattr(turn.app, "state", None), "session_registry", None)
+    authority, fence = _hq_authority, None
+    if hq_safeguards.is_own(turn.via):
+        # HQ's own work (#2726, #2740): the safeguards' pause and, on a turn HQ started itself,
+        # its grant go all the way to byte one, asked in the final guard and folded into the
+        # write fence, never only before the waits above.
+        grant_check = (
+            turn.grant.delivery_check(key, str(card.get("cwd") or ""), turn.tainted)
+            if turn.via == "initiative"
+            else None
+        )
+        via = turn.via
+
+        def fence() -> str:
+            paused = hq_safeguards.admits({"via": via})
+            return paused or (grant_check() if grant_check is not None else "")
+
+        authority = _initiative_authority(fence)
     try:
         # `attended`: the Commander started this turn and asked for the message (#2008), so it
-        # may go into a session that skips permission prompts, as their own typing may.
+        # may go into a session that skips permission prompts, as their own typing may. A turn
+        # HQ started itself has nobody behind it, so it is not attended.
         done = await actuator.deliver(
-            rec["id"], registry=registry, authority=_hq_authority, attended=True
+            rec["id"],
+            registry=registry,
+            authority=authority,
+            extra_fingerprint=fence,
+            attended=turn.via != "initiative",
         )
     except actuator.NotDeliverable as e:
         # Claimed or changed by someone else first (an operator's tap on the same row): this send
@@ -5147,6 +5227,10 @@ async def _act_refusal(turn: _Turn, row: dict) -> str:
             return "terminal"  # a terminal start stays a card (#1613 D17)
     elif kind not in ("message", "command"):
         return "card_only"
+    if turn.via == "initiative":
+        why = await _initiative_refusal(turn, row, klass)
+        if why:
+            return why
     if not always and hq_authority.taint_blocks(turn.grant.snapshot, klass, turn.tainted):
         return "taint"
     if console:
@@ -5182,6 +5266,60 @@ _STEP_PLAN: contextvars.ContextVar[tuple | None] = contextvars.ContextVar(
 )
 
 
+async def _initiative_refusal(turn: _Turn, row: dict, klass: str) -> str:
+    """The extra checks on a card a turn HQ started itself (#2726) staged, or "". By default the
+    turn acts as the Commander's own Authority block says, as a typed turn does (#2494 R2), with
+    one hold: a message stays a card. The approved R7 (comment 162544, approved in 163549) lets a
+    self-started message act only behind its undo window, which isn't built yet (#2740); N1
+    (comment 163551), which drops the hold, has no approval of its own yet. With the optional
+    stricter row on, a card outside the instruction's projects is ``outside`` and, after untrusted
+    text, only reversible changes and starts act. The safeguards every autonomous context gets
+    (#2740) are not here: they sit beside this check in `_maybe_act`."""
+    if row.get("kind") == "message":
+        return "card_only"
+    if getattr(turn.grant, "strict", False):
+        if not await _inside_instruction(turn, row):
+            return "outside"
+        if klass not in ("reversible", "starts") and turn.tainted:
+            return "taint"
+    return ""
+
+
+async def _inside_instruction(turn: _Turn, row: dict) -> bool:
+    """Whether a card a self-started turn (#2726) staged stays inside the projects its instruction
+    names: a session start's project, an operation's target project, or the project of its target
+    session as this turn's in-scope read shows it; a `project_id` field (a move) too. Anything
+    else (no project, another target kind) is outside, and stays a card. The instruction's
+    projects can't change under the turn: its revision is checked at every admission."""
+    projects = getattr(turn.grant, "projects", None)
+    if not projects:
+        return False
+    if row.get("kind") == "session":
+        return str(row.get("project_id") or "") in projects
+    if row.get("kind") != "operation":
+        return False
+    from . import ask_operations
+
+    op = ask_operations.CATALOG.get(str(row.get("op") or ""))
+    target = str(row.get("target") or "")
+    fields = row.get("fields") if isinstance(row.get("fields"), dict) else {}
+    if "project_id" in fields and str(fields.get("project_id") or "") not in projects:
+        return False
+    if op is None:
+        return False
+    if op.target == "project":
+        return target in projects
+    if op.target == "session":
+        card = next((c for c in await turn.catalog() if c.get("id") == target), None)
+        project = (card or {}).get("project")
+        return (
+            isinstance(project, dict)
+            and project.get("kind") == "project"
+            and str(project.get("id") or "") in projects
+        )
+    return False
+
+
 #: What HQ is told, and the card says, when a card it could not run itself waits for the
 #: Commander (#2390, #2391, #2494). Fixed words per code; "asks" names the class
 #: (`_act_wait_reason`).
@@ -5198,6 +5336,7 @@ ACT_WAITS = {
     "card_only": "HQ never runs this kind of change itself; it always waits for you",
     "terminal": "HQ never starts a terminal session itself; it always waits for you",
     "steps": "a step list is open and this is not its current step's card, so it waits for you",
+    "outside": "it is outside the projects this standing instruction names, so this asks first",
 }
 
 
@@ -5324,6 +5463,11 @@ async def _maybe_act(
         "turn_id": turn.turn_id,
         "via": turn.via,
         "tainted": turn.tainted,
+        **(
+            {"instruction": ctx.instruction}
+            if turn.via == "initiative" and (ctx := getattr(turn.grant, "context", None))
+            else {}
+        ),
     }
     left = max(0.0, ACT_TURN_BUDGET_S - turn.act_spent)
     if command:
@@ -7743,6 +7887,9 @@ CONTINUATION_REFUSED_KINDS = frozenset({"send", "memory", "screen"})
 CONTINUATION_REFUSED_TOOLS = frozenset(
     {"propose_hq_memory_change", "withdraw_card", "learn_from_correction"}
 )
+#: Tool kinds a turn HQ started itself (#2726) may not run. `send` (a nudge) stays: it is
+#: checked against the instruction's projects in `_send_nudge`.
+INITIATIVE_REFUSED_KINDS = frozenset({"memory", "screen"})
 #: Proposal-kind tools that stage no card (#2120): they take no card slot, and a conversation
 #: holding as many cards as it can may still withdraw one.
 CARD_FREE_TOOLS = frozenset({"withdraw_card"})
@@ -7774,8 +7921,25 @@ DRAFT_READ_TOOLS = frozenset(
 
 
 def tool_specs(via: str | None = None) -> list[dict]:
-    """The tools a turn is offered: the call-only ones only on a call turn."""
-    return [t.spec for t in TOOLS.values() if via == "call" or t.name not in CALL_ONLY_TOOLS]
+    """The tools a turn is offered: the call-only ones only on a call turn, and on a turn HQ
+    started itself (#2726) none it may not run there (`_initiative_refused`)."""
+    return [
+        t.spec
+        for t in TOOLS.values()
+        if (via == "call" or t.name not in CALL_ONLY_TOOLS)
+        and not (via == "initiative" and _initiative_refused(t))
+    ]
+
+
+def _initiative_refused(tool: Tool) -> bool:
+    """A tool a self-started turn (#2726) may not run: the continuation's refusals (no memory
+    write, no screen, no memory correction card read against "the Commander's words": its
+    question is the server's note, and withdrawing a card is the Commander's) and the call's."""
+    return (
+        tool.kind in INITIATIVE_REFUSED_KINDS
+        or tool.name in CONTINUATION_REFUSED_TOOLS
+        or tool.name in CALL_ONLY_TOOLS
+    )
 
 
 def _count_card(turn: _Turn, wrote: list) -> None:
@@ -7847,6 +8011,11 @@ async def _call(turn: _Turn, name: str, raw_args: str) -> tuple[str, dict, dict,
             {"error": "refused: after a card HQ only reads and proposes cards; ask the Commander"}
         )
         return refusal, {}, {"error": "continuation"}, False
+    if turn.via == "initiative" and _initiative_refused(tool):
+        refusal = json.dumps(
+            {"error": "refused: on a turn HQ started itself this is the Commander's to do"}
+        )
+        return refusal, {}, {"error": "initiative"}, False
     if turn.draft is not None and name not in DRAFT_READ_TOOLS:
         # A draft runs no tool with an effect before it is committed (#1845): this one waits
         # here, with nothing of it done, and runs only once the Commander has finished.
@@ -10105,6 +10274,12 @@ def turn_views(records: list[dict]) -> list[dict]:
                 "via": r.get("via") if r.get("via") in ask_store.VIAS else None,
                 # #2475: the step whose card the Commander asked for, when that began the turn.
                 **({"create_card": r["create_card"]} if r.get("create_card") else {}),
+                # #2726: a turn HQ started itself: its instruction, revision and trigger.
+                **(
+                    {"initiative": dict(r["initiative"])}
+                    if r.get("via") == "initiative" and isinstance(r.get("initiative"), dict)
+                    else {}
+                ),
                 # #1707: files shared with the question — their descriptors, as stored.
                 "attachments": [
                     {
@@ -10595,10 +10770,11 @@ async def _settle_turn(turn: _Turn, lock_fd: int) -> dict:
         from . import memory_capture
 
         # A continuation after a card (#1950) is the server's turn, not the Commander's words:
-        # nothing of it is captured into HQ memory (only a typed or spoken question is).
+        # nothing of it is captured into HQ memory (only a typed or spoken question is). Nor is a
+        # turn HQ started itself (#2726): its question is the server's note.
         intent = (
             None
-            if turn.via == "card"
+            if turn.via in ("card", "initiative")
             else await asyncio.to_thread(
                 memory_capture.intent, turn.question, expected=turn.memory_snapshot
             )
@@ -10825,6 +11001,7 @@ async def _new_turn(
     steps_key: str = "",
     create_card: dict | None = None,
     continues: str = "",
+    event_keys: tuple[str, ...] = (),
 ) -> _Turn:
     turn = _Turn(
         cid=cid,
@@ -10854,6 +11031,12 @@ async def _new_turn(
         continues=continues if via == "card" and create_card is None else "",
     )
     turn.progress = lambda ev: _emit(turn, ev)
+    for key in event_keys:
+        # #2726: the sessions a self-started turn's trigger named, server facts from the trigger
+        # loop's in-scope read, are this turn's known keys.
+        with contextlib.suppress(Exception):
+            engines.parse_key(key)
+            turn.keys.add(key)
     turn.persona_messages = tuple(await asyncio.to_thread(_admit_persona, contact))
     turn.tainted = bool(descriptors) or await asyncio.to_thread(_history_tainted, cid, turn_id)
     if descriptors:
@@ -10869,7 +11052,8 @@ def _act_grant(
     after a step or a card the Commander confirmed (`via: "card"`), it carries the grant of the
     turn it continues (``continues``), never a new one (`_carried_grant`). A turn without an
     operator never acts; it stays on cards. A call turn acts only while the call it was asked on
-    is still the live one."""
+    is still the live one. A turn HQ started itself (#2726) acts on its instruction's grant
+    (`hq_initiative_turns`), never a login's."""
     if via == "card":
         if operator is None or app is None or not continues:
             return None  # "Create the card" (#2475) too: the Commander asked for a card
@@ -10880,6 +11064,10 @@ def _act_grant(
         if operator is None or app is None:
             return None
         return hq_inbound.grant(cid, stopped=stopped)
+    if via == "initiative":
+        from . import hq_initiative_turns
+
+        return hq_initiative_turns.grant_for(cid, stopped) if operator is not None else None
     if operator is None or app is None or via not in (None, "call"):
         return None
     live = None
@@ -11375,6 +11563,8 @@ async def begin(
     waited_since: float | None = None,
     cut_heard: str | None = None,
     create_card: dict | None = None,
+    initiative: dict | None = None,
+    event_keys: tuple[str, ...] = (),
 ) -> tuple[asyncio.Task | None, dict | None]:
     """Start a turn, or find the one this ``turn_id`` already names.
 
@@ -11401,6 +11591,12 @@ async def begin(
     contact = hq_contacts.resolve(contact)
     if via is not None and via not in ask_store.VIAS:
         raise TurnError(422, "unknown channel")
+    if (via == "initiative") != (initiative is not None) or (
+        via == "initiative" and (operator is None or app is None or attachments or draft)
+    ):
+        # A turn HQ starts itself (#2726) is the trigger loop's alone: it names its instruction,
+        # carries the identity minted for it, and nothing else may claim the channel.
+        raise TurnError(422, "a self-started turn needs its instruction and nothing else")
     if create_card is not None:
         # The Commander pressed "Create the card" (#2475): admitted as the server's own turn, so it
         # has no act grant, cannot send and never queues; its question is written below, from the
@@ -11410,7 +11606,7 @@ async def begin(
     if draft and (via != "call" or attachments or answers is not None or option is not None):
         # Only a call's plain spoken question is drafted (#1845).
         raise TurnError(422, "only a call's plain question can be drafted")
-    if not draft and via != "card":
+    if not draft and via not in ("card", "initiative"):
         # A call's draft never keeps another turn out: whatever arrives next is the newer intent.
         # The server's continuation (#1950) is no newer intent: it never discards a draft, and
         # the running draft then refuses it under the lock below.
@@ -11452,10 +11648,10 @@ async def begin(
         if via != "card" or create_card is not None:
             # A new message from the Commander: Stop all no longer holds anything back (#2103).
             _NO_SUCCESSOR.discard(cid)
-        if cid in _RUNNING and not draft and via != "card":
+        if cid in _RUNNING and not draft and via not in ("card", "initiative"):
             # A turn is running here: the question waits behind it instead of being refused
             # (#2103). Only an operator's request queues; the server's continuation after a
-            # card and a call's draft never do.
+            # card, a call's draft and a turn HQ starts itself (#2726) never do.
             view = await _enqueue(
                 cid,
                 turn_id,
@@ -11543,6 +11739,8 @@ async def begin(
             }
             if via is not None:
                 user["via"] = via
+            if initiative is not None:  # #2726: its instruction, revision and trigger
+                user["initiative"] = initiative
             if mission:  # Plan with HQ (#2152): the route validated it
                 user["mission"] = mission
             if steps_key:
@@ -11604,6 +11802,7 @@ async def begin(
                 steps_key=steps_key,
                 create_card=create_card,
                 continues=continues,
+                event_keys=event_keys if via == "initiative" else (),
             )
         except BaseException:
             with contextlib.suppress(OSError):

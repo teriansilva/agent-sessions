@@ -503,7 +503,8 @@ export function HqAuthoritySettings() {
                 {a.title ? ` · ${a.title}` : ""}
               </span>
               <span className={styles.authorityActMeta}>
-                {OUTCOME[a.state] ?? a.state} · {a.via === "call" ? "on a call" : "typed"} ·{" "}
+                {OUTCOME[a.state] ?? a.state} ·{" "}
+                {a.via === "call" ? "on a call" : a.via === "initiative" ? "started by HQ" : "typed"} ·{" "}
                 {when(a.ts)}
               </span>
             </li>

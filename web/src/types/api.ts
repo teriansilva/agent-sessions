@@ -1112,6 +1112,8 @@ export interface AskConversationSummary {
   title: string;
   created_at: number;
   updated_at: number;
+  /** #2726: HQ started this conversation itself from a standing instruction; it is titled by it. */
+  started_by_hq?: { instruction: string };
   /** A followed session changed since this conversation was last seen (#1443 Phase 4). */
   unread?: boolean;
   /** #2739: HQ's chat in the Commander's own messenger; absent for one held in the app. */
@@ -1751,8 +1753,11 @@ export interface AskConversationTurn {
   shows?: unknown[];
   /** How the turn began (#1397, #1950): absent = typed, `call` = spoken on a call, `card` = the
    *  server's continuation after a confirmed draft-mission card — not the Commander's words;
-   *  `telegram` / `matrix` = written in the Commander's own chat (#2739). */
-  via?: "call" | "card" | "telegram" | "matrix" | null;
+   *  `telegram` / `matrix` = written in the Commander's own chat (#2739); `initiative` = a turn
+   *  HQ started itself from a standing instruction (#2726). */
+  via?: "call" | "card" | "telegram" | "matrix" | "initiative" | null;
+  /** #2726: the standing instruction a self-started turn ran on, its revision and its trigger. */
+  initiative?: AskInitiativeRef;
   /** On a settled view only, never stored (#1950): this turn's draft card was tapped while it
    *  was still answering, and the server has just started HQ's continuation, so the client reads
    *  the conversation again at once instead of waiting for nothing. */
@@ -1780,7 +1785,7 @@ export interface HqTask {
     | "withdrawn"
     | "not_started";
   question: string;
-  via?: "call" | "card" | "telegram" | "matrix" | null;
+  via?: "call" | "card" | "telegram" | "matrix" | "initiative" | null;
   /** #2475: the Commander asked for a step's card. */
   create_card?: boolean;
   conversation: string;
@@ -1872,9 +1877,18 @@ export interface AskStepList {
   owed: boolean;
 }
 
+/** #2726: what started a turn HQ began itself (server facts, never model text). */
+export interface AskInitiativeRef {
+  instruction: string;
+  revision: number;
+  trigger: "schedule" | "session_finished" | "session_needs_you" | "notification";
+}
+
 export interface AskConversation {
   id: string;
   title: string;
+  /** #2726: HQ started this conversation itself from a standing instruction. */
+  started_by_hq?: { instruction: string };
   turns: AskConversationTurn[];
   running: boolean;
   /** #2251: the step lists, oldest first; null when they could not be read this time. */

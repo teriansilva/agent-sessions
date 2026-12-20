@@ -6,9 +6,13 @@
  *  the list; a stale revision says so and offers Reload, and after Reload an open editor saves
  *  against the current revision. Every control in the section
  *  is a 44 px target, nothing is cut off or scrolls sideways, and the text keeps AA contrast.
+ *  A conversation HQ started itself (slice 2) is tagged in the list and at its head, the tag opens
+ *  the instructions, and its turns open with the trigger line instead of a "You" bubble.
  *  Screenshots in both themes go to the test's output dir (the issue and PR attach them). */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { hqConversationPath } from "../src/lib/routes";
+import { mockAskConversations, turnOf } from "./askStream";
 import { mockShell } from "./callFixture";
 import { animationsSettled } from "./nightjarShell";
 
@@ -293,3 +297,59 @@ test("on its own: after Reload an open editor saves against the current revision
   await expect(rent).toContainText("Rent check");
   await expect(rent).toContainText("rev 5");
 });
+
+const STARTED = "ask_" + "c".repeat(32);
+const PLAIN = "ask_" + "d".repeat(32);
+
+for (const theme of ["dark", "light"] as const) {
+  test(`started by HQ: the list, the head and the trigger line · ${theme}`, async ({ page }, info) => {
+    await mockShell(page);
+    await mockAskConversations(page, [
+      {
+        id: STARTED,
+        title: "Review infra PRs",
+        started_by_hq: { instruction: "in_0123456789ab" },
+        created_at: 10,
+        updated_at: 30,
+        turns: [
+          {
+            ...turnOf("[BattleLab, not the Commander: you started this turn yourself …]", {
+              answer: "PR #41 changes the firewall rules and waits for your review. Nothing else is new.",
+            }),
+            via: "initiative",
+            initiative: { instruction: "in_0123456789ab", revision: 2, trigger: "schedule" },
+          },
+        ],
+      },
+      { id: PLAIN, created_at: 5, updated_at: 20, turns: [turnOf("a question I typed", { answer: "an answer" })] },
+    ]);
+    await page.goto(hqConversationPath(STARTED));
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    const mobile = test.info().project.name === "mobile";
+    const thread = page.getByTestId("hq-thread");
+    await expect(thread.getByTestId("ask-started-by-hq")).toContainText("Started by HQ");
+    await expect(thread.getByTestId("ask-started-by-hq")).toContainText("on its schedule · revision 2");
+    // The server's note is never shown as the Commander's words.
+    await expect(thread.getByRole("article", { name: "You" })).toHaveCount(0);
+    await expect(thread).not.toContainText("not the Commander");
+    const tag = thread.getByTestId("ask-started-tag");
+    await expect(tag).toBeVisible();
+    await expect(tag).toHaveAttribute("href", "/settings/ai-hq#hq-initiative-h");
+    expect(await contrast(tag)).toBeGreaterThanOrEqual(4.5);
+    expect(await contrast(thread.getByTestId("ask-started-by-hq").locator("span").last())).toBeGreaterThanOrEqual(4.5);
+    const tagBox = (await tag.boundingBox())!;
+    expect(tagBox.height).toBeGreaterThanOrEqual(28);
+    const doc = await page.evaluate(() => document.scrollingElement!.scrollWidth - document.scrollingElement!.clientWidth);
+    expect(doc).toBeLessThanOrEqual(0);
+    await animationsSettled(page);
+    await thread.screenshot({ path: info.outputPath(`hq-started-conversation-${theme}.png`) });
+    if (mobile) await thread.getByTestId("ask-back").click();
+    const list = page.getByTestId("hq-list");
+    const started = list.getByTestId("hq-list-item").filter({ hasText: "Review infra PRs" });
+    await expect(started.getByTestId("hq-list-started")).toHaveText("Started by HQ");
+    const plain = list.getByTestId("hq-list-item").filter({ hasText: "a question I typed" });
+    await expect(plain.getByTestId("hq-list-started")).toHaveCount(0);
+    expect(await contrast(started.getByTestId("hq-list-started"))).toBeGreaterThanOrEqual(4.5);
+    await list.screenshot({ path: info.outputPath(`hq-started-list-${theme}.png`) });
+  });
+}

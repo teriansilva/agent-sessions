@@ -294,6 +294,11 @@ export function AskSwitcher({
                             </span>
                           ) : null}
                           {cur ? <span className={a.menuNow}>On screen</span> : null}
+                          {c.started_by_hq ? (
+                            <span className={a.menuStarted} data-testid="ask-switcher-started">
+                              Started by HQ
+                            </span>
+                          ) : null}
                           <span className={a.menuTime}>{stamp(c.updated_at, s.group, now)}</span>
                         </span>
                       </div>

@@ -122,10 +122,16 @@ STEPS_MORE_NAMES_MAX = 128
 #: phone and WhatsApp channels (#1397 P5) add theirs here when they exist. `card` = not a question
 #: at all: the server's continuation after a confirmed draft-mission card (#1950,
 #: `ask_orchestrator.continue_after_card`), its text server-written.
-VIAS = frozenset({"call", "card", "telegram", "matrix"})
+VIAS = frozenset({"call", "card", "initiative", "telegram", "matrix"})
 #: The messengers a conversation can be HQ's chat with (#2739, `hq_inbound`): its header says so,
 #: and every messenger turn in it carries the same `via`.
 CHANNELS = frozenset({"telegram", "matrix"})
+#: A self-started turn's instruction id (#2726), `hq_initiative`'s own shape.
+INSTRUCTION_ID_RE = re.compile(r"^in_[0-9a-f]{12}$")
+#: The triggers a self-started turn names (#2726, `hq_initiative.TRIGGER_KINDS`).
+INITIATIVE_TRIGGERS = frozenset(
+    {"schedule", "session_finished", "session_needs_you", "notification"}
+)
 #: A user record's step-list key (#2251, `ask_steps.owed`): what settled, and where.
 STEPS_KEY_RE = re.compile(r"^(next|hold|done):[0-9a-f]{16}:s[0-9a-f]{8}:[0-9a-f]{16}$")
 STEPS_SEEN_MAX = 8
@@ -560,6 +566,12 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
             if channel not in CHANNELS:
                 raise ValueError("unknown channel")
             out["channel"] = channel
+        # Started by HQ (#2726): the standing instruction this conversation's turns run on, and
+        # its name as the switcher shows it. Closed shape; anything else is refused.
+        started = rec.get("initiative")
+        if started is not None:
+            out["initiative"] = _admit_initiative(started, with_trigger=False)
+            out["title"] = text(rec.get("title"), LIST_TITLE_MAX)
     elif kind == "user":
         out["turn_id"] = _turn_id(rec)
         out["text"] = text(rec.get("text"), TEXT_MAX)
@@ -587,6 +599,13 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
             if via not in VIAS:
                 raise ValueError("unknown channel")
             out["via"] = via
+        # A self-started turn (#2726) names its instruction, revision and trigger, and nothing
+        # else: the instruction's words are quoted in the turn's text, never here.
+        initiative = rec.get("initiative")
+        if initiative is not None or via == "initiative":
+            if via != "initiative":
+                raise ValueError("only a self-started turn names an instruction")
+            out["initiative"] = _admit_initiative(initiative, with_trigger=True)
         # The step-list settlement this turn takes up (#2251): the server's own key, written in
         # the same append as the turn, so an advance or hold is begun exactly once.
         steps_key = rec.get("steps_key")
@@ -971,6 +990,25 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
     return out
 
 
+def _admit_initiative(raw: object, *, with_trigger: bool) -> dict:
+    """A self-started turn's or conversation's instruction reference (#2726): ``{"instruction",
+    "revision"}`` and, on a turn, ``"trigger"``. ValueError for anything else."""
+    keys = {"instruction", "revision", "trigger"} if with_trigger else {"instruction", "revision"}
+    if not isinstance(raw, dict) or set(raw) != keys:
+        raise ValueError("malformed instruction reference")
+    iid, rev = raw["instruction"], raw["revision"]
+    if not (isinstance(iid, str) and INSTRUCTION_ID_RE.match(iid)):
+        raise ValueError("malformed instruction id")
+    if not isinstance(rev, int) or isinstance(rev, bool) or not 0 < rev < 10**9:
+        raise ValueError("malformed instruction revision")
+    out = {"instruction": iid, "revision": rev}
+    if with_trigger:
+        if raw["trigger"] not in INITIATIVE_TRIGGERS:
+            raise ValueError("unknown trigger")
+        out["trigger"] = raw["trigger"]
+    return out
+
+
 def _admit_ctx(raw: object) -> dict:
     if not isinstance(raw, dict) or set(raw) - {"tokens", "estimated", "window"}:
         raise ValueError("malformed context size")
@@ -1276,16 +1314,33 @@ def _write_all(fd: int, data: bytes) -> None:
     os.fsync(fd)
 
 
-def create(cid: str | None = None, *, channel: str | None = None) -> str:
+def create(
+    cid: str | None = None,
+    *,
+    channel: str | None = None,
+    initiative: dict | None = None,
+    title: str = "",
+) -> str:
     """A new, empty conversation (just its header). Returns its id. ``channel`` (#2739): the
-    messenger whose chat with HQ it holds."""
+    messenger whose chat with HQ it holds. ``initiative`` (#2726): the standing instruction whose
+    self-started turns it holds, with its ``title``."""
     _ensure_root()
     cid = cid or new_cid()
     path = _path(cid)
     rec: dict = {"type": "conversation", "id": cid}
     if channel is not None:
         rec["channel"] = channel
-    header = _admit(rec, [])
+    if initiative is not None:
+        rec.update(initiative=initiative, title=title)
+    if initiative is None:
+        header = _admit(rec, [])
+    else:
+        with template_secrets.registration_fence():
+            try:
+                secrets = template_secrets.redaction_values()
+            except template_secrets.RedactionUnavailable as e:
+                raise StoreRefused(f"{e} — nothing was stored") from None
+            header = _admit(rec, secrets)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
     try:
         _write_all(fd, _records_bytes([header]))
@@ -1526,6 +1581,7 @@ def summary(cid: str, path: Path, mtime: float) -> dict:
     created = mtime
     title = ""
     channel = None
+    started: dict | None = None
     try:
         head = _head(path)
     except OSError:
@@ -1536,12 +1592,20 @@ def summary(cid: str, path: Path, mtime: float) -> dict:
                 created = float(rec["ts"])
             if rec.get("channel") in CHANNELS:
                 channel = rec["channel"]  # HQ's chat in a messenger (#2739)
+            if isinstance(rec.get("initiative"), dict):
+                # Started by HQ (#2726): titled by its instruction's name, never its first turn's
+                # text (the server's note).
+                started = {"instruction": str(rec["initiative"].get("instruction") or "")}
+                title = " ".join(str(rec.get("title") or "").split())[:LIST_TITLE_MAX]
+                break
         if rec.get("type") == "user" and isinstance(rec.get("text"), str):
             title = " ".join(rec["text"].split())[:LIST_TITLE_MAX]
             break
     out = {"id": cid, "title": title, "created_at": created, "updated_at": mtime}
     if channel is not None:
         out["channel"] = channel
+    if started is not None:
+        out["started_by_hq"] = started
     return out
 
 

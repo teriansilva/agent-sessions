@@ -37,7 +37,6 @@ Nothing here starts a turn: the trigger loop and the self-started turn are slice
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import hmac
 import json
 import re
@@ -81,9 +80,9 @@ _ID = re.compile(r"\Ain_[0-9a-f]{12}\Z")
 _PROJECT_ID = re.compile(r"\A[A-Za-z0-9_.:-]{1,128}\Z")
 #: The consent's fingerprint as :func:`fingerprint` writes it.
 _FINGERPRINT = re.compile(r"\A[0-9a-f]{32}\Z")
-#: Whether this version starts turns on its own (slice 2 of #2726 sets it). Until then the switch,
-#: the row and the instructions are kept and nothing starts.
-RUNS = False
+#: Whether this version starts turns on its own (#2726 slice 2: `hq_initiative_turns`). False keeps
+#: the switch, the row and the instructions and starts nothing.
+RUNS = True
 #: Why a credential-shaped instruction is refused (it would be withheld whole, `ask_store`).
 CREDENTIAL = "that text looks like it holds a credential; keep secrets in the Library, not here"
 
@@ -100,28 +99,14 @@ def path() -> Path:
 
 # ---- the password the consent was given under (I7) ----------------------------------------------
 
-_PASSWORD: dict[str, Callable[[], str] | bytes | None] = {"hash": None, "key": None}
-
-
-def bind_password(current_hash: Callable[[], str], secret_key: str) -> None:
-    """Where the live password hash is read from, and the key its fingerprint is made with. Set
-    by the route registration (`main.py` owns the live hash). Unbound: no consent is valid."""
-    _PASSWORD["hash"] = current_hash
-    _PASSWORD["key"] = secret_key.encode("utf-8")
-
 
 def fingerprint() -> str:
-    """An HMAC of the live password hash under the app secret, or "" when unbound or unreadable.
-    Never the hash: the document holds nothing that verifies a password."""
-    read, key = _PASSWORD["hash"], _PASSWORD["key"]
-    if not callable(read) or not isinstance(key, bytes):
-        return ""
-    try:
-        current = str(read())
-    except Exception:  # noqa: BLE001 — unreadable: no consent is valid
-        return ""
-    mac = hmac.new(key, b"hq-initiative:" + current.encode("utf-8"), hashlib.sha256)
-    return mac.hexdigest()[:32]
+    """The consent's binding: ``hq_identity.fingerprint("hq-initiative")``, an HMAC of the live
+    password hash under the app secret, or "" when the auth is unbound or unreadable. Never the
+    hash: the document holds nothing that verifies a password."""
+    from . import hq_identity
+
+    return hq_identity.fingerprint("hq-initiative")
 
 
 # ---- reading ------------------------------------------------------------------------------------
@@ -437,8 +422,8 @@ def view() -> dict:
         "digest_at": s["digest_at"],
         "revision": s["revision"],
         "unreadable": unreadable,
-        # Whether this version starts turns on its own at all: slice 2 of #2726 adds the triggers
-        # and the self-started turn. Until then everything here is kept and nothing runs.
+        # Whether this version starts turns on its own at all (#2726 slice 2: the triggers and
+        # the self-started turn). Settings says so when it does not.
         "runs": RUNS,
         "instructions": rows,
         "limits": {

@@ -629,6 +629,10 @@
 .menuNow {
   color: var(--text-2);
 }
+/* A conversation HQ started itself (#2726): words, in the secondary text colour. */
+.menuStarted {
+  color: var(--text-2);
+}
 .menuTime {
   white-space: nowrap;
 }
@@ -851,6 +855,27 @@
   flex: 1 1 auto;
   font-size: var(--fs-meta);
   color: var(--text-1);
+}
+/* HQ started this conversation itself (#2726): a tag that opens the standing instructions. */
+.startedTag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--text-2);
+  text-decoration: none;
+}
+.startedTag:hover,
+.startedTag:focus-visible {
+  color: var(--text-1);
+  border-color: var(--hud);
 }
 
 /* THE HINT NEVER PAINTS OVER A PLATE (#1775). `.footHint` is `flex: none` + nowrap, and the

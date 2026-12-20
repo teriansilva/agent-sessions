@@ -953,9 +953,37 @@ turn itself only from a **standing instruction** you wrote there, never from any
   save is a new revision. Text that looks like a password or a key is refused; keep secrets in the
   Library.
 
-In this version HQ keeps the switch, the row and your instructions but doesn't start turns on its
-own yet; the section says so. A later update adds the triggers, the conversations marked
-*started by HQ* and what HQ tells you about them.
+### What happens when an instruction triggers
+
+- **One conversation per instruction**, marked **Started by HQ** in the conversation list and at
+  the top of the conversation (the tag opens these settings). Each turn HQ starts there begins
+  with a line saying why: on its schedule, a session finished, a session needs you, or a
+  notification, and which revision of the instruction it ran on. HQ answers in that conversation
+  like any other; you can type there too.
+- **When**: a schedule fires at its time; a missed time (BattleLab was down) fires once if it is
+  less than 6 hours old. A session in the instruction's projects triggers when it goes quiet after
+  new output, or when it starts asking for you. A notification triggers when it comes from a
+  session or mission of those projects. Only things that happen after the instruction was last
+  saved count: a trigger still waiting when you edit, pause or resume it is dropped.
+- **One at a time**, and at most 10 in any hour. Past that HQ holds and tells you once that day in
+  the bell.
+- **What it may do**: what your Authority setting allows HQ, the same as on a turn you start, except
+  that a message to anyone waits for you for now. When it is unsure (which project, which of two
+  meanings, something missing), it asks you in plain words in that conversation. HQ never stops a
+  session's running turn on a turn it started itself, and it can't change these settings, its
+  instructions or Pause. With **Stricter rules** on, the row there decides instead and HQ acts only
+  inside the instruction's projects; what waits says why. Everything it does goes into **What HQ did
+  on its own** with the instruction's name.
+- **Changing your mind**: editing, pausing or deleting the instruction, changing the row, pausing
+  HQ or changing your password stops a running turn from doing anything more, a message on its
+  way into a session included. **Pause now** also stops it at its next step.
+- In this version HQ tells you about a turn it started itself only when it ends on a question for
+  you; the next update lets it tell you what it found, in its own words.
+
+**Example: review every infrastructure PR.** Write an instruction "Review every new PR in the infra
+repos and tell me what needs me", name the infra project and run it every hour. HQ lists the open
+PRs through your [Forgejo or GitHub connector](#connectors), reads the ones it has not
+covered in that conversation yet and answers there.
 
 ### Stop, the runaway pause and Ask me before {#safeguards}
 

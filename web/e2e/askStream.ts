@@ -37,6 +37,9 @@ export interface FakeTurn {
   contact?: string;
   /** Files shared with the question (#1707): id, name, kind, size. */
   attachments?: Record<string, unknown>[];
+  /** #2726: a turn HQ started itself, and its instruction, revision and trigger. */
+  via?: "call" | "card" | "initiative";
+  initiative?: { instruction: string; revision: number; trigger: string };
 }
 
 export interface FakeConversation {
@@ -60,6 +63,9 @@ export interface FakeConversation {
   subagents?: Record<string, unknown>[];
   /** #2727: the batch report cards, as the server shapes them. */
   reports?: Record<string, unknown>[];
+  /** #2726: HQ started it from a standing instruction; titled by it. */
+  title?: string;
+  started_by_hq?: { instruction: string };
 }
 
 export interface FakeAsk {
@@ -80,11 +86,12 @@ function cidOf(n: number): string {
 function summary(c: FakeConversation) {
   return {
     id: c.id,
-    title: c.turns[0]?.question ?? "",
+    title: c.title ?? c.turns[0]?.question ?? "",
     created_at: c.created_at,
     updated_at: c.updated_at,
     unread: Boolean(c.unread),
     ...(c.channel ? { channel: c.channel } : {}),
+    ...(c.started_by_hq ? { started_by_hq: c.started_by_hq } : {}),
   };
 }
 

@@ -405,7 +405,9 @@ def test_only_hq_s_send_and_the_operator_s_tap_are_attended():
     DERIVES it from the message's author: only the operator's own message is attended, never a
     person's on a paired instance (#2594), so it sets no literal ``True``. `room_bots.py` (#2597),
     our bot in a room another instance hosts, does the same: attended only when THIS operator
-    wrote the message."""
+    wrote the message. HQ's own send (`ask_orchestrator._send_nudge`) DERIVES it as well: a turn
+    HQ started itself from a standing instruction (#2726) has nobody behind it, so it is not
+    attended."""
     import pathlib
     import re
 
@@ -415,7 +417,9 @@ def test_only_hq_s_send_and_the_operator_s_tap_are_attended():
         for p in src.rglob("*.py")
         if re.search(r"attended\s*=\s*True", p.read_text(encoding="utf-8"))
     )
-    assert setters == ["ask_orchestrator.py", "mission_structured.py"]
+    assert setters == ["mission_structured.py"]
+    hq_src = (src / "ask_orchestrator.py").read_text(encoding="utf-8")
+    assert re.findall(r"attended=[^,)\n]+", hq_src) == ['attended=turn.via != "initiative"']
     rooms_src = (src / "rooms.py").read_text(encoding="utf-8")
     assert re.search(r"attended=_operator_wrote\(did\)", rooms_src)
     owner_src = (src / "room_bots.py").read_text(encoding="utf-8")

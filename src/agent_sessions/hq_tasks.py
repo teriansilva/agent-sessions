@@ -83,6 +83,9 @@ def first_line(text: object) -> str:
 
 def _title(records: list[dict]) -> str:
     for r in records:
+        if r.get("type") == "conversation" and isinstance(r.get("initiative"), dict):
+            # Started by HQ (#2726): its instruction's name, never the server's note.
+            return " ".join(str(r.get("title") or "").split())[: ask_store.LIST_TITLE_MAX]
         if r.get("type") == "user" and isinstance(r.get("text"), str):
             return " ".join(r["text"].split())[: ask_store.LIST_TITLE_MAX]
     return ""
@@ -120,6 +123,9 @@ def notify_unseen(cid: str, turn_id: str | None = None) -> list[dict]:
     due = unseen(views, _seen_at(cid), time.time())
     if turn_id is not None:
         due = [v for v in due if v["turn_id"] == turn_id]
+    # A turn HQ started itself (#2726, I6) is reported by the daily digest, not one row each; only
+    # one that ends waiting on the Commander's answer gets its own.
+    due = [v for v in due if v.get("via") != "initiative" or outcome(v) == "question"]
     written = []
     for v in due:
         try:
@@ -250,7 +256,8 @@ def _task_row(cid: str, title: str, v: dict) -> dict:
         "state": state,
         # The server's continuation after a card (`via: "card"`) is not the Commander's
         # question: its text is the server's note and is never listed.
-        "question": "" if v.get("via") == "card" else first_line(v.get("question")),
+        # A turn HQ started itself (#2726) answers the server's note too: never listed.
+        "question": "" if v.get("via") in ("card", "initiative") else first_line(v.get("question")),
         "via": v.get("via"),
         # #2475: the Commander asked for a step's card; not a continuation after a confirm.
         **({"create_card": True} if v.get("create_card") else {}),

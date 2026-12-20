@@ -14,19 +14,23 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 
 import pytest
 
-from agent_sessions import asgi_call, hq_initiative
+from agent_sessions import asgi_call, hq_identity, hq_initiative
 from test_ask_operations import _project, live  # noqa: F401 — fixtures are used by name
 from test_ask_sessions import Live
 from test_hq_authority import _operator
 
 
 @pytest.fixture
-def pw():
+def pw(monkeypatch):
+    """The live password holder `hq_identity` reads (#2739), bound for this test only."""
     box = {"hash": "pbkdf2_sha256$1$aa$bb"}
-    hq_initiative.bind_password(lambda: box["hash"], "k" * 32)
+    cfg = SimpleNamespace(secret_key="k" * 32, password_hash=box["hash"])
+    monkeypatch.setitem(hq_identity._AUTH, "cfg", cfg)
+    monkeypatch.setitem(hq_identity._AUTH, "password", box)
     return box
 
 
@@ -104,7 +108,7 @@ def test_the_switch_records_consent_and_a_password_change_voids_it(pw):
 
 
 def test_unbound_password_means_no_consent(pw):
-    hq_initiative.bind_password(lambda: (_ for _ in ()).throw(OSError()), "k" * 32)
+    pw["hash"] = None  # unreadable: `hq_identity.fingerprint` is ""
     with pytest.raises(hq_initiative.InitiativeError) as e:
         hq_initiative.update_settings({"revision": 0, "enabled": True})
     assert e.value.status == 503 and hq_initiative.view()["state"] == "off"

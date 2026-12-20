@@ -298,7 +298,7 @@ function Editor({
           </div>
         )}
         <span className={styles.fieldNote}>
-          Up to {limits.projects}. HQ acts only inside these; anything else stays a card.
+          Up to {limits.projects}. What HQ watches; with stricter rules on, it acts only inside these.
         </span>
       </fieldset>
       <label className={styles.initiativeChip} data-on={draft.paused || undefined}>
@@ -451,8 +451,7 @@ export function HqInitiativeSettings() {
         <>
           {state.runs === false && (
             <p className={styles.authorityLater} data-testid="hq-initiative-later">
-              HQ doesn&rsquo;t start turns on its own in this version yet; a later update adds it.
-              What you set here is kept.
+              HQ doesn&rsquo;t start turns on its own in this version. What you set here is kept.
             </p>
           )}
           <label

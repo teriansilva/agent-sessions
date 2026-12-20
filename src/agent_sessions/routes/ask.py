@@ -238,7 +238,13 @@ def _subagents(cid: str, records: list[dict]) -> list[dict]:
 
 def _conversation_body(cid: str, records: list[dict], cards: tuple | None = None) -> dict:
     title = ""
+    started: dict | None = None
     for r in records:
+        if r.get("type") == "conversation" and isinstance(r.get("initiative"), dict):
+            # Started by HQ (#2726): titled by its instruction, never by the server's note.
+            started = {"instruction": str(r["initiative"].get("instruction") or "")}
+            title = " ".join(str(r.get("title") or "").split())[: ask_store.LIST_TITLE_MAX]
+            break
         if r.get("type") == "user" and isinstance(r.get("text"), str):
             title = " ".join(r["text"].split())[: ask_store.LIST_TITLE_MAX]
             break
@@ -264,6 +270,7 @@ def _conversation_body(cid: str, records: list[dict], cards: tuple | None = None
         "title": title,
         # HQ's chat in the Commander's messenger (#2739): which one, else absent.
         **({"channel": channel} if channel in ask_store.CHANNELS else {}),
+        **({"started_by_hq": started} if started is not None else {}),
         # A turn running here carries the server's live step totals (#2076), not the store's;
         # the card states were read before the records (#1950, `cards`).
         "turns": ask_orchestrator.with_running(

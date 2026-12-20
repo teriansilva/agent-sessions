@@ -663,6 +663,14 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
             native_runtime.start_reconciliation()
         # Ask's follower (#1443 Phase 4): deterministic, no model call, no notification.
         ask_follow_task = asyncio.create_task(ask_follow.run(registry))
+        # HQ on its own (#2726): the trigger loop of the Commander's standing instructions. It
+        # does nothing while the switch is off (the default).
+        # Env kill-switch AGENT_SESSIONS_HQ_INITIATIVE_LOOP=0.
+        from . import hq_initiative_turns
+
+        initiative_task = asyncio.create_task(
+            hq_initiative_turns.Loop(app=_app, registry=registry).run()
+        )
         # HQ's tasks (#2103): a turn the last process left queued reads "not started", and a
         # settled answer nobody saw whose bell row was never written gets it now. Once, at start.
         hq_tasks_task = asyncio.create_task(hq_tasks.reconcile())
@@ -702,6 +710,10 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
             # A call in progress ends first (#1397): its worker is a child process of this one.
             with contextlib.suppress(Exception):
                 await voice_calls.REGISTRY.end_all("server_stopping")
+            # HQ on its own (#2726) starts nothing more before Ask's turns drain.
+            initiative_task.cancel()
+            with contextlib.suppress(BaseException):
+                await initiative_task
             # …and Ask's (#1443), for the same reason: a turn whose reader left has no request.
             with contextlib.suppress(Exception):
                 await ask_orchestrator.drain_turns()
@@ -1021,11 +1033,9 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # HQ's backstops (#2740): Stop, the runaway pause and the Ask me before list. Every write
     # refuses HQ's own in-process calls.
     hq_safeguards_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
-    # HQ on its own (#2726): standing instructions, the switch and its Authority row. The live
-    # password hash is the consent's binding (I7): a change voids the switch's consent.
-    hq_initiative_routes.register(
-        app, logged_in=_logged_in, csrf_guard=_csrf_guard, secret_key=cfg.secret_key, password=_pw
-    )
+    # HQ on its own (#2726): standing instructions, the switch and its Authority row. Its consent
+    # is bound to the live password hash through `hq_identity` (I7): a change voids it.
+    hq_initiative_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     clusters_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     # Calling HQ (#1397): speech endpoints, the call admission and the call socket. A call is an
     # HQ conversation spoken aloud, so it gets the same registry snapshot HQ turns get.

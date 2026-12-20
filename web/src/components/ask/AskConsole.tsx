@@ -87,6 +87,7 @@ import type {
   AskAttachment,
   AskBatchReport,
   AskConversationTurn,
+  AskInitiativeRef,
   AskFollow,
   AskOperationDecision,
   AskCommandDecision,
@@ -230,6 +231,9 @@ export interface AskTurn {
   from?: "telegram" | "matrix" | null;
   /** #2475: the step whose card the Commander asked for, when that began this turn. */
   createCard?: string | null;
+  /** #2726: HQ started this turn itself from a standing instruction; its question is the
+   *  server's note, so it renders as a slim line naming the trigger, never a "You" bubble. */
+  startedBy?: AskInitiativeRef | null;
   /** #2103: it waits behind the running turn (`queued`), or never ran (`withdrawn`, `not_started`).
    *  Absent or null for a turn that runs or ran. */
   queue?: AskQueueState;
@@ -237,6 +241,14 @@ export interface AskTurn {
    *  through: a question that is still queued or running acknowledges nothing. */
   settledAt?: number | null;
 }
+
+/** Why HQ started a turn itself (#2726), in fixed words. */
+const STARTED_BY: Record<string, string> = {
+  schedule: "on its schedule",
+  session_finished: "a session finished",
+  session_needs_you: "a session needs you",
+  notification: "a notification",
+};
 
 /** How often a turn this page is not streaming is read again until it settles. */
 const POLL_MS = 2000;
@@ -301,6 +313,7 @@ function fromServer(t: AskConversationTurn): AskTurn {
     continuation: t.via === "card",
     from: messengerOf(t.via),
     createCard: t.create_card ?? null,
+    startedBy: t.via === "initiative" ? (t.initiative ?? null) : null,
     queue: queueStateOf(t.status),
     settledAt: typeof t.settled_at === "number" ? t.settled_at : null,
   };
@@ -556,6 +569,8 @@ export function AskConsole({
   // #2398: the subagents' live states, ONE poller for every group in this conversation.
   const liveSubagents = useLiveSubagents(cid, subagents);
   const [title, setTitle] = useState("");
+  /** #2726: HQ started this conversation itself from a standing instruction. */
+  const [startedByHq, setStartedByHq] = useState(false);
   const conversations = useAskConversations();
   // The latest callback, read when the change happens (never a stale closure in a flight).
   const changeRef = useRef(onConversationChange);
@@ -687,6 +702,7 @@ export function AskConsole({
       markLoaded(id);
       ensureCid.current = Promise.resolve(id); // uploads go to the conversation on screen
       setTitle(c.title ?? "");
+      setStartedByHq(Boolean(c.started_by_hq));
       setTurns((prev) => merge((c.turns ?? []).map(fromServer), prev));
       // Unreadable this time (null): keep the lists last read.
       if (Array.isArray(c.step_lists)) setStepLists(c.step_lists);
@@ -774,6 +790,7 @@ export function AskConsole({
       // earlier read — A may have gained a pending turn meanwhile.
       setHydrated(null);
       setTitle("");
+      setStartedByHq(false);
       setTurns((prev) => (initial ? prev.filter((t) => t.pending && !t.error) : []));
       setUpdates([]);
       setReports([]);
@@ -826,6 +843,7 @@ export function AskConsole({
     setCid(null);
     setThread((n) => n + 1);
     setTitle("");
+    setStartedByHq(false);
     setTurns([]);
     setUpdates([]);
     setReports([]);
@@ -2127,6 +2145,16 @@ export function AskConsole({
             {title || turns[0]?.question || "New conversation"}
           </span>
         )}
+        {startedByHq && cid !== null ? (
+          <Link
+            className={a.startedTag}
+            to={settingsPath("ai-hq", "hq-initiative-h")}
+            title="Started by HQ from a standing instruction. Open the instructions"
+            data-testid="ask-started-tag"
+          >
+            Started by HQ
+          </Link>
+        ) : null}
         {/* Calling HQ (#1397): a call from here continues THIS conversation by voice. */}
         <CallButton variant="icon" testId="ask-call" conversationId={cid} beforeStart={leaveDrawerForCall} />
         <button
@@ -2249,7 +2277,18 @@ export function AskConsole({
           >
             {turns.map((t) => (
               <div key={t.id} data-testid="ask-turn">
-                {t.continuation ? (
+                {t.startedBy !== undefined && t.startedBy !== null ? (
+                  /* A turn HQ started itself (#2726): the server's note, never the Commander's
+                     words — the trigger in fixed copy, and the instruction it ran on. */
+                  <div className={a.continuation} data-testid="ask-started-by-hq">
+                    <span aria-hidden="true">↻</span>
+                    <b>Started by HQ</b>
+                    <span>
+                      · {STARTED_BY[t.startedBy.trigger] ?? "on its instruction"} · revision{" "}
+                      {t.startedBy.revision}
+                    </span>
+                  </div>
+                ) : t.continuation ? (
                   /* HQ continuing after a confirmed card (#1950): the server's note, never the
                      Commander's words — a slim line in fixed copy, never a "You" bubble. */
                   <div className={a.continuation} data-testid="ask-continuation">
