@@ -4,6 +4,9 @@
  *  nothing); a node says the word its row says; one step draws no flow and offers no button; a
  *  tap goes to the row and does nothing else.
  */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -336,4 +339,83 @@ test("tapping a node focuses its row and sends nothing", async () => {
     expect(document.activeElement).toBe(screen.getByTestId("step-o1.review")),
   );
   expect(vi.mocked(api.missionSteps)).toHaveBeenCalledTimes(1);
+});
+
+/** The server's caps, read from where it states them: a procedure's steps
+ *  (`playbooks/schema.py`, which `validate.flow_document` holds every plan procedure to) and a
+ *  plan's objectives (`mission_plan_document.py`). One objective applies one procedure. */
+function serverCap(file: string, name: string): number {
+  const src = readFileSync(
+    resolve(process.cwd(), "..", "src", "agent_sessions", file),
+    "utf8",
+  );
+  const m = new RegExp(`^${name} = (\\d+)$`, "m").exec(src);
+  if (!m) throw new Error(`${name} is not stated in ${file}`);
+  return Number(m[1]);
+}
+
+test("the largest plan the server allows is laid out inside its CPU budget", () => {
+  // #2795's budget for what the flow adds to the mission page, with the page's requests pinned
+  // in `e2e/mission-flow.spec.ts`: one layout pass (`flowKey` + `flowLayout`, what a poll that
+  // changes the plan costs) of the largest plan stays under 100 ms of CPU at p95. Measured when
+  // this was written: 21 to 23 ms of process CPU and 11 to 12 ms of wall clock at p95 (the
+  // process's CPU counts the collector's and the compiler's threads too, so it reads above the
+  // wall clock), which leaves the bound more than four times the measurement. The method is
+  // `tests/test_automation_blocks.py`'s (#2653): CPU time is gated, wall clock is printed only
+  // (it moves with the host's load), and CPU moves with it too on a shared runner, so the budget
+  // is met when one of up to three rounds of 40 meets it; a real regression misses it in all.
+  const maxSteps = serverCap("playbooks/schema.py", "MAX_STEPS");
+  const maxObjectives = serverCap("mission_plan_document.py", "MAX_OBJECTIVES");
+  expect([maxSteps, maxObjectives]).toEqual([30, 20]);
+  // The costliest shape for the level pass: every step comes after all the earlier ones, and
+  // the read lists them last first, so each pass over an objective settles one step. Every step
+  // but the first carries a rework rule.
+  const steps: MissionStep[] = [];
+  const objectives = [];
+  for (let o = 1; o <= maxObjectives; o++) {
+    objectives.push({ id: `o${o}`, title: `Objective ${o}`, after: o > 1 ? [`o${o - 1}`] : [] });
+    for (let i = maxSteps - 1; i >= 0; i--)
+      steps.push(
+        step(
+          `o${o}.s${i}`,
+          Array.from({ length: i }, (_, j) => `o${o}.s${j}`),
+          i ? { rework_edge: { to: `o${o}.s0`, when: `o${o}.ok`, max_rounds: 3 } } : {},
+        ),
+      );
+  }
+  expect(steps).toHaveLength(maxSteps * maxObjectives);
+
+  const BUDGET_MS = 100;
+  const p95 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.ceil(xs.length * 0.95) - 1];
+  const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+  let layout: ReturnType<typeof flowLayout> = [];
+  for (let warm = 0; warm < 5; warm++) layout = flowLayout(steps, objectives);
+  const rounds: number[] = [];
+  for (let round = 0; round < 3; round++) {
+    const cpu: number[] = [];
+    const wall: number[] = [];
+    for (let i = 0; i < 40; i++) {
+      const c0 = process.cpuUsage();
+      const w0 = performance.now();
+      flowKey(steps, objectives);
+      layout = flowLayout(steps, objectives);
+      wall.push(performance.now() - w0);
+      const c = process.cpuUsage(c0);
+      cpu.push((c.user + c.system) / 1000);
+    }
+    rounds.push(p95(cpu));
+    console.log(
+      `flow layout, ${steps.length} steps: p95 = ${p95(cpu).toFixed(2)} ms CPU, ${p95(wall).toFixed(2)} ms wall` +
+        ` (median ${median(cpu).toFixed(2)} / ${median(wall).toFixed(2)})`,
+    );
+    if (p95(cpu) < BUDGET_MS) break;
+  }
+  // What was measured is the whole layout: every objective, a level per step, a rule per rework.
+  expect(layout).toHaveLength(maxObjectives);
+  expect(layout.every((o) => o.levels.length === maxSteps && o.rules.length === maxSteps - 1)).toBe(true);
+  expect(layout[0].levels[0]).toEqual(["o1.s0"]);
+  expect(
+    Math.min(...rounds),
+    `p95 per round ${rounds.map((r) => r.toFixed(1))} ms`,
+  ).toBeLessThan(BUDGET_MS);
 });

@@ -524,6 +524,65 @@ const LIB_LISTING = {
   sequence: 418, digest: "7c1e" + "0".repeat(56) + "a90b", expires_at: 1795000000, error: null,
 };
 
+/** The mission's flow (#2795): a steps read for the running board, in the shape `GET
+ *  /api/missions/{id}/steps` answers (types/missionSteps.ts). The shared mock answers an empty
+ *  board, so these captures bring their own. */
+const FLOW_STEPS_PATH = "/api/missions/" + M1.split("m=")[1] + "/steps";
+const FLOW_CWD = "/home/commander/code/orbital-api";
+const flowRun = (step_id, state, o = {}) => ({
+  step_id, episode: 1, revision: 4, state, session_key: SAPI.split("/").slice(2).join(":"), engine: "claude-api",
+  model: "sonnet", effort: null, use_kind: "primary", alternate_index: null, use_reason: "", project_id: "p-orbital",
+  cwd: FLOW_CWD, authority: "operator", detail: null, created_at: RAIL_NOW - 900, updated_at: RAIL_NOW - 60,
+  ended_at: null, specialist: { id: "reviewer", version: 3 }, ...o,
+});
+const flowStep = (id, title, after, o = {}) => ({
+  id, title, actor: "agent", objective: id.split(".")[0], after, derived: "waiting",
+  assignment: { specialist: { id: "reviewer", version: 3 }, override: null, reason: "fits", alternates: [], notes: [] },
+  cwd: FLOW_CWD, can_start: false, why_not: "waiting for an earlier step", rework_edge: null, runs: [], ...o,
+});
+const flowBoard = (steps, o = {}) => ({
+  mission_id: M1.split("m=")[1], mission_state: "running", revision: 4, concurrency: { open: 1, cap: 2 }, budget: null, steps, ...o,
+});
+/** A running mission: a branch, the review in its second rework round (the dashed rule back to
+ *  the limiter), a step held for the operator, and the operator's own step last. */
+const FLOW_RUNNING = flowBoard([
+  flowStep("o1.limiter", "Build the rate limiter", [], { derived: "done", why_not: null, runs: [flowRun("o1.limiter", "done", { episode: 2, ended_at: RAIL_NOW - 600 })] }),
+  flowStep("o1.loadtest", "Write the load test", ["o1.limiter"], { derived: "done", why_not: null }),
+  flowStep("o1.docs", "Document the limits", ["o1.limiter"], {
+    derived: "ready", why_not: null, held: true, hold_text: "Ready, and waiting for you: you asked to be asked before it starts.",
+  }),
+  flowStep("o1.review", "Review", ["o1.loadtest", "o1.docs"], {
+    derived: "ready", why_not: "already running", runs: [flowRun("o1.review", "running", { episode: 2 })],
+    rework: { round: 2, max_rounds: 3, exhausted: false, text: "rework 2 of 3" },
+    rework_edge: { to: "o1.limiter", when: "o1.review_ok", max_rounds: 3 },
+  }),
+  flowStep("o1.merge", "Merge it", ["o1.review"], { actor: "operator", assignment: null, cwd: null, why_not: "the operator's step" }),
+]);
+/** Two objectives, the second after the first: a held step and a waiting one, and a review that
+ *  failed with its rework rounds used up. */
+const FLOW_OBJECTIVES = flowBoard(
+  [
+    flowStep("o1.plan", "Plan", [], { derived: "done", why_not: null }),
+    flowStep("o1.build", "Build", ["o1.plan"], {
+      derived: "ready", why_not: null, held: true, hold_text: "Ready, and waiting for you: you asked to be asked before it starts.",
+    }),
+    flowStep("o1.check", "Check", ["o1.build"]),
+    flowStep("o2.draft", "Draft", [], { derived: "done", why_not: null }),
+    flowStep("o2.review", "Review", ["o2.draft"], {
+      derived: "ready", why_not: null,
+      runs: [flowRun("o2.review", "failed", { episode: 4, session_key: null, detail: "the session ended without its evidence" })],
+      rework: { round: 3, max_rounds: 3, exhausted: true, text: "rework used up: 3 of 3" },
+      rework_edge: { to: "o2.draft", when: "o2.review_ok", max_rounds: 3 },
+    }),
+  ],
+  {
+    concurrency: { open: 0, cap: 2 },
+    objectives: [
+      { id: "o1", title: "Build the thing", after: [] },
+      { id: "o2", title: "Write it up", after: ["o1"] },
+    ],
+  },
+);
 export const SWEEP = [
   // The primitives gallery (Phase 2): one capture per section, plus the whole page.
   { id: "gallery:all", path: "/__nightjar", ready: "nightjar-gallery", fullPage: true },
@@ -2138,6 +2197,22 @@ export const SWEEP = [
     open: [{ testId: "composer-input", fill: "Which objective is furthest from done?" }, { testId: "composer-send" }],
     present: "[data-testid='turn-pending']",
   },
+  // The mission's flow (#2795): the running board alone, with the picture of its plan above the
+  // rows. A running mission (a branch, the rework rule's dashed line and its round, a held step),
+  // and two objectives with a failed review whose rounds are used up. On a phone the flow runs top
+  // to bottom; the page is made tall first so the whole card is in the shot.
+  ...[
+    ["mission:flow", FLOW_RUNNING],
+    ["mission:flow-objectives", FLOW_OBJECTIVES],
+  ].map(([id, board]) => ({
+    id,
+    path: M1,
+    api: { [FLOW_STEPS_PATH]: board },
+    height: 2000,
+    openPhone: [{ viewport: [390, 2600] }],
+    present: "[data-testid='mission-flow'] [data-testid='flow-rule']",
+    section: "mission-steps",
+  })),
   // ---- /PR4a console ----
   // ---- PR5a outside ---- (#1596, Phase 12: the pages outside the SPA)
   // The server's own pages (sign-in, TOTP, password, device link, the share placeholder) are

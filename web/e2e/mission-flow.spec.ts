@@ -7,6 +7,7 @@
  *  shape of mission-steps.spec.ts.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { automation } from "./automations";
 import { contrast } from "./measure";
 import {
   MISSION,
@@ -208,7 +209,8 @@ async function stub(
   return writes;
 }
 
-async function open(page: Page) {
+/** The mission's page, up to its title. The board follows once the steps read answers. */
+async function openMission(page: Page) {
   await page.goto("/mission");
   await openMissionRail(page);
   await page
@@ -217,6 +219,10 @@ async function open(page: Page) {
     .first()
     .click();
   await expect(page.getByTestId("console-title")).toHaveText(TITLE);
+}
+
+async function open(page: Page) {
+  await openMission(page);
   const board = page.getByTestId("mission-steps");
   await expect(board).toBeVisible();
   return board;
@@ -431,4 +437,169 @@ test("one step: no flow and no button", async ({ page }) => {
   await expect(board.getByTestId("step-o1.only")).toBeVisible();
   await expect(board.getByTestId("mission-flow")).toHaveCount(0);
   await expect(board.getByTestId("flow-toggle")).toHaveCount(0);
+});
+
+// The flow's request budget (#2795). The issue proposed a wall-clock "page to usable" bound; on
+// shared runners that measures the runner, so the budget is stated as what the page ASKS for,
+// which does not move with load: the flow is on screen after exactly one steps read, and showing
+// it asks for nothing. The layout's own cost is bounded in `MissionFlow.test.tsx`.
+test("the flow is drawn from one steps read and asks for nothing more", async ({
+  page,
+}) => {
+  // Timers belong to the test (installed before navigation, as sidebar-continuity.spec.ts does),
+  // so no poll of the page can fall inside the measured window.
+  await page.clock.install();
+  await stub(page, RUNNING);
+  // Hold the steps read: registered last, so it is asked first, and falls back to `stub`'s answer.
+  let reads = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**/api/missions/${ID}/steps`, async (r) => {
+    reads += 1;
+    await held;
+    return r.fallback();
+  });
+  const started: string[] = [];
+  let last = Date.now();
+  page.on("request", (r) => {
+    last = Date.now();
+    started.push(`${r.method()} ${new URL(r.url()).pathname}`);
+  });
+
+  await openMission(page);
+  await expect.poll(() => reads).toBe(1);
+  const board = page.getByTestId("mission-steps");
+  const flow = board.getByTestId("mission-flow");
+  await expect(board).toHaveCount(0); // no read yet: no board, no flow
+
+  // Stop the page's timers, then let what is already under way finish: every other read of the
+  // page has answered once nothing new has started for a second.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await expect
+    .poll(() => Date.now() - last, { timeout: 20_000 })
+    .toBeGreaterThan(1000);
+  expect(reads).toBe(1);
+
+  // The one steps read answers. From here to the flow on screen, the page starts no request.
+  const before = started.length;
+  release();
+  await expect(flow).toBeVisible();
+  await expect(flow.locator("[data-testid^='flow-node-']")).toHaveCount(
+    RUNNING.length,
+  );
+  await expect(flow.getByTestId("flow-rule")).toBeVisible();
+  await expect(board.getByTestId("step-o1.review")).toBeVisible();
+  expect(started.slice(before)).toEqual([]);
+  expect(reads).toBe(1);
+
+  // The count is live: the board's next poll (5 s while a run is open) is a second steps read,
+  // seen by the same listener, and the flow stays where it is.
+  await page.clock.fastForward(5001);
+  await expect.poll(() => reads).toBe(2);
+  expect(started.slice(before)).toContain(`GET /api/missions/${ID}/steps`);
+  await expect(flow).toBeVisible();
+});
+
+/** The page-to-usable budget the issue asked for (#2795), as `rooms-load.spec.ts` gates its paint
+ *  lag (#2547): desktop only, the p95 of several openings, against the same generous bound. The
+ *  workload is the issue's: 100 automations and 20 active missions on the instance. Measured
+ *  twice, because the budget holds "with or without the flow": a mission whose procedure draws
+ *  a flow, and one whose single step draws none. On the stubbed fixture this is the page's own
+ *  work: the rail of 20, the route change, one steps read, the board (and the flow) drawn. */
+const MAX_P95_USABLE_MS = 2_500;
+const OPENINGS = 8;
+const ACTIVE_MISSIONS = 20;
+const AUTOMATIONS = 100;
+
+/** The populated instance, registered after `stub` so these list reads win. */
+async function populate(page: Page) {
+  const rows = [
+    missionRow({ id: ID, title: TITLE, state: "running" }),
+    ...Array.from({ length: ACTIVE_MISSIONS - 1 }, (_, i) =>
+      missionRow({
+        id: `msn_${String(i + 1).padStart(32, "0")}`,
+        title: `Other running mission ${i + 1}`,
+        state: "running",
+      }),
+    ),
+  ];
+  await page.route(/\/api\/missions(\?.*)?$/, (r) =>
+    r.fulfill({ json: missionList(rows) }),
+  );
+  await page.route(/\/api\/automations(\?.*)?$/, (r) =>
+    r.fulfill({
+      json: {
+        automations: Array.from({ length: AUTOMATIONS }, (_, i) =>
+          automation({ id: `a${i + 1}`, name: `Automation ${i + 1}` }),
+        ),
+        loop: { enabled: true },
+      },
+    }),
+  );
+}
+
+async function openings(page: Page, usable: () => Promise<void>) {
+  const took: number[] = [];
+  for (let n = 0; n < OPENINGS; n++) {
+    await page.goto("/mission");
+    await openMissionRail(page);
+    await expect(page.getByTestId("rail-mission")).toHaveCount(ACTIVE_MISSIONS);
+    const item = page.getByTestId("rail-mission").filter({ hasText: TITLE }).first();
+    const from = Date.now();
+    await item.click();
+    await usable();
+    took.push(Date.now() - from);
+  }
+  const sorted = [...took].sort((a, b) => a - b);
+  const at = (q: number) => sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)];
+  return { p50: at(0.5), p95: at(0.95), max: sorted[sorted.length - 1] };
+}
+
+test("opening a mission is usable inside the budget, with and without the flow", async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== "desktop",
+    "the budget is gated once, on the desktop project, as rooms-load does",
+  );
+  test.slow();
+  const board = page.getByTestId("mission-steps");
+
+  // With the flow: the board's rows are there, the flow and its rule are drawn.
+  await stub(page, RUNNING);
+  await populate(page);
+  const withFlow = await openings(page, async () => {
+    await expect(board.getByTestId(`step-${RUNNING[0].id}`)).toBeVisible();
+    await expect(board.getByTestId("mission-flow").getByTestId("flow-rule").first()).toBeVisible();
+  });
+
+  // Without it: a one-step procedure draws no flow; the board alone is the page.
+  await page.route(`**/api/missions/${ID}/steps`, (r) =>
+    r.fulfill({
+      json: {
+        mission_id: ID,
+        mission_state: "running",
+        revision: 4,
+        concurrency: { open: 1, cap: 2 },
+        budget: null,
+        steps: [step("o1.only", "Do the thing", [], { derived: "ready", why_not: null })],
+      },
+    }),
+  );
+  const without = await openings(page, async () => {
+    await expect(board.getByTestId("step-o1.only")).toBeVisible();
+  });
+  await expect(board.getByTestId("mission-flow")).toHaveCount(0);
+
+  const report = {
+    workload: { active_missions: ACTIVE_MISSIONS, automations: AUTOMATIONS },
+    usable_ms: { with_flow: withFlow, without_flow: without },
+  };
+  console.log(`mission-flow ${JSON.stringify(report)}`);
+  await info.attach("mission-flow-usable.json", {
+    body: JSON.stringify(report, null, 2),
+    contentType: "application/json",
+  });
+  expect(withFlow.p95).toBeLessThanOrEqual(MAX_P95_USABLE_MS);
+  expect(without.p95).toBeLessThanOrEqual(MAX_P95_USABLE_MS);
 });
