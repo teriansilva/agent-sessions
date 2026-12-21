@@ -28,6 +28,18 @@ can differ. A device with no choice of its own starts from the last one saved an
   install whose wording style is **Neutral** (Settings → Brand → Wording), HQ's contacts address
   you by this name instead of "Commander"; without one they use no form of address at all.
 
+### Brand · `brand`
+
+White-label edition only. **Wording** sets how the app and HQ talk, in every language: **BattleLab**
+(Commander, Generals, deck) or **Neutral** (your display name, contacts, workspace). Only words
+change: every screen, action and rule stays the same, and HQ, Missions, Map and Sessions keep
+their names. In the neutral style the app greets you by your display name (Profile above), or
+without a name ("Welcome back."). The choice applies to everyone who signs in as soon as you save,
+and the "Make it yours" wizard's Wording step sets the same thing. What you wrote yourself (an
+edited prompt, a contact's personality) keeps its words. Some screens still use the BattleLab words
+in the neutral style while their text is being prepared for it; the term table is
+`docs/wording.md` in the source.
+
 ### Session defaults · `session-defaults`
 
 - **Compose box** — whether the compose bar starts **Auto** (open on touch, collapsed on desktop),

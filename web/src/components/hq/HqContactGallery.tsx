@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 
 import { useConfigReload } from "../../app/config";
+import { useT } from "../../lib/i18n/useT";
 import { onRadioGroupKeyDown, rovingTabIndex } from "../../lib/radioArrows";
 import { contactForDay, type HqChoice, type HqRoster } from "./contacts";
 import { HqPlaceholder, HqPortrait } from "./HqPortrait";
@@ -38,6 +39,7 @@ export function HqContactGallery({
 }) {
   const { choice: stored, roster, ready } = useHqContact();
   const reload = useConfigReload();
+  const t = useT();
   const today = contactForDay(useContactDay(), roster);
   // The pick in flight lives in the app-wide store (`hqChoiceStore`), so it outlives this gallery:
   // the latest pick shows at once, then what the server accepted, then the config (Hermes on #1535).
@@ -65,9 +67,8 @@ export function HqContactGallery({
       </h3>
       <p className={hintClass}>
         {roster.generals && roster.contacts.every((c) => c.builtin)
-          ? "The General at the top of the HQ panel and on the dashboard."
-          : "The contact at the top of the HQ panel and on the dashboard."}{" "}
-        Your choice follows you to every device.
+          ? t("hq.gallery.hintGenerals")
+          : t("hq.gallery.hintContacts")}
       </p>
       {ready && roster.chosenRemoved && choice === "off" ? (
         <p className={hintClass} data-testid="hq-contact-removed">

@@ -42,12 +42,18 @@ const SetupBrandStep = lazyWithReload(() => import("../components/brand/SetupBra
 const publicAsset = (path: string): string =>
   `${import.meta.env.BASE_URL}${path.replace(/^\/+/, "")}`;
 
-/** In the UI language: built at render from `useT()`'s `t`. */
-function slides(t: (id: string) => string): { img: string; title: string; body: string }[] {
+/** In the UI language: built at render from `useT()`'s `t`. `name` is the operator's display name,
+ *  which the neutral wording greets them by (#2551 W4). */
+function slides(
+  t: (id: string, values?: Record<string, unknown>) => string,
+  name: string | null,
+): { img: string; title: string; body: string }[] {
   return [
     {
       img: publicAsset("onboarding/dashboard.webp"),
-      title: t("onboarding.slide.dashboard.title"),
+      title: name
+        ? t("onboarding.slide.dashboard.title", { name })
+        : t("onboarding.slide.dashboard.titleNoName"),
       body: t("onboarding.slide.dashboard.body"),
     },
     {
@@ -112,7 +118,7 @@ function Slideshow({
   onWhatsNew?: () => void;
 }) {
   const t = useT();
-  const deck = slides(t);
+  const deck = slides(t, useConfig()?.operator_name || null);
   const show = useSlideshow(deck.length);
   const s = deck[show.index];
   const whatsNew = onWhatsNew ? whatsNewLabel() : null;

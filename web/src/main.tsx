@@ -10,6 +10,8 @@ import { HandoffStub } from "./components/links/HandoffStub";
 import { isStandalone, peekBootEntry } from "./lib/bootEntry";
 import { offerLink } from "./lib/linkHandoff";
 import { bootLanguage } from "./lib/i18n/boot";
+import { setNeutralWording } from "./lib/i18n/translate";
+import { bootWording } from "./app/brand";
 
 // Re-apply the device-cached theme, accent and motion mode in case the inline pre-paint script in
 // index.html was stripped (e.g. a strict CSP). No-op when it already ran (same values).
@@ -24,6 +26,8 @@ void initSWUpdates();
 // The UI language (#2614): `<html lang>` from the device cache, and a cached non-English language
 // loaded before the first render (bounded), so the app doesn't paint in English first.
 const languageReady = bootLanguage();
+// The brand's wording style (#2551 W4), from the page or this device's last brand, before paint.
+setNeutralWording(bootWording());
 
 const root = createRoot(document.getElementById("root")!);
 const paintApp = () =>

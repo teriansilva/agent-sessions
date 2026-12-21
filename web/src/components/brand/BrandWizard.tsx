@@ -1,13 +1,13 @@
 /** "Make it yours" (#2636, #2551 W5): the white-label edition's tour of everything it can make its
  *  own, shown once on the first load of a white-label install and replayable from the operator menu.
  *
- *  It has no state or routes of its own. Name & logo and Colours save through Settings → Brand's
- *  route when Next is pressed (a refusal keeps the draft and stays on the step); HQ contacts IS the
- *  Settings editor, which saves each change itself. Wording and Language describe what is coming
- *  and write nothing. A managed pack turns the brand steps into read-only guidance. Every way out
+ *  It has no state or routes of its own. Name & logo, Colours and Wording (#2662) save through
+ *  Settings → Brand's route when Next is pressed (a refusal keeps the draft and stays on the step);
+ *  HQ contacts IS the Settings editor, which saves each change itself. Language describes what is
+ *  coming and writes nothing. A managed pack turns the brand steps into read-only guidance. Every way out
  *  (Later, ×, Escape, Done, a link into Settings) is the caller's `onClose`, which acknowledges.
  *  Lazy: only a due or replayed wizard loads this chunk. */
-import { ArrowLeft, ArrowRight, Check, Languages, PenLine } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Languages } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -23,7 +23,10 @@ import {
   BrandReadOnly,
   BrandSaveNote,
 } from "./BrandQuick";
-import { COLOUR_FIELDS, NAME_LOGO_FIELDS, useBrandDraft } from "./useBrandDraft";
+import { COLOUR_FIELDS, NAME_LOGO_FIELDS, WORDING_FIELDS, useBrandDraft, type BrandView } from "./useBrandDraft";
+import { WordingStylePicker } from "./WordingStyle";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import w from "./BrandWizard.module.css";
 
 const STEPS = ["welcome", "name", "colours", "contacts", "wording", "language", "done"] as const;
@@ -37,6 +40,9 @@ const LABEL: Record<WizardStep, string> = {
   language: "Language",
   done: "Done",
 };
+/** The brand draft's part a brand step saves and skips (#2551 W4: the wording is its own). */
+const viewOf = (step: WizardStep): BrandView =>
+  step === "colours" ? "colours" : step === "wording" ? "wording" : "name";
 /** What a step ended as, for the Done summary. */
 type Outcome = "saved" | "unchanged" | "skipped" | "visited" | "managed";
 const OUTCOME: Record<Outcome, string> = {
@@ -50,6 +56,7 @@ const OUTCOME: Record<Outcome, string> = {
 export default function BrandWizard({ onClose }: { onClose: () => void }) {
   const product = useBrand();
   const d = useBrandDraft();
+  const t = useT();
   const [step, setStep] = useState<WizardStep>("welcome");
   const [outcome, setOutcome] = useState<Partial<Record<WizardStep, Outcome>>>({});
   const idx = STEPS.indexOf(step);
@@ -64,7 +71,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
   /** Skip on a brand step: what was typed or picked on it is dropped, so a later Next on the other
    *  brand step never saves it. */
   const skipBrand = () => {
-    d.discard(step === "colours" ? "colours" : "name");
+    d.discard(viewOf(step));
     skip();
   };
 
@@ -83,7 +90,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
       next();
       return;
     }
-    const view = step === "colours" ? "colours" : "name";
+    const view = viewOf(step);
     const changed = d.dirtyIn(view);
     const r = await d.save(view);
     if (r === "saved") {
@@ -189,11 +196,11 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
                 <span className={w.path}>Settings → Brand</span>
               </li>
               <li>
-                <span>HQ contacts, with or without the Generals</span>
+                <span>{t("brand.wizard.whereContacts")}</span>
                 <span className={w.path}>Settings → HQ → Contacts</span>
               </li>
               <li>
-                <span>Wording: command style or neutral</span>
+                <span>{t("brand.wizard.whereWording")}</span>
                 <span className={w.path}>Settings → Brand → Wording</span>
               </li>
               <li>
@@ -218,7 +225,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
         )}
 
         {step === "name" && (
-          <Step title="Name & logo" desc="What the deck calls itself, and the logo in the top bar, the tab and shared links.">
+          <Step title="Name & logo" desc={t("brand.wizard.nameDesc")}>
             {d.editor && (d.ro ? <BrandReadOnly d={d} /> : <BrandNameLogo d={d} />)}
             <BrandSaveNote d={d} fields={NAME_LOGO_FIELDS} />
             {d.saveProblem && !d.ro && (
@@ -244,7 +251,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
         {step === "contacts" && (
           <Step
             title="HQ contacts"
-            desc="Who answers you in HQ. Keep the Generals, add your own, or both. Each change saves as you make it, as in Settings."
+            desc={t("brand.wizard.contactsDesc")}
           >
             <div className={w.contacts}>
               <HqContactsEditor />
@@ -254,23 +261,22 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
         )}
 
         {step === "wording" && (
-          <Step title="Wording" desc="How the deck talks to you. Only words change: every screen, action and rule stays the same.">
-            {soon(
-              <PenLine size={14} aria-hidden="true" />,
-              "Wording",
-              <>
-                <p>A coming update lets the whole app speak in a neutral voice:</p>
-                <ul>
-                  <li>your name instead of “Commander”;</li>
-                  <li>contacts and updates instead of Generals and reports.</li>
-                </ul>
-                <p>
-                  The choice lives in {toSettings(`${settingsPath("brand")}#brand-wording-h`, "Settings → Brand → Wording")}. Nothing
-                  changes here yet.
-                </p>
-              </>,
+          <Step title="Wording" desc={t("brand.wizard.wordingDesc")}>
+            {d.doc && (
+              <WordingStylePicker
+                value={d.doc.wording.style}
+                disabled={d.ro}
+                onChange={(style) => d.set({ wording: { style } })}
+              />
             )}
-            {plainFoot("visited", false)}
+            <p className={styles.copy}>
+              {t("brand.wording.name")}{" "}
+              {rich(t("brand.wizard.wordingWhere"), [
+                (label) => toSettings(`${settingsPath("brand")}#brand-wording-h`, label),
+              ])}
+            </p>
+            <BrandSaveNote d={d} fields={WORDING_FIELDS} />
+            {brandFoot}
           </Step>
         )}
 
@@ -282,7 +288,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
               <>
                 <p>This version speaks English only. A coming update adds the language choice:</p>
                 <ul>
-                  <li>the language of every screen, set once for this deck;</li>
+                  <li>{t("brand.wizard.languageEvery")}</li>
                   <li>dates and numbers in that language's format.</li>
                 </ul>
                 <p>
@@ -298,7 +304,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
         {step === "done" && (
           <Step title="It's yours" desc="Other devices show the new brand on their next reload.">
             <ul className={w.summary} data-testid="brand-wizard-summary">
-              {(["name", "colours", "contacts"] as const).map((s) => {
+              {(["name", "colours", "contacts", "wording"] as const).map((s) => {
                 const o = outcome[s];
                 return (
                   <li key={s} data-outcome={o ?? "skipped"}>
@@ -308,7 +314,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
                 );
               })}
               <li data-outcome="coming">
-                <span>Wording · Language</span>
+                <span>Language</span>
                 <span className={w.outcome}>Coming</span>
               </li>
             </ul>

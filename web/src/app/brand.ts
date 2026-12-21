@@ -73,6 +73,20 @@ export function isCustom(b: BrandInfo): boolean {
   return b.urls.manifest.startsWith("/brand/");
 }
 
+/** Whether the brand's wording style is neutral (#2551 W4): plain words, no military terms. */
+export function isNeutral(b: BrandInfo | null | undefined): boolean {
+  return b?.wording === "neutral";
+}
+
+/** The wording style before the first render (#2551 W4): the last brand this device saw, when it
+ *  is the brand this page was served with (a page's meta carries the identity only, not the
+ *  style) or the page carries none. So a neutral brand's first paint is neutral too. */
+export function bootWording(): boolean {
+  const page = brandFromPage();
+  const last = lastKnownBrand();
+  return isNeutral(page?.wording ? page : !page || page.hash === last?.hash ? last : null);
+}
+
 /** Whether BattleLab's own extras belong on screen (the creator credit, Buy me a coffee, the
  *  GitHub issue form): only on BattleLab itself, never on a renamed product. */
 export function isBattleLab(b: BrandInfo): boolean {

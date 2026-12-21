@@ -96,7 +96,7 @@ test("Escape and the close button are Later", async () => {
   expect(onClose).toHaveBeenCalledTimes(2);
 });
 
-test("a walk through every step: per-step saves, Coming steps write nothing, Done sums it up", async () => {
+test("a walk through every step: per-step saves, the Coming step writes nothing, Done sums it up", async () => {
   const { onClose, reload } = renderWizard();
   await userEvent.click(screen.getByTestId("brand-wizard-start"));
   expect(step()).toBe("name");
@@ -119,10 +119,17 @@ test("a walk through every step: per-step saves, Coming steps write nothing, Don
   expect(screen.getByTestId("hq-contacts-editor")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: /^skip$/i }));
   expect(step()).toBe("wording");
-  expect(screen.getByTestId("brand-wizard-coming")).toHaveTextContent(/Nothing changes here yet/);
-  expect(screen.queryByRole("button", { name: /^skip$/i })).not.toBeInTheDocument();
+  // #2551 W4: the wording style is chosen here, through the same save as Settings → Brand.
+  expect(screen.queryByTestId("brand-wizard-coming")).not.toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: /BattleLab/ })).toHaveAttribute("aria-checked", "true");
+  vi.mocked(api.saveBrand).mockResolvedValueOnce({ brand: {}, editor: editor({}, { wording: { style: "neutral" } }) });
+  await userEvent.click(screen.getByRole("radio", { name: /Neutral/ }));
   await next();
   expect(step()).toBe("language");
+  expect(vi.mocked(api.saveBrand).mock.calls[1][0].wording).toEqual({ style: "neutral" });
+  // Only the wording changes: the rest is the brand as saved (the colours from two steps back).
+  expect(vi.mocked(api.saveBrand).mock.calls[1][0].colors).toEqual({ dark: { accent: "#2ec4b6" } });
+  expect(reload).toHaveBeenCalledTimes(2);
   expect(screen.getByTestId("brand-wizard-coming")).toHaveTextContent(/Nothing to set here yet/);
   await next();
   expect(step()).toBe("done");
@@ -131,9 +138,10 @@ test("a walk through every step: per-step saves, Coming steps write nothing, Don
     "Name & logoUnchanged",
     "ColoursSaved",
     "HQ contactsSkipped",
-    "Wording · LanguageComing",
+    "WordingSaved",
+    "LanguageComing",
   ]);
-  expect(api.saveBrand).toHaveBeenCalledTimes(1);
+  expect(api.saveBrand).toHaveBeenCalledTimes(2);
   await userEvent.click(screen.getByTestId("brand-wizard-done"));
   expect(onClose).toHaveBeenCalledTimes(1);
 });

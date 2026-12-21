@@ -29,6 +29,8 @@ import {
 import settings from "../../routes/Settings.module.css";
 import { BUILTIN_NAME, ROLE_LABEL, checkFile, kb, mb, renameFrom } from "./brandForm";
 import { useTheme } from "../../theme/themeStore";
+import { useT } from "../../lib/i18n/useT";
+import { WordingStylePicker } from "./WordingStyle";
 import { BrandLockup } from "./Brand";
 import s from "./BrandSettings.module.css";
 
@@ -113,6 +115,7 @@ export function BrandSettings() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const { theme } = useTheme();
+  const t = useT();
   // The preview opens on the mode the app is in; the switch then flips it independently.
   const [mode, setMode] = useState<"dark" | "light">(theme);
   const importInput = useRef<HTMLInputElement>(null);
@@ -429,9 +432,7 @@ export function BrandSettings() {
         <div className={s.col}>
           <section className={settings.section} aria-labelledby="brand-name-h">
             <h2 id="brand-name-h">Name</h2>
-            <p className={settings.hint}>
-              How this deck introduces itself: the top bar, the tab title, sign-in, notifications and the app installed on a phone. The design stays Nightjar; only these settings change.
-            </p>
+            <p className={settings.hint}>{t("brand.page.nameHint")}</p>
             <div className={s.fields}>
               <Field label="Product name" error={errFor("name")}>
                 <input className={settings.aiInput} value={doc.name} maxLength={editor.limits.name_max} readOnly={ro} onChange={(e) => {
@@ -447,7 +448,7 @@ export function BrandSettings() {
                 <input className={settings.aiInput} value={doc.tagline} maxLength={editor.limits.tagline_max} readOnly={ro} onChange={(e) => set({ tagline: e.target.value })} />
               </Field>
               {renamed && (
-                <Field label="Source code (required)" hint={`A renamed deck links to the source it runs (AGPL-3.0 §13), with your changes. The attribution "${doc.name} is based on ${BUILTIN_NAME} · Source" uses it and can't be removed.`} error={errFor("links.source_url")} wide>
+                <Field label="Source code (required)" hint={t("brand.page.sourceHint", { name: doc.name, upstream: BUILTIN_NAME })} error={errFor("links.source_url")} wide>
                   <input className={settings.aiInput} value={doc.links.source_url} placeholder="https://git.example.com/your-fork" readOnly={ro} aria-required="true" onChange={(e) => setLink("source_url", e.target.value)} />
                 </Field>
               )}
@@ -488,38 +489,19 @@ export function BrandSettings() {
 
           <section className={settings.section} aria-labelledby="brand-og-h">
             <h2 id="brand-og-h">Link preview image</h2>
-            <p className={settings.hint}>
-              Shown when someone shares a link to this deck. PNG or JPEG, 1200 × 630, up to {mb(editor.limits.raster_max_bytes)}. Without one, shared links show your name and tagline with no image.
-            </p>
+            <p className={settings.hint}>{t("brand.page.ogHint", { size: mb(editor.limits.raster_max_bytes) })}</p>
             <div className={s.stack}>{fileRow("og")}</div>
           </section>
 
           <section className={settings.section} aria-labelledby="brand-wording-h">
             <h2 id="brand-wording-h">Wording</h2>
-            <p className={settings.hint}>
-              How the app and HQ talk, in every language. Your choice is saved now and takes effect with the neutral wording update; until then the app keeps its current words.
-            </p>
-            <div className={s.styles} role="radiogroup" aria-label="Wording style">
-              {(
-                [
-                  ["battlelab", BUILTIN_NAME, "Commander, Generals, deck: the command-centre voice."],
-                  ["neutral", "Neutral", "Your name, contacts, workspace: plain words, no military terms."],
-                ] as const
-              ).map(([value, label, desc]) => (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-checked={doc.wording.style === value}
-                  className={`${s.style} ${doc.wording.style === value ? s.on : ""}`}
-                  disabled={ro}
-                  onClick={() => set({ wording: { style: value } })}
-                >
-                  <span className={s.styleName}>{label}</span>
-                  <span className={s.styleDesc}>{desc}</span>
-                </button>
-              ))}
-            </div>
+            <p className={settings.hint}>{t("brand.wording.hint")}</p>
+            <WordingStylePicker
+              value={doc.wording.style}
+              disabled={ro}
+              onChange={(style) => set({ wording: { style } })}
+            />
+            <p className={settings.hint}>{t("brand.wording.name")}</p>
           </section>
 
           {renamed && (

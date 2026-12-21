@@ -33,6 +33,7 @@ import {
 import { RefreshBar } from "../components/dashboard/RefreshBar";
 import { usePolled } from "../components/dashboard/usePolled";
 import { useConfig, useConfigRefresh } from "../app/config";
+import { Welcome } from "../components/dashboard/Welcome";
 import m from "../components/pulse/mission.module.css";
 import { AnchoredMenu } from "../components/ui/AnchoredMenu";
 import { api } from "../lib/api";
@@ -177,7 +178,7 @@ export default function Dashboard() {
             <div className={d.top} data-testid="dashboard-top">
             <div className={d.headBlock}>
             <div className={`${styles.kicker} ${d.kicker}`}>Dashboard // what is going on</div>
-            <h1 className={`${styles.h1} ${d.welcome}`}>Welcome, Commander.</h1>
+            <Welcome className={`${styles.h1} ${d.welcome}`} />
             <p className={`${styles.sub} ${d.sub}`}>
               What is running, what needs you and what you did.
             </p>

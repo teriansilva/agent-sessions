@@ -5,6 +5,7 @@
 import { ArrowLeft, ArrowRight, Settings as SettingsIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { useT } from "../../lib/i18n/useT";
 import { settingsPath } from "../../routes/settingsTabs";
 import styles from "../../routes/Onboarding.module.css";
 import { Foot, Step } from "../onboarding/chrome";
@@ -28,6 +29,7 @@ export default function SetupBrandStep({
   onSettings: () => void;
 }) {
   const d = useBrandDraft();
+  const t = useT();
   const next = async () => {
     // A brand that didn't load can't be saved here: setup goes on; Settings → Brand is the place.
     if (d.loadErr) return onNext();
@@ -39,7 +41,7 @@ export default function SetupBrandStep({
   return (
     <Step
       title="Your brand"
-      desc="Name this deck and give it your logo and colour. You can skip this and change everything later in Settings → Brand. A new name needs a source link."
+      desc={t("brand.setup.desc")}
     >
       <div data-testid="setup-brand-step" aria-busy={!d.editor && !d.loadErr ? true : undefined}>
         {d.editor &&

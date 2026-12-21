@@ -23,6 +23,8 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { useConfig } from "../../app/config";
+import { useT } from "../../lib/i18n/useT";
 import { useAskPanel } from "../ask/askPanel";
 import { formatElapsed } from "../ask/askProcess";
 import { askStepLabel, type AskStep } from "../ask/askStep";
@@ -106,6 +108,9 @@ function CallPanel() {
   const party = snap.party;
   const live = callActive(snap);
   const now = useTick(live);
+  const t = useT();
+  // #2551 W4: the neutral wording names the operator's own lines by their display name, or "You".
+  const name = useConfig()?.operator_name || null;
   // Choosing the microphone and speaker (#1670): only where the audio engine supports it.
   const devices = call.audioDevices();
   const [audioOpen, setAudioOpen] = useState(false);
@@ -360,7 +365,9 @@ function CallPanel() {
               >
                 <span className={s.spk}>
                   {c.who === "you"
-                    ? "Commander"
+                    ? name
+                      ? t("hq.call.speaker", { name })
+                      : t("hq.call.speakerNoName")
                     : c.who === "session"
                       ? (party?.title ?? "Session")
                       : (contact?.name ?? "HQ")}

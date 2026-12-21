@@ -11,6 +11,7 @@ import { ArrowDown, ArrowUp, Lock, Pencil, Plus, Upload, Volume2 } from "lucide-
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useConfigReload } from "../../app/config";
+import { useT } from "../../lib/i18n/useT";
 import { ApiError, api } from "../../lib/api";
 import { withSubject } from "../../lib/fieldSentence";
 import type {
@@ -104,6 +105,7 @@ export function HqContactsEditor() {
   // long list doesn't leave the operator mid-page.
   const [backTo, setBackTo] = useState<string | null>(null);
   const reload = useConfigReload();
+  const t = useT();
   useEffect(() => {
     if (mode.kind !== "list" || !backTo) return;
     const row = document.querySelector(`[data-testid="hq-contact-row"][data-contact="${CSS.escape(backTo)}"]`);
@@ -198,18 +200,15 @@ export function HqContactsEditor() {
       <div className={s.pack} data-testid="hq-generals">
         <span className={s.packText}>
           <span className={s.packName} id="hq-generals-name">
-            Generals
+            {t("hq.generals.name")}
           </span>
-          <span className={settings.hint}>
-            13 Generals with portraits, voices and characters. Turn off to use only your own
-            contacts.
-          </span>
+          <span className={settings.hint}>{t("hq.generals.desc")}</span>
         </span>
         {/* The switch and its word are one target (a label activates the button it holds). */}
         <label className={s.packSwitch} data-testid="hq-generals-toggle">
           <Switch
             checked={editor.generals}
-            label="Generals"
+            label={t("hq.generals.name")}
             disabled={ro || busy}
             onChange={(on) => void run(() => api.setGenerals(on))}
             testId="hq-generals-switch"
@@ -251,7 +250,7 @@ export function HqContactsEditor() {
         <p className={s.empty} data-testid="hq-own-empty">
           {editor.generals
             ? "No contacts of your own yet."
-            : "No contacts: with the Generals off and none of your own, HQ is Off."}
+            : t("hq.generals.none")}
         </p>
       )}
       {err ? (

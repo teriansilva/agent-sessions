@@ -1,0 +1,23 @@
+{
+  "gallery.hintGenerals": "The General at the top of the HQ panel and on the dashboard. Your choice follows you to every device.",
+  "gallery.hintGenerals_neutral": "The contact at the top of the HQ panel and on the dashboard. Your choice follows you to every device.",
+  "gallery.hintContacts": "The contact at the top of the HQ panel and on the dashboard. Your choice follows you to every device.",
+  "generals.name": "Generals",
+  "generals.name_neutral": "Built-in contacts",
+  "generals.desc": "13 Generals with portraits, voices and characters. Turn off to use only your own contacts.",
+  "generals.desc_neutral": "13 built-in contacts with portraits, voices and characters. Turn off to use only your own contacts.",
+  "generals.none": "No contacts: with the Generals off and none of your own, HQ is Off.",
+  "generals.none_neutral": "No contacts: with the built-in contacts off and none of your own, HQ is Off.",
+  "call.speaker": "Commander",
+  "call.speaker_neutral": "{name}",
+  "call.speakerNoName": "Commander",
+  "call.speakerNoName_neutral": "You",
+  "calls.voicesHint": "Each General speaks with their own voice when your speech server lists it (after adding voices, press <0>Read list</0> above, then <1>Save</1>), otherwise with the Woman or Man voice below. Change any General under Each General's voice.",
+  "calls.voicesHint_neutral": "Each contact speaks with their own voice when your speech server lists it (after adding voices, press <0>Read list</0> above, then <1>Save</1>), otherwise with the Woman or Man voice below. Change any contact under Each contact's voice.",
+  "calls.eachVoice": "Each General's voice",
+  "calls.eachVoice_neutral": "Each contact's voice",
+  "calls.eachVoiceContacts": "Each contact's voice",
+  "calls.eachStyle": "Each General starts with a style that fits them. Add a voice for another language and it speaks while the call is in that language. Accents come only from voices that have them natively — never an imitation.",
+  "calls.eachStyle_neutral": "Each contact starts with a style that fits them. Add a voice for another language and it speaks while the call is in that language. Accents come only from voices that have them natively — never an imitation.",
+  "calls.eachStyleContacts": "Each contact starts with a style that fits them. Add a voice for another language and it speaks while the call is in that language. Accents come only from voices that have them natively — never an imitation."
+}

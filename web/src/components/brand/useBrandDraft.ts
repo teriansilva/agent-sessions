@@ -21,13 +21,20 @@ export type SaveOutcome = "saved" | "refused" | "managed" | "failed";
 
 export type BrandDraft = ReturnType<typeof useBrandDraft>;
 
-/** The wizard's two brand steps: `name` is everything but the colours (the name, what a rename
- *  carries with it, the logos); `colours` is the accents. Each saves and skips only its own. */
-export type BrandView = "name" | "colours";
+/** The wizard's three brand steps: `name` is everything but the colours and the wording (the name,
+ *  what a rename carries with it, the logos); `colours` is the accents; `wording` the wording style
+ *  (#2551 W4). Each saves and skips only its own. */
+export type BrandView = "name" | "colours" | "wording";
+const VIEWS: readonly BrandView[] = ["name", "colours", "wording"];
 
 /** `base` with `view`'s fields taken from `from`. */
 function take(base: BrandDocument, from: BrandDocument, view: BrandView): BrandDocument {
-  const out = view === "colours" ? { ...base, colors: from.colors } : { ...from, colors: base.colors };
+  const out =
+    view === "colours"
+      ? { ...base, colors: from.colors }
+      : view === "wording"
+        ? { ...base, wording: from.wording }
+        : { ...from, colors: base.colors, wording: base.wording };
   if (out.colors === undefined) delete out.colors;
   return out;
 }
@@ -149,16 +156,16 @@ export function useBrandDraft() {
     if (ro) return "managed";
     if (view ? !dirtyIn(view) : !dirty) return "saved";
     const sent = view ? take(editor.document, doc, view) : doc;
-    const files = view === "colours" ? {} : staged;
+    const files = view && view !== "name" ? {} : staged;
     setBusy(true);
     setFailed(null);
     try {
       const res = await api.saveBrand(sent, files, []);
       adopt(res.editor);
       if (view) {
-        const other: BrandView = view === "name" ? "colours" : "name";
-        setDoc(take(res.editor.document, doc, other));
-        if (view === "colours") setStaged(staged);
+        // The other steps' unsaved changes stay in the draft.
+        setDoc(VIEWS.filter((v) => v !== view).reduce((acc, v) => take(acc, doc, v), res.editor.document));
+        if (view !== "name") setStaged(staged);
       }
       await reloadConfig();
       return "saved";
@@ -209,3 +216,4 @@ export function useBrandDraft() {
 /** The fields each view shows, for `BrandSaveNote`. */
 export const NAME_LOGO_FIELDS = ["name", "short_name", "links.source_url", ...LOGO_ROLES] as const;
 export const COLOUR_FIELDS = ["colors"] as const;
+export const WORDING_FIELDS = ["wording"] as const;

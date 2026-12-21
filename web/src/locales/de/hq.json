@@ -1,0 +1,23 @@
+{
+  "gallery.hintGenerals": "Der General oben im HQ-Bereich und auf dem Dashboard. Deine Wahl gilt auf jedem Gerät.",
+  "gallery.hintGenerals_neutral": "Der Kontakt oben im HQ-Bereich und auf dem Dashboard. Deine Wahl gilt auf jedem Gerät.",
+  "gallery.hintContacts": "Der Kontakt oben im HQ-Bereich und auf dem Dashboard. Deine Wahl gilt auf jedem Gerät.",
+  "generals.name": "Generäle",
+  "generals.name_neutral": "Mitgelieferte Kontakte",
+  "generals.desc": "13 Generäle mit Porträts, Stimmen und Charakteren. Schalte sie aus, um nur deine eigenen Kontakte zu nutzen.",
+  "generals.desc_neutral": "13 mitgelieferte Kontakte mit Porträts, Stimmen und Charakteren. Schalte sie aus, um nur deine eigenen Kontakte zu nutzen.",
+  "generals.none": "Keine Kontakte: Mit ausgeschalteten Generälen und ohne eigene ist HQ aus.",
+  "generals.none_neutral": "Keine Kontakte: Mit ausgeschalteten mitgelieferten Kontakten und ohne eigene ist HQ aus.",
+  "call.speaker": "Commander",
+  "call.speaker_neutral": "{name}",
+  "call.speakerNoName": "Commander",
+  "call.speakerNoName_neutral": "Du",
+  "calls.voicesHint": "Jeder General spricht mit eigener Stimme, wenn dein Sprachserver sie anbietet (nach dem Hinzufügen von Stimmen oben <0>Liste lesen</0> und dann <1>Speichern</1> drücken), sonst mit der Frauen- oder Männerstimme unten. Ändere jeden General unter „Stimme jedes Generals“.",
+  "calls.voicesHint_neutral": "Jeder Kontakt spricht mit eigener Stimme, wenn dein Sprachserver sie anbietet (nach dem Hinzufügen von Stimmen oben <0>Liste lesen</0> und dann <1>Speichern</1> drücken), sonst mit der Frauen- oder Männerstimme unten. Ändere jeden Kontakt unter „Stimme jedes Kontakts“.",
+  "calls.eachVoice": "Stimme jedes Generals",
+  "calls.eachVoice_neutral": "Stimme jedes Kontakts",
+  "calls.eachVoiceContacts": "Stimme jedes Kontakts",
+  "calls.eachStyle": "Jeder General beginnt mit einem Stil, der zu ihm passt. Füge eine Stimme für eine andere Sprache hinzu, dann spricht sie, solange der Anruf in dieser Sprache ist. Akzente kommen nur von Stimmen, die sie von Natur aus haben – nie als Nachahmung.",
+  "calls.eachStyle_neutral": "Jeder Kontakt beginnt mit einem Stil, der zu ihm passt. Füge eine Stimme für eine andere Sprache hinzu, dann spricht sie, solange der Anruf in dieser Sprache ist. Akzente kommen nur von Stimmen, die sie von Natur aus haben – nie als Nachahmung.",
+  "calls.eachStyleContacts": "Jeder Kontakt beginnt mit einem Stil, der zu ihm passt. Füge eine Stimme für eine andere Sprache hinzu, dann spricht sie, solange der Anruf in dieser Sprache ist. Akzente kommen nur von Stimmen, die sie von Natur aus haben – nie als Nachahmung."
+}

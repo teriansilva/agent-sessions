@@ -8,6 +8,8 @@
  *  own (`brandForm`). A managed pack is read-only: the views show what it sets, and nothing saves. */
 import { Lock, Upload } from "lucide-react";
 import { withSubject } from "../../lib/fieldSentence";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import { BUILTIN_NAME, ROLE_LABEL, kb } from "./brandForm";
 import s from "./BrandQuick.module.css";
 import { LOGO_ROLES, type BrandDraft } from "./useBrandDraft";
@@ -23,6 +25,7 @@ function Err({ label, error }: { label: string; error: string | null | undefined
 
 /** Name, short name, Source once renamed, and the three logo files. */
 export function BrandNameLogo({ d }: { d: BrandDraft }) {
+  const t = useT();
   const { editor, doc } = d;
   if (!editor || !doc) return null;
   const renamed = doc.name !== BUILTIN_NAME;
@@ -66,8 +69,7 @@ export function BrandNameLogo({ d }: { d: BrandDraft }) {
             />
             <Err label="Source code" error={d.errFor("links.source_url")} />
             <span className={s.hint}>
-              <Lock size={12} aria-hidden="true" /> AGPL: a renamed deck links to the source it runs, with your changes. This link always
-              shows.
+              <Lock size={12} aria-hidden="true" /> {t("brand.quick.sourceHint")}
             </span>
           </label>
         )}
@@ -157,6 +159,7 @@ export function BrandColours({ d }: { d: BrandDraft }) {
 
 /** A managed pack: what it sets, and where that changes. Nothing here saves. */
 export function BrandReadOnly({ d }: { d: BrandDraft }) {
+  const t = useT();
   const { editor, doc } = d;
   if (!editor || !doc) return null;
   const lockup = d.urlOf("lockup_dark");
@@ -164,10 +167,7 @@ export function BrandReadOnly({ d }: { d: BrandDraft }) {
     <div className={s.form} data-testid="brand-quick-managed">
       <p className={s.lockline}>
         <Lock size={14} aria-hidden="true" />
-        <span>
-          This deck's brand comes from the pack <b>{editor.pack_id}</b>, which this server manages. Change it where the pack is
-          built, then redeploy. Settings → Brand shows the same values read-only.
-        </span>
+        <span>{rich(t("brand.quick.managed", { pack: editor.pack_id }), [(x) => <b>{x}</b>])}</span>
       </p>
       <dl className={s.ro}>
         <dt>Name</dt>

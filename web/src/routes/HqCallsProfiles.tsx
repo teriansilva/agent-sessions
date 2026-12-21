@@ -16,6 +16,7 @@ import { useHqRoster } from "../components/hq/hqRoster";
 import { HqPlaceholder } from "../components/hq/HqPortrait";
 import b from "../components/ui/actionButton.module.css";
 import { api, ApiError } from "../lib/api";
+import { useT } from "../lib/i18n/useT";
 import type { ContactDefaults, ContactVoice, VoiceSettings, VoiceSettingsPatch } from "../types/voice";
 import { languageName, playWav } from "./hqCallsAudio";
 import { VoicePicker } from "./VoicePicker";
@@ -449,6 +450,7 @@ export function HqCallsProfiles({
   const listed = voicesListed ?? voiceList.length > 0;
   const roster = useHqRoster() ?? EMPTY_ROSTER;
   const onlyGenerals = roster.contacts.every((c) => c.builtin);
+  const t = useT();
   const [langErr, setLangErr] = useState<string | null>(null);
   const previewLanguages = settings.preview_languages ?? ["en"];
   const previewable = new Set(previewLanguages);
@@ -516,12 +518,10 @@ export function HqCallsProfiles({
 
       <section className={styles.section} aria-labelledby="hq-calls-generals-h">
         <h2 id="hq-calls-generals-h">
-          {onlyGenerals ? "Each General's voice" : "Each contact's voice"}
+          {onlyGenerals ? t("hq.calls.eachVoice") : t("hq.calls.eachVoiceContacts")}
         </h2>
         <p className={styles.hint}>
-          {onlyGenerals ? "Each General" : "Each contact"} starts with a style that fits them. Add a voice for another language and it
-          speaks while the call is in that language. Accents come only from voices that have them
-          natively — never an imitation.
+          {onlyGenerals ? t("hq.calls.eachStyle") : t("hq.calls.eachStyleContacts")}
         </p>
         {unsavedRead ? (
           <p className={styles.hint} data-testid="hq-calls-unsaved-read">

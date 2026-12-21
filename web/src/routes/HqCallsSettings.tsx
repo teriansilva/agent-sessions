@@ -17,6 +17,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useCall } from "../components/call/callContext";
 import { Seg, Switch } from "../components/hud/Controls";
 import { api, ApiError } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { useT } from "../lib/i18n/useT";
 import type {
   AnswerLength,
   ConformanceReport,
@@ -269,6 +271,7 @@ function SideFields({
 }
 
 export function HqCallsSettings() {
+  const t = useT();
   const [settings, setSettings] = useState<VoiceSettings | null>(null);
   const convSeq = useRef<Partial<Record<ConvKey, number>>>({});
   // ONE write queue for the whole page (#1640 reviews): conversation settings, the endpoints,
@@ -585,9 +588,7 @@ export function HqCallsSettings() {
       <section className={styles.section} aria-labelledby="hq-calls-voices-h">
         <h2 id="hq-calls-voices-h">Voices</h2>
         <p className={styles.hint}>
-          Each General speaks with their own voice when your speech server lists it (after adding
-          voices, press <b>Read list</b> above, then <b>Save</b>), otherwise with the Woman or Man
-          voice below. Change any General under Each General's voice.
+          {rich(t("hq.calls.voicesHint"), [(x) => <b>{x}</b>, (x) => <b>{x}</b>])}
         </p>
         {(["woman", "man"] as const).map((g) => (
           <div className={styles.aiField} key={g}>

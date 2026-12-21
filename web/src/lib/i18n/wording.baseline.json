@@ -1,0 +1,13 @@
+{
+  "catalogs": {
+    "en": 0,
+    "de": 0
+  },
+  "source": {
+    "components/brand": 2,
+    "components/overview": 1,
+    "components/pulse": 2,
+    "routes": 3,
+    "theme": 2
+  }
+}
