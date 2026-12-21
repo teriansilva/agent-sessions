@@ -52,16 +52,16 @@ export function ConnectorNotifyOverview({
       </h3>
       {routes.length === 0 ? (
         <p className={settings.hint} data-testid="notify-overview-empty">
-          No connection sends notifications yet. The bell and push get
-          everything. To send copies to Telegram, Matrix or mail, open a
-          connection below and switch on “Send notifications here”.
+          No connection sends notifications yet. These settings only control
+          copies sent elsewhere: to send them to Telegram, Matrix or mail, open
+          a connection below and switch on “Send notifications here”.
         </p>
       ) : (
         <>
           <p className={settings.hint}>
             Connections that send: {routes.length}.{" "}
-            The bell and push always get everything. This shows the copies sent
-            elsewhere. Change one on its connection.
+            These settings only control copies sent elsewhere; the bell and
+            push stay as they are. Change one on its connection.
           </p>
           <div className={styles.overviewWide}>
             <table

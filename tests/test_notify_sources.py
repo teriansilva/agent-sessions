@@ -955,6 +955,99 @@ def test_a_real_page_id_in_a_members_link_passes_the_text_boundary_and_nothing_e
     assert texts(prov) == [f"BattleLab · 1 event\n{auto}"]
 
 
+def _hq_line_for(tag: str, text: str) -> str:
+    """Write HQ's line for the dispatch bundle ``tag`` is in; the bundle's own minted id."""
+    d = hq_dispatch._read_strict()
+    bid = d["member_of"][tag]
+    d["claims"][bid] = {"state": "written", "at": time.time(), "code": ""}
+    d["lines"][bid] = {"text": text, "contact": "HQ", "at": time.time()}
+    hq_dispatch._write(d)
+    return bid
+
+
+def test_a_copy_with_hqs_line_and_a_minted_bundle_id_is_sent(prov):
+    """#2802: HQ's line ends in ``/hq/d/d_<16 hex>``, which the text boundary read as a
+    credential, so no copy on a route with HQ's line ever left. Asserted on the provider's
+    payload and the settled state, with ids as the stores mint them."""
+    from agent_sessions import ask_store
+
+    automation(A1, "Nightly docs")
+    tg_route(include_line=True)
+    announce_automation(aid=A1, rid="r1", name="Nightly docs")
+    bid = _hq_line_for(f"automation:{A1}:r1", "Nightly docs failed.")
+    assert hq_dispatch.BID_RE.fullmatch(bid)
+    pass_()
+    want = (
+        "BattleLab · 1 event\n"
+        f"• Automation failed · Nightly docs — {ORIGIN}/mission/automations/{A1}\n"
+        f"HQ (HQ): Nightly docs failed. — {ORIGIN}/hq/d/{bid}"
+    )
+    assert texts(prov) == [want]
+    assert only()["state"] == "delivered_final"
+    assert ask_store.guard_text(want, 999) != want  # the shared boundary itself is unchanged
+
+
+def test_hqs_line_with_something_credential_shaped_still_sends_nothing(prov):
+    automation(A1, "Nightly docs")
+    tg_route(include_line=True)
+    announce_automation(aid=A1, rid="r1", name="Nightly docs")
+    _hq_line_for(f"automation:{A1}:r1", "use sk-live-9fA3xQ7Lm2Zp8Vt1Bc6Nd4Ke")
+    pass_()
+    assert prov.sends() == []
+    assert only()["state"] == "failed" and only()["code"] == "secret"
+
+
+def test_a_registered_secret_inside_an_exempt_link_still_sends_nothing(prov):
+    """The mask is for the shape check only: a bundle id that is a registered secret is matched
+    on the text as it is."""
+    from agent_sessions import template_secrets
+
+    automation(A1, "Nightly docs")
+    tg_route(include_line=True)
+    announce_automation(aid=A1, rid="r1", name="Nightly docs")
+    bid = _hq_line_for(f"automation:{A1}:r1", "Nightly docs failed.")
+    template_secrets.register_typed([bid[2:]])
+    pass_()
+    assert prov.sends() == []
+    assert only()["state"] == "failed" and only()["code"] == "secret"
+
+
+def test_redaction_that_is_unavailable_is_never_clean(monkeypatch):
+    from agent_sessions import template_secrets
+
+    def down(*_a, **_k):
+        raise template_secrets.RedactionUnavailable("down")
+
+    monkeypatch.setattr(template_secrets, "redact_text", down)
+    assert not notify_routes._clean(f"x — {ORIGIN}/hq/d/d_{A1}")
+    assert not notify_routes._clean("plain words")
+
+
+@pytest.mark.parametrize(
+    "link, minted",
+    [
+        ("/s/claude/{}", lambda: str(__import__("uuid").uuid4())),
+        ("/mission/automations/{}", lambda: __import__("uuid").uuid4().hex[:16]),
+        ("/workflows/{}", lambda: __import__("secrets").token_hex(8)),
+        ("/hq/c/ask_{}", lambda: __import__("uuid").uuid4().hex),
+        ("/hq/d/d_{}", lambda: __import__("secrets").token_hex(8)),
+        ("/hq{}", lambda: ""),
+        ("/mission{}", lambda: ""),
+    ],
+)
+def test_every_link_a_copy_can_carry_passes_with_ids_as_they_are_minted(link, minted):
+    """One case per link a route copy can carry today (`notifications._link`'s route-reachable
+    outputs and HQ's bundle link), each with freshly minted ids: a new link shape that the text
+    boundary refuses fails here instead of silently in delivery."""
+    for _ in range(200):
+        text = f"BattleLab · 1 event\n• Something happened — {ORIGIN}{link.format(minted())}"
+        assert notify_routes._clean(text), text
+    # ... and the mask is exact: one more character and the copy is refused again.
+    if link.startswith("/hq/d/"):
+        assert not notify_routes._clean(f"{ORIGIN}/hq/d/d_{A1}{A2}")
+        assert not notify_routes._clean(f"{ORIGIN}/hq/d/{A1}{A2}")
+
+
 # ---- the bound: one read per response and one per pass ------------------------------------------
 
 

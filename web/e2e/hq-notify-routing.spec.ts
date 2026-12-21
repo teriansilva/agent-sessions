@@ -511,7 +511,7 @@ test("where notifications go: with nothing sending it is one sentence", async ({
   await open(page);
   const o = page.getByTestId("notify-overview");
   await expect(o.getByTestId("notify-overview-empty")).toHaveText(
-    "No connection sends notifications yet. The bell and push get everything. To send copies to Telegram, Matrix or mail, open a connection below and switch on “Send notifications here”.",
+    "No connection sends notifications yet. These settings only control copies sent elsewhere: to send them to Telegram, Matrix or mail, open a connection below and switch on “Send notifications here”.",
   );
   await expect(o.getByTestId("notify-overview-table")).toHaveCount(0);
   await expect(o.getByTestId("notify-overview-cards")).toHaveCount(0);

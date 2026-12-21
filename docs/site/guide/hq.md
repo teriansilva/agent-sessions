@@ -859,8 +859,8 @@ Sessions you start yourself, missions and HQ are not sent there while **Only the
 that sends: which kinds are **Sent** and **Not sent**, **From** (Everything, or how many sources
 and how many of them no longer exist) and its quiet hours. On a phone it is one card per
 connection. **Change** takes you to that connection's Notifications form. With no connection
-sending it is one sentence. The bell and push always get everything; the table shows only the
-copies sent elsewhere.
+sending it is one sentence. The table only controls and shows the copies sent elsewhere; the bell and push stay as they
+are.
 
 **Marked when handled.** When you handle an event in BattleLab, its Telegram or Matrix message is
 edited: the line gains a ✓, and the message reads "✓ resolved" once everything in it is handled.

@@ -166,7 +166,7 @@ test("Change names its connection and hands back its id", async () => {
 test("no connection sends: one sentence, no table and no cards", () => {
   render(<ConnectorNotifyOverview instances={[THREE[2], THREE[3]]} manifests={MANIFESTS} onChange={() => {}} />);
   expect(screen.getByTestId("notify-overview-empty")).toHaveTextContent(
-    "No connection sends notifications yet. The bell and push get everything. To send copies to Telegram, Matrix or mail, open a connection below and switch on “Send notifications here”.",
+    "No connection sends notifications yet. These settings only control copies sent elsewhere: to send them to Telegram, Matrix or mail, open a connection below and switch on “Send notifications here”.",
   );
   expect(screen.queryByTestId("notify-overview-table")).toBeNull();
   expect(screen.queryByTestId("notify-overview-cards")).toBeNull();

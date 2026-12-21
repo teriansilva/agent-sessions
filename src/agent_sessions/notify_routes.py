@@ -588,11 +588,17 @@ def compose(
 #: id (`notifications._link`, `hq_dispatch.LINK_RES`), never from text. To the text boundary a
 #: path that ends in a 16-hex id is a long random-looking run, so the whole copy would be refused
 #: as credential-shaped: every workflow notice (#2801), and every automation whose id is a real
-#: one. Exactly that id, exactly behind these two paths, is masked FOR THE CHECK ONLY, as
+#: one. Exactly that id, exactly behind these paths, is masked FOR THE CHECK ONLY, as
 #: `ask_store._mask_ids` does for mission and HQ conversation ids. Nothing else is: any other
 #: random-looking run in the text still refuses the copy, and registered secrets are matched on
 #: the unmasked text first.
-_LINK_ID_RE = re.compile(r"(/workflows/|/mission/automations/)[0-9a-f]{16}(?![0-9A-Za-z_-])")
+#:
+#: HQ's line ends in its dispatch bundle's link, ``/hq/d/d_<16 hex>`` (`compose`,
+#: `hq_dispatch.BID_RE`): server-minted too, and masked the same way (#2802). Without it every
+#: copy on a route with HQ's line was refused.
+_LINK_ID_RE = re.compile(
+    r"(/workflows/|/mission/automations/|/hq/d/d_)[0-9a-f]{16}(?![0-9A-Za-z_-])"
+)
 
 
 def _clean(text: str) -> bool:
