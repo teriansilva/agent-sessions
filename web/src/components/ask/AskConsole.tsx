@@ -249,6 +249,9 @@ const STARTED_BY: Record<string, string> = {
   session_needs_you: "a session needs you",
   notification: "a notification",
   followup: "for a follow-up it left itself",
+  // #2738: HQ looking for ways to help.
+  event: "something happened",
+  next_look: "at the next look it set itself",
 };
 
 /** How often a turn this page is not streaming is read again until it settles. */
@@ -571,7 +574,7 @@ export function AskConsole({
   const liveSubagents = useLiveSubagents(cid, subagents);
   const [title, setTitle] = useState("");
   /** #2726: HQ started this conversation itself from a standing instruction. */
-  const [startedByHq, setStartedByHq] = useState(false);
+  const [startedByHq, setStartedByHq] = useState<false | "instruction" | "proactive">(false);
   const conversations = useAskConversations();
   // The latest callback, read when the change happens (never a stale closure in a flight).
   const changeRef = useRef(onConversationChange);
@@ -703,7 +706,9 @@ export function AskConsole({
       markLoaded(id);
       ensureCid.current = Promise.resolve(id); // uploads go to the conversation on screen
       setTitle(c.title ?? "");
-      setStartedByHq(Boolean(c.started_by_hq));
+      setStartedByHq(
+        c.started_by_hq ? ("proactive" in c.started_by_hq ? "proactive" : "instruction") : false,
+      );
       setTurns((prev) => merge((c.turns ?? []).map(fromServer), prev));
       // Unreadable this time (null): keep the lists last read.
       if (Array.isArray(c.step_lists)) setStepLists(c.step_lists);
@@ -2149,8 +2154,12 @@ export function AskConsole({
         {startedByHq && cid !== null ? (
           <Link
             className={a.startedTag}
-            to={settingsPath("ai-hq", "hq-initiative-h")}
-            title="Started by HQ from a standing instruction. Open the instructions"
+            to={settingsPath("ai-hq", startedByHq === "proactive" ? "hq-proactive-h" : "hq-initiative-h")}
+            title={
+              startedByHq === "proactive"
+                ? "Started by HQ looking for ways to help. Open its settings"
+                : "Started by HQ from a standing instruction. Open the instructions"
+            }
             data-testid="ask-started-tag"
           >
             Started by HQ
@@ -2285,8 +2294,9 @@ export function AskConsole({
                     <span aria-hidden="true">↻</span>
                     <b>Started by HQ</b>
                     <span>
-                      · {STARTED_BY[t.startedBy.trigger] ?? "on its instruction"} · revision{" "}
-                      {t.startedBy.revision}
+                      {"proactive" in t.startedBy
+                        ? ` · looking for ways to help · ${STARTED_BY[t.startedBy.trigger] ?? ""}`
+                        : ` · ${STARTED_BY[t.startedBy.trigger] ?? "on its instruction"} · revision ${t.startedBy.revision}`}
                     </span>
                   </div>
                 ) : t.continuation ? (

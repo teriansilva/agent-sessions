@@ -1114,7 +1114,7 @@ export interface AskConversationSummary {
   created_at: number;
   updated_at: number;
   /** #2726: HQ started this conversation itself from a standing instruction; it is titled by it. */
-  started_by_hq?: { instruction: string; followup?: string };
+  started_by_hq?: { instruction: string; followup?: string } | { proactive: true };
   /** A followed session changed since this conversation was last seen (#1443 Phase 4). */
   unread?: boolean;
   /** #2739: HQ's chat in the Commander's own messenger; absent for one held in the app. */
@@ -1879,19 +1879,22 @@ export interface AskStepList {
 }
 
 /** #2726: what started a turn HQ began itself (server facts, never model text). */
-export interface AskInitiativeRef {
-  /** Empty for a follow-up's look (#2792), which names `followup` instead. */
-  instruction: string;
-  followup?: string;
-  revision: number;
-  trigger: "schedule" | "session_finished" | "session_needs_you" | "notification" | "followup";
-}
+export type AskInitiativeRef =
+  | {
+      /** Empty for a follow-up's look (#2792), which names `followup` instead. */
+      instruction: string;
+      followup?: string;
+      revision: number;
+      trigger: "schedule" | "session_finished" | "session_needs_you" | "notification" | "followup";
+    }
+  /** #2738: HQ looking for ways to help, with no instruction behind it. */
+  | { proactive: true; trigger: "event" | "next_look" };
 
 export interface AskConversation {
   id: string;
   title: string;
   /** #2726: HQ started this conversation itself from a standing instruction. */
-  started_by_hq?: { instruction: string; followup?: string };
+  started_by_hq?: { instruction: string; followup?: string } | { proactive: true };
   turns: AskConversationTurn[];
   running: boolean;
   /** #2251: the step lists, oldest first; null when they could not be read this time. */

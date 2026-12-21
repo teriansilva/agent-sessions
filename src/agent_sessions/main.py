@@ -125,6 +125,7 @@ from .routes import hq_authority as hq_authority_routes
 from .routes import hq_contacts as hq_contacts_routes
 from .routes import hq_dispatches as hq_dispatches_routes
 from .routes import hq_initiative as hq_initiative_routes
+from .routes import hq_proactive as hq_proactive_routes
 from .routes import hq_safeguards as hq_safeguards_routes
 from .routes import link as link_routes
 from .routes import maintenance as maintenance_routes
@@ -1036,6 +1037,8 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # HQ on its own (#2726): standing instructions, the switch and its Authority row. Its consent
     # is bound to the live password hash through `hq_identity` (I7): a change voids it.
     hq_initiative_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
+    # HQ looks for ways to help (#2738): its switch and settings (its turns start in the loop).
+    hq_proactive_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     clusters_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     # Calling HQ (#1397): speech endpoints, the call admission and the call socket. A call is an
     # HQ conversation spoken aloud, so it gets the same registry snapshot HQ turns get.

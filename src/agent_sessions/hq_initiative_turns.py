@@ -374,6 +374,27 @@ def pause_running() -> bool:
     return bool(r) and ask_orchestrator.request_stop(*r)
 
 
+def pause_instruction_turn() -> bool:
+    """Stop the running turn only when it is an instruction's (P13's switch went off); a proactive
+    turn (#2738) answers to its own switch."""
+    r = running()
+    return bool(r) and r[0] in _CONTEXTS and pause_running()
+
+
+def track(cid: str, turn_id: str, task: asyncio.Task, done: Callable[[asyncio.Task], None]) -> None:
+    """Hold another self-started turn (#2738, a proactive one) as THE running one: one at a
+    time across instructions and proactive turns (I5). ``done`` runs when it ends."""
+    _RUNNING["turn"] = (cid, turn_id, task)
+
+    def _end(t: asyncio.Task) -> None:
+        cur = _RUNNING["turn"]
+        if cur is not None and cur[2] is task:
+            _RUNNING["turn"] = None
+        done(t)
+
+    task.add_done_callback(_end)
+
+
 # ---- the question -------------------------------------------------------------------------------
 
 
@@ -849,6 +870,11 @@ class Loop:
         self._fd: int | None = None
         self.pending: dict[str, dict] = {}
         self._recovered = False
+        #: HQ looks for ways to help (#2738): its pending events, and every event of the last pass.
+        from .hq_proactive import Waker
+
+        self.proactive = Waker()
+        self.events: list[dict] = []
 
     def _own(self) -> bool:
         if self._fd is not None:
@@ -869,17 +895,23 @@ class Loop:
                 os.close(self._fd)
             self._fd = None
 
-    def _gather(self, doc: dict, activity: dict[str, float], now: float) -> dict:
+    def _gather(
+        self, doc: dict, activity: dict[str, float], now: float, every: bool = False
+    ) -> dict:
         """One read of every source, merged into the pending set (``{instruction id: {"revision",
         "trigger", "events"}}``). Pending work and schedule baselines belong to ONE revision of an
         instruction: a save (an edit, a pause, a resume) drops what was pending for the old one and
         starts its schedules from a fresh baseline, and an event counts for a revision only when it
-        happened after that revision was saved. Blocking."""
+        happened after that revision was saved. The pass's events are kept in ``self.events``;
+        ``every`` reads every kind of event, whatever the instructions watch (#2738, HQ looks for
+        ways to help). Blocking."""
         from .actuator import BUSY_WINDOW_S
 
         state = _read_state()
         live = [i for i in doc["instructions"] if not i.get("paused")]
         kinds = {t["kind"] for i in live for t in i["triggers"]}
+        if every:
+            kinds |= {"session_finished", "session_needs_you", "notification"}
         events: list[dict] = []
         session_project: dict[str, str] = {}
         if kinds & {"session_finished", "session_needs_you", "notification"}:
@@ -901,6 +933,7 @@ class Loop:
             if self.pending[iid].get("revision") != revisions.get(iid):
                 # Paused, edited or removed meanwhile: dropped, never replayed.
                 del self.pending[iid]
+        self.events = events
         for row in live:
             entry = state["fired"].get(row["id"])
             if not isinstance(entry, dict) or entry.get("revision") != row["revision"]:
@@ -967,29 +1000,52 @@ class Loop:
         return out
 
     async def pass_once(self) -> tuple[str, str] | None:
-        """One pass. Returns the turn it started, if any."""
-        from . import ask_follow
+        """One pass. Returns the turn it started, if any: an instruction's first, else a
+        proactive one (#2738, `hq_proactive`), which reads the same events."""
+        from . import ask_follow, hq_proactive
 
         if not hq_initiative.RUNS:
             return None
         doc = await asyncio.to_thread(hq_initiative.load)
         if (
             doc is not None
-            and (doc["instructions"] or _runs_path().exists())
+            and (
+                doc["instructions"]
+                or _runs_path().exists()
+                or hq_proactive._runs_path().exists()  # #2738
+            )
             and await asyncio.to_thread(self._own)
         ):
             # The digest reports what already happened, so it goes out with the switch off too.
             await asyncio.to_thread(self._digest, doc, self.clock())
-        if doc is None or hq_initiative.state_of(doc["settings"]) != "on":
+        acts_on = doc is not None and hq_initiative.state_of(doc["settings"]) == "on"
+        if not acts_on:
             self.pending.clear()
             if doc is not None and not doc["settings"]["enabled"]:
-                pause_running()
-            return None
-        if not await asyncio.to_thread(self._own):
+                pause_instruction_turn()
+        proactive_on = await asyncio.to_thread(hq_proactive.on)
+        if not proactive_on:
+            hq_proactive.stop_running()
+        if not (acts_on or proactive_on) or not await asyncio.to_thread(self._own):
+            if not proactive_on:
+                self.proactive.clear()
             return None
         now = self.clock()
         activity = ask_follow.output_times(self.registry)
-        state = await asyncio.to_thread(self._gather, doc, activity, now)
+        watched = doc if acts_on else {"instructions": []}
+        state = await asyncio.to_thread(self._gather, watched, activity, now, proactive_on)
+        if acts_on:
+            # An instruction's turn first, else a follow-up HQ left itself (#2792).
+            started = await self._instruction_turn(doc, state, now)
+            if started is not None:
+                if proactive_on:  # #2738: this pass's events still reach the proactive waker
+                    await hq_proactive.tick(self, self.events, now, may_start=False)
+                return started
+        if proactive_on:
+            return await hq_proactive.tick(self, self.events, now)
+        return None
+
+    async def _instruction_turn(self, doc: dict, state: dict, now: float):
         if running() is not None:
             return None
         settings = doc["settings"]
@@ -1230,7 +1286,12 @@ def report(cid: str, records: list[dict], view: dict) -> dict | None:
         return None
     head = _header(records)
     started = head.get("initiative") or {}
-    iid = str(started.get("instruction") or started.get("followup") or "")
+    proactive = started.get("proactive") is True  # #2738
+    iid = (
+        "proactive"
+        if proactive
+        else str(started.get("instruction") or started.get("followup") or "")
+    )
     name = notify_source.safe_name(str(head.get("title") or "")) or (
         "a follow-up" if started.get("followup") else "a standing instruction"
     )
@@ -1241,6 +1302,9 @@ def report(cid: str, records: list[dict], view: dict) -> dict | None:
         "session_needs_you": "after a session asked for you",
         "notification": "after a notification",
         "followup": "for a follow-up it left itself",
+        # #2738: HQ looking for ways to help.
+        "event": "after something happened",
+        "next_look": "at the next look it set itself",
     }.get(trigger, "on its instruction")
     waiting = _waiting(cid, str(view.get("turn_id") or ""))
     if hq_tasks.outcome(view) == "question":
@@ -1249,7 +1313,10 @@ def report(cid: str, records: list[dict], view: dict) -> dict | None:
         tail = "1 card waits for you." if waiting == 1 else f"{waiting} cards wait for you."
     else:
         tail = "It has something for you."
-    source = "" if trigger == "followup" else ", from your standing instruction"
+    if proactive:
+        source = ", looking for ways to help"
+    else:
+        source = "" if trigger == "followup" else ", from your standing instruction"
     fixed = f"HQ started this itself {why}{source}. {tail}"
     after = f" {tail}" if waiting and hq_tasks.outcome(view) != "question" else ""
     words = own_words(view, notifications.BODY_MAX - len(after))
@@ -1263,6 +1330,12 @@ def report(cid: str, records: list[dict], view: dict) -> dict | None:
         source={"kind": "hq", "id": iid, "name": name},
         cid=cid,
     )
+
+
+def hq_proactive_title() -> str:
+    from . import hq_proactive
+
+    return hq_proactive.TITLE
 
 
 def _digest_due(settings: dict, now: float) -> tuple[str, float] | None:
@@ -1298,9 +1371,15 @@ def digest_facts(since: float, now: float) -> dict:
     for r in claimed:
         by[str(r.get("instruction") or "")] = by.get(str(r.get("instruction") or ""), 0) + 1
     acts = hq_acts.count(since, now, via="initiative", state="done")
+    # #2738: the turns HQ started looking for ways to help count with them, under its own name.
+    from . import hq_proactive
+
+    looked = [r for r in hq_proactive.runs(since) if float(r["ts"]) <= now]
+    if looked:
+        by["proactive"] = len(looked)
     fus = hq_followups.load() or []
     return {
-        "turns": len(claimed),
+        "turns": len(claimed) + len(looked),
         "by": by,
         "acts": acts,
         "waiting": _waiting_everywhere(),
@@ -1335,6 +1414,9 @@ def digest(doc: dict, state: dict, now: float) -> dict | None:
     titles = {i["id"]: i["title"] for i in doc["instructions"]}
     parts = []
     for iid, n in sorted(facts["by"].items(), key=lambda kv: -kv[1]):
+        if iid == "proactive":
+            parts.append(f"{hq_proactive_title()} ({n})")
+            continue
         if not iid:
             parts.append(f"follow-ups ({n})")  # looks at follow-ups HQ left itself (#2792)
             continue

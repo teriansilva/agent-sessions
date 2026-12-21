@@ -1028,6 +1028,33 @@ itself to look at it, like a standing instruction, with the same Authority, safe
 - **After untrusted text**: a follow-up HQ left after reading a session, a file or a notification
   is marked so, and its look starts with the same care as a turn that read it.
 
+### HQ looks for ways to help {#looks-for-ways-to-help}
+
+Settings → AI → **HQ** → **Looks for ways to help** is a second switch, off until you turn it on.
+With it on, HQ keeps an eye on BattleLab without being told what to watch, and does what it finds,
+the way it would if you had asked: start a session to look into something, file it into a project,
+send what needs sending. When it is unsure (which project, what you meant), it asks you in plain words.
+
+- **What wakes it**: a notification, or a session that finished or asks for you (after a short
+  settle time, 10 minutes by default, so several things wake it once), and a **next look** HQ sets
+  itself with a reason ("see whether the deploy check finished"). When it set none, it looks again
+  after a quiet period (4 hours by default). The settings show the next look and its reason.
+- **What it may do**: exactly what your Authority setting (Settings → AI → HQ → Authority) allows
+  a question you typed, messages included, in whichever mode you chose there. It adds no cards of
+  its own. It can never change its own settings, and it uses secrets only by reference.
+- **Limits**: one turn at a time together with your standing instructions, and at most 10 turns HQ
+  starts itself in any hour, these and your instructions' together. A turn still running after 10
+  minutes (adjustable) is stopped.
+- **Where to see it**: one conversation, **Looking for ways to help**, marked started by HQ; each
+  turn says why HQ woke. Its acts show in **What HQ did on its own** as "looking for ways to help",
+  and the daily digest, if you turned it on, counts its turns. When a turn has something for you,
+  you get the same notification as for your standing instructions, saying HQ was looking for ways
+  to help.
+- **Stopping it**: turn the switch off, or press **Pause now** under On its own, which stops this
+  too. **Stop HQ** under Safeguards pauses it with the rest of HQ's own work, and its limits and
+  your **Ask me before** list apply to it as well. Changing your password holds it until you turn
+  it on again.
+
 ### Stop, the runaway pause and Ask me before {#safeguards}
 
 Settings → AI → **HQ** → Safeguards holds the backstops for HQ's own work: the turns it starts

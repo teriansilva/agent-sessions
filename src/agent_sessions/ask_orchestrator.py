@@ -130,6 +130,8 @@ TRUSTED_READS = frozenset(
     {
         "agent_usage", "docs_read", "docs_search", "fleet_status", "list_agent_models",
         "list_agents", "list_folders", "list_projects", "read_settings", "note",
+        # #2738: records HQ's own next look; returns only what it was given.
+        "set_next_look",
         "list_connectors", "list_recipients", "list_automations", "list_missions",
         "mission_status",
         # #2731: the workflow gallery: bundled definition text and server facts (what an item
@@ -3702,6 +3704,13 @@ async def _initiative_nudge_check(turn: _Turn, card: dict | None) -> None:
     (the switch on, the instruction unchanged, not stopped); with the optional stricter row on,
     only a session of its instruction's projects. Raises the refusal."""
     grant = turn.grant
+    if getattr(grant, "proactive", False):
+        # #2738 (R2): a proactive turn messages a session under the Commander's own Authority
+        # block; no instruction's projects bound it.
+        why = await asyncio.to_thread(grant.admits, "reversible", turn.tainted)
+        if why:
+            raise _ToolRefused(f"refused: {why}", "initiative")
+        return
     projects = getattr(grant, "projects", None)
     project = (card or {}).get("project")
     if getattr(grant, "strict", False) and (
@@ -4442,6 +4451,21 @@ async def _list_cards(turn: _Turn, args: dict) -> tuple[dict, dict]:
         },
         {"count": len(rows)},
     )
+
+
+async def _set_next_look(turn: _Turn, args: dict) -> tuple[dict, dict]:
+    """When HQ looks again on its own (#2738, `hq_proactive.set_next_look`): only on a proactive
+    turn. The last call of a turn wins."""
+    from . import hq_proactive
+
+    if not getattr(turn.grant, "proactive", False):
+        raise _ToolRefused("refused: only a turn HQ started to look for ways to help", "proactive")
+    try:
+        rec = await asyncio.to_thread(hq_proactive.set_next_look, args)
+    except ValueError as e:
+        raise _ToolRefused(f"refused: {e}", "bad_arguments") from None
+    at = time.strftime("%a %H:%M", time.localtime(rec["at"]))
+    return {"next_look": at, "reason": rec["reason"]}, {"count": 1}
 
 
 async def _note(turn: _Turn, args: dict) -> tuple[dict, dict]:
@@ -5252,6 +5276,8 @@ async def _act_refusal(turn: _Turn, row: dict) -> str:
     elif kind not in ("message", "command"):
         return "card_only"
     if turn.via == "initiative":
+        # A proactive turn (#2738) takes an instruction's checks; it has no stricter row, so none
+        # applies and it acts as the Commander's block (and mode) says, a message included (N1).
         why = await _initiative_refusal(turn, row, klass)
         if why:
             return why
@@ -5489,6 +5515,8 @@ async def _maybe_act(
             if turn.via == "initiative" and (ctx := getattr(turn.grant, "context", None))
             else {}
         ),
+        # #2738: an act of HQ looking for ways to help.
+        **({"proactive": True} if getattr(turn.grant, "proactive", False) else {}),
     }
     left = max(0.0, ACT_TURN_BUDGET_S - turn.act_spent)
     if command:
@@ -7751,6 +7779,22 @@ TOOLS: dict[str, Tool] = {
             _note,
         ),
         Tool(
+            "set_next_look",
+            "proactive",
+            _spec(
+                "set_next_look",
+                "Only when you are looking for ways to help on your own: when you look again, "
+                "15 minutes to 24 hours from now, and why in a few words.",
+                {
+                    "in_minutes": {"type": "integer", "description": "minutes from now"},
+                    "at": {"type": "string", "description": "or a local time like 18:00"},
+                    "reason": {"type": "string", "description": "why then, one short line"},
+                },
+                ["reason"],
+            ),
+            _set_next_look,
+        ),
+        Tool(
             "list_acts",
             "read",
             _spec(
@@ -7907,7 +7951,8 @@ CALL_ONLY_TOOLS = frozenset({"end_call", "offer_decisions", "offer_cards", "put_
 #: Tool kinds a continuation turn (`via: "card"`, #1950) may not run: the ones with an effect
 #: that no card confirms. It reads, asks and stages cards; every write stays a tap.
 #: `screen` (#2102) too: nobody asked the server's own continuation to move their screen.
-CONTINUATION_REFUSED_KINDS = frozenset({"send", "memory", "screen", "followup"})
+#: `proactive` (#2738): only a proactive turn sets its own next look, never a continuation.
+CONTINUATION_REFUSED_KINDS = frozenset({"send", "memory", "screen", "followup", "proactive"})
 #: Tools a continuation may not run although their kind is allowed: a memory correction card's
 #: provenance check reads the turn's question as the Commander's words, and a continuation's
 #: question is the server's note.
@@ -7950,10 +7995,11 @@ DRAFT_READ_TOOLS = frozenset(
 )  # fmt: skip
 
 
-def tool_specs(via: str | None = None) -> list[dict]:
+def tool_specs(via: str | None = None, *, proactive: bool = False) -> list[dict]:
     """The tools a turn is offered: the call-only ones only on a call turn, on a turn HQ
-    started itself (#2726) none it may not run there (`_initiative_refused`), and the follow-up
-    tools (#2792) only while HQ on its own is on."""
+    started itself (#2726) none it may not run there (`_initiative_refused`), the follow-up
+    tools (#2792) only while HQ on its own is on, and the proactive ones (#2738,
+    `set_next_look`) only on a turn HQ started to look for ways to help."""
     followups = ask_followups.offered()
     return [
         t.spec
@@ -7961,6 +8007,7 @@ def tool_specs(via: str | None = None) -> list[dict]:
         if (via == "call" or t.name not in CALL_ONLY_TOOLS)
         and not (via == "initiative" and _initiative_refused(t))
         and (followups or t.name not in ask_followups.TOOL_NAMES)
+        and (t.kind != "proactive" or (via == "initiative" and proactive))
     ]
 
 
@@ -9784,7 +9831,7 @@ async def _run_turn(turn: _Turn) -> list[dict]:
         turn.progress(
             {"type": "progress", "step": "thinking", "round": round_no, "steps": turn.steps}
         )
-        tools = tool_specs(turn.via)
+        tools = tool_specs(turn.via, proactive=bool(getattr(turn.grant, "proactive", False)))
         # What HQ read is kept as notes BEFORE `_fit` drops it for room (#2136): it never has to
         # read it again. The replayed history and the newest round are never dropped.
         await _remember_before_dropping(turn, convo, question_at, tools)
@@ -11099,9 +11146,13 @@ def _act_grant(
             return None
         return hq_inbound.grant(cid, stopped=stopped)
     if via == "initiative":
-        from . import hq_initiative_turns
+        from . import hq_initiative_turns, hq_proactive
 
-        return hq_initiative_turns.grant_for(cid, stopped) if operator is not None else None
+        if operator is None:
+            return None
+        if hq_proactive.is_proactive(cid):  # #2738: HQ looks for ways to help
+            return hq_proactive.grant_for(cid, stopped)
+        return hq_initiative_turns.grant_for(cid, stopped)
     if operator is None or app is None or via not in (None, "call"):
         return None
     live = None

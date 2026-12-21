@@ -149,6 +149,8 @@ def append(row: dict) -> bool:
         iid = row.get("instruction")
         if isinstance(iid, str) and ask_store.INSTRUCTION_ID_RE.fullmatch(iid):
             out["instruction"] = iid
+        if row.get("proactive") is True:
+            out["proactive"] = True  # #2738: HQ looking for ways to help
     if not out["pid"]:
         return False
     p = path()
@@ -278,6 +280,8 @@ def recent(limit: int = 50, since: float | None = None) -> list[dict]:
                 "conversation": r.get("cid") or "",
                 # #2726: the standing instruction a turn HQ started itself ran under.
                 **({"instruction": r["instruction"]} if r.get("instruction") else {}),
+                # #2738: an act of HQ looking for ways to help.
+                **({"proactive": True} if r.get("proactive") is True else {}),
             }
         )
     return out

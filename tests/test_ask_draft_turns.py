@@ -53,6 +53,8 @@ GATED = {
     "propose_secret",
     "propose_mcp",
     "propose_workflow",
+    # #2738: writes when HQ looks again on its own; offered on a proactive turn only.
+    "set_next_look",
     "propose_session",
     "propose_session_change",
     # #2398: HQ's subagents. Starting, steering and stopping one waits for the commit, and so do

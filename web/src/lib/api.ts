@@ -7,6 +7,8 @@ import type {
   HqAuthorityPatch,
   HqFollowups,
   HqInitiative,
+  HqProactive,
+  HqProactivePatch,
   HqInitiativePatch,
   HqInstruction,
   HqInstructionDraft,
@@ -1423,6 +1425,10 @@ export const api = {
   setHqInitiative: (patch: HqInitiativePatch) =>
     mutateJson<HqInitiative>("PUT", "/api/hq/initiative", patch),
   pauseHqInitiative: () => mutateJson<HqInitiative>("POST", "/api/hq/initiative/pause"),
+  /** HQ looks for ways to help (#2738): compare-and-set on `revision` (409 when stale). */
+  hqProactive: () => getJson<HqProactive>("/api/hq/proactive"),
+  setHqProactive: (patch: HqProactivePatch) =>
+    mutateJson<HqProactive>("PUT", "/api/hq/proactive", patch),
   createHqInstruction: (draft: HqInstructionDraft) =>
     mutateJson<{ instruction: HqInstruction }>("POST", "/api/hq/instructions", draft),
   updateHqInstruction: (id: string, revision: number, draft: HqInstructionDraft) =>

@@ -392,15 +392,19 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         "followup_update": "followup",
         "followup_close": "followup",
         "followup_list": "read",
+        "set_next_look": "proactive",  # #2738: only on a turn HQ started to look for ways to help
     }
     # A call turn is offered every tool; a typed turn all but the call-only ones (#1668). With HQ
-    # on its own off (the default), no follow-up tool (#2792).
-    followups = ask_followups.TOOL_NAMES
+    # on its own off (the default), no follow-up tool (#2792). The proactive tools (#2738) are
+    # offered only on a turn HQ started to look for ways to help.
+    proactive = [n for n, t in ask_orchestrator.TOOLS.items() if t.kind == "proactive"]
+    assert proactive == ["set_next_look"]
+    hidden = tuple(ask_followups.TOOL_NAMES) + tuple(proactive)
     on_call = [s["function"]["name"] for s in ask_orchestrator.tool_specs("call")]
-    assert on_call == [n for n in ask_orchestrator.TOOLS if n not in followups]
+    assert on_call == [n for n in ask_orchestrator.TOOLS if n not in hidden]
     typed = [s["function"]["name"] for s in ask_orchestrator.tool_specs()]
     call_only = ("end_call", "offer_decisions", "offer_cards", "put_through")
-    assert typed == [n for n in ask_orchestrator.TOOLS if n not in call_only + tuple(followups)]
+    assert typed == [n for n in ask_orchestrator.TOOLS if n not in call_only + hidden]
 
 
 def test_every_request_offers_exactly_the_read_tools_and_the_guarded_prompt(app, ai):
@@ -413,8 +417,10 @@ def test_every_request_offers_exactly_the_read_tools_and_the_guarded_prompt(app,
     # A typed turn: every tool except the call-only ones (#1668: `end_call`).
     assert [t["function"]["name"] for t in body["tools"]] == [
         n
-        for n in ask_orchestrator.TOOLS
-        if n not in ask_orchestrator.CALL_ONLY_TOOLS and n not in ask_followups.TOOL_NAMES
+        for n, t in ask_orchestrator.TOOLS.items()
+        if n not in ask_orchestrator.CALL_ONLY_TOOLS
+        and n not in ask_followups.TOOL_NAMES
+        and t.kind != "proactive"
     ]
     assert "end_call" not in [t["function"]["name"] for t in body["tools"]]
     assert body["messages"][0] == {

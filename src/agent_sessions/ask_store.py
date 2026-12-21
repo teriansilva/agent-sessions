@@ -132,6 +132,8 @@ INSTRUCTION_ID_RE = re.compile(r"^in_[0-9a-f]{12}$")
 INITIATIVE_TRIGGERS = frozenset(
     {"schedule", "session_finished", "session_needs_you", "notification"}
 )
+#: Why a proactive turn woke (#2738, `hq_proactive.TRIGGERS`).
+PROACTIVE_TRIGGERS = frozenset({"event", "next_look"})
 #: A follow-up HQ left itself (#2792), `hq_followups`' own id shape; a look at one is a
 #: self-started turn whose reference names it instead of an instruction, with trigger "followup".
 FOLLOWUP_ID_RE = re.compile(r"^fu_[0-9a-f]{12}$")
@@ -997,9 +999,17 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
 
 def _admit_initiative(raw: object, *, with_trigger: bool) -> dict:
     """A self-started turn's or conversation's instruction reference (#2726): ``{"instruction",
-    "revision"}`` and, on a turn, ``"trigger"``; or a look at a follow-up HQ left itself (#2792):
-    ``{"followup", "revision"}`` and, on a turn, ``"trigger": "followup"``. ValueError for
-    anything else."""
+    "revision"}`` and, on a turn, ``"trigger"``; a look at a follow-up HQ left itself (#2792):
+    ``{"followup", "revision"}`` and, on a turn, ``"trigger": "followup"``; or a proactive one
+    (#2738): ``{"proactive": true}`` and, on a turn, its ``"trigger"``. ValueError for anything
+    else."""
+    if isinstance(raw, dict) and raw.get("proactive") is True:
+        # HQ looks for ways to help (#2738): no instruction behind it, only why it woke.
+        if set(raw) != ({"proactive", "trigger"} if with_trigger else {"proactive"}):
+            raise ValueError("malformed proactive reference")
+        if with_trigger and raw["trigger"] not in PROACTIVE_TRIGGERS:
+            raise ValueError("unknown trigger")
+        return dict(raw)
     kind = "followup" if isinstance(raw, dict) and "followup" in raw else "instruction"
     keys = {kind, "revision", "trigger"} if with_trigger else {kind, "revision"}
     if not isinstance(raw, dict) or set(raw) != keys:
@@ -1021,7 +1031,9 @@ def _admit_initiative(raw: object, *, with_trigger: bool) -> dict:
 
 def started_by(ref: dict) -> dict:
     """What a conversation list says about one HQ started itself: its instruction (#2726) or its
-    follow-up (#2792)."""
+    follow-up (#2792), or that it was looking for ways to help (#2738)."""
+    if ref.get("proactive") is True:
+        return {"proactive": True}
     if ref.get("followup"):
         return {"instruction": "", "followup": str(ref["followup"])}
     return {"instruction": str(ref.get("instruction") or "")}

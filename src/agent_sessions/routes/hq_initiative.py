@@ -22,13 +22,22 @@ never write its own instructions, switch or row (#2070 D-no-self-raise, I7).
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import asgi_call, hq_followups, hq_initiative, hq_initiative_turns
+from .. import asgi_call, hq_followups, hq_initiative, hq_initiative_turns, hq_proactive
 
 LOCKED_FROM_HQ = "HQ can't change what it may do on its own; only you can, in Settings"
+#: Pause now switched the instructions off and stopped the running turn, but the proactive switch
+#: (#2738) could not be written: said as it is, never as a durable pause.
+PROACTIVE_NOT_PAUSED = (
+    "HQ's standing instructions are paused and the running turn is stopping, but looking for "
+    "ways to help could not be switched off. Try again, or turn it off below."
+)
+
+log = logging.getLogger(__name__)
 
 
 async def _body(request: Request) -> object:
@@ -63,7 +72,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except hq_initiative.InitiativeError as e:
             return _refuse(e)
         if view["state"] != "on":
-            hq_initiative_turns.pause_running()  # I5: the running one stops at its next step
+            # I5: the running instruction turn stops at its next step (a proactive one, #2738,
+            # answers to its own switch).
+            hq_initiative_turns.pause_instruction_turn()
         return JSONResponse(view)
 
     @app.post("/api/hq/initiative/pause")
@@ -75,11 +86,20 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         if asgi_call.in_process(request.scope):
             return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
         try:
-            view = await asyncio.to_thread(hq_initiative.pause)
-        except hq_initiative.InitiativeError as e:
-            return _refuse(e)
-        hq_initiative_turns.pause_running()  # I5: the running one stops at its next step
-        return JSONResponse(view)
+            try:
+                view = await asyncio.to_thread(hq_initiative.pause)
+            except hq_initiative.InitiativeError as e:
+                return _refuse(e)
+            # Pause now also stops HQ looking for ways to help (#2738).
+            try:
+                await asyncio.to_thread(hq_proactive.pause)
+            except Exception:  # noqa: BLE001 — said honestly below; the running turn still stops
+                log.warning("hq pause now: the proactive switch was not written", exc_info=True)
+                return JSONResponse({"detail": PROACTIVE_NOT_PAUSED}, status_code=500)
+            return JSONResponse(view)
+        finally:
+            # I5: whatever could be written, the running turn stops at its next step.
+            hq_initiative_turns.pause_running()
 
     @app.post("/api/hq/instructions")
     async def create_instruction(

@@ -87,6 +87,8 @@ export interface HqAct {
   conversation: string;
   /** #2726: the standing instruction a turn HQ started itself ran under. */
   instruction?: string;
+  /** #2738: an act of HQ looking for ways to help. */
+  proactive?: boolean;
 }
 
 /** Settings → AI → HQ → On its own (#2726, epic #2494 P13): the switch, the optional stricter row
@@ -166,6 +168,31 @@ export interface HqInitiative {
     projects: number;
   };
 }
+/** HQ looks for ways to help (#2738): its switch and settings (`GET /api/hq/proactive`). */
+export interface HqProactive {
+  enabled: boolean;
+  /** `needs_consent`: on, but the password changed since it was turned on. */
+  state: HqInitiativeState;
+  settle_min: number;
+  quiet_look_h: number;
+  turn_min: number;
+  revision: number;
+  unreadable: boolean;
+  last_wake: number | null;
+  /** The next time HQ looks on its own, and the reason HQ gave (empty: the quiet period). */
+  next_look: { at: number; reason: string } | null;
+  conversation: string | null;
+  /** Turns it started today. */
+  today: number;
+  limits: { settle_min: number; quiet_look_h: number; turn_min: number };
+}
+export type HqProactivePatch = {
+  revision: number;
+  enabled?: boolean;
+  settle_min?: number;
+  quiet_look_h?: number;
+  turn_min?: number;
+};
 export type HqInitiativePatch = {
   revision: number;
   enabled?: boolean;
