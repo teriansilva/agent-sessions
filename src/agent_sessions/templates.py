@@ -732,13 +732,21 @@ def update_template(tid: str, payload: object, expected_updated_at: float) -> di
     return _mutate(fn)  # type: ignore[return-value]
 
 
-def delete_template(tid: str, expected_updated_at: float) -> None:
+def delete_template(
+    tid: str, expected_updated_at: float, *, before: Callable[[], None] | None = None
+) -> None:
+    """Delete one template at the ``updated_at`` the caller read. ``before`` (HQ's Undo of a
+    setup, #2792) runs under the library's lock once the template is found at that revision and
+    before it is removed: an edit can't land in between, and if ``before`` raises nothing here
+    changes."""
     _not_synced(tid)
 
     def fn(records: list[dict]) -> None:
         rec = _find(records, tid)
         if rec["updated_at"] != expected_updated_at:
             raise TemplateConflict(dict(rec))
+        if before is not None:
+            before()
         records.remove(rec)
         return None
 

@@ -651,11 +651,74 @@ def _drop_own_template(row: dict) -> dict:
     return {"template": "deleted", "template_id": tid}
 
 
-def _delete(aid: str, rev: int, with_template: bool = False) -> dict:
+#: Why HQ's Undo of a setup deleted nothing because of its template (#2792).
+TEMPLATE_CHANGED = "its prompt template was changed since it was set up, so nothing was deleted"
+
+
+def _with_own_template(expected: float, kept: dict):
+    """The template step of HQ's Undo of a setup (#2792), run INSIDE the automation's delete
+    transaction (`automations_store.delete(also=)`), last. The template the setup made goes with
+    it only while it is still at the ``updated_at`` the setup left. Edited since, or gone: the
+    whole delete is refused (409) and nothing is deleted. Found at that revision: under the
+    template library's lock the automation's delete is committed first, and only then is the
+    template removed, so an edit can't land in between, a failed commit keeps both, and a stop
+    between the two leaves an unused template, never an automation without its template. Used
+    by another automation, or not this automation's own: the automation goes and the template
+    stays, as with every delete (``kept`` says so). Lock order is the ordinary delete's: the
+    automations transaction, then the library's lock."""
+    from .. import templates as tstore
+
+    def also(row: dict, others: list[dict], commit) -> None:
+        tid = automation_blocks.own_template(row.get("made_from"))
+        if tid is None or _sent_template(row) != tid:
+            kept.update(template="kept", template_reason="it is not the one this setup made")
+            return
+        if any(a["config"] is None or _sent_template(a) == tid for a in others):
+            kept.update(
+                template="kept",
+                template_reason="another automation uses it, or one could not be read",
+            )
+            return
+        committed: list[bool] = []
+
+        def commit_first() -> None:
+            commit()
+            committed.append(True)
+
+        try:
+            tstore.delete_template(tid, expected, before=commit_first)
+        except (tstore.TemplateConflict, tstore.TemplateNotFound):
+            # Both are raised before `before`: the delete rolls back, nothing was deleted.
+            raise model.AutomationError(TEMPLATE_CHANGED, status=409) from None
+        except Exception:
+            if not committed:
+                # A busy fence, an unreadable library or a failed commit: rolled back.
+                raise model.AutomationError(
+                    "the prompt template could not be checked, so nothing was deleted; try again",
+                    status=503,
+                ) from None
+            # The automation is gone; the library could not be written, so the template stays.
+            kept.update(
+                template="kept", template_reason="the template library could not be written"
+            )
+            return
+        kept.update(template="deleted", template_id=tid)
+
+    return also
+
+
+def _delete(
+    aid: str, rev: int, with_template: bool = False, template_at: float | None = None
+) -> dict:
     row = store.get(aid)
+    kept: dict = {}
     with effect_lock.writer(aid) as got:
         unknown = [i for i in store.ledger(aid, limit=500) if i["state"] == "unknown"]
-        store.delete(aid, expect_revision=rev)
+        store.delete(
+            aid,
+            expect_revision=rev,
+            also=_with_own_template(template_at, kept) if template_at is not None else None,
+        )
     _withdraw(aid)
     for it in unknown:
         automation_runner.retract(store.unknown_key(aid, it["run_id"]))
@@ -665,7 +728,9 @@ def _delete(aid: str, rev: int, with_template: bool = False) -> dict:
     with contextlib.suppress(Exception):  # an orphaned envelope opens nothing: ids never repeat
         destination_secrets.drop(aid)
     out = _in_flight(got)
-    if with_template:
+    if template_at is not None:
+        out = {**out, **kept}
+    elif with_template:
         out = {**out, **_drop_own_template(row)}
     return out
 
@@ -820,7 +885,19 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # `template=1` (#2653): also delete the prompt template the workflow gallery made for
         # this automation, when nothing else uses it. The answer says what happened to it.
         with_template = request.query_params.get("template") == "1"
-        out = await _run(_delete, aid, int(raw), with_template)
+        # `template_revision` (#2792, HQ's Undo of a setup): the automation and the template it
+        # made go together, in one transaction, only while the template is still at that
+        # `updated_at`, the one the setup left; an edit since is a 409 and deletes nothing.
+        at = request.query_params.get("template_revision")
+        template_at = None
+        if at is not None:
+            from .. import templates as tstore
+
+            try:
+                template_at = tstore.parse_fence(at)
+            except tstore.TemplateError as e:
+                return _err(model.AutomationError(str(e)))
+        out = await _run(_delete, aid, int(raw), with_template, template_at)
         return out if isinstance(out, JSONResponse) else _json({"deleted": aid, **out})
 
     @app.post(PREFIX + "/{aid}/enable")

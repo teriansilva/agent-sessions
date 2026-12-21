@@ -219,8 +219,17 @@ def _relay_text(v: object) -> str:
     return ask_mission.relay_text(v)
 
 
+def _wid(v: object) -> str:
+    """A setup's id as the installer derives it (`install.workflow_id`): 16 hex characters. Only
+    ever the server's own (an Undo copies it from the act's entry, #2792)."""
+    if not isinstance(v, str) or len(v) != 16 or any(c not in "0123456789abcdef" for c in v):
+        raise Refused("refused: not a setup id", "bad_arguments")
+    return v
+
+
 GATES: dict[str, Callable[[object], object]] = {
     "title": _title,
+    "wid": _wid,
     "tag": _tag,
     "color": _color,
     "name": _name,

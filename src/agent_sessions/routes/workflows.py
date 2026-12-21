@@ -24,8 +24,8 @@ import json
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from .. import asgi_call, automations_store
 from .. import automations as model
-from .. import automations_store
 from ..workflows import install, manifest, store
 
 PREFIX = "/api/workflows"
@@ -99,6 +99,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
     ) -> JSONResponse:
         try:
             body = await _body(request)
+            rid = body.get("request_id")
+            if (
+                isinstance(rid, str)
+                and rid.startswith(install.HQ_REQUEST_PREFIX)
+                and not asgi_call.in_process(request.scope)
+            ):
+                # HQ's own request ids record that HQ set it up (#2792); a browser never sends one.
+                raise install.WorkflowError("that request id is reserved for HQ's own setups", 422)
             return _json(await install.install(body, registry), 201)
         except _REFUSALS as e:
             return _err(e)

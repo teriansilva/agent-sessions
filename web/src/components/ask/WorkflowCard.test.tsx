@@ -161,3 +161,37 @@ test("a done card links to the automation; an unfinished one to its setup; a fai
   expect(screen.queryByTestId("ask-workflow-continue")).toBeNull();
   expect(screen.getByTestId("ask-operation-outcome")).toHaveTextContent("Nothing was set up.");
 });
+
+test("a setup HQ ran itself offers Undo on its card; an undone one says so (#2792)", () => {
+  const made = { id: "ab12cd34ef56ab78", automation_id: "0123456789abcdef" };
+  const ran = {
+    ...card,
+    state: "done" as const,
+    summary: "Set up and switched on.",
+    workflow: made,
+    decided_by: "hq" as const,
+    line: true,
+    can_undo: true,
+  };
+  const onUndo = vi.fn();
+  const { unmount } = render(
+    <MemoryRouter>
+      <OperationCard
+        p={ran}
+        deciding={false}
+        error={null}
+        onConfirm={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={onUndo}
+      />
+    </MemoryRouter>,
+  );
+  // A setup keeps its card for what it links to, and the Undo is on it.
+  expect(screen.getByTestId("ask-workflow-open")).toBeInTheDocument();
+  screen.getByTestId("ask-operation-undo").click();
+  expect(onUndo).toHaveBeenCalledTimes(1);
+  unmount();
+  show({ ...ran, can_undo: undefined, undone: true });
+  expect(screen.queryByTestId("ask-operation-undo")).toBeNull();
+  expect(screen.getByTestId("ask-operation-undone")).toHaveTextContent("Undone");
+});

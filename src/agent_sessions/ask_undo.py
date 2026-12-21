@@ -9,7 +9,13 @@ inverse entry carries ``undo_of``; the original gets ``undone_by`` once the inve
 ``done``, so a second Undo runs nothing, and a refused inverse leaves the Undo offered.
 
 A project's name or colour is undone only while it still shows what HQ set (a later change by
-anyone wins, down to the store's lock); an archive only while the target is still archived.
+anyone wins, down to the store's lock); an archive only while the target is still archived. A
+gallery item HQ set up itself (#2792) is undone by deleting the automation and the prompt template
+that setup made (the automation's own delete with ``template=1``), only while both are exactly
+as the setup left them (`install.left_as`: the automation's revision and the template's
+``updated_at`` when it finished, both checked again by the delete); otherwise it says "Not undone:
+you changed it since". Runs it already made, and the project, folder, specialist and
+skills, stay, as with every automation delete.
 Nothing here is reachable by HQ: the route refuses every in-process request, and HQ's tools never
 name it.
 """
@@ -48,6 +54,18 @@ INVERSE: dict[str, tuple[str, Callable[[dict], dict]]] = {
     "session.orchestration_include": ("session.orchestration_exclude", _SAME),
     "project.rename": ("project.rename", _was("name")),
     "project.color": ("project.color", _was("color")),
+    # A gallery item HQ set up itself (#2792): its automation and the prompt template that setup
+    # made are deleted, only while both are as the setup left them (`install.left_as`, checked
+    # again by the delete).
+    "workflow.install": (
+        "workflow.undo",
+        lambda row: {"wid": (row.get("fields") or {}).get("wid")},
+    ),
+}
+#: The inverse's target when it is not the act's own: a setup has none until it ran, and its
+#: automation's id was derived from the card's request id at staging (`ask_workflows`).
+_TARGET: dict[str, Callable[[dict], object]] = {
+    "workflow.install": lambda row: (row.get("fields") or {}).get("automation_id"),
 }
 
 #: What must still hold for an undo to run, read live as the operator: ``op -> (fact, value from
@@ -58,9 +76,18 @@ _STILL: dict[str, tuple[str, Callable[[dict], object]]] = {
     "project.archive": ("archived", lambda row: True),
     "project.rename": ("name", lambda row: (row.get("fields") or {}).get("name")),
     "project.color": ("color", lambda row: (row.get("fields") or {}).get("color")),
+    "workflow.install": ("unchanged", lambda row: True),
 }
 
 CHANGED_SINCE = "it was changed again since HQ did it, so nothing was undone"
+
+
+def _changed_said(op: str) -> str:
+    if op == "workflow.install":
+        from . import ask_workflows
+
+        return ask_workflows.UNDO_CHANGED
+    return CHANGED_SINCE
 
 
 def offers(row: dict) -> bool:
@@ -76,6 +103,9 @@ def offers(row: dict) -> bool:
     if op not in INVERSE:
         return False
     _inv, fields = INVERSE[op]
+    target = _TARGET.get(op)
+    if target is not None and not (isinstance(target(row), str) and target(row)):
+        return False
     return all(isinstance(v, str) for v in fields(row).values())
 
 
@@ -109,7 +139,8 @@ async def undo(pid: str, *, operator, app) -> tuple[int, dict]:
             raise ask_proposals.ProposalError(422, "this action has no undo")
         inv_id, make = INVERSE[row["op"]]
         inv = ask_operations.CATALOG[inv_id]
-        target = str(row.get("target") or "")
+        pick = _TARGET.get(row["op"])
+        target = str((pick(row) if pick else row.get("target")) or "")
         try:
             fields = ask_operations.gate_fields(inv, make(row))
         except ask_operations.Refused as e:
@@ -122,7 +153,7 @@ async def undo(pid: str, *, operator, app) -> tuple[int, dict]:
             if facts is None:
                 raise ask_proposals.ProposalError(409, "it no longer exists, so nothing was undone")
             if facts.get(still[0]) != still[1](row):
-                raise ask_proposals.ProposalError(409, CHANGED_SINCE)
+                raise ask_proposals.ProposalError(409, _changed_said(row["op"]))
         try:
             staged = await ask_operations.stage(
                 cid=cid,
@@ -150,10 +181,10 @@ async def undo(pid: str, *, operator, app) -> tuple[int, dict]:
                 cid,
                 new,
                 state=ask_operations.STALE,
-                reason=CHANGED_SINCE,
+                reason=_changed_said(row["op"]),
                 settled_at=time.time(),
             )
-            raise ask_proposals.ProposalError(409, CHANGED_SINCE)
+            raise ask_proposals.ProposalError(409, _changed_said(row["op"]))
         # The act reads "undone" only once the inverse settled done (`settled`), never before.
         handed = True  # `decide_locked` owns the lock from here, whatever happens
         return await ask_operations.decide_locked(

@@ -1396,6 +1396,24 @@ export function OperationCard({
           ) : null}
           <OpenWorkflow card={p} />
           <OpenMission card={p} />
+          {p.undone ? (
+            <span className={c.od} data-testid="ask-operation-undone">
+              Undone
+            </span>
+          ) : null}
+          {p.can_undo && onUndo ? (
+            // A card kept for what it links to (a setup, #2792) offers HQ's Undo here, as the
+            // one line does (#2768).
+            <button
+              type="button"
+              className={`${c.ghost} ${c.askAgain}`}
+              disabled={deciding}
+              onClick={onUndo}
+              data-testid="ask-operation-undo"
+            >
+              Undo
+            </button>
+          ) : null}
           {p.state === "stale" && isSpecialist && onAskAgain ? (
             <button
               type="button"

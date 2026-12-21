@@ -23,6 +23,7 @@ import type {
   HqTriggerKind,
 } from "../types/hq";
 import { HqFollowupsList } from "./HqFollowupsList";
+import { HqSetupsList } from "./HqSetupsList";
 import styles from "./Settings.module.css";
 
 const ROWS: { id: HqInitiativeClass; label: string; examples: string; risky?: boolean }[] = [
@@ -692,6 +693,7 @@ export function HqInitiativeSettings() {
             </div>
           )}
           <HqFollowupsList on={on} names={names} />
+          <HqSetupsList />
         </>
       )}
       {error && (

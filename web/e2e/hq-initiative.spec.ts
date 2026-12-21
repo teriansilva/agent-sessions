@@ -71,6 +71,10 @@ async function initiative(page: Page, opts: { conflict?: boolean; instructions?:
     return r.fulfill({ json: view() });
   });
   // #2792: the follow-ups HQ left itself, listed under the instructions (none here).
+  // #2792: what HQ set up itself is read from the automations list (none here).
+  await page.route("**/api/automations", (r) =>
+    r.fulfill({ json: { automations: [], loop: { enabled: true, owner: true }, limits: {} } }),
+  );
   await page.route("**/api/hq/followups*", (r) =>
     r.fulfill({ json: { unreadable: false, open_max: 50, followups: [] } }),
   );
@@ -241,6 +245,7 @@ for (const theme of ["dark", "light"] as const) {
     const section = await open(page, theme);
     await expect(section.getByTestId("hq-instructions-empty")).toBeVisible();
     await expect(section.getByTestId("hq-followups-empty")).toBeVisible();
+    await expect(section.getByTestId("hq-setups-empty")).toBeVisible();
     await section.getByTestId("hq-instruction-new").click();
     const editor = section.getByTestId("hq-instruction-editor");
     await expect(section.getByTestId("hq-instruction-save")).toBeDisabled();

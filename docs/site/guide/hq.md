@@ -468,8 +468,7 @@ Some things to know:
 
 ## Workflows {#workflows}
 
-HQ can read the [workflow gallery](/guide/workflows) and prepare the setup of one item for you
-to confirm:
+HQ can read the [workflow gallery](/guide/workflows) and set up one item from it:
 
 - *"Set up a price watch for the RTX 5080, every morning at 9"*: HQ picks the item that fits,
   fills in your words as its answers and shows a card.
@@ -480,12 +479,22 @@ to confirm:
 The card is the setup form's own confirmation. It shows the answers HQ filled in, **What this
 sets up** (the automation, the prompt template, a specialist and its skill where the item has
 them, each marked new or yours already) and **What it will do**, in the same lines the setup form
-shows. Nothing is set up until you confirm the card. HQ never confirms it itself, under any
-Authority setting, and a call can't confirm it by voice. A card that is out of date when you tap
-it sets nothing up and says so. Tapping twice sets up one automation, not two.
+shows. With [HQ does it](#authority) HQ sets the item up itself, also in a turn it started
+[on its own](#on-its-own), and the card shows what it set up. In Advanced, nothing is set up
+until you confirm the card, whatever the class settings say. A call can't confirm it by voice. A
+card that is out of date sets nothing up and says so. Tapping twice sets up one automation, not
+two.
 
 Afterwards the card links to the automation. There is no workflow to change from then on: ask HQ
 to change the automation, its prompt template or its specialist, as for any other.
+
+- **Undo**: a setup HQ did itself has **Undo** on its card. It deletes the automation and the
+  prompt template that setup made, as long as both are as HQ left them. Runs it already made,
+  and the project, folder, specialist and skills, stay. Once you have edited, switched off or
+  paused the automation, or edited its prompt template, Undo says so and deletes nothing: delete
+  it on its page if you want it gone.
+- **Set up by HQ**: Settings → AI → **HQ** → On its own lists every automation HQ set up from the
+  gallery itself, with its state and a link to its page. Your own setups are not listed.
 
 HQ sees only the gallery here: the items, their questions and what each still needs. Once it has
 read text a session, a file or a connector wrote, a gallery card in the same conversation carries
@@ -942,7 +951,9 @@ Settings → AI → **HQ** → Authority starts with the **mode**.
   - favourite;
   - the AI review and mission control switches of a session;
   - a project's name or colour, only while it still shows what HQ set (a session rename has no
-    Undo).
+    Undo);
+  - a [gallery item](#workflows) HQ set up, only while you haven't changed its automation or its
+    prompt template.
 
   HQ can never change its own settings, including this mode. It uses secrets by reference only.
   Stop ends what it is doing, and every action is in Recent acts.

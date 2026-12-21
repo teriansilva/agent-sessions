@@ -38,6 +38,8 @@ Ids: a definition must be one ``list_workflows`` returned in THIS turn
 
 from __future__ import annotations
 
+import asyncio
+import re
 import uuid
 from typing import TYPE_CHECKING
 
@@ -49,6 +51,9 @@ if TYPE_CHECKING:
 
 GROUP = "workflow"
 OP_ID = "workflow.install"
+#: The inverse of a setup HQ ran itself (#2792): reached only through Undo (`ask_undo`), the
+#: Commander's own tap; no HQ tool stages it.
+UNDO_ID = "workflow.undo"
 #: Everything `list_workflows` says about one gallery item.
 ITEM_KEYS = frozenset(
     {"definition_id", "title", "summary", "can_run_once_now", "questions", "sets_up", "needs"}
@@ -89,6 +94,12 @@ def _ops():
     from . import ask_operations
 
     return ask_operations
+
+
+def install_mod():
+    from .workflows import install
+
+    return install
 
 
 # ---- reads ---------------------------------------------------------------------------------------
@@ -190,8 +201,55 @@ async def list_workflows(app, operator, args: dict | None = None) -> tuple[dict,
 
 async def facts(op: Operation, target: str, fields: dict, app, operator) -> dict | None:
     """What a gallery card binds besides its draft: nothing. It has no target yet, and what it
-    would DO is bound by the installer's own digest, checked by its route at the tap."""
-    return {}
+    would DO is bound by the installer's own digest, checked by its route at the tap.
+
+    An Undo of a setup (`UNDO_ID`, #2792) binds the automation that setup made: its name, its
+    revision (the delete's compare-and-set) and whether it is still exactly as the setup left it
+    (``unchanged``): the setup is finished, its record still names this automation and the
+    automation names the setup, the automation is at the revision the setup left
+    (`install.left_as`: an edit, a switch off, a pause or a held re-approval since each moved it;
+    a run did not), and the template it made is at the ``updated_at`` it left
+    (``template_at``, which the delete checks again). The setup's record is read in the
+    installer's store, never through a `/api/workflows` route. None when the automation is
+    gone."""
+    if op.id != UNDO_ID:
+        return {}
+    from . import templates as tstore
+    from .ask_operations import TITLE_MAX
+
+    wid = str(fields.get("wid") or "")
+    a = await asgi_call.call(app, operator, "GET", f"/api/automations/{target}", None)
+    if a.status != 200 or not isinstance(a.body, dict):
+        return None
+    left = await asyncio.to_thread(install_mod().left_as, wid)
+    origin = a.body.get("made_from") if isinstance(a.body.get("made_from"), dict) else {}
+    revision = a.body.get("revision")
+    unchanged = (
+        left is not None
+        and left["automation_id"] == target
+        and origin.get("install") in (None, wid)  # a mission item gets its origin at hand-over
+        and isinstance(revision, int)
+        and revision == left["revision"]
+    )
+    template_at = None
+    if unchanged and left["template"] is not None:
+        tid, template_at = left["template"]
+
+        def _template_unchanged() -> bool:
+            try:
+                return tstore.get_template(tid)["updated_at"] == template_at
+            except Exception:  # noqa: BLE001 — gone or unreadable: not as the setup left it
+                return False
+
+        unchanged = await asyncio.to_thread(_template_unchanged)
+    return {
+        "name": str(a.body.get("name") or "")[:TITLE_MAX],
+        "revision": revision if isinstance(revision, int) else 0,
+        "unchanged": bool(unchanged),
+        # A fact is a string, an int or a bool (`ask_store._admit_values`): the exact float, as
+        # its shortest repr, which the route reads back as an exact decimal (`parse_fence`).
+        "template_at": repr(template_at) if template_at is not None else None,
+    }
 
 
 # ---- the catalog ---------------------------------------------------------------------------------
@@ -222,6 +280,70 @@ def _install_route(target: str, f: dict, x: dict):
             "bound_digest": c["bound_digest"],
         },
     )
+
+
+def _undo_route(target: str, f: dict, x: dict):
+    # Documents the route the Undo ends on; `_undo_run` calls it with its revision and template.
+    return "DELETE", f"/api/automations/{target}", None
+
+
+async def _undo_run(cid: str, target: str, fields: dict, facts: dict, app, operator) -> dict:
+    """The Undo's one effect: the automation's own delete with ``template=1``, at the revision
+    read at the tap (the binding check before this already made a revision that moved since the
+    Undo was staged ``stale``), so a change landing in between is the route's 409. Only while
+    the setup is exactly as HQ left it."""
+    ops = _ops()
+    if not facts.get("unchanged"):
+        return {"state": ops.STALE, "outcome": UNDO_CHANGED + "."}
+    r = await asgi_call.call(
+        app,
+        operator,
+        "DELETE",
+        f"/api/automations/{target}",
+        None,
+        query=f"revision={int(facts['revision'])}&template=1"
+        + (
+            f"&template_revision={facts['template_at']}"
+            if isinstance(facts.get("template_at"), str)
+            and _NUMBER_RE.fullmatch(facts["template_at"])
+            else ""
+        ),
+    )
+    if 200 <= r.status < 300:
+        state, said = _undone_said(r.status, r.body, facts)
+        return {"state": state, "outcome": said}
+    return {"state": ops.FAILED, "outcome": _not_undone(r.status, str(r.detail or ""), facts)}
+
+
+_NUMBER_RE = re.compile(r"[0-9][0-9.e+-]{0,40}")
+
+#: Why an Undo of a setup did nothing: the Commander (or anyone) changed it since.
+UNDO_CHANGED = (
+    "Not undone: you changed it since HQ set it up. Its automation is as you left it; delete it "
+    "there if you want it gone"
+)
+
+
+def _undone_said(status: int, body: object, facts: dict) -> tuple[str, str]:
+    ops = _ops()
+    if not 200 <= status < 300 or not isinstance(body, dict):
+        return ops.FAILED, ""
+    kept = ""
+    if body.get("template") == "kept":
+        why = str(body.get("template_reason") or "").strip()
+        kept = f" Its prompt template stays{f': {why}' if why else ''}."
+    return ops.DONE, (
+        "Undone: the automation HQ set up is deleted"
+        + (", with its prompt template." if body.get("template") == "deleted" else ".")
+        + kept
+        + " Runs it already made, and its project, folder, specialist and skills, stay."
+    )
+
+
+def _not_undone(status: int, detail: str, facts: dict) -> str:
+    if status in (404, 409):
+        return UNDO_CHANGED + "."
+    return f"Not undone: {detail or 'refused'}. Nothing was deleted."
 
 
 def _installed_said(status: int, body: object, facts: dict) -> tuple[str, str]:
@@ -294,6 +416,25 @@ def workflow_ops() -> tuple[Operation, ...]:
             _not_installed,
             draft=True,
             verb_of=lambda f, x: "Set up and run now" if f.get("run_now") else "Set up",
+        ),
+        Operation(
+            UNDO_ID,
+            GROUP,
+            "undo",
+            "Undo a setup HQ made",
+            "Undo",
+            "destructive",
+            "automation",
+            ("wid",),
+            _undo_route,
+            lambda f, x: (
+                f"Deletes the automation {x.get('name') or 'HQ set up'} and the prompt template "
+                "that setup made, only while it is exactly as HQ left it. Runs it already made "
+                "stay."
+            ),
+            _undone_said,
+            _not_undone,
+            run=_undo_run,
         ),
     )
 
@@ -380,7 +521,9 @@ async def prepare(
         raise Refused(
             "refused: use a definition_id list_workflows returned in this turn", "unknown_target"
         )
-    body: dict = {"definition_id": did, "answers": given, "request_id": uuid.uuid4().hex[:16]}
+    # HQ's own request id (#2792): what it sets up records HQ as its origin (`made_from.by`).
+    rid = install_mod().HQ_REQUEST_PREFIX + uuid.uuid4().hex[:24]
+    body: dict = {"definition_id": did, "answers": given, "request_id": rid}
     if isinstance(args.get("run_now"), bool):
         body["run_now"] = args["run_now"]
     pid = args.get("project")

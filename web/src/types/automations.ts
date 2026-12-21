@@ -441,4 +441,6 @@ export interface AutomationMadeFrom {
   at: number;
   /** The prompt template that setup made (derived by the server). Delete can remove it too. */
   template_id?: string;
+  /** #2792: "hq" when HQ set it up itself (its own request id); absent for your own setup. */
+  by?: "hq";
 }

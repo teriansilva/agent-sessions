@@ -61,6 +61,10 @@ from ..playbooks import store as playbook_store
 from . import manifest, notices, store
 
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+#: The request ids HQ issues for a setup it sends itself (#2792, `ask_workflows`): the recorded
+#: origin of what it set up (`made_from.by`). The install route refuses the prefix from any HTTP
+#: client, so only HQ's in-process call can carry it (`routes/workflows.py`).
+HQ_REQUEST_PREFIX = "hq-"
 #: Words a client reads for a workflow whose automation is gone.
 MISSING = "Its automation was deleted in Workflows → Automations."
 
@@ -1231,8 +1235,61 @@ def _own_automation(wf: dict) -> dict | None:
     return None
 
 
+def _left_as(wf: dict, mission: bool) -> str:
+    """What the setup left behind, kept on its `enable` step (#2792): the automation's revision
+    once it is switched on, and the prompt template's ``updated_at`` when it made one. Every
+    later edit, switch or pause bumps the automation's revision and every template edit its
+    ``updated_at`` (a run, its claim, the hand-over and an observation bump neither), so these
+    two say whether anything was changed since. JSON; ``""`` when they can't be read."""
+    try:
+        left: dict = {"revision": automations_store.get(wf["automation_id"])["revision"]}
+        if not mission and _uses_template(wf):
+            tid = template_id(wf["id"])
+            left["template"] = [tid, tstore.get_template(tid)["updated_at"]]
+    except Exception:  # noqa: BLE001 — unknown is recorded as unknown, and an Undo then refuses
+        return ""
+    return json.dumps(left)
+
+
+def left_as(wid: str) -> dict | None:
+    """What a finished setup left behind (`_left_as`), or None: not finished, or recorded before
+    it was kept, or unreadable. ``{"automation_id", "revision", "template": (id, updated_at) |
+    None}``. Blocking; read by HQ's Undo of a setup (`ask_workflows`)."""
+    try:
+        wf = store.get(wid)
+        step = store.steps(wid).get("enable") or {}
+        got = json.loads(step.get("ref") or "")
+    except (store.StoreError, sqlite3.Error, OSError, ValueError):
+        return None
+    if wf["state"] != "ready" or not wf.get("automation_id") or step.get("state") != "done":
+        return None
+    rev = got.get("revision") if isinstance(got, dict) else None
+    if not isinstance(rev, int) or isinstance(rev, bool):
+        return None
+    tpl = got.get("template")
+    if tpl is not None and not (
+        isinstance(tpl, list)
+        and len(tpl) == 2
+        and isinstance(tpl[0], str)
+        and isinstance(tpl[1], int | float)
+        and not isinstance(tpl[1], bool)
+    ):
+        return None
+    return {
+        "automation_id": wf["automation_id"],
+        "revision": rev,
+        "template": (tpl[0], float(tpl[1])) if tpl else None,
+    }
+
+
+def by_hq(wf: dict) -> bool:
+    """Whether HQ sent this setup itself (#2792): its request id is HQ's own."""
+    return str(wf.get("request_id") or "").startswith(HQ_REQUEST_PREFIX)
+
+
 def _made_from(wf: dict) -> dict:
-    """What the automation's row says about where it came from (`automations.made_from`)."""
+    """What the automation's row says about where it came from (`automations.made_from`). ``by``
+    is ``"hq"`` for a setup HQ sent itself (#2792) and absent for the Commander's own."""
     return {
         "kind": "workflow_gallery",
         "item": wf["definition_id"],
@@ -1240,6 +1297,7 @@ def _made_from(wf: dict) -> dict:
         "item_digest": wf["definition_digest"],
         "install": wf["id"],
         "at": wf["created_at"],
+        **({"by": "hq"} if by_hq(wf) else {}),
     }
 
 
@@ -1475,7 +1533,7 @@ def _steps(wid: str) -> dict:
                     },
                 )
             _crash_point("enable:done")
-            store.done(wid, "enable")
+            store.done(wid, "enable", _left_as(wf, mission))
     except (
         WorkflowError,
         model.AutomationError,

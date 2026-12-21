@@ -197,6 +197,9 @@ CLASS_OF: dict[str, str] = {
     # the workflow gallery (#2731): setting an item up turns on an automation that starts agents
     # unattended. Also card-only (`ask_operations.card_only`).
     "workflow.install": "widens",
+    # its Undo (#2792): deletes the automation that setup made. Only the Commander's Undo tap
+    # stages it (`ask_undo`); no HQ tool names it.
+    "workflow.undo": "destructive",
 }
 
 

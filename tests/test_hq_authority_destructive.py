@@ -386,11 +386,15 @@ def test_every_destructive_entry_but_the_runner_can_reach_the_act_path():
         "session.archive",
         "session.close",
         "sessions.archive_older",
+        "workflow.undo",
     ]
+    # A setup's Undo (#2792) has a runner: it is staged only by the Commander's Undo tap and
+    # confirmed as that tap, never by HQ (`test_hq_setups`).
+    tap_only = {"secret.store_attachment", "workflow.undo"}
     for op_id in destructive:
         op = ask_operations.CATALOG[op_id]
         actable = op.run is None and not op.inputs and not op.follow_up
-        assert actable == (op_id != "secret.store_attachment"), op_id
+        assert actable == (op_id not in tap_only), op_id
 
 
 def test_the_acts_log_keeps_a_store_safe_outcome(live, ai):

@@ -650,10 +650,12 @@ def _tx():
             _refuse_newer(con)
             yield con
         except BaseException:
-            con.execute("ROLLBACK")
+            if con.in_transaction:  # `delete(also=)` may have committed before what raised
+                con.execute("ROLLBACK")
             raise
         else:
-            con.execute("COMMIT")
+            if con.in_transaction:
+                con.execute("COMMIT")
     finally:
         con.close()
 
@@ -954,7 +956,21 @@ def unless_referenced(refers: Callable[[dict], bool], effect: Callable[[], None]
         return True
 
 
-def delete(aid: str, *, expect_revision: int | None = None) -> None:
+def delete(
+    aid: str,
+    *,
+    expect_revision: int | None = None,
+    also: Callable[[dict, list[dict], Callable[[], None]], None] | None = None,
+) -> None:
+    """Delete one automation and what belongs to it, in ONE transaction.
+
+    ``also(row, others, commit)`` (HQ's Undo of a setup, #2792) runs inside it, last, after every
+    refusal above, with every OTHER automation as read in it. An exception it raises before it
+    calls ``commit`` rolls the whole delete back. It calls ``commit`` itself, under its own lock,
+    right before an effect outside this database (the setup's template), so that effect is made
+    only after this delete is durable: a failed commit leaves both, and a stop between the two
+    leaves an unused template, never an automation whose template is gone. Without a call the
+    delete commits as usual."""
     with _tx() as con:
         row = _get(con, aid)
         if expect_revision is not None and row["revision"] != expect_revision:
@@ -994,6 +1010,11 @@ def delete(aid: str, *, expect_revision: int | None = None) -> None:
         ):
             con.execute(f"DELETE FROM {table} WHERE automation_id=?", (aid,))  # noqa: S608
         con.execute("DELETE FROM automations WHERE id=?", (aid,))
+        if also is not None:
+            # Last, after every refusal above: what it deletes outside this database is never
+            # gone while the automation stays.
+            others = [_row(r) for r in con.execute("SELECT * FROM automations")]
+            also(row, others, lambda: con.execute("COMMIT"))
 
 
 class ActivityReader:

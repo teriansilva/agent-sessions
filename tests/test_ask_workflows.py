@@ -492,7 +492,10 @@ def test_a_voice_never_confirms_a_gallery_card():
 
 def test_the_one_operation_is_an_external_draft_bound_to_the_installers_route():
     ours = [op for op in ask_operations.CATALOG.values() if op.group == "workflow"]
-    (ins,) = ours  # install only: nothing changes or lists what was set up
+    # Install, and its Undo (#2792), which only the Commander's Undo tap stages
+    # (`test_hq_setups.py`): nothing changes or lists what was set up.
+    ins, undo = ours
+    assert undo.id == ask_workflows.UNDO_ID and undo.run is not None
     assert ins.id == "workflow.install" and ins.draft and ins.risk == "external"
     draft = {
         "definition_id": PRICE,
