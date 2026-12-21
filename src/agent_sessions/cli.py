@@ -298,9 +298,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "serve":
         import uvicorn
 
-        from .main import create_app
+        from . import main as app_main
 
-        uvicorn.run(create_app(), host=args.host, port=args.port)
+        # Importing `main` already built the app when the environment names a login (or none
+        # mode); building it again ran every start-up step twice: twice the start-up time, and a
+        # brand pack loaded twice (#2551). Build it here only when the import did not.
+        uvicorn.run(app_main.app or app_main.create_app(), host=args.host, port=args.port)
         return 0
 
     _build_parser().print_help()

@@ -149,6 +149,7 @@ def test_the_route_is_the_operators_and_read_only(auth_cfg):
         "plugin_feed",
         "freshness",
         "updates_repo",
+        "manual",
         "gallery",
         "analytics",
     ]

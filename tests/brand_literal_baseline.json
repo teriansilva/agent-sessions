@@ -12,7 +12,7 @@
  "artifact_relay.py": 3,
  "artifact_store.py": 1,
  "artifacts_mcp.py": 1,
- "ask_docs.py": 7,
+ "ask_docs.py": 3,
  "ask_mcp.py": 1,
  "ask_operations.py": 2,
  "ask_orchestrator.py": 9,

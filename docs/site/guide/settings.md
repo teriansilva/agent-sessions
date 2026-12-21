@@ -448,6 +448,12 @@ file that signs what it serves, with that file's SHA-256 fingerprint. In a white
 service the brand doesn't name reads **Not available**: it never falls back to BattleLab's. When the
 brand's trust files could be changed by the account the deck runs as, a note says how to lock them.
 
+The list also names the **in-app manual** [HQ answers from](/guide/hq#ask-hq-how-battlelab-works):
+the one shipped with this release, or in a renamed white-label install the brand pack's own
+`docs/` folder, with its page count and the site its pages link to. A renamed install whose pack
+has no `docs/` has no manual. A pack manual over 500 pages or 6 MB is refused, and the row says
+why.
+
 ::: tip A setting that appears not to save
 Preferences are written server-side immediately. If a panel appears to lose a value on remount, the
 cause is a stale client-side copy of the configuration rather than a failed write — the value is on

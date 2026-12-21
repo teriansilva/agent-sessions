@@ -59,10 +59,13 @@ export type BrandSaved = { brand: unknown; editor: BrandEditor; install_error?: 
 /** Settings → About → Services (#2551 W6, `GET /api/brand/services`). */
 export type BrandServiceState = "battlelab" | "brand" | "install" | "off";
 export type BrandService = {
-  key: "relay" | "plugin_feed" | "freshness" | "updates_repo" | "gallery" | "analytics";
+  key: "relay" | "plugin_feed" | "freshness" | "updates_repo" | "manual" | "gallery" | "analytics";
   name: string;
   state: BrandServiceState;
   url: string | null;
   trust: { file: string; fingerprint: string }[];
+  /** The in-app manual's row only: its page count, and why a pack's manual is refused. */
+  pages?: number | null;
+  problem?: "not_a_folder" | "too_many_pages" | "too_large" | "too_many_files" | null;
 };
 export type BrandServices = { edition: string; services: BrandService[]; trust_note: boolean };

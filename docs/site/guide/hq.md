@@ -438,6 +438,14 @@ answer. If nothing matches, it says the manual doesn't cover it without asking t
 question routing **off**, an endpoint without tools searches your sessions for every message
 and doesn't consult the manual.
 
+**In a renamed white-label install** HQ answers from the brand's own manual instead: the Markdown
+pages in the brand pack's `docs/` folder. Its links go to the brand's docs site (`links.docs`),
+or nowhere when the brand names none, and its "not covered" reply points there too. A renamed
+install whose pack has no `docs/` has no manual, so HQ says it can't look the question up;
+BattleLab's manual describes BattleLab. The pack's pages are read on HQ's first manual question,
+not at start, and a pack manual over 500 pages or 6 MB is refused whole. [Settings →
+About](/guide/settings) shows which manual is in use.
+
 ## Import a skill from a repository
 
 Paste a link to a public git repository and ask HQ to import a skill from it, for example

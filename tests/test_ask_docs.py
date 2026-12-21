@@ -109,7 +109,7 @@ def test_an_id_from_a_rebuilt_index_is_refused_not_misread(app, manual):
 def test_no_manual_installed_is_an_answer_not_an_error(app, monkeypatch):
     monkeypatch.setattr(docs_index, "_ROOT", None)
     out = invoke(turn(), "docs_search", {"query": "pairing"})
-    assert out == {"installed": False, "hits": [], "note": ask_docs.NOT_INSTALLED}
+    assert out == {"installed": False, "hits": [], "note": ask_docs.not_installed()}
 
 
 @pytest.mark.parametrize("query", ["", "   ", "x" * 201, 5, None])
@@ -183,7 +183,7 @@ def test_zero_hits_says_not_covered_without_a_model_call(app, no_tools, manual, 
     prefs.set_hq_route({"enabled": True})
     script = no_tools(route({"manual": {"query": "zeppelin weather radar"}}))
     t = app.ask(app.new(), "Does BattleLab have a zeppelin radar?").json()["turn"]
-    assert t["answer"] == ask_docs.NOT_COVERED
+    assert t["answer"] == ask_docs.not_covered()
     assert script.router_calls == 1 and not _manual_bodies(script)
 
 
@@ -216,7 +216,7 @@ def test_anything_but_a_covered_cited_answer_is_the_fixed_reply(
     body = reply if isinstance(reply, str) else json.dumps(reply).replace("{pid}", pid)
     no_tools(route({"manual": {"query": "pairing phone"}}), answer(body))
     t = app.ask(app.new(), "Can BattleLab pair two phones at once?").json()["turn"]
-    assert t["answer"] == ask_docs.NOT_COVERED
+    assert t["answer"] == ask_docs.not_covered()
 
 
 def test_the_routed_context_is_bounded_and_follows_no_continuation(ai, no_tools, manual):
@@ -243,7 +243,7 @@ def test_no_manual_installed_on_the_routed_path(ai, no_tools, monkeypatch):
     monkeypatch.setattr(docs_index, "_ROOT", None)
     script = no_tools(route({"manual": {"query": "pairing"}}))
     records = asyncio.run(ask_orchestrator._no_tools_turn(turn(), [], False, {}))
-    assert records[0]["text"] == ask_docs.NOT_INSTALLED and script.router_calls == 1
+    assert records[0]["text"] == ask_docs.not_installed() and script.router_calls == 1
 
 
 @pytest.mark.parametrize(

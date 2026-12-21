@@ -1874,6 +1874,59 @@ test("About → Services names the brand's service, its trust file and the trust
   await flushFetches();
 });
 
+test("About → Services lists the in-app manual: the pack's, refused, or none (#2551 W6)", async () => {
+  vi.mocked(api.brandServices).mockResolvedValueOnce({
+    edition: "whitelabel",
+    trust_note: false,
+    services: [
+      {
+        key: "manual",
+        name: "The in-app manual",
+        state: "brand",
+        url: "https://help.northwind.example/manual",
+        trust: [],
+        pages: 42,
+        problem: null,
+      },
+    ],
+  });
+  renderSettings("dark", "#ffb000", "/settings/about");
+  const row = await screen.findByTestId("service-manual");
+  expect(row).toHaveTextContent("In-app manual");
+  expect(row).toHaveTextContent(
+    "From the brand pack · pages from the pack's docs/ folder: 42 · links to https://help.northwind.example/manual",
+  );
+  await flushFetches();
+  cleanup();
+
+  vi.mocked(api.brandServices).mockResolvedValueOnce({
+    edition: "whitelabel",
+    trust_note: false,
+    services: [
+      { key: "manual", name: "The in-app manual", state: "off", url: null, trust: [], pages: null, problem: "too_many_pages" },
+    ],
+  });
+  renderSettings("dark", "#ffb000", "/settings/about");
+  expect(await screen.findByTestId("service-manual")).toHaveTextContent(
+    "Not available · refused: the pack's docs/ has more than 500 pages",
+  );
+  await flushFetches();
+  cleanup();
+
+  vi.mocked(api.brandServices).mockResolvedValueOnce({
+    edition: "whitelabel",
+    trust_note: false,
+    services: [
+      { key: "manual", name: "The in-app manual", state: "off", url: null, trust: [], pages: null, problem: null },
+    ],
+  });
+  renderSettings("dark", "#ffb000", "/settings/about");
+  expect(await screen.findByTestId("service-manual")).toHaveTextContent(
+    "Not available · the brand pack has no docs/ folder",
+  );
+  await flushFetches();
+});
+
 test("About → Services says so when the list can't be read", async () => {
   renderSettings("dark", "#ffb000", "/settings/about");
   expect(await screen.findByText("The service list couldn't be read.")).toBeInTheDocument();

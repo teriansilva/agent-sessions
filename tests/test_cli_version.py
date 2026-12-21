@@ -47,6 +47,23 @@ def test_cli_serve_parser_defaults_to_localhost(monkeypatch):
     assert isinstance(args.port, int)
 
 
+@pytest.mark.parametrize("built", [True, False])
+def test_cli_serve_builds_the_app_once(monkeypatch, built):
+    # Importing `main` builds the app when the environment names a login; `serve` used to build a
+    # second one on top, so every start-up step (a brand pack's load among them) ran twice (#2551).
+    import uvicorn
+
+    from agent_sessions import main as app_main
+
+    made, ran = [], []
+    imported = object()
+    monkeypatch.setattr(app_main, "app", imported if built else None)
+    monkeypatch.setattr(app_main, "create_app", lambda: made.append(object()) or made[-1])
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: ran.append(app))
+    assert cli.main(["serve", "--host", "127.0.0.1", "--port", "1"]) == 0
+    assert ran == ([imported] if built else made) and len(made) == (0 if built else 1)
+
+
 def test_pyproject_uses_dynamic_scm_version():
     # Guard against regressing to a static version = "0.0.0" (which would freeze
     # /api/version and break the self-update foundation). Version must be SCM-derived.

@@ -16,6 +16,12 @@ source tree, the same pages docs.battlelabos.com publishes, at the version that 
   decides which ids a model may name; nothing here turns model input into a path.
 - **The index is in memory** (SQLite FTS5, BM25), built on first use and rebuilt when the tree's
   files change. The query is words, each quoted, so FTS syntax in it is just text.
+- **A brand pack's manual** (#2551 W6): a white-label instance whose pack has a ``docs/`` folder
+  reads that folder instead, pinned at import like the release root. It is walked and indexed
+  lazily on the first lookup, never at start, and refused whole beyond :data:`PACK_PAGES_MAX`
+  pages or :data:`PACK_BYTES_MAX` bytes. It transcludes nothing, and a page reached through a
+  symlink is not its. A renamed instance with no pack manual has none: BattleLab's manual
+  describes BattleLab and links to BattleLab's site.
 
 Network: none. Writes: none.
 """
@@ -55,6 +61,16 @@ INCLUDES = frozenset(
     }
 )
 PUBLIC = "https://docs.battlelabos.com"
+#: The brand pack's manual folder (#2551 W6), and its caps: a pack over either is refused whole.
+PACK_DOCS = "docs"
+PACK_PAGES_MAX = 500
+#: 6 MiB, not the 20 MB #2663 allowed at most: indexed, a manual costs about four times its size in
+#: memory, and #2551's budget is +30 MB of peak RSS (measured in that PR). BattleLab's own
+#: manual is about 0.6 MB.
+PACK_BYTES_MAX = 6 * 1024 * 1024
+#: Entries the pack walk visits at most (folders, pages and anything else), so a folder of other
+#: files can't make the walk itself unbounded.
+PACK_ENTRIES_MAX = 5000
 CHUNK_MAX = 6000
 EXCERPT_MAX = 300
 SEARCH_MAX = 5
@@ -81,10 +97,16 @@ class Chunk:
     #: The next chunk in reading order within the page: this section's next part, else the next
     #: section's first. ``None`` at the page's end.
     next: str | None
+    #: Where the manual is published: BattleLab's site, a brand's ``links.docs``, or "" (none).
+    base: str = PUBLIC
 
     @property
     def link(self) -> str:
-        return f"{PUBLIC}/{self.page}" + (f"#{self.anchor}" if self.anchor else "")
+        """The page's public URL, or "" when this manual is published nowhere (a brand pack with
+        no ``links.docs``)."""
+        if not self.base:
+            return ""
+        return f"{self.base}/{self.page}" + (f"#{self.anchor}" if self.anchor else "")
 
 
 # ---- the root ------------------------------------------------------------------------------------
@@ -116,6 +138,73 @@ _ROOT: Path | None = resolve_root()
 
 def root() -> Path | None:
     return _ROOT
+
+
+class PackRefused(Exception):
+    """The pack's manual is refused whole; ``code`` says why (``not_a_folder``,
+    ``too_many_pages``, ``too_large``, ``too_many_files``)."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def resolve_pack(env: str | None = None) -> Path | None | PackRefused:
+    """The brand pack's ``docs/`` folder, resolved now: ``None`` when no pack is named or it has
+    none, :class:`PackRefused` when it is not a real folder. Whether it is used is the brand's call
+    at lookup (:func:`source`). One ``lstat``; nothing is walked."""
+    env = os.environ.get("AGENT_SESSIONS_BRAND_DIR", "") if env is None else env
+    if not env.strip():
+        return None
+    docs = Path(os.path.realpath(env.strip())) / PACK_DOCS
+    try:
+        st = os.lstat(docs)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st.st_mode):  # a symlink or a file at docs/ is not a manual
+        return PackRefused("not_a_folder")
+    return docs
+
+
+#: Pinned at import like :data:`_ROOT`: the pack is fixed for the process (its env), and a folder
+#: swapped in later is not read.
+_PACK: Path | None | PackRefused = resolve_pack()
+
+
+@dataclass(frozen=True)
+class Source:
+    """One manual: the release's or a brand pack's."""
+
+    kind: str  # "release" | "pack"
+    #: Includes resolve inside it (the release tree); the pack's docs folder for a pack.
+    root: Path
+    #: The folder whose pages are the manual.
+    site: Path
+    base: str
+
+    @property
+    def includes(self) -> frozenset[str]:
+        return INCLUDES if self.kind == "release" else frozenset()
+
+
+def _release(root: Path) -> Source:
+    return Source("release", root, root / SITE_REL, PUBLIC)
+
+
+def source(b=None) -> Source | None | PackRefused:
+    """The manual this instance reads now: a brand pack's ``docs/`` when the running brand has a
+    pack that brings one; BattleLab's release manual when the brand may use BattleLab's services
+    (the stock identity); otherwise none, or the pack's refusal."""
+    from . import brand
+
+    b = b or brand.current()
+    if "pack" in b.layers and _PACK is not None:
+        if isinstance(_PACK, PackRefused):
+            return _PACK
+        return Source("pack", _PACK, _PACK, b.links.docs.rstrip("/"))
+    if not b.battlelab_services or _ROOT is None:
+        return None
+    return _release(_ROOT)
 
 
 # ---- markdown → sections → chunks ----------------------------------------------------------------
@@ -187,21 +276,44 @@ def is_stub(text: str) -> bool:
     return bool(re.search(r"^search:\s*false\s*$", fm, re.M))
 
 
-def _read_regular(path: Path) -> str | None:
+def _read_regular(path: Path, limit: int = FILE_MAX) -> str | None:
+    """A regular file's text, at most ``limit`` bytes, opened without following a link at its
+    name (a page swapped for a symlink after the walk is not read); ``None`` otherwise."""
     try:
         st = os.lstat(path)
     except OSError:
         return None
-    if not stat.S_ISREG(st.st_mode) or st.st_size > FILE_MAX:
+    if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
         return None
     try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except OSError:
         return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            data = f.read(limit + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(data) > limit:
+        return None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return text.replace("\r\n", "\n").replace("\r", "\n")  # as text mode reads it
 
 
-def _include(root: Path, page_dir: Path, target: str, page: str) -> str:
+def _include(
+    root: Path, page_dir: Path, target: str, page: str, includes: frozenset[str] = INCLUDES
+) -> str:
     """The text a directive transcludes, or "" when it is not allowed (logged, never followed)."""
+    if not includes:  # a brand pack's manual transcludes nothing
+        log.warning("docs: %s: include %r dropped (this manual transcludes nothing)", page, target)
+        return ""
     if "#" in target or "{" in target:  # regions and line ranges: unused here, so not supported
         log.warning("docs: %s: unsupported include %r dropped", page, target)
         return ""
@@ -212,7 +324,7 @@ def _include(root: Path, page_dir: Path, target: str, page: str) -> str:
         log.warning("docs: %s: include %r leaves the root or uses a symlink, dropped", page, target)
         return ""
     rel = real.relative_to(root).as_posix()
-    if rel not in INCLUDES:
+    if rel not in includes:
         log.warning("docs: %s: include %r is not in INCLUDES, dropped", page, rel)
         return ""
     body = _read_regular(real)
@@ -287,10 +399,17 @@ def _pack(text: str) -> list[str]:
     return parts
 
 
-def parse_page(root: Path, page: str, path: Path, raw: str) -> list[Chunk]:
+def parse_page(
+    root: Path,
+    page: str,
+    path: Path,
+    raw: str,
+    includes: frozenset[str] = INCLUDES,
+    base: str = PUBLIC,
+) -> list[Chunk]:
     """One page's chunks, in reading order."""
     _, body = _frontmatter(raw)
-    body = _INCLUDE.sub(lambda m: _include(root, path.parent, m.group(1), page), body)
+    body = _INCLUDE.sub(lambda m: _include(root, path.parent, m.group(1), page, includes), body)
     body = _COMMENT.sub("", body)
     lines = _clean_lines(body.split("\n"))
     title = page
@@ -334,6 +453,7 @@ def parse_page(root: Path, page: str, path: Path, raw: str) -> list[Chunk]:
                     part=n,
                     parts=len(parts),
                     next=None,
+                    base=base,
                 )
             )
     return [
@@ -342,9 +462,46 @@ def parse_page(root: Path, page: str, path: Path, raw: str) -> list[Chunk]:
     ]
 
 
-def pages(root: Path) -> list[tuple[str, Path]]:
-    """The published pages under the root's manual, as (page id, file); stubs excluded."""
-    site = root / SITE_REL
+def _page_id(rel: str) -> str:
+    return rel[: -len("index.md")] if rel.endswith("/index.md") else rel[: -len(".md")]
+
+
+def _pack_pages(site: Path) -> list[tuple[str, Path]]:
+    """Every ``*.md`` page in a pack's manual, hidden names and symlinks skipped, within the caps
+    (:class:`PackRefused` beyond them). Walks without following a link."""
+    out: list[tuple[str, Path]] = []
+    seen = total = 0
+    for here, dirs, files in os.walk(site, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        seen += len(dirs) + len(files)
+        if seen > PACK_ENTRIES_MAX:
+            raise PackRefused("too_many_files")
+        for name in sorted(files):
+            if name.startswith(".") or not name.endswith(".md"):
+                continue
+            f = Path(here) / name
+            try:
+                st = os.lstat(f)
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):  # a symlinked page is not the pack's
+                continue
+            total += st.st_size
+            out.append((_page_id(f.relative_to(site).as_posix()), f))
+            if len(out) > PACK_PAGES_MAX:
+                raise PackRefused("too_many_pages")
+            if total > PACK_BYTES_MAX:
+                raise PackRefused("too_large")
+    return out
+
+
+def pages(root: Path | Source) -> list[tuple[str, Path]]:
+    """The published pages of a manual, as (page id, file); stubs excluded. ``root`` is a release
+    tree (its ``docs/site``) or a :class:`Source`."""
+    src = _release(root) if isinstance(root, Path) else root
+    if src.kind == "pack":
+        return _pack_pages(src.site)
+    site = src.site
     out = []
     for f in sorted(site.rglob("*.md")):
         rel = f.relative_to(site).as_posix()
@@ -353,27 +510,30 @@ def pages(root: Path) -> list[tuple[str, Path]]:
         # A page reached through a symlink (the file or a folder on the way) is not the manual's.
         if Path(os.path.realpath(f)) != Path(os.path.normpath(f)):
             continue
-        page = rel[: -len("index.md")] if rel.endswith("/index.md") else rel[: -len(".md")]
-        out.append((page, f))
+        out.append((_page_id(rel), f))
     return out
 
 
-def build(root: Path) -> list[Chunk]:
+def build(root: Path | Source) -> list[Chunk]:
+    src = _release(root) if isinstance(root, Path) else root
     chunks: list[Chunk] = []
-    for page, f in pages(root):
-        raw = _read_regular(f)
+    # A pack's pages were measured by the walk against its own caps: any one page may be as large
+    # as the whole pack's budget, so a page the walk accepted is never dropped here for its size.
+    limit = PACK_BYTES_MAX if src.kind == "pack" else FILE_MAX
+    for page, f in pages(src):
+        raw = _read_regular(f, limit)
         if raw is None or is_stub(raw):
             continue
-        chunks.extend(parse_page(root, page, f, raw))
+        chunks.extend(parse_page(src.root, page, f, raw, src.includes, src.base))
     return chunks
 
 
 # ---- the index -----------------------------------------------------------------------------------
 
 
-def _fingerprint(root: Path) -> str:
+def _fingerprint(src: Source) -> str:
     h = hashlib.sha256()
-    files = [f for _, f in pages(root)] + [root / rel for rel in sorted(INCLUDES)]
+    files = [f for _, f in pages(src)] + [src.root / rel for rel in sorted(src.includes)]
     for f in files:
         try:
             st = os.lstat(f)
@@ -384,10 +544,12 @@ def _fingerprint(root: Path) -> str:
 
 
 class Index:
-    def __init__(self, root: Path):
-        self.root = root
-        self.fingerprint = _fingerprint(root)
-        self.chunks = {c.id: c for c in build(root)}
+    def __init__(self, root: Path | Source):
+        src = _release(root) if isinstance(root, Path) else root
+        self.source = src
+        self.root = src.root
+        self.fingerprint = _fingerprint(src)
+        self.chunks = {c.id: c for c in build(src)}
         self.db = sqlite3.connect(":memory:", check_same_thread=False)
         self.db.execute(
             "CREATE VIRTUAL TABLE chunks USING fts5(id UNINDEXED, title, heading, body, "
@@ -410,17 +572,48 @@ class Index:
 
 _LOCK = threading.Lock()
 _INDEX: Index | None = None
+#: The refusal last logged, so a refused pack manual is logged once, not on every lookup.
+_REFUSED: str | None = None
 
 
 def _index() -> Index | None:
-    global _INDEX
-    r = root()
-    if r is None:
+    global _INDEX, _REFUSED
+    src = source()
+    if isinstance(src, PackRefused):
+        if _REFUSED != src.code:
+            _REFUSED = src.code
+            log.warning("docs: the brand pack's manual is refused (%s)", src.code)
+        return None
+    if src is None:
         return None
     with _LOCK:
-        if _INDEX is None or _INDEX.root != r or _INDEX.fingerprint != _fingerprint(r):
-            _INDEX = Index(r)
+        try:
+            if _INDEX is None or _INDEX.source != src or _INDEX.fingerprint != _fingerprint(src):
+                _INDEX = Index(src)
+        except PackRefused as e:
+            _INDEX = None  # a refused pack must not leave its old index serving
+            if _REFUSED != e.code:
+                _REFUSED = e.code
+                log.warning("docs: the brand pack's manual is refused (%s)", e.code)
+            return None
+        _REFUSED = None
         return _INDEX
+
+
+def status(b=None) -> dict:
+    """What About → Services shows for the manual (#2551 W6): ``{"source": "release" | "pack" |
+    None, "pages": int | None, "problem": code | None, "base": str}``. Walks the page list (bounded
+    by the pack caps), reads no page. Blocking."""
+    src = source(b)
+    if isinstance(src, PackRefused):
+        return {"source": "pack", "pages": None, "problem": src.code, "base": ""}
+    if src is None:
+        return {"source": None, "pages": None, "problem": None, "base": ""}
+    try:
+        n = len(pages(src))
+    except PackRefused as e:
+        return {"source": src.kind, "pages": None, "problem": e.code, "base": src.base}
+    return {"source": src.kind, "pages": n, "problem": None, "base": src.base}
 
 
 def terms(query: str) -> list[str]:

@@ -11,6 +11,10 @@ doesn't use. A row's ``state``:
   ``AGENT_SESSIONS_REPO``), which the app can't see or vouch for here;
 - ``off``: not available in this edition: the brand names no such service.
 
+The in-app manual is listed too, though it is read from this machine: in a renamed deck it is the
+brand pack's ``docs/`` (``brand``, with its page count) or off, never BattleLab's (``battlelab``:
+the manual this release shipped). Its ``problem`` names why a pack's manual is refused.
+
 Read-only, and nothing here makes a request.
 """
 
@@ -18,7 +22,7 @@ from __future__ import annotations
 
 import os
 
-from . import brand
+from . import brand, docs_index
 
 #: Trust files that sign what each feature serves, in the order About lists them.
 _TRUST: dict[str, tuple[str, ...]] = {
@@ -91,6 +95,23 @@ def _analytics(b: brand.Brand) -> dict:
     return _row("analytics", "brand" if to.key else "battlelab", to.url, b)
 
 
+def _manual(b: brand.Brand) -> dict:
+    """The manual's row: where HQ's manual answers come from (``docs_index.status``)."""
+    st = docs_index.status(b)
+    state = {"release": "battlelab", "pack": "brand"}.get(st["source"] or "", "off")
+    if st["problem"]:
+        state = "off"
+    return {
+        "key": "manual",
+        "name": "The in-app manual",
+        "state": state,
+        "url": st["base"] or None,
+        "trust": [],
+        "pages": st["pages"],
+        "problem": st["problem"],
+    }
+
+
 def services(b: brand.Brand | None = None) -> dict:
     """The rows, and ``trust_note``: whether any trust file in use could be changed by the account
     the deck runs as (a pack that isn't root-owned)."""
@@ -109,6 +130,7 @@ def services(b: brand.Brand | None = None) -> dict:
     in_use = {t["file"].removeprefix("trust/") for r in rows for t in r["trust"]}
     return {
         "edition": b.edition,
-        "services": rows,
+        # The manual sits after the updates, as About lists it (the W6 mockup).
+        "services": [*rows[:4], _manual(b), *rows[4:]],
         "trust_note": any(not b.trust[n].protected for n in in_use),
     }

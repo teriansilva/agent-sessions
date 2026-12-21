@@ -1333,9 +1333,16 @@ def _check_pack_only(lower_endpoints: Mapping[str, str], doc: dict) -> None:
             raise BrandError(f"endpoints.{k}", "can only be set by the brand pack")
 
 
-def _dir_size(root: Path) -> int:
+#: The pack's manual folder (#2551 W6). The in-app manual reads it lazily, under its own caps, so
+#: the load neither walks it nor counts it against :data:`BRAND_MAX_BYTES`.
+DOCS_DIR = "docs"
+
+
+def _dir_size(root: Path, skip: tuple[str, ...] = ()) -> int:
+    """The bytes of every file under ``root``, refusing any symlink. A top-level name in ``skip``
+    is not walked (only checked not to be a symlink itself)."""
     total = 0
-    for p in root.rglob("*"):
+    for p in root.rglob("*") if not skip else _walk_except(root, skip):
         if p.is_symlink():
             raise BrandError(
                 "pack", f"{p.relative_to(root)} is a symlink; brand files must be real files"
@@ -1345,9 +1352,17 @@ def _dir_size(root: Path) -> int:
     return total
 
 
+def _walk_except(root: Path, skip: tuple[str, ...]):
+    for top in root.iterdir():
+        yield top
+        if top.name in skip or top.is_symlink() or not top.is_dir():
+            continue
+        yield from top.rglob("*")
+
+
 def _read_layer(name: str, root: Path) -> tuple[dict, Path]:
     _check_dir_trust(name, root)
-    if _dir_size(root) > BRAND_MAX_BYTES:
+    if _dir_size(root, (DOCS_DIR,) if name == "pack" else ()) > BRAND_MAX_BYTES:
         raise BrandError(name, f"is larger than {BRAND_MAX_BYTES // (1024 * 1024)} MB")
     toml = root / "brand.toml"
     if not toml.is_file():

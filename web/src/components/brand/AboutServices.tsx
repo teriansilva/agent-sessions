@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { useBrand } from "../../app/brand";
 import { api } from "../../lib/api";
+import { formatNumber } from "../../lib/i18n/format";
 import settings from "../../routes/Settings.module.css";
 import type { BrandService, BrandServices } from "../../types/brandEditor";
 import s from "./AboutServices.module.css";
@@ -13,6 +14,7 @@ const LABELS: Record<BrandService["key"], string> = {
   plugin_feed: "Plugin feed",
   freshness: "Freshness",
   updates_repo: "Updates + changelog",
+  manual: "In-app manual",
   gallery: "Public gallery",
   analytics: "Usage analytics",
 };
@@ -22,7 +24,20 @@ const WHAT: Partial<Record<BrandService["key"], string>> = {
   freshness: "keeps long-lived feed and gallery cuts current",
 };
 
+/** Why a brand pack's manual is refused (`docs_index.PackRefused`). */
+const REFUSED: Record<NonNullable<BrandService["problem"]>, string> = {
+  not_a_folder: "the pack's docs is not a folder",
+  too_many_pages: "the pack's docs/ has more than 500 pages",
+  too_large: "the pack's docs/ is larger than 6 MB",
+  too_many_files: "the pack's docs/ holds too many files",
+};
+
 function stateText(row: BrandService, product: string): string {
+  if (row.key === "manual") {
+    if (row.state === "brand") return "From the brand pack";
+    if (row.state === "battlelab") return "Shipped with this release";
+    return "Not available";
+  }
   switch (row.state) {
     case "battlelab":
     case "brand":
@@ -34,7 +49,20 @@ function stateText(row: BrandService, product: string): string {
   }
 }
 
+function manualDetail(row: BrandService): string[] {
+  if (row.problem) return [`refused: ${REFUSED[row.problem] ?? "the pack's docs/ can't be read"}`];
+  if (row.state === "off") return ["the brand pack has no docs/ folder"];
+  const out: string[] = [];
+  if (typeof row.pages === "number") {
+    const pages = formatNumber(row.pages);
+    out.push(row.state === "brand" ? `pages from the pack's docs/ folder: ${pages}` : `pages: ${pages}`);
+  }
+  out.push(row.url ? `links to ${row.url}` : "its pages link nowhere: the brand names no docs site");
+  return out;
+}
+
 function detail(row: BrandService): string[] {
+  if (row.key === "manual") return manualDetail(row);
   if (row.state === "off") return ["the brand names no such service"];
   if (row.state === "install" && !row.url) {
     return ["Off unless this install names its own relay (AGENT_SESSIONS_RELAY_URL)."];
