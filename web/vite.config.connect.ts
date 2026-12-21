@@ -1,6 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { parsePublicConnect } from "./src/homefree/connectPublic";
+import { i18nCatalogs } from "./src/lib/i18n/catalogPlugin";
 
 // Standalone build of the Home Free connect page for public hosting at
 // battlelabos.com/connect/ (and the older battlelab.superstatus.io/connect/) — deployed to the
@@ -38,5 +39,6 @@ export default defineConfig({
       input: { connect: "connect.html" },
     },
   },
-  plugins: [react()],
+  // App-mode imports the real SPA, and with it the UI catalogs (#2614): compiled as the app ships them.
+  plugins: [i18nCatalogs(), react()],
 });

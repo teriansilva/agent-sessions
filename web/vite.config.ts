@@ -29,7 +29,16 @@ import {
   lazyOnlyPackages,
   type Lockfile,
 } from "./src/pwaLazyChunks";
-import { i18nCatalogs } from "./src/lib/i18n/catalogPlugin";
+import {
+  CATALOG_PATH,
+  checkCatalogBudget,
+  compileCatalog,
+  i18nCatalogs,
+  LANGUAGE_CHUNK_DIR,
+  type CatalogSize,
+} from "./src/lib/i18n/catalogPlugin";
+import { gzipSync } from "node:zlib";
+import { readdirSync } from "node:fs";
 
 // #2114: packages only a lazy feature (Mermaid) needs. Their chunks are written under
 // LAZY_CHUNK_DIR, which the precache ignores (src/pwaLazyChunks.ts says why).
@@ -63,6 +72,58 @@ function lazyChunksStayOutOfPrecache(): Plugin {
         const text = readFileSync(sw, "utf8");
         if (text.includes(`${LAZY_CHUNK_DIR}/`)) {
           throw new Error(`sw.js precaches ${LAZY_CHUNK_DIR}/ — the globIgnores entry is not applied`);
+        }
+      },
+    },
+  };
+}
+
+/** #2614 L0: a language other than English stays out of the install. Fails the BUILD if one of its
+ *  catalogs is bundled into a chunk (it would be precached, and a failed import can't be retried)
+ *  or if sw.js precaches anything under LANGUAGE_CHUNK_DIR, and holds every catalog to its gzip
+ *  budget (`CATALOG_BUDGET`), printing the sizes. */
+function languageChunksStayLazy(): Plugin {
+  let outDir = "dist";
+  return {
+    name: "language-chunks-stay-lazy",
+    apply: "build",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    generateBundle(_options, bundle) {
+      const sizes: CatalogSize[] = [];
+      for (const file of Object.values(bundle)) {
+        if (file.type === "chunk") {
+          const ids = file.moduleIds.map((id) => id.replace(/\\/g, "/").split("?")[0]);
+          const m = ids.map((id) => CATALOG_PATH.exec(id)).find((hit) => hit && hit[1] !== "en");
+          if (m) this.error(`${file.fileName} bundles the ${m[1]} catalog ${m[2]}: load it through virtual:i18n-catalogs`);
+          continue;
+        }
+        const m = new RegExp(`^${LANGUAGE_CHUNK_DIR}/([^/]+)/(.+)-[0-9a-f]{10}\\.json$`).exec(file.fileName);
+        if (m) sizes.push({ lang: m[1], ns: m[2], gzip: gzipSync(file.source, { level: 9 }).length });
+      }
+      // English is compiled into the entry: measure each namespace as it ships there.
+      const en = new URL("./src/locales/en/", import.meta.url);
+      for (const name of readdirSync(en).filter((n) => n.endsWith(".json"))) {
+        const compiled = compileCatalog(JSON.parse(readFileSync(new URL(name, en), "utf8")), name);
+        sizes.push({ lang: "en", ns: name.slice(0, -5), gzip: gzipSync(JSON.stringify(compiled), { level: 9 }).length });
+      }
+      const { report, errors } = checkCatalogBudget(sizes);
+      for (const line of report) console.log(`i18n catalogs: ${line}`);
+      if (errors.length) this.error(`i18n catalog budget (#2614):\n${errors.join("\n")}`);
+    },
+    closeBundle: {
+      order: "post",
+      sequential: true,
+      handler() {
+        const sw = new URL(`./${outDir}/sw.js`, import.meta.url);
+        if (!existsSync(sw)) return;
+        // The manifest's entries, not the worker's code: its cache route names the folder. A
+        // manifest this can't read fails too, so a format change can't make the check vacuous.
+        const text = readFileSync(sw, "utf8");
+        if (!text.includes(`"url":"index.html"`)) throw new Error("sw.js: no precache manifest entry for index.html found");
+        if (text.includes(`"url":"${LANGUAGE_CHUNK_DIR}/`)) {
+          throw new Error(`sw.js precaches ${LANGUAGE_CHUNK_DIR}/ — the globIgnores entry is not applied`);
         }
       },
     },
@@ -153,7 +214,8 @@ export default defineConfig({
         // chosen contact's loop loads, on first open (src/components/hq/contacts.test.ts pins it).
         globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
         // #2114: Mermaid's chunks load on first use, never at install (src/pwaLazyChunks.ts).
-        globIgnores: [`${LAZY_CHUNK_DIR}/**`],
+        // #2614: a language's catalogs neither; the worker caches the active one on first use.
+        globIgnores: [`${LAZY_CHUNK_DIR}/**`, `${LANGUAGE_CHUNK_DIR}/**`],
       },
       manifest: {
         name: "BattleLab",
@@ -188,5 +250,6 @@ export default defineConfig({
     }),
     shareViewerWithoutManifest(),
     lazyChunksStayOutOfPrecache(),
+    languageChunksStayLazy(),
   ],
 });

@@ -5,6 +5,7 @@ import {
   activateLanguage,
   ENGLISH,
   i18n,
+  keepActiveLanguage,
   loadLanguage,
   namespaced,
   resetI18nForTests,
@@ -116,6 +117,28 @@ describe("the runtime", () => {
     setNeutralWording(false);
     expect(t("a.squad")).toBe("Trupp");
     off();
+  });
+});
+
+describe("keeping the active language (a worker's first control)", () => {
+  test("asks for the active language's catalogs again, only that language's, and changes nothing", async () => {
+    const { out, calls } = files({
+      "../../locales/de/a.json": { x: "Eins" },
+      "../../locales/de/b.json": new Error("offline"),
+      "../../locales/fr/a.json": { x: "Un" },
+    });
+    vi.stubGlobal("console", { ...console, warn: () => {} });
+    await activateLanguage("de", out);
+    calls.length = 0;
+    await expect(keepActiveLanguage(out)).resolves.toBeUndefined();
+    expect(calls.sort()).toEqual(["../../locales/de/a.json", "../../locales/de/b.json"]);
+    expect(t("a.x")).toBe("Eins");
+  });
+
+  test("English has nothing to keep", async () => {
+    const { out, calls } = files({ "../../locales/de/a.json": { x: "Eins" } });
+    await keepActiveLanguage(out);
+    expect(calls).toEqual([]);
   });
 });
 

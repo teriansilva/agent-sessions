@@ -20,6 +20,7 @@ import { clientsClaim } from "workbox-core";
 import { NavigationRoute, registerRoute } from "workbox-routing";
 import { createHandlerBoundToURL, precacheAndRoute } from "workbox-precaching";
 import { NAVIGATE_FALLBACK_DENYLIST } from "./sw-denylist";
+import { isLanguageChunk, serveLanguageChunk } from "./swLanguageChunks";
 import { MISSION_PATH } from "./lib/missionLink";
 import {
   createPushHandler,
@@ -37,6 +38,12 @@ self.skipWaiting();
 clientsClaim();
 
 precacheAndRoute(self.__WB_MANIFEST);
+
+// A language's catalogs (#2614): never precached, kept on first use (swLanguageChunks.ts says why).
+registerRoute(
+  ({ url }) => isLanguageChunk(url, self.location.origin),
+  ({ request }) => serveLanguageChunk(request, self.caches, (r) => self.fetch(r)),
+);
 
 // Navigation fallback: serve the cached SPA shell for client-side routes, and ONLY those.
 registerRoute(

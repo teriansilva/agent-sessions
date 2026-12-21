@@ -14,7 +14,7 @@
     "test": "vitest run",
     "emit:page-tokens": "node scripts/emit-page-tokens.mjs",
     "emit:locales": "node scripts/emit-locales.mjs",
-    "i18n:check": "vitest run src/lib/i18n/catalogs.check.test.ts src/lib/i18n/literals.ratchet.test.ts src/lib/i18n/wording.ratchet.test.ts"
+    "i18n:check": "vitest run src/lib/i18n/catalogs.check.test.ts src/lib/i18n/literals.ratchet.test.ts src/lib/i18n/wording.ratchet.test.ts src/lib/i18n/uiText.ratchet.test.ts"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.0",

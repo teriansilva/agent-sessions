@@ -11,8 +11,11 @@
  *    prefers while the neutral style is on. Plurals, interpolation and rich text stay Lingui's.
  *
  *  Catalogs are `src/locales/<lang>/<namespace>.json` (ICU source strings), compiled at build by
- *  `catalogPlugin.ts`; a message's id is `<namespace>.<key>`. */
+ *  `catalogPlugin.ts`; a message's id is `<namespace>.<key>`. A built app fetches another
+ *  language's compiled JSON from `assets/i18n/<lang>/`, which the service worker keeps on first
+ *  use and never precaches. */
 import { i18n, type Messages } from "@lingui/core";
+import foreignCatalogs from "virtual:i18n-catalogs";
 import { SOURCE_LANGUAGE } from "./languages";
 import { setNeutralWording } from "./translate";
 
@@ -36,9 +39,9 @@ const ENGLISH_FILES = import.meta.glob<Catalog>("../../locales/en/*.json", {
   eager: true,
   import: "default",
 });
-const LAZY_FILES = import.meta.glob<Catalog>(["../../locales/*/*.json", "!../../locales/en/*.json"], {
-  import: "default",
-});
+/** Every other language's catalogs, loaded on demand: fetched JSON in a build, a dynamic import in
+ *  the dev server and in tests (`catalogPlugin.ts`). */
+const LAZY_FILES: Record<string, () => Promise<Catalog>> = foreignCatalogs;
 
 export const ENGLISH: Catalog = namespaced(ENGLISH_FILES);
 
@@ -99,6 +102,22 @@ export async function activateLanguage(
 /** Try the wanted language again when its last load was incomplete. Cheap otherwise. */
 export function retryIncompleteLanguage(): void {
   if (!pseudoActive && !complete.has(wanted)) void activateLanguage(wanted);
+}
+
+/** Ask for the active language's catalogs once more, results discarded. The app calls it when a
+ *  service worker first takes control of the page (`app/swUpdate.ts`): on a fresh install the
+ *  first load finished before the worker controlled anything, so the worker never saw it. Asked
+ *  again through the worker, the catalogs are kept and the language works offline from then on,
+ *  without the operator reloading. English (in the entry) and the pseudo-locale have nothing to
+ *  keep. */
+export async function keepActiveLanguage(files: Record<string, () => Promise<Catalog>> = LAZY_FILES): Promise<void> {
+  if (pseudoActive || wanted === SOURCE_LANGUAGE) return;
+  const lang = wanted;
+  await Promise.allSettled(
+    Object.entries(files)
+      .filter(([p]) => p.split("/").at(-2) === lang)
+      .map(([, load]) => load()),
+  );
 }
 
 /** Switch to the pseudo-locale for the rest of this page's life (the sweep's mode). */

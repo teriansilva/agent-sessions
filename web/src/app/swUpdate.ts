@@ -9,6 +9,8 @@
  *  reload mid-typing in a live terminal is unacceptable; the swap only flips state that the
  *  footer chip renders, and the reload happens on the user's tap (`applySWUpdate`). */
 
+import { keepActiveLanguage } from "../lib/i18n/runtime";
+
 /** How often to ask the browser to re-check sw.js while the tab stays open. Cold navigations
  *  check on their own; this covers the long-lived installed-PWA tab that never navigates. */
 const SW_RECHECK_MS = 60 * 60_000;
@@ -47,6 +49,10 @@ export async function initSWUpdates(): Promise<void> {
     if (hadController) {
       swapped = true;
       listeners.forEach((cb) => cb());
+    } else {
+      // The first claim: what loaded before it never passed through the worker, so the active
+      // language's catalogs are asked for again and the worker keeps them (#2614 L0).
+      void keepActiveLanguage();
     }
     hadController = true;
   });
