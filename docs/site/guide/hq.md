@@ -1055,11 +1055,18 @@ itself to look at it, like a standing instruction, with the same Authority, safe
 - **One look each.** The look is a conversation marked **Started by HQ**, "for a follow-up it left
   itself". In that turn HQ closes the follow-up or sets the next look. Left as it was, the one
   look closes it.
+- **Recurring work.** HQ can give a follow-up a repeat: every day or every few days at a time, or
+  on chosen weekdays at a time ("check the invoice run every Monday at 09:00"), in this server's
+  time zone and at most once a day. The list shows it, for example *Every Mon at 09:00*. A look
+  never closes a repeating follow-up. Afterwards its next look moves to the repeat's next time
+  on a later day, until HQ closes it or you cancel it. A late look counts as that day's look, and
+  HQ can't add a second look on the same day. A time the clock skips when summer time starts is the next
+  valid minute, and a time that occurs twice when it ends is its first occurrence.
 - **When HQ is off, paused or BattleLab was down**, a follow-up whose time passed gets one late
   look once HQ on its own is on again, one at a time, oldest first. Nothing is caught up in a
   burst.
 - **A look that didn't finish** (BattleLab restarted mid-look, you stopped it, or it failed) isn't
-  retried by itself. The list says so, the daily digest counts it, and HQ's next turn sees it and
+  retried by itself. A repeating follow-up just moves on to its next time. The list says so, the daily digest counts it, and HQ's next turn sees it and
   sets a new look. You can cancel it.
 - **Limits**: at most 50 open follow-ups, a short title and note, and a next look at most a year
   ahead. A note that looks like a password or a key is refused. HQ can't change your settings

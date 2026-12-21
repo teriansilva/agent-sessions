@@ -119,12 +119,17 @@ export interface HqInstruction {
   next_due?: number | null;
 }
 /** A follow-up HQ left itself (#2792). `why` is HQ's own note, never the Commander's words. */
+export type HqFollowupRepeat =
+  | { every_days: number; at: string }
+  | { weekdays: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[]; at: string };
 export interface HqFollowup {
   id: string;
   title: string;
   why: string;
   /** Epoch seconds; null when a look was interrupted, stopped or failed and none is set yet. */
   next_look: number | null;
+  /** #2792 phase 2: null = looked at once; else its next look moves by this after each look. */
+  repeat: HqFollowupRepeat | null;
   /** Its time passed while HQ on its own was off, paused or down: one late look when it's on. */
   late: boolean;
   projects: string[];

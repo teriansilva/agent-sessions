@@ -23,7 +23,8 @@ Commander cancels one through ``DELETE /api/hq/followups/{id}``.
 **At most one launch per look.** :func:`claim` records ``{due, revision, at}`` on the row, durably,
 before the turn is begun, and a due row with a claim never fires. :func:`settle` ends the look:
 
-* the turn finished and HQ did not move the next look: the follow-up is done (one look);
+* the turn finished and HQ did not move the next look: the follow-up is done (one look), or, for
+  a repeat, its next look is the repeat's next time;
 * HQ moved the next look or closed it in that turn: that stands;
 * the turn stopped or failed: the follow-up stays open with no next look (``last`` says why),
   until HQ sets one or the Commander cancels it.
@@ -31,14 +32,25 @@ before the turn is begun, and a due row with a claim never fires. :func:`settle`
 A claim no running turn holds after a restart is :func:`recover`'s: ``last`` = interrupted, no
 next look, never started again by itself. Every such row is shown on the list and counted in the
 daily digest (``needs_look``).
+
+**A repeat (phase 2)** is ``{"every_days": N, "at": "HH:MM"}`` or ``{"weekdays": [...], "at":
+"HH:MM"}``, in the host's time zone (`automations.host_timezone`, read again at every advance, so
+a zone change takes effect at the next one), at most once a day. A repeating follow-up is never
+done by a look: whatever the look's outcome (done, stopped, failed or interrupted), if HQ left
+its next look as it was, the next look moves to the repeat's first time strictly after now
+(:func:`next_time`). Missed times are one late look, never a burst. A local time the clock skips
+is the next valid minute, and one that occurs twice is its first occurrence
+(`automations._local_instant`, the automations' own rule).
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+import re
 import secrets
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import ask_store
@@ -59,6 +71,10 @@ OPEN, DONE, CANCELLED = "open", "done", "cancelled"
 STATES = (OPEN, DONE, CANCELLED)
 #: How the last look ended.
 OUTCOMES = ("done", "stopped", "failed", "interrupted")
+#: A repeat's days: every N days, N in 1..EVERY_DAYS_MAX (so at most once a day), or weekdays.
+EVERY_DAYS_MAX = 90
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_HHMM = re.compile(r"\A([01][0-9]|2[0-3]):([0-5][0-9])\Z")
 
 _ID = "fu_"
 _ROW_KEYS = {
@@ -66,6 +82,7 @@ _ROW_KEYS = {
     "title",
     "why",
     "next_look",
+    "repeat",
     "projects",
     "origin",
     "state",
@@ -110,7 +127,33 @@ def _text(value: object, cap: int, *, empty: bool = False) -> bool:
     return isinstance(value, str) and len(value) <= cap and (empty or bool(value.strip()))
 
 
+def valid_repeat(rep: object) -> bool:
+    """A stored repeat: None, or exactly one of the two canonical shapes."""
+    if rep is None:
+        return True
+    if (
+        not isinstance(rep, dict)
+        or not isinstance(rep.get("at"), str)
+        or not _HHMM.match(rep["at"])
+    ):
+        return False
+    if set(rep) == {"every_days", "at"}:
+        n = rep["every_days"]
+        return isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= EVERY_DAYS_MAX
+    if set(rep) == {"weekdays", "at"}:
+        days = rep["weekdays"]
+        return (
+            isinstance(days, list)
+            and bool(days)
+            and all(d in WEEKDAYS for d in days)
+            and days == sorted(set(days), key=WEEKDAYS.index)
+        )
+    return False
+
+
 def _stored_row(r: object) -> bool:
+    if isinstance(r, dict) and "repeat" not in r:
+        r = {**r, "repeat": None}  # a row written before repeats existed (phase 1)
     if not isinstance(r, dict) or set(r) != _ROW_KEYS:
         return False
     origin, last, claim = r["origin"], r["last"], r["claim"]
@@ -119,6 +162,7 @@ def _stored_row(r: object) -> bool:
         and _text(r["title"], TITLE_MAX)
         and _text(r["why"], WHY_MAX, empty=True)
         and (r["next_look"] is None or _num(r["next_look"]))
+        and valid_repeat(r["repeat"])
         and isinstance(r["projects"], list)
         and len(r["projects"]) <= PROJECTS_MAX
         and all(_text(p, 128) for p in r["projects"])
@@ -178,6 +222,8 @@ def _load_strict() -> list[dict]:
         raise unreadable
     if sum(1 for r in rows if r["state"] == OPEN) > OPEN_MAX:
         raise unreadable
+    for r in rows:
+        r.setdefault("repeat", None)
     return rows
 
 
@@ -232,6 +278,7 @@ def view(now: float | None = None) -> dict:
                 "title": r["title"],
                 "why": r["why"],
                 "next_look": r["next_look"],
+                "repeat": r["repeat"],
                 "late": r["next_look"] is not None and r["next_look"] + LATE_S < now,
                 "projects": list(r["projects"]),
                 "cid": r["origin"]["cid"] or None,
@@ -293,6 +340,121 @@ def _when(value: object, now: float) -> float:
     return max(at, now)
 
 
+def parse_repeat(value: object) -> dict | None:
+    """A repeat as HQ writes it, canonical, or None for none. Raises :class:`FollowupError`
+    (422). ``{"every_days": N, "at": "HH:MM"}`` or ``{"weekdays": ["mon", ...], "at": "HH:MM"}``."""
+    if value is None or value == "none" or value == {}:
+        return None
+    bad = FollowupError(
+        422,
+        'a repeat is {"every_days": N, "at": "HH:MM"} or {"weekdays": ["mon", ...], "at": '
+        '"HH:MM"}, or "none"',
+    )
+    if not isinstance(value, dict) or not isinstance(value.get("at"), str):
+        raise bad
+    at = value["at"].strip()
+    if not _HHMM.match(at):
+        raise FollowupError(422, "a repeat's at is a time of day, HH:MM")
+    if set(value) == {"every_days", "at"}:
+        n = value["every_days"]
+        if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= EVERY_DAYS_MAX:
+            raise FollowupError(
+                422, f"every_days is 1 to {EVERY_DAYS_MAX}: a follow-up repeats at most once a day"
+            )
+        return {"every_days": n, "at": at}
+    if set(value) == {"weekdays", "at"}:
+        days = value["weekdays"]
+        if not isinstance(days, list) or not days:
+            raise bad
+        names = {str(d).strip().lower()[:3] for d in days}
+        if not names <= set(WEEKDAYS):
+            raise FollowupError(422, "weekdays are mon, tue, wed, thu, fri, sat or sun")
+        return {"weekdays": [d for d in WEEKDAYS if d in names], "at": at}
+    raise bad
+
+
+def next_time(repeat: dict, after: float, base: float | None = None) -> float | None:
+    """The repeat's first time strictly after ``after``. ``every_days`` counts from ``base`` (the
+    look it follows) when given, else its first time is the next ``at`` after ``after``. In the
+    host's time zone, read now. Blocking (zone data)."""
+    from zoneinfo import ZoneInfo
+
+    from . import automations
+
+    tz = ZoneInfo(automations.host_timezone())
+    at = repeat["at"]
+
+    def instant(d) -> float:
+        return automations._local_instant(d, at, tz)
+
+    start = datetime.fromtimestamp(after, tz).date()
+    if "every_days" in repeat:
+        step = timedelta(days=int(repeat["every_days"]))
+        if base is None:
+            d = start - timedelta(days=1)
+            for _ in range(3):
+                if instant(d) > after:
+                    return instant(d)
+                d += timedelta(days=1)
+            return None
+        d = datetime.fromtimestamp(base, tz).date() + step
+        if d < start - step:
+            # Long missed: jump close to now instead of walking every step.
+            d += step * ((start - d).days // step.days)
+        for _ in range(EVERY_DAYS_MAX + 3):
+            if instant(d) > after:
+                return instant(d)
+            d += step
+        return None
+    d = start - timedelta(days=1)
+    for _ in range(9):
+        if WEEKDAYS[d.weekday()] in repeat["weekdays"] and instant(d) > after:
+            return instant(d)
+        d += timedelta(days=1)
+    return None
+
+
+def describe(repeat: dict | None) -> str:
+    """A repeat in plain words: "every day at 09:00", "every 3 days at 09:00", "on mon, thu at
+    09:00", or "" for none."""
+    if not repeat:
+        return ""
+    if "every_days" in repeat:
+        n = repeat["every_days"]
+        return f"every day at {repeat['at']}" if n == 1 else f"every {n} days at {repeat['at']}"
+    return f"on {', '.join(repeat['weekdays'])} at {repeat['at']}"
+
+
+def _next_day(ts: float) -> float:
+    """The first instant of the local day after the one ``ts`` falls on (host zone, read now)."""
+    from zoneinfo import ZoneInfo
+
+    from . import automations
+
+    tz = ZoneInfo(automations.host_timezone())
+    day = datetime.fromtimestamp(ts, tz).date() + timedelta(days=1)
+    return automations._local_instant(day, "00:00", tz)
+
+
+def _repeat_after(row: dict, now: float) -> float:
+    """Where a repeat's next time is looked for: after now, and never on the local day of the
+    row's latest look (its claim's start, else its last outcome), so a repeat looks at most once
+    a local day even when a late look ran before that day's own time (Hermes on #2799)."""
+    looked = (row.get("claim") or {}).get("at") or (row.get("last") or {}).get("at")
+    if not isinstance(looked, int | float) or isinstance(looked, bool):
+        return now
+    return max(now, _next_day(looked) - 0.001)
+
+
+def _advance(row: dict, due: float, now: float, looked: float) -> None:
+    """After a look (claimed at ``looked``) that left the row as it was: a repeat moves to its
+    next time strictly after now and on a later local day than the look's; a one-shot has no
+    next look."""
+    rep = row.get("repeat")
+    after = max(now, _next_day(looked) - 0.001)
+    row["next_look"] = next_time(rep, after, base=due) if rep else None
+
+
 def add(
     *,
     title: object,
@@ -300,16 +462,23 @@ def add(
     next_look: object,
     projects: list[str],
     origin: dict,
+    repeat: object = None,
     now: float | None = None,
 ) -> dict:
     """A new open follow-up. Raises :class:`FollowupError` (422 invalid or over the limit, 503
-    unreadable)."""
+    unreadable). With a repeat and no ``next_look``, its first look is the repeat's next time."""
     now = time.time() if now is None else now
+    rep = parse_repeat(repeat)
+    if next_look is None:
+        if rep is None:
+            raise FollowupError(422, "a next look is required (or a repeat)")
+        next_look = next_time(rep, now)
     row = {
         "id": _ID + secrets.token_hex(6),
         "title": _guarded(title, TITLE_MAX, "a title"),
         "why": _guarded(why, WHY_MAX, "the note", required=False),
         "next_look": _when(next_look, now),
+        "repeat": rep,
         "projects": list(dict.fromkeys(projects))[:PROJECTS_MAX],
         "origin": {
             "cid": str(origin.get("cid") or ""),
@@ -346,25 +515,45 @@ def _open_row(rows: list[dict], fid: object) -> dict:
     return row
 
 
+#: ``update``'s "leave the repeat as it is".
+KEEP = object()
+
+
 def update(
     fid: object,
     *,
     next_look: object = None,
     why: object = None,
+    repeat: object = KEEP,
     by_turn: str = "",
     tainted: bool = False,
     now: float | None = None,
 ) -> dict:
-    """HQ moves the next look and/or rewrites its note. A new revision. ``tainted``: the updating
-    turn had read untrusted text; it is OR-ed into the origin's flag under the lock and never
-    cleared, so the next look starts with that care."""
+    """HQ moves the next look, rewrites its note and/or sets or clears the repeat. A new revision.
+    A repeat set without a ``next_look`` moves the next look to the repeat's next time; a repeat
+    cleared leaves the next look as it is. ``tainted``: the updating turn had read untrusted text;
+    it is OR-ed into the origin's flag under the lock and never cleared, so the next look starts
+    with that care."""
     now = time.time() if now is None else now
-    if next_look is None and why is None:
+    if next_look is None and why is None and repeat is KEEP:
         raise FollowupError(422, "nothing to change")
+    rep = KEEP if repeat is KEEP else parse_repeat(repeat)
     with _locked() as rows:
         row = _open_row(rows, fid)
+        if rep is not KEEP:
+            row["repeat"] = rep
+            if rep is not None and next_look is None:
+                row["next_look"] = next_time(rep, _repeat_after(row, now))
         if next_look is not None:
-            row["next_look"] = _when(next_look, now)
+            when = _when(next_look, now)
+            if row["repeat"] and when < _repeat_after(row, now):
+                # A repeating follow-up looks at most once a local day, HQ's own times included.
+                raise FollowupError(
+                    422,
+                    "a repeating follow-up looks at most once a day: it looked today, so its next "
+                    "look can be tomorrow at the earliest",
+                )
+            row["next_look"] = when
         if why is not None:
             row["why"] = _guarded(why, WHY_MAX, "the note", required=False)
         if tainted:
@@ -442,9 +631,9 @@ def settle(fid: str, outcome: str, now: float | None = None) -> None:
         row["updated_at"] = now
         if row["state"] == OPEN and row["next_look"] == held["due"]:
             # HQ neither closed it nor set another look in that turn.
-            if outcome == "done":
+            if outcome == "done" and not row["repeat"]:
                 row["state"] = DONE
-            row["next_look"] = None
+            _advance(row, held["due"], now, held["at"])
             row["revision"] += 1
             row["by_turn"] = ""
         _save(rows, now)
@@ -452,8 +641,8 @@ def settle(fid: str, outcome: str, now: float | None = None) -> None:
 
 def recover(running: set[str], now: float | None = None) -> int:
     """A claim no running look holds (the last process died between the claim and the end of its
-    turn): ``last`` = interrupted and no next look, never started again by itself. Returns how
-    many. Blocking."""
+    turn): ``last`` = interrupted and no next look (a repeat: its next time after now), never
+    started again by itself. Returns how many. Blocking."""
     now = time.time() if now is None else now
     n = 0
     with contextlib.suppress(FollowupError, OSError), _locked() as rows:
@@ -465,7 +654,7 @@ def recover(running: set[str], now: float | None = None) -> int:
             row["last"] = {"outcome": "interrupted", "at": now}
             row["updated_at"] = now
             if row["state"] == OPEN and row["next_look"] == held["due"]:
-                row["next_look"] = None
+                _advance(row, held["due"], now, held["at"])
                 row["revision"] += 1
                 row["by_turn"] = ""
             n += 1

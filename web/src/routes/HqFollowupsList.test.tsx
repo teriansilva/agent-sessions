@@ -16,6 +16,7 @@ const row = (over: Partial<HqFollowup> = {}): HqFollowup => ({
   title: "Check the deploy",
   why: "The run was still queued.",
   next_look: 1_900_000_000,
+  repeat: null,
   late: false,
   projects: ["p1"],
   cid: "c_1",
@@ -98,4 +99,22 @@ test("no follow-ups reads as empty", async () => {
   vi.mocked(api.hqFollowups).mockResolvedValue(doc([]));
   await show();
   expect(screen.getByTestId("hq-followups-empty")).toBeInTheDocument();
+});
+
+test("a repeating follow-up says when it repeats; a one-shot says Once", async () => {
+  vi.mocked(api.hqFollowups).mockResolvedValue(
+    doc([
+      row({ id: "fu_aaaaaaaaaaaa", repeat: { weekdays: ["mon", "thu"], at: "09:00" } }),
+      row({ id: "fu_bbbbbbbbbbbb", repeat: { every_days: 3, at: "07:30" } }),
+      row({ id: "fu_cccccccccccc" }),
+    ]),
+  );
+  await show();
+  expect(screen.getByTestId("hq-followup-fu_aaaaaaaaaaaa").textContent).toMatch(
+    /Every Mon, Thu at 09:00/,
+  );
+  expect(screen.getByTestId("hq-followup-fu_bbbbbbbbbbbb").textContent).toMatch(
+    /Every 3 days at 07:30/,
+  );
+  expect(screen.getByTestId("hq-followup-fu_cccccccccccc").textContent).toMatch(/· Once/);
 });

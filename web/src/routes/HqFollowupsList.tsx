@@ -1,14 +1,15 @@
 /** Settings → AI → HQ → On its own → Follow-ups HQ left itself (#2792, epic #2494 P14). HQ leaves
  *  itself a follow-up when it says it will look at something again; at its next look it starts
  *  a turn on it. The Commander sees every open one here and can Cancel it (a compare-and-set on
- *  its revision). HQ's note is shown as HQ's own words. A follow-up whose look was interrupted,
- *  stopped or failed has no next look: it says so, and waits for HQ's next turn or a Cancel. */
+ *  its revision). HQ's note is shown as HQ's own words. A one-shot follow-up whose look was
+ *  interrupted, stopped or failed has no next look: it says so, and waits for HQ's next turn or a
+ *  Cancel. A repeating one moves on to its next time instead. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Stamp } from "../components/hud/Meters";
 import { ApiError, api } from "../lib/api";
 import { hqConversationPath } from "../lib/routes";
-import type { HqFollowup, HqFollowups } from "../types/hq";
+import type { HqFollowup, HqFollowupRepeat, HqFollowups } from "../types/hq";
 import styles from "./Settings.module.css";
 
 const when = (ts: number) =>
@@ -25,6 +26,24 @@ const LAST: Record<string, string> = {
   stopped: "The look was stopped",
   failed: "The look failed",
 };
+
+const DAY: Record<string, string> = {
+  mon: "Mon",
+  tue: "Tue",
+  wed: "Wed",
+  thu: "Thu",
+  fri: "Fri",
+  sat: "Sat",
+  sun: "Sun",
+};
+
+/** A repeat in the Commander's words (the server's local time, as HQ set it). */
+function repeatLabel(r: HqFollowupRepeat | null | undefined): string {
+  if (!r) return "Once";
+  if ("every_days" in r)
+    return r.every_days > 1 ? `Every ${r.every_days} days at ${r.at}` : `Every day at ${r.at}`;
+  return `Every ${r.weekdays.map((d) => DAY[d] ?? d).join(", ")} at ${r.at}`;
+}
 
 function isFollowups(v: unknown): v is HqFollowups {
   return typeof v === "object" && v !== null && Array.isArray((v as HqFollowups).followups);
@@ -96,7 +115,8 @@ export function HqFollowupsList({ on, names }: { on: boolean; names: Map<string,
       <h3 className={styles.subhead}>Follow-ups HQ left itself</h3>
       <p className={styles.hint}>
         When HQ says it will look at something again, it leaves itself a follow-up. At its next look
-        HQ starts a turn on it, like a standing instruction, under the same Authority. Cancel stops
+        HQ starts a turn on it, like a standing instruction, under the same Authority. Recurring
+        work repeats at most once a day and moves to its next time after each look. Cancel stops
         every later look; what HQ already did stays.
       </p>
       {unreadable ? (
@@ -144,7 +164,7 @@ export function HqFollowupsList({ on, names }: { on: boolean; names: Map<string,
                       ) : null}
                       <span className={styles.initiativeMeta}>
                         {f.next_look !== null ? `Next look ${when(f.next_look)}` : "No next look"}
-                        {" · Once"}
+                        {` · ${repeatLabel(f.repeat)}`}
                         {f.projects.length
                           ? ` · ${f.projects.map((p) => names.get(p) ?? "a removed project").join(", ")}`
                           : ""}
