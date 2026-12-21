@@ -153,6 +153,9 @@ test("a refresh that landed while the save was in flight does not undo the accep
     await userEvent.click(group().getByRole("radio", { name: /^Deutsch/ }));
   });
   expect(group().getByRole("radio", { name: /^Deutsch/ })).toHaveAttribute("aria-checked", "true");
+  // `<html lang>` follows once the German catalog has loaded, which is a lazy chunk: wait for the
+  // German text first, as the tests above do (under CI load the chunk lands after the click's act)
+  expect(await screen.findByText("Sprache")).toBeInTheDocument();
   expect(document.documentElement.lang).toBe("de");
   expect(screen.getByTestId("language-unconfirmed")).toBeInTheDocument();
   // and English is a real switch back, not a no-op
