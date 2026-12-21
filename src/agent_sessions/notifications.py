@@ -60,6 +60,8 @@ DISPATCH_TAG_RES = (
         r"hq-own:ask_[0-9a-f]{32}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
     ),
     re.compile(r"hq-digest:[0-9]{4}-[0-9]{2}-[0-9]{2}"),
+    # A workflow's own notice (#2801): `wf:<workflow id>:<what>:<run id>` (`workflows/notices.py`).
+    re.compile(r"wf:[0-9a-f]{16}:(?:paused|stopped|failed|finished):[A-Za-z0-9_-]{1,64}"),
 )
 DISPATCH_TAG_MAX = 300
 

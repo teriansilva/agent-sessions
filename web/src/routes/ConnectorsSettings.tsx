@@ -29,6 +29,7 @@ import {
 
 import { ConnectorHqInbound } from "./ConnectorHqInbound";
 import { ConnectorNotify } from "./ConnectorNotify";
+import { ConnectorNotifyOverview } from "./ConnectorNotifyOverview";
 import { ConnectorRecipients } from "./ConnectorRecipients";
 import styles from "./ConnectorsSettings.module.css";
 import settings from "./Settings.module.css";
@@ -108,6 +109,16 @@ export function ConnectorsSettings() {
         <p className={settings.err} role="alert">
           {loadError}
         </p>
+      )}
+
+      {data && (
+        <ConnectorNotifyOverview
+          instances={instances}
+          manifests={manifests}
+          // Every card's form is already on the page: Change moves focus to that connection's
+          // Notifications heading, and the browser scrolls it into view (no animation).
+          onChange={(iid) => document.getElementById(`${iid}-notify-h`)?.focus()}
+        />
       )}
 
       <h3 className={settings.subhead}>Your connectors</h3>
@@ -542,7 +553,10 @@ export function ConnectorCard({
           )}
           {(manifest?.capabilities.send?.length ?? 0) > 0 && inst.notify && (
             <ConnectorNotify
-              key={`${inst.id}:${inst.generation}:${inst.notify.enabled}:${inst.notify.audience ?? "private"}`}
+              // The server's answer is the form's state: it remounts when the route's switch,
+              // audience or source limit changes (a saved limit comes back with the server's
+              // names, and says which sources no longer exist).
+              key={`${inst.id}:${inst.generation}:${inst.notify.enabled}:${inst.notify.audience ?? "private"}:${(inst.notify.only ?? []).map((e) => `${e.kind}-${e.id}-${e.gone ? "g" : e.unknown ? "u" : ""}`).join(",")}`}
               inst={inst}
               adapter={manifest?.adapter ?? ""}
               connector={manifest?.label ?? "the service"}

@@ -99,9 +99,28 @@ NOTIFY_KEYS = frozenset(
      "include_line", "since", "off"}
 )  # fmt: skip
 #: The bell classes a route can carry (`hq_dispatch` classes; watches join in P3c). "hq on its own"
-#: (#2726) is opt-in: a new route does not carry it until the Commander ticks it.
-NOTIFY_CLASSES = ("needs you", "mission escalation", "automation failed", "hq on its own")
+#: (#2726) and a workflow's own notices (#2801: "workflow trouble" is a pause, a stopped run or a
+#: failed run; "workflow finished" a run that reported) are opt-in: a route does not carry one
+#: until the Commander ticks it.
+NOTIFY_CLASSES = (
+    "needs you", "mission escalation", "automation failed", "hq on its own",
+    "workflow trouble", "workflow finished",
+)  # fmt: skip
 NOTIFY_CLASSES_DEFAULT = ("needs you", "mission escalation", "automation failed")
+#: ONLY THESE SOURCES (#2801). A route's block may carry ``only``: 1 to 20
+#: ``{"kind": "workflow" | "automation", "id"}`` with no duplicates. The route then forwards only
+#: rows whose stored ``source`` (`notify_source`) is one of them and still exists
+#: (`notify_routes.source_allows`). An entry is the row source's own ``kind`` and ``id``: a
+#: workflow is named by its WORKFLOW id (the automation's ``made_from.install``), an automation
+#: built by hand by its automation id. The key exists ONLY on a limited route, so a store
+#: without one is byte-for-byte what an older build reads; it only narrows, and an empty list is
+#: refused, never "everything".
+ONLY_KINDS = ("workflow", "automation")
+ONLY_MAX = 20
+_ONLY_ID_RES = {
+    "workflow": re.compile(r"[0-9a-f]{16}"),
+    "automation": re.compile(r"[a-z0-9]{1,64}"),
+}
 #: WHO READS A ROUTE'S COPIES (#2627 part 2). ``private`` is the rule every route had: one
 #: destination of the Commander's own. ``room`` is a Matrix room with other members, which the
 #: Commander picks and confirms per connection.
@@ -399,10 +418,31 @@ def _valid_identity(ident: object) -> bool:
     )
 
 
+def valid_only(only: object) -> bool:
+    """A route's ``only`` list as it is stored and accepted (#2801): 1 to `ONLY_MAX` entries of
+    exactly ``{kind, id}``, a closed kind, an id of that kind's shape, no duplicates."""
+    return (
+        isinstance(only, list)
+        and 1 <= len(only) <= ONLY_MAX
+        and all(
+            isinstance(e, dict)
+            and set(e) == {"kind", "id"}
+            and isinstance(e["kind"], str)
+            and e["kind"] in ONLY_KINDS
+            and isinstance(e["id"], str)
+            and _ONLY_ID_RES[e["kind"]].fullmatch(e["id"]) is not None
+            for e in only
+        )
+        and len({(e["kind"], e["id"]) for e in only}) == len(only)
+    )
+
+
 def _valid_notify(inst: dict) -> bool:
     n = inst["notify"]
-    if not isinstance(n, dict) or set(n) - {"audience"} != NOTIFY_KEYS:
+    if not isinstance(n, dict) or set(n) - {"audience", "only"} != NOTIFY_KEYS:
         return False
+    if "only" in n and not valid_only(n["only"]):
+        return False  # present only on a limited route, and never empty (#2801)
     if "audience" in n and not (
         # Only ever "room", only with a destination, and never with HQ's line.
         n["audience"] == AUDIENCE_ROOM and n["destination"] and n["include_line"] is False
@@ -858,6 +898,14 @@ def notify_audience(inst: dict) -> str:
     return AUDIENCE_ROOM if n.get("audience") == AUDIENCE_ROOM else AUDIENCE_PRIVATE
 
 
+def notify_only(inst: dict) -> list[dict]:
+    """The sources this route is limited to (#2801), or ``[]`` for a route that carries
+    everything. Anything but a stored, valid list is "not limited" only because the store's shape
+    check already refused every other value."""
+    only = (inst.get("notify") or {}).get("only")
+    return list(only) if isinstance(only, list) else []
+
+
 def room_audience_ok(inst: dict, rec: dict) -> bool:
     """Whether this saved recipient may be a ROOM audience. THE GRANT SITE (#2627 part 2): the
     operator's own approving comment on that issue covers a Matrix room, picked per connection,
@@ -915,7 +963,33 @@ def notify_why(inst: dict, bundled: dict[str, manifest_mod.Manifest]) -> str | N
     return None
 
 
-def _public_notify(inst: dict, bundled: dict[str, manifest_mod.Manifest]) -> dict:
+def _public_only(inst: dict, sources: dict | None) -> list[dict] | None:
+    """A limited route's sources as a page reads them (#2801): each entry with a server-resolved
+    ``name`` (guarded, `notify_source.safe_name`; never stored in the block) or ``gone: true``
+    for one that no longer exists. ``sources`` is ONE read for the whole response
+    (`notify_routes.read_sources`); when it could not be read every entry says ``unknown`` and
+    none says gone. ``None`` for a route that carries everything."""
+    from .. import notify_source
+
+    only = notify_only(inst)
+    if not only:
+        return None
+    out = []
+    for e in only:
+        entry: dict = {"kind": e["kind"], "id": e["id"]}
+        if sources is None:
+            entry.update(name="", unknown=True)
+        elif (e["kind"], e["id"]) in sources:
+            entry["name"] = notify_source.safe_name(sources[(e["kind"], e["id"])])
+        else:
+            entry["gone"] = True
+        out.append(entry)
+    return out
+
+
+def _public_notify(
+    inst: dict, bundled: dict[str, manifest_mod.Manifest], sources: dict | None = None
+) -> dict:
     n = inst.get("notify") or _notify_defaults()
     why = notify_why(inst, bundled)
     return {
@@ -929,6 +1003,7 @@ def _public_notify(inst: dict, bundled: dict[str, manifest_mod.Manifest]) -> dic
             "cap_per_hour": n["cap_per_hour"],
             "include_line": n["include_line"],
             "audience": AUDIENCE_ROOM if n.get("audience") == AUDIENCE_ROOM else AUDIENCE_PRIVATE,
+            "only": _public_only(inst, sources),
             "since": n["since"] or None,
             "off": dict(n["off"]) if n["off"] else None,
         },
@@ -949,7 +1024,9 @@ def status(inst: dict, bundled: dict[str, manifest_mod.Manifest]) -> str:
     return "ready"
 
 
-def _public_messenger(inst: dict, bundled: dict[str, manifest_mod.Manifest]) -> dict:
+def _public_messenger(
+    inst: dict, bundled: dict[str, manifest_mod.Manifest], sources: dict | None = None
+) -> dict:
     """A messenger's recipients, whether they are still bound to this bot, the effective send
     switch, and why sending was last switched off by a change of bot or origin."""
     current = binding_current(inst, bundled)
@@ -959,12 +1036,15 @@ def _public_messenger(inst: dict, bundled: dict[str, manifest_mod.Manifest]) -> 
         "recipients_chosen_for": (inst["bound"] or {}).get("identity"),
         "send": bool(sendable(inst, bundled)),
         "send_off": dict(inst["send_off"]) if inst["send_off"] else None,
-        **_public_notify(inst, bundled),
+        **_public_notify(inst, bundled, sources),
     }
 
 
-def public(inst: dict, bundled: dict[str, manifest_mod.Manifest]) -> dict:
-    """The client view: never a token, never an envelope."""
+def public(
+    inst: dict, bundled: dict[str, manifest_mod.Manifest], sources: dict | None = None
+) -> dict:
+    """The client view: never a token, never an envelope. ``sources`` names a limited route's
+    picked sources (#2801, `_public_only`): the caller reads it once per response."""
     t = inst["tested"]
     current = tested_current(inst, bundled)
     return {
@@ -983,7 +1063,7 @@ def public(inst: dict, bundled: dict[str, manifest_mod.Manifest]) -> dict:
         ),
         "last_test": inst["last_test"],
         "enabled": {"read": bool(inst["enabled"]["read"] and current)},
-        **(_public_messenger(inst, bundled) if MESSENGER_KEYS <= set(inst) else {}),
+        **(_public_messenger(inst, bundled, sources) if MESSENGER_KEYS <= set(inst) else {}),
         **({"sender": inst["sender"]} if "sender" in inst else {}),
         "created_at": inst["created_at"],
     }
@@ -1427,16 +1507,42 @@ _NOTIFY_BODY = frozenset(
 #: A room route's two extra fields (#2627 part 2). A body without them is a private route, as
 #: every body was before, so a page loaded from an older build still saves what it shows.
 _NOTIFY_BODY_ROOM = _NOTIFY_BODY | {"audience", "confirm_members"}
+#: ``only`` (#2801) is optional on either shape. The form always sends it: ``null`` for a route
+#: that carries everything, or the list. A body WITHOUT the key comes from a page loaded from an
+#: older build, which never knew the limit: it still saves a route that is not limited (nothing
+#: to widen), and `set_notify` refuses it on a limited one, so a stale page can't widen a route
+#: by saving what it shows.
+_NOTIFY_BODIES = (
+    _NOTIFY_BODY,
+    _NOTIFY_BODY_ROOM,
+    _NOTIFY_BODY | {"only"},
+    _NOTIFY_BODY_ROOM | {"only"},
+)
 
 
 def check_notify_body(body: object) -> dict:
     """``POST …/notify``'s body, every field checked, each refusal in words (#1841)."""
-    if not isinstance(body, dict) or set(body) not in (_NOTIFY_BODY, _NOTIFY_BODY_ROOM):
+    if not isinstance(body, dict) or set(body) not in _NOTIFY_BODIES:
         raise Refused(
             "send exactly {enabled, destination_id, classes, window_s, quiet, cap_per_hour, "
-            "include_line}, and for a room also {audience, confirm_members}",
+            "include_line}, for a room also {audience, confirm_members}, and to limit the "
+            "sources also {only}",
             "bad_body",
         )
+    only = None
+    if body.get("only") is not None:  # `only: null` says everything, in so many words
+        only = body["only"]
+        if isinstance(only, list) and not only:
+            raise Refused(
+                "choose at least one source, or send everything with `only: null`",
+                "bad_only",
+            )
+        if not valid_only(only):
+            raise Refused(
+                f"only is 1 to {ONLY_MAX} of {{kind: workflow or automation, id}}, each once",
+                "bad_only",
+            )
+        only = [{"kind": e["kind"], "id": e["id"]} for e in only]
     audience = body.get("audience", AUDIENCE_PRIVATE)
     if not isinstance(audience, str) or audience not in AUDIENCES:
         raise Refused("audience is private or room", "bad_audience")
@@ -1488,14 +1594,16 @@ def check_notify_body(body: object) -> dict:
     return {
         "enabled": body["enabled"], "destination": dest, "classes": list(cls), "window_s": w,
         "quiet": q, "cap_per_hour": cap, "include_line": body["include_line"],
-        "audience": audience, "confirm_members": confirm,
+        "audience": audience, "confirm_members": confirm, "only": only,
+        "only_given": "only" in body,
     }  # fmt: skip
 
 
 def set_notify(iid: str, settings: dict, *, generation: int, identity: dict | None) -> dict:
     """Save a messenger's notify route (#1841) from `check_notify_body`'s ``settings``.
 
-    Off always succeeds and keeps the settings and the pinned destination. On needs, UNDER THE
+    Off always succeeds and keeps the settings and the pinned destination (but for a body from
+    an older page on a limited route, refused below: #2801). On needs, UNDER THE
     LOCK: the instance still at ``generation`` (the one the route layer pinned ``identity`` at),
     `AGENT_SESSIONS_ORIGIN` set, a current test, recipients bound to this bot or account, and the
     destination a saved recipient of an eligible kind. A route already on to the SAME destination
@@ -1514,6 +1622,20 @@ def set_notify(iid: str, settings: dict, *, generation: int, identity: dict | No
                 for k in ("classes", "window_s", "quiet", "cap_per_hour", "include_line")
             },
         }
+        # The source limit (#2801) is a setting like the others: saved on or off, and the key is
+        # written only for a limited route. Everything is the body's explicit `only: null`. A
+        # body with NO `only` key is a page from an older build: on a limited route it is
+        # refused here, under the lock, on or off, because saving it would drop the limit.
+        if "only" in prev and not settings.get("only_given"):
+            raise Refused(
+                "this route is limited to chosen sources; reload the page, then save again",
+                "bad_only",
+            )
+        block.pop("only", None)
+        if settings.get("only"):
+            if not valid_only(settings["only"]):
+                raise Refused("only names 1 to 20 sources, each once", "bad_only")
+            block["only"] = [{"kind": e["kind"], "id": e["id"]} for e in settings["only"]]
         audience = settings.get("audience", AUDIENCE_PRIVATE)
         if not settings["enabled"]:
             if block.get("audience") == AUDIENCE_ROOM:

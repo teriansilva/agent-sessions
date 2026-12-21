@@ -71,9 +71,12 @@ export const NOTIFY_CLASSES = [
   "mission escalation",
   "automation failed",
   "hq on its own",
+  "workflow trouble",
+  "workflow finished",
 ] as const;
 export type NotifyClass = (typeof NOTIFY_CLASSES)[number];
-/** What a route carries before the Commander picks (#2726): HQ on its own is opt-in. */
+/** What a route carries before the Commander picks: HQ on its own (#2726) and a workflow's own
+ *  notices (#2801) are opt-in. */
 export const NOTIFY_CLASSES_DEFAULT: readonly NotifyClass[] = [
   "needs you",
   "mission escalation",
@@ -82,6 +85,19 @@ export const NOTIFY_CLASSES_DEFAULT: readonly NotifyClass[] = [
 export const NOTIFY_WINDOWS = [0, 30, 60, 120, 300, 600] as const;
 
 export type NotifyQuiet = { from: string; to: string; tz: string };
+
+/** One source a route is limited to (#2801). A workflow is named by its WORKFLOW id (the id its
+ *  automation carries as `made_from.install`), an automation built by hand by its own id. */
+export type NotifySource = { kind: "workflow" | "automation"; id: string };
+/** A picked source as the server reports it: its guarded `name`, `gone` when it no longer
+ *  exists, or `unknown` when the server could not read the names just now. */
+export type NotifyOnlyEntry = NotifySource & {
+  name?: string;
+  gone?: boolean;
+  unknown?: boolean;
+};
+/** The most sources a route can name (`connectors.store.ONLY_MAX`). */
+export const NOTIFY_ONLY_MAX = 20;
 
 /** A messenger's notify route (#1841), as the server reports it. */
 export type NotifySettings = {
@@ -97,6 +113,9 @@ export type NotifySettings = {
   /** Who reads the copies (#2627 part 2): `room` is a Matrix room with other members, which the
    *  Commander picked and confirmed. Absent from an older server: read it as `private`. */
   audience?: "private" | "room";
+  /** The sources this route is limited to (#2801); `null` (or absent, from an older server) for
+   *  a route that carries everything. */
+  only?: NotifyOnlyEntry[] | null;
   since: number | null;
   /** Why the route went back to off by itself. */
   off: {
@@ -121,6 +140,10 @@ export type NotifyBody = {
    *  people the page showed for the room; the server switches a room on only if it still holds. */
   audience?: "private" | "room";
   confirm_members?: number | null;
+  /** ALWAYS sent (#2801): `null` says everything, a list limits the route. A body without the
+   *  key is how the server recognises a page from an older build, and it refuses that on a
+   *  limited route, so the key is required here on purpose. */
+  only: NotifySource[] | null;
 };
 
 /** One copy a route sent, skipped or gave up (#1841): never its text. */
@@ -201,7 +224,143 @@ export const NOTIFY_CLASS_LABEL: Record<NotifyClass, string> = {
   "mission escalation": "Mission escalations",
   "automation failed": "Automation failures",
   "hq on its own": "HQ on its own — what HQ found itself, in its words, and the digest",
+  "workflow trouble": "A workflow paused, was stopped or failed",
+  "workflow finished": "A workflow finished a run",
 };
+/** A second line under a kind's label, where the label alone doesn't say what is sent (#2801). */
+export const NOTIFY_CLASS_HELP: Partial<Record<NotifyClass, string>> = {
+  "workflow trouble":
+    "Fixed words and the workflow’s name. A pause or a stop is marked resolved when a later run succeeds; a failure is not.",
+  "workflow finished":
+    "One line per finished run. The result itself is never sent; the link opens it.",
+};
+/** A kind as a table row names it ("Where notifications go", #2801). */
+export const NOTIFY_CLASS_ROW: Record<NotifyClass, string> = {
+  "needs you": "A session needs you",
+  "mission escalation": "A mission escalation",
+  "automation failed": "An automation failed",
+  "hq on its own": "HQ on its own",
+  "workflow trouble": "A workflow paused, was stopped or failed",
+  "workflow finished": "A workflow finished a run",
+};
+/** A kind inside a sentence ("Sent: needs you, mission escalation"). */
+export const NOTIFY_CLASS_WORD: Record<NotifyClass, string> = {
+  "needs you": "needs you",
+  "mission escalation": "mission escalation",
+  "automation failed": "automation failed",
+  "hq on its own": "HQ on its own",
+  "workflow trouble": "workflow paused / stopped / failed",
+  "workflow finished": "workflow finished",
+};
+
+export const NOTIFY_SOURCE_KIND: Record<NotifySource["kind"], string> = {
+  workflow: "Workflow",
+  automation: "Automation",
+};
+/** The id shapes the server accepts (`connectors.store._ONLY_ID_RES`): an id of another shape is
+ *  never offered, because the save would be refused. */
+const SOURCE_ID: Record<NotifySource["kind"], RegExp> = {
+  workflow: /^[0-9a-f]{16}$/,
+  automation: /^[a-z0-9]{1,64}$/,
+};
+
+export const sourceKey = (s: NotifySource): string => `${s.kind}:${s.id}`;
+
+/** What the picker offers, from the automations list the app already serves (#2801).
+ *
+ *  THE ID RULE, the server's own (`notify_source`, `automations_store.route_sources`): an
+ *  automation a workflow's setup made (`made_from.kind == "workflow_gallery"`) is offered as that
+ *  WORKFLOW, by `made_from.install`, because that is the source its notifications carry. Any
+ *  other automation is offered as itself, by its own id. Each source once, by name. */
+export function notifySourceOptions(
+  automations: readonly {
+    id: string;
+    name: string;
+    made_from?: { kind: string; install?: string } | null;
+  }[],
+): (NotifySource & { name: string })[] {
+  const seen = new Set<string>();
+  const out: (NotifySource & { name: string })[] = [];
+  for (const a of automations) {
+    const wf = a.made_from?.kind === "workflow_gallery";
+    const src: NotifySource = wf
+      ? { kind: "workflow", id: a.made_from?.install ?? "" }
+      : { kind: "automation", id: a.id };
+    if (typeof src.id !== "string" || !SOURCE_ID[src.kind].test(src.id)) continue;
+    if (seen.has(sourceKey(src))) continue;
+    seen.add(sourceKey(src));
+    out.push({ ...src, name: a.name || "" });
+  }
+  // Workflows first, then automations; each by name.
+  return out.sort(
+    (a, b) =>
+      (a.kind === b.kind ? 0 : a.kind === "workflow" ? -1 : 1) ||
+      a.name.localeCompare(b.name),
+  );
+}
+
+/** A picked source's name as the form shows it: the server's name, "No longer exists" for one
+ *  that is gone, or "Name unavailable" when the server could not read it (or its guard left
+ *  nothing of it). Never the id alone. */
+export function notifySourceName(e: NotifyOnlyEntry): string {
+  if (e.gone) return "No longer exists";
+  if (e.unknown || !e.name) return "Name unavailable";
+  return e.name;
+}
+
+/** The body's `only` (#2801): `null` for everything, else exactly `{kind, id}` per entry (a name
+ *  is never sent or stored). */
+export function notifyOnlyBody(
+  limited: boolean,
+  picked: readonly NotifySource[],
+): NotifySource[] | null {
+  return limited ? picked.map((e) => ({ kind: e.kind, id: e.id })) : null;
+}
+
+/** One sending connection in "Where notifications go" (#2801): read from `/api/connectors` as
+ *  the page already has it, nothing asked again. */
+export type NotifyRouteView = {
+  id: string;
+  /** The connector's label ("Telegram"). */
+  connector: string;
+  /** Who reads: "only me", or the room's saved label. */
+  audience: string;
+  sent: NotifyClass[];
+  notSent: NotifyClass[];
+  /** "Everything", or "Only 3 sources" (and how many of them no longer exist). */
+  from: string;
+  /** "22:00–07:00", or null for none. */
+  quiet: string | null;
+};
+
+export function notifyRouteViews(
+  instances: readonly ConnectorInstance[],
+  manifests: ReadonlyMap<string, ConnectorManifest>,
+): NotifyRouteView[] {
+  return instances.flatMap((inst) => {
+    const n = inst.notify;
+    if (!n?.enabled) return [];
+    const room = n.audience === "room";
+    const label = (inst.recipients ?? []).find((r) => r.id === n.destination)?.label;
+    const only = n.only ?? null;
+    const gone = (only ?? []).filter((e) => e.gone).length;
+    return [
+      {
+        id: inst.id,
+        connector: manifests.get(inst.manifest_id)?.label ?? inst.manifest_id,
+        audience: room ? `room · ${label ?? n.destination}` : "only me",
+        sent: NOTIFY_CLASSES.filter((c) => n.classes.includes(c)),
+        notSent: NOTIFY_CLASSES.filter((c) => !n.classes.includes(c)),
+        from: only
+          ? `Only chosen sources (${only.length})${
+              gone ? ` · no longer existing: ${gone}` : ""
+            }`
+          : "Everything",
+        quiet: n.quiet ? `${n.quiet.from}–${n.quiet.to}` : null,
+      },
+    ];
+  });
+}
 
 /** A saved recipient a route may use: a Telegram private chat, a Matrix room (checked for just
  *  two people when switched on), or a typed address. */
@@ -257,6 +416,8 @@ export function deliveryWords(d: ConnectorDelivery): [string, string | null] {
       return ["Skipped · hourly limit", null];
     case "skipped_class":
       return ["Skipped · that kind is off", null];
+    case "skipped_source":
+      return ["Skipped · not from a chosen source", null];
     case "expired":
       return ["Not sent", "it couldn’t be checked in time"];
     case "unconfirmed":
@@ -265,6 +426,8 @@ export function deliveryWords(d: ConnectorDelivery): [string, string | null] {
         "no clear answer came back; it is not sent again",
       ];
     case "failed":
+      if (d.code === "source_changed")
+        return ["Not sent", "its sources changed while it was leaving; nothing went out"];
       return ["Not sent", `nothing went out${code}`];
     case "held_unknown":
       return ["Waiting", "couldn’t check it yet"];
@@ -287,6 +450,7 @@ export function routeWords(r: {
     skipped_quiet: "skipped · quiet hours",
     skipped_rate: "skipped · hourly limit",
     skipped_class: "skipped · that kind is off",
+    skipped_source: "skipped · not from a chosen source",
     expired: "not sent · couldn’t check in time",
     failed: "not sent",
     unconfirmed: "not confirmed",

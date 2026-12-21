@@ -14,22 +14,39 @@
  *  how many people will read. That number goes with the save, and the server refuses it when the
  *  room has changed. HQ's line is not offered for a room. No other connector has this choice.
  *
+ *  **A route can be limited to chosen sources (#2801).** "From" is Everything unless the
+ *  Commander picks "Only these": up to 20 workflows and automations, offered from the automations
+ *  list the app already serves (read when the choice is opened). The limit only narrows, so the
+ *  page never turns an empty list into "everything": Save is off, with the reason in words, until
+ *  one source is picked or Everything is chosen. Every save sends `only` (`null` or the list):
+ *  that is how the server tells this page from one loaded from an older build, which it refuses
+ *  on a limited route. A picked source that no longer exists stays listed, marked in words.
+ *
  *  **Nothing here changes the bell or the push.** A skipped notification (quiet hours, over the
  *  hourly cap) stays in the bell and is never sent later; the deliveries list says so. */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, api } from "../lib/api";
 import {
   NOTIFY_CLASSES,
   NOTIFY_CLASSES_DEFAULT,
+  NOTIFY_CLASS_HELP,
   NOTIFY_CLASS_LABEL,
+  NOTIFY_ONLY_MAX,
+  NOTIFY_SOURCE_KIND,
   NOTIFY_WINDOWS,
   deliveryWords,
   notifyEligible,
   notifyOffLine,
+  notifyOnlyBody,
+  notifySourceName,
+  notifySourceOptions,
+  sourceKey,
   type ConnectorDelivery,
   type ConnectorInstance,
   type NotifyClass,
+  type NotifyOnlyEntry,
+  type NotifySource,
   type RecipientCandidate,
 } from "../lib/connectors";
 
@@ -52,6 +69,8 @@ function windowLabel(s: number): string {
   if (s === 0) return "No bundling: one message per event";
   return s < 60 ? `${s} seconds` : `${s / 60} minute${s === 60 ? "" : "s"}`;
 }
+
+const SOURCES_FAILED = "Couldn’t read your workflows and automations.";
 
 function when(ts: number): string {
   const d = new Date(ts * 1000);
@@ -139,6 +158,58 @@ export function ConnectorNotify({
     };
   }, [roomsWanted, inst.id]);
 
+  /** From (#2801): everything, or only the picked sources. */
+  const [limited, setLimited] = useState(!!n?.only);
+  const [picked, setPicked] = useState<NotifyOnlyEntry[]>(() => n?.only ?? []);
+  /** What can be picked, as the server lists it now; `null` until read. */
+  const [sources, setSources] = useState<
+    (NotifySource & { name: string })[] | null
+  >(null);
+  const [sourcesError, setSourcesError] = useState<string | null>(null);
+  /** The picker's choice, added only by the Add button: arrowing through a closed select must
+   *  never change the list by itself. */
+  const [adding, setAdding] = useState("");
+  const pickerRef = useRef<HTMLSelectElement>(null);
+  const onlyRef = useRef<HTMLInputElement>(null);
+  /** Add and Remove take their own button away (Add goes off, the row is gone), so focus is put
+   *  back once the list has rendered: on the picker, or on "Only these" while the picker is off
+   *  (the list not read yet). Never left on nothing. */
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    const picker = pickerRef.current;
+    (picker && !picker.disabled ? picker : onlyRef.current)?.focus();
+  });
+  const loadSources = useCallback(async () => {
+    setSourcesError(null);
+    try {
+      const r = await api.automations();
+      setSources(notifySourceOptions(r.automations ?? []));
+    } catch (e) {
+      setSourcesError(message(e, SOURCES_FAILED));
+    }
+  }, []);
+  // Read when "Only these" is opened (and for a route that is already limited), never for a
+  // route that carries everything.
+  useEffect(() => {
+    if (!limited) return;
+    let alive = true;
+    api
+      .automations()
+      .then((r) => {
+        if (!alive) return;
+        setSources(notifySourceOptions(r.automations ?? []));
+        setSourcesError(null);
+      })
+      .catch((e: unknown) => {
+        if (alive) setSourcesError(message(e, SOURCES_FAILED));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [limited]);
+
   const loadRecent = useCallback(async () => {
     try {
       const r = await api.connectorDeliveries(inst.id);
@@ -200,6 +271,29 @@ export function ConnectorNotify({
   const capN = Number(cap);
   const capOk = Number.isInteger(capN) && capN >= 1 && capN <= 60;
   const canSwitchOn = !!n.enabled || (inst.notify_ok ?? false);
+  const pickedKeys = new Set(picked.map(sourceKey));
+  const offered = (sources ?? []).filter((o) => !pickedKeys.has(sourceKey(o)));
+  const full = picked.length >= NOTIFY_ONLY_MAX;
+  /** "Only these" with nothing picked is never saved: the server refuses an empty list, and it
+   *  must never read as everything. */
+  const noSource = limited && picked.length === 0;
+  const goneCount = picked.filter((e) => e.gone).length;
+  const namesUnread = picked.some((e) => e.unknown);
+  const addSource = () => {
+    const o = offered.find((x) => sourceKey(x) === adding);
+    if (!o || full) return;
+    setPicked((prev) =>
+      prev.length >= NOTIFY_ONLY_MAX || prev.some((e) => sourceKey(e) === adding)
+        ? prev
+        : [...prev, o],
+    );
+    setAdding("");
+    refocus.current = true;
+  };
+  const removeSource = (e: NotifySource) => {
+    setPicked((prev) => prev.filter((x) => sourceKey(x) !== sourceKey(e)));
+    refocus.current = true;
+  };
 
   const save = async () => {
     setWorking(true);
@@ -221,6 +315,8 @@ export function ConnectorNotify({
                 room && !roomKept && typeof count === "number" ? count : null,
             }
           : {}),
+        // Always sent: null says everything, in so many words (#2801).
+        only: notifyOnlyBody(limited, picked),
       });
       await onChanged();
       await loadRecent();
@@ -264,7 +360,14 @@ export function ConnectorNotify({
 
   return (
     <div className={styles.read} data-testid="connector-notify">
-      <h4 className={settings.subhead}>Notifications</h4>
+      {/* "Where notifications go" sends focus here with its Change button (#2801). */}
+      <h4
+        className={settings.subhead}
+        id={`${inst.id}-notify-h`}
+        tabIndex={-1}
+      >
+        Notifications
+      </h4>
       <p className={settings.hint}>
         Send a short copy of BattleLab’s notifications to{" "}
         {email
@@ -480,10 +583,166 @@ export function ConnectorNotify({
               disabled={!idle}
               onChange={(e) => toggle(c, e.target.checked)}
             />
-            <span>{NOTIFY_CLASS_LABEL[c]}</span>
+            <span>
+              {NOTIFY_CLASS_LABEL[c]}
+              {NOTIFY_CLASS_HELP[c] && (
+                <span className={styles.kindHelp}>{NOTIFY_CLASS_HELP[c]}</span>
+              )}
+            </span>
           </label>
         ))}
       </fieldset>
+      <fieldset className={styles.notifySet} data-testid="connector-notify-from">
+        <legend className={settings.hint}>From</legend>
+        <label className={styles.choice}>
+          <input
+            type="radio"
+            name={`${inst.id}-notify-from`}
+            checked={!limited}
+            disabled={!idle}
+            onChange={() => setLimited(false)}
+          />
+          <span className={styles.choiceTitle}>Everything</span>
+        </label>
+        <label className={styles.choice}>
+          <input
+            ref={onlyRef}
+            type="radio"
+            name={`${inst.id}-notify-from`}
+            checked={limited}
+            disabled={!idle}
+            onChange={() => setLimited(true)}
+          />
+          <span className={styles.choiceTitle}>Only these</span>
+          <span className={styles.choiceText}>
+            A notification is sent here only when it comes from one of them. Up
+            to {NOTIFY_ONLY_MAX}.
+          </span>
+        </label>
+      </fieldset>
+      {limited && (
+        <div className={styles.sourcesBlock} data-testid="connector-notify-only">
+          {picked.length > 0 && (
+            <ul className={styles.sources} aria-label="Chosen sources">
+              {picked.map((e) => {
+                const kind = NOTIFY_SOURCE_KIND[e.kind];
+                const name = notifySourceName(e);
+                return (
+                  <li
+                    key={sourceKey(e)}
+                    className={`${styles.source} ${e.gone ? styles.sourceGone : ""}`}
+                    data-state={e.gone ? "gone" : e.unknown ? "unknown" : "ok"}
+                    data-testid="connector-notify-source"
+                  >
+                    <span className={styles.sourceKind}>{kind}</span>
+                    <span className={styles.sourceName}>{name}</span>
+                    <button
+                      type="button"
+                      className={settings.secBtnGhost}
+                      disabled={!idle}
+                      onClick={() => removeSource(e)}
+                      aria-label={`Remove ${kind}: ${name}`}
+                    >
+                      Remove
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <div className={styles.notifyRow}>
+            <select
+              ref={pickerRef}
+              className={settings.aiInput}
+              value={adding}
+              disabled={!idle || full || sources === null}
+              onChange={(e) => setAdding(e.target.value)}
+              aria-label="Add a workflow or an automation"
+              data-testid="connector-notify-source-pick"
+            >
+              <option value="">
+                {sources === null
+                  ? sourcesError
+                    ? "Not read"
+                    : "Reading your workflows and automations…"
+                  : offered.length === 0
+                    ? "Nothing more to add"
+                    : "Add a workflow or an automation…"}
+              </option>
+              {(["workflow", "automation"] as const).map((k) => {
+                const group = offered.filter((o) => o.kind === k);
+                return group.length ? (
+                  <optgroup key={k} label={`${NOTIFY_SOURCE_KIND[k]}s`}>
+                    {group.map((o) => (
+                      <option key={sourceKey(o)} value={sourceKey(o)}>
+                        {o.name || `${NOTIFY_SOURCE_KIND[k]} without a name`}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null;
+              })}
+            </select>
+            <button
+              type="button"
+              className={settings.secBtnGhost}
+              disabled={!idle || full || !adding}
+              onClick={addSource}
+              data-testid="connector-notify-source-add"
+            >
+              Add
+            </button>
+          </div>
+          {full && (
+            <p className={settings.hint} data-testid="connector-notify-source-full">
+              {NOTIFY_ONLY_MAX} is the most a connection can name. Remove one to
+              add another.
+            </p>
+          )}
+          {sourcesError && (
+            <>
+              <p
+                className={settings.err}
+                role="alert"
+                data-testid="connector-notify-sources-error"
+              >
+                {sourcesError}
+              </p>
+              <div className={styles.actions}>
+                <button
+                  type="button"
+                  className={settings.secBtnGhost}
+                  disabled={!idle}
+                  onClick={() => void loadSources()}
+                >
+                  Read them again
+                </button>
+              </div>
+            </>
+          )}
+          {goneCount > 0 && (
+            <p
+              className={`${settings.callout} ${settings.calloutWarn}`}
+              role="note"
+              data-testid="connector-notify-source-gone"
+            >
+              Chosen sources that no longer exist: {goneCount}. Nothing is sent
+              for them.{" "}
+              If you remove the last one, choose Everything: an empty list is
+              never saved, and never means “everything”.
+            </p>
+          )}
+          {namesUnread && (
+            <p className={settings.hint} data-testid="connector-notify-source-unknown">
+              The names couldn’t be read just now. Your chosen sources are kept
+              as they are.
+            </p>
+          )}
+          <p className={settings.hint}>
+            Sessions you start yourself, missions and HQ are not sent here while
+            “Only these” is chosen.
+          </p>
+        </div>
+      )}
       <div className={styles.notifyRow}>
         <label htmlFor={`${inst.id}-notify-window`}>Bundle events within</label>
         <select
@@ -582,6 +841,16 @@ export function ConnectorNotify({
           {error}
         </p>
       )}
+      {noSource && (
+        <p
+          className={settings.hint}
+          id={`${inst.id}-notify-save-why`}
+          data-testid="connector-notify-save-why"
+        >
+          Choose at least one source, or choose Everything, to save. An empty
+          list is never saved as “everything”.
+        </p>
+      )}
       <div className={styles.actions}>
         <button
           type="button"
@@ -589,9 +858,11 @@ export function ConnectorNotify({
           disabled={
             !idle ||
             !capOk ||
+            noSource ||
             (enabled && (!dest || classes.size === 0 || !roomReady))
           }
           onClick={() => void save()}
+          aria-describedby={noSource ? `${inst.id}-notify-save-why` : undefined}
           data-testid="connector-notify-save"
         >
           {working

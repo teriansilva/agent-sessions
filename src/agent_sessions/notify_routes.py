@@ -77,8 +77,22 @@ CLASS_AUTOMATION = hq_dispatch.CLASS_AUTOMATION
 #: `NOTIFY_CLASSES` does not offer it, so it never joins. It has a fixed label and no settlement,
 #: like a failure, so a later opt-in sends the label — never the message.
 CLASS_AUTOMATION_MESSAGE = hq_dispatch.CLASS_AUTOMATION_MESSAGE
+#: A workflow's own notices (#2801). ``workflow trouble`` is a pause, a stopped run or a failed
+#: run; ``workflow finished`` a run that reported. Opt-in per route, fixed labels, no HQ line.
+CLASS_WORKFLOW_TROUBLE = hq_dispatch.CLASS_WORKFLOW_TROUBLE
+CLASS_WORKFLOW_FINISHED = hq_dispatch.CLASS_WORKFLOW_FINISHED
 #: The classes a member can RESOLVE in. An automation failure never does: its copy is never edited.
 RESOLVABLE = frozenset({CLASS_NEEDS_YOU, CLASS_ESCALATION})
+#: Which workflow notices can resolve: a pause and a stop are taken back by a later run; a failed
+#: run and a finished one stay what they are.
+WORKFLOW_RESOLVABLE = frozenset({"paused", "stopped"})
+#: A workflow notice's fixed label, by what its tag says happened: the notice's own fixed words.
+WORKFLOW_LABEL = {
+    "paused": "Workflow paused",
+    "stopped": "Workflow run stopped",
+    "failed": "Workflow run failed",
+    "finished": "Workflow finished",
+}
 #: Each class's fixed label: never a row's title, reason or any session text.
 #: HQ on its own (#2726): a self-started turn's report or the daily digest. No settlement (its
 #: copy is never edited), and no HQ line: HQ answered in the conversation the link opens.
@@ -90,6 +104,16 @@ CLASS_LABEL = {
     CLASS_HQ_INITIATIVE: "HQ on its own",
 }
 NEEDS_YOU_FALLBACK = "A session needs you"
+
+
+def resolvable(tag: str, cls: str) -> bool:
+    """Whether this member can ever be marked resolved. By class, except a workflow notice,
+    where the tag says what happened (`WORKFLOW_RESOLVABLE`)."""
+    if cls == CLASS_WORKFLOW_TROUBLE:
+        return hq_dispatch.workflow_what(tag) in WORKFLOW_RESOLVABLE
+    return cls in RESOLVABLE
+
+
 #: A member snapshot's label, at most (`_valid_snap`).
 LABEL_MAX = 80
 
@@ -102,7 +126,7 @@ OPEN_STATES = frozenset({DELIVERING, HELD, DELIVERED, RETRACT_FAILED})
 FINAL_STATES = frozenset(
     {
         "retracted", "skipped_closed", "skipped_quiet", "skipped_rate", "skipped_class",
-        "expired", "failed", "unconfirmed", "retract_gave_up", "retract_evicted",
+        "skipped_source", "expired", "failed", "unconfirmed", "retract_gave_up", "retract_evicted",
         "delivered_final", "retract_unsupported", "retract_lost", "retract_window_passed",
     }
 )  # fmt: skip
@@ -338,6 +362,9 @@ def _label(row: dict, cls: str) -> str:
     if cls == CLASS_NEEDS_YOU:
         reason = row.get("reason")
         base = reason if reason in notifications.KIND_REASON.values() else NEEDS_YOU_FALLBACK
+    elif cls in (CLASS_WORKFLOW_TROUBLE, CLASS_WORKFLOW_FINISHED):
+        # What happened is in the tag (#2801): never the row's title or reason.
+        base = WORKFLOW_LABEL[hq_dispatch.workflow_what(str(row.get("dispatch") or ""))]
     else:
         base = CLASS_LABEL[cls]
     return notify_source.copy_label(base, row, failed=cls == CLASS_AUTOMATION, cap=LABEL_MAX)
@@ -359,10 +386,19 @@ class Resolver:
     """Each member's state from ONE strict snapshot per pass: ``open``, ``resolved`` or
     ``unknown``. An unreadable source is ``unknown``, never ``open`` and never ``resolved``."""
 
-    def __init__(self, episodes: dict | None):
+    def __init__(self, episodes: dict | None, rows: list[dict] | None = None):
         from . import notifications
 
         self.episodes = episodes
+        #: The tags of the rows on the bell now (the same strict snapshot), or None when the
+        #: notification store is unreadable. A row taken back or dismissed is no longer here.
+        self.on_bell: set[str] | None = None
+        if episodes is not None and rows is not None:
+            self.on_bell = {
+                str(r.get("dispatch"))
+                for r in rows
+                if isinstance(r, dict) and r.get("dispatch") and not r.get("retired")
+            }
         self.closed: set[str] = set()
         if episodes is not None:
             self.closed = {
@@ -376,6 +412,16 @@ class Resolver:
         cls = hq_dispatch.class_of(tag)
         if cls in (CLASS_AUTOMATION, CLASS_AUTOMATION_MESSAGE, CLASS_HQ_INITIATIVE):
             return "open"  # an automation's failure or message, or HQ's report: no settlement
+        if cls == CLASS_WORKFLOW_FINISHED:
+            return "open"  # a finished run stays finished (#2801)
+        if cls == CLASS_WORKFLOW_TROUBLE:
+            if not resolvable(tag, cls):
+                return "open"  # a failed run: like an automation failure, never marked
+            # A pause or a stop is resolved when its notice is taken back (the next successful
+            # run, a later finished run) or the operator dismissed it: its row is gone.
+            if self.on_bell is None:
+                return "unknown"
+            return "open" if tag in self.on_bell else "resolved"
         if cls == CLASS_NEEDS_YOU:
             if self.episodes is None:
                 return "unknown"
@@ -416,6 +462,98 @@ def _bell() -> tuple[list[dict], dict] | None:
     return rows, episodes
 
 
+# ---- only these sources (#2801) -----------------------------------------------------------------
+
+
+class Existing:
+    """Which of the sources the limited routes name exist NOW: one strict, read-only snapshot per
+    worker pass. ``asked`` is what the read was asked about and ``found`` those that exist (with
+    their names). A source that was not asked about is unknown, never "gone" and never "there"."""
+
+    __slots__ = ("asked", "found")
+
+    def __init__(self, asked: frozenset, found: dict):
+        self.asked = asked
+        self.found = found
+
+
+def _only_keys(route: dict) -> set[tuple[str, str]]:
+    from .connectors import store
+
+    return {(e["kind"], e["id"]) for e in store.notify_only(route)}
+
+
+def read_sources(instances) -> dict | None:
+    """ONE read-only read for every source these instances' ``only`` lists name:
+    ``{(kind, id): name}`` for those that exist now, ``None`` when it can't be read. No read at
+    all when none of them is limited. What the connectors response names its entries from, and
+    what a pass's existence snapshot is made of. Blocking."""
+    from . import automations_store, notify_source
+
+    asked = set().union(*map(_only_keys, instances))
+    if not asked:
+        return {}
+    try:
+        return automations_store.route_sources(
+            sorted(i for k, i in asked if k == "automation"),
+            sorted(i for k, i in asked if k == "workflow"),
+            timeout=notify_source.DEADLINE_S,
+        )
+    except Exception:  # noqa: BLE001 — a store that can't be read decides nothing
+        log.debug("notify routes: the sources can't be read", exc_info=True)
+        return None
+
+
+def existing_for(instances) -> Existing | None:
+    """This pass's existence snapshot for the limited routes among ``instances`` (skipped
+    entirely when none is limited), or ``None`` when it could not be read: unknown. Blocking."""
+    instances = list(instances)
+    found = read_sources(instances)
+    if found is None:
+        return None
+    return Existing(frozenset(set().union(*map(_only_keys, instances))), found)
+
+
+def source_allows(route: dict, member: dict | None, existing: Existing | None) -> bool | None:
+    """THE source limit, at every point a member can still be left out: the join, the claim, the
+    send's strict re-read and the outbound boundary. ``route`` is the instance as it is NOW,
+    ``member`` the member's bell row (or None when it is no longer on the bell).
+
+    A route without ``only`` carries everything: True. On a limited route True only when the
+    row's stored ``source`` (server facts, `notify_source`) has a ``kind`` and ``id`` that are in
+    the route's CURRENT list AND that source exists now. A row that is gone, has no source, has
+    a source of another kind (a session, a mission, HQ) or one that is not picked: False. A
+    picked source that no longer exists: False. ``None`` is UNKNOWN (the existence snapshot could
+    not be read, or was not asked about this source): never sent on a guess, and never recorded
+    as left out. The limit only narrows."""
+    from . import notify_source
+
+    only = _only_keys(route)
+    if not only:
+        return True
+    src = notify_source.valid(member.get("source")) if isinstance(member, dict) else None
+    if src is None or not src["id"]:
+        return False
+    key = (src["kind"], src["id"])
+    if key not in only:
+        return False
+    if existing is None or key not in existing.asked:
+        return None
+    return key in existing.found
+
+
+def _rows_by_tag(bell: tuple[list[dict], dict] | None) -> dict[str, dict] | None:
+    """The bell's rows by dispatch tag (where a member's stored source is read), or None when
+    the bell could not be read."""
+    if bell is None:
+        return None
+    return {
+        r["dispatch"]: r
+        for r in bell[0]
+        if isinstance(r, dict) and isinstance(r.get("dispatch"), str)
+    }
+
+
 # ---- the message ------------------------------------------------------------------------------
 
 
@@ -432,13 +570,13 @@ def compose(
     failure is never marked, so a copy holding one keeps its header."""
     n = len(members)
     done = n > 0 and all(
-        snap["class"] in RESOLVABLE and tag in resolved for tag, snap in members
+        resolvable(tag, snap["class"]) and tag in resolved for tag, snap in members
     )  # fmt: skip
     product = brand.current().name  # #2551 W1
     head = f"{product} · ✓ resolved" if done else f"{product} · {n} event{'s' if n != 1 else ''}"
     out = [head]
     for tag, snap in members:
-        mark = "✓ " if snap["class"] in RESOLVABLE and tag in resolved else ""
+        mark = "✓ " if resolvable(tag, snap["class"]) and tag in resolved else ""
         link = f" — {origin}{snap['link']}" if snap["link"] else ""
         out.append(f"• {mark}{snap['label']}{link}")
     for by, line, bid in lines:
@@ -446,12 +584,28 @@ def compose(
     return "\n".join(out)
 
 
+#: A member's link to a workflow's or an automation's page: built by the server from the row's own
+#: id (`notifications._link`, `hq_dispatch.LINK_RES`), never from text. To the text boundary a
+#: path that ends in a 16-hex id is a long random-looking run, so the whole copy would be refused
+#: as credential-shaped: every workflow notice (#2801), and every automation whose id is a real
+#: one. Exactly that id, exactly behind these two paths, is masked FOR THE CHECK ONLY, as
+#: `ask_store._mask_ids` does for mission and HQ conversation ids. Nothing else is: any other
+#: random-looking run in the text still refuses the copy, and registered secrets are matched on
+#: the unmasked text first.
+_LINK_ID_RE = re.compile(r"(/workflows/|/mission/automations/)[0-9a-f]{16}(?![0-9A-Za-z_-])")
+
+
 def _clean(text: str) -> bool:
     """Whether ``text`` passes the HQ text boundary unchanged (no registered secret, nothing
     credential-shaped). Unavailable redaction is not clean."""
-    from . import ask_store
+    from . import ask_store, template_secrets
 
     try:
+        # Registered secrets first, on the text as it is; then the shape check with the
+        # server-built link ids masked (`_LINK_ID_RE`).
+        if template_secrets.redact_text(text, None) != text:
+            return False
+        text = _LINK_ID_RE.sub(r"\1id", text)
         return ask_store.guard_text(text, len(text)) == text
     except Exception:  # noqa: BLE001 — a text that can't be checked is not sent
         return False
@@ -544,9 +698,18 @@ def _connector_label(inst: dict) -> str:
     return m.label if m is not None else ""
 
 
-def _claim(doc: dict, rb: str, routes: dict[str, dict], now: float) -> None:
+def _claim(
+    doc: dict,
+    rb: str,
+    routes: dict[str, dict],
+    now: float,
+    rows: dict[str, dict] | None = None,
+    existing: Existing | None = None,
+) -> None:
     """Decide a sealed bundle with no delivery, create-only: skipped by the route's class
-    toggles, quiet hours or hourly cap, or claimed ``delivering`` by this process."""
+    toggles, source limit, quiet hours or hourly cap, or claimed ``delivering`` by this process.
+    ``rows`` are the bell's rows by tag and ``existing`` the pass's existence snapshot; both are
+    read only for a limited route (#2801)."""
     b = doc["bundles"][rb]
     inst = routes.get(b["route"])
     if inst is None:
@@ -573,6 +736,20 @@ def _claim(doc: dict, rb: str, routes: dict[str, dict], now: float) -> None:
             )
             return
         members = fresh
+    if members and store.notify_only(inst):
+        # ONLY THESE SOURCES (#2801): members the route no longer takes are left out, like a
+        # class switched off since. One that can't be decided now (the bell or the existence
+        # snapshot unreadable) stays in: the send's strict re-read holds the copy rather than
+        # guess, and a skip is never recorded on an unknown.
+        kept = [
+            t
+            for t in members
+            if rows is None or source_allows(inst, rows.get(t), existing) is not False
+        ]
+        if not kept:
+            doc["deliveries"][rb] = _delivery("skipped_source", now, members=members, **base)
+            return
+        members = kept
     if not members:
         doc["deliveries"][rb] = _delivery("skipped_class", now, members=b["members"], **base)
     elif in_quiet(n["quiet"], now):
@@ -592,7 +769,7 @@ def _owes_edit(doc: dict, rb: str) -> bool:
         return False
     route = doc["bundles"][rb]["route"]
     return any(
-        doc["snap"][f"{route}|{t}"]["class"] in RESOLVABLE and t not in d["resolved"]
+        resolvable(t, doc["snap"][f"{route}|{t}"]["class"]) and t not in d["resolved"]
         for t in d["sent"]
     )
 
@@ -676,7 +853,10 @@ def _prune(doc: dict, now: float) -> None:
 
 
 def _housekeep(
-    now: float, routes: dict[str, dict], bell: tuple[list[dict], dict] | None
+    now: float,
+    routes: dict[str, dict],
+    bell: tuple[list[dict], dict] | None,
+    existing: Existing | None = None,
 ) -> list[str]:
     """Join, seal, claim, recover and prune in ONE locked write. Returns the bundles THIS process
     now owns as ``delivering``. Raises StoreUnreadable (the pass is skipped)."""
@@ -703,15 +883,20 @@ def _housekeep(
                         continue
                     if f"{route}|{tag}" in doc["member_of"] or hq_dispatch.in_flight(tag):
                         continue
+                    # ONLY THESE SOURCES (#2801). Unknown (None) joins nothing this pass: the
+                    # row can still join on a later one while it is within the join age.
+                    if source_allows(inst, row, existing) is not True:
+                        continue
                     _join(doc, route, n["window_s"], tag, _snapshot(row, cls), now)
         # 2. SEAL: at the window's end, or at once when full (a window of 0 seals at once).
         for b in doc["bundles"].values():
             if not b["sealed"] and (now >= float(b["seals_at"]) or len(b["members"]) >= BUNDLE_MAX):
                 b["sealed"] = True
         # 3. CLAIM each sealed bundle with no delivery (create-only).
+        by_tag = _rows_by_tag(bell)
         for rb, b in doc["bundles"].items():
             if b["sealed"] and rb not in doc["deliveries"]:
-                _claim(doc, rb, routes, now)
+                _claim(doc, rb, routes, now, by_tag, existing)
         # 4. RECOVER: a dead owner's claim; a held send decided again, or expired.
         for rb, d in doc["deliveries"].items():
             if d["state"] == DELIVERING and not _mine(d) and not _alive(d["owner"]):
@@ -841,6 +1026,8 @@ def _final_check(
     mode: str,
     audience: str = "private",
     since: float | None = None,
+    sources: tuple[list[dict | None], Existing | None] | None = None,
+    line_policy: frozenset[tuple[str, str]] | None = None,
 ):
     """The check the transport runs at the outbound boundary (twice, as for a tapped message,
     `ask_messages._final_check`): the route still on to the same destination at the same
@@ -874,6 +1061,22 @@ def _final_check(
                     # The room was confirmed again while this copy was on its way: it was
                     # composed under the earlier confirmation and is not sent under the new one.
                     refuse("destination_changed")
+                if sources is not None:
+                    # ONLY THESE SOURCES (#2801), on the route AS IT IS NOW: the list was
+                    # narrowed (or first set) while this copy was on its way. Every member in
+                    # the composed text must still be allowed, or nothing leaves.
+                    rows_, existing_ = sources
+                    if not all(source_allows(inst, r, existing_) is True for r in rows_):
+                        refuse("source_changed")
+                if line_policy is not None:
+                    # HQ'S LINE is about a whole dispatch bundle, and it was held to this copy's
+                    # own events only under the limit the route had when the copy was composed
+                    # (`line_policy`). A route limited, or limited differently, since then would
+                    # let a line tell of a source it now leaves out: nothing leaves. A route
+                    # widened to everything leaves nothing out.
+                    now_only = _only_keys(inst)
+                    if now_only and now_only != line_policy:
+                        refuse("source_changed")
             else:
                 why = store.notify_edit_ok(inst, generation, destination)
                 if why is not None:
@@ -914,6 +1117,21 @@ def _hq_lines(
     return out
 
 
+def _lines_within(lines: list[tuple[str, str, str]], live: set[str]) -> list[tuple[str, str, str]]:
+    """Those of HQ's ``lines`` whose dispatch bundle holds only events in ``live`` (#2801, a
+    limited route). A dispatch store that can't be read gives no line. Blocking."""
+    try:
+        doc = hq_dispatch._read_strict()
+    except hq_dispatch.StoreUnreadable:
+        return []
+    out = []
+    for by, line, bid in lines:
+        members = (doc["bundles"].get(bid) or {}).get("members")
+        if isinstance(members, list) and members and set(members) <= live:
+            out.append((by, line, bid))
+    return out
+
+
 def _own_lines(rows: list[dict], tags: list[str]) -> list[tuple[str, str, str]]:
     """What HQ said itself on a turn it started, and its digest (#2726, #2494 R10: to the
     Commander's own private routes in HQ's own words): each live ``hq on its own`` member's bell
@@ -931,9 +1149,10 @@ def _own_lines(rows: list[dict], tags: list[str]) -> list[tuple[str, str, str]]:
     return out
 
 
-async def _deliver(rb: str, now: float) -> str:
+async def _deliver(rb: str, now: float, existing: Existing | None = None) -> str:
     """Send one claim this process owns, or leave it for the next pass (waiting for HQ's line).
-    Returns what happened, for the pass summary."""
+    Returns what happened, for the pass summary. ``existing`` is the pass's existence snapshot
+    for the source limit (#2801)."""
     from . import connector_http, connector_smtp
     from .connectors import store
 
@@ -979,7 +1198,25 @@ async def _deliver(rb: str, now: float) -> str:
         lines = got
     # THE STRICT RE-READ, immediately before the send: unknown is never open.
     bell = await asyncio.to_thread(_bell)
-    resolve = Resolver(bell[1] if bell is not None else None)
+    # ONLY THESE SOURCES (#2801), on the route as the store has it NOW (so a claim made before
+    # the list was narrowed, and a `held_unknown` one taken up again, are filtered by it): a
+    # member the route no longer takes is left out of the text. Unknown anywhere (the bell, the
+    # existence snapshot, a source this pass did not ask about) holds the copy.
+    by_tag = _rows_by_tag(bell)
+    limited = bool(store.notify_only(inst))
+    if limited:
+        if by_tag is None:
+            await asyncio.to_thread(_settle, rb, state=HELD, owner=None)
+            return "held"
+        allowed = {t: source_allows(inst, by_tag.get(t), existing) for t in eligible}
+        if None in allowed.values():
+            await asyncio.to_thread(_settle, rb, state=HELD, owner=None)
+            return "held"
+        eligible = [t for t in eligible if allowed[t]]
+        if not eligible:
+            await asyncio.to_thread(_settle, rb, state="skipped_source")
+            return "skipped"
+    resolve = Resolver(*((bell[1], bell[0]) if bell is not None else (None, None)))
     states = {t: await asyncio.to_thread(resolve, t) for t in eligible}
     if "unknown" in states.values():
         await asyncio.to_thread(_settle, rb, state=HELD, owner=None)
@@ -993,6 +1230,11 @@ async def _deliver(rb: str, now: float) -> str:
         await asyncio.to_thread(_settle, rb, state="failed", code="needs_origin")
         return "failed"
     members = [(t, doc["snap"][f"{b['route']}|{t}"]) for t in live]
+    if limited and lines:
+        # HQ's line is about a whole dispatch bundle. On a limited route it goes only when every
+        # event it is about is in this copy: a line never tells of a source the route leaves out.
+        lines = await asyncio.to_thread(_lines_within, lines, set(live))
+    hq_lines = bool(lines)
     if audience != store.AUDIENCE_ROOM and bell is not None:
         lines = lines + await asyncio.to_thread(_own_lines, bell[0], live)
     text = compose(members, set(), lines, origin)
@@ -1015,7 +1257,14 @@ async def _deliver(rb: str, now: float) -> str:
     _point("armed")
     if _HOOK_BEFORE_SEND is not None:
         await _HOOK_BEFORE_SEND()
-    check = _final_check(inst["id"], d["generation"], dest, text, "send", audience, epoch)
+    # The boundary always applies the source limit of the route as it is THEN, also for a copy
+    # composed while the route still carried everything.
+    sources = ([(by_tag or {}).get(t) for t in live], existing)
+    # Only a copy that carries one of HQ's lines is bound to the limit it was composed under.
+    line_policy = frozenset(_only_keys(inst)) if hq_lines else None
+    check = _final_check(
+        inst["id"], d["generation"], dest, text, "send", audience, epoch, sources, line_policy
+    )
     try:
         if bound.adapter == "smtp":
             idem = hashlib.sha256(rb.encode()).hexdigest()[:32]
@@ -1040,9 +1289,9 @@ async def _deliver(rb: str, now: float) -> str:
         out = {"outcome": "unconfirmed", "code": "error", "message_id": ""}
     _point("sent")
     if out["outcome"] == "sent":
-        resolvable = any(doc["snap"][f"{b['route']}|{t}"]["class"] in RESOLVABLE for t in live)
+        owed = any(resolvable(t, doc["snap"][f"{b['route']}|{t}"]["class"]) for t in live)
         state = DELIVERED
-        if not resolvable:
+        if not owed:
             state = "delivered_final"
         elif bound.adapter == "smtp":
             state = "retract_unsupported"  # mail can't be taken back
@@ -1072,7 +1321,7 @@ async def _reconcile(now: float, conn: dict, bell: tuple[list[dict], dict] | Non
         return 0
     doc = await asyncio.to_thread(read_strict)
     instances = {i["id"]: i for i in conn["instances"]}
-    resolve = Resolver(bell[1])
+    resolve = Resolver(bell[1], bell[0])
     tried = 0
     for rb, d in list(doc["deliveries"].items()):
         if d["state"] not in (DELIVERED, RETRACT_FAILED):
@@ -1128,7 +1377,7 @@ async def _reconcile(now: float, conn: dict, bell: tuple[list[dict], dict] | Non
                 out = {"outcome": "unconfirmed", "code": "error"}
         if out["outcome"] == "sent":
             owed = any(
-                doc["snap"][f"{route}|{t}"]["class"] in RESOLVABLE and t not in resolved
+                resolvable(t, doc["snap"][f"{route}|{t}"]["class"]) and t not in resolved
                 for t in d["sent"]
             )
             await asyncio.to_thread(
@@ -1212,14 +1461,17 @@ async def pass_once(now: float | None = None) -> dict:
         if not routes and not _has_open(ledger):
             return {"idle": True}
         bell = await asyncio.to_thread(_bell)
+        # The source limit's existence snapshot (#2801): ONE read-only read per pass, and none
+        # when no route is limited.
+        existing = await asyncio.to_thread(existing_for, routes.values())
         try:
-            due = await asyncio.to_thread(_housekeep, t, routes, bell)
+            due = await asyncio.to_thread(_housekeep, t, routes, bell, existing)
         except StoreUnreadable:
             return {"skipped": "store unreadable"}
         _point("housekept")
         out: dict = {"claimed": len(due)}
         for rb in due:
-            what = await _deliver(rb, time.time() if now is None else now)
+            what = await _deliver(rb, time.time() if now is None else now, existing)
             out[what] = out.get(what, 0) + 1
         out["edits"] = await _reconcile(t, conn, bell)
         return out

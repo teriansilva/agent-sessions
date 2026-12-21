@@ -227,3 +227,149 @@
   gap: 4px;
   overflow-wrap: anywhere;
 }
+
+/* A kind's second line (#2801): what a copy of it holds, under the label, inside the row. */
+.kindHelp {
+  display: block;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+/* "Only these" (#2801): the chosen sources, one row each, then the picker. A row is its kind, its
+   name and Remove. A source that no longer exists keeps full-contrast words behind a dashed
+   edge, like an unavailable room above: the state is the text, never the colour. */
+.sourcesBlock {
+  display: grid;
+  gap: var(--sp-2);
+}
+.sources {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-1);
+}
+.source {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  min-width: 0;
+  padding-left: var(--sp-3);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+}
+.sourceGone {
+  border-style: dashed;
+  background: transparent;
+}
+.sourceKind {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.sourceName {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-row);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.source button {
+  flex: none;
+  min-height: 44px;
+}
+.sourcesBlock .notifyRow select {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.sourcesBlock .notifyRow button {
+  min-height: 44px;
+}
+
+/* "Where notifications go" (#2801): read-only. A table on a wide screen, one card per connection
+   at 800 px and under. Both are in the document and exactly one is displayed, so the facts are
+   met once. "Sent" and "Not sent" are words; weight and tone only help the eye. */
+.overview {
+  display: grid;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-3);
+}
+.overviewWide {
+  overflow-x: auto;
+}
+.overviewTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-row);
+}
+.overviewTable th,
+.overviewTable td {
+  padding: var(--sp-2);
+  border-bottom: 1px solid var(--border);
+  text-align: center;
+  vertical-align: top;
+  color: var(--text-1);
+  font-weight: 400;
+}
+.overviewTable th:first-child {
+  text-align: left;
+}
+.overviewTable thead th {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.overviewSub {
+  display: block;
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  color: var(--text-2);
+}
+.overviewTable .overviewYes,
+.overviewYes {
+  font-weight: 600;
+  color: var(--ok-text);
+}
+.overviewTable .overviewNo,
+.overviewNo {
+  color: var(--text-2);
+}
+.overviewCards {
+  display: none;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: var(--sp-2);
+}
+.overviewCard {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  font-size: var(--fs-row);
+}
+.overviewFacts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+  .overviewWide {
+    display: none;
+  }
+  .overviewCards {
+    display: grid;
+  }
+}

@@ -21,8 +21,14 @@ announced ``once``; a ``stopped`` row that is still on the bell stands for every
 second row, no second push) until a run finishes or the operator dismisses it; ``finished``
 replaces the workflow's previous ``finished`` row.
 
-**No dispatch tag.** These rows are not forwarded by a notify route and are not handed to HQ's
-dispatches: routing by kind is a later phase.
+**A dispatch tag, and no HQ line (#2801).** Each row carries a producer-minted tag,
+``wf:<workflow id>:<what>:<run id>`` (`hq_dispatch.workflow_tag`), so a notify route that ticked
+its kind forwards a copy: ``workflow trouble`` for paused, stopped and failed, ``workflow
+finished`` for finished. Both kinds are off until ticked. The copy is the fixed label, the
+workflow's guarded name and the link, never a reason or a report. Both classes are in
+`hq_dispatch.NO_LINE_CLASSES`: nothing is handed to HQ's dispatches and no model is called. A
+paused or stopped copy is marked resolved when its row is taken back; a failed or finished one
+never is. The bell row and the push are what they were (`docs/invariants/notify-routes.md`).
 
 Every function is best-effort and never raises: the run, the stop and the report are recorded in
 their own stores first.
@@ -73,25 +79,35 @@ def _add(
     after=None,
     replaces: str = "",
 ) -> dict | None:
+    from .. import hq_dispatch, notify_routes
+
     source = _source(wf)
-    rec = notifications.add(
-        # The name in the title is the guarded one: a name the text boundary would change is
-        # left out of the title too, and the row still says what happened.
-        title=f"{title}: {source['name']}" if source["name"] else title,
-        project="",
-        session_id="",
-        engine="",
-        reason=reason,
-        action_id=key(wf["id"], what, run_id),
-        once=once,
-        recorded=recorded,
-        after=after,
-        source=source,
-        replaces=replaces,
-    )
-    if rec and push and notifications.list_subscriptions():
+    # The tag is in the push's in-flight fence while the row is written and pushed, so a notify
+    # route joins it only after the push (push first), as for every tagged row.
+    tag = hq_dispatch.workflow_tag(wf["id"], what, run_id)
+    with hq_dispatch.flight([{"dispatch": tag}]):
+        rec = notifications.add(
+            # The name in the title is the guarded one: a name the text boundary would change is
+            # left out of the title too, and the row still says what happened.
+            title=f"{title}: {source['name']}" if source["name"] else title,
+            project="",
+            session_id="",
+            engine="",
+            reason=reason,
+            action_id=key(wf["id"], what, run_id),
+            once=once,
+            recorded=recorded,
+            after=after,
+            dispatch_tag=tag,
+            source=source,
+            replaces=replaces,
+        )
+        if rec and push and notifications.list_subscriptions():
+            with contextlib.suppress(Exception):
+                notifications.fanout(rec)
+    if rec:
         with contextlib.suppress(Exception):
-            notifications.fanout(rec)
+            notify_routes.poke()
     return rec
 
 

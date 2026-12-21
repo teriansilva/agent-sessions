@@ -69,6 +69,11 @@ when you look, and the next finished run replaces it. A workflow that overruns i
 every run tells your device once, not every time. The words in these rows are fixed; what the
 agent reported is on the workflow's page, not in the notification.
 
+These notices can also be copied to your messenger: a connection carries **A workflow paused,
+was stopped or failed** and **A workflow finished a run** once you tick them, and it can be
+limited to chosen workflows and automations. See
+[Which, and how many](/guide/hq#notifications-to-your-own-telegram-matrix-or-mail).
+
 A copy goes to one private destination per messenger. The one exception is a Matrix room you
 pick and confirm yourself: see [Notifications to a Matrix room](hq.md#notifications-to-a-matrix-room-with-other-people).
 A Telegram group or channel and mail to other people's addresses cannot receive copies.

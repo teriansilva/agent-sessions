@@ -80,7 +80,8 @@ def _instance(iid: str) -> dict:
 def _public_one(inst: dict) -> dict:
     from ..connectors import manifest
 
-    return store.public(inst, manifest.bundled())
+    # A limited route's picked sources are named from one read (#2801); none when not limited.
+    return store.public(inst, manifest.bundled(), notify_routes.read_sources([inst]))
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
@@ -114,7 +115,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         if set(body) != {"manifest_id"} or not isinstance(body["manifest_id"], str):
             raise _BadRequest("send exactly {manifest_id}")
         inst = await _run(store.add, body["manifest_id"])
-        return _json(_public_one(inst), 201)
+        return _json(await asyncio.to_thread(_public_one, inst), 201)
 
     @app.patch(PREFIX + "/instances/{iid}")
     async def patch_instance(
@@ -126,7 +127,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         body = await _body(request)
         inst = await _run(store.patch, iid, body)
         notify_routes.poke()  # a new generation turns a route off; its copies settle (#1841)
-        return _json(_public_one(inst))
+        return _json(await asyncio.to_thread(_public_one, inst))
 
     @app.post(PREFIX + "/instances/{iid}/test")
     async def test_instance(
@@ -162,7 +163,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             inst = await _run(store.set_send, iid, body["send"])
         else:
             raise _BadRequest("send exactly {read: true|false} or {send: true|false}")
-        return _json(_public_one(inst))
+        return _json(await asyncio.to_thread(_public_one, inst))
 
     @app.get(PREFIX + "/instances/{iid}/recipients/candidates")
     async def recipient_candidates(iid: str, _user: str = Depends(logged_in)):
@@ -196,7 +197,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         else:
             raise _BadRequest("send exactly {ids: [...]} or {addresses: [...], generation}")
         notify_routes.poke()
-        return _json(_public_one(inst))
+        return _json(await asyncio.to_thread(_public_one, inst))
 
     @app.post(PREFIX + "/instances/{iid}/notify")
     async def set_notify(
@@ -228,7 +229,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             )
         )
         notify_routes.poke()
-        return _json(_public_one(out))
+        return _json(await asyncio.to_thread(_public_one, out))
 
     @app.get(PREFIX + "/instances/{iid}/deliveries")
     async def get_deliveries(iid: str, _user: str = Depends(logged_in)):

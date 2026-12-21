@@ -32,11 +32,16 @@ def disclosure() -> str:
 
 
 def catalog() -> dict:
+    from .. import notify_routes
+
     bundled = manifest_mod.bundled()
     doc = store.read()
+    # The names of every limited route's picked sources (#2801): ONE read for the whole response,
+    # and none when no route is limited.
+    sources = notify_routes.read_sources(doc["instances"])
     return {
         "catalog": [m.public() for m in bundled.values()],
-        "instances": [store.public(i, bundled) for i in doc["instances"]],
+        "instances": [store.public(i, bundled, sources) for i in doc["instances"]],
         "disclosure": disclosure(),
     }
 

@@ -300,7 +300,9 @@ async def test_a_failing_workflow_pushes_once_for_the_failure_and_once_for_the_p
     paused = _row(f"workflow:{wid}:paused:")
     assert paused["title"] == "Workflow paused: Watch a price"
     assert paused["reason"] == "Paused after 3 failed runs in a row. Resume it on its page."
-    assert "dispatch" not in paused  # not forwarded, not handed to HQ in this part
+    # Its own tag (#2801): a notify route that ticked "workflow trouble" forwards it; HQ gets no
+    # line for it (`tests/test_notify_sources.py`).
+    assert paused["dispatch"] == f"wf:{wid}:paused:{'c' * 32}"
     assert notifications._link(paused) == f"/workflows/{wid}"
     assert [(p["title"], p["body"], p["url"]) for p in world["sent"]] == [
         (

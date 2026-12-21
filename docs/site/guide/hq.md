@@ -828,6 +828,40 @@ and [HQ on its own](#on-its-own), which a route carries only once you tick it), 
 an hourly limit. A notification skipped by quiet hours or the limit stays in the bell and is never
 sent later.
 
+Two more kinds are a [workflow's own notices](/guide/notifications#what-a-workflow-tells-you),
+each off until you tick it:
+
+- **A workflow paused, was stopped or failed.** The copy holds fixed words and the workflow's
+  name ("Workflow paused · Workflow Watch a price") and a link to the workflow. A pause or a stop
+  is marked resolved when a later run succeeds; a failure is not.
+- **A workflow finished a run.** One line per finished run. The result itself is never sent; the
+  link opens it.
+
+**From.** A connection sends **Everything** unless you choose **Only these** and pick up to 20
+workflows and automations. It then sends a notification only when it comes from one of them.
+Sessions you start yourself, missions and HQ are not sent there while **Only these** is chosen.
+
+- Pick a source from the list and press **Add**; **Remove** takes it out again. The list offers
+  the workflows and automations you have now.
+- A source you deleted since stays in the list as **No longer exists**, and nothing is sent for
+  it. BattleLab never removes it for you and never goes back to Everything by itself. If the
+  names can't be read for a moment, the row says **Name unavailable** and your list is kept.
+- **Only these** with nothing picked can't be saved, whether the notifications are on or off:
+  pick one or choose **Everything**. An empty list never means everything.
+- Narrowing the list also applies to a notification that is still waiting to go out. One that
+  was already sent is not taken back. **Recent** says **Skipped · not from a chosen source**
+  when nothing in a bundle came from your list.
+- If the page was open while BattleLab updated, a save can answer "this route is limited to
+  chosen sources; reload the page". Reload and save again: an old page can't widen a limited
+  connection.
+
+**Where notifications go.** Above your connectors, one read-only table shows every connection
+that sends: which kinds are **Sent** and **Not sent**, **From** (Everything, or how many sources
+and how many of them no longer exist) and its quiet hours. On a phone it is one card per
+connection. **Change** takes you to that connection's Notifications form. With no connection
+sending it is one sentence. The bell and push always get everything; the table shows only the
+copies sent elsewhere.
+
 **Marked when handled.** When you handle an event in BattleLab, its Telegram or Matrix message is
 edited: the line gains a ✓, and the message reads "✓ resolved" once everything in it is handled.
 Mail can't be taken back, so a mail stays as it was. A message is never sent twice: if BattleLab
@@ -837,8 +871,13 @@ lists what was sent and skipped, and HQ → Notifications says where each dispat
 
 Notifications need `AGENT_SESSIONS_ORIGIN` set, because every link starts with it. The API:
 `POST /api/connectors/instances/<id>/notify` with `{enabled, destination_id, classes, window_s,
-quiet, cap_per_hour, include_line}` (a Matrix room also takes `audience: "room"` and
+quiet, cap_per_hour, include_line, only}` (a Matrix room also takes `audience: "room"` and
 `confirm_members`, the number of people you were shown), and `GET /api/connectors/instances/<id>/deliveries`.
+`only` is `null` for everything, or 1 to 20 of `{kind: "workflow" | "automation", id}`: a
+workflow by its workflow id, an automation you built by its own id. Always send it: a body
+without the key is refused on a connection that is limited (`bad_only`), and an empty list is
+refused too. `classes` may include `"workflow trouble"` and `"workflow finished"`.
+`GET /api/connectors` returns `notify.only` with a `name` per entry, or `gone: true`.
 
 #### Talk to HQ from your Telegram chat or Matrix room
 

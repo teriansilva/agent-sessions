@@ -127,7 +127,13 @@ CLASS_AUTOMATION_MESSAGE = "automation message"
 #: digest. HQ already wrote its answer in the turn's conversation, so it gets NO line here: it is
 #: never enqueued or reconciled, and a notify route sends its label without waiting for one.
 CLASS_HQ_INITIATIVE = "hq on its own"
-NO_LINE_CLASSES = frozenset({CLASS_HQ_INITIATIVE})
+#: A workflow's own notices (#2801, `workflows/notices.py`): fixed words and the workflow's name.
+#: ``workflow trouble`` is a pause, a stopped run or a failed run; ``workflow finished`` a run that
+#: reported a result. Like HQ on its own they get NO line: never enqueued, never reconciled, so
+#: they cause no model call. A notify route carries one only once the Commander ticked it.
+CLASS_WORKFLOW_TROUBLE = "workflow trouble"
+CLASS_WORKFLOW_FINISHED = "workflow finished"
+NO_LINE_CLASSES = frozenset({CLASS_HQ_INITIATIVE, CLASS_WORKFLOW_TROUBLE, CLASS_WORKFLOW_FINISHED})
 #: Each class's facts, exactly. A REDUCED (reconciled) member carries a subset: what the row's
 #: structured fields give, never anything parsed out of its title or reason.
 FACT_KEYS: dict[str, frozenset[str]] = {
@@ -137,6 +143,8 @@ FACT_KEYS: dict[str, frozenset[str]] = {
     CLASS_AUTOMATION_MESSAGE: frozenset({"class", "automation", "age_min"}),
     # Never enqueued (`NO_LINE_CLASSES`); listed so a notify route's member snapshot is valid.
     CLASS_HQ_INITIATIVE: frozenset({"class", "age_min"}),
+    CLASS_WORKFLOW_TROUBLE: frozenset({"class", "age_min"}),
+    CLASS_WORKFLOW_FINISHED: frozenset({"class", "age_min"}),
 }
 #: The reduced shape a reconciled member gets: the row's structured fields only.
 REDUCED_KEYS: dict[str, frozenset[str]] = {
@@ -145,6 +153,8 @@ REDUCED_KEYS: dict[str, frozenset[str]] = {
     CLASS_AUTOMATION: frozenset({"class", "age_min"}),
     CLASS_AUTOMATION_MESSAGE: frozenset({"class", "age_min"}),
     CLASS_HQ_INITIATIVE: frozenset({"class", "age_min"}),
+    CLASS_WORKFLOW_TROUBLE: frozenset({"class", "age_min"}),
+    CLASS_WORKFLOW_FINISHED: frozenset({"class", "age_min"}),
 }
 #: An automation run's outcome, as the automations store spells it.
 OUTCOMES = frozenset({"failed", "refused", "partial"})
@@ -156,6 +166,11 @@ _CLASS_OF_PREFIX = {
     "hq-own:": CLASS_HQ_INITIATIVE,
     "hq-digest:": CLASS_HQ_INITIATIVE,
 }
+#: A workflow notice's tag (#2801): ``wf:<workflow id>:<what>:<run id>``. What happened is in
+#: the tag, so the class and whether it can resolve are read from the tag alone.
+WORKFLOW_TAG_PREFIX = "wf:"
+WORKFLOW_WHATS = ("paused", "stopped", "failed", "finished")
+_WORKFLOW_TAG_RE = re.compile(r"wf:[0-9a-f]{16}:(paused|stopped|failed|finished):")
 
 #: A bundle id: server-minted, opaque, the only id a link carries.
 BID_RE = re.compile(r"d_[0-9a-f]{16}")
@@ -168,6 +183,8 @@ LINK_RES = (
     # HQ on its own (#2726): the turn's conversation, or HQ's page for the digest.
     re.compile(r"/hq/c/ask_[0-9a-f]{32}"),
     re.compile(r"/hq"),
+    # A workflow's own notice (#2801): the workflow's page, the bell row's own Open target.
+    re.compile(r"/workflows/[0-9a-f]{16}"),
 )
 _CODE_RE = re.compile(r"[a-z0-9_]{1,40}")
 _CLAIM_STATES = frozenset({"attempt", "written", "failed", "gave_up"})
@@ -413,7 +430,23 @@ def class_of(tag: str) -> str | None:
     for prefix, cls in _CLASS_OF_PREFIX.items():
         if tag.startswith(prefix):
             return cls
+    what = workflow_what(tag)
+    if what:
+        return CLASS_WORKFLOW_FINISHED if what == "finished" else CLASS_WORKFLOW_TROUBLE
     return None
+
+
+def workflow_tag(workflow_id: str, what: str, run_id: str) -> str:
+    """A workflow notice's event tag (#2801), from ids alone: the same notice gives the same tag
+    again. `notifications.valid_dispatch_tag` decides whether a row may carry it."""
+    return f"{WORKFLOW_TAG_PREFIX}{workflow_id}:{what}:{run_id}"
+
+
+def workflow_what(tag: str) -> str:
+    """What a workflow notice's tag says happened (one of `WORKFLOW_WHATS`), or "" for any other
+    tag."""
+    m = _WORKFLOW_TAG_RE.match(tag) if isinstance(tag, str) else None
+    return m.group(1) if m else ""
 
 
 def escalation_tag(mission_id: str, objective_key: str, episode: int) -> str:

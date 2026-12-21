@@ -304,9 +304,9 @@ def test_a_claim_made_for_another_audience_is_dropped_before_composing(prov, mon
     announce_automation(rid="r6")
     real = notify_routes._deliver
 
-    async def deliver(rb, now):
+    async def deliver(rb, now, *rest):
         await asyncio.to_thread(turn_on, iid, "room", 2)
-        return await real(rb, now)
+        return await real(rb, now, *rest)
 
     monkeypatch.setattr(notify_routes, "_deliver", deliver)
     pass_()

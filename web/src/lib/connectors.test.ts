@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  deliveryWords,
   failedNow,
+  notifyOnlyBody,
+  notifySourceName,
+  notifySourceOptions,
+  routeWords,
   parseHqInbound,
   readsLabel,
   statusLine,
@@ -97,5 +102,68 @@ describe("parseHqInbound (#2739)", () => {
   it("refuses anything else, so the section says it couldn't read and the page still renders", () => {
     for (const bad of [null, "x", { catalog: [], instances: [] }, { ...ok, recent: null }, { ...ok, recent: [{}] }])
       expect(() => parseHqInbound(bad)).toThrow();
+  });
+});
+
+describe("a route's source limit (#2801)", () => {
+  const WID = "02cdbcc4017e08eb";
+  const made = (install: string) => ({ kind: "workflow_gallery", install });
+
+  it("offers a workflow by its workflow id and any other automation by its own", () => {
+    expect(
+      notifySourceOptions([
+        { id: "9b05c83b47d2471c", name: "Nightly backup check", made_from: null },
+        { id: "5f0c2e91a7b3d684", name: "Watch a price", made_from: made(WID) },
+        { id: "2d711642b726b044", name: "Built from a template", made_from: { kind: "template" } },
+        { id: "c41d7a06e9b2538f", name: "Another automation" },
+      ]),
+    ).toEqual([
+      { kind: "workflow", id: WID, name: "Watch a price" },
+      { kind: "automation", id: "c41d7a06e9b2538f", name: "Another automation" },
+      { kind: "automation", id: "2d711642b726b044", name: "Built from a template" },
+      { kind: "automation", id: "9b05c83b47d2471c", name: "Nightly backup check" },
+    ]);
+  });
+
+  it("never offers an id the server would refuse, or one source twice", () => {
+    expect(
+      notifySourceOptions([
+        { id: "5f0c2e91a7b3d684", name: "No install id", made_from: { kind: "workflow_gallery" } },
+        { id: "5f0c2e91a7b3d685", name: "Bad install id", made_from: made("not-an-id") },
+        { id: "Has-Capitals", name: "Odd id" },
+        { id: "a1", name: "First", made_from: made(WID) },
+        { id: "a2", name: "Second of the same workflow", made_from: made(WID) },
+      ]),
+    ).toEqual([{ kind: "workflow", id: WID, name: "First" }]);
+  });
+
+  it("sends null for everything and exactly {kind, id} for a list", () => {
+    const picked = [{ kind: "workflow" as const, id: WID, name: "Watch a price", gone: true }];
+    expect(notifyOnlyBody(false, picked)).toBeNull();
+    expect(notifyOnlyBody(true, picked)).toEqual([{ kind: "workflow", id: WID }]);
+    // An empty list is never turned into "everything" here: the form refuses to save it.
+    expect(notifyOnlyBody(true, [])).toEqual([]);
+  });
+
+  it("names a source, or says in words why it can't", () => {
+    expect(notifySourceName({ kind: "workflow", id: WID, name: "Watch a price" })).toBe("Watch a price");
+    expect(notifySourceName({ kind: "workflow", id: WID, gone: true })).toBe("No longer exists");
+    expect(notifySourceName({ kind: "workflow", id: WID, name: "", unknown: true })).toBe("Name unavailable");
+    expect(notifySourceName({ kind: "workflow", id: WID, name: "" })).toBe("Name unavailable");
+  });
+
+  it("labels the two outcomes a limited route adds", () => {
+    const d = { id: "d", at: 1, settled_at: 1, members: [] };
+    expect(deliveryWords({ ...d, state: "skipped_source", code: "" })).toEqual([
+      "Skipped · not from a chosen source",
+      null,
+    ]);
+    expect(deliveryWords({ ...d, state: "failed", code: "source_changed" })).toEqual([
+      "Not sent",
+      "its sources changed while it was leaving; nothing went out",
+    ]);
+    expect(routeWords({ state: "skipped_source", sent: false, resolved: false })).toBe(
+      "skipped · not from a chosen source",
+    );
   });
 });

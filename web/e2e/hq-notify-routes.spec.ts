@@ -170,6 +170,7 @@ test("Telegram: switch notifications on to your private chat, with quiet hours a
     quiet: { from: "22:30", to: "07:00", tz },
     cap_per_hour: 5,
     include_line: false,
+    only: null, // always sent: null is everything (#2801)
   });
   // The page shows what the server answered: on, pinned to that chat.
   await expect(page.getByTestId("connector-notify-enabled")).toBeChecked();
@@ -371,6 +372,7 @@ test("Matrix: Only me is the default, and a room goes on only after the people l
     include_line: false,
     audience: "room",
     confirm_members: 6,
+    only: null,
   });
   // The server's answer is the state: on, to that room, with its count as it is now.
   const after = page.getByTestId("connector-notify");

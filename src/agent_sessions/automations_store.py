@@ -2580,6 +2580,41 @@ def names_for(ids, *, timeout: float = 1.0) -> dict[str, str] | None:
         con.close()
 
 
+def route_sources(automation_ids, workflow_ids, *, timeout: float = 1.0):
+    """Which of the sources a notify route is limited to exist NOW, and their names (#2801):
+    ``{("automation", <id>): name, ("workflow", <workflow id>): name}`` for those that do.
+
+    An automation exists while its row does. A workflow exists while an automation says it was
+    made by that install (``made_from.install``, written when the install creates or hands over
+    its automation): the automation is the truth about a workflow, the install record only a log.
+    Its name is that automation's name. ``None`` when the store can't be read within ``timeout``:
+    unknown, never "gone". ONE read-only query: a primary-key probe per automation id asked, and
+    one pass over the rows that carry an origin for the workflow ids."""
+    aids = list(dict.fromkeys(i for i in automation_ids if isinstance(i, str) and i))
+    wids = list(dict.fromkeys(i for i in workflow_ids if isinstance(i, str) and i))
+    if not (aids or wids) or not db_path().exists():
+        return {}
+    con = _read_only(timeout)
+    if con is None:
+        return None
+    try:
+        rows = con.execute(
+            "SELECT 'automation', a.id, a.name FROM json_each(?) AS j CROSS JOIN automations AS a "
+            "ON a.id = j.value "
+            "UNION ALL "
+            "SELECT 'workflow', json_extract(a.made_from, '$.install'), a.name FROM automations "
+            "AS a WHERE a.made_from IS NOT NULL "
+            "AND json_extract(a.made_from, '$.kind') = 'workflow_gallery' "
+            "AND json_extract(a.made_from, '$.install') IN (SELECT value FROM json_each(?))",
+            (json.dumps(aids), json.dumps(wids)),
+        ).fetchall()
+        return {(r[0], r[1]): r[2] or "" for r in rows}
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+
+
 def _origins_ro(sql: str, arg: str) -> dict[str, str] | None:
     """``session key -> automation id`` from ``automation_origins``, through :func:`_read_only`
     (never `_connect`, for the reasons :func:`launched_session_keys` gives). ``{}`` when the store
