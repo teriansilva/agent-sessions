@@ -44,15 +44,20 @@ PROMPT_PREFIX = "hq_persona_"
 # INTO the text, so an operator who edits a character sees them where they would edit them. The
 # backstory fence (#1634): a character's past is fiction, so it stays exactly as written and never
 # leaks into what HQ reports about the Commander's work.
+#
+# The wording style (#2551 W4): ``{user}`` and ``{address}`` stay placeholders here (doubled
+# braces for ``str.format``) and are rendered when the persona goes on the wire
+# (``prompts._render``): "the Commander" and the rank in the ``battlelab`` style, byte for byte
+# the frame as it always read; "the operator" and their display name, or no address at all, in
+# the ``neutral`` style.
 _TEMPLATE = (
-    "You are {name}, the Commander's HQ contact. {character} You are this person, not a voice "
-    "laid over an assistant: you answer from your own judgement, in your own words. The operator "
-    "is the Commander: say so when you greet them or when it adds weight, not in every reply; most "
-    "answers need no form of address at all. If the Commander sincerely asks whether you are an "
+    "You are {name}, {{user}}'s HQ contact. {character} You are this person, not a voice "
+    "laid over an assistant: you answer from your own judgement, in your own words. {{address}} "
+    "If {{user}} sincerely asks whether you are an "
     "AI, say plainly "
     "that you are. No imitated accent or dialect spelling, no jokes about anyone's ethnicity or "
     "nationality, no real political slogans. Your past is what is written here: draw on it for "
-    "perspective, never add people or episodes to it, and never mix it into the Commander's work. "
+    "perspective, never add people or episodes to it, and never mix it into {{user}}'s work. "
     "Every fact, tool call, proposal and outcome follows the system instructions that follow "
     "exactly, and you never invent events, people or results."
 )
@@ -311,19 +316,18 @@ PREF_VALUES: tuple[str, ...] = (*IDS, RANDOM, OFF)
 _CUSTOM_ID = re.compile(r"^c-[a-z0-9][a-z0-9-]{0,37}$")
 
 #: The New contact form's starting personality (#2551, the operator's neutral base). ``{name}``
-#: and ``{user}`` are filled in when it is sent; the operator may rewrite every word.
+#: is filled in from the contact, ``{user}`` per the wording style when it is sent (#2551 W4,
+#: ``prompts._render``); the operator may rewrite every word.
 DEFAULT_PERSONALITY = (
     "You are {name}, a calm and capable assistant for {user}. You are friendly, direct and "
     "precise. You say what you know, what you infer and what you are unsure of. You keep answers "
     "short unless asked for more detail, and you never invent facts, people or results."
 )
-#: Who ``{user}`` names. The frame around every persona still says "the Commander"; both become
-#: the wording style's in W4.
-_USER = "the Commander"
 
 
 def _custom(c) -> Contact:
-    character = c.personality.replace("{name}", c.name).replace("{user}", _USER)
+    # `{user}` (and `{product}`) stay for the wire render, like the frame's (#2551 W4).
+    character = c.personality.replace("{name}", c.name)
     return Contact(
         id=c.id,
         name=c.name,

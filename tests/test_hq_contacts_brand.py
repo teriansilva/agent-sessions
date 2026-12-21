@@ -78,10 +78,12 @@ def test_a_brand_brings_its_own_contacts_and_can_switch_the_generals_off(state):
     assert [c.id for c in roster] == ["c-ana"]
     ana = roster[0]
     assert not ana.builtin and ana.role == "Ops lead"
-    # The fixed frame wraps the operator's text, with {name} and {user} filled in.
-    assert ana.persona.startswith("You are Ana Ruiz, the Commander's HQ contact. You are Ana Ruiz.")
-    assert "{name}" not in ana.persona and "{user}" not in ana.persona
-    assert "If the Commander sincerely asks whether you are an AI" in ana.persona
+    # The fixed frame wraps the operator's text, with {name} and {user} filled in ({user} on the
+    # wire, per the wording style: #2551 W4).
+    sent = prompts.effective(ana.prompt_id)
+    assert sent.startswith("You are Ana Ruiz, the Commander's HQ contact. You are Ana Ruiz.")
+    assert "{name}" not in ana.persona and "{user}" not in sent and "{address}" not in sent
+    assert "If the Commander sincerely asks whether you are an AI" in sent
 
 
 def test_the_stock_edition_is_always_the_generals(monkeypatch):
@@ -381,7 +383,8 @@ def test_a_brand_contacts_persona_is_a_runtime_registry_prompt(state):
     pid = hq_contacts.prompt_id("c-ana")
     assert pid == "hq_persona_c_ana" and prompts.is_contact_owned(pid)
     text = prompts.effective(pid)
-    assert text == hq_contacts.get("c-ana").persona
+    persona = hq_contacts.get("c-ana").persona
+    assert text == prompts._render(persona, prompts.RenderContext.of(brand.current()))
     assert text in prompts.effective_set()
     row = next(r for r in prompts.catalog() if r["id"] == pid)
     assert row["read_only"] and row["group"] == "HQ contacts"

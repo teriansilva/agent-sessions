@@ -1064,7 +1064,7 @@ def test_the_reads_are_draft_readable_and_the_prompt_says_hq_may_propose_special
     from agent_sessions import prompts
 
     assert {"specialist_detail", "list_agent_models"} <= ask_orchestrator.DRAFT_READ_TOOLS
-    text = " ".join(prompts.get("ask_orchestrator").default.split())
+    text = " ".join(prompts._render(prompts.get("ask_orchestrator").default, prompts.STOCK).split())
     for needle in (
         "Specialists (the Commander's pool) are Library cards too, as many as asked",
         "specialist_detail before an edit",

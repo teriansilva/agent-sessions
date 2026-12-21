@@ -13,7 +13,9 @@ from the browser's ``Intl``, so the two resolvers cannot drift apart unnoticed.
 Rules kept here, not at the call sites:
 
 - A message falls back to English, then to its id. A language that failed to load is English.
-- The white-label neutral wording is a sibling key ``<id>_neutral``, preferred when asked for.
+- The white-label neutral wording is a sibling key ``<id>_neutral``, preferred when asked for,
+  and by default whenever the brand's wording style is ``neutral`` (#2551 W4,
+  :func:`neutral_style`).
 - Output is TEXT. :func:`t_html` escapes the whole of it for an HTML page; a Jinja template
   escapes ``{{ t(…) }}`` itself.
 - Catalogs are parsed once per process and cached; a render reads memory only.
@@ -413,8 +415,10 @@ class Catalogs:
         return self._cache[lang]
 
     def t(
-        self, lang: str, msg_id: str, values: dict | None = None, *, neutral: bool = False
+        self, lang: str, msg_id: str, values: dict | None = None, *, neutral: bool | None = None
     ) -> str:
+        if neutral is None:
+            neutral = neutral_style()
         own, en = self.messages(lang), self.messages(SOURCE)
 
         def lookup(key: str) -> tuple[str, str] | None:
@@ -442,11 +446,22 @@ def _default() -> Catalogs:
     return Catalogs()
 
 
-def t(lang: str, msg_id: str, values: dict | None = None, *, neutral: bool = False) -> str:
-    """A message as text, in ``lang``, falling back to English and then to its id."""
+def neutral_style() -> bool:
+    """Whether the running brand's wording style is ``neutral`` (#2551 W4): the default of every
+    lookup here, so server copy follows the same style as the SPA's ``setNeutralWording``."""
+    from . import brand  # lazy: brand reads prefs, which reads this module lazily too
+
+    return brand.current().wording == "neutral"
+
+
+def t(lang: str, msg_id: str, values: dict | None = None, *, neutral: bool | None = None) -> str:
+    """A message as text, in ``lang``, falling back to English and then to its id. ``neutral``
+    defaults to the brand's wording style (:func:`neutral_style`)."""
     return _default().t(lang, msg_id, values, neutral=neutral)
 
 
-def t_html(lang: str, msg_id: str, values: dict | None = None, *, neutral: bool = False) -> str:
+def t_html(
+    lang: str, msg_id: str, values: dict | None = None, *, neutral: bool | None = None
+) -> str:
     """:func:`t`, escaped for an HTML page built by hand (Jinja templates escape themselves)."""
     return html.escape(t(lang, msg_id, values, neutral=neutral))

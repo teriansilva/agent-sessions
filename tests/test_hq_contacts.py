@@ -55,7 +55,7 @@ def test_each_character_is_its_own_registered_prompt(contact):
     assert pid == "hq_persona_" + contact.replace("-", "_")
     p = prompts.get(pid)
     assert not p.guarded and p.locked is None  # who speaks; the guarded prompt follows it
-    text = p.default
+    text = prompts.effective(pid)  # the stock rendering of `{user}` / `{address}` (#2551 W4)
     assert text.startswith(f"You are {NAMES[contact]}, the Commander's HQ contact. You")
     # #1634: a person, not an archetype played as a tone — in every one of the 13.
     assert "You are this person, not a voice laid over an assistant" in text

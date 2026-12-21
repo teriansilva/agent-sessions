@@ -97,7 +97,7 @@ def test_an_install_that_saved_the_old_default_gets_the_new_register(tmp_home, m
         prompts, "REGISTRY", tuple(p if q.id == p.id else q for q in prompts.REGISTRY)
     )
     prompts.set_value("hq_call", old)
-    assert prompts.effective("hq_call") == p.default
+    assert prompts.effective("hq_call") == prompts._render(p.default, prompts.STOCK)
     assert prompts.is_default("hq_call")
     prompts.set_value("hq_call", old + " Be brief.")
     assert prompts.effective("hq_call") == old + " Be brief."
