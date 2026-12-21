@@ -70,6 +70,15 @@ Behaviour is selected by the turn text, so a test drives it purely through the p
   it completes. Its answer is logged like every other frame. ``lose-bg`` sends a report of it too
   large to read, ``ask-again`` and ``ask-third`` two more requests, ``list-bg`` a whole list naming
   it.
+* ``FAKE_NATIVE_REPORT_DONE=<summary>`` in the environment — (claude) a launcher's switch, never
+  the app's (``tests/appmode/serve_api.py``, #2642). A plain turn (one that would only echo) then
+  ends its task the way the report tool's own instructions ask: when THIS launch's
+  ``--mcp-config`` offers ``battlelab_hq``, the fake calls ``hq_report`` with ``state: done`` and
+  the summary. It asks first, as the CLI does for an MCP tool in the default permission mode
+  (``can_use_tool`` for ``mcp__battlelab_hq__hq_report``); only an ``allow`` runs the call, by
+  starting the server from the launch's own config entry and speaking MCP to it. The call and
+  its result are tool frames of the turn; the reply stays ``echo:<text>``. No server offered:
+  nothing is asked and nothing is called.
 * anything else — stream a reply ``echo:<text>`` and complete.
 
 Every frame received is appended to ``$PWD/native-frames.jsonl`` so tests can prove a frame
@@ -275,6 +284,14 @@ def frames():
 def _run_mcp_tool(server, tool, arguments):
     """Start an MCP server from a Codex per-thread config entry and call one tool, as Codex does
     after an accepted approval: literal argv, the entry's env over a minimal base."""
+    result = _mcp_tool_result(server, tool, arguments)
+    return "no-result" if result is None else result["content"][0]["text"]
+
+
+def _mcp_tool_result(server, tool, arguments):
+    """One ``tools/call`` to a stdio MCP server started from its config entry (``command``,
+    ``args``, ``env``: the same three keys in a Codex thread config and in Claude's
+    ``--mcp-config``): the call's whole result object, or None when the server gave none."""
     import subprocess
 
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **server.get("env", {})}
@@ -302,8 +319,7 @@ def _run_mcp_tool(server, tool, arguments):
         check=False,
     )
     replies = [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
-    result = next((r["result"] for r in replies if r.get("id") == 2 and "result" in r), None)
-    return "no-result" if result is None else result["content"][0]["text"]
+    return next((r["result"] for r in replies if r.get("id") == 2 and "result" in r), None)
 
 
 _FAKE_MCP = """
@@ -842,6 +858,81 @@ def codex():
             )
 
 
+#: A launcher's switch (module docstring): the summary the fake Claude reports as done.
+REPORT_DONE_ENV = "FAKE_NATIVE_REPORT_DONE"
+HQ_SERVER = "battlelab_hq"
+HQ_TOOL = "hq_report"
+
+
+def claude_mcp_servers():
+    """The servers this launch's ``--mcp-config`` names: the flag's value is the JSON itself
+    (`agent_tools.claude_mcp_config`), read as the CLI reads it. No flag: none."""
+    try:
+        config = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])
+    except (ValueError, IndexError):
+        return {}
+    servers = config.get("mcpServers") if isinstance(config, dict) else None
+    return servers if isinstance(servers, dict) else {}
+
+
+def claude_report_done(server, summary, session, stream):
+    """Report the finished task to HQ through the launch's own report tool (module docstring,
+    ``FAKE_NATIVE_REPORT_DONE``): the tool call, the permission it needs, and its result."""
+    arguments = {"state": "done", "summary": summary}
+    name, call = f"mcp__{HQ_SERVER}__{HQ_TOOL}", "toolu_report"
+    send(
+        {
+            "type": "assistant",
+            "message": {
+                "id": "msg_report",
+                "model": "fake-claude-1",
+                "content": [{"type": "tool_use", "id": call, "name": name, "input": arguments}],
+            },
+            "session_id": session,
+        }
+    )
+    send(
+        {
+            "type": "control_request",
+            "request_id": "perm-report",
+            "request": {
+                "subtype": "can_use_tool",
+                "tool_name": name,
+                "tool_use_id": call,
+                "input": arguments,
+            },
+            "session_id": session,
+        }
+    )
+    # The answer to THIS request. Anything else that arrives while it waits is not one.
+    reply = next(
+        (
+            f.get("response") or {}
+            for f in stream
+            if f.get("type") == "control_response"
+            and (f.get("response") or {}).get("request_id") == "perm-report"
+        ),
+        {},
+    )
+    decision = reply.get("response") if isinstance(reply.get("response"), dict) else {}
+    if decision.get("behavior") != "allow":
+        text, failed = "The operator declined this tool call.", True
+    else:
+        result = _mcp_tool_result(server, HQ_TOOL, arguments)
+        if result is None:
+            text, failed = "no-result", True
+        else:
+            text, failed = result["content"][0]["text"], result.get("isError") is True
+    block = {"type": "tool_result", "tool_use_id": call, "content": text, "is_error": failed}
+    send(
+        {
+            "type": "user",
+            "message": {"role": "user", "content": [block]},
+            "session_id": session,
+        }
+    )
+
+
 def claude():
     session = next(
         (a.split("=", 1)[1] for a in sys.argv if a.startswith(("--session-id=", "--resume="))),
@@ -1199,7 +1290,9 @@ def claude_turn(frame, stream, session, notification_turn):
     history = os.path.join(os.environ["HOME"], ".claude", "projects", slug)
     os.makedirs(history, exist_ok=True)
     with open(os.path.join(history, session + ".jsonl"), "a") as fh:
-        fh.write(json.dumps({"type": "user", "message": text}) + "\n")
+        # A user record as the CLI writes one: the message is an object (`scanner` reads it).
+        record = {"type": "user", "message": {"role": "user", "content": text}}
+        fh.write(json.dumps(record) + "\n")
     send(claude_init(session))
     if text == "DIE":
         sys.exit(9)
@@ -1461,6 +1554,11 @@ def claude_turn(frame, stream, session, notification_turn):
         )
         reply = next(stream)
         answer = "subagent:" + reply["response"]["subtype"]
+    summary = os.environ.get(REPORT_DONE_ENV)
+    if summary and answer == "echo:" + text:
+        server = claude_mcp_servers().get(HQ_SERVER)
+        if isinstance(server, dict):
+            claude_report_done(server, summary, session, stream)
     send(
         {
             "type": "assistant",

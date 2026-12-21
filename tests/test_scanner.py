@@ -508,3 +508,21 @@ def test_an_interactive_entrypoint_is_not_filtered(fake_jsonl):
     rows = {r.uuid: r for r in scanner.scan(home=fake_jsonl)}
     assert uuid in rows
     assert rows[uuid].first_user_message == "a real interactive prompt"
+
+
+def test_a_user_record_whose_message_is_not_an_object_does_not_break_the_scan(tmp_path):
+    """The CLI always writes an object, so no real session shows this. The scripted Claude of the
+    app-mode stack wrote a bare string until #2642, and `_read_session_meta` raised on it, so the
+    session list of that stack was a 500 from the first API turn on. A transcript is a file on
+    disk: one odd line costs its own title, never the scan."""
+    p = tmp_path / "88888888-8888-8888-8888-888888888888.jsonl"
+    _write_jsonl(
+        p,
+        [
+            {"type": "user", "cwd": "/x", "message": "a bare string"},
+            {"type": "user", "message": {"content": "the real question"}},
+        ],
+    )
+    cwd, first, _headless = scanner._read_session_meta(p)
+    assert cwd == "/x"
+    assert first == "the real question"

@@ -220,6 +220,14 @@ export async function startStack(
   /** Where the API stack's workers put their private sockets (`opts.api`). Short and outside the
    *  temp home on purpose: an AF_UNIX path is at most 107 bytes. Removed with the runtime dir. */
   let socketsDir = "";
+  /** Where the API stack's per-launch tool capabilities live (`opts.api`): the token files of the
+   *  HQ report, artifacts and secrets tools. The app mints one only on RAM-backed storage it owns
+   *  (`secrets_broker._ram_backed`, a real `statfs`). Its default, `/run/user/<uid>`, is the
+   *  logged-in user's and need not exist for a CI runner's account, and on a developer's machine
+   *  it is the one a real instance uses. So the harness supplies a private directory on
+   *  `/dev/shm` through the app's own override, the way it supplies the runtime dir below: a
+   *  real tmpfs, not a relaxed check. Removed with the runtime dir. */
+  let capabilitiesDir = "";
   /** The app's runtime dir (dtach sockets + the #1006 hooks-void), declared before the fence for
    *  exactly the reason `procs` is: the failure path has to be able to remove it. */
   let runtimeDir = "";
@@ -282,6 +290,7 @@ export async function startStack(
   mkdirSync(join(homedir(), ".cache"), { recursive: true });
   runtimeDir = mkdtempSync(join(homedir(), ".cache", "bl-e2e-rt-"));
   if (opts.api) socketsDir = mkdtempSync("/tmp/blapi-");
+  if (opts.api && existsSync("/dev/shm")) capabilitiesDir = mkdtempSync("/dev/shm/blapi-");
 
   // A stand-in agent, resolved fail-closed (an absolute path, required by the manifest's
   // `binary.env_var`). Without it the app searches Claude's manifest paths and launches the
@@ -305,6 +314,7 @@ export async function startStack(
     AGENT_SESSIONS_2FA_FILE: join(home, "2fa.json"),
     AGENT_SESSIONS_METADATA: join(home, "metadata.json"),
     AGENT_SESSIONS_PROJECTS: join(home, "projects.json"),
+    ...(capabilitiesDir ? { AGENT_SESSIONS_SECRETS_RUNTIME: capabilitiesDir } : {}),
     ...opts.appEnv,
   };
 
@@ -395,6 +405,7 @@ export async function startStack(
       removeTree(home);
       removeTree(runtimeDir);
       if (socketsDir) removeTree(socketsDir);
+      if (capabilitiesDir) removeTree(capabilitiesDir);
     },
   };
   }
@@ -407,6 +418,7 @@ export async function startStack(
       await killAll();
       if (runtimeDir) removeTree(runtimeDir);
       if (socketsDir) removeTree(socketsDir);
+      if (capabilitiesDir) removeTree(capabilitiesDir);
     },
   );
 }

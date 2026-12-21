@@ -17,15 +17,26 @@ import { HOOK_TIMEOUT_MS } from "./harness";
  *  structured session and its worker. Only the binary is scripted (it echoes the brief), and the
  *  service manager is a plain child process, because the CI runner has no systemd user manager.
  *
- *  What it does NOT prove: a result. The scripted agent files no report and publishes no artifact,
- *  so the workflow's "latest result" stays empty; that part is pinned server-side
- *  (`tests/test_workflows.py`). Nor the session's closing: that is an idle sweep a minute later. */
+ *  The run also produces its RESULT the way a real agent's does. With "Sessions can report to HQ"
+ *  on, the worker hands the agent the HQ report tool for this launch (`--mcp-config`). The
+ *  scripted agent does what the tool's instructions and the workflow's step 5 ask: it calls
+ *  `hq_report` with `done`, by starting the real MCP server from that config and speaking MCP to
+ *  it. Like the CLI, it asks first, and a workflow's session never skips that, so the report
+ *  waits for the operator: this test allows it in the session, as the guide says to. Then the
+ *  result is where the product puts it: the workflow's latest result, the session's "agent says"
+ *  line and the workflow's "finished" notification.
+ *
+ *  What it does NOT prove: the session's closing, an idle sweep a minute later. Nor an artifact:
+ *  the scripted agent publishes none. */
 test.describe.configure({ mode: "serial" });
 test.setTimeout(240_000);
 test.skip(!PY_STACK_AVAILABLE, "needs the Python stack (uv)");
 
 const ITEM = "watch-a-price";
 const TARGET = "A blue kettle";
+/** The line the scripted agent reports as done: `REPORT_SUMMARY` in `tests/appmode/serve_api.py`. */
+const REPORT = "A blue kettle: 24.90 EUR, no price drop since the last run.";
+const REPORT_TOOL = "mcp__battlelab_hq__hq_report";
 
 let stack: Stack;
 test.beforeAll(async () => {
@@ -62,6 +73,23 @@ interface Template {
   body: string;
   tags: string[];
 }
+/** An installed workflow as `GET /api/workflows` lists it: its latest run and that run's result. */
+interface Installed {
+  id: string;
+  automation_id: string | null;
+  latest: { run_id: string; session_key: string; result: { kind: string; text: string } | null } | null;
+}
+interface Notice {
+  title: string;
+  reason: string;
+  action_id: string;
+  source: { kind: string; id: string; name: string } | null;
+}
+interface SessionView {
+  state: string;
+  pending_requests: { kind: string; payload: { input?: Record<string, unknown> } }[];
+  turns: { state: string; tools?: { name: string; outcome: string }[] }[];
+}
 
 async function read<T>(page: Page, path: string): Promise<T> {
   const res = await page.request.get(`${origin()}${path}`);
@@ -83,14 +111,29 @@ async function write<T>(page: Page, path: string, data: unknown): Promise<T> {
 const automations = async (page: Page) => (await read<{ automations: Automation[] }>(page, "/api/automations")).automations;
 const runsOf = async (page: Page, id: string) =>
   (await read<{ runs: Run[] }>(page, `/api/automations/${id}/runs`)).runs;
+/** The workflow record of an automation, with its latest result. */
+const installed = async (page: Page, automationId: string) =>
+  (await read<{ workflows: Installed[] }>(page, "/api/workflows")).workflows.find(
+    (w) => w.automation_id === automationId,
+  );
+/** The bell's "finished" rows. */
+const finishedNotices = async (page: Page) =>
+  (await read<{ notifications: Notice[] }>(page, "/api/pulse/notifications")).notifications.filter((n) =>
+    n.title.startsWith("Workflow finished"),
+  );
 
-test("a gallery item set up through the real server runs once, and a repeated request makes nothing twice", async ({
+test("a gallery item set up through the real server runs once and reports its result, and a repeated request makes nothing twice", async ({
   page,
-}) => {
+}, info) => {
   // A place for projects, made the way first-run setup makes it: a real folder, a real pref.
   const { home } = await read<{ home: string }>(page, "/api/fs/dirs");
   const made = await write<{ path: string }>(page, "/api/fs/mkdir", { parent: home, name: "BattleLab" });
   await write(page, "/api/prefs", { project_roots: [made.path] });
+  // Settings → HQ → "Sessions can report to HQ" (off by default): the operator's switch that
+  // gives a new session the report tool. Without it no launch carries the tool.
+  expect(await write<{ hq_reports: boolean }>(page, "/api/prefs", { hq_reports: true })).toMatchObject({
+    hq_reports: true,
+  });
 
   // The server itself says the item can be set up: an API agent that can start unattended, and
   // a projects folder. (On the plain stack this is where the journey ends.)
@@ -170,6 +213,80 @@ test("a gallery item set up through the real server runs once, and a repeated re
   await row.click();
   await expect(page.getByTestId("run-steps").locator('[data-step="briefed"]')).toBeVisible();
 
+  // The result. The agent wants to report its line to HQ and asks first: a workflow's session
+  // never skips a tool prompt, so until the operator answers nothing is reported.
+  const sessionKey = run.session_key!;
+  const sessionApi = `/api/structured/sessions/${encodeURIComponent(sessionKey)}`;
+  await expect
+    .poll(async () => (await read<SessionView>(page, sessionApi)).pending_requests.map((r) => r.kind), {
+      timeout: 60_000,
+    })
+    .toEqual([REPORT_TOOL]);
+  const [asked] = (await read<SessionView>(page, sessionApi)).pending_requests;
+  expect(asked.payload.input).toEqual({ state: "done", summary: REPORT });
+  expect((await installed(page, automation.id))?.latest).toMatchObject({ run_id: first.id, result: null });
+  expect(await finishedNotices(page)).toEqual([]);
+
+  // The operator opens the run's session and allows it, once.
+  await page.goto(`${origin()}/s/claude-api/${sessionKey.split(":")[1]}`);
+  // On a desktop a session opened by its link asks once how to open it, and the operator picks
+  // full screen. On a phone there is no chooser (`EntryLinks`: ≤800 px opens it directly).
+  const how = page.getByRole("dialog", { name: "Open session" });
+  if (info.project.name === "desktop") {
+    await expect(how).toBeVisible({ timeout: 30_000 });
+    await how.getByRole("button", { name: /Full screen/i }).click();
+  }
+  await expect(how).toHaveCount(0);
+  const pane = page.getByTestId("structured-pane");
+  await expect(pane).toBeVisible({ timeout: 30_000 });
+  const request = pane.getByTestId("structured-request");
+  await expect(request).toHaveCount(1, { timeout: 30_000 });
+  await expect(request).toContainText(REPORT);
+  await request.getByRole("button", { name: "Allow once", exact: true }).click();
+  await expect(request).toHaveCount(0, { timeout: 30_000 });
+
+  // The call went through the launch's own report tool and the turn ended.
+  await expect
+    .poll(async () => (await read<SessionView>(page, sessionApi)).turns.map((t) => t.state), { timeout: 60_000 })
+    .toEqual(["completed"]);
+  const [turn] = (await read<SessionView>(page, sessionApi)).turns;
+  expect(turn.tools ?? []).toEqual([expect.objectContaining({ name: REPORT_TOOL, outcome: "completed" })]);
+
+  // The run's result, on the workflow's own record: this run, this session, the reported line.
+  await expect
+    .poll(async () => (await installed(page, automation.id))?.latest?.result, { timeout: 30_000 })
+    .toEqual({ kind: "report", text: REPORT });
+  const workflow = (await installed(page, automation.id))!;
+  expect(workflow.id).toBe(automation.made_from?.install);
+  expect(workflow.latest).toMatchObject({ run_id: first.id, session_key: sessionKey });
+  // The session's row carries it as the agent's own words ("Agent says · done").
+  const sessionRow = await read<{ agent_report: { state: string; summary: string } | null }>(
+    page,
+    `/api/sessions/${encodeURIComponent(sessionKey)}`,
+  );
+  expect(sessionRow.agent_report).toMatchObject({ state: "done", summary: REPORT });
+
+  // And the bell: one "finished" row for this workflow and this run, in fixed words. What the
+  // agent wrote is not in it.
+  const [notice, ...moreNotices] = await finishedNotices(page);
+  expect(moreNotices).toEqual([]);
+  expect(notice).toMatchObject({
+    title: "Workflow finished: Watch a price",
+    reason: "Its run reported a result. Open the workflow to read it.",
+    action_id: `workflow:${workflow.id}:finished:${first.id}`,
+    source: { kind: "workflow", id: workflow.id, name: "Watch a price" },
+  });
+  await page.reload(); // a fresh read of the bell, not its next poll
+  await page.getByRole("button", { name: /^Notifications/ }).first().click();
+  const bellRow = page
+    .getByRole("dialog", { name: "Notifications" })
+    .locator("li")
+    .filter({ hasText: "Workflow finished: Watch a price" });
+  await expect(bellRow).toHaveCount(1, { timeout: 30_000 });
+  await expect(bellRow).toContainText("Its run reported a result. Open the workflow to read it.");
+  await expect(bellRow).not.toContainText(REPORT);
+  await expect(bellRow.getByTestId("notification-source")).toHaveText("WorkflowWatch a price");
+
   // The rejoin: the same request again (a lost answer, a second click) is the same setup. No
   // second automation, no second run, no second template.
   const again = await write<{ id: string; automation_id: string }>(page, "/api/workflows", sent);
@@ -179,6 +296,12 @@ test("a gallery item set up through the real server runs once, and a repeated re
   expect((await runsOf(page, automation.id)).map((r) => r.id)).toEqual([first.id]);
   const after = (await read<{ templates: Template[] }>(page, "/api/templates")).templates;
   expect(after.map((t) => t.id)).toEqual(templates.map((t) => t.id));
+  // Nor a second result: the same run's, and still one finished row.
+  expect((await installed(page, automation.id))?.latest).toMatchObject({
+    run_id: first.id,
+    result: { kind: "report", text: REPORT },
+  });
+  expect((await finishedNotices(page)).map((n) => n.action_id)).toEqual([notice.action_id]);
 
   // The gallery counts it from the automation itself.
   await page.goto(`${origin()}/workflows?view=add`);

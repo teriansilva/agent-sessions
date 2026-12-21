@@ -282,7 +282,10 @@ def _read_session_meta(jsonl_path: Path, *, checked: bool = False) -> tuple[str 
                 if cwd is None and isinstance(rec.get("cwd"), str) and rec["cwd"]:
                     cwd = rec["cwd"]
                 if not first_msg and rec.get("type") == "user":
-                    content = rec.get("message", {}).get("content")
+                    message = rec.get("message")
+                    # A transcript is a file on disk: a line whose message is not an object
+                    # costs its own title, never the scan.
+                    content = message.get("content") if isinstance(message, dict) else None
                     text = ""
                     if isinstance(content, str):
                         text = content.strip()
