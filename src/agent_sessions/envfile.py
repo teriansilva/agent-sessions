@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -43,3 +44,26 @@ def update(path: Path, updates: Mapping[str, str | None]) -> None:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
+
+
+def decode(raw: str) -> str:
+    """What an env-file value means, as systemd's ``EnvironmentFile=`` and the installer read it:
+    ``"..."`` with ``\\`` escapes (the installer's ``brand_quote env``), ``'...'`` taken as it is,
+    anything else bare."""
+    v = raw.strip()
+    if len(v) >= 2 and v[0] == v[-1] == '"':
+        return re.sub(r"\\(.)", r"\1", v[1:-1])
+    if len(v) >= 2 and v[0] == v[-1] == "'":
+        return v[1:-1]
+    return v
+
+
+def get(path: Path, key: str) -> str | None:
+    """``key``'s decoded value in the env file at ``path``; None when absent or unreadable."""
+    try:
+        for ln in path.read_text().splitlines():
+            if ln.startswith(f"{key}="):
+                return decode(ln.split("=", 1)[1])
+    except OSError:
+        return None
+    return None

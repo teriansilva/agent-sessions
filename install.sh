@@ -16,6 +16,11 @@
 # Overridable via env: AGENT_SESSIONS_REPO, AGENT_SESSIONS_REF, AGENT_SESSIONS_CHANNEL
 # (stable|main), AGENT_SESSIONS_HOST, AGENT_SESSIONS_PORT, AGENT_SESSIONS_HOME,
 # AGENT_SESSIONS_ORIGIN. AGENT_SESSIONS_NO_SERVICE=1 installs without touching systemd.
+#
+# White-label edition (#2551): `install.sh --whitelabel [--brand-dir <folder>]` (or
+# AGENT_SESSIONS_EDITION=whitelabel / AGENT_SESSIONS_BRAND_DIR). The release's own loader checks the
+# pack before anything is switched; upgrades keep the edition and the pack. `--help` says more, and
+# docs/whitelabel.md is the guide.
 # Automatic updates are managed in the app (Settings → System → Updates, #538) — there is
 # no installer opt-in; a legacy AGENT_SESSIONS_AUTOUPDATE systemd timer is migrated to the
 # in-app setting on upgrade.
@@ -244,6 +249,10 @@ HOMEFREE_DISABLED_KEY="$HOMEFREE_DIR/access_key.disabled"  # quarantined by --ho
 HOMEFREE_MODE=""  # "systemd" | "none": decided once per run by homefree_select_mode
 HOMEFREE_LOCKDIR="$HOMEFREE_DIR/.lifecycle.lock"   # serializes rotate/disable end to end
 HOMEFREE_LOCK_HELD=""
+# A relay unit rewritten for a new edition/brand whose running agent has not been restarted onto
+# it yet (#2551 W7). Cleared only once reload and restart both succeeded, so any later run retries.
+HOMEFREE_REFRESH_PENDING="$HOMEFREE_DIR/.unit-refresh-pending"
+HOMEFREE_REFRESH_FAILED=""  # what failed this run, reported once the release is in place
 # A Home Free agent as this user: an interpreter running the module, NOT any command line that
 # merely mentions it. Defined once so the detector and the recovery command an operator is told
 # to run can never drift apart — a `pkill` looser than the detector would kill bystanders.
@@ -376,6 +385,56 @@ _confirm() {  # y/n on the controlling tty. Default Yes. Auto-yes via AGENT_SESS
 _env_file_get() {  # echo the value of KEY ($1) from the env file (empty when absent)
   [ -f "$ENVF" ] || return 0
   grep "^$1=" "$ENVF" 2>/dev/null | head -1 | cut -d= -f2-
+}
+
+_env_value() {  # $1 = a raw env-file value as brand_quote env writes it: echo what it means
+  case "$1" in
+    \"*\") printf '%s' "$1" | sed -e 's/^"//' -e 's/"$//' -e 's/\\\(.\)/\1/g' ;;
+    \'*\') printf '%s' "$1" | sed -e "s/^'//" -e "s/'$//" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# The ONE way an operator-chosen value (the brand pack's folder, the brand's name) reaches the env
+# file or a unit (#2551 W7). Each destination has its own rules, so each has its own encoder:
+#   env <value>               a value line of the env file, which systemd's EnvironmentFile= and
+#                             this script (_env_value) read: bare when plain, else double-quoted
+#                             with \ " $ ` escaped (POSIX sh's and systemd's shared subset).
+#   unit-env <KEY> <value>    a whole `Environment=` line of a unit: quoted, C-escaped, % doubled.
+#   description <value>       the value of `Description=`: % doubled (a specifier otherwise).
+# Prints the encoded text; returns 1, printing nothing, when the destination can't carry the value
+# exactly (a control character anywhere; for a description, edge whitespace or a trailing
+# backslash, which the unit parser would read as a line continuation). Never truncates.
+brand_quote() {
+  case "$1" in
+    env|description) _bq_v="${2-}" ;;
+    unit-env) _bq_k="${2-}"; _bq_v="${3-}" ;;
+    *) return 2 ;;
+  esac
+  case "$_bq_v" in *[[:cntrl:]]*) return 1 ;; esac
+  case "$1" in
+    env)
+      case "$_bq_v" in
+        '') return 1 ;;
+        *[!A-Za-z0-9_@%+=:,./-]*)
+          printf '"%s"\n' "$(printf '%s' "$_bq_v" | sed 's/[\\"$`]/\\&/g')" ;;
+        *) printf '%s\n' "$_bq_v" ;;
+      esac ;;
+    unit-env)
+      case "$_bq_k" in ''|*[!A-Z0-9_]*) return 2 ;; esac
+      case "$_bq_v" in
+        '') return 1 ;;
+        *[!A-Za-z0-9_@+=:,./-]*)
+          printf 'Environment="%s=%s"\n' "$_bq_k" \
+            "$(printf '%s' "$_bq_v" | sed -e 's/[\\"]/\\&/g' -e 's/%/%%/g')" ;;
+        *) printf 'Environment=%s=%s\n' "$_bq_k" "$_bq_v" ;;
+      esac ;;
+    description)
+      case "$_bq_v" in
+        ''|[[:space:]]*|*[[:space:]]|*\\) return 1 ;;
+      esac
+      printf '%s\n' "$(printf '%s' "$_bq_v" | sed 's/%/%%/g')" ;;
+  esac
 }
 
 _host_ips() {
@@ -981,9 +1040,9 @@ migrate_env() {
   if [ "$CHANNEL_EXPLICIT" = 1 ]; then
     _env_set AGENT_SESSIONS_CHANNEL "$CHANNEL"
   fi
-  # White-label edition (#2551 W0): persist an explicitly passed edition and brand pack, so the
+  # White-label edition (#2551 W0, W7): persist an explicitly passed edition and brand pack, so the
   # app (which reads the env file) and later re-runs keep them. A defaulted run changes nothing.
-  # Only exact values are written; the app validates the pack itself and refuses to start on a bad one.
+  # brand_preflight already checked both with the new release's loader and encoded the folder.
   if [ -n "${AGENT_SESSIONS_EDITION:-}" ]; then
     case "$AGENT_SESSIONS_EDITION" in
       battlelab|whitelabel) _env_set AGENT_SESSIONS_EDITION "$AGENT_SESSIONS_EDITION" ;;
@@ -991,20 +1050,87 @@ migrate_env() {
     esac
   fi
   if [ -n "${AGENT_SESSIONS_BRAND_DIR:-}" ]; then
-    case "$AGENT_SESSIONS_BRAND_DIR" in
-      /*[[:space:]]*|*[[:space:]]*) die "AGENT_SESSIONS_BRAND_DIR may not contain whitespace" ;;
-      /*) [ -d "$AGENT_SESSIONS_BRAND_DIR" ] || die "AGENT_SESSIONS_BRAND_DIR is not a directory"
-          _env_set AGENT_SESSIONS_BRAND_DIR "$AGENT_SESSIONS_BRAND_DIR" ;;
-      *) die "AGENT_SESSIONS_BRAND_DIR must be an absolute path" ;;
+    [ -n "$BRAND_DIR_ENV" ] || die "AGENT_SESSIONS_BRAND_DIR was not checked; nothing written"
+    _env_set AGENT_SESSIONS_BRAND_DIR "$BRAND_DIR_ENV"
+  fi
+}
+
+# --- white-label edition (#2551 W7) ----------------------------------------------------------
+# Set by brand_preflight: the edition and pack this install ends up with, the brand's name as the
+# new release's loader reads it, and their encodings for the env file and the units.
+BRAND_CHECKED=0
+BRAND_EDITION=""
+BRAND_DIR=""
+BRAND_NAME=""
+BRAND_DIR_ENV=""
+BRAND_DESC=""
+BRAND_HF_DESC=""
+
+brand_preflight() {
+  # Runs right after the new release's venv is built and BEFORE the first write of this install:
+  # the env file, either unit (app, relay agent) and the `current` link are untouched until it
+  # returns. A refused pack dies here, so they stay byte-identical and the running release keeps
+  # serving. The check is the production loader of the release being installed (W6's trust and
+  # permission checks included), never a shell re-implementation: the installer adds no rules of
+  # its own to the pack, only to how its folder's path can be written down.
+  _bp_py="$1/venv/bin/python"
+  BRAND_EDITION="${AGENT_SESSIONS_EDITION:-$(_env_value "$(_env_file_get AGENT_SESSIONS_EDITION)")}"
+  case "$BRAND_EDITION" in
+    ''|battlelab|whitelabel) ;;
+    *) die "AGENT_SESSIONS_EDITION must be battlelab or whitelabel. Nothing was changed." ;;
+  esac
+  if [ -n "${AGENT_SESSIONS_BRAND_DIR:-}" ]; then
+    BRAND_DIR="$AGENT_SESSIONS_BRAND_DIR"
+  else
+    BRAND_DIR="$(_env_value "$(_env_file_get AGENT_SESSIONS_BRAND_DIR)")"
+  fi
+  BRAND_CHECKED=1
+  if [ "$BRAND_EDITION" != whitelabel ]; then
+    [ -z "$BRAND_DIR" ] || die "a brand pack ($BRAND_DIR) needs the white-label edition: add --whitelabel. Nothing was changed."
+    return 0
+  fi
+  if [ -n "$BRAND_DIR" ]; then
+    case "$BRAND_DIR" in
+      /*) ;;
+      *) die "the brand pack folder must be an absolute path, not '$BRAND_DIR'. Nothing was changed." ;;
     esac
+    # The app trims the variable, so a folder that begins or ends with a space would be another one.
+    case "$BRAND_DIR" in
+      [[:space:]]*|*[[:space:]]) die "the brand pack folder may not begin or end with a space. Nothing was changed." ;;
+    esac
+    BRAND_DIR_ENV="$(brand_quote env "$BRAND_DIR")" \
+      || die "the brand pack folder's path holds a control character (a newline?), which the env file can't carry. Move the pack to a plain path. Nothing was changed."
+    [ -d "$BRAND_DIR" ] || die "the brand pack folder $BRAND_DIR is not a directory. Nothing was changed."
+  fi
+  _bp_err="$(mktemp)"
+  _bp_rc=0
+  if [ -n "$BRAND_DIR" ]; then
+    BRAND_NAME="$("$_bp_py" -m agent_sessions.brand check -- "$BRAND_DIR" 2>"$_bp_err")" || _bp_rc=$?
+  else
+    BRAND_NAME="$("$_bp_py" -m agent_sessions.brand check 2>"$_bp_err")" || _bp_rc=$?
+  fi
+  if [ "$_bp_rc" != 0 ]; then
+    _bp_why="$(cat "$_bp_err" 2>/dev/null)"; rm -f "$_bp_err"
+    die "the brand pack ${BRAND_DIR:-(none)} was refused: ${_bp_why:-the check failed}. Nothing was changed: the env file, the units and the running release are as they were. Fix what it names and re-run."
+  fi
+  # The loader's warnings (a saved in-app brand that no longer loads, the sample pack's addresses).
+  while IFS= read -r _bp_line; do log "$_bp_line"; done < "$_bp_err"
+  rm -f "$_bp_err"
+  if BRAND_DESC="$(brand_quote description "$BRAND_NAME")"; then
+    BRAND_HF_DESC="$(brand_quote description "$BRAND_NAME relay agent")" || BRAND_HF_DESC=""
+  else
+    BRAND_DESC=""; BRAND_HF_DESC=""
+    log "note: the brand's name can't be written into a unit's Description=; the units keep the stock one"
   fi
 }
 
 render_unit() {
   mkdir -p "$UNIT_DIR"
+  # The unit's NAME is always agent-sessions; a white-label brand names its Description (#2551 W7).
+  # The app reads the edition and the pack from its EnvironmentFile, the one place they are kept.
   cat > "$UNIT" <<EOF
 [Unit]
-Description=agent-sessions
+Description=${BRAND_DESC:-agent-sessions}
 After=network-online.target
 Wants=network-online.target
 
@@ -1070,21 +1196,29 @@ render_homefree_unit() {
   mkdir -p "$UNIT_DIR"
   # The relay agent never loads the app's env file (it holds the app's secrets), so the edition
   # and brand pack it must respect are passed on their own (#2551 W0): a renamed instance's agent
-  # then refuses BattleLab's relay. Same exact-value rule as migrate_env.
-  _hf_ed="${AGENT_SESSIONS_EDITION:-$(_env_file_get AGENT_SESSIONS_EDITION)}"
-  _hf_bd="${AGENT_SESSIONS_BRAND_DIR:-$(_env_file_get AGENT_SESSIONS_BRAND_DIR)}"
+  # then refuses BattleLab's relay. After brand_preflight they are what it checked; the folder is
+  # written through brand_quote (#2551 W7).
+  if [ "$BRAND_CHECKED" = 1 ]; then
+    _hf_ed="$BRAND_EDITION"; _hf_bd="$BRAND_DIR"
+  else
+    _hf_ed="${AGENT_SESSIONS_EDITION:-$(_env_value "$(_env_file_get AGENT_SESSIONS_EDITION)")}"
+    _hf_bd="${AGENT_SESSIONS_BRAND_DIR:-$(_env_value "$(_env_file_get AGENT_SESSIONS_BRAND_DIR)")}"
+  fi
   case "$_hf_ed" in ''|battlelab|whitelabel) ;; *) die "AGENT_SESSIONS_EDITION must be battlelab or whitelabel" ;; esac
   case "$_hf_bd" in ''|/*) ;; *) die "AGENT_SESSIONS_BRAND_DIR must be an absolute path" ;; esac
-  case "$_hf_bd" in *[[:space:]]*) die "AGENT_SESSIONS_BRAND_DIR may not contain whitespace" ;; esac
   _hf_brand_env=""
   [ -n "$_hf_ed" ] && _hf_brand_env="Environment=AGENT_SESSIONS_EDITION=$_hf_ed"
-  [ -n "$_hf_bd" ] && _hf_brand_env="${_hf_brand_env:+$_hf_brand_env
-}Environment=AGENT_SESSIONS_BRAND_DIR=$_hf_bd"
+  if [ -n "$_hf_bd" ]; then
+    _hf_line="$(brand_quote unit-env AGENT_SESSIONS_BRAND_DIR "$_hf_bd")" \
+      || die "AGENT_SESSIONS_BRAND_DIR holds a control character, which a unit can't carry"
+    _hf_brand_env="${_hf_brand_env:+$_hf_brand_env
+}$_hf_line"
+  fi
   # Full-app streaming (#579): the agent reverse-proxies the loopback app at HOMEFREE_APP_PORT.
   # There is no recovery-shell fallback, so stream mode refuses non-loopback binds before this.
   cat > "$HOMEFREE_UNIT" <<EOF
 [Unit]
-Description=agent-sessions Home Free relay agent
+Description=${BRAND_HF_DESC:-agent-sessions Home Free relay agent}
 After=network-online.target
 Wants=network-online.target
 
@@ -1194,6 +1328,48 @@ _homefree_setup_locked() {
     log "start the agent with:  $CURRENT/venv/bin/python -m agent_sessions.homefree"
   fi
   homefree_print_credentials "$_name" "$_key"
+}
+
+homefree_refresh_unit() {
+  # An existing relay agent unit follows this run's edition, pack and name too (#2551 W7): it never
+  # reads the env file, so without this an install switched to --whitelabel would keep an agent
+  # that knows nothing of the brand. Only when the installer manages services (never under
+  # NO_SERVICE, whose scratch installs must not touch the host's units) and only when this run
+  # doesn't set Home Free up anyway. The relay address the unit already names is kept.
+  [ "${AGENT_SESSIONS_NO_SERVICE:-0}" = 1 ] && return 0
+  [ "$REMOTE" = stream ] && return 0
+  [ -f "$HOMEFREE_UNIT" ] || return 0
+  homefree_lock_acquire "updating the relay agent unit"
+  _hr_old="$(cat "$HOMEFREE_UNIT")"
+  if [ -z "${AGENT_SESSIONS_RELAY_URL:-}" ]; then
+    _hr_url="$(sed -n 's/^Environment=AGENT_SESSIONS_RELAY_URL=//p' "$HOMEFREE_UNIT" | head -1)"
+    [ -z "$_hr_url" ] || HOMEFREE_RELAY_URL="$_hr_url"
+  fi
+  render_homefree_unit
+  if [ "$(cat "$HOMEFREE_UNIT")" != "$_hr_old" ]; then
+    log "updated $APP-homefree.service for the edition and brand"
+    # The agent reads its configuration once at start, so the file alone changes nothing: the
+    # mark records the restart it is owed until one succeeds, on this run or a later one.
+    mkdir -p "$HOMEFREE_DIR" && : > "$HOMEFREE_REFRESH_PENDING"
+  elif [ -f "$HOMEFREE_REFRESH_PENDING" ]; then
+    log "retrying the relay agent restart an earlier run could not finish"
+  fi
+  if [ -f "$HOMEFREE_REFRESH_PENDING" ]; then
+    homefree_select_mode
+    if [ "$HOMEFREE_MODE" != systemd ]; then
+      # No user manager on this run: one that starts later loads the new file itself. The mark
+      # stays, so a run that has one restarts an agent that is already running.
+      log "note: no systemctl --user here; the relay agent takes the new unit when it next starts"
+    elif ! systemctl --user daemon-reload >/dev/null 2>&1; then
+      HOMEFREE_REFRESH_FAILED="reloading the user service manager (systemctl --user daemon-reload)"
+    # try-restart restarts a running agent and never starts one that was deliberately stopped.
+    elif ! systemctl --user try-restart "$APP-homefree.service" >/dev/null 2>&1; then
+      HOMEFREE_REFRESH_FAILED="restarting $APP-homefree.service"
+    else
+      rm -f "$HOMEFREE_REFRESH_PENDING"
+    fi
+  fi
+  homefree_lock_release
 }
 
 # --- Home Free credential lifecycle (#612) ---------------------------------------------
@@ -1721,12 +1897,62 @@ prefs.seed_ui_language(sys.argv[1])'
   fi
 }
 
+usage() {
+  cat <<'EOF'
+Usage: install.sh [--whitelabel [--brand-dir <folder>]]
+       install.sh --verify-release <vX.Y.Z> [--signers <file>]
+       install.sh --homefree-rotate-key | --homefree-disable | --homefree-show-credentials
+
+Installs agent-sessions (BattleLab) for this user, or upgrades it in place.
+
+  --whitelabel          Install the white-label edition: your own name, logo, colours and HQ
+                        contacts on the unchanged design (AGENT_SESSIONS_EDITION=whitelabel).
+                        Without --brand-dir you brand it in the app: Settings -> Brand.
+  --brand-dir <folder>  The brand pack to run (AGENT_SESSIONS_BRAND_DIR), for the white-label
+                        edition. The new release's loader checks it before anything is switched;
+                        a refused pack names the field and changes nothing.
+  -h, --help            Show this help.
+
+An upgrade keeps the edition and the brand pack. A renamed deck links to the source it runs, with
+your changes (AGPL-3.0 section 13): see docs/whitelabel.md, "Licence duties".
+
+Environment: AGENT_SESSIONS_HOME, _HOST, _PORT, _ORIGIN, _CHANNEL, _REF, _REPO, _REMOTE and
+AGENT_SESSIONS_NO_SERVICE=1 (the comment at the top of this script explains each).
+EOF
+}
+
+parse_args() {
+  # Options of the install itself. Anything else is ignored, as it was before the installer read
+  # any option; a misspelt white-label option is refused rather than installing the stock edition.
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help) usage; exit 0 ;;
+      --whitelabel) AGENT_SESSIONS_EDITION=whitelabel ;;
+      --brand-dir|--brand-dir=*)
+        if [ "$1" = --brand-dir ]; then
+          [ $# -ge 2 ] || die "--brand-dir needs a folder"
+          _pa_dir="$2"; shift
+        else
+          _pa_dir="${1#--brand-dir=}"
+        fi
+        [ -n "$_pa_dir" ] || die "--brand-dir needs a folder"
+        case "$_pa_dir" in /*) ;; *) _pa_dir="$(pwd)/$_pa_dir" ;; esac
+        AGENT_SESSIONS_BRAND_DIR="$_pa_dir" ;;
+      --whitelabel=*|--white*|--brand*)
+        die "unknown option '$1': expected --whitelabel or --brand-dir <folder> (see --help)" ;;
+      *) : ;;
+    esac
+    shift
+  done
+}
+
 main() {
   # Maintenance flags first: they act on an existing install and exit without building
   # anything (#612). A no-flag invocation falls straight through to the install path.
   homefree_lifecycle_dispatch "${1:-}"
   # Verify-only mode (#832): no install state is touched before this returns.
   [ "${1:-}" = --verify-release ] && verify_release_only "${2:-}" "${3:-}" "${4:-}"
+  parse_args "$@"
   # Fresh vs upgrade (#675): key off a *completed* prior install — a valid `current`
   # symlink whose target exists — not the mere presence of `releases/`. A failed first
   # install can leave an empty `releases/` behind (the trap removes only the half-built
@@ -1750,6 +1976,8 @@ main() {
   # release keeps serving (rollback-safe). Cleared once the flip succeeds.
   trap 'rm -rf "$rel"' EXIT INT TERM
   build_release "$ref"  # sets $rel
+  # The white-label pack, checked by this release's loader before ANY write below (#2551 W7).
+  brand_preflight "$rel"
   # Write/refresh the unit before flipping so the ExecStart path is valid — but ONLY when
   # we'll actually manage the service. Under NO_SERVICE we must not touch the host's
   # systemd unit at all (it's a per-user, not per-HOME, path — otherwise a scratch/test
@@ -1779,10 +2007,11 @@ main() {
   seed_ui_language           # #2614: fresh install ⇒ auto; upgrade ⇒ en (never switch under them)
   migrate_legacy_autoupdate  # retire the systemd timer → in-app setting BEFORE the service (re)starts
   manage_service "$prev_target"
+  homefree_refresh_unit      # an existing relay agent unit follows the edition and brand (#2551 W7)
   version="$("$CURRENT/venv/bin/agent-sessions" version 2>/dev/null || echo '?')"
-  progress done
+  [ -n "$HOMEFREE_REFRESH_FAILED" ] || progress done
 
-  note "agent-sessions $version installed."
+  note "${BRAND_NAME:-agent-sessions} $version installed."
   log "URL:     $ORIGIN"
   if [ -n "$password" ]; then
     log "username: admin"
@@ -1791,6 +2020,14 @@ main() {
   else
     log "(existing credentials kept; upgrade in place)"
   fi
+  if [ "$BRAND_EDITION" = whitelabel ]; then
+    note "White-label edition${BRAND_DIR:+, brand pack $BRAND_DIR}."
+    [ -n "$BRAND_DIR" ] || log "No brand pack: brand it in the app, Settings -> Brand."
+    log "A renamed deck links to the source it runs, with your changes (AGPL-3.0 section 13)."
+    log "Your duties: $CURRENT/src/docs/whitelabel.md, \"Licence duties\"."
+  fi
+  # Only part of this run took: the app runs the new release, its relay agent does not.
+  [ -z "$HOMEFREE_REFRESH_FAILED" ] || die "the app is installed and running, but its relay agent has NOT taken the new edition and brand: $HOMEFREE_REFRESH_FAILED failed. Check 'systemctl --user status $APP-homefree.service', then re-run the installer: it retries the restart."
 
   homefree_maybe_setup  # optional stream channel (#27) — self-host default, no relay contacted
 }

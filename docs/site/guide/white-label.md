@@ -1,0 +1,66 @@
+# White-label edition
+
+The white-label edition runs BattleLab under **your** name, logo, colours, links and HQ contacts,
+on the unchanged Nightjar design. One build serves both editions; you choose when you install.
+
+The complete guide is
+[`docs/whitelabel.md`](https://github.com/teriansilva/agent-sessions/blob/main/docs/whitelabel.md)
+in the source. It is also in every install, at
+`~/.local/share/agent-sessions/current/src/docs/whitelabel.md`. It covers choosing an edition, the
+brand pack format with a reference of every field generated from the loader, the Northwind sample
+pack, endpoints and trust roots, and your licence duties. This page summarises it.
+
+## Install
+
+```sh
+# Branded in the app (Settings → Brand)
+curl -fsSL <install url>/install.sh | sh -s -- --whitelabel
+
+# Running a brand pack
+curl -fsSL <install url>/install.sh | sh -s -- --whitelabel --brand-dir /etc/northwind/brand
+```
+
+Before anything is switched, the installer checks the pack with the new release's own loader, the
+same check start-up runs. A refused pack names the field and changes nothing: the env file, both
+units and the running release stay as they were. Upgrades keep the edition and the pack, and check
+the pack again first. Your brand's name appears in the units' descriptions, the installer's output
+and `agent-sessions doctor`. The unit names stay `agent-sessions`.
+
+## Brand it
+
+- **Settings → General → Brand**: name, short name, tagline, the source link, the logo kit, the
+  accent colour per theme, links, the link-preview image and the wording, with a live preview.
+  **Export brand pack** and **Import brand pack** move a brand between decks.
+- **Settings → AI → HQ → Contacts**: your own HQ contacts (portrait, looping video, personality,
+  voice), and whether BattleLab's Generals stay.
+- **Make it yours**: a short wizard a white-label deck opens once, also in the operator menu.
+- **Neutral wording** ([Settings → Brand](/guide/settings)): the app and HQ say your display name,
+  contacts and workspace instead of Commander, Generals and deck. Some screens still use the
+  BattleLab words while their text is prepared for it (the rest of #2662, coming).
+
+A **brand pack** is a folder (`brand.toml`, `kit/`, `og.png`, `hq/`, `trust/`) in the same format
+the app exports. Set `managed = true` in it to make the brand read-only in the app. A pack's own
+manual pages (`docs/`) are coming with
+#2663.
+
+## Your own services
+
+A renamed deck, or any deck with a pack, never reaches a service BattleLab runs: the relay, the
+gallery, the plugin feed, update checks and analytics are off until the pack points each at your
+own service in `[endpoints]`, with the trust root that signs it in `trust/`. Settings → About →
+Services shows what this deck reaches and who runs it. The loader requires the pack to be owned by
+the service user or root and not group- or world-writable. A root-owned, read-only pack also keeps
+the trust roots safe from the service user itself.
+
+## Licence duties
+
+The code is AGPL-3.0-or-later, and the BattleLab name and logo are a trademark the licence doesn't
+grant. A renamed deck must:
+
+- link to the source it runs, **with your changes** (`links.source_url`, AGPL-3.0 §13);
+- keep the "based on BattleLab" attribution, which can't be turned off;
+- not use BattleLab's name or logo as its own.
+
+The guide's
+[Licence duties](https://github.com/teriansilva/agent-sessions/blob/main/docs/whitelabel.md#licence-duties)
+section explains each.

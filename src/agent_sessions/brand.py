@@ -379,43 +379,267 @@ def _merge_contacts(upper: list[dict]) -> list | None:
 
 
 # --------------------------------------------------------------------------------------------
+# The field reference (#2551 W7): every key ``brand.toml`` accepts, with its type, limits, default
+# and when it is required, in ONE table. The validator below reads its keys, limits, schemes,
+# choices and endpoint needs from it, and ``docs/whitelabel.md``'s reference is generated from it
+# (``python -m agent_sessions.brand fields``). ``tests/test_brand_fields.py`` drives every row
+# through the loader (at the limit, one past it, absent while required), and
+# ``tests/test_whitelabel_docs.py`` holds the docs to the generated table.
+
+#: The longest URL a link or an endpoint may be.
+URL_MAX = 2048
+#: The ``hq.default_contact`` slug, the ``endpoints.analytics_website_id`` and the
+#: ``call_style`` name: their longest.
+DEFAULT_CONTACT_MAX = 64
+WEBSITE_ID_MAX = 64
+#: ``endpoints.updates_repo``: the longest owner, and the longest name.
+REPO_PART_MAX = 100
+CALL_STYLE_MAX = 40
+VOICE_GROUPS: tuple[str, ...] = ("woman", "man")
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+    """One key of ``brand.toml``, dotted as in the file. ``<theme>`` stands for each of
+    :data:`THEMES`, and ``hq.contacts[]`` for each ``[[hq.contacts]]`` entry."""
+
+    key: str
+    #: What the value is, in the reference's words.
+    type: str
+    #: Text: the most characters. A number: the highest value. A list: the most entries.
+    max: int | float | None = None
+    #: A number's lowest value.
+    min: float | None = None
+    #: A URL's schemes, in the order its error names them.
+    schemes: tuple[str, ...] = ()
+    #: The only values accepted.
+    choices: tuple[str, ...] = ()
+    #: ``always``: refused when empty or (for a contact) absent. ``renamed``: refused when absent
+    #: while the name is not BattleLab's.
+    required: str = ""
+    #: What it is when left out, in the reference's words ("" = empty).
+    default: str = ""
+    #: What the same brand must also have once this is set: ``trust/<file>`` or ``endpoints.<key>``.
+    needs: tuple[str, ...] = ()
+    note: str = ""
+
+    @property
+    def pack_only(self) -> bool:
+        """Only the pack sets it: ``managed``, and every endpoint that verifies signatures."""
+        return self.key == "managed" or any(n.startswith("trust/") for n in self.needs)
+
+
+_URL = "URL"
+FIELDS: tuple[FieldSpec, ...] = (
+    FieldSpec(
+        "id",
+        "slug (lowercase letters, digits and dashes; starts with a letter or digit)",
+        max=ID_MAX,
+        default="custom (battlelab while the name is BattleLab)",
+        note="Names the brand in its export (`<id>-brand.zip`) and the managed banner.",
+    ),
+    FieldSpec(
+        "name",
+        "text",
+        max=NAME_MAX,
+        required="always",
+        default=BUILTIN_NAME,
+        note="The product name, everywhere the deck names itself.",
+    ),
+    FieldSpec(
+        "short_name",
+        "text",
+        max=NAME_MAX,
+        default="the name",
+        note="Where space is short: the installed app's label, narrow tabs.",
+    ),
+    FieldSpec("tagline", "text", max=TAGLINE_MAX, note="Under the name on the sign-in page."),
+    FieldSpec(
+        "managed",
+        "true or false",
+        default="false",
+        note="true makes the brand read-only in the app: no in-app edits, no import.",
+    ),
+    FieldSpec("links.site", _URL, max=URL_MAX, schemes=("https",)),
+    FieldSpec("links.docs", _URL, max=URL_MAX, schemes=("https",)),
+    FieldSpec("links.support", _URL, max=URL_MAX, schemes=("https", "mailto")),
+    FieldSpec(
+        "links.source_url",
+        _URL,
+        max=URL_MAX,
+        schemes=("https",),
+        required="renamed",
+        note="The source this deck runs, with your changes (AGPL-3.0 §13).",
+    ),
+    FieldSpec("endpoints.relay", _URL, max=URL_MAX, schemes=("wss",), note="Your Home Free relay."),
+    FieldSpec(
+        "endpoints.gallery",
+        _URL,
+        max=URL_MAX,
+        schemes=("https",),
+        needs=("trust/feed-signers",),
+        note="Your public gallery.",
+    ),
+    FieldSpec(
+        "endpoints.plugin_feed",
+        _URL,
+        max=URL_MAX,
+        schemes=("https",),
+        needs=("trust/feed-signers", "endpoints.freshness", "trust/freshness-signers"),
+        note="Your plugin feed.",
+    ),
+    FieldSpec(
+        "endpoints.freshness",
+        _URL,
+        max=URL_MAX,
+        schemes=("https",),
+        needs=("trust/freshness-signers",),
+        note="Your freshness statements.",
+    ),
+    FieldSpec(
+        "endpoints.updates_repo",
+        "GitHub repository: owner/name (letters, digits, _ . and -)",
+        max=REPO_PART_MAX,
+        needs=("trust/release-signers",),
+        note="Where update checks and the changelog look.",
+    ),
+    FieldSpec(
+        "endpoints.analytics",
+        _URL,
+        max=URL_MAX,
+        schemes=("https",),
+        needs=("endpoints.analytics_website_id",),
+        note="Your Umami collector.",
+    ),
+    FieldSpec(
+        "endpoints.analytics_website_id",
+        "the collector's website id (letters, digits and dashes)",
+        max=WEBSITE_ID_MAX,
+        needs=("endpoints.analytics",),
+    ),
+    *(
+        FieldSpec(
+            f"colors.<theme>.{tok}",
+            "#rrggbb colour",
+            note="Must hold WCAG AA on every ground of its theme; left out, it is derived.",
+        )
+        for tok in COLOR_TOKENS
+    ),
+    FieldSpec("wording.style", "choice", choices=WORDING_STYLES, default="battlelab"),
+    FieldSpec(
+        "hq.generals",
+        "true or false",
+        default="true",
+        note="BattleLab's 13 Generals as HQ contacts. Always on in the stock edition.",
+    ),
+    FieldSpec(
+        "hq.default_contact",
+        "off, random or a contact id",
+        max=DEFAULT_CONTACT_MAX,
+        default="random",
+    ),
+    FieldSpec(
+        "hq.order",
+        "list of contact ids",
+        note="The contacts' order; ids it doesn't list follow, ids it doesn't know are ignored.",
+    ),
+    FieldSpec("hq.contacts", "list of `[[hq.contacts]]` tables", max=CONTACTS_MAX),
+    FieldSpec(
+        "hq.contacts[].id",
+        "c- and a slug",
+        max=ID_MAX,
+        required="always",
+        note="Its media live in `hq/<id>/`.",
+    ),
+    FieldSpec("hq.contacts[].name", "text", max=CONTACT_NAME_MAX, required="always"),
+    FieldSpec("hq.contacts[].role", "text", max=CONTACT_ROLE_MAX),
+    FieldSpec(
+        "hq.contacts[].personality",
+        "text (newlines allowed)",
+        max=PERSONALITY_MAX,
+        required="always",
+        note="{name} and {user} are filled in; HQ wraps it in a fixed persona frame.",
+    ),
+    FieldSpec(
+        "hq.contacts[].voice_group",
+        "choice",
+        choices=VOICE_GROUPS,
+        default="woman",
+        note="The call voice when voice is unset or the speech server lacks it.",
+    ),
+    FieldSpec("hq.contacts[].voice", "a voice name of your speech server", max=CONTACT_VOICE_MAX),
+    FieldSpec(
+        "hq.contacts[].call_style",
+        "a speaking style name (lowercase letters, digits, _ and -; starts with a letter)",
+        max=CALL_STYLE_MAX,
+        default="neutral",
+    ),
+    FieldSpec(
+        "hq.contacts[].call_speed",
+        "number",
+        min=CALL_SPEED_MIN,
+        max=CALL_SPEED_MAX,
+        default="1.0",
+    ),
+    FieldSpec(
+        "attribution.based_on",
+        "true",
+        choices=("true",),
+        default="true",
+        note="Cannot be turned off (AGPL-3.0, TRADEMARK.md).",
+    ),
+)
+_SPECS: Mapping[str, FieldSpec] = MappingProxyType({f.key: f for f in FIELDS})
+#: The placeholders a key may hold, and what each stands for.
+_FAMILIES: Mapping[str, tuple[str, ...]] = MappingProxyType({"<theme>": THEMES})
+
+
+def spec(key: str) -> FieldSpec:
+    """The reference row of ``key`` (a contact's field as ``hq.contacts[].<field>``)."""
+    return _SPECS[key]
+
+
+def _max(key: str) -> int:
+    limit = _SPECS[key].max
+    assert isinstance(limit, int)
+    return limit
+
+
+def _keys(table: str) -> tuple[str, ...]:
+    """The keys the table ``table`` accepts ("" = the top level), in reference order."""
+    out: list[str] = []
+    prefix = f"{table}." if table else ""
+    for f in FIELDS:
+        if not f.key.startswith(prefix):
+            continue
+        child = f.key[len(prefix) :].split(".", 1)[0].removesuffix("[]")
+        out.extend(_FAMILIES.get(child, (child,)))
+    return tuple(dict.fromkeys(out))
+
+
+# --------------------------------------------------------------------------------------------
 # Field validation.
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
-_ID = re.compile(rf"^[a-z0-9][a-z0-9-]{{0,{ID_MAX - 1}}}$")
-_CONTACT = re.compile(r"^(off|random|[a-z0-9][a-z0-9-]{0,63})$")
+_ID = re.compile(rf"^[a-z0-9][a-z0-9-]{{0,{_max('id') - 1}}}$")
+_CONTACT = re.compile(rf"^(off|random|[a-z0-9][a-z0-9-]{{0,{_max('hq.default_contact') - 1}}})$")
 #: A brand contact's id: ``c-`` and a slug, so it can never be a General's.
-CONTACT_ID = re.compile(rf"^c-[a-z0-9][a-z0-9-]{{0,{ID_MAX - 3}}}$")
-_STYLE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
+CONTACT_ID = re.compile(rf"^c-[a-z0-9][a-z0-9-]{{0,{_max('hq.contacts[].id') - 3}}}$")
+_STYLE = re.compile(rf"^[a-z][a-z0-9_-]{{0,{_max('hq.contacts[].call_style') - 1}}}$")
 #: Personality text: newlines are fine, other control characters are not.
 _PERSONA_CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
-_REPO = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+_REPO_PART = rf"[A-Za-z0-9_.-]{{1,{_max('endpoints.updates_repo')}}}"
+_REPO = re.compile(rf"^{_REPO_PART}/{_REPO_PART}$")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
 
 #: URL field → the schemes it accepts.
 _URL_SCHEMES: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {
-        "links.site": ("https",),
-        "links.docs": ("https",),
-        "links.source_url": ("https",),
-        "links.support": ("https", "mailto"),
-        "endpoints.gallery": ("https",),
-        "endpoints.plugin_feed": ("https",),
-        "endpoints.analytics": ("https",),
-        "endpoints.freshness": ("https",),
-        "endpoints.relay": ("wss",),
-    }
+    {f.key: f.schemes for f in FIELDS if f.schemes}
 )
-_ENDPOINT_KEYS: tuple[str, ...] = (
-    "relay",
-    "gallery",
-    "plugin_feed",
-    "freshness",
-    "updates_repo",
-    "analytics",
-    "analytics_website_id",
+_ENDPOINT_KEYS: tuple[str, ...] = _keys("endpoints")
+_WEBSITE_ID = re.compile(
+    rf"^[A-Za-z0-9][A-Za-z0-9-]{{0,{_max('endpoints.analytics_website_id') - 1}}}$"
 )
-_WEBSITE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
 
 #: The pack's ``trust/`` folder (W6): each file replaces exactly one built-in trust root, and is
 #: checked under that authority's own principal and namespace by the feature that reads it.
@@ -430,19 +654,12 @@ TRUST_MAX_BYTES = 64 * 1024
 #: What an endpoint needs in the same brand: trust files (``trust/<name>``) and other endpoints
 #: (``endpoints.<key>``). Refused at load when missing, never run unverified.
 ENDPOINT_NEEDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {
-        "gallery": ("trust/feed-signers",),
-        "plugin_feed": ("trust/feed-signers", "endpoints.freshness", "trust/freshness-signers"),
-        "freshness": ("trust/freshness-signers",),
-        "updates_repo": ("trust/release-signers",),
-        "analytics": ("endpoints.analytics_website_id",),
-        "analytics_website_id": ("endpoints.analytics",),
-    }
+    {f.key.removeprefix("endpoints."): f.needs for f in FIELDS if f.needs}
 )
 #: Endpoints whose feature verifies signatures: only the pack sets them, next to their trust
 #: roots, so an in-app save or an import can't point updates at a repo the install doesn't trust.
 PACK_ONLY_ENDPOINTS: frozenset[str] = frozenset(
-    k for k, needs in ENDPOINT_NEEDS.items() if any(n.startswith("trust/") for n in needs)
+    f.key.removeprefix("endpoints.") for f in FIELDS if f.pack_only and f.key != "managed"
 )
 
 
@@ -464,7 +681,7 @@ def _text(name: str, value: object, limit: int, *, required: bool) -> str:
 def _url(name: str, value: object) -> str:
     if value in (None, ""):
         return ""
-    if not isinstance(value, str) or len(value) > 2048 or _CONTROL.search(value):
+    if not isinstance(value, str) or len(value) > _max(name) or _CONTROL.search(value):
         raise BrandError(name, "must be a URL")
     try:
         parts = urlsplit(value.strip())
@@ -508,40 +725,24 @@ def _merge(base: dict, over: dict) -> dict:
 
 def _validate_doc(doc: dict) -> dict:
     """The merged ``brand.toml`` document, checked field by field. Returns normalised values."""
-    _unknown(
-        "",
-        doc,
-        (
-            "id",
-            "name",
-            "short_name",
-            "tagline",
-            "managed",
-            "links",
-            "endpoints",
-            "colors",
-            "wording",
-            "hq",
-            "attribution",
-        ),
-    )
+    _unknown("", doc, _keys(""))
     out: dict = {}
     bid = doc.get("id", "")
     if not isinstance(bid, str) or not _ID.match(bid):
         raise BrandError("id", "must be lowercase letters, digits and dashes")
     out["id"] = bid
-    out["name"] = _text("name", doc.get("name"), NAME_MAX, required=True)
+    out["name"] = _text("name", doc.get("name"), _max("name"), required=True)
     out["short_name"] = _text(
-        "short_name", doc.get("short_name") or out["name"], NAME_MAX, required=True
+        "short_name", doc.get("short_name") or out["name"], _max("short_name"), required=True
     )
-    out["tagline"] = _text("tagline", doc.get("tagline"), TAGLINE_MAX, required=False)
+    out["tagline"] = _text("tagline", doc.get("tagline"), _max("tagline"), required=False)
     managed = doc.get("managed", False)
     if not isinstance(managed, bool):
         raise BrandError("managed", "must be true or false")
     out["managed"] = managed
 
     links = _table("links", doc.get("links"))
-    _unknown("links", links, ("site", "docs", "support", "source_url"))
+    _unknown("links", links, _keys("links"))
     out["links"] = Links(
         **{k: _url(f"links.{k}", links.get(k)) for k in Links.__dataclass_fields__}
     )
@@ -575,11 +776,11 @@ def _validate_doc(doc: dict) -> dict:
     out["endpoints"] = MappingProxyType(eps)
 
     colors = _table("colors", doc.get("colors"))
-    _unknown("colors", colors, THEMES)
+    _unknown("colors", colors, _keys("colors"))
     cols: dict[str, Mapping[str, str]] = {}
-    for theme in THEMES:
+    for theme in _keys("colors"):
         tokens = _table(f"colors.{theme}", colors.get(theme))
-        _unknown(f"colors.{theme}", tokens, COLOR_TOKENS)
+        _unknown(f"colors.{theme}", tokens, _keys("colors.<theme>"))
         checked = {}
         for tok, val in tokens.items():
             if not isinstance(val, str) or not _HEX.match(val):
@@ -594,14 +795,15 @@ def _validate_doc(doc: dict) -> dict:
     out["colors"] = MappingProxyType(cols)
 
     wording = _table("wording", doc.get("wording"))
-    _unknown("wording", wording, ("style",))
+    _unknown("wording", wording, _keys("wording"))
+    styles = spec("wording.style").choices
     style = wording.get("style", "battlelab")
-    if style not in WORDING_STYLES:
-        raise BrandError("wording.style", f"must be one of {', '.join(WORDING_STYLES)}")
+    if style not in styles:
+        raise BrandError("wording.style", f"must be one of {', '.join(styles)}")
     out["wording"] = style
 
     hq = _table("hq", doc.get("hq"))
-    _unknown("hq", hq, ("generals", "default_contact", "contacts", "order"))
+    _unknown("hq", hq, _keys("hq"))
     generals = hq.get("generals", True)
     if not isinstance(generals, bool):
         raise BrandError("hq.generals", "must be true or false")
@@ -613,7 +815,7 @@ def _validate_doc(doc: dict) -> dict:
     out["hq_contacts"] = _validate_contacts(hq.get("contacts"))
 
     attribution = _table("attribution", doc.get("attribution"))
-    _unknown("attribution", attribution, ("based_on",))
+    _unknown("attribution", attribution, _keys("attribution"))
     if attribution.get("based_on", True) is not True:
         raise BrandError("attribution.based_on", "cannot be turned off (AGPL-3.0, TRADEMARK.md)")
 
@@ -624,16 +826,7 @@ def _validate_doc(doc: dict) -> dict:
     return out
 
 
-_CONTACT_KEYS = (
-    "id",
-    "name",
-    "role",
-    "personality",
-    "voice_group",
-    "voice",
-    "call_style",
-    "call_speed",
-)
+_CONTACT_KEYS = _keys("hq.contacts[]")
 
 
 def _validate_contacts(raw: object) -> tuple[HqContact, ...]:
@@ -641,8 +834,9 @@ def _validate_contacts(raw: object) -> tuple[HqContact, ...]:
         return ()
     if not isinstance(raw, list) or not all(isinstance(c, dict) for c in raw):
         raise BrandError("hq.contacts", "must be a list of contacts")
-    if len(raw) > CONTACTS_MAX:
-        raise BrandError("hq.contacts", f"may hold at most {CONTACTS_MAX} contacts")
+    most = _max("hq.contacts")
+    if len(raw) > most:
+        raise BrandError("hq.contacts", f"may hold at most {most} contacts")
     out: list[HqContact] = []
     for c in raw:
         cid = c.get("id")
@@ -654,33 +848,37 @@ def _validate_contacts(raw: object) -> tuple[HqContact, ...]:
         if not isinstance(personality, str) or not personality.strip():
             raise BrandError(f"{name}.personality", "is required")
         personality = personality.strip()
-        if len(personality) > PERSONALITY_MAX:
-            raise BrandError(f"{name}.personality", f"is longer than {PERSONALITY_MAX} characters")
+        if len(personality) > (most := _max("hq.contacts[].personality")):
+            raise BrandError(f"{name}.personality", f"is longer than {most} characters")
         if _PERSONA_CONTROL.search(personality):
             raise BrandError(f"{name}.personality", "may not contain control characters")
         group = c.get("voice_group", "woman")
-        if group not in ("woman", "man"):
+        if group not in spec("hq.contacts[].voice_group").choices:
             raise BrandError(f"{name}.voice_group", "must be woman or man")
         voice = c.get("voice", "")
-        if not isinstance(voice, str) or len(voice) > CONTACT_VOICE_MAX or _CONTROL.search(voice):
+        if (
+            not isinstance(voice, str)
+            or len(voice) > _max("hq.contacts[].voice")
+            or _CONTROL.search(voice)
+        ):
             raise BrandError(f"{name}.voice", "must be a voice name")
         style = c.get("call_style", "neutral")
         if not isinstance(style, str) or not _STYLE.match(style):
             raise BrandError(f"{name}.call_style", "must be a speaking style name")
         speed = c.get("call_speed", 1.0)
-        if (
-            not isinstance(speed, int | float)
-            or isinstance(speed, bool)
-            or not CALL_SPEED_MIN <= speed <= CALL_SPEED_MAX
-        ):
-            raise BrandError(
-                f"{name}.call_speed", f"must be between {CALL_SPEED_MIN} and {CALL_SPEED_MAX}"
-            )
+        lo, hi = spec("hq.contacts[].call_speed").min, spec("hq.contacts[].call_speed").max
+        assert lo is not None and hi is not None
+        if not isinstance(speed, int | float) or isinstance(speed, bool) or not lo <= speed <= hi:
+            raise BrandError(f"{name}.call_speed", f"must be between {lo} and {hi}")
         out.append(
             HqContact(
                 id=cid,
-                name=_text(f"{name}.name", c.get("name"), CONTACT_NAME_MAX, required=True),
-                role=_text(f"{name}.role", c.get("role"), CONTACT_ROLE_MAX, required=False),
+                name=_text(
+                    f"{name}.name", c.get("name"), _max("hq.contacts[].name"), required=True
+                ),
+                role=_text(
+                    f"{name}.role", c.get("role"), _max("hq.contacts[].role"), required=False
+                ),
                 personality=personality,
                 voice_group=group,
                 voice=voice.strip(),
@@ -1502,3 +1700,203 @@ def trust_path(name: str, b: Brand | None = None) -> Path:
         Path(tmp).unlink(missing_ok=True)
         raise
     return target
+
+
+# --------------------------------------------------------------------------------------------
+# The generated reference and the installer's check (#2551 W7).
+
+_FILE_LABELS: Mapping[str, str] = MappingProxyType(
+    {
+        "lockup_dark": "The lockup (mark and name) on a dark ground",
+        "lockup_light": "The lockup on a light ground",
+        "mark": "The square mark: app icon, favicon, small places",
+    }
+)
+_TEXT_TYPES = ("text", "text (newlines allowed)")
+
+
+def _code(v: str) -> str:
+    return f"`{v}`"
+
+
+def _limits(f: FieldSpec) -> str:
+    if f.schemes:
+        schemes = " or ".join(_code(s + ":") for s in f.schemes)
+        return f"{schemes}; at most {f.max} characters; a host, no user or password"
+    if f.min is not None:
+        return f"{f.min} to {f.max}"
+    if f.choices:
+        if len(f.choices) == 1:
+            return "must be " + _code(f.choices[0])
+        return "one of " + ", ".join(_code(c) for c in f.choices)
+    if f.key == "hq.contacts":
+        return f"at most {f.max} contacts"
+    if f.key == "endpoints.updates_repo":
+        return f"owner and name at most {f.max} characters each"
+    if f.key.startswith("colors."):
+        return "WCAG AA (see the note)"
+    if f.max is not None:
+        return f"at most {f.max} characters"
+    return ""
+
+
+def _needed_by(target: str) -> list[str]:
+    return [f.key for f in FIELDS if target in f.needs]
+
+
+def _required(f: FieldSpec) -> str:
+    if f.required == "always":
+        return "yes, in every contact" if f.key.startswith("hq.contacts[].") else "yes, not empty"
+    if f.required == "renamed":
+        return "when `name` is not BattleLab"
+    by = _needed_by(f.key)
+    if by:
+        return "when " + " or ".join(_code(k) for k in by) + " is set"
+    return "no"
+
+
+def _notes(f: FieldSpec) -> str:
+    out = [f.note] if f.note else []
+    if f.needs:
+        out.append("Needs " + ", ".join(_code(n) for n in f.needs) + ".")
+    if f.key.startswith("endpoints.") and (f.schemes or f.key == "endpoints.updates_repo"):
+        out.append("May not name a BattleLab service.")
+    if f.pack_only:
+        out.append("Pack only.")
+    return " ".join(out)
+
+
+def _cell(text: str) -> str:
+    return text.replace("|", "\\|")
+
+
+def reference_markdown() -> str:
+    """The ``brand.toml`` and file reference of ``docs/whitelabel.md``, generated from
+    :data:`FIELDS` and the file constants the loader reads."""
+    rows = [
+        "| Key | Type | Limits | Required | Default | Notes |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for f in FIELDS:
+        cells = (
+            _code(f.key),
+            f.type,
+            _limits(f),
+            _required(f),
+            (_code(f.default) if " " not in f.default else f.default) if f.default else "empty",
+            _notes(f),
+        )
+        rows.append("| " + " | ".join(_cell(c) for c in cells) + " |")
+    kib, mib = 1024, 1024 * 1024
+    files = [
+        "| File | What | Formats and limits | Required |",
+        "| --- | --- | --- | --- |",
+    ]
+    for role, (stem, lo, hi) in KIT_ROLES.items():
+        files.append(
+            f"| `{stem}.svg` or `{stem}.png` | {_FILE_LABELS[role]} | SVG at most "
+            f"{SVG_MAX_BYTES // kib} KB, {SVG_MAX_ELEMENTS} elements, {SVG_MAX_DEPTH} levels "
+            f"deep, viewBox width/height {lo} to {hi}; or PNG at most {RASTER_MAX_BYTES // mib} MB "
+            "| no |"
+        )
+    files.append(
+        f"| `{OG_STEM}.png` or `{OG_STEM}.jpg` | The link-preview image (1200×630) | PNG or JPEG, "
+        f"at most {RASTER_MAX_BYTES // mib} MB | no |"
+    )
+    for kind, (types, cap) in CONTACT_MEDIA.items():
+        exts = ", ".join(f"`.{e}`" for e in types.values())
+        what = "The contact's portrait" if kind == "portrait" else "The contact's looping video"
+        files.append(
+            f"| `{HQ_DIR}/<id>/{kind}.*` | {what} | {exts}, at most {cap // mib} MB | no |"
+        )
+    for name in TRUST_FILES:
+        by = _needed_by(f"{TRUST_DIR}/{name}")
+        need = ("when " + " or ".join(_code(k) for k in by) + " is set") if by else "no"
+        files.append(
+            f"| `{TRUST_DIR}/{name}` | A trust root (OpenSSH allowed_signers) | text, at most "
+            f"{TRUST_MAX_BYTES // kib} KB, at least one signer | {need} |"
+        )
+    files.append(
+        f"| the whole pack | Every file in the folder | at most {BRAND_MAX_BYTES // mib} MB, "
+        "no symlinks | |"
+    )
+    return "\n".join(rows) + "\n\n" + "\n".join(files) + "\n"
+
+
+#: Hosts reserved for examples (RFC 2606, RFC 6761): the sample pack's placeholders.
+_SAMPLE_HOSTS = ("example", "example.com", "example.net", "example.org")
+
+
+def sample_addresses(b: Brand) -> list[str]:
+    """The brand's links and endpoints that still point at a reserved example host, as
+    ``field host`` lines: the sample pack's placeholders, which an operator must replace."""
+    out = []
+    urls = {f"links.{k}": getattr(b.links, k) for k in Links.__dataclass_fields__}
+    urls.update({f"endpoints.{k}": v for k, v in b.endpoints.items()})
+    for key, url in urls.items():
+        if url.startswith("mailto:"):
+            host = url.rpartition("@")[2]
+        elif url.startswith(("https:", "wss:")):
+            host = urlsplit(url).hostname or ""
+        else:
+            continue
+        host = host.lower().rstrip(".")
+        if any(host == s or host.endswith("." + s) for s in _SAMPLE_HOSTS):
+            out.append(f"{key} {host}")
+    return out
+
+
+def check(pack: str | None, environ: Mapping[str, str] | None = None) -> Brand:
+    """The brand a white-label install with ``pack`` (or none) starts with: the production
+    loader, the trust checks included. Raises :class:`BrandError` for a pack start-up refuses."""
+    env = dict(os.environ if environ is None else environ)
+    env[EDITION_ENV] = WHITELABEL
+    env.pop(BRAND_DIR_ENV, None)
+    if pack:
+        env[BRAND_DIR_ENV] = pack
+    return load(env)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m agent_sessions.brand``: ``check [<pack>]`` (the installer's preflight: the
+    brand's name on stdout, warnings on stderr, exit 1 naming the field it refuses) and
+    ``fields`` (the generated reference)."""
+    import argparse
+    import sys
+
+    p = argparse.ArgumentParser(prog="python -m agent_sessions.brand")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check", help="load a white-label brand pack the way start-up does")
+    c.add_argument("pack", nargs="?", default="", help="the pack folder (none: no pack)")
+    sub.add_parser("fields", help="print the brand.toml reference (Markdown)")
+    args = p.parse_args(argv)
+    if args.cmd == "fields":
+        sys.stdout.write(reference_markdown())
+        return 0
+    try:
+        b = check(args.pack or None)
+    except BrandError as e:
+        print(f"{e.field}: {e.message}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"pack: {e}", file=sys.stderr)
+        return 1
+    if b.problem:
+        print(
+            f"warning: the brand saved in the app does not load ({b.problem}); "
+            "the deck starts with the layers below it",
+            file=sys.stderr,
+        )
+    for line in sample_addresses(b):
+        key, host = line.split(" ", 1)
+        print(
+            f"warning: {key} points at {host}, a placeholder of the sample pack: "
+            "replace it with your own address before you go live",
+            file=sys.stderr,
+        )
+    print(b.name)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

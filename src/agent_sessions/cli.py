@@ -13,6 +13,27 @@ import sys
 from . import __version__
 
 
+def _brand_name(env_path) -> str:
+    """The brand's name when this install is a renamed white-label deck, else "". The edition and
+    pack come from the process environment or, for an operator's shell, the install's env file;
+    any doubt (no edition, a pack that doesn't load) reads as "" and doctor speaks as before."""
+    from collections import ChainMap
+
+    from . import brand, envfile
+
+    found: dict[str, str] = {}  # a lookup overlay, never a child environment
+    for key in (brand.EDITION_ENV, brand.BRAND_DIR_ENV):
+        if not os.environ.get(key):
+            value = envfile.get(env_path, key)
+            if value:
+                found[key] = value
+    try:
+        b = brand.load(ChainMap(found, os.environ))
+    except (brand.BrandError, OSError):
+        return ""
+    return b.name if b.renamed else ""
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="agent-sessions", description="agent-sessions server + tools")
     p.add_argument("--version", action="version", version=f"agent-sessions {__version__}")
@@ -198,12 +219,15 @@ def main(argv: list[str] | None = None) -> int:
 
         from . import discover
 
+        env_path = Path(args.env).expanduser() if args.env else discover.default_env_path()
+        named = _brand_name(env_path)
+        if named:  # a white-label deck says whose it is (#2551 W7); the stock output is unchanged
+            print(f"{named}: the agent CLIs on this machine")
         found = discover.discover()
         for name in discover.engine_ids():
             path = found[name]
             print(f"  {name:9} {('→ ' + path) if path else '— not found'}")
         if not args.dry_run:
-            env_path = Path(args.env).expanduser() if args.env else discover.default_env_path()
             if env_path.exists() or env_path.parent.is_dir():
                 discover.write_env_bins(env_path, found)
                 print(f"updated {env_path}")

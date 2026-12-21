@@ -183,6 +183,7 @@ export default defineConfig({
           { text: "Home Free", link: "/guide/home-free" },
           { text: "Working with another BattleLab", link: "/guide/federation" },
           { text: "Settings", link: "/guide/settings" },
+          { text: "White-label edition", link: "/guide/white-label" },
         ],
       },
       {
