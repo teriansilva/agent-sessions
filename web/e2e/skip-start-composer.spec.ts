@@ -87,9 +87,13 @@ for (const theme of ["dark", "light"]) {
   test(`a read gap during a slow start stays inside Starting — no veil, no lost-connection notice (${theme})`, async ({ page }, info) => {
     const t0 = { at: 0 };
     // Starting for 1.5 s, then 8 s of failed reads (past the veil's ordinary 5 s grace), then ready.
+    // The clock starts at the pane's FIRST read, not at the navigation: since screens load their
+    // language catalogs before they render (#2817), a busy runner can spend longer than the whole
+    // Starting window before the pane asks at all, and then it never saw Starting.
     await attach(
       page,
       () => {
+        if (!t0.at) t0.at = Date.now();
         const t = Date.now() - t0.at;
         if (t < 1_500) {
           return snapshot({ start_in_flight: true, launch: { gen: "w1", state: "starting", since: 1 } });
@@ -99,7 +103,6 @@ for (const theme of ["dark", "light"]) {
       },
       theme,
     );
-    t0.at = Date.now();
     await page.goto(`/s/${ENGINE}/${ID}`);
     await expect(page.getByTestId("structured-starting")).toBeVisible();
     expect(await page.getByText("This session’s start didn’t finish").count()).toBe(0);
@@ -154,13 +157,14 @@ test("a prolonged outage during a start still shows the veil, after 15 s", async
   const t0 = { at: 0 };
   await attach(
     page,
-    () =>
-      Date.now() - t0.at < 1_500
+    () => {
+      if (!t0.at) t0.at = Date.now(); // the clock starts at the pane's first read, as above
+      return Date.now() - t0.at < 1_500
         ? snapshot({ start_in_flight: true, launch: { gen: "w1", state: "starting", since: 1 } })
-        : null, // the link never comes back
+        : null; // the link never comes back
+    },
     "dark",
   );
-  t0.at = Date.now();
   await page.goto(`/s/${ENGINE}/${ID}`);
   await expect(page.getByTestId("structured-starting")).toBeVisible();
   await page.waitForTimeout(10_000 - (Date.now() - t0.at)); // 8.5 s into the gap: still held
