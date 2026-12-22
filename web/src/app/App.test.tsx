@@ -129,8 +129,9 @@ test("choosing Settings in the operator menu lands on Appearance → Interface (
   render(<App />);
   const menu = await openOperatorMenu();
   await userEvent.click(within(menu).getByRole("menuitem", { name: "Settings" }));
+  // Settings is a lazy route (#2614): its first import in Vitest can take over a second.
   expect(
-    await screen.findByRole("link", { name: "Interface" }),
+    await screen.findByRole("link", { name: "Interface" }, { timeout: 10_000 }),
   ).toHaveAttribute("aria-current", "page");
   expect(window.location.pathname).toBe("/settings/appearance");
 });

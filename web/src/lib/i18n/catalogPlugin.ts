@@ -10,6 +10,7 @@ import { compileMessage } from "@lingui/message-utils/compileMessage";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import MagicString from "magic-string";
 import type { Plugin } from "vite";
 import { CORE_NAMESPACES } from "./coreNamespaces";
 import { checkMessage } from "./messageSubset";
@@ -61,10 +62,59 @@ export function languageAssetFileName(lang: string, ns: string, source: string):
   return `${LANGUAGE_CHUNK_DIR}/${lang}/${ns}-${hash}.json`;
 }
 
+/** One English namespace as a module: importing it registers the namespace
+ *  (`englishRegistry.ts`). A built app imports it from every module that names one of its
+ *  messages, so it ships in whichever chunk that code ships in. */
+export const ENGLISH_NAMESPACE_PREFIX = "virtual:i18n-en/";
+/** The English the runtime starts with: in a build the app frame's namespaces
+ *  (`CORE_NAMESPACES`); in the dev server and Vitest every namespace. */
+export const ENGLISH_MODULE = "virtual:i18n-english";
+const RESOLVED_ENGLISH = `\0${ENGLISH_MODULE}`;
+
+/** The English namespaces on disk. */
+export function englishNamespaces(dir: string): string[] {
+  return readdirSync(join(dir, "en"))
+    .map((f) => /^([a-z][A-Za-z0-9-]*)\.json$/.exec(f)?.[1])
+    .filter((ns): ns is string => !!ns)
+    .sort();
+}
+
+/** The English namespaces a module's source may name a message of, the app frame's left out (they
+ *  are in the entry already). Wider than the ids it names literally (`idsInSource`): a string
+ *  counts when it starts with a namespace, a dot and the start of one of that namespace's keys,
+ *  so an id built from a template (`` `settings.tabs.${id}` ``) or kept in data
+ *  (`label: "settings.x"`) brings its English too, while `"brand.zip"` does not. Comments are left
+ *  out. A false hit only ships a namespace's English earlier than needed; a miss is fetched on
+ *  first use (`runtime.ts`). */
+export function namespacesNamedIn(
+  source: string,
+  keys: ReadonlyMap<string, readonly string[]>,
+  core: readonly string[] = CORE_NAMESPACES,
+): string[] {
+  const out = new Set<string>();
+  // Comments name server modules (`brand.COLOR_TOKENS`) and are no ids; a URL's `//` is kept.
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+  for (const m of code.matchAll(/["'`]([a-z][A-Za-z0-9-]*)\.(\$\{|[A-Za-z_][\w.-]*)/g)) {
+    const [, ns, start] = m;
+    if (out.has(ns) || core.includes(ns)) continue;
+    // `` `settings.${key}` `` may be any of its keys.
+    const prefix = start === "${" ? "" : start;
+    if (keys.get(ns)?.some((key) => key.startsWith(prefix))) out.add(ns);
+  }
+  return [...out].sort();
+}
+
+/** A module the build gives its English: app source, not a catalog, a test or a virtual module. */
+const APP_SOURCE = /\/src\/.*\.(?:tsx?|jsx?)$/;
+
 export function i18nCatalogs(): Plugin {
   let build = false;
   let base = "/";
   let locales = "";
+  let english = new Set<string>();
+  let englishKeys = new Map<string, string[]>();
+  const registry = () => JSON.stringify(join(locales, "..", "lib", "i18n", "englishRegistry.ts").replace(/\\/g, "/"));
+  const englishFile = (ns: string) => JSON.stringify(join(locales, "en", `${ns}.json`).replace(/\\/g, "/"));
   return {
     name: "agent-sessions:i18n-catalogs",
     enforce: "pre",
@@ -72,11 +122,39 @@ export function i18nCatalogs(): Plugin {
       build = config.command === "build";
       base = config.base;
       locales = join(config.root, "src", "locales");
+      english = new Set(englishNamespaces(locales));
+      englishKeys = new Map(
+        [...english].map((ns) => [ns, Object.keys(JSON.parse(readFileSync(join(locales, "en", `${ns}.json`), "utf8")))]),
+      );
     },
     resolveId(id) {
-      return id === CATALOGS_MODULE ? RESOLVED : null;
+      if (id === CATALOGS_MODULE) return RESOLVED;
+      if (id === ENGLISH_MODULE) return RESOLVED_ENGLISH;
+      if (id.startsWith(ENGLISH_NAMESPACE_PREFIX)) return `\0${id}`;
+      return null;
     },
     load(id) {
+      if (id.startsWith(`\0${ENGLISH_NAMESPACE_PREFIX}`)) {
+        const ns = id.slice(ENGLISH_NAMESPACE_PREFIX.length + 1);
+        if (!english.has(ns)) return null;
+        return `import { registerEnglish } from ${registry()};\nimport messages from ${englishFile(ns)};\nregisterEnglish(${JSON.stringify(ns)}, messages);\n`;
+      }
+      if (id === RESOLVED_ENGLISH) {
+        const eager = build ? [...english].filter((ns) => CORE_NAMESPACES.includes(ns)) : [...english];
+        const imports = eager.map((ns) => `import ${JSON.stringify(ENGLISH_NAMESPACE_PREFIX + ns)};`).join("\n");
+        if (!build) return `${imports}\nexport default {};\n`;
+        // The rest, fetchable too: a namespace asked for before any module brought it (a gap in
+        // the source scan) loads on use instead of showing its message ids.
+        const rows = [...english].filter((ns) => !eager.includes(ns)).map((ns) => {
+          const path = join(locales, "en", `${ns}.json`);
+          const source = JSON.stringify(compileCatalog(JSON.parse(readFileSync(path, "utf8")), path));
+          const fileName = languageAssetFileName("en", ns, source);
+          this.emitFile({ type: "asset", fileName, source });
+          return `  ${JSON.stringify(ns)}: () => fetchCatalog(${JSON.stringify(base + fileName)}),`;
+        });
+        const fetcher = JSON.stringify(join(locales, "..", "lib", "i18n", "fetchCatalog.ts").replace(/\\/g, "/"));
+        return `${imports}\nimport { fetchCatalog } from ${fetcher};\nexport default {\n${rows.join("\n")}\n};\n`;
+      }
       if (id !== RESOLVED) return null;
       const files = foreignCatalogFiles(locales);
       for (const f of files) this.addWatchFile(f.path);
@@ -98,9 +176,15 @@ export function i18nCatalogs(): Plugin {
       return `import { fetchCatalog } from ${fetcher};\nexport default {\n${rows.join("\n")}\n};\n`;
     },
     transform(code, id) {
-      const path = id.split("?")[0];
-      if (!CATALOG_PATH.test(path)) return null;
-      return { code: JSON.stringify(compileCatalog(JSON.parse(code), path)), map: null };
+      const path = id.split("?")[0].replace(/\\/g, "/");
+      if (CATALOG_PATH.test(path)) return { code: JSON.stringify(compileCatalog(JSON.parse(code), path)), map: null };
+      // A build puts each module's English beside it; the dev server and Vitest have it all.
+      if (!build || id.startsWith("\0") || path.includes("/node_modules/") || !APP_SOURCE.test(path)) return null;
+      const names = namespacesNamedIn(code, englishKeys);
+      if (!names.length) return null;
+      const s = new MagicString(code);
+      s.prepend(names.map((ns) => `import ${JSON.stringify(ENGLISH_NAMESPACE_PREFIX + ns)};`).join("") + "\n");
+      return { code: s.toString(), map: s.generateMap({ hires: true, source: id }) };
     },
   };
 }
@@ -117,8 +201,9 @@ export const LANGUAGE_CHUNK_DIR = "assets/i18n";
  *    the build holds what loads on EVERY screen (`CORE_NAMESPACES`) to it; what one screen adds is
  *    measured per screen in the real browser (`e2e/i18n-language-chunks.spec.ts`).
  *  - One language's whole catalog ≤ 250 kB.
- *  - English, all of it compiled into the entry, ≤ 150 kB: every user downloads it before the first
- *    paint. Past that, English namespaces must move out of the entry with their screens. */
+ *  - English in the entry ≤ 150 kB: every user downloads it before the first paint. A namespace's
+ *    English ships beside the code that names it (`englishRegistry.ts`), so what counts is the
+ *    English of the code the entry loads statically, which the build passes as `englishEntry`. */
 export const CATALOG_BUDGET = { namespace: 12_000, active: 60_000, language: 250_000, englishEntry: 150_000 } as const;
 
 export interface CatalogSize {
@@ -133,6 +218,8 @@ export function checkCatalogBudget(
   sizes: readonly CatalogSize[],
   budget = CATALOG_BUDGET,
   coreNamespaces: readonly string[] = CORE_NAMESPACES,
+  /** The English namespaces in the entry's static graph; all of English when absent. */
+  englishEntry?: ReadonlySet<string>,
 ): {
   report: string[];
   errors: string[];
@@ -156,8 +243,13 @@ export function checkCatalogBudget(
       errors.push(`${lang}: ${kb(core)} gzip loads on every screen (${coreNamespaces.join(", ")}), over the ${kb(budget.active)} budget`);
     }
     if (total > budget.language) errors.push(`${lang}: ${kb(total)} gzip, over the ${kb(budget.language)} language budget`);
-    if (lang === "en" && total > budget.englishEntry) {
-      errors.push(`en: ${kb(total)} gzip in the entry, over the ${kb(budget.englishEntry)} budget: move namespaces out with their screens`);
+    if (lang === "en") {
+      const inEntry = englishEntry ? rows.filter((r) => englishEntry.has(r.ns)) : rows;
+      const entry = inEntry.reduce((n, r) => n + r.gzip, 0);
+      if (englishEntry) report.push(`en in the entry: ${kb(entry)} gzip in ${inEntry.length} namespaces`);
+      if (entry > budget.englishEntry) {
+        errors.push(`en: ${kb(entry)} gzip in the entry, over the ${kb(budget.englishEntry)} budget: move namespaces out with their screens`);
+      }
     }
   }
   return { report, errors };

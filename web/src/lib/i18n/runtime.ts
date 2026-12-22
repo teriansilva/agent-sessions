@@ -1,8 +1,10 @@
-/** The UI's message runtime (#2614): Lingui, with English compiled into the entry chunk and every
- *  other language loaded on demand.
+/** The UI's message runtime (#2614): Lingui, with English shipped beside the code that uses it and
+ *  every other language loaded on demand.
  *
- *  - English is loaded and active synchronously at import, so the first paint (and every test)
- *    is English with no flash and no await.
+ *  - English is active synchronously at import, so the first paint (and every test) is English
+ *    with no flash and no await. The app frame's namespaces are in the entry; every other
+ *    namespace's English ships in the chunk of the code that names its messages and registers as
+ *    that chunk runs, before its screen renders (`englishRegistry.ts`, `catalogPlugin.ts`).
  *  - Another language loads one namespace at a time, laid OVER English, so a key a language
  *    lacks, or a namespace whose file failed to load (offline, or gone after an upgrade), shows
  *    English, never a blank or a key. A namespace that failed is tried again by
@@ -20,12 +22,14 @@
  *  use and never precaches. */
 import { i18n, type Messages } from "@lingui/core";
 import foreignCatalogs from "virtual:i18n-catalogs";
+import englishLoaders from "virtual:i18n-english";
 import { CORE_NAMESPACES } from "./coreNamespaces";
+import { ENGLISH, englishArrived, onEnglishArrival, registerEnglish } from "./englishRegistry";
 import { SOURCE_LANGUAGE } from "./languages";
 import { setNeutralWording, setUseListener } from "./translate";
 
 export { i18n };
-export { CORE_NAMESPACES };
+export { CORE_NAMESPACES, ENGLISH };
 export { NEUTRAL_SUFFIX, pickId, setNeutralWording, t } from "./translate";
 
 type Catalog = Messages;
@@ -41,15 +45,9 @@ export function namespaced(files: Record<string, Catalog>): Catalog {
   return out;
 }
 
-const ENGLISH_FILES = import.meta.glob<Catalog>("../../locales/en/*.json", {
-  eager: true,
-  import: "default",
-});
 /** Every other language's catalogs, loaded on demand: fetched JSON in a build, a dynamic import in
  *  the dev server and in tests (`catalogPlugin.ts`). */
 const LAZY_FILES: Record<string, () => Promise<Catalog>> = foreignCatalogs;
-
-export const ENGLISH: Catalog = namespaced(ENGLISH_FILES);
 
 i18n.loadAndActivate({ locale: SOURCE_LANGUAGE, messages: ENGLISH });
 
@@ -243,11 +241,45 @@ function noteUse(id: string) {
   const ns = id.slice(0, dot);
   used.add(ns);
   remember(ns);
+  ensureEnglish(ns);
   if (lazyLang) {
     const st = states.get(lazyLang);
     if (!st || !(st.loaded.has(ns) || st.failed.has(ns) || st.inflight.has(ns))) void ensureNamespace(lazyLang, ns);
   }
 }
+
+// --- English that arrives after the start ------------------------------------------------------
+
+/** The pseudo-locale's catalog builder, once the sweep's mode loaded it. */
+let pseudoOf: ((messages: Catalog) => Catalog) | null = null;
+let pseudoLocale = "";
+
+/** A namespace's English arrived with its chunk: every language this page holds gets it under
+ *  what it has of its own, and a screen that already asked for one of its messages re-renders. */
+onEnglishArrival((ns, added) => {
+  for (const st of states.values()) {
+    for (const [id, msg] of Object.entries(added)) if (!(id in st.messages)) st.messages[id] = msg;
+  }
+  if (pseudoOf) i18n.load(pseudoLocale, pseudoOf(added));
+  else if (used.has(ns)) announceArrivals(i18n.locale);
+});
+
+/** A namespace asked for before any module brought its English (a gap in the build's source scan)
+ *  is fetched on that first use: its messages show their ids until the fetch lands, then the
+ *  screen re-renders in English. A recovery, not a flash-free path: the build's scan is what keeps
+ *  a screen's first paint English. */
+const englishInflight = new Set<string>();
+function ensureEnglish(ns: string) {
+  if (englishArrived(ns) || englishInflight.has(ns)) return;
+  const load = (englishLoaders as Record<string, () => Promise<Catalog>>)[ns];
+  if (!load) return;
+  englishInflight.add(ns);
+  load().then(
+    (messages) => registerEnglish(ns, messages),
+    () => englishInflight.delete(ns),
+  );
+}
+
 setUseListener(noteUse);
 
 /** Make `lang` the UI language. Resolves once it is active, or once a newer call superseded it.
@@ -308,6 +340,8 @@ export async function keepActiveLanguage(files: Record<string, () => Promise<Cat
 export async function activatePseudoLocale(): Promise<void> {
   const { PSEUDO_LOCALE, pseudoCatalog } = await import("./pseudo");
   pseudoActive = true;
+  pseudoOf = pseudoCatalog;
+  pseudoLocale = PSEUDO_LOCALE;
   lazyLang = null;
   generation++;
   i18n.load(PSEUDO_LOCALE, pseudoCatalog(ENGLISH));
@@ -319,6 +353,7 @@ export async function activatePseudoLocale(): Promise<void> {
 export function resetI18nForTests(): void {
   generation++;
   pseudoActive = false;
+  pseudoOf = null;
   wanted = SOURCE_LANGUAGE;
   lazyLang = null;
   activeFiles = LAZY_FILES;

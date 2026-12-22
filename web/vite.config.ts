@@ -108,6 +108,23 @@ function languageChunksStayLazy(): Plugin {
     },
     generateBundle(_options, bundle) {
       const sizes: CatalogSize[] = [];
+      // The English the app's entry loads before its first paint: the catalogs in the chunks it
+      // imports statically (`englishRegistry.ts` puts each namespace beside the code naming it).
+      const chunks = new Map(Object.values(bundle).flatMap((f) => (f.type === "chunk" ? [[f.fileName, f] as const] : [])));
+      const entry = [...chunks.values()].find((c) => c.isEntry && /\/web\/index\.html$/.test(c.facadeModuleId?.replace(/\\/g, "/") ?? ""));
+      const englishEntry = new Set<string>();
+      const walk = (name: string, seenChunks = new Set<string>()) => {
+        const c = chunks.get(name);
+        if (!c || seenChunks.has(name)) return;
+        seenChunks.add(name);
+        for (const id of c.moduleIds) {
+          const hit = CATALOG_PATH.exec(id.replace(/\\/g, "/").split("?")[0]);
+          if (hit?.[1] === "en") englishEntry.add(hit[2]);
+        }
+        for (const next of c.imports) walk(next, seenChunks);
+      };
+      if (entry) walk(entry.fileName);
+      else this.error("i18n catalog budget (#2614): the app entry (index.html) is not in the bundle");
       for (const file of Object.values(bundle)) {
         if (file.type === "chunk") {
           const ids = file.moduleIds.map((id) => id.replace(/\\/g, "/").split("?")[0]);
@@ -116,15 +133,15 @@ function languageChunksStayLazy(): Plugin {
           continue;
         }
         const m = new RegExp(`^${LANGUAGE_CHUNK_DIR}/([^/]+)/(.+)-[0-9a-f]{10}\\.json$`).exec(file.fileName);
-        if (m) sizes.push({ lang: m[1], ns: m[2], gzip: gzipSync(file.source, { level: 9 }).length });
+        if (m && m[1] !== "en") sizes.push({ lang: m[1], ns: m[2], gzip: gzipSync(file.source, { level: 9 }).length });
       }
-      // English is compiled into the entry: measure each namespace as it ships there.
+      // Every English namespace, measured as it ships; the entry's share is checked on its own.
       const en = new URL("./src/locales/en/", import.meta.url);
       for (const name of readdirSync(en).filter((n) => n.endsWith(".json"))) {
         const compiled = compileCatalog(JSON.parse(readFileSync(new URL(name, en), "utf8")), name);
         sizes.push({ lang: "en", ns: name.slice(0, -5), gzip: gzipSync(JSON.stringify(compiled), { level: 9 }).length });
       }
-      const { report, errors } = checkCatalogBudget(sizes);
+      const { report, errors } = checkCatalogBudget(sizes, undefined, undefined, englishEntry);
       for (const line of report) console.log(`i18n catalogs: ${line}`);
       if (errors.length) this.error(`i18n catalog budget (#2614):\n${errors.join("\n")}`);
     },

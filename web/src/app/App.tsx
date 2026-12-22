@@ -42,7 +42,6 @@ import { whatsNewBundleVersion, whatsNewLabel } from "../whatsnew/due";
 import { useWhatsNew } from "../whatsnew/useWhatsNew";
 import { WhatsNewCtx } from "../whatsnew/WhatsNewContext";
 import { WhatsNewDialog } from "../whatsnew/WhatsNewDialog";
-import { Settings } from "../routes/Settings";
 import { SessionView } from "../routes/SessionView";
 import { PopoutSession } from "../routes/PopoutSession";
 import { RemoteSessionView } from "../components/federation/RemoteSessionView";
@@ -160,6 +159,11 @@ import {
 // Lazy so @xyflow/react stays out of the main bundle until the overview is opened (#139).
 // Wrapped in lazyWithReload so a stale chunk after a deploy self-heals (#160).
 const Overview = lazyWithReload(() => import("../routes/Overview"), "overview");
+// SETTINGS — lazy since #2614: its English catalogs ship in its chunk, not the entry.
+const Settings = lazyWithReload(
+  () => import("../routes/Settings").then((m) => ({ default: m.Settings })),
+  "settings",
+);
 const HqPage = lazyWithReload(() => import("../components/hq/HqPage"), "hq-page");
 const NightjarGallery = lazyWithReload(() => import("../routes/NightjarGallery"), "nightjar-gallery");
 // White-label only (#2636): loaded when "Make it yours" is due or replayed, never on a stock install.

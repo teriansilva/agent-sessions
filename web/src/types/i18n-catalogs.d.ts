@@ -4,3 +4,14 @@ declare module "virtual:i18n-catalogs" {
   const loaders: Record<string, () => Promise<import("@lingui/core").Messages>>;
   export default loaders;
 }
+
+/** English to start with (#2614 L1): importing it registers the app frame's namespaces (every
+ *  namespace in the dev server and Vitest). Its default export loads any other namespace by
+ *  name, the fallback for one no module brought; empty outside a build. */
+declare module "virtual:i18n-english" {
+  const loaders: Record<string, () => Promise<import("@lingui/core").Messages>>;
+  export default loaders;
+}
+
+/** One English namespace: importing it registers it (`englishRegistry.ts`). */
+declare module "virtual:i18n-en/*" {}

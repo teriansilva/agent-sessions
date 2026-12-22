@@ -1,8 +1,10 @@
 import type { Messages } from "@lingui/core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { compileCatalog } from "./catalogPlugin";
+import { registerEnglish } from "./englishRegistry";
 import {
   activateLanguage,
+  activatePseudoLocale,
   ENGLISH,
   i18n,
   keepActiveLanguage,
@@ -289,5 +291,46 @@ describe("namespaces per screen (#2814)", () => {
     t("settings.save");
     await tick();
     expect(calls).toEqual([]);
+  });
+});
+
+describe("English that arrives with a screen's chunk (#2614 L1)", () => {
+  beforeEach(() => loadLanguagesWhole(false));
+  afterEach(() => loadLanguagesWhole(true));
+  const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+
+  test("English is the one object Lingui holds, and a late namespace joins it in place", () => {
+    registerEnglish("lateEn", compiled({ hello: "Hello" }));
+    expect(i18n.messages).toBe(ENGLISH);
+    expect(t("lateEn.hello")).toBe("Hello");
+  });
+
+  test("under another language it fills only what that language lacks, and a screen that asked re-renders", async () => {
+    await activateLanguage("de", files({ "../../locales/de/lateDe.json": { own: "Eigen" } }).out);
+    expect(t("lateDe.own")).toBe("lateDe.own"); // asked before anything arrived
+    expect(t("lateDe.other")).toBe("lateDe.other");
+    await tick();
+    expect(t("lateDe.own")).toBe("Eigen");
+    const changes = vi.fn();
+    const off = i18n.on("change", changes);
+    registerEnglish("lateDe", compiled({ own: "Own", other: "Other" }));
+    await tick();
+    expect([t("lateDe.own"), t("lateDe.other")]).toEqual(["Eigen", "Other"]);
+    expect(changes).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  test("under the pseudo-locale it arrives transformed", async () => {
+    await activatePseudoLocale();
+    registerEnglish("latePseudo", compiled({ word: "Settings" }));
+    const shown = t("latePseudo.word");
+    expect(shown).not.toBe("latePseudo.word");
+    expect(shown).not.toBe("Settings");
+  });
+
+  test("a namespace registers once", () => {
+    registerEnglish("lateOnce", compiled({ a: "First" }));
+    registerEnglish("lateOnce", compiled({ a: "Second" }));
+    expect(t("lateOnce.a")).toBe("First");
   });
 });

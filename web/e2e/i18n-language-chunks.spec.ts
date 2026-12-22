@@ -12,10 +12,12 @@
  *  - Namespaces load per screen (#2814): a screen loads the frame's namespaces and its own, never
  *    the whole language, and what one screen loads is held to the 60 kB active budget. A boot
  *    loads what this device used before in that section, so the screen's first paint is German.
+ *  - English ships beside the code that names it (#2614 L1): a lazy screen's English comes in its
+ *    own chunk, so no screen shows a message id at any moment and none is fetched.
  *
  *  The server is mocked; the language comes from `/api/config.ui_language`. */
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 
@@ -339,4 +341,40 @@ test.describe("namespaces per screen", () => {
     await expect(card).toContainText("Automatisch");
     expect(await firstCard(), "the card's first paint after a reload").toContain("Automatisch");
   });
+});
+
+test.describe("English beside its screens", () => {
+  const ENGLISH_NAMESPACES = readdirSync(resolve(process.cwd(), "src/locales/en"))
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => f.slice(0, -5));
+  const SCREENS = [
+    { name: "the dashboard", path: DASHBOARD_PATH },
+    { name: "Settings → Appearance", path: settingsPath("appearance") },
+  ];
+  for (const screen of SCREENS) {
+    test(`${screen.name} never shows a message id, and its English is not fetched: it came with its chunk`, async ({ page }) => {
+      // Every text the page ever shows, checked as it changes, from the first paint on.
+      await page.addInitScript((names: string[]) => {
+        const leaked = new RegExp(`\\b(?:${names.join("|")})\\.[a-z][A-Za-z]+\\b`);
+        const w = window as unknown as { leakedId?: string };
+        new MutationObserver(() => {
+          const hit = leaked.exec(document.body?.innerText ?? "");
+          if (hit && w.leakedId === undefined) w.leakedId = hit[0];
+        }).observe(document, { childList: true, subtree: true, characterData: true });
+      }, ENGLISH_NAMESPACES);
+      const englishFetches: string[] = [];
+      page.on("request", (req) => {
+        if (new URL(req.url()).pathname.startsWith("/assets/i18n/en/")) englishFetches.push(req.url());
+      });
+      await instance(page, { now: "en" });
+      await page.goto(screen.path);
+      await expect(operator(page)).toHaveAccessibleName(OPERATOR.en);
+      await page.waitForLoadState("networkidle");
+      const text = await page.locator("body").innerText();
+      expect(text.trim().length, "the page is not blank").toBeGreaterThan(20);
+      expect(await page.evaluate(() => (window as unknown as { leakedId?: string }).leakedId), "no message id, ever").toBeUndefined();
+      expect(englishFetches, "English came with the screen's code").toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.lang)).toBe("en");
+    });
+  }
 });
