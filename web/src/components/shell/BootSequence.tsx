@@ -6,7 +6,7 @@
  *  lands while the boot still runs, and the boot never waits for it. While it runs the shell
  *  carries `booting` (App.css), so its panels power on in sequence. */
 import { useBrand } from "../../app/brand";
-import { rich } from "../../lib/i18n/rich";
+import { protect, rich } from "../../lib/i18n/rich";
 import { useT } from "../../lib/i18n/useT";
 import s from "./BootSequence.module.css";
 
@@ -34,18 +34,18 @@ export function BootSequence({
         </div>
         {host && (
           <div className={s.line}>
-            <span className={s.ok}>✓</span> {rich(t("shell.boot.host", { host }), [val])}
+            <span className={s.ok}>✓</span> {rich(t("shell.boot.host", protect({ host })), [val])}
           </div>
         )}
         {operator && (
           <div className={s.line}>
-            <span className={s.ok}>✓</span> {rich(t("shell.boot.operator", { operator }), [val])}
+            <span className={s.ok}>✓</span> {rich(t("shell.boot.operator", protect({ operator })), [val])}
           </div>
         )}
         {version && (
           <div className={s.line}>
             <span className={s.ok}>✓</span>{" "}
-            {rich(t("shell.boot.version", { product: product.name, version }), [val])}
+            {rich(t("shell.boot.version", protect({ product: product.name, version })), [val])}
           </div>
         )}
         <div className={s.bar} />

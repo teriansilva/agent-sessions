@@ -8,7 +8,7 @@ import {
 } from "../../app/engineRoster";
 import { useBrand } from "../../app/brand";
 import { reloadRoster } from "../../app/reloadRoster";
-import { rich } from "../../lib/i18n/rich";
+import { protect, rich } from "../../lib/i18n/rich";
 import { useT } from "../../lib/i18n/useT";
 import { ChatPane } from "../chat/ChatPane";
 import { StructuredPane } from "../structured/StructuredPane";
@@ -91,7 +91,7 @@ export function RuntimeGate({
       <p className={styles.tag}>{t("terminal.runtime.tag", { runtime: runtime.toUpperCase() })}</p>
       <p>
         {rich(
-          t("terminal.runtime.body", { engine: engineLabel(engine), runtime, product: brand.name }),
+          t("terminal.runtime.body", protect({ engine: engineLabel(engine), runtime, product: brand.name })),
           [(s) => <code>{s}</code>],
         )}
       </p>

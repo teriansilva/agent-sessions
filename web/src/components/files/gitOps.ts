@@ -5,6 +5,8 @@ import type {
   GitStatus,
   GitWriteResult,
 } from "../../types/api";
+import { t } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
 
 /** What the write side of the GIT tab may do right now, given a status (#806).
  *
@@ -33,30 +35,31 @@ export interface GitOps {
   conflictCount: number;
 }
 
-const NO_REPO = "This folder is not inside a git working tree.";
+// Functions, not constants: each reads the language active when the reason is shown (#2614).
+const NO_REPO = () => t("git.ops.noRepo");
 /** One sentence, used by every operation a conflict blocks — they are all blocked for one reason
  *  and phrasing it four ways would suggest four different problems. */
-const CONFLICTS = "Resolve the conflict in the session first.";
-const DETACHED_COMMIT = "HEAD is detached — create a branch here before committing.";
-const TRUNCATED_COMMIT =
-  "Too many changes for the panel to list — commit in the session's terminal, so nothing is committed unseen.";
+const CONFLICTS = () => t("git.ops.conflicts");
+const DETACHED_COMMIT = () => t("git.ops.detachedCommit");
+const TRUNCATED_COMMIT = () => t("git.ops.truncatedCommit");
 
 export function gitOps(
   status: GitStatus | null,
   push: GitPushTarget | null,
 ): GitOps {
   if (!status || !status.repo) {
+    const noRepo = NO_REPO();
     return {
       canFetch: false,
-      fetchReason: NO_REPO,
+      fetchReason: noRepo,
       canPull: false,
-      pullReason: NO_REPO,
+      pullReason: noRepo,
       canSwitch: false,
-      switchReason: NO_REPO,
+      switchReason: noRepo,
       canCommit: false,
-      commitReason: NO_REPO,
+      commitReason: noRepo,
       canPush: false,
-      pushReason: NO_REPO,
+      pushReason: noRepo,
       stagedCount: 0,
       dirtyCount: 0,
       conflictCount: 0,
@@ -76,27 +79,27 @@ export function gitOps(
   const noRemotes = push !== null && push.candidates.length === 0;
 
   const pullReason = conflictCount
-    ? CONFLICTS
+    ? CONFLICTS()
     : !status.branch
-      ? "HEAD is detached — check out a branch before pulling."
+      ? t("git.ops.detachedPull")
       : !status.upstream
-        ? `\`${status.branch}\` has no upstream to pull from.`
+        ? t("git.ops.noUpstream", { branch: status.branch })
         : null;
 
   // `git commit` commits the INDEX, and past the entry cap this list is only part of it — so a
   // commit would include files the panel never showed. The server refuses it too; disabling here
   // is what stops the control advertising a count it cannot honour.
   const commitReason =
-    commitBlocker(status, conflictCount) ?? (stagedCount === 0 ? "Nothing is staged." : null);
+    commitBlocker(status, conflictCount) ?? (stagedCount === 0 ? t("git.ops.nothingStaged") : null);
 
   return {
     canFetch: !noRemotes,
-    fetchReason: noRemotes ? "This repository has no remotes." : null,
+    fetchReason: noRemotes ? t("git.ops.noRemotes") : null,
     canPull: !pullReason,
     pullReason,
     canSwitch: dirtyCount === 0,
     switchReason: dirtyCount
-      ? `${dirtyCount} uncommitted change${dirtyCount === 1 ? "" : "s"} would follow you onto the other branch — commit or discard them first.`
+      ? t("git.ops.switchDirty", { count: dirtyCount, n: String(dirtyCount) })
       : null,
     canCommit: !commitReason,
     commitReason,
@@ -110,7 +113,7 @@ export function gitOps(
       ? push.ok
         ? null
         : push.reason
-      : "Working out where this branch would push to…",
+      : t("git.ops.pushPending"),
     stagedCount,
     dirtyCount,
     conflictCount,
@@ -119,9 +122,9 @@ export function gitOps(
 
 /** The refusals every commit mode shares — conflicts, a detached HEAD, a truncated listing. */
 function commitBlocker(status: GitStatus, conflictCount: number): string | null {
-  if (conflictCount) return CONFLICTS;
-  if (!status.branch) return DETACHED_COMMIT;
-  if (status.truncated) return TRUNCATED_COMMIT;
+  if (conflictCount) return CONFLICTS();
+  if (!status.branch) return DETACHED_COMMIT();
+  if (status.truncated) return TRUNCATED_COMMIT();
   return null;
 }
 
@@ -153,7 +156,7 @@ export function commitPlan(
   mode: CommitMode,
   selected: ReadonlySet<string>,
 ): CommitPlan {
-  if (!status || !status.repo) return { paths: [], count: 0, reason: NO_REPO };
+  if (!status || !status.repo) return { paths: [], count: 0, reason: NO_REPO() };
   const entries = status.entries;
   const conflictCount = entries.filter((e) => e.kind === "unmerged").length;
   const blocker = commitBlocker(status, conflictCount);
@@ -165,7 +168,7 @@ export function commitPlan(
 
   if (mode === "staged") {
     const count = entries.filter((e) => e.kind === "staged").length;
-    return { paths: [], count, reason: blocker ?? (count === 0 ? "Nothing is staged." : null) };
+    return { paths: [], count, reason: blocker ?? (count === 0 ? t("git.ops.nothingStaged") : null) };
   }
   if (mode === "selected") {
     const rows = writable(entries.filter((e) => e.kind !== "unmerged" && selected.has(e.path)));
@@ -173,7 +176,7 @@ export function commitPlan(
     return {
       paths: names(rows),
       count,
-      reason: blocker ?? (count === 0 ? "Tick the files to commit." : null),
+      reason: blocker ?? (count === 0 ? t("git.ops.tickFiles") : null),
     };
   }
   const all = entries.filter(
@@ -192,9 +195,9 @@ export function commitPlan(
     reason:
       blocker ??
       (unnameable > 0
-        ? `${unnameable} changed file name${unnameable === 1 ? " is" : "s are"} not valid UTF-8, so the panel cannot name ${unnameable === 1 ? "it" : "them"} safely. Commit in this session's terminal.`
+        ? t("git.ops.undecodable", { count: unnameable, n: String(unnameable) })
         : count === 0
-          ? "Nothing has changed."
+          ? t("git.ops.nothingChanged")
           : null),
   };
 }
@@ -289,15 +292,14 @@ export function rowActionsFor(e: GitEntry): {
  *  landing on uncommitted work would mix the two with no way to tell them apart afterwards.
  */
 export function revertReason(status: GitStatus | null, commit: GitLogCommit): string | null {
-  if (!status || !status.repo) return NO_REPO;
-  if (status.entries.some((e) => e.kind === "unmerged")) return CONFLICTS;
-  if (!status.branch) return "HEAD is detached — create a branch here before reverting.";
+  if (!status || !status.repo) return NO_REPO();
+  if (status.entries.some((e) => e.kind === "unmerged")) return CONFLICTS();
+  if (!status.branch) return t("git.ops.detachedRevert");
   const n = status.entries.length;
-  if (n > 0 || status.truncated)
-    return `Revert needs a clean tree — commit or discard the ${status.truncated ? "listed" : n} change${n === 1 && !status.truncated ? "" : "s"} first.`;
-  if (commit.parents > 1) return "This is a merge — choosing a side to revert is terminal work.";
-  if (commit.parents === 0)
-    return "This is the branch's first commit — reverting it would delete every file it added.";
+  if (status.truncated) return t("git.ops.revertDirtyListed");
+  if (n > 0) return t("git.ops.revertDirty", { count: n, n: String(n) });
+  if (commit.parents > 1) return t("git.ops.revertMerge");
+  if (commit.parents === 0) return t("git.ops.revertFirst");
   return null;
 }
 
@@ -307,18 +309,45 @@ export function revertReason(status: GitStatus | null, commit: GitLogCommit): st
  *  so — and then incomplete restoration. A failed replacement may already have displaced a file,
  *  with its bytes reachable only through the recovery ids, so never claim it was left untouched. */
 export function revertCommitSummary(short: string, r: GitWriteResult): string {
-  const made = `Reverted ${short} as ${r.commit ?? "a new commit"} — nothing was pushed.`;
+  return revertCommitParts(short, r)
+    .map((m) => said(t, m))
+    .join(" ");
+}
+
+/** {@link revertCommitSummary}'s sentences, kept as messages so a notice holding them reads in
+ *  the language active when it is shown (#2614). Joined with one space, they are the summary. */
+export function revertCommitParts(short: string, r: GitWriteResult): Said[] {
+  const out: Said[] = [
+    r.commit != null
+      ? keep("git.revertCommit.made", { short, commit: r.commit })
+      : keep("git.revertCommit.madeNoId", { short }),
+  ];
   const indexLeft = r.index_left ?? [];
-  const index =
-    r.index_durable === false
-      ? ` The index was updated, but writing it to disk could not be confirmed${r.index_reason ? ` (${r.index_reason})` : ""} — refresh to check.${indexLeft.length ? ` Not updated: ${indexLeft.join(", ")}.` : ""}`
-      : r.index === "pending"
-        ? ` The index was not updated for ${indexLeft.join(", ")}${r.index_reason ? ` (${r.index_reason})` : ""}.`
-        : "";
-  const left = r.worktree_left ?? [];
-  const tree =
-    r.worktree === "pending"
-      ? ` Restoration is incomplete for ${left.join(", ") || "some files"}${r.worktree_reason ? ` (${r.worktree_reason})` : ""}. Inspect the working tree and use the listed recovery copies where needed.`
-      : "";
-  return `${made}${index}${tree}`;
+  if (r.index_durable === false) {
+    out.push(indexUnconfirmed(r.index_reason));
+    if (indexLeft.length) out.push(keep("git.revertCommit.notUpdated", { paths: indexLeft.join(", ") }));
+  } else if (r.index === "pending") {
+    out.push(
+      r.index_reason
+        ? keep("git.revertCommit.indexPendingReason", { paths: indexLeft.join(", "), reason: r.index_reason })
+        : keep("git.revertCommit.indexPending", { paths: indexLeft.join(", ") }),
+    );
+  }
+  if (r.worktree === "pending") {
+    const left = r.worktree_left ?? [];
+    const paths = left.length ? left.join(", ") : keep("git.revertCommit.someFiles");
+    out.push(
+      r.worktree_reason
+        ? keep("git.revertCommit.incompleteReason", { paths, reason: r.worktree_reason })
+        : keep("git.revertCommit.incomplete", { paths }),
+    );
+    out.push(keep("git.revertCommit.inspect"));
+  }
+  return out;
+}
+
+/** "The index was updated, but writing it to disk could not be confirmed …" — one sentence, used
+ *  by every write that touches the index. */
+export function indexUnconfirmed(reason: string | null | undefined): Said {
+  return reason ? keep("git.notice.indexUnconfirmedReason", { reason }) : keep("git.notice.indexUnconfirmed");
 }

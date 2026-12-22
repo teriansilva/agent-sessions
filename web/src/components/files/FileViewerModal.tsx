@@ -12,6 +12,9 @@ import { UNSAFE_DataRouterContext, useBlocker } from "react-router-dom";
 import { Pencil, X } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { parseDiff } from "../../lib/diffParse";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type {
   FileContent,
   FileWriteRefusal,
@@ -22,6 +25,7 @@ import type { CodeEditorHandle } from "./editor/CodeEditor";
 import { languageLabel } from "./editor/languages";
 import { isMarkdownPath } from "./markdown/markdownView";
 import { MediaPreview, NotPreviewable } from "./MediaPreview";
+import { mediaKindLabel } from "./mediaPreviewLogic";
 import styles from "./filePanel.module.css";
 
 // The editor is its own chunk: a session that never opens a file never downloads CodeMirror.
@@ -36,7 +40,7 @@ type SaveState =
   | { kind: "saved"; at: number; retained: FileWriteResult["retained"] }
   | {
       kind: "conflict";
-      message: string;
+      message: Said;
       /** The on-disk version once it has been LOOKED AT — overwrite is bound to this. */
       disk: { content: string; version: string } | null;
       viewing: "mine" | "disk";
@@ -46,11 +50,14 @@ type SaveState =
       draftDirty: boolean;
       /** A read that failed while comparing. The conflict, the draft and OVERWRITE all survive it —
        *  the error is shown beside them, never instead of them. */
-      error: string | null;
+      error: Said | null;
     }
-  | { kind: "busy"; message: string; holder: FileWriteRefusal["holder"] }
-  | { kind: "both"; message: string; paths: string[] }
-  | { kind: "error"; message: string; retry: boolean };
+  | { kind: "busy"; message: Said; holder: FileWriteRefusal["holder"] }
+  | { kind: "both"; message: Said; paths: string[] }
+  | { kind: "error"; message: Said; retry: boolean };
+
+/** `readDisk`'s refusal of a file that can no longer be edited: its words are a catalog message. */
+class NotEditableOnDisk extends Error {}
 
 function refusal(e: unknown): SaveState {
   if (e instanceof ApiError && e.status === 409 && e.record && typeof e.record === "object") {
@@ -64,13 +71,14 @@ function refusal(e: unknown): SaveState {
   }
   return {
     kind: "error",
-    message: e instanceof ApiError ? e.message : "Could not save the file.",
+    message: e instanceof ApiError ? e.message : keep("files.viewer.saveFailed"),
     retry: true,
   };
 }
 
-function readFailure(e: unknown): string {
-  return e instanceof Error && e.message ? e.message : "Could not read the file on disk.";
+function readFailure(e: unknown): Said {
+  if (e instanceof NotEditableOnDisk) return keep("files.viewer.diskNotEditable");
+  return e instanceof Error && e.message ? e.message : keep("files.viewer.diskReadFailed");
 }
 
 /** A server reason is a predicate ("is larger than 1 MiB …"), so it reads after the file name;
@@ -174,6 +182,7 @@ export function FileViewerModal({
   /** Open another path in the viewer — how a kept previous version is reached after a save. */
   onOpenPath?: (path: string) => void;
 }) {
+  const t = useT();
   const showDiff = modes?.diff ?? false;
   const showContent = modes?.content ?? true;
   const [mode, setMode] = useState<"diff" | "content">(
@@ -185,7 +194,7 @@ export function FileViewerModal({
   const [diffRes, setDiffRes] = useState<{
     sig: string;
     d?: GitDiff;
-    message?: string;
+    message?: Said;
   } | null>(null);
 
   useEffect(() => {
@@ -201,7 +210,7 @@ export function FileViewerModal({
         setDiffRes({
           sig,
           message:
-            e instanceof ApiError ? e.message : "Could not build the diff.",
+            e instanceof ApiError ? e.message : keep("files.viewer.diffFailed"),
         });
       });
     return () => {
@@ -213,19 +222,19 @@ export function FileViewerModal({
   const diff:
     | { kind: "loading" }
     | { kind: "ok"; d: GitDiff }
-    | { kind: "error"; message: string } =
+    | { kind: "error"; message: Said } =
     diffRes?.sig !== sig
       ? { kind: "loading" }
       : diffRes.d
         ? { kind: "ok", d: diffRes.d }
         : {
             kind: "error",
-            message: diffRes.message ?? "Could not build the diff.",
+            message: diffRes.message ?? keep("files.viewer.diffFailed"),
           };
   const [state, setState] = useState<
     | { kind: "loading" }
     | { kind: "ok"; file: FileContent }
-    | { kind: "error"; message: string }
+    | { kind: "error"; message: Said }
   >({ kind: "loading" });
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -322,7 +331,7 @@ export function FileViewerModal({
         setState({
           kind: "error",
           message:
-            e instanceof ApiError ? e.message : "Could not read this file.",
+            e instanceof ApiError ? e.message : keep("files.viewer.readFailed"),
         });
       });
     return () => {
@@ -499,7 +508,7 @@ export function FileViewerModal({
   const readDisk = useCallback(async () => {
     const f = await api.filesRead(path);
     if (f.binary || f.content == null || !f.version) {
-      throw new Error("The file on disk can no longer be edited here.");
+      throw new NotEditableOnDisk("the file on disk can no longer be edited here");
     }
     return { file: f, content: f.content, version: f.version };
   }, [path]);
@@ -528,7 +537,7 @@ export function FileViewerModal({
     if (draft === null) {
       setSaveState({
         ...s,
-        error: "your edits were not loaded in the editor, so ON DISK was not opened",
+        error: keep("files.viewer.draftNotLoaded"),
       });
       return;
     }
@@ -633,11 +642,11 @@ export function FileViewerModal({
   // the draft from that editor, and while ON DISK is shown, because a remount starts from the loaded
   // text rather than the version on disk the banner says is on screen.
   const diffFence = unsaved
-    ? "Save or discard your edits first"
+    ? t("files.viewer.fenceUnsaved")
     : pendingRead
-      ? "Wait for the file on disk to finish loading"
+      ? t("files.viewer.fenceReading")
       : viewingDisk
-        ? "Go back to Mine first — Diff would drop the version on disk you are comparing"
+        ? t("files.viewer.fenceDisk")
         : null;
   const showMedia =
     mode === "content" && okFile !== null && mediaKind !== null && (!svgText || (docView === "preview" && !editing));
@@ -651,7 +660,7 @@ export function FileViewerModal({
       <button
         type="button"
         className={styles.viewerScrim}
-        aria-label="Dismiss the file viewer"
+        aria-label={t("files.viewer.dismiss")}
         onClick={close}
       />
       <div
@@ -659,7 +668,7 @@ export function FileViewerModal({
         className={styles.viewer}
         role="dialog"
         aria-modal="true"
-        aria-label={`File: ${name}`}
+        aria-label={t("files.viewer.dialog", { name })}
         data-file-viewer=""
         style={
           viewportBox
@@ -678,7 +687,7 @@ export function FileViewerModal({
             type="button"
             className={styles.iconBtn}
             onClick={close}
-            aria-label="Close file viewer"
+            aria-label={t("files.viewer.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
@@ -688,7 +697,7 @@ export function FileViewerModal({
           <div
             className={`${styles.modeBar} ${styles.modeBarWrap}`}
             role="group"
-            aria-label="View mode"
+            aria-label={t("files.viewer.viewMode")}
           >
             {showDiff && showContent && (
               <>
@@ -701,7 +710,7 @@ export function FileViewerModal({
                   title={diffFence ?? undefined}
                   onClick={() => setMode("diff")}
                 >
-                  Diff
+                  {t("files.viewer.modeDiff")}
                 </button>
                 <button
                   type="button"
@@ -709,7 +718,7 @@ export function FileViewerModal({
                   aria-pressed={mode === "content"}
                   onClick={() => setMode("content")}
                 >
-                  Content
+                  {t("files.viewer.modeContent")}
                 </button>
               </>
             )}
@@ -717,18 +726,18 @@ export function FileViewerModal({
               <span
                 className={styles.modeSeg}
                 role="group"
-                aria-label={svgText ? "SVG view" : "Markdown view"}
+                aria-label={svgText ? t("files.viewer.svgView") : t("files.viewer.markdownView")}
               >
                 <button
                   type="button"
                   className={`${styles.modeBtn} ${showPreview ? styles.modeBtnOn : ""}`}
                   aria-pressed={showPreview}
                   disabled={editing}
-                  title={editing ? "Finish editing first" : undefined}
+                  title={editing ? t("files.viewer.finishEditing") : undefined}
                   onClick={() => setDocViewState({ path, view: "preview" })}
                   {...(svgText ? { "data-svg-preview": "" } : { "data-md-view": "preview" })}
                 >
-                  Preview
+                  {t("files.viewer.preview")}
                 </button>
                 <button
                   type="button"
@@ -737,7 +746,7 @@ export function FileViewerModal({
                   onClick={() => setDocViewState({ path, view: "source" })}
                   {...(svgText ? { "data-svg-source": "" } : { "data-md-view": "source" })}
                 >
-                  Source
+                  {t("files.viewer.source")}
                 </button>
               </span>
             )}
@@ -745,7 +754,7 @@ export function FileViewerModal({
               // A file opened from the tree has no DIFF/CONTENT pair; the bar still says which
               // state the document is in, so its left side is information rather than a gap.
               <span className={`hud-tag ${styles.viewerStateTag}`} data-viewer-state="">
-                {editing ? "Content // Editing" : "Content // Reading"}
+                {editing ? t("files.viewer.stateEditing") : t("files.viewer.stateReading")}
               </span>
             )}
             <span className={styles.modeSpacer} />
@@ -756,7 +765,7 @@ export function FileViewerModal({
                 {diff.kind === "ok" && diff.d.added !== null && diff.d.removed !== null
                   ? `+${diff.d.added} −${diff.d.removed}`
                   : diff.kind === "ok" && diff.d.truncated
-                    ? "COUNTS UNAVAILABLE"
+                    ? t("files.viewer.countsUnavailable")
                     : ""}
               </span>
             )}
@@ -768,7 +777,11 @@ export function FileViewerModal({
                   className={styles.ctrlBtn}
                   disabled={!editable}
                   title={
-                    editable ? "Edit this file" : `Read-only — ${readonlyReason ?? "not editable"}`
+                    editable
+                      ? t("files.viewer.editTitle")
+                      : t("files.viewer.readOnlyTitle", {
+                          reason: readonlyReason ?? t("files.viewer.notEditable"),
+                        })
                   }
                   onClick={() => {
                     if (svgText || mdText) setDocViewState({ path, view: "source" });
@@ -776,13 +789,13 @@ export function FileViewerModal({
                   }}
                   data-edit-toggle=""
                 >
-                  <Pencil size={12} aria-hidden="true" /> Edit
+                  <Pencil size={12} aria-hidden="true" /> {t("files.viewer.edit")}
                 </button>
               ) : (
                 <>
                   {unsaved && (
                     <span className={styles.unsaved} data-unsaved="">
-                      Unsaved
+                      {t("files.viewer.unsaved")}
                     </span>
                   )}
                   {unsaved ? (
@@ -793,7 +806,7 @@ export function FileViewerModal({
                       disabled={saving || viewingDisk}
                       data-discard-edits=""
                     >
-                      Discard edits
+                      {t("files.viewer.discardEdits")}
                     </button>
                   ) : (
                     <button
@@ -802,7 +815,7 @@ export function FileViewerModal({
                       onClick={() => setEditing(false)}
                       data-edit-done=""
                     >
-                      Done
+                      {t("files.viewer.done")}
                     </button>
                   )}
                   <button
@@ -810,10 +823,10 @@ export function FileViewerModal({
                     className={styles.cta}
                     onClick={saveNow}
                     disabled={!unsaved || saving || viewingDisk}
-                    title="Save (Ctrl/Cmd+S)"
+                    title={t("files.viewer.saveTitle")}
                     data-save=""
                   >
-                    {saving ? "Saving…" : "Save"}
+                    {saving ? t("files.viewer.saving") : t("files.viewer.save")}
                   </button>
                 </>
               ))}
@@ -822,13 +835,13 @@ export function FileViewerModal({
 
         {showMarkdown && textFile?.truncated && (
           <div className={styles.banner} data-md-truncated="">
-            <span className={styles.bannerTag}>Truncated</span>
-            <p className={styles.bannerText}>Preview shows the first 1 MB of this file.</p>
+            <span className={styles.bannerTag}>{t("files.viewer.truncatedTag")}</span>
+            <p className={styles.bannerText}>{t("files.viewer.truncatedPreview")}</p>
           </div>
         )}
         {mode === "content" && readonlyReason && (
           <div className={styles.banner} data-readonly-reason="">
-            <span className={styles.bannerTag}>Read-only</span>
+            <span className={styles.bannerTag}>{t("files.viewer.readOnlyTag")}</span>
             <p className={styles.bannerText}>{reasonSentence(name, readonlyReason)}</p>
           </div>
         )}
@@ -838,10 +851,10 @@ export function FileViewerModal({
             role="alert"
             data-save-conflict=""
           >
-            <span className={styles.bannerTag}>Changed on disk</span>
-            <p className={styles.bannerText}>{sentence(save.message)}</p>
+            <span className={styles.bannerTag}>{t("files.viewer.conflictTag")}</span>
+            <p className={styles.bannerText}>{sentence(said(t, save.message))}</p>
             <div className={styles.bannerRow}>
-              <div className={styles.seg} role="group" aria-label="Compare versions">
+              <div className={styles.seg} role="group" aria-label={t("files.viewer.compare")}>
                 <button
                   type="button"
                   className={`${styles.segBtn} ${save.viewing === "mine" ? styles.segBtnOn : ""}`}
@@ -849,7 +862,7 @@ export function FileViewerModal({
                   onClick={viewMine}
                   data-conflict-view="mine"
                 >
-                  Mine
+                  {t("files.viewer.mine")}
                 </button>
                 <button
                   type="button"
@@ -858,7 +871,7 @@ export function FileViewerModal({
                   onClick={() => void viewDisk()}
                   data-conflict-view="disk"
                 >
-                  On disk
+                  {t("files.viewer.onDisk")}
                 </button>
               </div>
               <span className={styles.modeSpacer} />
@@ -868,7 +881,7 @@ export function FileViewerModal({
                 onClick={() => void reloadFromDisk()}
                 data-reload-disk=""
               >
-                Reload from disk
+                {t("files.viewer.reload")}
               </button>
               <button
                 type="button"
@@ -876,37 +889,37 @@ export function FileViewerModal({
                 disabled={!save.disk || !draftKnown}
                 title={
                   !save.disk
-                    ? "Look at ON DISK first — a save never replaces bytes you were not shown"
+                    ? t("files.viewer.overwriteLook")
                     : !draftKnown
-                      ? "Your edits are still loading into the editor"
-                      : "Replace the version on disk with yours"
+                      ? t("files.viewer.overwriteLoading")
+                      : t("files.viewer.overwriteTitle")
                 }
                 onClick={overwrite}
                 data-overwrite=""
               >
-                Overwrite with mine
+                {t("files.viewer.overwrite")}
               </button>
             </div>
             {!save.disk && (
               <p className={styles.bannerHint}>
-                Overwrite unlocks once you have looked at the version on disk.
+                {t("files.viewer.overwriteHintLook")}
               </p>
             )}
             {save.disk && !draftKnown && (
               <p className={styles.bannerHint}>
-                Overwrite unlocks once your edits are back in the editor.
+                {t("files.viewer.overwriteHintDraft")}
               </p>
             )}
             {pendingRead && (
               <p className={styles.bannerHint} role="status" data-conflict-pending="">
                 {pendingRead === "reload"
-                  ? "Reading the file on disk — the editor takes no typing until it has loaded."
-                  : "Reading the version on disk — Diff waits until it has loaded."}
+                  ? t("files.viewer.pendingReload")
+                  : t("files.viewer.pendingDisk")}
               </p>
             )}
             {save.error && (
               <p className={styles.bannerHint} role="status" data-conflict-error="">
-                {sentence(save.error)} Nothing changed — your edits are still here.
+                {t("files.viewer.conflictError", { error: sentence(said(t, save.error)) })}
               </p>
             )}
           </div>
@@ -917,14 +930,16 @@ export function FileViewerModal({
             role="alert"
             data-save-busy=""
           >
-            <span className={styles.bannerTag}>Open in another process</span>
+            <span className={styles.bannerTag}>{t("files.viewer.busyTag")}</span>
             <p className={styles.bannerText}>
-              {sentence(save.message)}
-              {save.holder?.comm ? ` Held by ${save.holder.comm} (pid ${save.holder.pid}).` : ""}
+              {sentence(said(t, save.message))}
+              {save.holder?.comm
+                ? ` ${t("files.viewer.heldBy", { comm: save.holder.comm, pid: String(save.holder.pid) })}`
+                : ""}
             </p>
             <div className={styles.bannerRow}>
               <button type="button" className={styles.ctrlBtn} onClick={saveNow}>
-                Try again
+                {t("files.viewer.tryAgain")}
               </button>
             </div>
           </div>
@@ -935,8 +950,8 @@ export function FileViewerModal({
             role="alert"
             data-save-both=""
           >
-            <span className={styles.bannerTag}>Both versions kept</span>
-            <p className={styles.bannerText}>{sentence(save.message)}</p>
+            <span className={styles.bannerTag}>{t("files.viewer.bothTag")}</span>
+            <p className={styles.bannerText}>{sentence(said(t, save.message))}</p>
             <div className={styles.bannerRow}>
               {save.paths.map((p) =>
                 onOpenPath && p !== path ? (
@@ -946,7 +961,7 @@ export function FileViewerModal({
                     className={styles.linkBtn}
                     onClick={() => openPath(p)}
                   >
-                    Open {p.split("/").pop()}
+                    {t("files.viewer.openPath", { name: p.split("/").pop() })}
                   </button>
                 ) : (
                   <code key={p} className={styles.bannerText}>
@@ -963,14 +978,14 @@ export function FileViewerModal({
             role="alert"
             data-save-error=""
           >
-            <span className={styles.bannerTag}>Save // Not saved</span>
+            <span className={styles.bannerTag}>{t("files.viewer.errorTag")}</span>
             <p className={styles.bannerText}>
-              {sentence(save.message)} Your edits are still here.
+              {t("files.viewer.errorText", { message: sentence(said(t, save.message)) })}
             </p>
             {save.retry && (
               <div className={styles.bannerRow}>
                 <button type="button" className={styles.ctrlBtn} onClick={saveNow}>
-                  Try again
+                  {t("files.viewer.tryAgain")}
                 </button>
               </div>
             )}
@@ -982,46 +997,43 @@ export function FileViewerModal({
         >
           {mode === "diff" && diff.kind === "loading" && (
             <div className={styles.state} role="status">
-              <span className={styles.stateTag}>Diff // Loading</span>
-              Building the diff…
+              <span className={styles.stateTag}>{t("files.viewer.diffLoadingTag")}</span>
+              {t("files.viewer.diffLoading")}
             </div>
           )}
           {mode === "diff" && diff.kind === "error" && (
             <div className={`${styles.state} ${styles.stateBad}`} role="alert">
-              <span className={styles.stateTag}>Diff // Unavailable</span>
-              {diff.message}
+              <span className={styles.stateTag}>{t("files.viewer.diffUnavailableTag")}</span>
+              {said(t, diff.message)}
             </div>
           )}
           {/* Which two things are being compared is not guessable from the diff body, and for a
               conflict it is not the obvious pair — so it is stated rather than left implied. */}
           {mode === "diff" && diff.kind === "ok" && diff.d.conflict && (
             <div className={`${styles.state} ${styles.stateWarn}`}>
-              <span className={styles.stateTag}>Diff // Conflict</span>
-              Unresolved merge: this compares <strong>ours</strong> (removed
-              lines) with <strong>theirs</strong> (added lines). The file on
-              disk still has the merge markers — open CONTENT to see it.
+              <span className={styles.stateTag}>{t("files.viewer.diffConflictTag")}</span>
+              {rich(t("files.viewer.diffConflict"), [
+                (s) => <strong>{s}</strong>,
+                (s) => <strong>{s}</strong>,
+              ])}
             </div>
           )}
           {mode === "diff" && diff.kind === "ok" && diff.d.too_large && (
             <div className={`${styles.state} ${styles.stateWarn}`}>
-              <span className={styles.stateTag}>Diff // Too large</span>
-              This file is bigger than the panel will compare. Open CONTENT to
-              read it instead.
+              <span className={styles.stateTag}>{t("files.viewer.diffTooLargeTag")}</span>
+              {t("files.viewer.diffTooLarge")}
             </div>
           )}
           {mode === "diff" && diff.kind === "ok" && diff.d.binary && (
             <div className={styles.state}>
-              <span className={styles.stateTag}>Diff // Not text</span>
-              This file is binary, or not valid UTF-8, so there is no meaningful
-              line diff.
+              <span className={styles.stateTag}>{t("files.viewer.diffBinaryTag")}</span>
+              {t("files.viewer.diffBinary")}
             </div>
           )}
           {mode === "diff" && diff.kind === "ok" && diff.d.coarse && (
             <div className={`${styles.state} ${styles.stateWarn}`}>
-              <span className={styles.stateTag}>Diff // Coarse</span>
-              These two versions are too different to line up cheaply, so the
-              changed region is shown as a whole-block replacement rather than a
-              line-by-line diff.
+              <span className={styles.stateTag}>{t("files.viewer.diffCoarseTag")}</span>
+              {t("files.viewer.diffCoarse")}
             </div>
           )}
           {mode === "diff" &&
@@ -1072,23 +1084,23 @@ export function FileViewerModal({
                     style={{ gridColumn: "1 / -1" }}
                   >
                     <span className={styles.stateTag}>
-                      Diff // No textual change
+                      {t("files.viewer.diffNoChangeTag")}
                     </span>
-                    Nothing to show for this path.
+                    {t("files.viewer.diffNoChange")}
                   </div>
                 )}
               </div>
             )}
           {mode === "content" && state.kind === "loading" && (
             <div className={styles.state} role="status">
-              <span className={styles.stateTag}>Viewer // Loading</span>
-              Reading the file…
+              <span className={styles.stateTag}>{t("files.viewer.loadingTag")}</span>
+              {t("files.viewer.loading")}
             </div>
           )}
           {mode === "content" && state.kind === "error" && (
             <div className={`${styles.state} ${styles.stateBad}`} role="alert">
-              <span className={styles.stateTag}>Viewer // Unavailable</span>
-              {state.message}
+              <span className={styles.stateTag}>{t("files.viewer.unavailableTag")}</span>
+              {said(t, state.message)}
             </div>
           )}
           {showMedia && okFile && mediaKind && (
@@ -1108,8 +1120,8 @@ export function FileViewerModal({
             <Suspense
               fallback={
                 <div className={styles.state} role="status">
-                  <span className={styles.stateTag}>Preview // Loading</span>
-                  Rendering the document…
+                  <span className={styles.stateTag}>{t("files.viewer.previewLoadingTag")}</span>
+                  {t("files.viewer.previewLoading")}
                 </div>
               }
             >
@@ -1142,7 +1154,7 @@ export function FileViewerModal({
                   text={textFile.content ?? ""}
                   path={path}
                   editable={editorEditable}
-                  label={`${name} contents`}
+                  label={t("files.viewer.editorLabel", { name })}
                   onDirtyChange={setDirty}
                   onSave={saveNow}
                   onCursor={(line, col) => setCursor({ line, col })}
@@ -1160,35 +1172,52 @@ export function FileViewerModal({
             {mode === "diff"
               ? diff.kind === "ok"
                 ? diff.d.too_large
-                  ? "TOO LARGE TO DIFF"
+                  ? t("files.viewer.footTooLarge")
                   : diff.d.binary
-                    ? "BINARY // NO LINE DIFF"
+                    ? t("files.viewer.footBinaryDiff")
                     : diff.d.coarse
-                      ? "COARSE // WHOLE-BLOCK REPLACEMENT"
+                      ? t("files.viewer.footCoarse")
                       : diff.d.conflict
                         ? // A conflict row opens with staged=false, so the working-tree/index
                           // wording would contradict the bytes actually being compared.
-                          "OURS (STAGE 2) vs THEIRS (STAGE 3)"
-                        : `${staged ? "INDEX" : "WORKING TREE"} vs ${staged ? "HEAD" : "INDEX"}`
+                          t("files.viewer.footConflict")
+                        : staged
+                          ? t("files.viewer.footStaged")
+                          : t("files.viewer.footWorktree")
                 : "—"
               : state.kind === "ok"
                 ? showMedia && mediaKind
-                  ? `${mediaKind.toUpperCase()} // ${fmtBytes(state.file.size)}`
+                  ? t("files.viewer.footMedia", {
+                      kind: mediaKindLabel(t, mediaKind),
+                      size: fmtBytes(state.file.size),
+                    })
                   : state.file.binary
-                  ? "BINARY"
-                  : `${languageLabel(path)} // UTF-8 // ${state.file.eol === "\r\n" ? "CRLF" : "LF"}${state.file.bom ? " // BOM" : ""} // ${fmtBytes(state.file.size)}`
+                  ? t("files.viewer.footBinary")
+                  : state.file.bom
+                  ? t("files.viewer.footTextBom", {
+                      language: languageLabel(path),
+                      eol: state.file.eol === "\r\n" ? "CRLF" : "LF",
+                      size: fmtBytes(state.file.size),
+                    })
+                  : t("files.viewer.footText", {
+                      language: languageLabel(path),
+                      eol: state.file.eol === "\r\n" ? "CRLF" : "LF",
+                      size: fmtBytes(state.file.size),
+                    })
                 : "—"}
           </span>
           <span className="hud-tag" aria-live="polite">
             {mode === "diff" && diff.kind === "ok" && diff.d.truncated ? (
-              "TRUNCATED // COUNTS WITHHELD"
+              t("files.viewer.footCountsWithheld")
             ) : mode === "content" && state.kind === "ok" && state.file.truncated ? (
-              "TRUNCATED // FIRST 1 MB"
+              t("files.viewer.footTruncated")
             ) : save.kind === "saving" ? (
-              "SAVING…"
+              t("files.viewer.footSaving")
             ) : save.kind === "saved" && !dirty ? (
               <>
-                {`SAVED ${new Date(save.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
+                {t("files.viewer.footSaved", {
+                  time: new Date(save.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                })}
                 {save.retained && onOpenPath && (
                   <button
                     type="button"
@@ -1196,14 +1225,14 @@ export function FileViewerModal({
                     onClick={() => openPath(save.retained!.path)}
                     data-open-previous=""
                   >
-                    Open previous version
+                    {t("files.viewer.openPrevious")}
                   </button>
                 )}
               </>
             ) : editing && cursor ? (
-              `LN ${cursor.line}, COL ${cursor.col}`
+              t("files.viewer.footCursor", { line: String(cursor.line), col: String(cursor.col) })
             ) : (
-              "ESC TO CLOSE"
+              t("files.viewer.footEsc")
             )}
           </span>
         </div>
@@ -1213,7 +1242,7 @@ export function FileViewerModal({
           <button
             type="button"
             className={styles.confirmScrim}
-            aria-label="Keep editing"
+            aria-label={t("files.viewer.keepEditing")}
             onClick={keepEditing}
           />
           <div
@@ -1221,20 +1250,21 @@ export function FileViewerModal({
             className={styles.confirm}
             role="alertdialog"
             aria-modal="true"
-            aria-label="Unsaved edits"
+            aria-label={t("files.viewer.unsavedTitle")}
             data-close-confirm=""
           >
             <div className={styles.confirmHead}>
-              <span className={styles.confirmTag}>Unsaved edits</span>
+              <span className={styles.confirmTag}>{t("files.viewer.unsavedTitle")}</span>
             </div>
             <p className={styles.confirmBody}>
-              <strong>{name}</strong> has changes that are not saved.{" "}
-              {pendingNav
-                ? "Leaving this page"
-                : confirmOpen !== null
-                  ? "Opening another file"
-                  : "Closing the viewer"}{" "}
-              throws them away.
+              {rich(
+                pendingNav
+                  ? t("files.viewer.unsavedLeave", protect({ name }))
+                  : confirmOpen !== null
+                    ? t("files.viewer.unsavedOpen", protect({ name }))
+                    : t("files.viewer.unsavedClose", protect({ name })),
+                [() => <strong>{name}</strong>],
+              )}
             </p>
             <div className={styles.confirmRow}>
               <button
@@ -1243,7 +1273,7 @@ export function FileViewerModal({
                 onClick={discardAndLeave}
                 data-discard-close=""
               >
-                Discard edits
+                {t("files.viewer.discardEdits")}
               </button>
               <button
                 ref={keepRef}
@@ -1252,7 +1282,7 @@ export function FileViewerModal({
                 onClick={keepEditing}
                 data-keep-editing=""
               >
-                Keep editing
+                {t("files.viewer.keepEditing")}
               </button>
             </div>
           </div>

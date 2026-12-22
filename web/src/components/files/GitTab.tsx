@@ -12,6 +12,9 @@ import {
   Upload,
 } from "lucide-react";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type {
   GitBranches,
   GitEntry,
@@ -26,8 +29,9 @@ import {
   commitPlan,
   fingerprintsFor,
   gitOps,
+  indexUnconfirmed,
   pendingState,
-  revertCommitSummary,
+  revertCommitParts,
   revertReason,
   worktreePendingState,
   rowActionsFor,
@@ -38,54 +42,74 @@ import { SendPath } from "./SendPath";
 import { ConfirmDialog as SharedConfirmDialog } from "../templates/ConfirmDialog";
 import styles from "./filePanel.module.css";
 
-/** Group order is deliberate: a conflict blocks everything else, so it sorts first. */
-const GROUPS: { kind: GitEntry["kind"]; label: string }[] = [
-  { kind: "unmerged", label: "Conflicts" },
-  { kind: "staged", label: "Staged" },
-  { kind: "changed", label: "Changes" },
-  { kind: "untracked", label: "Untracked" },
-];
+type Translate = ReturnType<typeof useT>;
 
-const MODES: { mode: CommitMode; label: string }[] = [
-  { mode: "staged", label: "Staged" },
-  { mode: "selected", label: "Selected" },
-  { mode: "all", label: "All" },
-];
+/** Group order is deliberate: a conflict blocks everything else, so it sorts first. */
+const GROUPS: GitEntry["kind"][] = ["unmerged", "staged", "changed", "untracked"];
+
+function groupLabel(kind: GitEntry["kind"], t: Translate): string {
+  if (kind === "unmerged") return t("git.group.unmerged");
+  if (kind === "staged") return t("git.group.staged");
+  if (kind === "changed") return t("git.group.changed");
+  return t("git.group.untracked");
+}
+
+function stageAllTitle(kind: GitEntry["kind"], n: number, t: Translate): string {
+  if (kind === "unmerged") return t("git.group.stageAllUnmerged", { n: String(n) });
+  if (kind === "staged") return t("git.group.stageAllStaged", { n: String(n) });
+  if (kind === "changed") return t("git.group.stageAllChanged", { n: String(n) });
+  return t("git.group.stageAllUntracked", { n: String(n) });
+}
+
+const MODES: CommitMode[] = ["staged", "selected", "all"];
+
+function modeLabel(mode: CommitMode, n: number, t: Translate): string {
+  if (mode === "staged") return t("git.mode.staged", { n: String(n) });
+  if (mode === "selected") return t("git.mode.selected", { n: String(n) });
+  return t("git.mode.all", { n: String(n) });
+}
+
+function modeTitle(mode: CommitMode, n: number, t: Translate): string {
+  if (mode === "staged") return t("git.mode.stagedTitle", { n: String(n) });
+  if (mode === "selected") return t("git.mode.selectedTitle", { n: String(n) });
+  return t("git.mode.allTitle", { n: String(n) });
+}
 
 /** Status letters reuse the app's existing STATUS vocabulary rather than inventing a palette, and
  *  every one is paired with the letter itself plus a title, so the signal is never colour-only. */
-function letterFor(e: GitEntry): { ch: string; cls: string; label: string } {
+function letterFor(e: GitEntry, t: Translate): { ch: string; cls: string; label: string } {
   if (e.kind === "unmerged")
-    return { ch: "U", cls: styles.gitConflict, label: "conflicted" };
+    return { ch: "U", cls: styles.gitConflict, label: t("git.letter.conflicted") };
   if (e.kind === "untracked")
-    return { ch: "?", cls: styles.gitUntracked, label: "untracked" };
+    return { ch: "?", cls: styles.gitUntracked, label: t("git.letter.untracked") };
   const ch = (e.kind === "staged" ? e.index : e.worktree) || "M";
-  if (ch === "A") return { ch, cls: styles.gitAdd, label: "added" };
-  if (ch === "D") return { ch, cls: styles.gitDel, label: "deleted" };
+  if (ch === "A") return { ch, cls: styles.gitAdd, label: t("git.letter.added") };
+  if (ch === "D") return { ch, cls: styles.gitDel, label: t("git.letter.deleted") };
   if (ch === "R" || ch === "C")
-    return { ch, cls: styles.gitMod, label: "renamed" };
-  return { ch, cls: styles.gitMod, label: "modified" };
+    return { ch, cls: styles.gitMod, label: t("git.letter.renamed") };
+  return { ch, cls: styles.gitMod, label: t("git.letter.modified") };
 }
 
-/** The recoverable object ids a discard or revert returned, as one sentence the operator can use. */
-function recoverySentence(r: GitWriteResult): string {
+/** The recoverable object ids a discard or revert returned, as one sentence the operator can use
+ *  (none when there are none). A notice is a list of sentences, joined with one space. */
+function recoverySentence(r: GitWriteResult): Said[] {
   const ids = [
     ...Object.values(r.recoverable ?? {}).flat(),
     ...Object.values(r.staged_recoverable ?? {}),
   ];
   return ids.length
-    ? ` Previous contents: ${ids.map((o) => o.slice(0, 12)).join(", ")} — recover with \`git cat-file -p <id>\`.`
-    : "";
+    ? [keep("git.notice.recovery", { ids: ids.map((o) => o.slice(0, 12)).join(", ") })]
+    : [];
 }
 
 /** Compact age for a commit row, as the mockup has it ("12m", "2h", "3d"): the row is narrow and the
  *  subject is what should get the width. The full time rides on the title. */
-function shortAgo(epoch: number): string {
+function shortAgo(epoch: number, t: Translate): string {
   const s = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d`;
+  if (s < 60) return t("git.log.now");
+  if (s < 3600) return t("git.log.minutes", { n: String(Math.floor(s / 60)) });
+  if (s < 86400) return t("git.log.hours", { n: String(Math.floor(s / 3600)) });
+  if (s < 86400 * 30) return t("git.log.days", { n: String(Math.floor(s / 86400)) });
   return new Date(epoch * 1000).toISOString().slice(0, 10);
 }
 
@@ -167,14 +191,17 @@ export function GitTab({
    *  is showing. */
   onStatus?: (s: GitStatus, forRoot: string) => void;
 }) {
+  const t = useT();
   // Tagged with the root it describes, so changing the panel root RETIRES the previous root's
   // transient surfaces by derivation rather than by a setState inside an effect (which cascades
   // a render, and which the lint rule rightly rejects).
   const [op, setOp] = useState<{
     root: string;
     busy: string | null;
-    error: string | null;
-    notice: string | null;
+    /** The server's words, or a kept message of this panel's own (#2614). */
+    error: Said | null;
+    /** Sentences, joined with one space when shown. */
+    notice: Said[] | null;
   }>({ root, busy: null, error: null, notice: null });
   const busy = op.root === root ? op.busy : null;
   const opError = op.root === root ? op.error : null;
@@ -183,7 +210,11 @@ export function GitTab({
   // effect: a synchronous setState there cascades a render, and — the reason that rule exists —
   // an untagged value briefly describes the PREVIOUS repository after the root changes.
   const [branchesRes, setBranchesRes] = useState<{ root: string; v: GitBranches } | null>(null);
-  const [pushRes, setPushRes] = useState<{ root: string; v: GitPushTarget } | null>(null);
+  // `failed`: a preflight that failed, as the reason to show (the server's words or a kept
+  // message), so it reads in the language active when it is shown (#2614).
+  const [pushRes, setPushRes] = useState<{ root: string; v: GitPushTarget; failed?: Said } | null>(
+    null,
+  );
   /** An explicit remote the operator picked out of an ambiguous preflight's candidate list.
    *  Tagged with its root: a remote that exists in repo A means nothing in repo B. */
   const [remoteState, setRemoteState] = useState<{ root: string; name: string } | null>(null);
@@ -265,12 +296,10 @@ export function GitTab({
         if (!live || (e instanceof DOMException && e.name === "AbortError")) return;
         setPushRes({
           root,
+          failed: e instanceof ApiError ? e.message : keep("git.push.preflightFailed"),
           v: {
             ok: false,
-            reason:
-              e instanceof ApiError
-                ? e.message
-                : "Could not work out where this branch would push to.",
+            reason: "",
             branch: null,
             remote: null,
             target: null,
@@ -300,7 +329,7 @@ export function GitTab({
     head: string | null;
     branch: string | null;
     v: GitLog | null;
-    error: string | null;
+    error: Said | null;
   } | null>(null);
   const [logRetry, setLogRetry] = useState(0);
   const headSha = status?.head ?? null;
@@ -326,7 +355,7 @@ export function GitTab({
           head: headSha,
           branch,
           v: null,
-          error: "History no longer matches this branch and commit. Refresh to load it again.",
+          error: keep("git.log.mismatch"),
         });
       } catch (e: unknown) {
         if (!live || (e instanceof DOMException && e.name === "AbortError")) return;
@@ -335,7 +364,7 @@ export function GitTab({
           head: headSha,
           branch,
           v: null,
-          error: e instanceof ApiError ? e.message : "Could not list the recent commits.",
+          error: e instanceof ApiError ? e.message : keep("git.log.failed"),
         });
       }
     };
@@ -349,7 +378,12 @@ export function GitTab({
     repo && logRes?.root === root && logRes.head === headSha && logRes.branch === branch
       ? logRes
       : null;
-  const push = repo && pushRes?.root === root ? pushRes.v : null;
+  const push =
+    repo && pushRes?.root === root
+      ? pushRes.failed !== undefined
+        ? { ...pushRes.v, reason: said(t, pushRes.failed) }
+        : pushRes.v
+      : null;
 
   /** One place where a write is run, because every write shares the same four obligations:
    *  say what is in flight, clear the previous refusal, settle from the server's own status, and
@@ -390,7 +424,7 @@ export function GitTab({
     async (
       id: string,
       fn: () => Promise<{ status?: GitStatus | null }>,
-      report?: (r: never) => string,
+      report?: (r: never) => Said[],
     ) => {
       const startedAt = root;
       rootAtStart.current = startedAt;
@@ -424,7 +458,7 @@ export function GitTab({
         setOp({
           root: startedAt,
           busy: null,
-          error: e instanceof ApiError ? e.message : "The git operation failed.",
+          error: e instanceof ApiError ? e.message : keep("git.notice.opFailed"),
           notice: null,
         });
       }
@@ -469,7 +503,7 @@ export function GitTab({
           const n = r.discarded?.length ?? paths.length;
           // The oids are the whole reason this is safe to press, and the panel used to keep them
           // to itself — the confirmation said the work was recoverable and then never said HOW.
-          return `Discarded ${n} change${n === 1 ? "" : "s"}.${recoverySentence(r)}`;
+          return [keep("git.notice.discarded", { count: n, n: String(n) }), ...recoverySentence(r)];
         },
       ).then(() => {
         // AFTER the write settles, not at unmount. The dialog's own cleanup does restore focus,
@@ -496,13 +530,28 @@ export function GitTab({
             // else — so say that plainly with how to recover, never "left as it was".
             const back = r.discarded ?? [];
             const left = r.worktree_left ?? [];
-            return `Put back ${back.length ? back.join(", ") : "none"} of ${paths.join(", ")}. Restoring ${left.join(", ")} did not finish${r.worktree_reason ? ` (${r.worktree_reason})` : ""}: ${left.length === 1 ? "it" : "they"} may be missing or changed on disk — check before editing. The index was not changed.${recoverySentence(r)}`;
+            const restoring = { count: left.length, left: left.join(", ") };
+            return [
+              back.length
+                ? keep("git.notice.putBack", { back: back.join(", "), paths: paths.join(", ") })
+                : keep("git.notice.putBackNone", { paths: paths.join(", ") }),
+              r.worktree_reason
+                ? keep("git.notice.restoreUnfinishedReason", { ...restoring, reason: r.worktree_reason })
+                : keep("git.notice.restoreUnfinished", restoring),
+              keep("git.notice.indexUnchanged"),
+              ...recoverySentence(r),
+            ];
           }
-          const base = `Reverted ${paths.join(", ")} to the last commit.${recoverySentence(r)}`;
-          if (r.index_durable === false)
-            return `${base} The index was updated, but writing it to disk could not be confirmed${r.index_reason ? ` (${r.index_reason})` : ""} — refresh to check.`;
+          const base = [keep("git.notice.reverted", { paths: paths.join(", ") }), ...recoverySentence(r)];
+          if (r.index_durable === false) return [...base, indexUnconfirmed(r.index_reason)];
+          const indexLeft = (r.index_left ?? []).join(", ");
           return r.index === "pending"
-            ? `${base} The index was not updated for ${(r.index_left ?? []).join(", ")}${r.index_reason ? ` (${r.index_reason})` : ""} — they stay as staged.`
+            ? [
+                ...base,
+                r.index_reason
+                  ? keep("git.notice.revertIndexPendingReason", { paths: indexLeft, reason: r.index_reason })
+                  : keep("git.notice.revertIndexPending", { paths: indexLeft }),
+              ]
             : base;
         },
       ).then(() => document.querySelector<HTMLElement>("[data-branch-trigger]")?.focus());
@@ -527,8 +576,13 @@ export function GitTab({
           clearDraft(startedAt);
           return r;
         },
-        (r: GitWriteResult) =>
-          `Committed ${r.files ?? 0} file${r.files === 1 ? "" : "s"} as ${r.commit ?? "HEAD"}.`,
+        (r: GitWriteResult) => [
+          keep("git.notice.committed", {
+            count: r.files ?? 0,
+            n: String(r.files ?? 0),
+            commit: r.commit ?? "HEAD",
+          }),
+        ],
       );
     },
     [clearDraft, root, run, setConfirmState],
@@ -546,13 +600,23 @@ export function GitTab({
           return r;
         },
         (r: GitWriteResult) => {
-          const made = `Committed ${r.files ?? paths.length} file${(r.files ?? paths.length) === 1 ? "" : "s"} as ${r.commit ?? "HEAD"}.`;
+          const files = r.files ?? paths.length;
+          const made = keep("git.notice.committed", {
+            count: files,
+            n: String(files),
+            commit: r.commit ?? "HEAD",
+          });
           // The commit EXISTS either way; what the operator needs next depends on this half.
-          if (r.index_durable === false)
-            return `${made} The index was updated, but writing it to disk could not be confirmed${r.index_reason ? ` (${r.index_reason})` : ""} — refresh to check.`;
+          if (r.index_durable === false) return [made, indexUnconfirmed(r.index_reason)];
+          const indexLeft = (r.index_left ?? []).join(", ");
           return r.index === "pending"
-            ? `${made} The index could not be brought up to it for ${(r.index_left ?? []).join(", ")}${r.index_reason ? ` (${r.index_reason})` : ""} — see INDEX PENDING.`
-            : made;
+            ? [
+                made,
+                r.index_reason
+                  ? keep("git.notice.commitIndexPendingReason", { paths: indexLeft, reason: r.index_reason })
+                  : keep("git.notice.commitIndexPending", { paths: indexLeft }),
+              ]
+            : [made];
         },
       );
     },
@@ -561,7 +625,7 @@ export function GitTab({
 
   if (loading && !status) {
     return (
-      <div className={styles.body} role="status" aria-label="Loading repository state">
+      <div className={styles.body} role="status" aria-label={t("git.tab.loading")}>
         {[0, 1, 2].map((i) => (
           <div key={i} className={styles.skeleton} style={{ width: `${60 - i * 10}%` }} />
         ))}
@@ -573,11 +637,11 @@ export function GitTab({
     return (
       <div className={styles.body}>
         <div className={`${styles.state} ${styles.stateBad}`} role="alert">
-          <span className={styles.stateTag}>Git // Unavailable</span>
+          <span className={styles.stateTag}>{t("git.tag.unavailable")}</span>
           {error}
           <div>
             <button type="button" className={styles.retry} onClick={onRetry}>
-              Retry
+              {t("git.tab.retry")}
             </button>
           </div>
         </div>
@@ -590,9 +654,8 @@ export function GitTab({
     return (
       <div className={styles.body}>
         <div className={styles.state}>
-          <span className={styles.stateTag}>Git // Not a repository</span>
-          This folder is not inside a git working tree. Change the root to a repo, or use the FILES
-          tab.
+          <span className={styles.stateTag}>{t("git.tag.notRepo")}</span>
+          {t("git.tab.notRepo")}
         </div>
       </div>
     );
@@ -610,10 +673,10 @@ export function GitTab({
 
   const commitLabel =
     mode === "staged"
-      ? "COMMIT"
+      ? t("git.commit.button")
       : mode === "selected"
-        ? `COMMIT ${plan.count} SELECTED`
-        : `COMMIT ALL ${plan.count}`;
+        ? t("git.commit.buttonSelected", { n: String(plan.count) })
+        : t("git.commit.buttonAll", { n: String(plan.count) });
 
   /** REVERT on the branch and HEAD named by the confirmation. Incomplete restoration can mean
    *  concurrent edits or a partial failure; report recovery ids without claiming files stayed put. */
@@ -622,7 +685,7 @@ export function GitTab({
     void run(
       "revert-commit",
       () => api.gitRevert(root, commit.sha, tip, `refs/heads/${confirmedBranch}`),
-      (r: GitWriteResult) => `${revertCommitSummary(commit.short, r)}${recoverySentence(r)}`,
+      (r: GitWriteResult) => [...revertCommitParts(commit.short, r), ...recoverySentence(r)],
     ).then(() => document.querySelector<HTMLElement>("[data-branch-trigger]")?.focus());
   };
 
@@ -663,7 +726,9 @@ export function GitTab({
             aria-haspopup="menu"
             aria-expanded={menuOpen !== null}
             data-branch-trigger=""
-            title={status.branch ? `Branch: ${status.branch}` : "detached HEAD"}
+            title={
+              status.branch ? t("git.head.branchTitle", { branch: status.branch }) : t("git.head.detached")
+            }
             onClick={(ev) => {
               // Measured HERE, from the event: the menu positions itself purely from this, so it
               // never reads a ref during render nor writes geometry into state from an effect.
@@ -679,7 +744,7 @@ export function GitTab({
             <span className={styles.branchIcon} aria-hidden="true">
               <GitBranch size={13} />
             </span>
-            <span className={styles.branchName}>{status.branch ?? "detached HEAD"}</span>
+            <span className={styles.branchName}>{status.branch ?? t("git.head.detached")}</span>
             <ChevronDown size={12} aria-hidden="true" />
           </button>
         </div>
@@ -689,11 +754,11 @@ export function GitTab({
                 facts, and rendering both as 0 would erase the difference. */}
             {status.ahead === null || status.behind === null
               ? status.upstream
-                ? "NO DIVERGENCE DATA"
-                : "NO UPSTREAM"
-              : `AHEAD ${status.ahead} // BEHIND ${status.behind}`}
+                ? t("git.head.noDivergence")
+                : t("git.head.noUpstream")
+              : t("git.head.aheadBehind", { ahead: String(status.ahead), behind: String(status.behind) })}
             {" // "}
-            {total} CHANGED
+            {t("git.head.changed", { n: String(total) })}
           </span>
           <div className={styles.ctrlRow}>
             <button
@@ -701,34 +766,42 @@ export function GitTab({
               className={styles.ctrlBtn}
               data-git-op="fetch"
               disabled={writesLocked || !ops.canFetch}
-              title={ops.fetchReason ?? "Fetch the remote"}
+              title={ops.fetchReason ?? t("git.fetch.title")}
               onClick={() =>
-                void run("fetch", () => api.gitFetch(root), (r: { remote?: string }) =>
-                  `Fetched ${r.remote ?? "the remote"}.`,
-                )
+                void run("fetch", () => api.gitFetch(root), (r: { remote?: string }) => [
+                  r.remote != null
+                    ? keep("git.notice.fetched", { remote: r.remote })
+                    : keep("git.notice.fetchedRemote"),
+                ])
               }
             >
               <ArrowDownToLine size={12} aria-hidden="true" />
-              {busy === "fetch" ? "FETCHING…" : "FETCH"}
+              {busy === "fetch" ? t("git.fetch.busy") : t("git.fetch.button")}
             </button>
             <button
               type="button"
               className={`${styles.ctrlBtn} ${styles.ctrlPrimary}`}
               data-git-op="pull"
               disabled={writesLocked || !ops.canPull}
-              title={ops.pullReason ?? "Fast-forward from the upstream"}
+              title={ops.pullReason ?? t("git.pull.title")}
               onClick={() =>
                 void run(
                   "pull",
                   () => api.gitPull(root),
-                  (r: { upstream?: string; settled?: boolean; settle_error?: string | null }) =>
+                  (r: { upstream?: string; settled?: boolean; settle_error?: string | null }) => [
                     r.settled === false
-                      ? `The branch was updated from ${r.upstream ?? "the upstream"}, but the working tree was not: ${r.settle_error ?? "the panel could not finish"}. The pull itself is done — sort the working tree out in the terminal.`
-                      : `Fast-forwarded from ${r.upstream ?? "the upstream"}.`,
+                      ? keep("git.notice.pullUnsettled", {
+                          upstream: r.upstream ?? keep("git.notice.pullUnsettledUpstream"),
+                          error: r.settle_error ?? keep("git.notice.pullUnsettledError"),
+                        })
+                      : r.upstream != null
+                        ? keep("git.notice.pulled", { upstream: r.upstream })
+                        : keep("git.notice.pulledUpstream"),
+                  ],
                 )
               }
             >
-              {busy === "pull" ? "PULLING…" : "PULL"}
+              {busy === "pull" ? t("git.pull.busy") : t("git.pull.button")}
             </button>
           </div>
         </div>
@@ -739,23 +812,22 @@ export function GitTab({
             never a toast that disappears before it has been read. */}
         {opError && (
           <div className={`${styles.state} ${styles.stateBad}`} role="alert" data-git-error="">
-            <span className={styles.stateTag}>Git // Refused</span>
-            {opError}
+            <span className={styles.stateTag}>{t("git.tag.refused")}</span>
+            {said(t, opError)}
           </div>
         )}
         {notice && !opError && (
           <div className={styles.state} role="status" data-git-notice="">
-            <span className={styles.stateTag}>Git // Done</span>
-            {notice}
+            <span className={styles.stateTag}>{t("git.tag.done")}</span>
+            {notice.map((m) => said(t, m)).join(" ")}
           </div>
         )}
 
         {/* Not INDEX PENDING: the server could not tell whether it is (review 4829). */}
         {pending.kind === "unknown" && head && (
           <div className={styles.state} role="status" data-git-pending-unknown="">
-            <span className={styles.stateTag}>Git // Index state unknown</span>
-            The panel could not check whether the last commit ({head.slice(0, 7)}) is fully settled in
-            the index, so a STAGED commit asks first. The next refresh checks again.
+            <span className={styles.stateTag}>{t("git.tag.indexUnknown")}</span>
+            {t("git.pending.indexUnknown", { head: head.slice(0, 7) })}
           </div>
         )}
 
@@ -764,10 +836,8 @@ export function GitTab({
             only when the index notice above is not already saying the same thing. */}
         {worktreePending.kind === "unknown" && pending.kind !== "unknown" && head && (
           <div className={styles.state} role="status" data-git-worktree-unknown="">
-            <span className={styles.stateTag}>Git // Working tree state unknown</span>
-            The panel could not check whether files the last commit ({head.slice(0, 7)}) changed
-            still hold their earlier version on disk — there were too many, or they were too large,
-            to compare. It cannot say whether any is behind; the session&apos;s terminal can.
+            <span className={styles.stateTag}>{t("git.tag.worktreeUnknown")}</span>
+            {t("git.pending.worktreeUnknown", { head: head.slice(0, 7) })}
           </div>
         )}
 
@@ -781,17 +851,15 @@ export function GitTab({
             data-git-pending=""
           >
             <span className={styles.stateTag}>
-              Git // {unsettled.length > 0 ? "Index pending" : "Working tree pending"}
+              {unsettled.length > 0 ? t("git.tag.indexPending") : t("git.tag.worktreePending")}
             </span>
             {unsettled.length > 0 && (
               <>
-                The last commit ({head.slice(0, 7)}) changed {unsettled.join(", ")}, but the index
-                still holds{" "}
-                {unsettled.length === 1
-                  ? "its previous version — so it reads as a staged change"
-                  : "their previous versions — so they read as staged changes"}{" "}
-                that would undo that commit. That is what an unfinished commit looks like, and also
-                what a reversal staged on purpose looks like.{" "}
+                {t("git.pending.index", {
+                  count: unsettled.length,
+                  head: head.slice(0, 7),
+                  paths: unsettled.join(", "),
+                })}{" "}
               </>
             )}
             {unsettledWorktree.length > 0 && (
@@ -799,11 +867,11 @@ export function GitTab({
               // this, and the file on disk still being the pre-revert version reads as an unstaged
               // change that undoes it. SETTLE writes the committed version, bound to those bytes.
               <span data-git-pending-worktree="">
-                In the working tree, {unsettledWorktree.join(", ")}{" "}
-                {unsettledWorktree.length === 1 ? "still has its" : "still have their"} version from
-                before the last commit ({head.slice(0, 7)}), which reads as an unstaged change that
-                undoes it. SETTLE writes the committed version and keeps the old bytes as a git
-                object.
+                {t("git.pending.worktree", {
+                  count: unsettledWorktree.length,
+                  head: head.slice(0, 7),
+                  paths: unsettledWorktree.join(", "),
+                })}
               </span>
             )}
             <div className={styles.ctrlRow}>
@@ -812,27 +880,31 @@ export function GitTab({
                 className={`${styles.ctrlBtn} ${styles.ctrlPrimary}`}
                 data-git-op="settle"
                 disabled={writesLocked}
-                title="Bring the index up to the last commit for these paths"
+                title={t("git.settle.title")}
                 onClick={() =>
                   void run("settle", () => api.gitSettle(root, head), (r: GitWriteResult) => {
-                    const index =
+                    const out: Said[] = [
                       r.index_durable === false
-                        ? `The index was updated, but writing it to disk could not be confirmed${r.index_reason ? ` (${r.index_reason})` : ""} — refresh to check.`
+                        ? indexUnconfirmed(r.index_reason)
                         : r.index === "pending"
-                          ? `Settled the rest; ${(r.index_left ?? []).join(", ")} changed after the commit and stay as staged.`
-                          : "The index now matches the last commit.";
-                    const wrote = r.worktree_paths?.length
-                      ? ` Wrote the committed ${r.worktree_paths.join(", ")}.`
-                      : "";
-                    const left =
-                      r.worktree === "pending"
-                        ? ` ${(r.worktree_left ?? []).join(", ")} could not be written${r.worktree_reason ? ` (${r.worktree_reason})` : ""}.`
-                        : "";
-                    return `${index}${wrote}${left}${recoverySentence(r)}`;
+                          ? keep("git.notice.settledRest", { paths: (r.index_left ?? []).join(", ") })
+                          : keep("git.notice.settled"),
+                    ];
+                    if (r.worktree_paths?.length)
+                      out.push(keep("git.notice.wroteCommitted", { paths: r.worktree_paths.join(", ") }));
+                    if (r.worktree === "pending") {
+                      const left = (r.worktree_left ?? []).join(", ");
+                      out.push(
+                        r.worktree_reason
+                          ? keep("git.notice.notWrittenReason", { paths: left, reason: r.worktree_reason })
+                          : keep("git.notice.notWritten", { paths: left }),
+                      );
+                    }
+                    return [...out, ...recoverySentence(r)];
                   })
                 }
               >
-                {busy === "settle" ? "SETTLING…" : "SETTLE"}
+                {busy === "settle" ? t("git.settle.busy") : t("git.settle.button")}
               </button>
             </div>
           </div>
@@ -840,21 +912,20 @@ export function GitTab({
 
         {ops.conflictCount > 0 && (
           <div className={`${styles.state} ${styles.stateWarn}`}>
-            <span className={styles.stateTag}>Git // Conflicts</span>
-            {ops.conflictCount} path{ops.conflictCount === 1 ? " has" : "s have"} unresolved
-            conflicts. Staging, committing, pulling and switching are blocked until they are
-            resolved in the session.
+            <span className={styles.stateTag}>{t("git.tag.conflicts")}</span>
+            {t("git.tab.conflicts", { count: ops.conflictCount, n: String(ops.conflictCount) })}
           </div>
         )}
 
         {total === 0 && (
           <div className={styles.state}>
-            <span className={styles.stateTag}>Git // Clean</span>
-            Nothing has changed in this working tree.
+            <span className={styles.stateTag}>{t("git.tag.clean")}</span>
+            {t("git.tab.clean")}
           </div>
         )}
 
-        {GROUPS.map(({ kind, label }) => {
+        {GROUPS.map((kind) => {
+          const label = groupLabel(kind, t);
           const rows = status.entries.filter((e) => e.kind === kind);
           if (!rows.length) return null;
           const stageable = rows.filter((e) => rowActionsFor(e).stage).map((e) => e.path);
@@ -863,7 +934,7 @@ export function GitTab({
             <div key={kind}>
               <div className={styles.groupHead}>
                 <span className="hud-tag">
-                  {label} // {rows.length}
+                  {t("git.group.head", { label, n: String(rows.length) })}
                 </span>
                 {/* "All" acts on the group the operator is looking at, so what it covers is
                     always visible above it rather than being a hidden selection. */}
@@ -873,12 +944,12 @@ export function GitTab({
                     className={styles.groupBtn}
                     data-git-op="stage-all"
                     disabled={writesLocked || ops.conflictCount > 0}
-                    title={`Stage all ${rows.length} ${label.toLowerCase()}`}
+                    title={stageAllTitle(kind, rows.length, t)}
                     onClick={() =>
                       void run("stage", () => api.gitStage(root, stageable, true, fpsFor(stageable)))
                     }
                   >
-                    Stage all
+                    {t("git.group.stageAll")}
                   </button>
                 )}
                 {unstageable.length > 0 && (
@@ -887,17 +958,17 @@ export function GitTab({
                     className={styles.groupBtn}
                     data-git-op="unstage-all"
                     disabled={writesLocked}
-                    title={`Unstage all ${rows.length}`}
+                    title={t("git.group.unstageAllTitle", { n: String(rows.length) })}
                     onClick={() =>
                       void run("stage", () => api.gitStage(root, unstageable, false, fpsFor(unstageable)))
                     }
                   >
-                    Unstage all
+                    {t("git.group.unstageAll")}
                   </button>
                 )}
               </div>
               {rows.map((e) => {
-                const { ch, cls, label: what } = letterFor(e);
+                const { ch, cls, label: what } = letterFor(e, t);
                 const name = e.path.split("/").pop() || e.path;
                 const dir = e.path.slice(0, e.path.length - name.length).replace(/\/$/, "");
                 const acts = rowActionsFor(e);
@@ -913,13 +984,13 @@ export function GitTab({
                     {e.kind !== "unmerged" && (
                       // Per PATH, not per row: a path with a staged and an unstaged change shows
                       // one ticked state in both groups, because it commits as one file.
-                      <label className={styles.rowCheck} title={`Select ${e.path} to commit`}>
+                      <label className={styles.rowCheck} title={t("git.row.selectTitle", { path: e.path })}>
                         <input
                           type="checkbox"
                           checked={selected.has(e.path)}
                           disabled={writesLocked}
                           onChange={() => toggleSelected(e.path)}
-                          aria-label={`Select ${e.path}`}
+                          aria-label={t("git.row.select", { path: e.path })}
                           data-git-select={e.path}
                         />
                         <span className={styles.checkBox} aria-hidden="true">
@@ -930,7 +1001,11 @@ export function GitTab({
                     <button
                       type="button"
                       className={styles.rowMain}
-                      title={`${e.path} — ${what}${e.orig_path ? ` (was ${e.orig_path})` : ""}`}
+                      title={
+                        e.orig_path
+                          ? t("git.row.titleRenamed", { path: e.path, state: what, orig: e.orig_path })
+                          : t("git.row.title", { path: e.path, state: what })
+                      }
                       onClick={(ev) => onOpen(e, ev.currentTarget)}
                     >
                       <span className={`${styles.gitLetter} ${cls}`} aria-label={what} title={what}>
@@ -948,8 +1023,8 @@ export function GitTab({
                         className={styles.rowAct}
                         data-git-op="stage"
                         disabled={writesLocked}
-                        title={`Stage ${e.path}`}
-                        aria-label={`Stage ${e.path}`}
+                        title={t("git.row.stage", { path: e.path })}
+                        aria-label={t("git.row.stage", { path: e.path })}
                         onClick={() => void run("stage", () => api.gitStage(root, [e.path], true, fpsFor([e.path])))}
                       >
                         <Plus size={13} aria-hidden="true" />
@@ -961,8 +1036,8 @@ export function GitTab({
                         className={styles.rowAct}
                         data-git-op="unstage"
                         disabled={writesLocked}
-                        title={`Unstage ${e.path}`}
-                        aria-label={`Unstage ${e.path}`}
+                        title={t("git.row.unstage", { path: e.path })}
+                        aria-label={t("git.row.unstage", { path: e.path })}
                         onClick={() => void run("stage", () => api.gitStage(root, [e.path], false, fpsFor([e.path])))}
                       >
                         <Minus size={13} aria-hidden="true" />
@@ -974,8 +1049,8 @@ export function GitTab({
                         className={`${styles.rowAct} ${styles.rowActBad}`}
                         data-git-op="revert"
                         disabled={writesLocked}
-                        title={`Revert ${e.path} to the last commit`}
-                        aria-label={`Revert ${e.path} to the last commit`}
+                        title={t("git.row.revert", { path: e.path })}
+                        aria-label={t("git.row.revert", { path: e.path })}
                         onClick={(ev) =>
                           setConfirmState({
                             kind: "revert",
@@ -996,8 +1071,8 @@ export function GitTab({
                         className={`${styles.rowAct} ${styles.rowActBad}`}
                         data-git-op="discard"
                         disabled={writesLocked}
-                        title={`Discard changes to ${e.path}`}
-                        aria-label={`Discard changes to ${e.path}`}
+                        title={t("git.row.discard", { path: e.path })}
+                        aria-label={t("git.row.discard", { path: e.path })}
                         onClick={(ev) =>
                           setConfirmState({
                             kind: "discard",
@@ -1030,8 +1105,8 @@ export function GitTab({
                         aria-expanded={
                           rowMenu?.entry.kind === e.kind && rowMenu.entry.path === e.path
                         }
-                        aria-label={`Actions for ${e.path}`}
-                        title={`Actions for ${e.path}`}
+                        aria-label={t("git.row.actions", { path: e.path })}
+                        title={t("git.row.actions", { path: e.path })}
                         onClick={(ev) => {
                           const el = ev.currentTarget;
                           const r = el.getBoundingClientRect();
@@ -1059,8 +1134,8 @@ export function GitTab({
 
         {status.truncated && (
           <div className={`${styles.state} ${styles.stateWarn}`}>
-            <span className={styles.stateTag}>Git // Truncated</span>
-            This working tree has more changes than the panel lists.
+            <span className={styles.stateTag}>{t("git.tag.truncated")}</span>
+            {t("git.tab.truncated")}
           </div>
         )}
 
@@ -1075,7 +1150,7 @@ export function GitTab({
               data-git-log-toggle=""
               onClick={() => setLogOpenState({ root, open: !logOpen })}
             >
-              <span className="hud-tag">Recent commits</span>
+              <span className="hud-tag">{t("git.log.head")}</span>
               <ChevronDown
                 size={12}
                 aria-hidden="true"
@@ -1087,26 +1162,26 @@ export function GitTab({
             <>
               {log?.error && (
                 <div className={`${styles.state} ${styles.stateBad}`} role="alert">
-                  <span className={styles.stateTag}>Git // Log unavailable</span>
-                  {log.error}
+                  <span className={styles.stateTag}>{t("git.tag.logUnavailable")}</span>
+                  {said(t, log.error)}
                   <button
                     type="button"
                     className={styles.retry}
-                    aria-label="Refresh recent commits"
+                    aria-label={t("git.log.refreshLabel")}
                     onClick={() => {
                       onRetry();
                       setLogRetry((v) => v + 1);
                     }}
                   >
-                    Refresh
+                    {t("git.log.refresh")}
                   </button>
                 </div>
               )}
               {!log && (
-                <div className={styles.skeleton} style={{ width: "50%" }} role="status" aria-label="Loading recent commits" />
+                <div className={styles.skeleton} style={{ width: "50%" }} role="status" aria-label={t("git.log.loading")} />
               )}
               {log?.v && logCommits.length === 0 && (
-                <div className={styles.logHint}>Nothing has been committed on this branch yet.</div>
+                <div className={styles.logHint}>{t("git.log.empty")}</div>
               )}
               {treeRevertReason && (
                 <div className={styles.logHint} data-log-hint="">
@@ -1125,9 +1200,12 @@ export function GitTab({
                       className={styles.logWhen}
                       title={c.time ? new Date(c.time * 1000).toLocaleString() : undefined}
                     >
-                      {c.time ? shortAgo(c.time) : ""}
+                      {c.time ? shortAgo(c.time, t) : ""}
                       {c.pushed === false && (
-                        <span className={styles.logUnpushed}> · not pushed</span>
+                        <span className={styles.logUnpushed}>
+                          {" "}
+                          {t("git.log.notPushed")}
+                        </span>
                       )}
                     </span>
                     <button
@@ -1136,8 +1214,8 @@ export function GitTab({
                       data-git-op="revert-commit"
                       data-commit={c.sha}
                       disabled={writesLocked || reason !== null || !logHead || !status.branch}
-                      title={reason ?? `Create a new commit that undoes ${c.short}`}
-                      aria-label={`Revert ${c.short}: ${c.subject}`}
+                      title={reason ?? t("git.log.revertTitle", { short: c.short })}
+                      aria-label={t("git.log.revertLabel", { short: c.short, subject: c.subject })}
                       onClick={(ev) => {
                         if (!logHead || !status.branch) return;
                         setConfirmState({
@@ -1150,7 +1228,7 @@ export function GitTab({
                         });
                       }}
                     >
-                      Revert
+                      {t("git.log.revert")}
                     </button>
                   </div>
                 );
@@ -1166,10 +1244,10 @@ export function GitTab({
         <div
           className={`${styles.seg} ${styles.commitModes}`}
           role="radiogroup"
-          aria-label="What to commit"
+          aria-label={t("git.mode.label")}
           onKeyDown={(ev) => {
             // A radio group is one Tab stop; the arrows (and Home/End) move the choice AND focus.
-            const order = MODES.map((x) => x.mode);
+            const order = MODES;
             const at = order.indexOf(mode);
             const next =
               ev.key === "ArrowRight" || ev.key === "ArrowDown"
@@ -1187,7 +1265,7 @@ export function GitTab({
             ev.currentTarget.querySelector<HTMLElement>(`[data-commit-mode='${next}']`)?.focus();
           }}
         >
-          {MODES.map(({ mode: m, label }) => {
+          {MODES.map((m) => {
             const p = commitPlan(status, m, selected);
             return (
               <button
@@ -1199,10 +1277,10 @@ export function GitTab({
                 className={`${styles.segBtn} ${mode === m ? styles.segBtnOn : ""}`}
                 data-commit-mode={m}
                 disabled={writesLocked}
-                title={p.reason ?? `Commit ${label.toLowerCase()} (${p.count})`}
+                title={p.reason ?? modeTitle(m, p.count, t)}
                 onClick={() => setModeState({ root, mode: m })}
               >
-                {label} {p.count}
+                {modeLabel(m, p.count, t)}
               </button>
             );
           })}
@@ -1215,12 +1293,12 @@ export function GitTab({
           placeholder={
             plan.reason ??
             (mode === "staged"
-              ? `Commit ${plan.count} staged file${plan.count === 1 ? "" : "s"}…`
+              ? t("git.commit.placeholderStaged", { count: plan.count, n: String(plan.count) })
               : mode === "selected"
-                ? `Commit ${plan.count} selected file${plan.count === 1 ? "" : "s"} as they are now…`
-                : `Commit all ${plan.count} changed file${plan.count === 1 ? "" : "s"}…`)
+                ? t("git.commit.placeholderSelected", { count: plan.count, n: String(plan.count) })
+                : t("git.commit.placeholderAll", { count: plan.count, n: String(plan.count) }))
           }
-          aria-label="Commit message"
+          aria-label={t("git.commit.messageLabel")}
           disabled={writesLocked || plan.reason !== null}
           onChange={(e) => setMessage(e.target.value)}
         />
@@ -1233,10 +1311,10 @@ export function GitTab({
             title={
               plan.reason ??
               (mode === "staged"
-                ? "Commit the staged changes"
+                ? t("git.commit.titleStaged")
                 : mode === "selected"
-                  ? "Commit exactly the ticked files, leaving the rest of the index alone"
-                  : "Commit every staged and changed file")
+                  ? t("git.commit.titleSelected")
+                  : t("git.commit.titleAll"))
             }
             onClick={(ev) => {
               const text = message.trim();
@@ -1270,7 +1348,7 @@ export function GitTab({
               doCommitPaths(text, plan.paths, fpsFor(plan.paths), head ?? "");
             }}
           >
-            {busy === "commit" ? "COMMITTING…" : commitLabel}
+            {busy === "commit" ? t("git.commit.busy") : commitLabel}
           </button>
           <button
             type="button"
@@ -1278,7 +1356,12 @@ export function GitTab({
             data-git-op="push"
             disabled={writesLocked || !ops.canPush}
             // The resolved target, from the server's own preflight — never a hardcoded `origin`.
-            title={ops.pushReason ?? `Push to ${push?.target ?? "the resolved remote"}`}
+            title={
+              ops.pushReason ??
+              (push?.target != null
+                ? t("git.push.title", { target: push.target })
+                : t("git.push.titleResolved"))
+            }
             onClick={() =>
               void run(
                 "push",
@@ -1288,23 +1371,30 @@ export function GitTab({
                   pushed?: string;
                   settled?: boolean;
                   settle_error?: string | null;
-                }) =>
+                }) => [
                   // "It failed" and "it worked and the panel did not finish tidying up" are
                   // different facts, and the second one used to read as the first. A retry is
                   // pointless after the remote has the commit; saying so is the difference
                   // between a confusing panel and an operator pushing twice.
                   r.settled === false
-                    ? `Pushed ${r.pushed?.slice(0, 8) ?? ""} to ${r.target ?? "the remote"} — the remote HAS it. Local bookkeeping did not finish: ${r.settle_error ?? "unknown"}. Pushing again is safe but unnecessary.`
-                    : `Pushed to ${r.target ?? "the remote"}.`,
+                    ? keep("git.notice.pushedUnsettled", {
+                        sha: r.pushed?.slice(0, 8) ?? "",
+                        target: r.target ?? keep("git.notice.pushedUnsettledRemote"),
+                        error: r.settle_error ?? keep("git.notice.pushedUnsettledError"),
+                      })
+                    : r.target != null
+                      ? keep("git.notice.pushed", { target: r.target })
+                      : keep("git.notice.pushedRemote"),
+                ],
               )
             }
           >
             <Upload size={12} aria-hidden="true" />
             {busy === "push"
-              ? "PUSHING…"
+              ? t("git.push.busy")
               : push?.ok && push.remote
-                ? `PUSH → ${push.remote}`
-                : "PUSH"}
+                ? t("git.push.buttonTo", { remote: push.remote })
+                : t("git.push.button")}
           </button>
         </div>
         {push && !push.ok && push.reason && (
@@ -1322,7 +1412,7 @@ export function GitTab({
                     className={styles.ctrlBtn}
                     data-push-candidate={c}
                     disabled={writesLocked}
-                    title={`Resolve the push target against ${c}`}
+                    title={t("git.push.candidateTitle", { remote: c })}
                     onClick={() => setRemoteChoice(c)}
                   >
                     {c}
@@ -1334,7 +1424,7 @@ export function GitTab({
         )}
         {push?.ok && push.set_upstream && (
           <div className={styles.footNote}>
-            First push — this sets the upstream to {push.target}.
+            {t("git.push.setsUpstream", { target: push.target ?? "" })}
           </div>
         )}
       </div>
@@ -1350,23 +1440,23 @@ export function GitTab({
           onClose={() => setMenuOpen(null)}
           onSwitch={(b) => {
             setMenuOpen(null);
-            void run("switch", () => api.gitSwitch(root, b, false, undefined, status.dirty_fp), (r: { branch?: string }) =>
-              `Switched to ${r.branch ?? b}.`,
-            );
+            void run("switch", () => api.gitSwitch(root, b, false, undefined, status.dirty_fp), (r: { branch?: string }) => [
+              keep("git.notice.switched", { branch: r.branch ?? b }),
+            ]);
           }}
           onCreate={(b, from) => {
             setMenuOpen(null);
             void run(
               "switch",
               () => api.gitSwitch(root, b, true, from, status?.dirty_fp),
-              () => `Created and switched to ${b}.`,
+              () => [keep("git.notice.created", { branch: b })],
             );
           }}
           onDelete={(b) => {
             setMenuOpen(null);
-            void run("branch-delete", () => api.gitBranchDelete(root, b), () =>
-              `Deleted branch ${b}.`,
-            );
+            void run("branch-delete", () => api.gitBranchDelete(root, b), () => [
+              keep("git.notice.deleted", { branch: b }),
+            ]);
           }}
         />
       )}
@@ -1385,95 +1475,108 @@ export function GitTab({
 
       {confirm?.kind === "discard" && (
         <ConfirmDialog
-          label="Discard changes"
+          label={t("git.confirm.discardLabel")}
           // Not "cannot be undone" any more: the bytes being replaced are written to git's object
           // database first and their id comes back with the response, so a late edit is
           // recoverable. Saying otherwise would be scarier than the truth AND less useful — the
           // operator needs to know the id exists to be able to use it.
-          tag="Discard // Recoverable by object id"
-          goLabel="Discard"
+          tag={t("git.confirm.discardTag")}
+          goLabel={t("git.confirm.discardGo")}
           danger
           dataName="discard"
           returnFocusTo={confirm.trigger}
           onCancel={() => setConfirmState(null)}
           onConfirm={() => doDiscard(confirm.paths, confirm.expect)}
         >
-          Throw away {confirm.paths.length} uncommitted change
-          {confirm.paths.length === 1 ? "" : "s"} in <strong>{repoName ?? "this repository"}</strong>
-          {status.branch ? ` on ${status.branch}` : ""}, docked into session <code>{sessionKey}</code>.
-          {confirm.paths.length === 1 ? ` The file is ${confirm.paths[0]}.` : ""} git has no copy of
-          this work — it is gone.
+          {rich(
+            status.branch
+              ? t("git.confirm.discardBody", protect({
+                  count: confirm.paths.length,
+                  n: String(confirm.paths.length),
+                  branch: status.branch,
+                  repo: "",
+                  session: "",
+                }))
+              : t("git.confirm.discardBodyNoBranch", protect({
+                  count: confirm.paths.length,
+                  n: String(confirm.paths.length),
+                  repo: "",
+                  session: "",
+                })),
+            [
+              () => <strong>{repoName ?? t("git.confirm.thisRepository")}</strong>,
+              () => <code>{sessionKey}</code>,
+            ],
+          )}
+          {confirm.paths.length === 1 ? ` ${t("git.confirm.discardFile", { path: confirm.paths[0] })}` : ""}{" "}
+          {t("git.confirm.discardGone")}
         </ConfirmDialog>
       )}
       {confirm?.kind === "revert" && (
         <ConfirmDialog
-          label="Revert file"
-          tag="Revert // To the last commit"
-          goLabel="Revert file"
+          label={t("git.confirm.revertLabel")}
+          tag={t("git.confirm.revertTag")}
+          goLabel={t("git.confirm.revertGo")}
           danger
           dataName="revert"
           returnFocusTo={confirm.trigger}
           onCancel={() => setConfirmState(null)}
           onConfirm={() => doRevert(confirm.paths, confirm.expect, confirm.head)}
         >
-          Put <strong>{confirm.paths.join(", ")}</strong> back to the last commit (
-          <code>{confirm.head.slice(0, 7)}</code>) in <strong>{repoName ?? "this repository"}</strong>
-          , docked into session <code>{sessionKey}</code> — both the staged and the unstaged change.
-          Every replaced version is kept as a git object and listed after.
+          {rich(t("git.confirm.revertBody", protect({ paths: "", head: "", repo: "", session: "" })), [
+            () => <strong>{confirm.paths.join(", ")}</strong>,
+            () => <code>{confirm.head.slice(0, 7)}</code>,
+            () => <strong>{repoName ?? t("git.confirm.thisRepository")}</strong>,
+            () => <code>{sessionKey}</code>,
+          ])}
         </ConfirmDialog>
       )}
       {confirm?.kind === "revert-commit" && (
         <ConfirmDialog
-          label="Revert commit"
-          tag="Revert // New commit"
-          goLabel="Revert"
+          label={t("git.confirm.revertCommitLabel")}
+          tag={t("git.confirm.revertCommitTag")}
+          goLabel={t("git.confirm.revertCommitGo")}
           dataName="revert-commit"
           returnFocusTo={confirm.trigger}
           onCancel={() => setConfirmState(null)}
           onConfirm={() => doRevertCommit(confirm.commit, confirm.head, confirm.branch)}
         >
-          Create a <strong>new commit</strong> on <code>{confirm.branch}</code> that undoes{" "}
-          <code>{confirm.commit.short}</code> “{confirm.commit.subject}”. History is not rewritten
-          and nothing is pushed.
+          {rich(t("git.confirm.revertCommitBody", protect({ branch: "", short: "", subject: "" })), [
+            (s) => <strong>{s}</strong>,
+            () => <code>{confirm.branch}</code>,
+            () => <code>{confirm.commit.short}</code>,
+            () => confirm.commit.subject,
+          ])}
         </ConfirmDialog>
       )}
       {confirm?.kind === "unsettled-commit" && (
         <ConfirmDialog
-          label="Commit staged reversals"
-          tag="Commit // Undoes part of the last commit"
-          goLabel="Commit anyway"
+          label={t("git.confirm.unsettledLabel")}
+          tag={t("git.confirm.unsettledTag")}
+          goLabel={t("git.confirm.commitAnyway")}
           dataName="unsettled"
           returnFocusTo={confirm.trigger}
           onCancel={() => setConfirmState(null)}
           onConfirm={() => doCommitStaged(confirm.message, confirm.stagedFp)}
         >
-          The staged {confirm.paths.length === 1 ? "version" : "versions"} of{" "}
-          <strong>{confirm.paths.join(", ")}</strong>{" "}
-          {confirm.paths.length === 1 ? "is the one" : "are the ones"} from before the last commit, so
-          committing the index now records {confirm.paths.length === 1 ? "its" : "their"} reversal. If that is not what
-          you meant, cancel and use SETTLE instead.
+          {rich(t("git.confirm.unsettledBody", protect({ count: confirm.paths.length, paths: "" })), [
+            () => <strong>{confirm.paths.join(", ")}</strong>,
+          ])}
         </ConfirmDialog>
       )}
       {confirm?.kind === "unknown-pending-commit" && (
         <ConfirmDialog
-          label="Commit with the index state unknown"
-          tag="Commit // Index state not checked"
-          goLabel="Commit anyway"
+          label={t("git.confirm.unknownLabel")}
+          tag={t("git.confirm.unknownTag")}
+          goLabel={t("git.confirm.commitAnyway")}
           dataName="unsettled-unknown"
           returnFocusTo={confirm.trigger}
           onCancel={() => setConfirmState(null)}
           onConfirm={() => doCommitStaged(confirm.message, confirm.stagedFp)}
         >
-          The panel could not check whether the last commit
-          {head ? (
-            <>
-              {" "}
-              (<code>{head.slice(0, 7)}</code>)
-            </>
-          ) : null}{" "}
-          is fully settled in the index, so it cannot tell whether committing the staged changes now
-          would record a reversal of part of it. Cancel to let the next refresh check again, or
-          commit anyway.
+          {head
+            ? rich(t("git.confirm.unknownBody", protect({ head: "" })), [() => <code>{head.slice(0, 7)}</code>])
+            : t("git.confirm.unknownBodyNoHead")}
         </ConfirmDialog>
       )}
     </>

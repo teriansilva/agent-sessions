@@ -1,18 +1,26 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Download, RotateCw } from "lucide-react";
+import { useBrand } from "../../app/brand";
 import { api, ApiError, FILE_BLOB_CAP, filesRawUrl, isApiTunneled } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   BUSY_TRIES,
   REACHABLE_RETRIES,
   busyDelayMs,
   fmtBytes,
   fmtDuration,
+  mediaKindLabel,
   phaseForProbe,
   subtype,
   type MediaKind,
   type Phase,
 } from "./mediaPreviewLogic";
 import styles from "./mediaPreview.module.css";
+
+/** The viewer's phase, with its own refusals kept as catalog messages. */
+type ViewPhase = Exclude<Phase, { k: "unavailable" }> | { k: "unavailable"; message: Said };
 
 /** A Download for any binary: a plain link on a direct connection (any size); through the tunnel
  *  as a blob in app mode, up to `FILE_BLOB_CAP`. */
@@ -27,12 +35,14 @@ export function DownloadButton({
   size: number;
   tunneled?: boolean;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Said | null>(null);
   if (!tunneled) {
     return (
       <a className={styles.btn} href={filesRawUrl(path, true)} download={name} data-media-download="">
-        <Download size={14} aria-hidden="true" /> Download
+        <Download size={14} aria-hidden="true" /> {t("files.media.download")}
       </a>
     );
   }
@@ -51,7 +61,7 @@ export function DownloadButton({
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
     } catch (e) {
-      setFailed(e instanceof ApiError ? e.message : "The download did not finish through Home Free.");
+      setFailed(e instanceof ApiError ? e.message : keep("files.media.downloadFailed"));
     } finally {
       setBusy(false);
     }
@@ -65,16 +75,20 @@ export function DownloadButton({
         aria-disabled={over || busy}
         title={
           over
-            ? `Over Home Free, downloads come through the tunnel up to ${fmtBytes(FILE_BLOB_CAP)}. Open BattleLab on the box's own address to download this file.`
+            ? t("files.media.downloadOverTitle", { cap: fmtBytes(FILE_BLOB_CAP), product: brand.name })
             : undefined
         }
         onClick={() => void run()}
         data-media-download=""
       >
         <Download size={14} aria-hidden="true" />{" "}
-        {over ? `Download (over ${fmtBytes(FILE_BLOB_CAP)})` : busy ? "Downloading…" : "Download"}
+        {over
+          ? t("files.media.downloadOver", { cap: fmtBytes(FILE_BLOB_CAP) })
+          : busy
+            ? t("files.media.downloading")
+            : t("files.media.download")}
       </button>
-      {failed && <span className={styles.tag}>{failed}</span>}
+      {failed && <span className={styles.tag}>{said(t, failed)}</span>}
     </>
   );
 }
@@ -99,9 +113,11 @@ export function MediaPreview({
   mime?: string;
   kind: MediaKind;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const [tunneled] = useState(isApiTunneled);
   const [attempt, setAttempt] = useState(0);
-  const [phase, setPhase] = useState<Phase>(() =>
+  const [phase, setPhase] = useState<ViewPhase>(() =>
     tunneled ? (size > FILE_BLOB_CAP ? { k: "toolarge" } : { k: "loading" }) : { k: "ready" },
   );
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
@@ -194,12 +210,12 @@ export function MediaPreview({
       } else setPhase(phaseForProbe(probe, triesRef.current));
     } catch {
       if (!ctl.signal.aborted)
-        setPhase({ k: "unavailable", message: "The file could not be reached." });
+        setPhase({ k: "unavailable", message: keep("files.media.unreachable") });
     }
   }
 
   const src = tunneled ? blobUrl : filesRawUrl(path, false, attempt);
-  const label = kind.toUpperCase();
+  const label = mediaKindLabel(t, kind);
   const sub = subtype(mime);
   const tagFacts = [sub, facts, fmtBytes(size)].filter(Boolean).join(" · ");
   const note = (tag: string, body: string, actions?: ReactNode, bad = false) => (
@@ -217,44 +233,52 @@ export function MediaPreview({
   if (phase.k === "loading") {
     stage = (
       <div className={styles.note} role="status">
-        <span className={styles.tag}>Viewer // Home Free // Loading</span>
-        <span>Bringing {name} through the tunnel…</span>
+        <span className={styles.tag}>{t("files.media.loadingTag")}</span>
+        <span>{t("files.media.loading", { name })}</span>
       </div>
     );
   } else if (phase.k === "busy") {
     const auto = phase.tries < BUSY_TRIES;
     stage = note(
-      `Viewer // Busy`,
+      t("files.media.busyTag"),
       auto
-        ? `BattleLab is already streaming as many files as it allows. Trying again in ${Math.round(busyDelayMs(phase.waitS, phase.tries) / 1000)} s.`
-        : "BattleLab is still streaming as many files as it allows. Try again when one finishes.",
+        ? t("files.media.busyAuto", {
+            product: brand.name,
+            s: String(Math.round(busyDelayMs(phase.waitS, phase.tries) / 1000)),
+          })
+        : t("files.media.busyManual", { product: brand.name }),
       <button type="button" className={styles.btn} onClick={retryNow} data-media-retry="">
-        <RotateCw size={14} aria-hidden="true" /> Retry now
+        <RotateCw size={14} aria-hidden="true" /> {t("files.media.retryNow")}
       </button>,
       true,
     );
   } else if (phase.k === "cantplay") {
     stage = note(
-      "Viewer // Can't play here",
-      `${name} is ${mime ?? "this type"}, but this browser could not decode it. The file is fine; download it to open it elsewhere.`,
+      t("files.media.cantPlayTag"),
+      mime != null ? t("files.media.cantPlay", { name, mime }) : t("files.media.cantPlayNoMime", { name }),
       null,
       true,
     );
   } else if (phase.k === "unavailable") {
-    stage = note("Viewer // Unavailable", phase.message, null, true);
+    stage = note(t("files.media.unavailableTag"), said(t, phase.message), null, true);
   } else if (phase.k === "toolarge") {
     stage = note(
-      "Viewer // Home Free // Too large to preview",
-      `${name} is ${fmtBytes(size)}. Over Home Free, previews and downloads come through the tunnel up to ${fmtBytes(FILE_BLOB_CAP)}. Open BattleLab on the box's own address to play or download it.`,
+      t("files.media.tooLargeTag"),
+      t("files.media.tooLarge", {
+        name,
+        size: fmtBytes(size),
+        cap: fmtBytes(FILE_BLOB_CAP),
+        product: brand.name,
+      }),
       null,
       true,
     );
   } else if (phase.k === "timedout") {
     stage = note(
-      "Viewer // Home Free // Timed out",
-      `${name} did not come through the tunnel in time. Try again, or open BattleLab on the box's own address to stream it.`,
+      t("files.media.timedOutTag"),
+      t("files.media.timedOut", { name, product: brand.name }),
       <button type="button" className={styles.btn} onClick={retryNow} data-media-retry="">
-        <RotateCw size={14} aria-hidden="true" /> Retry
+        <RotateCw size={14} aria-hidden="true" /> {t("files.media.retry")}
       </button>,
       true,
     );
@@ -316,11 +340,11 @@ export function MediaPreview({
     <div className={styles.media} data-media-preview={kind} data-media-phase={phase.k}>
       <div className={styles.strip}>
         <span className={styles.tag}>
-          Viewer // <b>{label}</b> // {tagFacts}
+          {rich(t("files.media.strip", protect({ kind: label, facts: tagFacts })), [() => <b>{label}</b>])}
         </span>
         <span className={styles.spacer} />
         {kind === "image" && playing && (
-          <span className={styles.seg} role="group" aria-label="Zoom">
+          <span className={styles.seg} role="group" aria-label={t("files.media.zoom")}>
             <button
               type="button"
               className={styles.btn}
@@ -328,7 +352,7 @@ export function MediaPreview({
               onClick={() => setFit(true)}
               data-media-fit=""
             >
-              Fit
+              {t("files.media.fit")}
             </button>
             <button
               type="button"
@@ -337,7 +361,7 @@ export function MediaPreview({
               onClick={() => setFit(false)}
               data-media-actual=""
             >
-              1:1
+              {t("files.media.actual")}
             </button>
           </span>
         )}
@@ -364,13 +388,16 @@ export function NotPreviewable({
   size: number;
   mime?: string;
 }) {
+  const t = useT();
   return (
     <div className={styles.media} data-media-preview="none">
       <div className={styles.stage}>
         <div className={styles.note}>
-          <span className={styles.tag}>Viewer // Not previewable</span>
+          <span className={styles.tag}>{t("files.media.notPreviewableTag")}</span>
           <span>
-            {`${name} is ${mime ?? "binary"} (${fmtBytes(size)}) — not a type this browser can show. Download it to open it elsewhere.`}
+            {mime != null
+              ? t("files.media.notPreviewable", { name, mime, size: fmtBytes(size) })
+              : t("files.media.notPreviewableBinary", { name, size: fmtBytes(size) })}
           </span>
           <div className={styles.row}>
             <DownloadButton path={path} name={name} size={size} />

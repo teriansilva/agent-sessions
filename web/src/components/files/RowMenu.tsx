@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { CornerDownLeft, Minus, Plus, RotateCcw, Undo2, type LucideIcon } from "lucide-react";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./filePanel.module.css";
 
 export type RowOp = "stage" | "unstage" | "revert" | "discard" | "send";
 
-const ITEMS: Record<RowOp, { label: string; Icon: LucideIcon; bad?: boolean }> = {
-  stage: { label: "Stage", Icon: Plus },
-  unstage: { label: "Unstage", Icon: Minus },
-  revert: { label: "Revert to last commit…", Icon: Undo2, bad: true },
-  discard: { label: "Discard changes…", Icon: RotateCcw, bad: true },
-  send: { label: "Add to message", Icon: CornerDownLeft },
+type Translate = (id: string, values?: Record<string, unknown>) => string;
+
+/** `label` is read when the menu renders, in the language active then. */
+const ITEMS: Record<RowOp, { label: (t: Translate) => string; Icon: LucideIcon; bad?: boolean }> = {
+  stage: { label: (t) => t("files.rowMenu.stage"), Icon: Plus },
+  unstage: { label: (t) => t("files.rowMenu.unstage"), Icon: Minus },
+  revert: { label: (t) => t("files.rowMenu.revert"), Icon: Undo2, bad: true },
+  discard: { label: (t) => t("files.rowMenu.discard"), Icon: RotateCcw, bad: true },
+  send: { label: (t) => t("files.rowMenu.send"), Icon: CornerDownLeft },
 };
 
 /** Heights on a coarse pointer, used only to decide whether the menu opens below its trigger or
@@ -48,6 +52,7 @@ export function RowMenu({
   onPick: (op: RowOp) => void;
   onClose: () => void;
 }) {
+  const t = useT();
   const menuRef = useRef<HTMLDivElement>(null);
   const name = path.split("/").pop() || path;
   const width = Math.min(260, window.innerWidth - 16);
@@ -102,14 +107,14 @@ export function RowMenu({
       <button
         type="button"
         className={styles.menuScrim}
-        aria-label={`Close the actions for ${name}`}
+        aria-label={t("files.rowMenu.close", { name })}
         onClick={close}
       />
       <div
         ref={menuRef}
         className={`${styles.headMenu} ${styles.aboveSheet}`}
         role="menu"
-        aria-label={`Actions for ${path}`}
+        aria-label={t("files.rowMenu.label", { path })}
         data-row-menu={path}
         style={{ top: pos.top, left: pos.left, width: pos.width }}
       >
@@ -133,7 +138,7 @@ export function RowMenu({
               }}
             >
               <Icon size={13} aria-hidden="true" />
-              <span className={styles.menuItemText}>{label}</span>
+              <span className={styles.menuItemText}>{label(t)}</span>
             </button>
           );
         })}

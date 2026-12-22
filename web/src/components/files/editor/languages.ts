@@ -1,4 +1,5 @@
 import type { Extension } from "@codemirror/state";
+import { t } from "../../../lib/i18n/runtime";
 
 /** Syntax support by file extension (#950) — ONE map, each language its own lazy chunk.
  *
@@ -74,5 +75,6 @@ export function languageFor(path: string): Language | null {
 }
 
 export function languageLabel(path: string): string {
-  return languageFor(path)?.label ?? "Plain text";
+  // The language names are names; only the fallback is copy.
+  return languageFor(path)?.label ?? t("files.editor.plainText");
 }

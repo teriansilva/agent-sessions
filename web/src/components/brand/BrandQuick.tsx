@@ -8,7 +8,7 @@
  *  own (`brandForm`). A managed pack is read-only: the views show what it sets, and nothing saves. */
 import { Lock, Upload } from "lucide-react";
 import { withSubject } from "../../lib/fieldSentence";
-import { rich } from "../../lib/i18n/rich";
+import { protect, rich } from "../../lib/i18n/rich";
 import { useT } from "../../lib/i18n/useT";
 import { BUILTIN_NAME, ROLE_LABEL, kb } from "./brandForm";
 import s from "./BrandQuick.module.css";
@@ -167,7 +167,7 @@ export function BrandReadOnly({ d }: { d: BrandDraft }) {
     <div className={s.form} data-testid="brand-quick-managed">
       <p className={s.lockline}>
         <Lock size={14} aria-hidden="true" />
-        <span>{rich(t("brand.quick.managed", { pack: editor.pack_id }), [(x) => <b>{x}</b>])}</span>
+        <span>{rich(t("brand.quick.managed", protect({ pack: editor.pack_id })), [(x) => <b>{x}</b>])}</span>
       </p>
       <dl className={s.ro}>
         <dt>Name</dt>

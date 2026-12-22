@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUp, Home, RefreshCw, X } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { FileCapabilities, GitEntry, GitStatus } from "../../types/api";
 import { FileTree } from "./FileTree";
 import { GitTab } from "./GitTab";
@@ -77,6 +79,7 @@ export function FilePanel({
    *  place). */
   persistOpen?: boolean;
 }) {
+  const t = useT();
   // Lazy initializer, not a ref read during render: seed the root from the persisted state once.
   const [root, setRoot] = useState<string>(
     () => loadPanelState(sessionKey)?.root || cwd,
@@ -124,10 +127,11 @@ export function FilePanel({
     root: string;
     tick: number;
     status: GitStatus | null;
-    error: string | null;
+    error: Said | null;
   }>({ root: "", tick: -1, status: null, error: null });
   const [tick, setTick] = useState(0);
-  const [caps, setCaps] = useState<FileCapabilities | null>(null);
+  // The service's own answer, or `unreachable` when there was none to read.
+  const [caps, setCaps] = useState<FileCapabilities | "unreachable" | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
 
@@ -151,13 +155,13 @@ export function FilePanel({
         // has to be shown like any other.
         uploads.refuse(
           e instanceof Error && e.message
-            ? `That folder could not be read: ${e.message}`
-            : "That folder could not be read.",
+            ? keep("files.panel.folderUnreadableWhy", { reason: e.message })
+            : keep("files.panel.folderUnreadable"),
         );
         return;
       }
       if (picked.length) await uploads.start(dir, picked);
-      else uploads.refuse("Nothing in that drop could be read.");
+      else uploads.refuse(keep("files.panel.dropUnreadable"));
     },
     [uploads],
   );
@@ -202,7 +206,7 @@ export function FilePanel({
       .catch(
         () =>
           live &&
-          setCaps({ ok: false, reason: "Could not reach the file service." }),
+          setCaps("unreachable"),
       );
     return () => {
       live = false;
@@ -345,7 +349,7 @@ export function FilePanel({
           error:
             e instanceof ApiError
               ? e.message
-              : "Could not read the repository.",
+              : keep("files.panel.gitFailed"),
         });
       });
     return () => {
@@ -358,7 +362,8 @@ export function FilePanel({
   // repository — so it is withheld entirely rather than rendered until it is replaced.
   const gitFresh = gitRes.root === root;
   const git = gitFresh ? gitRes.status : null;
-  const gitError = gitFresh ? gitRes.error : null;
+  const gitError = gitFresh && gitRes.error !== null ? said(t, gitRes.error) : null;
+  const capsOff = caps === "unreachable" || (caps !== null && !caps.ok);
   const gitLoading = !gitFresh || gitRes.tick !== tick;
 
   const goUp = useCallback(() => {
@@ -435,7 +440,7 @@ export function FilePanel({
   const inner = (
     <>
       <div className={styles.head}>
-        <span className={`hud-tag ${styles.headLabel}`}>FILES //</span>
+        <span className={`hud-tag ${styles.headLabel}`}>{t("files.panel.head")}</span>
         <span className={styles.headName} title={root}>
           {root.split("/").filter(Boolean).slice(-2).join("/") || root}
         </span>
@@ -444,13 +449,13 @@ export function FilePanel({
           type="button"
           className={styles.shellBtn}
           onClick={close}
-          aria-label="Close the file panel"
+          aria-label={t("files.panel.close")}
         >
           <X size={16} aria-hidden="true" />
         </button>
       </div>
 
-      <div className={styles.tabs} role="tablist" aria-label="File panel tabs">
+      <div className={styles.tabs} role="tablist" aria-label={t("files.panel.tabs")}>
         <button
           type="button"
           role="tab"
@@ -458,7 +463,7 @@ export function FilePanel({
           className={styles.tab}
           onClick={() => setTab("files")}
         >
-          Files
+          {t("files.panel.tabFiles")}
         </button>
         <button
           type="button"
@@ -467,7 +472,7 @@ export function FilePanel({
           className={styles.tab}
           onClick={() => setTab("git")}
         >
-          Git
+          {t("files.panel.tabGit")}
           {git?.repo && git.entries.length > 0 && (
             <span className={styles.tabBadge}>{git.entries.length}</span>
           )}
@@ -479,7 +484,7 @@ export function FilePanel({
           className={styles.tab}
           onClick={() => setTab("artifacts")}
         >
-          Artifacts
+          {t("files.panel.tabArtifacts")}
           {artifactCount !== null && artifactCount > 0 && (
             <span className={styles.tabBadge}>{artifactCount}</span>
           )}
@@ -493,11 +498,11 @@ export function FilePanel({
           className={styles.shellBtn}
           onClick={goUp}
           disabled={!canGoUp}
-          aria-label="Go to the parent folder"
+          aria-label={t("files.panel.up")}
           title={
             canGoUp
-              ? "Go to the parent folder"
-              : "This is the top of the browsable root"
+              ? t("files.panel.up")
+              : t("files.panel.upTop")
           }
         >
           <ArrowUp size={14} aria-hidden="true" />
@@ -505,7 +510,7 @@ export function FilePanel({
         {/* Real ancestor segments, each re-rooting to that directory. The previous single button
             just duplicated the reset beside it and offered no way to land on an intermediate
             folder. Bounded by the listing's own `root`, so it never offers a step outside it. */}
-        <nav className={styles.crumbs2} aria-label="Folder path">
+        <nav className={styles.crumbs2} aria-label={t("files.panel.crumbs")}>
           {crumbs.map((c, i) => (
             <span key={c.path} className={styles.crumbItem}>
               {i > 0 && (
@@ -529,7 +534,7 @@ export function FilePanel({
           type="button"
           className={styles.shellBtn}
           onClick={() => setRoot(cwd)}
-          aria-label="Reset to the session folder"
+          aria-label={t("files.panel.home")}
         >
           <Home size={14} aria-hidden="true" />
         </button>
@@ -537,14 +542,14 @@ export function FilePanel({
           type="button"
           className={styles.shellBtn}
           onClick={() => setTick((n) => n + 1)}
-          aria-label="Refresh"
+          aria-label={t("files.panel.refresh")}
         >
           <RefreshCw size={14} aria-hidden="true" />
         </button>
         {/* Only on the FILES tab: uploading targets the browsed directory, and the GIT tab is
             not browsing one. */}
         {tab === "files" && (
-          <UploadControl disabled={uploads.busy || Boolean(caps && !caps.ok)} onFiles={startPicked} />
+          <UploadControl disabled={uploads.busy || capsOff} onFiles={startPicked} />
         )}
         </div>
       )}
@@ -553,10 +558,10 @@ export function FilePanel({
         // Artifacts are the server's copies, not the workspace: the tab works even where the
         // file browser is unavailable (#1932 P2).
         <ArtifactsTab sessionKey={sessionKey} cwd={cwd} />
-      ) : caps && !caps.ok ? (
+      ) : capsOff ? (
         <div className={`${styles.fileState} ${styles.fileStateBad}`} role="alert">
-          <span className={styles.fileStateTag}>Files // Unavailable</span>
-          {caps.reason}
+          <span className={styles.fileStateTag}>{t("files.panel.unavailableTag")}</span>
+          {caps === "unreachable" ? t("files.panel.unreachable") : caps?.reason}
         </div>
       ) : tab === "git" ? (
         <GitTab
@@ -609,12 +614,12 @@ export function FilePanel({
       {tab !== "artifacts" && (
         <div className={styles.foot}>
         <span className="hud-tag">
-          {root === cwd ? "ROOT // SESSION CWD" : "ROOT // CUSTOM"}
+          {root === cwd ? t("files.panel.rootSession") : t("files.panel.rootCustom")}
         </span>
         {/* `READ ONLY` became a lie the moment upload (#807) and the git writes (#806) shipped,
             and `EDIT` left this list when the viewer became an editor (#950). What remains is
             still worth saying out loud. */}
-        <span className="hud-tag">NO MOVE / RENAME / DELETE</span>
+        <span className="hud-tag">{t("files.panel.noMove")}</span>
         </div>
       )}
     </>
@@ -628,7 +633,7 @@ export function FilePanel({
       <button
         type="button"
         className={contained ? `${styles.sheetScrim} ${styles.sheetInHost}` : styles.sheetScrim}
-        aria-label="Dismiss the file panel"
+        aria-label={t("files.panel.dismiss")}
         onClick={close}
       />
     );
@@ -638,7 +643,7 @@ export function FilePanel({
         className={contained ? `${styles.sheet} ${styles.sheetInHost}` : styles.sheet}
         role="dialog"
         aria-modal="true"
-        aria-label="Files"
+        aria-label={t("files.panel.label")}
         data-file-panel="sheet"
       >
         <div className={styles.grabber} aria-hidden="true" />
@@ -683,7 +688,7 @@ export function FilePanel({
         className={styles.gutter}
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize the file panel"
+        aria-label={t("files.panel.resize")}
         aria-valuenow={w}
         aria-valuemin={MIN_W}
         aria-valuemax={maxPanelW(paneWidth)}
@@ -703,7 +708,7 @@ export function FilePanel({
         className={styles.dock}
         style={{ width: w }}
         data-file-panel="dock"
-        aria-label="Files"
+        aria-label={t("files.panel.label")}
       >
         {inner}
       </aside>

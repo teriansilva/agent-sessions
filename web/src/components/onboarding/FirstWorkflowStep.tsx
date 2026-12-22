@@ -22,7 +22,7 @@ import { ArrowLeft, RefreshCw } from "lucide-react";
 import { useBrand } from "../../app/brand";
 import { useConfig, useConfigRefresh } from "../../app/config";
 import { ApiError, api } from "../../lib/api";
-import { rich } from "../../lib/i18n/rich";
+import { protect, rich } from "../../lib/i18n/rich";
 import { useT } from "../../lib/i18n/useT";
 import type { Workflow, WorkflowDefinitions, WorkflowNeed } from "../../types/workflows";
 import { FolderPickerModal } from "../FolderPickerModal";
@@ -84,7 +84,7 @@ function Needs({
           {n.code === "project_root" ? (
             <span>
               {rich(
-                t("onboarding.workflow.rootNeed", { product: product.name, folder: DEFAULT_PROJECTS_FOLDER }),
+                t("onboarding.workflow.rootNeed", protect({ product: product.name, folder: DEFAULT_PROJECTS_FOLDER })),
                 [(s) => <code>{s}</code>],
               )}
             </span>

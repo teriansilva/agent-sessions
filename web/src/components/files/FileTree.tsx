@@ -7,6 +7,8 @@ import {
   Link2,
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { FileEntry, FileListing, GitEntry } from "../../types/api";
 import { SendPath } from "./SendPath";
 import styles from "./filePanel.module.css";
@@ -16,8 +18,8 @@ import styles from "./filePanel.module.css";
 type DirState =
   | { kind: "loading" }
   | { kind: "ok"; listing: FileListing }
-  | { kind: "stale"; listing: FileListing; message: string }
-  | { kind: "error"; message: string };
+  | { kind: "stale"; listing: FileListing; message: Said }
+  | { kind: "error"; message: Said };
 
 type Row =
   | { kind: "entry"; entry: FileEntry; depth: number }
@@ -58,6 +60,7 @@ export function FileTree({
   onDropFiles?: (dir: string, dt: DataTransfer) => void;
   refreshTick: number;
 }) {
+  const t = useT();
   // Seeded with the root already loading, so `load` never has to set state synchronously.
   const [dirs, setDirs] = useState<Record<string, DirState>>(() => ({
     [root]: { kind: "loading" },
@@ -92,7 +95,7 @@ export function FileTree({
       .catch((e: unknown) => {
         if (!alive.current) return;
         const message =
-          e instanceof ApiError ? e.message : "Could not read this folder.";
+          e instanceof ApiError ? e.message : keep("files.tree.readFailed");
         setDirs((prev) => {
           const was = prev[path];
           const keep =
@@ -276,8 +279,8 @@ export function FileTree({
         rootState.kind !== "error" &&
         rows.length === 0 && (
           <div className={styles.fileState}>
-            <span className={styles.fileStateTag}>Files // Empty folder</span>
-            This folder has nothing in it. Not a loading state, not an error.
+            <span className={styles.fileStateTag}>{t("files.tree.emptyTag")}</span>
+            {t("files.tree.empty")}
           </div>
         )}
 
@@ -306,15 +309,15 @@ export function FileTree({
                 role="alert"
                 style={{ paddingLeft: pad }}
               >
-                <span className={styles.fileStateTag}>Files // Unavailable</span>
-                {row.state.message}
+                <span className={styles.fileStateTag}>{t("files.tree.unavailableTag")}</span>
+                {said(t, row.state.message)}
                 <div>
                   <button
                     type="button"
                     className={styles.fileRetry}
                     onClick={() => load(row.dir)}
                   >
-                    Retry
+                    {t("files.tree.retry")}
                   </button>
                 </div>
               </div>
@@ -328,8 +331,8 @@ export function FileTree({
                 role="status"
                 style={{ paddingLeft: pad }}
               >
-                <span className={styles.fileStateTag}>Files // Refresh failed</span>
-                {row.state.message} Showing the last good listing.
+                <span className={styles.fileStateTag}>{t("files.tree.staleTag")}</span>
+                {t("files.tree.stale", { message: said(t, row.state.message) })}
               </div>
             );
           }
@@ -342,19 +345,19 @@ export function FileTree({
             >
               {!listing.complete && (
                 <>
-                  <span className={styles.fileStateTag}>Files // Truncated</span>
-                  This folder has more entries than the panel scans. Showing the
-                  first {listing.entries.length}.
+                  <span className={styles.fileStateTag}>{t("files.tree.truncatedTag")}</span>
+                  {t("files.tree.truncated", { n: String(listing.entries.length) })}
                 </>
               )}
               {(listing.unencodable ?? 0) > 0 && (
                 <>
                   <span className={styles.fileStateTag}>
-                    Files // Undisplayable names
+                    {t("files.tree.unencodableTag")}
                   </span>
-                  {listing.unencodable} entr
-                  {listing.unencodable === 1 ? "y is" : "ies are"} hidden: the
-                  filename is not valid UTF-8, so it cannot be shown safely.
+                  {t("files.tree.unencodable", {
+                    count: listing.unencodable,
+                    n: String(listing.unencodable),
+                  })}
                 </>
               )}
             </div>
@@ -393,11 +396,11 @@ export function FileTree({
               aria-disabled={isLink || undefined}
               title={
                 isLink
-                  ? `Symlink → ${
-                      entry.link_unencodable_target
-                        ? "(target name is not valid UTF-8)"
-                        : (entry.link_target ?? "?")
-                    } (not followed)`
+                  ? t("files.tree.symlink", {
+                      target: entry.link_unencodable_target
+                        ? t("files.tree.symlinkUnencodable")
+                        : (entry.link_target ?? "?"),
+                    })
                   : entry.path
               }
               onKeyDown={(e) => onRowKey(e, entry)}
@@ -435,8 +438,8 @@ export function FileTree({
               {gitByPath.has(entry.path) && (
                 <span
                   className={styles.gitLetter}
-                  title={`git: ${gitByPath.get(entry.path)}`}
-                  aria-label={`git status ${gitByPath.get(entry.path)}`}
+                  title={t("files.tree.gitTitle", { status: gitByPath.get(entry.path) })}
+                  aria-label={t("files.tree.gitLabel", { status: gitByPath.get(entry.path) })}
                 >
                   {gitByPath.get(entry.path)}
                 </span>
@@ -445,7 +448,7 @@ export function FileTree({
                 <span className={styles.rowNote}>
                   →{" "}
                   {entry.link_unencodable_target
-                    ? "(undisplayable)"
+                    ? t("files.tree.undisplayable")
                     : (entry.link_target ?? "?")}
                 </span>
               )}

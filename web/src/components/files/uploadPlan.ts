@@ -8,6 +8,10 @@
  *  legibly* — with the limit named — instead of streaming for a minute and then dying.
  */
 
+// The reasons and the refusal are plain strings in the active language, read when the drop is
+// planned: the plan is checked (and its rows shown) as text.
+import { t } from "../../lib/i18n/runtime";
+
 /** Kept in step with `filewrite.py`. A mismatch shows up as a server refusal the UI did not
  *  predict, which is safe but rude — so the numbers are stated on each side rather than guessed. */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -60,16 +64,16 @@ function hasControlChar(s: string): boolean {
  *  the two ever disagree the server wins and the row shows what it said.
  */
 export function relpathReason(relpath: string): string | null {
-  if (!relpath) return "empty path";
-  if (relpath.startsWith("/") || relpath.startsWith("\\")) return "absolute path";
-  if (hasControlChar(relpath)) return "control characters in the name";
+  if (!relpath) return t("files.plan.empty");
+  if (relpath.startsWith("/") || relpath.startsWith("\\")) return t("files.plan.absolute");
+  if (hasControlChar(relpath)) return t("files.plan.control");
   const parts = relpath.split("/");
-  if (parts.length > MAX_DEPTH) return `nested deeper than ${MAX_DEPTH} folders`;
+  if (parts.length > MAX_DEPTH) return t("files.plan.tooDeep", { max: String(MAX_DEPTH) });
   for (const p of parts) {
-    if (p === "" || p === "." || p === "..") return "traversal segment in the path";
-    if (p === ".git") return "git metadata — refused";
-    if (p.includes("\\")) return "backslash in a name";
-    if (new TextEncoder().encode(p).length > 255) return "name too long";
+    if (p === "" || p === "." || p === "..") return t("files.plan.traversal");
+    if (p === ".git") return t("files.plan.gitMetadata");
+    if (p.includes("\\")) return t("files.plan.backslash");
+    if (new TextEncoder().encode(p).length > 255) return t("files.plan.nameTooLong");
   }
   return null;
 }
@@ -89,7 +93,7 @@ export function planUpload(files: PlannedFile[]): UploadPlan {
   const seen = new Set<string>();
   for (const f of files) {
     if (seen.has(f.relpath)) {
-      rejected.push({ relpath: f.relpath, reason: "DUPLICATE — appears twice in this drop" });
+      rejected.push({ relpath: f.relpath, reason: t("files.plan.duplicate") });
       continue;
     }
     seen.add(f.relpath);
@@ -99,13 +103,13 @@ export function planUpload(files: PlannedFile[]): UploadPlan {
       continue;
     }
     if (f.size < 0) {
-      rejected.push({ relpath: f.relpath, reason: "UNREADABLE — the browser would not open it" });
+      rejected.push({ relpath: f.relpath, reason: t("files.plan.unreadable") });
       continue;
     }
     if (f.size > MAX_FILE_BYTES) {
       rejected.push({
         relpath: f.relpath,
-        reason: `TOO LARGE — ${mb(f.size)} MB > ${mb(MAX_FILE_BYTES)} MB`,
+        reason: t("files.plan.tooLarge", { mb: String(mb(f.size)), max: String(mb(MAX_FILE_BYTES)) }),
       });
       continue;
     }
@@ -114,11 +118,11 @@ export function planUpload(files: PlannedFile[]): UploadPlan {
   const bytes = kept.reduce((n, f) => n + f.size, 0);
   let refusal: string | null = null;
   if (kept.length > MAX_BATCH_FILES) {
-    refusal = `That is ${kept.length} files — this panel takes at most ${MAX_BATCH_FILES} in one drop.`;
+    refusal = t("files.plan.tooMany", { n: String(kept.length), max: String(MAX_BATCH_FILES) });
   } else if (bytes > MAX_BATCH_BYTES) {
-    refusal = `That drop is ${mb(bytes)} MB — the limit is ${mb(MAX_BATCH_BYTES)} MB.`;
+    refusal = t("files.plan.tooBig", { mb: String(mb(bytes)), max: String(mb(MAX_BATCH_BYTES)) });
   } else if (!kept.length && !rejected.length) {
-    refusal = "Nothing to upload.";
+    refusal = t("files.plan.nothing");
   }
   return { files: kept, rejected, bytes, refusal };
 }

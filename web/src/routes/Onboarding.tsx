@@ -29,7 +29,7 @@ import { useBrand } from "../app/brand";
 import { lazyWithReload } from "../app/lazyWithReload";
 import { Foot, Overlay, Step } from "../components/onboarding/chrome";
 import { useRailFollows } from "../components/onboarding/useRailFollows";
-import { rich } from "../lib/i18n/rich";
+import { protect, rich } from "../lib/i18n/rich";
 import { useT } from "../lib/i18n/useT";
 import { LanguageSelect } from "../components/onboarding/LanguageSelect";
 
@@ -443,7 +443,7 @@ export function Onboarding({
     <fieldset className={styles.choice} data-testid="setup-analytics">
       <legend className={styles.choiceLegend}>{t("onboarding.analytics.legend")}</legend>
       <p className={styles.copy}>
-        {rich(t("onboarding.analytics.what", { product: brand.name }), [(s) => <b>{s}</b>])}
+        {rich(t("onboarding.analytics.what", protect({ product: brand.name })), [(s) => <b>{s}</b>])}
       </p>
       {/* Frozen while a save is in flight: the save carries the value captured when Continue
           was pressed, so an edit made meanwhile would be silently dropped. */}
@@ -470,7 +470,7 @@ export function Onboarding({
             that points analytics elsewhere (#2551 W6), else the BattleLab team's. */}
         <p className={styles.copy}>
           {config?.analytics?.collector_host
-            ? rich(t("onboarding.analytics.whereProvider", { host: config.analytics.collector_host }), [
+            ? rich(t("onboarding.analytics.whereProvider", protect({ host: config.analytics.collector_host })), [
                 (s) => <b>{s}</b>,
               ])
             : t("onboarding.analytics.whereBody")}
@@ -629,7 +629,7 @@ export function Onboarding({
             )}
             {analyticsChoice}
             <p className={styles.copy}>
-              {rich(t("onboarding.security.docs", { host: new URL(DOCS_HOME_URL).host }), [
+              {rich(t("onboarding.security.docs", protect({ host: new URL(DOCS_HOME_URL).host })), [
                 (s) => (
                   <a href={DOCS_HOME_URL} target="_blank" rel="noopener noreferrer">
                     {s}

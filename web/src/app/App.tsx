@@ -150,7 +150,7 @@ import { useBoot } from "../components/shell/useBoot";
 import { Loader } from "../components/hud/Loader";
 import shellStates from "./ShellStates.module.css";
 import { SectionNav } from "../components/shell/SectionNav";
-import { rich } from "../lib/i18n/rich";
+import { protect, rich } from "../lib/i18n/rich";
 import { useT } from "../lib/i18n/useT";
 import {
   activeSection,
@@ -940,7 +940,7 @@ function Layout() {
                 data-testid="sidebar-counts"
                 title={t("app.sidebar.countsTitle")}
               >
-                {rich(t("app.sidebar.counts", { total: counts?.total ?? "—", live: counts?.live ?? "—" }), [
+                {rich(t("app.sidebar.counts", protect({ total: counts?.total ?? "—", live: counts?.live ?? "—" })), [
                   (s) => <b className="num">{s}</b>,
                   (s) => <b className="num">{s}</b>,
                 ])}

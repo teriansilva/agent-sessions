@@ -29,7 +29,7 @@ import { searchRemoteShares } from "../../lib/federation";
 import { RemoteRows } from "../federation/RemoteRow";
 import { originChoice, scopePatch, useSessionsList } from "../../hooks/useSessionsList";
 import { ApiError } from "../../lib/api";
-import { rich } from "../../lib/i18n/rich";
+import { protect, rich } from "../../lib/i18n/rich";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import {
@@ -1115,7 +1115,7 @@ export function SessionList({
             ⟳
           </span>
           <span className={styles.originText}>
-            {rich(t("sidebar.list.originHidden", { n: String(originHidden.count) }), [
+            {rich(t("sidebar.list.originHidden", protect({ n: String(originHidden.count) })), [
               (x) => <b>{x}</b>,
             ])}
             {originHidden.needs_you > 0 ? (

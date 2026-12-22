@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, filesRawUrl, FILE_BLOB_CAP, isApiTunneled } from "../../../lib/api";
+import { useT } from "../../../lib/i18n/useT";
 import { classifyImage } from "./markdownView";
 import { RemoteImage } from "./RemoteImage";
 import { useNear } from "./useNear";
@@ -29,13 +30,18 @@ export function MarkdownImage({
   width?: string | number;
   height?: string | number;
 }) {
+  const t = useT();
   const source = classifyImage(fromFile, src);
   const label = alt?.trim() || "";
   if (source.kind === "remote") {
     return <RemoteImage href={source.href} host={source.host} alt={label} />;
   }
   if (source.kind === "none") {
-    return <span className={styles.imageAlt}>[image{label ? `: ${label}` : ""}]</span>;
+    return (
+      <span className={styles.imageAlt}>
+        {label ? t("files.image.placeholderAlt", { alt: label }) : t("files.image.placeholder")}
+      </span>
+    );
   }
   return (
     <RepoImage
@@ -61,9 +67,10 @@ function RepoImage({
   width?: string | number;
   height?: string | number;
 }) {
+  const t = useT();
   const [tunneled] = useState(isApiTunneled);
   const { ref, near } = useNear<HTMLSpanElement>();
-  const [blob, setBlob] = useState<{ url: string } | { failed: string } | null>(null);
+  const [blob, setBlob] = useState<{ url: string } | { failed: "large" | "failed" } | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -80,12 +87,7 @@ function RepoImage({
       })
       .catch((e: unknown) => {
         if (!live || (e instanceof DOMException && e.name === "AbortError")) return;
-        setBlob({
-          failed:
-            e instanceof ApiError && e.status === 413
-              ? `is over ${Math.round(FILE_BLOB_CAP / (1024 * 1024))} MB through Home Free`
-              : "could not be loaded",
-        });
+        setBlob({ failed: e instanceof ApiError && e.status === 413 ? "large" : "failed" });
       });
     return () => {
       live = false;
@@ -95,13 +97,20 @@ function RepoImage({
   }, [tunneled, near, path]);
 
   const name = path.split("/").pop() ?? path;
-  const missing = (why: string) => (
+  const mb = String(Math.round(FILE_BLOB_CAP / (1024 * 1024)));
+  const missing = (why: "large" | "failed") => (
     <span className={styles.imageAlt} data-md-image-missing={path} title={path}>
-      [image{alt ? `: ${alt}` : ""} — {name} {why}]
+      {why === "large"
+        ? alt
+          ? t("files.image.missingLargeAlt", { alt, name, mb })
+          : t("files.image.missingLarge", { name, mb })
+        : alt
+          ? t("files.image.missingAlt", { alt, name })
+          : t("files.image.missing", { name })}
     </span>
   );
 
-  if (failed) return missing("could not be loaded");
+  if (failed) return missing("failed");
   if (blob && "failed" in blob) return missing(blob.failed);
   const src = tunneled ? (blob && "url" in blob ? blob.url : null) : filesRawUrl(path);
   return (
@@ -119,7 +128,9 @@ function RepoImage({
           data-md-image={path}
         />
       ) : (
-        <span className={styles.imageAlt}>[image{alt ? `: ${alt}` : ""} — loading]</span>
+        <span className={styles.imageAlt}>
+          {alt ? t("files.image.loadingAlt", { alt }) : t("files.image.loading")}
+        </span>
       )}
     </span>
   );

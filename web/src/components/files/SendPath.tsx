@@ -1,5 +1,6 @@
 import { CornerDownLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./filePanel.module.css";
 
 /** How long the "it landed" flash stays lit. Long enough to register, short enough not to look
@@ -24,6 +25,7 @@ export function SendPath({
   name: string;
   onSendPath: (path: string) => void;
 }) {
+  const t = useT();
   const [flash, setFlash] = useState(false);
   const timer = useRef<number | null>(null);
 
@@ -43,8 +45,8 @@ export function SendPath({
       className={`${styles.send} ${flash ? styles.sendFlash : ""}`}
       // The row's own title names the file; this one has to name the ACTION, or a screen reader
       // hears two controls that sound identical.
-      aria-label={`Add ${name} to the message`}
-      title={`Add ${name} to the message`}
+      aria-label={t("files.sendPath", { name })}
+      title={t("files.sendPath", { name })}
       onClick={() => {
         // No `stopPropagation` here, deliberately. The first version had one, with a comment
         // claiming it stopped the row behind from also opening the viewer — but removing it

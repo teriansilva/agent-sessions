@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, GitBranch, Plus, Trash2 } from "lucide-react";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./filePanel.module.css";
 
 type View = "list" | "create" | "delete";
@@ -69,6 +70,7 @@ export function BranchMenu({
    *  holds the event that opened this, so the measurement is free and the position is pure. */
   rect: { top: number; bottom: number; left: number; width: number };
 }) {
+  const t = useT();
   const [view, setView] = useState<View>("list");
   const [name, setName] = useState("");
   const [query, setQuery] = useState("");
@@ -217,10 +219,10 @@ export function BranchMenu({
   // The count is what answers "is my branch hidden, or not there at all?" — so it always names
   // the total it was filtered from.
   const countText = q
-    ? `${shown} match // ${total} total`
+    ? t("git.branchMenu.countMatch", { shown: String(shown), total: String(total) })
     : view === "delete"
-      ? `${deletable.length} deletable`
-      : `${local.length} local // ${remote.length} remote`;
+      ? t("git.branchMenu.countDeletable", { n: String(deletable.length) })
+      : t("git.branchMenu.countAll", { local: String(local.length), remote: String(remote.length) });
 
   /** Enter in the filter moves FOCUS to the first match. Deliberately never a checkout: a switch
    *  touches the working tree, and one keystroke from a typed filter is far too easy to fire by
@@ -247,8 +249,8 @@ export function BranchMenu({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onFilterKey}
-          placeholder="Filter branches…"
-          aria-label="Filter branches"
+          placeholder={t("git.branchMenu.filterPlaceholder")}
+          aria-label={t("git.branchMenu.filterLabel")}
           autoComplete="off"
           spellCheck={false}
         />
@@ -269,7 +271,9 @@ export function BranchMenu({
         }}
       >
         <label className={styles.branchFormLabel} htmlFor="git-new-branch">
-          New branch from {current ?? "HEAD"}
+          {current != null
+            ? t("git.branchMenu.newFrom", { branch: current })
+            : t("git.branchMenu.newFromHead")}
         </label>
         <input
           id="git-new-branch"
@@ -277,7 +281,7 @@ export function BranchMenu({
           className={styles.branchInput}
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="devopsagent/my-branch"
+          placeholder={t("git.branchMenu.namePlaceholder")}
           autoComplete="off"
           spellCheck={false}
         />
@@ -291,7 +295,7 @@ export function BranchMenu({
               setName("");
             }}
           >
-            Cancel
+            {t("git.branchMenu.cancel")}
           </button>
           <button
             type="submit"
@@ -299,23 +303,23 @@ export function BranchMenu({
             className={`${styles.ctrlBtn} ${styles.ctrlPrimary}`}
             disabled={!name.trim() || busy}
           >
-            Create
+            {t("git.branchMenu.create")}
           </button>
         </div>
       </form>
     ) : view === "delete" ? (
       <>
         <div className={styles.menuHead}>
-          <span className="hud-tag">Delete a local branch</span>
+          <span className="hud-tag">{t("git.branchMenu.deleteHead")}</span>
         </div>
         {deletable.length === 0 && (
           <div className={styles.menuEmpty}>
-            There is no other local branch to delete.
+            {t("git.branchMenu.nothingToDelete")}
           </div>
         )}
         {deletable.length > 0 && shownDeletable.length === 0 && (
           <div className={styles.menuEmpty} data-branch-empty="">
-            No branch matches “{query}”. Clear the filter to see all {deletable.length}.
+            {t("git.branchMenu.noMatchDeletable", { query, n: String(deletable.length) })}
           </div>
         )}
         {shownDeletable.map((b) => (
@@ -329,7 +333,7 @@ export function BranchMenu({
             disabled={busy}
             // `-d`, never `-D`: an unmerged branch comes back as a refusal that says so, so this
             // cannot lose commits and does not ask for a confirmation it would not honour.
-            title={`Delete ${b} (refused if it is not fully merged)`}
+            title={t("git.branchMenu.deleteTitle", { branch: b })}
             onClick={() => onDelete(b)}
           >
             <Trash2 size={12} aria-hidden="true" />
@@ -349,7 +353,11 @@ export function BranchMenu({
             className={styles.headMenuItem}
             disabled={busy || b === current}
             aria-current={b === current ? "true" : undefined}
-            title={b === current ? `${b} (current)` : `Switch to ${b}`}
+            title={
+              b === current
+                ? t("git.branchMenu.currentTitle", { branch: b })
+                : t("git.branchMenu.switchTitle", { branch: b })
+            }
             onClick={() => onSwitch(b)}
           >
             {b === current ? (
@@ -363,7 +371,7 @@ export function BranchMenu({
         {shownRemote.length > 0 && (
           <>
             <div className={styles.menuHead}>
-              <span className="hud-tag">Remote-tracking</span>
+              <span className="hud-tag">{t("git.branchMenu.remoteHead")}</span>
             </div>
             {shownRemote.map((b) => (
               <button
@@ -377,7 +385,7 @@ export function BranchMenu({
                 // Checking out a remote-tracking ref by its own name would detach HEAD, so this
                 // creates the local branch that tracks it instead — which is what the operator
                 // meant by clicking `origin/x`.
-                title={`Create a local branch from ${b}`}
+                title={t("git.branchMenu.fromRemoteTitle", { branch: b })}
                 onClick={() => onCreate(b.split("/").slice(1).join("/") || b, b)}
               >
                 <GitBranch size={12} aria-hidden="true" />
@@ -388,7 +396,7 @@ export function BranchMenu({
         )}
         {q && shownLocal.length === 0 && shownRemote.length === 0 && (
           <div className={styles.menuEmpty} data-branch-empty="">
-            No branch matches “{query}”. Clear the filter to see all {total} branches.
+            {t("git.branchMenu.noMatch", { query, n: String(total) })}
           </div>
         )}
       </>
@@ -408,7 +416,7 @@ export function BranchMenu({
         className={styles.headMenuItem}
         onClick={() => setView("list")}
       >
-        Back
+        {t("git.branchMenu.back")}
       </button>
     ) : view === "list" ? (
       <>
@@ -421,7 +429,7 @@ export function BranchMenu({
           onClick={() => setView("create")}
         >
           <Plus size={12} aria-hidden="true" />
-          New branch…
+          {t("git.branchMenu.newBranch")}
         </button>
         <button
           type="button"
@@ -432,7 +440,7 @@ export function BranchMenu({
           onClick={() => setView("delete")}
         >
           <Trash2 size={12} aria-hidden="true" />
-          Delete branch…
+          {t("git.branchMenu.deleteBranch")}
         </button>
       </>
     ) : null;
@@ -442,14 +450,14 @@ export function BranchMenu({
       <button
         type="button"
         className={styles.menuScrim}
-        aria-label="Close the branch menu"
+        aria-label={t("git.branchMenu.close")}
         onClick={close}
       />
       <div
         ref={menuRef}
         className={`${styles.headMenu} ${styles.branchMenu} ${styles.aboveSheet}`}
         role="menu"
-        aria-label="Branches"
+        aria-label={t("git.branchMenu.label")}
         data-branch-menu=""
         style={{ top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
       >

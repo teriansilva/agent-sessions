@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
 import { engineName, relTime } from "../../lib/format";
-import { rich } from "../../lib/i18n/rich";
+import { protect, rich } from "../../lib/i18n/rich";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import { listenSessionLimit } from "../../lib/sessionLimit";
@@ -111,7 +111,7 @@ export function SessionLimitDialog({
         <div className={styles.body}>
           {running !== null && limit !== null && (
             <p className={styles.count} data-testid="session-limit-count">
-              {rich(t("sessions.limit.count", { running, limit }), [(s) => <em>{s}</em>])}
+              {rich(t("sessions.limit.count", protect({ running, limit })), [(s) => <em>{s}</em>])}
             </p>
           )}
           {unreadable ? (

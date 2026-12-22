@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { keep, said, type Said } from "../../../lib/i18n/said";
+import { useT } from "../../../lib/i18n/useT";
 import { useNear } from "./useNear";
 import styles from "./markdownDocument.module.css";
 
@@ -106,9 +108,10 @@ async function render(host: Element, source: string): Promise<string> {
 }
 
 export function MermaidBlock({ source }: { source: string }) {
+  const t = useT();
   const { ref, near } = useNear<HTMLDivElement>();
   const [state, setState] = useState<
-    { k: "waiting" } | { k: "ok"; url: string } | { k: "error"; message: string }
+    { k: "waiting" } | { k: "ok"; url: string } | { k: "error"; message: Said }
   >({ k: "waiting" });
   const urlRef = useRef<string | null>(null);
 
@@ -128,8 +131,13 @@ export function MermaidBlock({ source }: { source: string }) {
       })
       .catch((e: unknown) => {
         if (!live) return;
-        const message = e instanceof Error && e.message ? e.message : "Mermaid could not render this diagram.";
-        setState({ k: "error", message: message.split("\n").slice(0, 6).join("\n") });
+        setState({
+          k: "error",
+          message:
+            e instanceof Error && e.message
+              ? e.message.split("\n").slice(0, 6).join("\n")
+              : keep("files.mermaid.failed"),
+        });
       });
     return () => {
       live = false;
@@ -142,17 +150,17 @@ export function MermaidBlock({ source }: { source: string }) {
   return (
     <div ref={ref} className={styles.block} data-md-mermaid={state.k}>
       <div className={styles.blockHead}>
-        <span>{state.k === "error" ? "Diagram // Could not render" : "Diagram // Mermaid"}</span>
+        <span>{state.k === "error" ? t("files.mermaid.errorTag") : t("files.mermaid.tag")}</span>
         <span>{kind}</span>
       </div>
       {state.k === "ok" ? (
         <div className={styles.diagram}>
-          <img src={state.url} alt={`${kind || "Mermaid"} diagram`} />
+          <img src={state.url} alt={t("files.mermaid.alt", { kind: kind || "Mermaid" })} />
         </div>
       ) : state.k === "error" ? (
         <>
           <p className={styles.blockError} role="status">
-            {state.message}
+            {said(t, state.message)}
           </p>
           <pre className={styles.blockCode}>
             <code>{source}</code>
@@ -160,7 +168,7 @@ export function MermaidBlock({ source }: { source: string }) {
         </>
       ) : (
         <p className={styles.blockWait} role="status">
-          Drawing the diagram…
+          {t("files.mermaid.drawing")}
         </p>
       )}
     </div>

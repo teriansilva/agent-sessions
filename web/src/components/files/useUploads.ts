@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { ApiError, api } from "../../lib/api";
+import { keep, type Said } from "../../lib/i18n/said";
 import {
   MAX_BATCH_FILES,
   type PlannedFile,
@@ -21,9 +22,9 @@ export type RowState =
   | { kind: "queued" }
   | { kind: "sending" }
   | { kind: "done"; name: string }
-  | { kind: "skipped"; reason: string }
-  | { kind: "failed"; reason: string }
-  | { kind: "collision"; reason: string };
+  | { kind: "skipped"; reason: Said }
+  | { kind: "failed"; reason: Said }
+  | { kind: "collision"; reason: Said };
 
 export interface QueueRow {
   id: string;
@@ -38,12 +39,12 @@ export interface UploadsApi {
   rows: QueueRow[];
   busy: boolean;
   /** A whole-batch refusal (too many files / too many bytes). Nothing was sent. */
-  refusal: string | null;
+  refusal: Said | null;
   /** The first unresolved collision, if any — the operator chooses per file or for the rest. */
   collision: { row: QueueRow; remaining: number } | null;
   start: (dir: string, files: PlannedFile[]) => Promise<void>;
   /** Show a whole-drop refusal that did not come from the planner — a traversal failure, say. */
-  refuse: (reason: string) => void;
+  refuse: (reason: Said) => void;
   resolveCollision: (choice: CollisionChoice, applyToRest: boolean) => void;
   dismiss: () => void;
 }
@@ -64,7 +65,7 @@ const nextId = () => `u${++seq}`;
 export function useUploads(onSettled?: () => void): UploadsApi {
   const [rows, setRows] = useState<QueueRow[]>([]);
   const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<Said | null>(null);
   const [collision, setCollision] = useState<UploadsApi["collision"]>(null);
   // Collision questions are asked ONE AT A TIME. With three workers, concurrent 409s each
   // overwrote a single resolver ref: the operator answered the one prompt they could see and the
@@ -140,7 +141,7 @@ export function useUploads(onSettled?: () => void): UploadsApi {
       // better and is deliberately not attempted here (it needs its own design).
       if (running.current) {
         setRefusal(
-          `An upload is already running — wait for it to finish, then drop those ${files.length} file${files.length === 1 ? "" : "s"} again.`,
+          keep("files.upload.alreadyRunning", { count: files.length, n: String(files.length) }),
         );
         return;
       }
@@ -179,7 +180,7 @@ export function useUploads(onSettled?: () => void): UploadsApi {
           );
           batchId = batch.batch_id;
         } catch (e) {
-          setRefusal(e instanceof ApiError ? e.message : "Could not start the upload.");
+          setRefusal(e instanceof ApiError ? e.message : keep("files.upload.startFailed"));
           return;
         }
 
@@ -213,12 +214,12 @@ export function useUploads(onSettled?: () => void): UploadsApi {
                     } catch (e3) {
                       patch(row.id, {
                         kind: "failed",
-                        reason: e3 instanceof ApiError ? e3.message : "could not record the skip",
+                        reason: e3 instanceof ApiError ? e3.message : keep("files.upload.skipFailed"),
                       });
                       continue;
                     }
                   }
-                  patch(row.id, { kind: "skipped", reason: "SKIPPED — exists" });
+                  patch(row.id, { kind: "skipped", reason: keep("files.upload.skippedExists") });
                   continue;
                 }
                 try {
@@ -230,14 +231,14 @@ export function useUploads(onSettled?: () => void): UploadsApi {
                 } catch (e2) {
                   patch(row.id, {
                     kind: "failed",
-                    reason: e2 instanceof ApiError ? e2.message : "upload failed",
+                    reason: e2 instanceof ApiError ? e2.message : keep("files.upload.failed"),
                   });
                 }
                 continue;
               }
               patch(row.id, {
                 kind: "failed",
-                reason: err ? err.message : "upload failed",
+                reason: err ? err.message : keep("files.upload.failed"),
               });
             }
           }
@@ -264,7 +265,7 @@ export function useUploads(onSettled?: () => void): UploadsApi {
     setCollision(null);
   }, []);
 
-  const refuse = useCallback((reason: string) => {
+  const refuse = useCallback((reason: Said) => {
     // NEVER clears a running batch's rows. An unreadable second folder used to wipe the first
     // batch's queue while its requests carried on, so later row patches had no targets and the
     // operator lost sight of an upload that was still happening.

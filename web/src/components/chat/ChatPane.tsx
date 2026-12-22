@@ -4,10 +4,14 @@ import type { KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
 import { engineBadge, engineInfo, engineLabel, useEngineRoster } from "../../app/engineRoster";
 import { ApiError, api } from "../../lib/api";
+import { t as tr } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { isArchivedRefusal } from "../../lib/archived";
 import { useSessionLookup } from "../../app/useSessionRow";
 import { ArchivedStrip } from "../session/ArchivedStrip";
 import { useArchivedSession } from "../session/useArchivedSession";
+import { useBrand } from "../../app/brand";
 import { reloadRoster } from "../../app/reloadRoster";
 import { agentPath } from "../../routes/settingsTabs";
 import { OpeningPanel } from "../terminal/SessionOpening";
@@ -75,34 +79,37 @@ function ReplyText({ text }: { text: string }) {
 
 function lineSpan(c: ChatToolCall): string {
   if (c.start_line == null || c.end_line == null) return "";
-  const of = c.total_lines != null ? ` of ${c.total_lines}` : "";
-  return `lines ${c.start_line}–${c.end_line}${of}`;
+  const range = { start: String(c.start_line), end: String(c.end_line) };
+  return c.total_lines != null
+    ? tr("chat.tool.linesOf", { ...range, total: String(c.total_lines) })
+    : tr("chat.tool.lines", range);
 }
 
 /** One tool call, as a one-line summary (#1222). Nothing here renders file contents: the server
  *  never stores or returns them. */
 function ToolRow({ call }: { call: ChatToolCall }) {
+  const t = useT();
   const verb =
     call.outcome === "refused"
-      ? "Refused"
+      ? t("chat.tool.refused")
       : call.outcome === "stopped"
-        ? "Stopped"
+        ? t("chat.tool.stopped")
         : call.outcome === "running"
         ? call.name === "list_files"
-          ? "Listing"
-          : "Reading"
+          ? t("chat.tool.listing")
+          : t("chat.tool.reading")
         : call.name === "list_files"
-          ? "Listed"
-          : "Read";
+          ? t("chat.tool.listed")
+          : t("chat.tool.read");
   const detail =
     call.outcome === "refused"
-      ? (call.reason ?? "not allowed")
+      ? (call.reason ?? t("chat.tool.notAllowed"))
       : call.outcome === "stopped"
-        ? "did not finish"
+        ? t("chat.tool.didNotFinish")
         : call.outcome === "running"
         ? "…"
         : call.name === "list_files"
-          ? `${call.entries ?? 0} ${call.entries === 1 ? "entry" : "entries"}`
+          ? t("chat.tool.entries", { count: call.entries ?? 0, n: String(call.entries ?? 0) })
           : lineSpan(call);
   return (
     <li
@@ -120,13 +127,16 @@ function ToolRow({ call }: { call: ChatToolCall }) {
 function runningCall(t: ChatTurn): string | null {
   const c = (t.tools ?? []).find((x) => x.outcome === "running");
   if (!c) return null;
-  return `${c.name === "list_files" ? "listing" : "reading"} ${c.path || "."}`;
+  return c.name === "list_files"
+    ? tr("chat.tool.runningListing", { path: c.path || "." })
+    : tr("chat.tool.runningReading", { path: c.path || "." });
 }
 
 function ToolRows({ calls }: { calls: ChatToolCall[] }) {
+  const t = useT();
   if (calls.length === 0) return null;
   return (
-    <ul className={styles.tools} aria-label="Files the agent looked at">
+    <ul className={styles.tools} aria-label={t("chat.tool.listLabel")}>
       {calls.map((c) => (
         <ToolRow key={c.call_id} call={c} />
       ))}
@@ -140,7 +150,9 @@ function clock(ts: number | null | undefined): string {
 }
 
 function tokens(n: number): string {
-  return n >= 1000 ? `${(n / 1000).toFixed(1)}k tok` : `${n} tok`;
+  return n >= 1000
+    ? tr("chat.tokensK", { n: (n / 1000).toFixed(1) })
+    : tr("chat.tokens", { n: String(n) });
 }
 
 /** A chat-runtime session (#853 P9a, #1209): BattleLab talks to the agent's endpoint and keeps the
@@ -157,6 +169,8 @@ export function ChatPane({
    *  engine may run as another runtime now — so it renders "Opening…" (bounded by Retry). */
   runtimeConfirmed?: boolean;
 }) {
+  const t = useT();
+  const brand = useBrand();
   useEngineRoster();
   // The API-session look (#1494 P3), on the conversation log only: `{}` for the default look.
   const logLook = useApiLogProps();
@@ -166,10 +180,10 @@ export function ChatPane({
   const arch = useArchivedSession(sid, row);
   const archived = arch.archived;
   const [session, setSession] = useState<ChatSession | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [endpoint, setEndpoint] = useState<AgentEndpoint | null>(null);
   const [draft, setDraft] = useState("");
-  const [sendError, setSendError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<Said | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const logRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -227,9 +241,7 @@ export function ChatPane({
       return;
     }
     setLoadError(
-      gone
-        ? "This conversation does not exist (or was never started)."
-        : "Couldn’t load this conversation.",
+      gone ? keep("chat.load.gone") : keep("chat.load.failed"),
     );
   }, []);
 
@@ -348,7 +360,7 @@ export function ChatPane({
       // and goes again only after a fresh successful read (see `hold`).
       const notNow = conflict && !held && (BUSY_DETAIL.test(detail) || !!latest?.in_flight);
       if (notNow) backOff();
-      const reason = detail || "refused";
+      const reason: Said = detail || keep("chat.refused");
       setOutbox((list) =>
         updateEntry(list, id, (x) =>
           held
@@ -374,7 +386,7 @@ export function ChatPane({
 
   // The connection status, as a terminal's socket reports it, driving the same uplink veil.
   const status: TermStatus = loadError
-    ? { kind: "rejected", reason: loadError }
+    ? { kind: "rejected", reason: said(t, loadError) }
     : !session
       ? failures > 0
         ? { kind: "reconnecting", attempt: failures } // first reads failing: still ESTABLISHING
@@ -429,7 +441,7 @@ export function ChatPane({
     try {
       await api.chatRetry(sid, turn.turn_id);
     } catch (e) {
-      setSendError(e instanceof ApiError && e.message ? e.message : "Retry failed to start.");
+      setSendError(e instanceof ApiError && e.message ? e.message : keep("chat.retryFailed"));
     }
     await load();
   };
@@ -464,7 +476,7 @@ export function ChatPane({
       <div className={styles.pane} data-testid="chat-pane">
         {header}
         <div className={styles.center}>
-          <p className={styles.note}>{loadError}</p>
+          <p className={styles.note}>{said(t, loadError)}</p>
         </div>
       </div>
     );
@@ -476,10 +488,10 @@ export function ChatPane({
         {header}
         <div className={styles.center} data-testid="chat-unconfigured">
           <p className={styles.note}>
-            This agent has no endpoint yet. Nothing is sent anywhere until you add one.
+            {t("chat.unconfigured")}
           </p>
           <Link className={styles.ghost} to={agentPath(engine)}>
-            Open agent settings
+            {t("chat.openSettings")}
           </Link>
         </div>
       </div>
@@ -504,13 +516,12 @@ export function ChatPane({
           {session && turns.length === 0 && (
             <div className={styles.center} data-testid="chat-empty">
               <p className={styles.note}>
-                No terminal and no CLI: BattleLab sends your messages to the endpoint configured for
-                this agent and keeps the conversation itself.{" "}
+                {t("chat.empty.intro", { product: brand.name })}{" "}
                 {endpoint?.tools === "write"
-                  ? "It can read files and propose edits to existing text files in this conversation’s folder. You review and approve each change before it is saved. Hidden and credential-shaped files are refused."
+                  ? t("chat.empty.toolsWrite")
                   : endpoint?.tools === "read"
-                  ? "It can list and read files in this conversation’s folder — never write, delete or run anything. Hidden and credential-shaped files are refused."
-                  : "It has no tools — it can only reply."}
+                  ? t("chat.empty.toolsRead")
+                  : t("chat.empty.toolsNone")}
               </p>
               {endpoint?.model && (
                 <span className={styles.chip}>
@@ -520,67 +531,73 @@ export function ChatPane({
               )}
             </div>
           )}
-          {turns.map((t) => (
-            <div key={t.turn_id} className={styles.exchange} data-testid="chat-turn">
-              {t.dropped > 0 && (
+          {turns.map((turn) => (
+            <div key={turn.turn_id} className={styles.exchange} data-testid="chat-turn">
+              {turn.dropped > 0 && (
                 <p className={styles.notice} data-testid="chat-dropped">
-                  {t.dropped} earlier {t.dropped === 1 ? "turn was" : "turns were"} not sent — the
-                  conversation is longer than this endpoint’s context window.
+                  {t("chat.turn.dropped", { count: turn.dropped, n: String(turn.dropped) })}
                 </p>
               )}
               <div className={`${styles.turn} ${styles.user}`}>
                 <div className={styles.who}>
-                  you <span className={styles.ts}>{clock(t.ts)}</span>
+                  {t("chat.turn.you")} <span className={styles.ts}>{clock(turn.ts)}</span>
                 </div>
-                <div className={styles.txt}>{t.text}</div>
+                <div className={styles.txt}>{turn.text}</div>
               </div>
-              <ToolRows calls={t.tools ?? []} />
-              {(t.proposals ?? []).map((p) => <EditProposal key={p.id} sid={sid} proposal={p} reload={load} />)}
-              {t.status === "awaiting_approval" && <p className={styles.notice}>
-                The agent is waiting for your decision. You can leave and return to review this change.
+              <ToolRows calls={turn.tools ?? []} />
+              {(turn.proposals ?? []).map((p) => <EditProposal key={p.id} sid={sid} proposal={p} reload={load} />)}
+              {turn.status === "awaiting_approval" && <p className={styles.notice}>
+                {t("chat.turn.awaitingDecision")}
               </p>}
-              {t.status === "done" && t.reply !== null && (
+              {turn.status === "done" && turn.reply !== null && (
                 <div className={`${styles.turn} ${styles.asst}`}>
                   <div className={styles.who}>
                     {engineLabel(engine)}{" "}
                     <span className={styles.ts}>
-                      {clock(t.reply_ts)}
-                      {t.usage?.total_tokens ? ` · ${tokens(t.usage.total_tokens)}` : ""}
+                      {clock(turn.reply_ts)}
+                      {turn.usage?.total_tokens ? ` · ${tokens(turn.usage.total_tokens)}` : ""}
                     </span>
                   </div>
                   <div className={styles.txt}>
-                    <ReplyText text={t.reply} />
+                    <ReplyText text={turn.reply} />
                   </div>
-                  {t.truncated && (
+                  {turn.truncated && (
                     <p className={styles.notice} data-testid="chat-truncated">
-                      The reply stopped at the output limit — ask it to continue.
+                      {t("chat.turn.truncated")}
                     </p>
                   )}
                 </div>
               )}
-              {t.status === "pending" && (
+              {turn.status === "pending" && (
                 <div className={styles.wait} data-testid="chat-waiting">
                   <span className={styles.bars} aria-hidden="true">
                     <span />
                     <span />
                     <span />
                   </span>
-                  {runningCall(t) ?? "waiting for the endpoint"} ·{" "}
-                  {Math.max(0, Math.round(now / 1000 - t.ts))}s
+                  {(() => {
+                    const secs = String(Math.max(0, Math.round(now / 1000 - turn.ts)));
+                    const what = runningCall(turn);
+                    return what !== null
+                      ? t("chat.turn.running", { what, secs })
+                      : t("chat.turn.waitingEndpoint", { secs });
+                  })()}
                 </div>
               )}
-              {t.status === "failed" && (
+              {turn.status === "failed" && (
                 <div className={styles.failed}>
                   <div className={styles.err} role="alert" data-testid="chat-failed">
-                    {t.reason ?? "The request failed."} Your message was kept; nothing was lost.
+                    {turn.reason != null
+                      ? t("chat.turn.failedReason", { reason: turn.reason })
+                      : t("chat.turn.failed")}
                   </div>
                   <button
                     type="button"
                     className={styles.ghost}
-                    onClick={() => void retry(t)}
+                    onClick={() => void retry(turn)}
                     disabled={Boolean(inFlight)}
                   >
-                    Retry
+                    {t("chat.turn.retry")}
                   </button>
                 </div>
               )}
@@ -591,11 +608,11 @@ export function ChatPane({
             agent={engineLabel(engine)}
             headHold={
               !configured
-                ? "Can’t go out until this agent has an endpoint."
-                : turns.some((t) => t.status === "awaiting_approval")
-                  ? "Goes out once you have decided the proposed change."
+                ? t("chat.hold.noEndpoint")
+                : turns.some((x) => x.status === "awaiting_approval")
+                  ? t("chat.hold.decision")
                   : inFlight
-                    ? "Goes out when the current reply has finished."
+                    ? t("chat.hold.reply")
                     : null
             }
             editBlocked={composerHolds}
@@ -605,7 +622,7 @@ export function ChatPane({
           />
           {stale && (
             <p className={styles.notice} role={veil ? undefined : "status"} data-testid="chat-reconnecting">
-              Couldn’t re-read this conversation. Showing what was last read; nothing was re-sent.
+              {t("chat.stale")}
             </p>
           )}
         </div>
@@ -613,7 +630,7 @@ export function ChatPane({
       </div>
       {sendError && (
         <p className={styles.sendError} role="alert" data-testid="chat-send-error">
-          {sendError}
+          {said(t, sendError)}
         </p>
       )}
       {archived ? (
@@ -633,9 +650,9 @@ export function ChatPane({
           <textarea
             ref={taRef}
             className={styles.ta}
-            aria-label="Message the agent"
+            aria-label={t("chat.composer.label")}
             placeholder={
-              configured ? "Message the agent…" : "This agent has no endpoint"
+              configured ? t("chat.composer.placeholder") : t("chat.composer.noEndpoint")
             }
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -648,7 +665,7 @@ export function ChatPane({
             className={styles.send}
             disabled={!configured || !draft.trim()}
           >
-            Send
+            {t("chat.composer.send")}
           </button>
         </form>
       )}

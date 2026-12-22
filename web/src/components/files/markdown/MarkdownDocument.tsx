@@ -15,6 +15,7 @@ import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
+import { useT } from "../../../lib/i18n/useT";
 import { highlightFence, SYNTAX_CSS, type Segment } from "../editor/highlight";
 import { MarkdownImage } from "./MarkdownImage";
 import { MermaidBlock } from "./MermaidBlock";
@@ -36,6 +37,7 @@ import styles from "./markdownDocument.module.css";
  *  - only `http(s):`/`mailto:` links leave the app, in a new tab with `noopener noreferrer`. */
 
 function FencedCode({ code, lang, label }: { code: string; lang: string | null; label?: string }) {
+  const t = useT();
   const [segments, setSegments] = useState<{ code: string; s: Segment[] } | null>(null);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -62,8 +64,8 @@ function FencedCode({ code, lang, label }: { code: string; lang: string | null; 
     <figure className={styles.block} data-md-code={lang ?? "text"}>
       <figcaption className={styles.blockHead}>
         <span>{label ?? lang ?? "text"}</span>
-        <button type="button" className={styles.copy} onClick={copy} aria-label="Copy code">
-          {copied ? "Copied" : "Copy"}
+        <button type="button" className={styles.copy} onClick={copy} aria-label={t("files.markdown.copyCode")}>
+          {copied ? t("files.markdown.copied") : t("files.markdown.copy")}
         </button>
       </figcaption>
       <pre className={styles.blockCode}>
@@ -96,6 +98,7 @@ function MarkdownDocumentImpl({
    *  are shown, not followed. */
   onOpenPath?: (path: string) => void;
 }) {
+  const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const { frontMatter, body } = useMemo(() => splitFrontMatter(text), [text]);
 
@@ -193,7 +196,7 @@ function MarkdownDocumentImpl({
   return (
     <div ref={rootRef} className={styles.doc} data-md-preview="">
       <style>{SYNTAX_CSS}</style>
-      {frontMatter !== null && <FencedCode code={frontMatter} lang="yaml" label="Front matter" />}
+      {frontMatter !== null && <FencedCode code={frontMatter} lang="yaml" label={t("files.markdown.frontMatter")} />}
       <ReactMarkdown {...options}>{body}</ReactMarkdown>
     </div>
   );

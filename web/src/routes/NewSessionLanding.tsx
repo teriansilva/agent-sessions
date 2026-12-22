@@ -37,7 +37,7 @@ import type { SessionDefault } from "../types/api";
 import { agentPath } from "./settingsTabs";
 import { owningProjectId } from "../lib/projectTree";
 import { shortCwd } from "../lib/format";
-import { rich } from "../lib/i18n/rich";
+import { protect, rich } from "../lib/i18n/rich";
 import { keep, said, type Said } from "../lib/i18n/said";
 import { useT } from "../lib/i18n/useT";
 import { useProjectPicker } from "../app/useProjectPicker";
@@ -1015,10 +1015,10 @@ export function NewSessionForm({
             {shownPick?.reason === "remembered_explicit" && (
               <p className={styles.hint} data-testid="new-session-remembered">
                 {rich(
-                  t("newSession.form.remembered", {
+                  t("newSession.form.remembered", protect({
                     agent: engineLabel(shownPick.engine ?? ""),
                     family: shownPick.family.family,
-                  }),
+                  })),
                   [(x) => <b>{x}</b>],
                 )}{" "}
                 <button
@@ -1036,11 +1036,11 @@ export function NewSessionForm({
             {shownPick?.stale && (
               <p className={styles.hint} role="status" data-testid="new-session-remembered-stale">
                 {rich(
-                  t("newSession.form.rememberedStale", {
+                  t("newSession.form.rememberedStale", protect({
                     family: shownPick.family.family,
                     agent: engineLabel(shownPick.stale.engine),
                     why: shownPick.stale.why,
-                  }),
+                  })),
                   [(x) => <b>{x}</b>],
                 )}
                 {shownPick.engine
@@ -1120,7 +1120,7 @@ export function NewSessionForm({
           // the select stays, so `default` (which needs no list) is one pick away, and any pick
           // ends the wait (#1503 PR review).
           <p className={styles.hint} data-testid="new-session-model-checking">
-            {rich(t("newSession.form.checkingSaved", { model }), [(x) => <code>{x}</code>])}
+            {rich(t("newSession.form.checkingSaved", protect({ model })), [(x) => <code>{x}</code>])}
           </p>
         )}
         {refreshFailed && (
@@ -1241,13 +1241,13 @@ export function NewSessionForm({
           {selectedProject && Object.keys(projectDefaults).length > 0 && (
             <p className={styles.hint} data-testid="new-session-project-defaults">
               {rich(
-                t("newSession.form.projectDefaults", {
+                t("newSession.form.projectDefaults", protect({
                   project: selectedProject.name,
                   defaults: describeLaunchDefaults(projectDefaults, {
                     engine: globalEngine,
                     bypass: config?.agent_defaults?.bypass ?? true,
                   }),
-                }),
+                })),
                 [(x) => <b>{x}</b>],
               )}{" "}
               <Link to={projectPath(selectedProject.id, "defaults")}>{t("newSession.form.editProjectDefaults")}</Link>
@@ -1323,7 +1323,7 @@ export function NewSessionForm({
               t("newSession.form.summaryUnconfirmed")
             ) : engine && cwd ? (
               <>
-                {rich(t("newSession.form.summaryStart", { agent: engineLabel(engine), folder: shortCwd(cwd) }), [
+                {rich(t("newSession.form.summaryStart", protect({ agent: engineLabel(engine), folder: shortCwd(cwd) })), [
                   (x) => <b>{x}</b>,
                   (x) => <code>{x}</code>,
                 ])}
@@ -1341,8 +1341,8 @@ export function NewSessionForm({
             ) : selectedProject ? (
               rich(
                 inModal
-                  ? t("newSession.form.noFolderMap", { project: selectedProject.name })
-                  : t("newSession.form.noFolder", { project: selectedProject.name }),
+                  ? t("newSession.form.noFolderMap", protect({ project: selectedProject.name }))
+                  : t("newSession.form.noFolder", protect({ project: selectedProject.name })),
                 [
                   (x) => <Link to={projectPath(selectedProject.id)}>{x}</Link>,
                   (x) => <span className={styles.leavesMap}>{x}</span>,

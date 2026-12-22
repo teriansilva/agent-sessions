@@ -29,7 +29,7 @@ import {
   subscribeRelay,
   type RelaySnapshot,
 } from "../../homefree/relayStatus";
-import { rich } from "../../lib/i18n/rich";
+import { protect, rich } from "../../lib/i18n/rich";
 import { useT } from "../../lib/i18n/useT";
 import bell from "../pulse/NotificationBell.module.css";
 import { AnchoredMenu } from "../ui/AnchoredMenu";
@@ -96,7 +96,7 @@ export function RelayChip() {
             </div>
             {snap.remaining ? (
               <div className={styles.clock}>
-                {rich(t("shell.relay.remaining", { remaining: snap.remaining }), [(v) => <b>{v}</b>])}
+                {rich(t("shell.relay.remaining", protect({ remaining: snap.remaining })), [(v) => <b>{v}</b>])}
               </div>
             ) : null}
           </div>

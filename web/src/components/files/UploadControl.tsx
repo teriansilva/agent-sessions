@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FolderUp, Upload } from "lucide-react";
 import { type PlannedFile, supportsFolderPicker } from "./uploadPlan";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./filePanel.module.css";
 
 /** The panel-head Upload control (#807): *Files…* and *Folder…*.
@@ -20,6 +21,7 @@ export function UploadControl({
   disabled?: boolean;
   onFiles: (files: PlannedFile[]) => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -66,8 +68,8 @@ export function UploadControl({
         data-upload-trigger=""
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="Upload into this folder"
-        title="Upload into this folder"
+        aria-label={t("files.upload.trigger")}
+        title={t("files.upload.trigger")}
         disabled={disabled}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
@@ -112,13 +114,13 @@ export function UploadControl({
             <button
               type="button"
               className={styles.menuScrim}
-              aria-label="Close the upload menu"
+              aria-label={t("files.upload.closeMenu")}
               onClick={() => setOpen(false)}
             />
             <div
               className={`${styles.headMenu} ${styles.aboveSheet}`}
               role="menu"
-              aria-label="Upload"
+              aria-label={t("files.upload.menu")}
               data-upload-menu=""
               style={{ top: pos.top, right: pos.right }}
             >
@@ -133,7 +135,7 @@ export function UploadControl({
                 }}
               >
                 <Upload size={12} aria-hidden="true" />
-                Files…
+                {t("files.upload.files")}
               </button>
               <button
                 type="button"
@@ -143,8 +145,8 @@ export function UploadControl({
                 disabled={!canFolder}
                 title={
                   canFolder
-                    ? "Upload a folder, structure preserved"
-                    : "This browser cannot pick a folder (no webkitdirectory) — pick the files instead"
+                    ? t("files.upload.folderTitle")
+                    : t("files.upload.folderUnsupportedTitle")
                 }
                 onClick={() => {
                   setOpen(false);
@@ -152,12 +154,11 @@ export function UploadControl({
                 }}
               >
                 <FolderUp size={12} aria-hidden="true" />
-                Folder…
+                {t("files.upload.folder")}
               </button>
               {!canFolder && (
                 <div className={styles.menuEmpty} data-folder-unsupported="">
-                  This browser cannot pick a folder. Pick the files instead — they will still land
-                  here.
+                  {t("files.upload.folderUnsupported")}
                 </div>
               )}
             </div>

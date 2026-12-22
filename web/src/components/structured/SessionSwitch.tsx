@@ -12,7 +12,7 @@
  *  id, so a switch whose answer was lost is a replay on the server, never a second switch. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
-import { rich } from "../../lib/i18n/rich";
+import { protect, rich } from "../../lib/i18n/rich";
 import type { SessionSwitchView } from "../../types/api";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
@@ -348,7 +348,7 @@ export function SessionSwitch({
         >
           <p>
             {rich(
-              t("structuredRail.switch.confirm", {
+              t("structuredRail.switch.confirm", protect({
                 target: [
                   accountChanged && chosen ? said(t, accountWords(chosen, agent)) : null,
                   pick.model === DEFAULT ? t("structuredRail.switch.agentDefaultModel") : pick.model,
@@ -356,7 +356,7 @@ export function SessionSwitch({
                 ]
                   .filter(Boolean)
                   .join(" · "),
-              }),
+              })),
               [(x) => <strong>{x}</strong>],
             )}
           </p>

@@ -1,7 +1,7 @@
 import { useApiLogProps } from "../../theme/apiLookStore";
 import { useBrand } from "../../app/brand";
 import { t as tr } from "../../lib/i18n/runtime";
-import { rich } from "../../lib/i18n/rich";
+import { protect, rich } from "../../lib/i18n/rich";
 import { useT } from "../../lib/i18n/useT";
 import { isSessionLimit, openSessionLimit } from "../../lib/sessionLimit";
 import {
@@ -672,7 +672,7 @@ function RequestCard({
       ))}
       {declineOnly && req.kind === "file_change" && (
         <p className={styles.why} data-testid="structured-review-only">
-          {rich(t("structured.request.reviewOnly", { agent, product: brand.name }), [(s) => <b>{s}</b>])}
+          {rich(t("structured.request.reviewOnly", protect({ agent, product: brand.name })), [(s) => <b>{s}</b>])}
         </p>
       )}
       {note && <p className={styles.originNote}>{note}</p>}
@@ -1636,7 +1636,7 @@ function TurnView({
             <p className={styles.queueHint}>{rich(
               sendNowMode === "steer"
                 ? t("structured.queued.hintSteer")
-                : t("structured.queued.hintInterrupt", { agent }),
+                : t("structured.queued.hintInterrupt", protect({ agent })),
               [(s) => <strong>{s}</strong>],
             )}</p>
           )}
@@ -4249,7 +4249,7 @@ export function StructuredPane({
               {launchStarting && (
                 <div className={styles.starting} role="status" data-testid="structured-starting">
                   <p>
-                    {rich(t("structured.starting", { agent }), [(s) => <span>{s}</span>])}
+                    {rich(t("structured.starting", protect({ agent })), [(s) => <span>{s}</span>])}
                   </p>
                   <div className={styles.startingBar} aria-hidden="true" />
                 </div>

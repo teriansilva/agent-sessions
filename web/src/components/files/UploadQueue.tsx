@@ -1,25 +1,28 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { protect, rich } from "../../lib/i18n/rich";
+import { said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { humanSize } from "./uploadPlan";
 import type { CollisionChoice, QueueRow, UploadsApi } from "./useUploads";
 import styles from "./filePanel.module.css";
 
 /** Short, terminal label for one row. Every state names itself; none is inferred from a colour. */
-function label(row: QueueRow): { text: string; cls: string } {
+function label(row: QueueRow, t: ReturnType<typeof useT>): { text: string; cls: string } {
   switch (row.state.kind) {
     case "queued":
-      return { text: "QUEUED", cls: styles.qMuted };
+      return { text: t("files.upload.queued"), cls: styles.qMuted };
     case "sending":
-      return { text: "SENDING", cls: styles.qBusy };
+      return { text: t("files.upload.sending"), cls: styles.qBusy };
     case "done":
-      return { text: "DONE", cls: styles.qOk };
+      return { text: t("files.upload.done"), cls: styles.qOk };
     case "skipped":
-      return { text: row.state.reason, cls: styles.qMuted };
+      return { text: said(t, row.state.reason), cls: styles.qMuted };
     case "collision":
-      return { text: row.state.reason, cls: styles.qWarn };
+      return { text: said(t, row.state.reason), cls: styles.qWarn };
     case "failed":
-      return { text: row.state.reason, cls: styles.qBad };
+      return { text: said(t, row.state.reason), cls: styles.qBad };
   }
 }
 
@@ -31,6 +34,7 @@ function label(row: QueueRow): { text: string; cls: string } {
  *  hide the nine that worked.
  */
 export function UploadQueue({ uploads }: { uploads: UploadsApi }) {
+  const t = useT();
   const { rows, busy, refusal, collision } = uploads;
   if (!rows.length && !refusal) return null;
 
@@ -45,17 +49,19 @@ export function UploadQueue({ uploads }: { uploads: UploadsApi }) {
         <div className={styles.queueHead}>
           <span className="hud-tag">
             {refusal
-              ? "UPLOAD // REFUSED"
+              ? t("files.upload.refused")
               : busy
-                ? `UPLOADING // ${done}/${rows.length}`
-                : `UPLOAD // ${done} DONE${failed ? ` // ${failed} NOT LANDED` : ""}`}
+                ? t("files.upload.uploading", { done: String(done), total: String(rows.length) })
+                : failed
+                  ? t("files.upload.summaryFailed", { done: String(done), failed: String(failed) })
+                  : t("files.upload.summary", { done: String(done) })}
           </span>
           {!busy && (
             <button
               type="button"
               className={`${styles.shellBtn} ${styles.queueClose}`}
-              aria-label="Dismiss the upload queue"
-              title="Dismiss"
+              aria-label={t("files.upload.dismissQueue")}
+              title={t("files.upload.dismiss")}
               onClick={uploads.dismiss}
             >
               <X size={12} aria-hidden="true" />
@@ -64,12 +70,12 @@ export function UploadQueue({ uploads }: { uploads: UploadsApi }) {
         </div>
         {refusal && (
           <div className={styles.queueRefusal} role="alert" data-upload-refusal="">
-            {refusal}
+            {said(t, refusal)}
           </div>
         )}
         <div className={styles.queueRows}>
           {rows.map((r) => {
-            const { text, cls } = label(r);
+            const { text, cls } = label(r, t);
             return (
               <div key={r.id} className={styles.queueRow} data-upload-row={r.relpath}>
                 {/* "Keep both" renames server-side, so the row shows the name that ACTUALLY
@@ -79,7 +85,7 @@ export function UploadQueue({ uploads }: { uploads: UploadsApi }) {
                   className={styles.queueName}
                   title={
                     r.state.kind === "done" && r.state.name !== r.relpath.split("/").pop()
-                      ? `${r.relpath} → landed as ${r.state.name}`
+                      ? t("files.upload.landedAs", { path: r.relpath, name: r.state.name })
                       : r.relpath
                   }
                 >
@@ -120,6 +126,7 @@ function CollisionPrompt({
   remaining: number;
   onChoose: (c: CollisionChoice, applyToRest: boolean) => void;
 }) {
+  const t = useT();
   const rest = useRef<HTMLInputElement>(null);
   const first = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -175,19 +182,19 @@ function CollisionPrompt({
         className={styles.confirm}
         role="alertdialog"
         aria-modal="true"
-        aria-label="A file with that name already exists"
+        aria-label={t("files.upload.collisionTitle")}
         data-collision-prompt=""
       >
         <div className={styles.confirmHead}>
-          <span className={styles.confirmTag}>Upload // Name taken</span>
+          <span className={styles.confirmTag}>{t("files.upload.collisionTag")}</span>
         </div>
         <p className={styles.confirmBody}>
-          <strong>{name}</strong> already exists here. Nothing has been overwritten.
+          {rich(t("files.upload.collisionBody", protect({ name })), [() => <strong>{name}</strong>])}
         </p>
         {remaining > 0 && (
           <label className={styles.confirmCheck}>
             <input ref={rest} type="checkbox" data-apply-rest="" />
-            Apply to the remaining {remaining} file{remaining === 1 ? "" : "s"}
+            {t("files.upload.applyRest", { count: remaining, n: String(remaining) })}
           </label>
         )}
         <div className={styles.confirmRow}>
@@ -198,7 +205,7 @@ function CollisionPrompt({
             data-collision="skip"
             onClick={() => pick("skip")}
           >
-            Skip
+            {t("files.upload.skip")}
           </button>
           <button
             type="button"
@@ -206,7 +213,7 @@ function CollisionPrompt({
             data-collision="keep_both"
             onClick={() => pick("keep_both")}
           >
-            Keep both
+            {t("files.upload.keepBoth")}
           </button>
           <button
             type="button"
@@ -214,7 +221,7 @@ function CollisionPrompt({
             data-collision="replace"
             onClick={() => pick("replace")}
           >
-            Replace
+            {t("files.upload.replace")}
           </button>
         </div>
       </div>
