@@ -2314,6 +2314,7 @@
     "git.revertCommit.incomplete": "27c6182eb8ea",
     "git.revertCommit.inspect": "3dc9e6df1025",
     "git.notice.indexUnconfirmedReason": "5615cde8be67",
-    "git.notice.indexUnconfirmed": "bc19c56fba3c"
+    "git.notice.indexUnconfirmed": "bc19c56fba3c",
+    "app.mcp.signIn.busy": "a9410583b91f"
   }
 }

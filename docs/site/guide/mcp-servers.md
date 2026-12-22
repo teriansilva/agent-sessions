@@ -194,6 +194,12 @@ hours. No token is shown, copied or pasted, and agents never get it.
   If the check fails, the page says so and sessions don't get the server until a check passes.
 - Sessions that were already running keep the servers they started with. Restart one to give
   it the server after a new sign-in.
+- **A busy moment doesn't lose the sign-in.** If BattleLab is busy when you come back from the
+  provider, it keeps trying for a few seconds. If it still can't keep the sign-in, the page says
+  so, nothing changes, the provider is told to drop that sign-in, and you press **Sign in…**
+  again.
+- HQ can register a server like this too: ask it to add the server, then press **Sign in…** on
+  the server's page once the card is done.
 
 **Which servers this works with.** Servers that follow the MCP authorization standard with a
 browser sign-in, PKCE and self-registration of the client. If a server needs a client that was

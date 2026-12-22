@@ -33,7 +33,7 @@ STOCK_WIRE_SHA = {
     "pulse_recap": "9be97db184a142c7",
     "ask_catalog": "1ca269c1486ded4c",
     "ask_verify": "ffc8adb7de69d104",
-    "ask_orchestrator": "2f4aaf1d67e5face",
+    "ask_orchestrator": "25a06376fc750727",
     "memory_capture": "c2a9a4a7b6e93294",
     "memory_answer": "111c1eba421bd310",
     "ask_manual": "51cb986ac89bfaae",

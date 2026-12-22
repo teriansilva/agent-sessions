@@ -90,5 +90,6 @@
   "screen.held.unanswered": "the map did not open in time",
   "screen.held.parked": "every window in the map is minimised",
   "screen.held.noSessionWindow": "that session has no window in the map",
-  "screen.held.noWindow": "the map has no window for it"
+  "screen.held.noWindow": "the map has no window for it",
+  "mcp.signIn.busy": "Saving the sign-in took too long, so nothing changed. Sign in again."
 }

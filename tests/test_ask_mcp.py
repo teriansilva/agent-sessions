@@ -192,6 +192,27 @@ def test_a_create_card_registers_exactly_its_bound_draft_through_the_route(live,
     assert [s.get("variable") for s in rec["settings"]] == [None, "docs_token"]
 
 
+def test_a_remote_server_with_a_browser_sign_in_is_registered_and_says_sign_in_next(live, ai, mcp):
+    settings = [{"key": "Authorization", "kind": "sign_in", "variable": "docs_sign_in"}]
+    args = {"action": "create", "name": "docs", "source": _SRC, "settings": settings}
+    cid, script = _ask(live, ai, call("propose_mcp", args))
+    (card,) = _cards(live, cid)
+    assert "browser sign-in" in card["text"] and "press Sign in" in card["text"]
+    assert _decide(live, card["action_id"]).status_code == 202
+    assert _settled(live, cid, card["action_id"])["state"] == "done"
+    (rec,) = mcp_registry.list_servers()
+    assert mcp_registry.sign_in_setting(rec)["variable"] == "docs_sign_in"
+
+
+def test_a_refusal_keeps_its_words_in_the_conversation(live, ai, mcp):
+    bad = {"action": "create", "name": "docs", "source": {"kind": "http", "url": _SRC["url"]}}
+    cid, script = _ask(live, ai, call("propose_mcp", bad))
+    (step,) = [r for r in ask_store.read(cid) if r.get("name") == "propose_mcp"]
+    assert step["meta"]["error"] == "bad_arguments"
+    assert step["meta"]["why"].startswith("refused: source kind is one of")
+    assert step["meta"]["why"] == _result(script, 1)["error"]
+
+
 def test_a_taken_name_is_refused_at_staging(live, ai, mcp):
     _remote()
     cid, script = _ask(

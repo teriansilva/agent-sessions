@@ -1034,3 +1034,60 @@ def test_a_provider_outside_the_supported_subset_is_refused_in_words_by_the_rout
         headers={"X-CSRF-Token": csrf, "Origin": auth_cfg.origin},
     )
     assert reply.status_code == 422 and "registered by hand" in reply.json()["detail"]
+
+
+def _busy_for(monkeypatch, calls: int) -> list[int]:
+    """`variables.create` answers busy ``calls`` times (a memory render holding the secret fence),
+    then writes as usual. Returns the attempt counter."""
+    from agent_sessions import secretfence
+
+    real = variables.create
+    seen = [0]
+
+    def create(body):
+        seen[0] += 1
+        if seen[0] <= calls:
+            raise secretfence.SecretWriteBusy(secretfence.SECRET_WRITE_BUSY)
+        return real(body)
+
+    monkeypatch.setattr(variables, "create", create)
+    monkeypatch.setattr(mcp_registry.time, "sleep", lambda _s: None)
+    return seen
+
+
+def test_a_sign_in_waits_out_a_busy_store_and_is_kept(env, provider, monkeypatch):
+    fx = provider(long_tokens=True)
+    rec = _server(fx)
+    seen = _busy_for(monkeypatch, 3)
+    grant = _sign_in(fx, rec)
+    assert seen[0] == 4
+    assert _stored_grant()["grant_id"] == grant["grant_id"]
+
+
+def test_a_store_that_stays_busy_answers_busy_and_gives_the_grant_back(
+    env, provider, auth_cfg, monkeypatch
+):
+    from fastapi.testclient import TestClient
+
+    from agent_sessions.main import create_app
+
+    fx = provider(long_tokens=True)
+    client = TestClient(create_app(auth_cfg), base_url="https://testserver")
+    client.post(
+        "/login",
+        data={"username": "marcus", "password": "hunter2"},
+        headers={"Origin": auth_cfg.origin},
+        follow_redirects=False,
+    )
+    headers = {"X-CSRF-Token": client.get("/api/config").json()["csrf"], "Origin": auth_cfg.origin}
+    sid = _server(fx)["id"]
+    started = client.post(f"/api/mcp/servers/{sid}/sign-in", headers=headers)
+    code, state = fx.approve(started.json()["authorize_url"])
+    _busy_for(monkeypatch, 10**6)
+    monkeypatch.setattr(mcp_registry, "GRANT_STORE_BUDGET_S", 0.0)
+    done = client.post(
+        "/api/mcp/oauth/callback", json={"state": state, "code": code}, headers=headers
+    )
+    assert done.status_code == 200 and done.json() == {"server_id": sid, "outcome": "busy"}
+    assert _stored_grant() is None and mcp_oauth._tokens == {}
+    assert len(fx.revoked) == 1  # the provider's grant was given back, not left live

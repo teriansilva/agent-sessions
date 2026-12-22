@@ -385,10 +385,15 @@ def _describe_create(f: dict, x: dict) -> str:
         said.append(f"{plain} plain setting{'s' if plain != 1 else ''}")
     if creds:
         said.append(f"credentials from the Variables secrets {creds}")
+    if f.get("sign_in"):
+        said.append("a browser sign-in")
     head = parts[0] + (f" with {' and '.join(said)}" if said else "") + "."
     tail = (
-        " It builds, enables and runs nothing yet: next come install (a build), credentials, a "
-        "check, then enabling it for projects."
+        " It enables and runs nothing yet: next, press Sign in on its Library page, then a check, "
+        "then enabling it for projects."
+        if f.get("sign_in") and not f.get("package")
+        else " It builds, enables and runs nothing yet: next come install (a build), credentials, "
+        "a check, then enabling it for projects."
         if f.get("build")
         else " It installs, enables and runs nothing yet: next come install, credentials, a check, "
         "then enabling it for projects."
@@ -790,6 +795,7 @@ async def prepare(
             "package": source["kind"] in ("npm", "pypi"),
             "plain": sum(1 for s in payload["settings"] if s["kind"] == "plain"),
             "credentials": ", ".join(creds),
+            "sign_in": any(s["kind"] == "sign_in" for s in payload["settings"]),
         }
         return {
             "op": op,

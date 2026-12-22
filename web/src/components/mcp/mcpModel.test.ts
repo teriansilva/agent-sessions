@@ -392,7 +392,7 @@ describe("the sign-in line", () => {
 
   it("turns the callback's word into words, and ignores a word it does not know", () => {
     expect(signInOutcome("ok")).toMatchObject({ ok: true });
-    for (const w of ["declined", "refused", "changed", "expired", "unchecked"]) expect(signInOutcome(w)).toMatchObject({ ok: false });
+    for (const w of ["declined", "refused", "changed", "busy", "expired", "unchecked"]) expect(signInOutcome(w)).toMatchObject({ ok: false });
     // The callback runs the check itself, so the page never tells the operator to.
     expect(signInOutcome("ok")?.words).not.toMatch(/run a check/i);
     expect(signInOutcome("<script>")).toBeNull();

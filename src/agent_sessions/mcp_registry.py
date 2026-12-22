@@ -96,6 +96,36 @@ class NotFound(RegistryError):
     pass
 
 
+class GrantStoreBusy(RegistryError):
+    """A new sign-in's grant could not be written: the stores stayed busy for
+    `GRANT_STORE_BUDGET_S`. Nothing was kept."""
+
+
+#: How long `store_grant` keeps retrying a write the stores refused as busy. The
+#: provider's code is single-use, so the operator cannot simply retry: the callback waits instead.
+GRANT_STORE_BUDGET_S = 20.0
+
+
+def _while_busy(write):
+    """Run ``write`` again while a store answers busy (a memory render holding the secret fence,
+    a terminal write holding the authorization fence). Every busy refusal wrote nothing, so a
+    retry is the same write. Raises `GrantStoreBusy` once the budget is spent."""
+    from . import secretfence, session_input
+
+    deadline = time.monotonic() + GRANT_STORE_BUDGET_S
+    pause = 0.1
+    while True:
+        try:
+            return write()
+        except (secretfence.SecretWriteBusy, session_input.AuthorityFenceBusy):
+            if time.monotonic() + pause > deadline:
+                raise GrantStoreBusy(
+                    "the stores stayed busy; nothing was kept, sign in again"
+                ) from None
+            time.sleep(pause)
+            pause = min(pause * 2, 2.0)
+
+
 class Conflict(RegistryError):
     """The record changed since the caller read it (``expected`` revision mismatch)."""
 
@@ -675,11 +705,11 @@ def store_grant(sid: str, rev: int, grant: dict, basis: tuple) -> None:
     try:
         if holder is None:
             # Create-if-absent: the store refuses a name that appeared since the read above.
-            made = variables.create({"name": name, "kind": "secret_file"})
+            made = _while_busy(lambda: variables.create({"name": name, "kind": "secret_file"}))
             vid, expected = made["id"], made["updated_at"]
         else:
             vid, expected = holder["id"], holder["updated_at"]
-        variables.put_file(vid, data, GRANT_FILE_NAME, expected)
+        _while_busy(lambda: variables.put_file(vid, data, GRANT_FILE_NAME, expected))
     except store.VariableConflict:
         raise changed from None
     except (store.VariableError, variables.LibraryNotFound) as e:

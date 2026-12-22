@@ -213,7 +213,7 @@ EXPECTED_DEFAULT_SHA = {
     # #2731: the workflow gallery paragraph (list_workflows, propose_workflow).
     # #2551 W1: {product}. #2728: the routing paragraph (route_options, ask_where).
     # #2737: the "Managing work" paragraph (my_work).
-    "ask_orchestrator": "96245e1b7b81af6e",
+    "ask_orchestrator": "ada4ab24af9807d8",
     # #2028: HQ's question router; #2249 adds the `manual` route.
     "ask_route": "3eb2569622bc8ae7",  # #2551 W1: {product}
     "ask_manual": "e31f307d697939a4",  # #2249 + #2551 W1
@@ -444,6 +444,8 @@ def test_the_hq_prompts_retired_default_is_the_pre_rewrite_text():
         "9c564de7062f9c51",  # main's default with the workflow gallery, before routing (#2728)
         "027b5ae919703091",  # main's default with {product} (#2551), before routing (#2728)
         "c19a02e42045b7de",  # before the managing-work paragraph (#2737)
+        "96245e1b7b81af6e",  # before HQ read its refusals and named sign_in (#2775)
+        "7dd929c6708d5e54",  # this default as "the Commander" read it (derived, #2551 W4)
     }
 
 

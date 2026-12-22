@@ -90,5 +90,6 @@
   "screen.held.unanswered": "die Karte hat sich nicht rechtzeitig geöffnet",
   "screen.held.parked": "jedes Fenster in der Karte ist minimiert",
   "screen.held.noSessionWindow": "diese Sitzung hat kein Fenster in der Karte",
-  "screen.held.noWindow": "die Karte hat kein Fenster dafür"
+  "screen.held.noWindow": "die Karte hat kein Fenster dafür",
+  "mcp.signIn.busy": "Das Speichern der Anmeldung hat zu lange gedauert, es wurde nichts geändert. Melde dich erneut an."
 }

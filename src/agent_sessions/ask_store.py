@@ -937,6 +937,11 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
             if not (isinstance(err, str) and _ERROR_CODE_RE.match(err)):
                 raise ValueError("malformed tool error code")
             meta["error"] = err
+            # A refusal's own words, server-written (they may quote what the model sent), through
+            # the guard like an argument.
+            why = meta_in.get("why")
+            if isinstance(why, str) and why:
+                meta["why"] = text(why, ARG_MAX)
         out["meta"] = meta
     elif kind == "screen":
         # What a turn asked the Commander's screen to show (#2102): a directive's closed fields

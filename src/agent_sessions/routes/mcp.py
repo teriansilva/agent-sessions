@@ -265,11 +265,16 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
                 return {"server_id": sid, "outcome": "refused"}
             try:
                 mcp_registry.store_grant(sid, pending.server_rev, grant, pending.basis)
-            except mcp_registry.RegistryError:
-                # Nothing was kept: forget the token and give the grant back to the provider.
+            except Exception as e:
+                # Nothing was kept: forget the token and give the grant back to the provider,
+                # whatever went wrong (an unexpected error must not leave a live grant behind).
                 mcp_oauth.purge(grant["grant_id"])
                 mcp_oauth.revoke(grant)
-                return {"server_id": sid, "outcome": "changed"}
+                if isinstance(e, mcp_registry.GrantStoreBusy):
+                    return {"server_id": sid, "outcome": "busy"}
+                if isinstance(e, mcp_registry.RegistryError):
+                    return {"server_id": sid, "outcome": "changed"}
+                raise
             return {"server_id": sid, "outcome": "ok"}
 
         result = await asyncio.to_thread(run)

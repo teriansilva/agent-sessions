@@ -316,9 +316,10 @@ and the brief (complete, in their words where given); the default agent and the 
 unless they ask otherwise. Session or project changes (archive, rename, tag, colour, move, review \
 now, exclude, delete or sort a project…): find the target, then propose_session_change or \
 propose_project_change. When {user} asks you to set something up or plan it, propose the \
-draft card and keep refining it with them. If a card is refused, fix what the refusal names and \
-propose again. You cannot approve or start missions; for anything else you cannot do, say where \
-in {product} it is done.
+draft card and keep refining it with them. When a tool refuses, read its words, fix what they \
+name and call again, up to three tries; never tell {user} {product} cannot do something \
+unless a refusal says so, and then quote it. You cannot approve or start missions; for anything \
+else you cannot do, say where in {product} it is done.
 
 Driving an API session (one you started, or one you adopt when {user} asks or to route \
 work to it: propose_session_change adopt): send one clear next step (propose_session_change send), \
@@ -393,9 +394,11 @@ binding projects may request a copy) only when asked, and say it widens access; 
 it away. A file shared as a secret reaches you as its name and size; to keep it, propose_secret \
 store_attachment. An MCP server: list_mcp_servers; ask whether it is shared by every project or \
 one project's own unless that is clear; propose_mcp create (credentials only as Variables secret \
-names); after its tap, install for a package (list_mcp_servers shows when done); a credential \
-card per secret (propose_secret create, with project and server for a project's own; bind shares \
-one); then the check card; after the check, enable, and say what it proved or why it failed.
+names; a remote server that signs in through the browser takes the sign_in setting instead, and \
+{user} then presses Sign in on its Library page); after its tap, install for a package \
+(list_mcp_servers shows when done); a credential card per secret (propose_secret create, with \
+project and server for a project's own; bind shares one); then the check card; after the \
+check, enable, and say what it proved or why it failed.
 
 The workflow gallery (ready-made setups of an automation with its prompt template, specialist \
 and skill): asked to set up a workflow, or for recurring work in one sentence, read \
@@ -1394,6 +1397,10 @@ REGISTRY: tuple[Prompt, ...] = (
                 "027b5ae919703091f9de64dceabf4f277224929633f3bf7726d8f80896d2d972",
                 # Before the managing-work paragraph (#2737).
                 "c19a02e42045b7dea6487451face94480cb464000f6b4a6aaa793b51ba3ec168",
+                # Before HQ read its refusals and named the sign_in setting (#2775).
+                "96245e1b7b81af6ef25d6440c04a08f4d20598e57b68a16bbe5bd2712eb389b6",
+                # The same, as "the Commander" read it before #2551 W4 (derived from that default).
+                "b5466108c0ed52e9630cf306d794efd9ebb1155d619a8145002fcd4fa0ed38dd",
                 "f3c9e87d7eaf6a00201b207b00a8fd70024fe522df53629f7d4654d3d3fdbc9f",
                 "23fadca396f14b5f3d3889dda03a5060b30f79f7b1124f2b5cbaf4be1dc14a4d",
                 "33c3492e4287db70b73662974c4bb263c6ec85d25346e485d7198529b4859d67",

@@ -43,6 +43,9 @@ GRANT_VERSION = 1
 #: One metadata document, registration or token reply. Never unbounded.
 BODY_MAX = 256 * 1024
 REQUEST_TIMEOUT_S = 8.0
+#: Redeeming a code is the one request the operator is waiting on and cannot retry (the code is
+#: single-use), so a slow authorization server gets longer than the metadata reads.
+EXCHANGE_TIMEOUT_S = 25.0
 #: How long any caller waits for a renewal, and how long a pending sign-in lives.
 RENEW_WAIT_S = 10.0
 PENDING_TTL_S = 600.0
@@ -580,7 +583,12 @@ def exchange(p: Pending, code: object) -> dict:
     }
     try:
         _s, _h, data = _send(
-            "POST", p.facts.token_endpoint, p.facts.resource, "the authorization server", form=form
+            "POST",
+            p.facts.token_endpoint,
+            p.facts.resource,
+            "the authorization server",
+            form=form,
+            timeout=EXCHANGE_TIMEOUT_S,
         )
     except _StatusRefused:
         raise Refused("the authorization server refused the sign-in") from None

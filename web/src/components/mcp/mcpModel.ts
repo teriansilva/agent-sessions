@@ -1,6 +1,7 @@
 /** Library → MCP servers (#2163 P1c): the pages' pure logic — what a state, a source, a check and a
  *  project row SAY, the settings editor's rows ↔ the API's settings, and what Enable does per
  *  project. No React and no fetch here, so `mcpModel.test.ts` pins every word and every decision. */
+import { t as tr } from "../../lib/i18n/runtime";
 import { VARIABLE_NAME_RE } from "../../lib/variableNames";
 import type {
   McpCheckRow,
@@ -448,6 +449,8 @@ export function signInOutcome(word: string | null): { ok: boolean; words: string
       return { ok: false, words: "The provider refused the sign-in. Nothing changed; try again." };
     case "changed":
       return { ok: false, words: "The server changed while you were signing in, so the sign-in was not kept. Sign in again." };
+    case "busy":
+      return { ok: false, words: tr("app.mcp.signIn.busy") };
     case "expired":
       return { ok: false, words: "That sign-in expired or was already used. Start it again from the server's page." };
     default:

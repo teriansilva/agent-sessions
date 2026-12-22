@@ -497,6 +497,15 @@ class _ToolRefused(Exception):
         return json.dumps({"error": str(self)})
 
 
+def _refusal_words(result: str) -> str:
+    """The ``error`` text of a refused tool result, or ""."""
+    try:
+        err = json.loads(result).get("error")
+    except (ValueError, AttributeError):
+        return ""
+    return err if isinstance(err, str) else ""
+
+
 class _StepsOut(_ToolRefused):
     """A step-list refusal that carries the list as it stands (#2251), so HQ revises THAT."""
 
@@ -7538,7 +7547,9 @@ TOOLS: dict[str, Tool] = {
                 "entrypoint} or {kind:repository,url} exactly as Commander typed THIS "
                 "message. Server resolves declared package and published release. Card shows "
                 "both. settings {key,value} plain or {key,kind:credential,variable,optional "
-                "prefix} names a Variables secret, never its value. Read-only probe "
+                "prefix} names a Variables secret, never its value. A remote server with a browser "
+                "sign-in: {key:Authorization,kind:sign_in,variable:<name>_sign_in}; the "
+                "operator signs in after the tap. Read-only probe "
                 "{tool,arguments}. install(id) reviews package now, previews execution. "
                 "check(id,scope=shared|project id) starts and lists tools. "
                 "enable(id,projects=all|ids) requires resolved credentials and passed check "
@@ -9660,6 +9671,13 @@ async def _step(turn: _Turn, round_no: int, n_in_round: int, call: dict) -> str:
         result, stored, meta, effect = await _call(turn, name, args)
     finally:
         turn.live = None
+    if meta.get("error"):
+        # The server's own words for the refusal, kept with its code so a later read of the
+        # conversation (HQ's own, or a person's) can see WHY a step was refused. The store
+        # guards it like an argument.
+        why = _refusal_words(result)
+        if why:
+            meta = {**meta, "why": why}
     _note_staging(turn, name, result, meta, effect)
     if name not in hq_watch.NEUTRAL_TOOLS:
         # A note is never progress nor a repeat (#2136): writing one cannot reset a streak.
