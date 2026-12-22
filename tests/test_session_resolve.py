@@ -393,6 +393,18 @@ def test_eight_concurrent_resolves_per_lookup_engine_make_no_full_walk(
 # --- the walk coordinator: deterministic generation tests ----------------------------------------
 
 
+@pytest.fixture
+def no_single_key_lookup(monkeypatch):
+    """The resolver's WALK fallback, for a provider without ``lookup``. gemini was that provider
+    until #2821 gave it a lookup; these tests keep exercising the fallback by taking gemini's away
+    for the duration of the test (the coordinator, not gemini, is what they pin)."""
+    # The hook is bound on the roster's provider instance when its store kind is attached
+    # (`PluginProvider.attach_kind`), so it is removed there, not on the kind's class.
+    prov = engines.get_any("gemini")
+    monkeypatch.delattr(prov, "lookup")
+    assert getattr(engines.get_any("gemini"), "lookup", None) is None
+
+
 class _GatedWalk:
     """A stand-in for ``scan_all``: counts walks, tracks overlap, records each walk's start, and
     blocks until the test opens the gate. Each walk returns one gemini row whose ``created_at``
@@ -444,7 +456,9 @@ def _run_threads(n, target):
     return threads
 
 
-def test_gemini_existing_key_arrivals_before_the_walk_share_exactly_one(monkeypatch):
+def test_gemini_existing_key_arrivals_before_the_walk_share_exactly_one(
+    monkeypatch, no_single_key_lookup
+):
     """(a) Eight arrivals, all recorded BEFORE the walk starts, are answered by one walk."""
     walk = _GatedWalk()
     monkeypatch.setattr(engines, "scan_all", walk)
@@ -464,7 +478,9 @@ def test_gemini_existing_key_arrivals_before_the_walk_share_exactly_one(monkeypa
     assert all(r is not None and r.uuid == _GEM and r.created_at == 1.0 for r in results)
 
 
-def test_gemini_missing_key_arrivals_before_the_walk_share_exactly_one(monkeypatch):
+def test_gemini_missing_key_arrivals_before_the_walk_share_exactly_one(
+    monkeypatch, no_single_key_lookup
+):
     """(b) Same set-up for an id the walk does not contain: one walk, and every caller gets
     ``None`` (which the route turns into today's rejection)."""
     walk = _GatedWalk(uuid="1b1b1b1b-1b1b-4b1b-8b1b-1b1b1b1b1b1b")
@@ -548,7 +564,9 @@ def test_sidebar_and_fallback_walks_never_overlap(monkeypatch):
     assert walk.max_active == 1, f"{walk.max_active} walks ran concurrently"
 
 
-def test_a_failed_walk_releases_every_waiter_and_the_next_call_walks_again(monkeypatch):
+def test_a_failed_walk_releases_every_waiter_and_the_next_call_walks_again(
+    monkeypatch, no_single_key_lookup
+):
     """(e) A walk that raises hands the error to every caller waiting on it (nobody is stranded),
     and the next call starts a new generation instead of inheriting the failure."""
     walk = _GatedWalk(fail_first=True)

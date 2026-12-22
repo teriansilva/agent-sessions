@@ -33,6 +33,21 @@ _MAXLEN = 2048
 _lock = threading.Lock()
 _samples: dict[str, deque[float]] = {}
 
+# Event counters (#2821): how much work the walks did, not how long it took. "The scan is slow" says
+# nothing about whether it walked forty times or parsed four thousand files once. A fixed set of
+# names (`COUNTERS`), so a typo cannot grow the dict and the endpoint's shape is known.
+COUNTERS = (
+    "walk_plain",  # `engines.scan_all()` walks, whoever started them
+    "walk_coordinated",  # walks the coordinator started (shared by every caller that joined)
+    "walk_checked",  # checked walks actually run
+    "walk_checked_joined",  # checked callers answered by a walk another caller started
+    "lookup_single",  # single-session reads answered by a provider's own `lookup`
+    "lookup_fallback",  # single-session reads answered from the coordinated snapshot instead
+    "journal_lock_shared",  # API-journal observations that took the shared lock
+    "journal_fsync",  # observations that had to fsync (the rest were already durable)
+)
+_counts: dict[str, int] = dict.fromkeys(COUNTERS, 0)
+
 
 def record(metric: str, ms: float) -> None:
     """Append one timing sample (in milliseconds) for ``metric``. Never raises.
@@ -55,6 +70,20 @@ def _append(metric: str, sample: float) -> None:
         dq = deque(maxlen=_MAXLEN)
         _samples[metric] = dq
     dq.append(sample)
+
+
+def count(name: str, n: int = 1) -> None:
+    """Add ``n`` to one of :data:`COUNTERS`. An unknown name is ignored, never added. Never
+    raises."""
+    with _lock:
+        if name in _counts:
+            _counts[name] += n
+
+
+def counts() -> dict[str, int]:
+    """A copy of every counter since the last :func:`reset`."""
+    with _lock:
+        return dict(_counts)
 
 
 def record_batch(samples: dict[str, float]) -> None:
@@ -124,3 +153,5 @@ def reset() -> None:
     """Drop every retained sample. Baseline capture is reset → run load → snapshot."""
     with _lock:
         _samples.clear()
+        for name in _counts:
+            _counts[name] = 0

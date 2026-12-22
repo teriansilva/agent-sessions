@@ -522,6 +522,9 @@ def register(
         # different denominator. Fail-soft: a measurement must not be able to fail the route.
         with contextlib.suppress(Exception):
             snap = {**snap, "scan_memo": scancache.stats()}
+        # How much work the walks did (#2821): walks started and joined, single-key reads, and the
+        # API-journal locks and fsyncs. `scan_memo.misses` above is the parsed-files count.
+        snap = {**snap, "scan_counters": perfstats.counts()}
         if reset:
             perfstats.reset()
             with contextlib.suppress(Exception):

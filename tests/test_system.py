@@ -234,7 +234,9 @@ def test_perf_reset_query_clears_after_returning(auth_cfg):
     # body happening to be empty: a reader that asserted `== {}` was asserting "no other key has
     # ever been added to this endpoint", which is not the property this test is about.
     second = c.get("/api/perf").json()
-    assert {k: v for k, v in second.items() if k != "scan_memo"} == {}
+    assert {k: v for k, v in second.items() if k not in ("scan_memo", "scan_counters")} == {}
+    # The walk counters (#2821) are cleared by the same reset: every counter is back at zero.
+    assert second["scan_counters"] == dict.fromkeys(perfstats.COUNTERS, 0)
     # …and the memo's own counters are reset by the same `?reset=1`, so a before/after run
     # measures a cold walk rather than inheriting the previous run's hits.
     assert second["scan_memo"] == {"entries": 0, "hits": 0, "misses": 0}

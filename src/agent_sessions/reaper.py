@@ -116,7 +116,9 @@ def _activity_mtimes() -> dict[tuple[str, str], float]:
     on-disk transcript."""
     out: dict[tuple[str, str], float] = {}
     with contextlib.suppress(Exception):
-        for s in engines.scan_all():
+        # The reaper ACTS on these times, so the walk must start after this pass asked (#2821):
+        # the coordinated fresh walk, shared with anyone asking at the same moment.
+        for s in engines.scan_all_since(time.monotonic(), discoverable=False):
             out[(s.engine, s.uuid)] = s.last_mtime
     return out
 

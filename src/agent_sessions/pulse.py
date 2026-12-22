@@ -114,7 +114,8 @@ def build_cards(
     else:
         meta_index = metadata.load()
         aliases = metadata.load_aliases()
-        sessions = scanned if scanned is not None else engines.scan_all()
+        # Display path: the coordinated snapshot, unfiltered as before (#2821).
+        sessions = scanned if scanned is not None else engines.scan_all_cached(discoverable=False)
     project_index = projects.load()
     # The card title is the one the operator sees (notifications, Ask), so it follows the same
     # "keep session titles" choice as the list (#1510).

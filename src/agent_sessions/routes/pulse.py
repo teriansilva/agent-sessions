@@ -483,7 +483,9 @@ def build_needs_you(
         # ONE engine walk per read, shared by both card reads below (#2647): the fail-soft list
         # walked every engine twice whenever a decision or a report lay outside the window, and
         # that walk was a fifth of the app's CPU on a loaded host.
-        scanned = pulse.checked_scan() if strict else engines.scan_all()
+        # The fail-soft list rides the coordinated snapshot (#2821); the strict read stays a
+        # checked walk that started after this request.
+        scanned = pulse.checked_scan() if strict else engines.scan_all_cached(discoverable=False)
         cards = (
             pulse.build_cards(window_days=wd, strict=True, scanned=scanned, checked=snapshot)
             if strict

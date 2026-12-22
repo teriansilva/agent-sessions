@@ -41,7 +41,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import chat_store, native_events, native_ipc, native_protocol, native_segments
+from . import chat_store, native_events, native_ipc, native_protocol, native_segments, perfstats
 
 #: One segment's hard bounds. A session's journal is a chain of segments (#1733), unbounded.
 MAX_BYTES = 64 * 1024 * 1024
@@ -796,6 +796,7 @@ def _durable_for_read(view) -> None:
             _SYNCED.move_to_end(key)
             return
     os.fsync(view.fd)
+    perfstats.count("journal_fsync")  # #2821: how many observations still pay the fsync
     if time.time_ns() - max(st.st_mtime_ns, st.st_ctime_ns) < _SYNCED_RACY_NS:
         return
     with _SYNCED_LOCK:
@@ -822,6 +823,7 @@ def observe(root: Path, session_id: str, use: Callable):
         for _ in range(4):
             try:
                 with native_segments.locked(root, session_id, exclusive=False) as view:
+                    perfstats.count("journal_lock_shared")  # #2821
                     st = view.st
                     if st.st_size > MAX_BYTES:
                         raise ValueError("conversation is not a private bounded journal")

@@ -25,6 +25,7 @@ never in URLs, WS query params, argv, or the sidecar.
 from __future__ import annotations
 
 import asyncio
+import time
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -90,7 +91,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         # UNCONDITIONAL (#1033, the #867-round-4 shape): in_scope checks exclusions FIRST
         # and only then falls through on empty roots, so the old `roots and …` guard let an
         # explicitly excluded session through whenever no roots were configured.
-        sessions_all = await asyncio.to_thread(engines.scan_all)
+        # A scope check before acting: a walk that started after this request (#2821),
+        # coordinated with any other caller, unfiltered as before.
+        arrival = time.monotonic()
+        sessions_all = await asyncio.to_thread(
+            lambda: engines.scan_all_since(arrival, discoverable=False)
+        )
         match = next(
             (s for s in sessions_all if s.engine == prov.engine_id and s.uuid == native), None
         )

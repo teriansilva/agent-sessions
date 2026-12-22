@@ -2949,8 +2949,15 @@ def test_session_lookup_throttles_the_miss_rewalk(auth_cfg, fake_jsonl, monkeypa
 
     c = _client(auth_cfg)
     _login(c, auth_cfg)
+    # A provider with a single-key lookup (#2821) answers a miss fresh: no forced scan at all.
     for n in range(4):
         sid = f"claude:9999999{n}-9999-4999-8999-999999999999"
+        assert c.get(f"/api/sessions/{sid}").status_code == 404
+    assert calls["n"] == 0, f"{calls['n']} forced scans for 4 misses a lookup already answered"
+    # A provider WITHOUT one is answered from the snapshot, so its miss may re-walk — throttled.
+    monkeypatch.delattr(engines.get_any("gemini"), "lookup")
+    for n in range(4):
+        sid = f"gemini:9999999{n}-9999-4999-8999-999999999999"
         assert c.get(f"/api/sessions/{sid}").status_code == 404
     assert calls["n"] == 1, f"{calls['n']} forced scans for 4 misses — the throttle is not holding"
 

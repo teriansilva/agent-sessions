@@ -2378,6 +2378,10 @@ def test_ws_gemini_connects_accepted_before_a_walk_share_that_walk(
     monkeypatch.setattr(project_dirs, "effective_roots", lambda: [])
     monkeypatch.setattr(prefs, "get_folder_exclusions", lambda path=None: [])
     _stop_at_the_bridge(monkeypatch)
+    # This pins the resolver's WALK fallback, for a provider without ``lookup``. gemini was that
+    # provider until #2821 gave it a lookup, so it is taken away here for the test's duration
+    # (bound on the roster's provider instance, as in test_session_resolve.no_single_key_lookup).
+    monkeypatch.delattr(engines.get_any("gemini"), "lookup")
     gem = "0a0a0a0a-0b0b-4c0c-8d0d-0e0e0e0e0e0e"
 
     walks = {"n": 0}

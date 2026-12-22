@@ -22,6 +22,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 
+from .. import perfstats
 from ..chat_store import ChatStoreKind
 from ..scanner import Session
 from . import base
@@ -944,9 +945,8 @@ def scan_all() -> list[Session]:
     corrupt ``shell`` record hid every healthy shell session from ordinary listings (Hermes on
     PR #1000, review 4898). Maintenance strictness belongs only on the maintenance path.
     """
-    from .. import perfstats
-
     out: list[Session] = []
+    perfstats.count("walk_plain")  # #2821: every walk, coordinated or not
     # One sample per PROVIDER as well as one for the whole walk (#1048): "the scan is slow" is not
     # actionable, "codex is 2.4 s of a 3.7 s walk" is. Recording is best-effort by construction and
     # never raises into the walk.
@@ -958,6 +958,77 @@ def scan_all() -> list[Session]:
 
 
 def scan_all_checked() -> tuple[list[Session], list[str]]:
+    """``(sessions, problems)`` from ONE checked walk that STARTED AFTER this call (#2821).
+
+    Concurrent callers share one walk, but a caller only ever joins a walk that began after it
+    asked: the maintenance callers (strict needs-you, the AI review sweep, scrollback pruning) use
+    the answer as evidence about the store NOW, so a result completed — or even started — before
+    the request is never handed out. A caller that arrives while an older walk runs waits for it to
+    end and shares the single next one. Never served from plain-walk entries (it is its own walk,
+    `_scan_all_checked_walk`), and a newly unreadable store is a problem line in that fresh walk,
+    never a reused earlier answer. Each caller gets its own copies of the lists."""
+    flight = _checked_flight()
+    arrival = time.monotonic()
+    with flight.cond:
+        while True:
+            running = flight.running
+            if running is None:
+                gen = _CheckedGeneration(started=time.monotonic())
+                flight.running = gen
+                break
+            if running.started >= arrival:
+                perfstats.count("walk_checked_joined")
+                while not running.done:
+                    flight.cond.wait()
+                return _checked_outcome(running)
+            while flight.running is running:
+                flight.cond.wait()
+    perfstats.count("walk_checked")
+    try:
+        result, error = _scan_all_checked_walk(), None
+    except BaseException as exc:  # noqa: BLE001 — handed to every waiter, then re-raised below
+        result, error = None, exc
+    with flight.cond:
+        gen.result, gen.error, gen.done = result, error, True
+        flight.running = None
+        flight.cond.notify_all()
+    return _checked_outcome(gen)
+
+
+@dataclass(eq=False)
+class _CheckedGeneration:
+    started: float
+    done: bool = False
+    result: tuple[list[Session], list[str]] | None = None
+    error: BaseException | None = None
+
+
+class _CheckedFlight:
+    def __init__(self) -> None:
+        self.cond = threading.Condition()
+        self.running: _CheckedGeneration | None = None
+
+
+_checked_flights: dict[str, _CheckedFlight] = {}
+
+
+def _checked_flight() -> _CheckedFlight:
+    key = str(Path.home())
+    with _coordinators_lock:
+        flight = _checked_flights.get(key)
+        if flight is None:
+            flight = _checked_flights[key] = _CheckedFlight()
+        return flight
+
+
+def _checked_outcome(gen: _CheckedGeneration) -> tuple[list[Session], list[str]]:
+    if gen.error is not None:
+        raise gen.error
+    rows, problems = gen.result if gen.result is not None else ([], [])
+    return list(rows), list(problems)
+
+
+def _scan_all_checked_walk() -> tuple[list[Session], list[str]]:
     """``(sessions, problems)`` — the rows AND the evidence that they are COMPLETE, from ONE pass.
 
     Both must come from the same pass. Asking a separate probe afterwards lets a store that failed
@@ -1087,6 +1158,7 @@ def _obtain(
                 gen = _Generation(seq=coord.next_seq, started=time.monotonic())
                 coord.next_seq += 1
                 coord.running = gen
+                perfstats.count("walk_coordinated")
                 break
             if running_ok(running):
                 while not running.done:
@@ -1137,18 +1209,31 @@ def invalidate_scan_cache() -> None:
             coord.cond.notify_all()
 
 
-def scan_all_cached() -> list[Session]:
+def _discoverable(rows: list[Session], discoverable: bool) -> list[Session]:
+    """The listing's ownership filter (native discovery hides an API session's bound history), or
+    the raw walk for a caller that has always read ``scan_all()`` unfiltered (#2821)."""
+    if not discoverable:
+        return rows
+    from ..native_discovery import filter_cached
+
+    return filter_cached(rows)
+
+
+def scan_all_cached(*, discoverable: bool = True) -> list[Session]:
     """``scan_all()`` behind the short TTL snapshot (#561), keyed on the effective home. Read path
     for the sidebar list; falls straight through when the TTL is 0.
 
     Served through the walk coordinator (#991): a warm generation is reused, a burst of misses joins
-    the one walk in flight, and the walk never overlaps a ``scan_all_since`` walk."""
+    the one walk in flight, and the walk never overlaps a ``scan_all_since`` walk.
+
+    ``discoverable=False`` (#2821) returns the same walk WITHOUT the ownership filter, for the
+    callers that read plain ``scan_all()`` before they joined the coordinator, so joining it changed
+    how often they walk and nothing about which rows they see."""
     from .. import engines as _pkg
-    from ..native_discovery import filter_cached
 
     ttl = _SCAN_CACHE_TTL_S
     if ttl <= 0:
-        return filter_cached(_pkg.scan_all())
+        return _discoverable(_pkg.scan_all(), discoverable)
     coord = _coordinator()
 
     def warm(gen: _Generation) -> bool:
@@ -1161,7 +1246,7 @@ def scan_all_cached() -> list[Session]:
     def current(gen: _Generation) -> bool:
         return gen.seq >= coord.valid_from_seq
 
-    return filter_cached(_obtain(coord, completed_ok=warm, running_ok=current))
+    return _discoverable(_obtain(coord, completed_ok=warm, running_ok=current), discoverable)
 
 
 # ONE walk per paging sequence (#1007 Phase 3). The map pages the whole set in up to 20 requests,
@@ -1236,7 +1321,7 @@ def scan_all_pinned(token: str) -> tuple[list[Session], str]:
     return filter_cached(sessions), fresh
 
 
-def scan_all_since(arrival: float) -> list[Session]:
+def scan_all_since(arrival: float, *, discoverable: bool = True) -> list[Session]:
     """A full walk that STARTED at or after ``arrival`` (a ``time.monotonic()`` reading the caller
     took when its request arrived), through the same coordinator as the sidebar snapshot (#991).
 
@@ -1244,15 +1329,17 @@ def scan_all_since(arrival: float) -> list[Session]:
     cannot read one session directly: the answer reflects the store as it was no earlier than the
     connect itself — never a snapshot from before it, never a walk from before the last
     invalidation. Callers that arrived before a walk started share it; callers that arrived while
-    an older walk ran share the one walk after it."""
-    from ..native_discovery import filter_cached
+    an older walk ran share the one walk after it.
 
+    ``discoverable=False`` (#2821): the same fresh walk without the ownership filter — the
+    freshness a caller that acted on plain ``scan_all()`` needs (archive membership, the reaper),
+    shared with every other caller instead of a walk of its own."""
     coord = _coordinator()
 
     def fresh(gen: _Generation) -> bool:
         return gen.started >= arrival and gen.seq >= coord.valid_from_seq
 
-    return filter_cached(_obtain(coord, completed_ok=fresh, running_ok=fresh))
+    return _discoverable(_obtain(coord, completed_ok=fresh, running_ok=fresh), discoverable)
 
 
 def resolve_session(engine_id: str, native: str, *, arrival: float | None = None) -> Session | None:
@@ -1283,6 +1370,51 @@ def resolve_session(engine_id: str, native: str, *, arrival: float | None = None
         log.warning("resolving %s:%s failed", engine_id, native, exc_info=True)
         return None
     return next((s for s in rows if s.engine == engine_id and s.uuid == native), None)
+
+
+def has_lookup(engine_id: str) -> bool:
+    """True when ``engine_id``'s provider can read one session by its id (``lookup``), so a miss
+    from it is an authoritative fresh answer and needs no re-walk (#2821)."""
+    prov = get(engine_id)
+    return prov is not None and getattr(prov, "lookup", None) is not None
+
+
+def lookup_listed(engine_id: str, native: str) -> Session | None:
+    """The row the session LISTING holds for ``engine_id:native``, or ``None`` — read through the
+    provider's own single-key ``lookup`` instead of a walk of every store (#2821). Blocking.
+
+    It answers exactly what ``scan_all_cached()`` would list, row for row:
+    * membership is the listing's: only a PRESENT provider of the current roster lists anything;
+    * a ``lookup`` returns "exactly the row ``scan`` would return" (#991, each provider's
+      contract), fresh, so a miss is authoritative and nobody re-walks to confirm it;
+    * the listing's ownership filter applies (native discovery hides an API session's bound
+      history), so a hidden row stays hidden here too.
+
+    The documented exception: a provider WITHOUT ``lookup`` (none in the roster at #2821), or one
+    whose ``lookup`` raised (display is fail-soft), is answered from ``scan_all_cached()`` — a
+    completed snapshot within the coordinator TTL, otherwise the one coordinated walk. Scope
+    (roots, exclusions) is the caller's, exactly as for a listing row. Never an authorization for
+    an attach: that is :func:`resolve_session`."""
+    prov = get(engine_id)
+    if prov is None or not prov.is_present():
+        return None
+    lookup = getattr(prov, "lookup", None)
+    if lookup is not None:
+        try:
+            row = lookup(native)
+        except Exception:  # noqa: BLE001 — a display read is fail-soft; the snapshot answers
+            log.warning("looking up %s:%s failed; answering from the snapshot", engine_id, native)
+        else:
+            perfstats.count("lookup_single")
+            if row is None or row.engine != engine_id or row.uuid != native:
+                return None
+            return next(iter(_discoverable([row], True)), None)
+    perfstats.count("lookup_fallback")
+    from .. import engines as _pkg
+
+    return next(
+        (s for s in _pkg.scan_all_cached() if s.engine == engine_id and s.uuid == native), None
+    )
 
 
 def _resolve_retiring(prov, engine_id: str, native: str) -> Session | None:

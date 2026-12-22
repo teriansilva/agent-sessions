@@ -1213,6 +1213,33 @@ def _isolate_scan_cache() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _single_key_reads_follow_a_faked_walk(monkeypatch) -> None:
+    """A test that fakes the walk also fakes single-key reads from the same rows (#2821).
+
+    ``monkeypatch.setattr(engines, "scan_all", …)`` is the established seam for handing the routes
+    a set of sessions. Since #2821 a single-session read (`GET /api/sessions/<key>`, lineage
+    relatives) asks the provider's own ``lookup`` through ``engines.lookup_listed`` instead of
+    walking, so a faked walk alone would no longer reach it. While ``engines.scan_all`` is faked,
+    ``lookup_listed`` answers from the faked rows through the REAL ownership filter, exactly what
+    the coordinated snapshot gave before. A test that does not fake the walk gets the real
+    ``lookup_listed`` unchanged (its provider lookups read the tmp stores)."""
+    from agent_sessions import engines
+    from agent_sessions.engines import registry
+
+    real = registry.lookup_listed
+
+    def lookup_listed(engine_id: str, native: str):
+        if engines.scan_all is registry.scan_all:
+            return real(engine_id, native)
+        from agent_sessions.native_discovery import filter_cached
+
+        rows = filter_cached(list(engines.scan_all()))
+        return next((s for s in rows if s.engine == engine_id and s.uuid == native), None)
+
+    monkeypatch.setattr(engines, "lookup_listed", lookup_listed)
+
+
+@pytest.fixture(autouse=True)
 def _reset_engine_entrypoints() -> None:
     """Forget every live provider's resolved entrypoint before each test (#853 §2b).
 

@@ -45,7 +45,8 @@ def _candidate_payload(project_index: dict[str, projects.Project]) -> list[dict]
     meta_index = metadata.load()
     aliases = metadata.load_aliases()
     out: list[dict] = []
-    for s in engines.scan_all():
+    # A classifier's input, not an action on membership: the coordinated snapshot (#2821).
+    for s in engines.scan_all_cached(discoverable=False):
         key = engines.session_key(s)
         phys = engines.physical_key(key, aliases)
         m = meta_index.get(key) or meta_index.get(phys) or metadata.SessionMeta()

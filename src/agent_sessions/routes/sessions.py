@@ -455,6 +455,29 @@ async def _archive_one(key: str) -> dict:
         missions.release_session(key, reservation)
 
 
+#: Up to this many related sessions are read one by one (#2821); a larger family is read from
+#: the coordinated snapshot in one pass instead, so a session with a long subagent tail cannot turn
+#: one open into hundreds of single-key reads.
+_LISTED_ROWS_LOOKUP_MAX = 24
+
+
+def _listed_rows(keys: set[str]) -> list:
+    """The listing's rows for exactly ``keys`` (logical ``engine:native`` keys), without a walk of
+    every store when the set is small (#2821): each is read through `engines.lookup_listed`, the
+    same membership and ownership filter as the listing. Blocking."""
+    if not keys:
+        return []
+    if len(keys) > _LISTED_ROWS_LOOKUP_MAX:
+        return [s for s in engines.scan_all_cached() if engines.session_key(s) in keys]
+    out = []
+    for key in sorted(keys):
+        engine_id, _, native = key.partition(":")
+        s = engines.lookup_listed(engine_id, native)
+        if s is not None and engines.session_key(s) == key:
+            out.append(s)
+    return out
+
+
 def _descendant_keys(key: str) -> set[str]:
     links = lineage.links_snapshot() or {}
     kids: dict[str, list[str]] = {}
@@ -500,13 +523,16 @@ async def archive_with_subagents(key: str, subagents: list[str]) -> list[dict]:
 
 def project_members(pid: str, index: dict) -> list[tuple[object, str, metadata.SessionMeta]]:
     """THE membership a project archive / unarchive acts on: every session the resolver places in
-    ``pid`` — explicitly assigned or folder-resolved — over a FRESH, unscoped ``scan_all()``.
-    Shared with HQ's card preview (#1559), so the card counts and binds exactly what the route will
-    walk. Blocking."""
+    ``pid`` — explicitly assigned or folder-resolved — over a FRESH, unscoped walk. Shared with HQ's
+    card preview (#1559), so the card counts and binds exactly what the route will walk. Blocking.
+
+    FRESH means a walk that started after this call (#2821): the coordinated `scan_all_since`, the
+    same unfiltered rows `scan_all()` gave, shared with any caller asking at the same moment, never
+    the sidebar's TTL snapshot — membership read for an archive must not predate the request."""
     meta_index = metadata.load()
     aliases = metadata.load_aliases()
     out = []
-    for s in engines.scan_all():
+    for s in engines.scan_all_since(time.monotonic(), discoverable=False):
         key = engines.session_key(s)
         phys = engines.physical_key(key, aliases)
         m = meta_index.get(key) or meta_index.get(phys) or metadata.SessionMeta()
@@ -555,8 +581,10 @@ def members_changed() -> JSONResponse:
 
 def archive_older_candidates(cutoff: float) -> list:
     """The sessions archive-older sweeps: active ones last active before ``cutoff``, over a FRESH
-    ``scan_all()``. Shared with HQ's card preview (#1559). Blocking."""
-    return [s for s in engines.scan_all() if not s.archived and (s.last_mtime or 0) < cutoff]
+    unfiltered walk (one that started after this call, coordinated, #2821). Shared with HQ's card
+    preview (#1559). Blocking."""
+    rows = engines.scan_all_since(time.monotonic(), discoverable=False)
+    return [s for s in rows if not s.archived and (s.last_mtime or 0) < cutoff]
 
 
 def _memory_pressures() -> dict[str, dict]:
@@ -1764,7 +1792,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         Reuses ``_row`` rather than assembling a second payload, so the pane and the sidebar can
         never disagree about a session.
         """
-        # A miss may be a STALE SNAPSHOT, not an absent session (#867 review round 4).
+        # A miss may be a STALE SNAPSHOT, not an absent session (#867 review round 4) — for a
+        # provider answered from the snapshot, i.e. one without a single-key lookup (#2821).
         # `scan_all_cached` serves a short-TTL walk, and a session created outside the app is
         # legitimately absent from a warm one — so answering 404 from that snapshot would teach
         # the client "this id does not exist" about a session that does. Re-walk ONCE on a miss
@@ -1781,7 +1810,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # stale snapshot (an API session created moments ago); that falls through to the
             # re-walk below and is asked again from fresh data.
             row = _owned_row(key)
-        if row is _NOT_FOUND:
+        if row is _NOT_FOUND and not engines.has_lookup(key.partition(":")[0]):
+            # Only a provider WITHOUT a single-key lookup is answered from the snapshot, so only
+            # its miss can be a stale snapshot (#2821). A lookup reads the store fresh on every
+            # call: its miss is already authoritative, and re-walking every store to confirm it
+            # is the cost this route used to pay on every stale link.
+            #
             # Hold the permit ACROSS the re-walk, not just while claiming it (#867 review r6
             # note). Publishing the timestamp first let a concurrent follower see "someone is
             # re-walking" and answer 404 from the very snapshot the winner was replacing. Holding
@@ -1865,61 +1899,65 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # an adopted project outside every root is refused here exactly as resume refuses it.
         in_scope = _hard_scope_filter(honour_curation=False)
         phys = engines.physical_key(key, aliases)
-        for s in engines.scan_all_cached():
-            if engines.session_key(s) != key:
-                continue
-            m = meta_index.get(key) or meta_index.get(phys) or metadata.SessionMeta()
-            row = _row(
-                s,
-                m,
-                project_index,
-                metadata.requested_model_in(meta_index, aliases, key),
-                use_ai_title=prefs.renames_sessions(),
-                aliases=aliases,
-            )
-            # The HARD boundary still applies (#867 review). Roots/exclusions are not a listing
-            # preference: the ws resume path enforces the same predicate and calls bypassing it
-            # a back door, so a session outside it cannot be opened at all — and a caller holding
-            # a guessed or stale id must not be able to read its cwd and metadata through a route
-            # that only checks `logged_in`. Out of scope reads as "unknown session", exactly as
-            # the resume path answers. Curation does NOT exempt a row here: the list lets an
-            # adopted project outside a root through, the terminal does not, and this endpoint
-            # follows the terminal.
-            if not in_scope(row["cwd"], row["project"]):
-                return None  # refused, not missing — a re-walk cannot change this
-            # The pane reads the same membership the list does (#948), so the header and the
-            # sidebar row can never disagree about which mission holds this session.
-            _stamp_mission(row, _membership_index(), aliases)
-            _stamp_rooms([row], aliases)
-            _stamp_driver(row, _driver_records())
-            _stamp_cluster(row, _cluster_doc(), aliases)
-            # Who started it (#2437): the list's stamp, so the pane and the row agree.
-            _stamp_origin([row], aliases)
-            # Same stamp as the list (#1085), so the lookup stays the list's row shape exactly.
-            _stamp_activity([row], aliases)
-            row["memory_pressure"] = _memory_pressures().get(row["id"])
-            row["agent_report"] = _agent_notes().get(engines.physical_key(row["id"], aliases))
-            # Filled only here (#1189): the key is on every row (`_row`), null = not read/unknown.
-            row["model_effective"] = transcript.effective_model(s.engine, s.uuid, Path.home())
-            # An API session's model and level come from its journal, not a transcript (#1511).
-            # Fail-soft: an unreadable or still-starting session leaves them null.
-            prov = engines.get_any(s.engine)
-            if prov is not None and prov.manifest.runtime == "api":
-                # Local: structured_runtime → native_runtime → native_ipc is a cycle at import.
-                from .. import structured_runtime
+        # ONE session, read by its provider's own lookup (#2821), never a walk of every store:
+        # opening a session waited for a full walk whenever a turn anywhere had invalidated the
+        # snapshot. `lookup_listed` answers exactly the row the listing holds (same membership,
+        # same ownership filter); a provider without a lookup is answered from the snapshot.
+        engine_id, _, native = key.partition(":")
+        s = engines.lookup_listed(engine_id, native)
+        if s is None or engines.session_key(s) != key:
+            return _NOT_FOUND
+        m = meta_index.get(key) or meta_index.get(phys) or metadata.SessionMeta()
+        row = _row(
+            s,
+            m,
+            project_index,
+            metadata.requested_model_in(meta_index, aliases, key),
+            use_ai_title=prefs.renames_sessions(),
+            aliases=aliases,
+        )
+        # The HARD boundary still applies (#867 review). Roots/exclusions are not a listing
+        # preference: the ws resume path enforces the same predicate and calls bypassing it
+        # a back door, so a session outside it cannot be opened at all — and a caller holding
+        # a guessed or stale id must not be able to read its cwd and metadata through a route
+        # that only checks `logged_in`. Out of scope reads as "unknown session", exactly as
+        # the resume path answers. Curation does NOT exempt a row here: the list lets an
+        # adopted project outside a root through, the terminal does not, and this endpoint
+        # follows the terminal.
+        if not in_scope(row["cwd"], row["project"]):
+            return None  # refused, not missing — a re-walk cannot change this
+        # The pane reads the same membership the list does (#948), so the header and the
+        # sidebar row can never disagree about which mission holds this session.
+        _stamp_mission(row, _membership_index(), aliases)
+        _stamp_rooms([row], aliases)
+        _stamp_driver(row, _driver_records())
+        _stamp_cluster(row, _cluster_doc(), aliases)
+        # Who started it (#2437): the list's stamp, so the pane and the row agree.
+        _stamp_origin([row], aliases)
+        # Same stamp as the list (#1085), so the lookup stays the list's row shape exactly.
+        _stamp_activity([row], aliases)
+        row["memory_pressure"] = _memory_pressures().get(row["id"])
+        row["agent_report"] = _agent_notes().get(engines.physical_key(row["id"], aliases))
+        # Filled only here (#1189): the key is on every row (`_row`), null = not read/unknown.
+        row["model_effective"] = transcript.effective_model(s.engine, s.uuid, Path.home())
+        # An API session's model and level come from its journal, not a transcript (#1511).
+        # Fail-soft: an unreadable or still-starting session leaves them null.
+        prov = engines.get_any(s.engine)
+        if prov is not None and prov.manifest.runtime == "api":
+            # Local: structured_runtime → native_runtime → native_ipc is a cycle at import.
+            from .. import structured_runtime
 
-                facts = structured_runtime.model_facts(key)
-                if facts is not None:  # unreadable: the row's own values stand
-                    row.update(facts)
-            row["assessment"] = assessment.project(
-                m.ai_assessment,
-                review_fingerprint=m.review_fingerprint,
-                last_activity=_assessment_activity(row),
-                review_failed_at=m.review_failed_at,
-            )
-            _stamp_lineage(row, in_scope, meta_index, project_index, aliases)
-            return row
-        return _NOT_FOUND
+            facts = structured_runtime.model_facts(key)
+            if facts is not None:  # unreadable: the row's own values stand
+                row.update(facts)
+        row["assessment"] = assessment.project(
+            m.ai_assessment,
+            review_fingerprint=m.review_fingerprint,
+            last_activity=_assessment_activity(row),
+            review_failed_at=m.review_failed_at,
+        )
+        _stamp_lineage(row, in_scope, meta_index, project_index, aliases)
+        return row
 
     def _stamp_lineage(row: dict, in_scope, meta_index, project_index, aliases) -> None:
         """The list's lineage fields on a looked-up row (#2325), so the two shapes stay one.
@@ -1935,7 +1973,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         parent_ok = False
         desc_rows: list[dict] = []
         use_ai_title = prefs.renames_sessions()
-        for s in engines.scan_all_cached() if (wanted or link) else ():
+        for s in _listed_rows(wanted | ({link["parent"]} if link else set())):
             sk = engines.session_key(s)
             if sk not in wanted and not (link and sk == link["parent"]):
                 continue

@@ -149,3 +149,22 @@ def test_gemini_first_user_raw_and_title_normalized_at_display(gemini_tmp):
     title = metadata.display_title(metadata.SessionMeta(), s.first_user_message)
     assert title == long_first[:120]
     assert "\n" not in title
+
+
+_A = "11111111-1111-4111-8111-111111111111"
+_B = "22222222-2222-4222-8222-222222222222"
+
+
+def test_gemini_lookup_matches_scan_for_every_session_and_misses_cleanly(gemini_tmp):
+    """#2821: the single-key read is exactly the row `scan` lists, resumed chats included (one row
+    per session), and an id gemini does not hold is None — never another session's row."""
+    _write_chat(gemini_tmp, sid=_A, project_hash=_HASH, first_user="first", ts="2026-05-15T06-24")
+    _write_chat(gemini_tmp, sid=_B, project_hash=_HASH, first_user="other", ts="2026-05-15T06-25")
+    # A resumed chat file for a1: still one row, the one scan picks.
+    _write_chat(gemini_tmp, sid=_A, project_hash=_HASH, first_user="first", ts="2026-05-15T09-00")
+    p = engines.GeminiProvider()
+    scanned = {s.uuid: s for s in p.scan()}
+    assert set(scanned) == {_A, _B}
+    for sid, row in scanned.items():
+        assert p.lookup(sid) == row
+    assert p.lookup("0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f") is None

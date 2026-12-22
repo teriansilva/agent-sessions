@@ -170,6 +170,14 @@ class GeminiProvider:
                 out.append(row)
         return _one_row_per_session(out)
 
+    def lookup(self, native_id: str) -> Session | None:
+        """This one session, read fresh (#2821): gemini's OWN store only, never a walk of every
+        engine. A chat file is named by its time, not by its session id, so the id is known only
+        after reading each file's head; this reads gemini's chats exactly as ``scan`` does and keeps
+        the one row — the same rows and the same one-row-per-session rule, so it is exactly the row
+        ``scan`` would return for it."""
+        return next((s for s in self.scan() if s.uuid == native_id), None)
+
     def scan_checked(self) -> tuple[list[Session], list[str]]:
         """``scan()``'s rows, plus a line for each chat file that could not be READ (#993).
 

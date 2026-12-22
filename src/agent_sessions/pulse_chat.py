@@ -161,7 +161,9 @@ def known_cards(keys: set[str] | None, *, working_keys: set[str]) -> list[dict] 
     if links is None:
         return []
     if keys is None:
-        rows = engines.scan_all()
+        # The coordinated snapshot (#2821): the same unfiltered rows, shared with every other
+        # reader inside the TTL instead of a walk of its own per HQ turn.
+        rows = engines.scan_all_cached(discoverable=False)
     else:
         rows = _lookup_with_parents(keys, links)
         if rows is None:
