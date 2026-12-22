@@ -13,24 +13,21 @@
  *    ONLY confirm when the list exceeds what the dialog can show, the process scan can't be read,
  *    or the worker can't be reached. */
 import { useEffect, useState } from "react";
+import { useBrand } from "../../app/brand";
 import { humanDuration } from "../../lib/format";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import type { StructuredStopInventory } from "../../types/api";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
 import pane from "./StructuredPane.module.css";
 import styles from "./BackgroundWork.module.css";
 
 const identity = (p: { pid: number; start: number }) => `${p.pid}:${p.start}`;
-const DISCLOSURE =
-  "Stopping ends everything the agent started in this session — including work started after this list or not listed here.";
 
 function since(epoch: number | null | undefined, now: number): string | null {
   return typeof epoch === "number" && Number.isFinite(epoch) && epoch > 0
     ? humanDuration(Math.max(0, now - epoch))
     : null;
-}
-
-function plural(n: number, one: string, many: string) {
-  return `${n} ${n === 1 ? one : many}`;
 }
 
 export function StopConfirmDialog({
@@ -53,6 +50,8 @@ export function StopConfirmDialog({
   /** Stop and resume (#1725): the same confirmation, under what it is for. */
   resuming?: boolean;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now() / 1000), 10_000);
@@ -72,10 +71,16 @@ export function StopConfirmDialog({
   const jobs = taskCount + processCount;
   return (
     <ConfirmDialog
-      tag="STOP SESSION"
-      title={resuming ? "Stop and resume?" : "Stop this session?"}
-      cancelLabel="Keep running"
-      confirmLabel={busy ? "Stopping…" : exact ? "Stop and end jobs" : "Stop everything"}
+      tag={t("structuredRail.stop.tag")}
+      title={resuming ? t("structuredRail.stop.titleResume") : t("structuredRail.stop.title")}
+      cancelLabel={t("structuredRail.stop.keep")}
+      confirmLabel={
+        busy
+          ? t("structuredRail.stop.stopping")
+          : exact
+            ? t("structuredRail.stop.exact")
+            : t("structuredRail.stop.everything")
+      }
       danger
       safeFirst
       busy={busy}
@@ -84,7 +89,7 @@ export function StopConfirmDialog({
       secondary={
         exact && previous
           ? {
-              label: "Stop everything",
+              label: t("structuredRail.stop.everything"),
               onClick: () => onStop(true),
               markers: { "data-testid": "structured-stop-everything" },
             }
@@ -105,65 +110,76 @@ export function StopConfirmDialog({
         <p className={`${styles.notice} ${styles.noticeChanged}`} role="status"
           data-testid="structured-stop-changed">
           <span className={`${pane.led} ${pane.ledWarn}`} aria-hidden="true" />
-          The background work changed since you opened this. Review the updated list.
+          {t("structuredRail.stop.changed")}
         </p>
       )}
       {unreachable ? (
         <p className={styles.notice} role="status" data-testid="structured-stop-unreachable">
           <span className={`${pane.led} ${pane.ledIdle}`} aria-hidden="true" />
-          BattleLab can’t reach this session’s worker. Nothing was stopped.
+          {t("structuredRail.stop.unreachable", { product: brand.name })}
         </p>
       ) : unknown ? (
         <p className={styles.notice} role="status" data-testid="structured-stop-unknown">
           <span className={`${pane.led} ${pane.ledIdle}`} aria-hidden="true" />
-          BattleLab can’t list this session’s processes right now.
+          {t("structuredRail.stop.unknown", { product: brand.name })}
         </p>
       ) : over ? (
         <p className={styles.notice} role="status" data-testid="structured-stop-over">
           <span className={`${pane.led} ${pane.ledIdle}`} aria-hidden="true" />
-          More background work runs than this list can show.
+          {t("structuredRail.stop.over")}
         </p>
       ) : null}
       <p className={styles.stopLead}>
         {exact
-          ? `Stopping ends ${plural(jobs, "background job", "background jobs")}:`
-          : `Running now: ${unknown ? "processes unknown" : plural(processCount, "process", "processes")}, ${plural(taskCount, "agent task", "agent tasks")}.`}
+          ? t("structuredRail.stop.leadExact", { count: jobs, n: String(jobs) })
+          : t("structuredRail.stop.leadRunning", {
+              processes: unknown
+                ? t("structuredRail.stop.processesUnknown")
+                : t("structuredRail.stop.processCount", { count: processCount, n: String(processCount) }),
+              tasks: t("structuredRail.stop.taskCount", { count: taskCount, n: String(taskCount) }),
+            })}
       </p>
       {(inventory.tasks.length > 0 || moreTasks > 0) && (
-        <section aria-label="Agent tasks">
-          <h3 className={styles.stopGroup}>Agent tasks · {taskCount}</h3>
+        <section aria-label={t("structuredRail.stop.tasks")}>
+          <h3 className={styles.stopGroup}>{t("structuredRail.stop.tasksHead", { n: String(taskCount) })}</h3>
           <ul className={styles.stopList} data-testid="structured-stop-tasks">
-            {inventory.tasks.map((t) => (
-              <li key={t.task_id} data-new={previous && !seenTasks.has(t.task_id) ? "" : undefined}>
+            {inventory.tasks.map((task) => (
+              <li key={task.task_id} data-new={previous && !seenTasks.has(task.task_id) ? "" : undefined}>
                 <span className={`${pane.led} ${pane.ledUp}`} aria-hidden="true" />
                 <span className={styles.stopName}>
-                  {t.description || t.task_type || t.task_id}
-                  {previous && !seenTasks.has(t.task_id) && <span className={styles.stamp}>New</span>}
+                  {task.description || task.task_type || task.task_id}
+                  {previous && !seenTasks.has(task.task_id) && <span className={styles.stamp}>{t("structuredRail.stop.new")}</span>}
                 </span>
                 <span className={styles.stopMeta}>
-                  Agent task{since(t.started_at, now) ? ` · running ${since(t.started_at, now)}` : ""}
+                  {since(task.started_at, now)
+                    ? t("structuredRail.stop.taskRunning", { since: since(task.started_at, now) })
+                    : t("structuredRail.stop.task")}
                 </span>
               </li>
             ))}
             {moreTasks > 0 && (
               <li data-testid="structured-stop-more-tasks">
-                <span className={styles.stopName}>and {plural(moreTasks, "more task", "more tasks")}</span>
+                <span className={styles.stopName}>
+                  {t("structuredRail.stop.moreTasks", { count: moreTasks, n: String(moreTasks) })}
+                </span>
               </li>
             )}
           </ul>
         </section>
       )}
-      <section aria-label="Processes">
+      <section aria-label={t("structuredRail.stop.processes")}>
         <h3 className={styles.stopGroup}>
-          Processes · {unknown ? "unknown" : processCount}
+          {unknown
+            ? t("structuredRail.stop.processesHeadUnknown")
+            : t("structuredRail.stop.processesHead", { n: String(processCount) })}
         </h3>
         {unknown ? (
           <ul className={styles.stopList} data-testid="structured-stop-processes">
             <li>
               <span className={styles.unknownMark} aria-hidden="true" />
-              <span className={styles.stopName}>Can’t be listed</span>
+              <span className={styles.stopName}>{t("structuredRail.stop.cantList")}</span>
               <span className={styles.stopMeta}>
-                {unreachable ? "the worker didn’t answer" : "the process scan didn’t answer"}
+                {unreachable ? t("structuredRail.stop.workerSilent") : t("structuredRail.stop.scanSilent")}
               </span>
             </li>
           </ul>
@@ -173,46 +189,48 @@ export function StopConfirmDialog({
               <li key={identity(p)} data-new={previous && !seen.has(identity(p)) ? "" : undefined}>
                 <span className={`${pane.led} ${pane.ledUp}`} aria-hidden="true" />
                 <span className={styles.stopName}>
-                  {p.comm} · pid {p.pid}
-                  {previous && !seen.has(identity(p)) && <span className={styles.stamp}>New</span>}
+                  {t("structuredRail.process.title", { comm: p.comm, pid: String(p.pid) })}
+                  {previous && !seen.has(identity(p)) && <span className={styles.stamp}>{t("structuredRail.stop.new")}</span>}
                 </span>
                 <span className={styles.stopMeta}>
-                  Process{since(p.started_at, now) ? ` · started ${since(p.started_at, now)} ago` : ""}
+                  {since(p.started_at, now)
+                    ? t("structuredRail.stop.processStarted", { since: since(p.started_at, now) })
+                    : t("structuredRail.stop.process")}
                 </span>
               </li>
             ))}
             {inventory.more > 0 && (
               <li data-testid="structured-stop-more-processes">
                 <span className={styles.stopName}>
-                  and {plural(inventory.more, "more process", "more processes")}
+                  {t("structuredRail.stop.moreProcesses", { count: inventory.more, n: String(inventory.more) })}
                 </span>
               </li>
             )}
           </ul>
         ) : (
-          <p className={styles.stopMeta}>None running.</p>
+          <p className={styles.stopMeta}>{t("structuredRail.stop.noneRunning")}</p>
         )}
       </section>
       {inventory.overflow && (
         <p className={`${styles.notice} ${styles.noticeChanged}`} role="status"
           data-testid="structured-stop-untracked">
           <span className={`${pane.led} ${pane.ledWarn}`} aria-hidden="true" />
-          Untracked background work may also end.
+          {t("structuredRail.stop.untracked")}
         </p>
       )}
       {(!exact || previous) && (
         <p className={`${styles.notice} ${styles.noticeChanged}`}
           data-testid="structured-stop-everything-disclosure">
-          {!exact ? "" : "Stop everything: "}{DISCLOSURE}
+          {exact ? t("structuredRail.stop.disclosureEverything") : t("structuredRail.stop.disclosure")}
         </p>
       )}
       {exact && (
         <p className={styles.stopNote} data-testid="structured-stop-also-ends">
-          Anything these jobs start while Stop runs also ends.
+          {t("structuredRail.stop.alsoEnds")}
         </p>
       )}
       <p className={styles.stopNote}>
-        The transcript is kept. Each job is recorded as <b>ended with worker</b>.
+        {rich(t("structuredRail.stop.kept"), [(x) => <b>{x}</b>])}
       </p>
     </ConfirmDialog>
   );

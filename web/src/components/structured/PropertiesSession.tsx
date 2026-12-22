@@ -13,6 +13,8 @@ import { api } from "../../lib/api";
 import type { ApiModel } from "../../lib/apiModel";
 import { engineLabel } from "../../app/engineRoster";
 import { relTime } from "../../lib/format";
+import { t as tr } from "../../lib/i18n/runtime";
+import { useT } from "../../lib/i18n/useT";
 import { inlineMarkup } from "../../lib/inlineMarkup";
 import { presenceTitle } from "../../lib/shareFormat";
 import type { Session, StructuredSnapshot } from "../../types/api";
@@ -31,20 +33,20 @@ type Login = { account: string; label: string } | "single" | "unavailable";
  *  running or waiting in it. A display hint only: the server refuses on its own, under the
  *  session's lock, whatever this says. */
 function switchBusy(snap: StructuredSnapshot | null): string | null {
-  if (!snap) return "the session is loading";
-  if (snap.read_only) return "this session takes no new work";
-  if (snap.pending_start || snap.start_in_flight || snap.start_incomplete) return "it has not started yet";
-  if (snap.permission_change?.state === "stopping") return "its permissions are being changed";
+  if (!snap) return tr("structuredRail.busy.loading");
+  if (snap.read_only) return tr("structuredRail.busy.readOnly");
+  if (snap.pending_start || snap.start_in_flight || snap.start_incomplete) return tr("structuredRail.busy.notStarted");
+  if (snap.permission_change?.state === "stopping") return tr("structuredRail.busy.permissions");
   if (snap.active_turn || snap.state === "running" || snap.state === "awaiting_approval") {
-    return "a turn is running";
+    return tr("structuredRail.busy.turn");
   }
-  if (snap.pending_requests?.length) return "a request is waiting for you";
+  if (snap.pending_requests?.length) return tr("structuredRail.busy.request");
   const native = snap.native;
   if (native?.background_active || (native?.background_tasks ?? []).some((t) => t.state === "running")) {
-    return "background work is running";
+    return tr("structuredRail.busy.background");
   }
-  if ((native?.stop_inventory?.processes ?? []).length > 0) return "processes it started are still running";
-  if (native?.wakeup) return "it has a wake-up scheduled";
+  if ((native?.stop_inventory?.processes ?? []).length > 0) return tr("structuredRail.busy.processes");
+  if (native?.wakeup) return tr("structuredRail.busy.wakeup");
   return null;
 }
 
@@ -107,6 +109,7 @@ export function PropertiesSession({
   /** A switch landed (#2588): the pane reads the session again (its worker stopped, its model). */
   onSwitched?: () => void;
 }) {
+  const t = useT();
   const brief = useSessionBrief(sessionKey, {
     summary: row?.ai_summary,
     recap: row?.ai_recap,
@@ -123,100 +126,109 @@ export function PropertiesSession({
   const driver = snap?.driver;
   const loginText =
     login === null
-      ? "Checking…"
+      ? t("structuredRail.properties.loginChecking")
       : login === "unavailable"
-        ? "Unavailable"
+        ? t("structuredRail.properties.loginUnavailable")
         : login === "single"
-          ? `${agent}’s own login`
+          ? t("structuredRail.properties.ownLogin", { agent })
           : login.account === "default"
-            ? `${agent}’s default login`
+            ? t("structuredRail.properties.defaultLogin", { agent })
             : login.label || login.account;
 
   return (
     <div className={styles.session} data-testid="api-rail-session">
       <h3 className={styles.title}>{title}</h3>
       <p className={state.summary || excluded ? styles.subtitle : styles.subtitleMuted}>
-        {excluded ? "Excluded from AI review" : state.summary || "No summary yet."}
+        {excluded ? t("structuredRail.properties.excluded") : state.summary || t("structuredRail.properties.noSummary")}
       </p>
       {state.interventionRequired && (
         <p className={styles.needs} role="status">
           <AlertTriangle size={13} aria-hidden="true" />
           <span>
-            Needs you{state.interventionReason ? ` · ${state.interventionReason}` : ""}
+            {state.interventionReason
+              ? t("structuredRail.properties.needsYouReason", { reason: state.interventionReason })
+              : t("structuredRail.properties.needsYou")}
           </span>
         </p>
       )}
 
-      <section aria-label="Properties">
-        <Callsign as="h3" className={styles.sectionHead} title="Properties" />
+      <section aria-label={t("structuredRail.properties.title")}>
+        <Callsign as="h3" className={styles.sectionHead} title={t("structuredRail.properties.title")} />
         <dl className={styles.facts}>
-          <Row label="Driving" testId="api-rail-driver">
+          <Row label={t("structuredRail.properties.driving")} testId="api-rail-driver">
             {driver && driver.who !== "unknown" ? (
               <span className={styles.driver}>
                 <DriverChip driver={driver} room={row?.room} />
                 <DriverHint driver={driver} />
               </span>
             ) : (
-              <span className={styles.quiet}>Not reported</span>
+              <span className={styles.quiet}>{t("structuredRail.properties.notReported")}</span>
             )}
           </Row>
           {loginAgent && (
-            <Row label="Login" testId="api-rail-login">
+            <Row label={t("structuredRail.properties.login")} testId="api-rail-login">
               <span className={login === null || login === "unavailable" ? styles.quiet : undefined}>
                 {loginText}
               </span>
             </Row>
           )}
-          <Row label="Model" testId="api-rail-model">
+          <Row label={t("structuredRail.properties.model")} testId="api-rail-model">
             <span>
               {running.model ? (
                 <>
                   {running.model} · {running.effort}
-                  {running.agentDefault && <span className={styles.quiet}> · agent default</span>}
+                  {running.agentDefault && (
+                    <span className={styles.quiet}>
+                      {" · "}
+                      {t("structuredRail.properties.agentDefaultTag")}
+                    </span>
+                  )}
                 </>
               ) : (
-                "Agent default"
+                t("structuredRail.properties.agentDefault")
               )}
             </span>
           </Row>
-          <Row label="Permissions" testId="api-rail-permissions">
+          <Row label={t("structuredRail.properties.permissions")} testId="api-rail-permissions">
             {snap?.bypass ? (
-              <span className={styles.warnWord}>Skip permissions · never asks</span>
+              <span className={styles.warnWord}>{t("structuredRail.properties.bypass")}</span>
             ) : (
-              <span>Asks before acting</span>
+              <span>{t("structuredRail.properties.asks")}</span>
             )}
           </Row>
-          <Row label="Worker" testId="api-rail-worker">
+          <Row label={t("structuredRail.properties.worker")} testId="api-rail-worker">
             <span className={styles.ledRun}>
               <span className={`${styles.led} ${worker.cls}`} aria-hidden="true" />
               {worker.text}
             </span>
           </Row>
           {presence && (presence.shared || presence.visitors.length > 0) && (
-            <Row label="Open by" testId="api-rail-presence">
+            <Row label={t("structuredRail.properties.openBy")} testId="api-rail-presence">
               <span title={presenceTitle(presence)}>
                 {presence.visitors.length > 0
-                  ? `You + ${presence.visitors.length} via public link`
-                  : "You · shared by link"}
+                  ? t("structuredRail.properties.visitors", { n: String(presence.visitors.length) })
+                  : t("structuredRail.properties.sharedByLink")}
               </span>
             </Row>
           )}
-          <Row label="Client">
+          <Row label={t("structuredRail.properties.client")}>
             <span>{engineLabel(engine)}</span>
           </Row>
           {snap?.cwd && (
-            <Row label="Folder">
+            <Row label={t("structuredRail.properties.folder")}>
               <code className={styles.code} title={snap.cwd}>
                 {snap.cwd}
               </code>
             </Row>
           )}
-          <Row label="Updated">
+          <Row label={t("structuredRail.properties.updated")}>
             <span>
               {row?.last_mtime != null ? relTime(row.last_mtime) : "—"}
               <span className={styles.quiet}>
                 {" · "}
-                {state.reviewedAt ? `reviewed ${relTime(state.reviewedAt)}` : "not reviewed yet"}
+                {state.reviewedAt
+                  ? t("structuredRail.properties.reviewed", { when: relTime(state.reviewedAt) })
+                  : t("structuredRail.properties.notReviewed")}
               </span>
             </span>
           </Row>
@@ -233,8 +245,13 @@ export function PropertiesSession({
         }}
       />
 
-      <section aria-label="Recap" data-testid="api-rail-recap">
-        <Callsign as="h3" className={styles.sectionHead} title="Recap" value="chronological" />
+      <section aria-label={t("structuredRail.properties.recap")} data-testid="api-rail-recap">
+        <Callsign
+          as="h3"
+          className={styles.sectionHead}
+          title={t("structuredRail.properties.recap")}
+          value={t("structuredRail.properties.recapOrder")}
+        />
         {steps.length > 0 ? (
           <ol className={styles.timeline}>
             {steps.map((step, i) => (
@@ -245,9 +262,7 @@ export function PropertiesSession({
           </ol>
         ) : (
           <p className={styles.quiet}>
-            {excluded
-              ? "This session is excluded from AI review."
-              : "No recap yet — generated when this session is reviewed."}
+            {excluded ? t("structuredRail.properties.recapExcluded") : t("structuredRail.properties.noRecap")}
           </p>
         )}
         {brief.error && (
@@ -260,10 +275,10 @@ export function PropertiesSession({
           className={styles.review}
           onClick={() => void brief.reviewNow()}
           disabled={brief.reviewing || excluded}
-          title={excluded ? "This session is excluded from AI review" : "Re-run the AI review now"}
+          title={excluded ? t("structuredRail.properties.reviewExcluded") : t("structuredRail.properties.reviewHint")}
         >
           <RefreshCw size={13} className={brief.reviewing ? styles.spin : ""} aria-hidden="true" />
-          {brief.reviewing ? "Reviewing…" : "Review now"}
+          {brief.reviewing ? t("structuredRail.properties.reviewing") : t("structuredRail.properties.review")}
         </button>
       </section>
     </div>

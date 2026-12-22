@@ -12,6 +12,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
+import { useT } from "../../lib/i18n/useT";
 import {
   DecisionDock,
   DockMinimise,
@@ -71,6 +72,7 @@ export function QuestionDock({
   dock: DockRegistry;
   dockRef: (el: HTMLDivElement | null) => void;
 }) {
+  const t = useT();
   const { items, active, minimised } = dock;
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const bodyRef = useCallback(
@@ -95,15 +97,15 @@ export function QuestionDock({
       className={styles.dock}
       data-testid="structured-question-dock"
       data-minimised={minimised || undefined}
-      aria-label="Decisions waiting"
+      aria-label={t("structuredQueue.dock.aria")}
       hidden={items.length === 0}
     >
       <div className={styles.dockHead} data-testid="structured-dock-head">
         <span className="nj-callsign">
           <span className="nj-notch" aria-hidden="true" />
-          <span className="nj-title">Decisions</span>
+          <span className="nj-title">{t("structuredQueue.dock.title")}</span>
           <span className="nj-value" data-testid="structured-dock-count">
-            // {total} waiting
+            {t("structuredQueue.dock.count", { total })}
           </span>
         </span>
         <span className={styles.dockTools}>
@@ -115,7 +117,7 @@ export function QuestionDock({
               <button
                 type="button"
                 className={styles.dockBtn}
-                aria-label="Previous decision"
+                aria-label={t("structuredQueue.dock.previous")}
                 data-testid="structured-dock-prev"
                 onClick={() => step(-1)}
               >
@@ -124,7 +126,7 @@ export function QuestionDock({
               <button
                 type="button"
                 className={styles.dockBtn}
-                aria-label="Next decision"
+                aria-label={t("structuredQueue.dock.next")}
                 data-testid="structured-dock-next"
                 onClick={() => step(1)}
               >
@@ -135,7 +137,7 @@ export function QuestionDock({
           <button
             type="button"
             className={styles.dockBtn}
-            aria-label={minimised ? "Show the decisions" : "Minimise the decisions"}
+            aria-label={minimised ? t("structuredQueue.dock.show") : t("structuredQueue.dock.minimise")}
             aria-expanded={!minimised}
             data-testid="structured-dock-minimise"
             onClick={() => dock.setMinimised((m) => !m)}
@@ -157,7 +159,7 @@ export function DockedQuestion({
   children,
   dockKey,
   count = 1,
-  hint = "answer below ↓",
+  hint,
   markerTestId = "structured-question-marker",
 }: {
   label: string;
@@ -169,6 +171,7 @@ export function DockedQuestion({
   hint?: string;
   markerTestId?: string;
 }) {
+  const t = useT();
   const target = useContext(QuestionDockTarget);
   const dock = useContext(DecisionDock);
   const key = dockKey ?? label;
@@ -208,7 +211,7 @@ export function DockedQuestion({
       <button type="button" className={styles.marker} onClick={show} data-testid={markerTestId}>
         <span className={styles.mark} aria-hidden="true" />
         {label}
-        <span className={styles.count}>· {hint}</span>
+        <span className={styles.count}>· {hint ?? t("structuredQueue.dock.answerBelow")}</span>
       </button>
       {createPortal(
         <div ref={box} className={styles.docked} hidden={!active} data-dock-key={key}>

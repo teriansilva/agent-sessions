@@ -13,6 +13,7 @@
  *  normalized snapshot and never names a client. */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { humanDuration } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import type { StructuredBackgroundTask, StructuredSnapshot } from "../../types/api";
 import { Disclosure } from "../hud/Controls";
 import {
@@ -30,21 +31,23 @@ import {
 import { hasBackgroundJobs, heldSentence } from "./structuredView";
 import styles from "./BackgroundStrip.module.css";
 
-const described = (t: StructuredBackgroundTask) =>
-  t.source === "process" || !!(t.description || t.task_type || t.last_tool_name || t.summary);
+type T = ReturnType<typeof useT>;
 
-function plural(n: number, one: string, many: string) {
-  return `${n} ${n === 1 ? one : many}`;
+const described = (task: StructuredBackgroundTask) =>
+  task.source === "process" || !!(task.description || task.task_type || task.last_tool_name || task.summary);
+
+function jobName(task: StructuredBackgroundTask, t: T) {
+  if (task.source === "process") {
+    return task.comm
+      ? t("structuredRail.process.title", { comm: task.comm, pid: String(task.pid ?? "?") })
+      : t("structuredRail.process.kind");
+  }
+  return task.description || task.task_type || t("structuredRail.task.fallback");
 }
 
-function jobName(t: StructuredBackgroundTask) {
-  if (t.source === "process") return t.comm ? `${t.comm} · pid ${t.pid ?? "?"}` : "Process";
-  return t.description || t.task_type || "Background task";
-}
-
-function since(t: StructuredBackgroundTask, now: number) {
-  return typeof t.started_at === "number" && Number.isFinite(t.started_at)
-    ? humanDuration(Math.max(0, now - t.started_at))
+function since(task: StructuredBackgroundTask, now: number) {
+  return typeof task.started_at === "number" && Number.isFinite(task.started_at)
+    ? humanDuration(Math.max(0, now - task.started_at))
     : null;
 }
 
@@ -63,6 +66,7 @@ export function BackgroundStrip({
   /** The pane's Stop everything (#1724), offered beside jobs that could not be resumed. */
   onStopEverything?: () => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now() / 1000);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -108,22 +112,27 @@ export function BackgroundStrip({
   const worker = snap.native.worker;
   const tasks = (snap.native.background_tasks ?? []) as StructuredBackgroundTask[];
   const named = tasks.some(described);
-  const engine = tasks.filter((t) => t.source !== "process");
-  const processes = tasks.filter((t) => t.source === "process");
+  const engine = tasks.filter((task) => task.source !== "process");
+  const processes = tasks.filter((task) => task.source === "process");
   // A task whose report was too large to read (#1725) may have ended: never counted as running.
-  const unconfirmed = engine.filter((t) => t.state === "uncertain").length;
+  const unconfirmed = engine.filter((task) => task.state === "uncertain").length;
   const confirmed = engine.length - unconfirmed;
   const counted = named
     ? [
-        confirmed ? plural(confirmed, "agent task", "agent tasks") : null,
-        processes.length ? plural(processes.length, "process", "processes") : null,
+        confirmed ? t("structuredRail.strip.agentTasks", { count: confirmed, n: String(confirmed) }) : null,
+        processes.length
+          ? t("structuredRail.strip.processes", { count: processes.length, n: String(processes.length) })
+          : null,
       ]
         .filter(Boolean)
         .join(" · ")
     : confirmed || processes.length
-      ? "Background task"
+      ? t("structuredRail.task.fallback")
       : "";
-  const count = [counted && `${counted} running`, unconfirmed && `${unconfirmed} unconfirmed`]
+  const count = [
+    counted && t("structuredRail.strip.running", { counted }),
+    unconfirmed && t("structuredRail.strip.unconfirmed", { n: String(unconfirmed) }),
+  ]
     .filter(Boolean)
     .join(" · ");
   const lead = named ? tasks.find(described) : undefined;
@@ -161,7 +170,7 @@ export function BackgroundStrip({
               </span>
               {lead && (
                 <span className={styles.lead} aria-hidden="true" data-testid="structured-background-lead">
-                  <span className={styles.leadName}>{jobName(lead)}</span>
+                  <span className={styles.leadName}>{jobName(lead, t)}</span>
                   {leadSince && <span className={styles.leadSince}>{leadSince}</span>}
                 </span>
               )}
@@ -174,10 +183,10 @@ export function BackgroundStrip({
                   data-testid="structured-sendnow-tag"
                   data-state={sendNow.state}
                 >
-                  {sendNow.state === "unknown" ? "Send now ?" : "Send waits"}
+                  {sendNow.state === "unknown" ? t("structuredRail.strip.sendNowUnknown") : t("structuredRail.strip.sendWaits")}
                 </span>
               )}
-              <span className={styles.toggle}>{open ? "Hide" : "Show"}</span>
+              <span className={styles.toggle}>{open ? t("structuredRail.strip.hide") : t("structuredRail.strip.show")}</span>
             </span>
           }
         >
@@ -186,7 +195,7 @@ export function BackgroundStrip({
             className={styles.list}
             data-testid="structured-background-list"
             role="region"
-            aria-label="Background jobs"
+            aria-label={t("structuredRail.strip.jobs")}
             tabIndex={0}
           >
             {named ? (
@@ -204,13 +213,13 @@ export function BackgroundStrip({
               </>
             ) : (
               <p className={styles.generic}>
-                {unconfirmed && !confirmed ? "A background task may be running." : "A background task is running."}{" "}
-                <span>Not a turn: there is nothing to interrupt. Stop ends the worker.</span>
+                {unconfirmed && !confirmed ? t("structuredRail.strip.mayRun") : t("structuredRail.strip.runs")}{" "}
+                <span>{t("structuredRail.strip.notATurn")}</span>
               </p>
             )}
             {named && (
               <p className={styles.note}>
-                Runs outside a conversation turn. Stop ends the session’s worker and these jobs.
+                {t("structuredRail.strip.outsideTurn")}
               </p>
             )}
           </div>

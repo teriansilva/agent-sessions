@@ -4,29 +4,34 @@
  * table, never from server or CLI text. Send again resubmits the same words and attachments as a
  * NEW operation through the composer's outbox (#1465): the original was settled `not_sent` before
  * anything reached the agent, so a new id cannot deliver it twice. */
+import { STOCK_BRAND } from "../../app/brand";
+import { t } from "../../lib/i18n/runtime";
 import type { StructuredTurn } from "../../types/api";
 
-export const NOT_SENT_TEXT: Readonly<Record<string, string>> = Object.freeze({
-  agent_removed: "this session’s agent was removed while the message waited — nothing was delivered.",
-  agent_changed:
-    "this session’s agent was switched to a different install while the message waited — nothing was delivered.",
-  source_store_changed:
-    "this session’s history store changed owner while the message waited — nothing was delivered.",
-  generation_closed: "the session was stopped before this message could go out — nothing was delivered.",
-  question_replaced: "the question it answered was answered or replaced first — nothing was delivered.",
-  worker_ended: "the session ended while this message waited — nothing was delivered.",
-  journal_unwritable:
-    "BattleLab couldn’t write this session’s record while the message waited — nothing was delivered.",
-  authority_withdrawn:
-    "the mission it was sent for withdrew its authority while it waited — nothing was delivered.",
-  unexpected: "BattleLab could not hand this message to the agent — nothing was delivered.",
-});
+/** The reason for each code, in the active language, naming `product`. */
+function notSentReasons(product: string): Readonly<Record<string, string>> {
+  return Object.freeze({
+    get agent_removed() { return t("structuredQueue.notSent.reason.agentRemoved"); },
+    get agent_changed() { return t("structuredQueue.notSent.reason.agentChanged"); },
+    get source_store_changed() { return t("structuredQueue.notSent.reason.sourceStoreChanged"); },
+    get generation_closed() { return t("structuredQueue.notSent.reason.generationClosed"); },
+    get question_replaced() { return t("structuredQueue.notSent.reason.questionReplaced"); },
+    get worker_ended() { return t("structuredQueue.notSent.reason.workerEnded"); },
+    get journal_unwritable() { return t("structuredQueue.notSent.reason.journalUnwritable", { product }); },
+    get authority_withdrawn() { return t("structuredQueue.notSent.reason.authorityWithdrawn"); },
+    get unexpected() { return t("structuredQueue.notSent.reason.unexpected", { product }); },
+  });
+}
+
+/** Each code's reason as the stock build words it (read in the active language on access). */
+export const NOT_SENT_TEXT: Readonly<Record<string, string>> = notSentReasons(STOCK_BRAND.name);
 
 /** The fixed reason for a code; an unknown code (a newer server) reads as `unexpected`. */
-export function notSentText(code: string): string {
-  return Object.prototype.hasOwnProperty.call(NOT_SENT_TEXT, code)
-    ? NOT_SENT_TEXT[code]
-    : NOT_SENT_TEXT.unexpected;
+export function notSentText(code: string, product: string = STOCK_BRAND.name): string {
+  const reasons = notSentReasons(product);
+  return Object.prototype.hasOwnProperty.call(reasons, code)
+    ? reasons[code]
+    : reasons.unexpected;
 }
 
 /** Whether the pane may offer Send again for this turn. Only a queued operator message proven not
@@ -128,7 +133,8 @@ export async function missingPictures(
 
 /** "A picture is no longer available — send without it?", in the right number. */
 export function missingPrompt(missing: number, nothingLeft: boolean): string {
-  const lead = missing === 1 ? "A picture is no longer available" : `${missing} pictures are no longer available`;
-  if (nothingLeft) return `${lead}, and nothing else is left to send.`;
-  return `${lead} — send without ${missing === 1 ? "it" : "them"}?`;
+  const values = { count: missing, n: String(missing) };
+  return nothingLeft
+    ? t("structuredQueue.notSent.missingNothingLeft", values)
+    : t("structuredQueue.notSent.missingSendWithout", values);
 }

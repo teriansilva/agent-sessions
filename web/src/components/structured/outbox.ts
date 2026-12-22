@@ -1,3 +1,5 @@
+import { t } from "../../lib/i18n/runtime";
+import { keep, type Said } from "../../lib/i18n/said";
 import type { StructuredSnapshot } from "../../types/api";
 import { isActive } from "./structuredView";
 
@@ -37,8 +39,9 @@ export type OutboxEntry = Readonly<{
   /** The journal revision the 2xx answer reported, read after the turn was recorded: a snapshot
    *  at or past it has the turn even when it no longer lists it (it aged out of the window). */
   receipt?: number;
-  /** A refusal's reason, from the server. */
-  reason?: string;
+  /** A refusal's reason: the server's words, or a kept message of this UI's own (#2614), shown
+   *  in the language active when it is shown. */
+  reason?: Said;
   /** #1733: refused because BattleLab could not write the session's record (409
    *  `journal_unwritable`). Known: nothing was claimed. The draft stays here; Send again is a NEW
    *  send (a new operation id), never a Retry. */
@@ -131,7 +134,7 @@ export function leftForRetry(list: readonly OutboxEntry[], id: string): OutboxEn
     e.phase === "refused" || e.phase === "unknown"
       ? {
           ...e,
-          reason: "the session stopped, but the conversation changed or couldn’t be read, so this wasn’t sent",
+          reason: keep("structuredQueue.outbox.stoppedNotSent"),
           remedy: "retry",
         }
       : e,
@@ -273,6 +276,6 @@ export function leavingNote(list: readonly OutboxEntry[]): string | null {
   if (!unrecorded(list)) return null;
   const head = list[0];
   return head && ((head.phase === "sending" && !head.recorded) || head.phase === "unknown")
-    ? "Leaving drops this list; a message already on its way may still arrive"
-    : "Not sent yet — leaving this session discards it";
+    ? t("structuredQueue.leaving.onItsWay")
+    : t("structuredQueue.leaving.notSent");
 }

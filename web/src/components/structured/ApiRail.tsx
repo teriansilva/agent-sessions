@@ -27,23 +27,43 @@ import { Disclosure, Tabs } from "../hud/Controls";
 import { Callsign } from "../hud/Panel";
 import { Markdown } from "./Markdown";
 import { allowedClasses, CLASS_LABEL, CLASS_ORDER, hasScope } from "../specialists/scope";
+import { t as tr } from "../../lib/i18n/runtime";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./ApiRail.module.css";
 
 export type RailTab = "session" | "plan" | "tools";
 
 const STATE_WORD: Record<StructuredPlanEntry["status"], string> = {
-  completed: "Done",
-  in_progress: "In progress",
-  pending: "Pending",
+  get completed() {
+    return tr("structuredRail.state.done");
+  },
+  get in_progress() {
+    return tr("structuredRail.state.inProgress");
+  },
+  get pending() {
+    return tr("structuredRail.state.pending");
+  },
 };
 
 const MCP_WORD: Record<string, string> = {
-  connected: "Connected",
-  failed: "Failed",
-  pending: "Pending",
-  needs_auth: "Needs sign-in",
-  disabled: "Disabled",
-  configured: "Configured",
+  get connected() {
+    return tr("structuredRail.mcp.connected");
+  },
+  get failed() {
+    return tr("structuredRail.mcp.failed");
+  },
+  get pending() {
+    return tr("structuredRail.mcp.pending");
+  },
+  get needs_auth() {
+    return tr("structuredRail.mcp.needsAuth");
+  },
+  get disabled() {
+    return tr("structuredRail.mcp.disabled");
+  },
+  get configured() {
+    return tr("structuredRail.mcp.configured");
+  },
 };
 
 const MCP_TONE: Record<string, string | null> = {
@@ -58,14 +78,13 @@ const MCP_TONE: Record<string, string | null> = {
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 const full = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
-function When({ at, prefix }: { at: number | null | undefined; prefix?: string }) {
+function When({ at, format }: { at: number | null | undefined; format?: (time: string) => string }) {
   if (typeof at !== "number" || !Number.isFinite(at)) return null;
   const date = new Date(at * 1000);
   if (!Number.isFinite(date.getTime())) return null;
   return (
     <time dateTime={date.toISOString()} title={full.format(date)}>
-      {prefix}
-      {clock.format(date)}
+      {format ? format(clock.format(date)) : clock.format(date)}
     </time>
   );
 }
@@ -89,10 +108,11 @@ function planCounts(plan: StructuredPlan | null | undefined) {
 }
 
 function PlanTab({ plan }: { plan: StructuredPlan | null | undefined }) {
+  const t = useT();
   if (!plan || (!plan.entries && !plan.document)) {
     return (
-      <Empty title="No plan yet">
-        The agent hasn’t shared one. It appears here when the agent writes a plan or a todo list.
+      <Empty title={t("structuredRail.plan.noneTitle")}>
+        {t("structuredRail.plan.noneBody")}
       </Empty>
     );
   }
@@ -105,14 +125,18 @@ function PlanTab({ plan }: { plan: StructuredPlan | null | undefined }) {
   return (
     <div className={styles.plan}>
       {plan.entries && (
-        <section aria-label="Checklist">
+        <section aria-label={t("structuredRail.plan.checklist")}>
           <SectionHead
-            title="Plan"
-            meta={total ? `${done} of ${total} done` : "empty"}
+            title={t("structuredRail.plan.title")}
+            meta={
+              total
+                ? t("structuredRail.plan.progress", { done: String(done), total: String(total) })
+                : t("structuredRail.plan.empty")
+            }
           />
           {plan.explanation && <p className={styles.explanation}>{plan.explanation}</p>}
           {total === 0 ? (
-            <p className={styles.quiet}>The agent cleared its checklist.</p>
+            <p className={styles.quiet}>{t("structuredRail.plan.cleared")}</p>
           ) : (
             <ol className={styles.entries} data-testid="api-rail-plan">
               {plan.entries.map((entry, i) => (
@@ -146,17 +170,20 @@ function PlanTab({ plan }: { plan: StructuredPlan | null | undefined }) {
           summary={
             <span className={styles.docSummary}>
               <span>
-                Plan document
+                {t("structuredRail.plan.document")}
                 {/* Proposed before the newest checklist: never shown as the current plan. */}
                 {olderDocument && (
                   <span className={styles.earlier} data-testid="api-rail-document-earlier">
                     {" "}
-                    · From earlier in the session
+                    {t("structuredRail.plan.documentEarlier")}
                   </span>
                 )}
               </span>
               <span className={styles.docMeta}>
-                {plan.document.split("\n").length} lines
+                {t("structuredRail.plan.documentLines", {
+                  count: plan.document.split("\n").length,
+                  n: String(plan.document.split("\n").length),
+                })}
                 {plan.document_at ? " · " : ""}
                 <When at={plan.document_at} />
               </span>
@@ -176,34 +203,38 @@ function PlanTab({ plan }: { plan: StructuredPlan | null | undefined }) {
  *  the agent's own; an allowed MCP server keeps its own operations, so nothing here says
  *  "read-only". Unscoped specialists and plain sessions show nothing. */
 function ScopeBlock({ specialist }: { specialist: StructuredSnapshot["specialist"] }) {
+  const t = useT();
   const scope = specialist?.scope;
   if (!specialist || !hasScope(scope)) return null;
   const allowed = allowedClasses(scope);
   const label = (list: typeof CLASS_ORDER) =>
-    list.map((c) => CLASS_LABEL[c].label).join(", ") || "None";
+    list.map((c) => CLASS_LABEL[c].label).join(", ") || t("structuredRail.scope.none");
   return (
-    <section aria-label="Scope" data-testid="api-rail-scope">
-      <SectionHead title="Scope" meta={`${specialist.title} · v${specialist.version}`} />
+    <section aria-label={t("structuredRail.scope.title")} data-testid="api-rail-scope">
+      <SectionHead
+        title={t("structuredRail.scope.title")}
+        meta={t("structuredRail.scope.meta", { title: specialist.title, version: String(specialist.version) })}
+      />
       <ul className={styles.rows}>
         <li className={styles.row}>
-          <span className={styles.word}>MCP servers</span>
+          <span className={styles.word}>{t("structuredRail.scope.mcp")}</span>
           <span className={styles.name} data-testid="api-rail-scope-mcp">
             {scope.mcp_servers === undefined
-              ? "Not limited"
+              ? t("structuredRail.scope.notLimited")
               : scope.mcp_servers.length
                 ? scope.mcp_servers.join(", ")
-                : "None (its own skills only)"}
+                : t("structuredRail.scope.mcpNone")}
           </span>
         </li>
         <li className={styles.row}>
-          <span className={styles.word}>Built-in tools</span>
+          <span className={styles.word}>{t("structuredRail.scope.builtin")}</span>
           <span className={styles.name} data-testid="api-rail-scope-tools">
-            {allowed === null ? "Not limited" : label(allowed)}
+            {allowed === null ? t("structuredRail.scope.notLimited") : label(allowed)}
           </span>
         </li>
         {allowed !== null && allowed.length < CLASS_ORDER.length && (
           <li className={styles.row}>
-            <span className={styles.word}>Unavailable built-in tools</span>
+            <span className={styles.word}>{t("structuredRail.scope.unavailable")}</span>
             <span className={styles.name} data-testid="api-rail-scope-off">
               {label(CLASS_ORDER.filter((c) => !allowed.includes(c)))}
             </span>
@@ -227,14 +258,15 @@ function ToolsTab({
   counts: StructuredCounts | undefined;
   live: boolean;
 }) {
+  const t = useT();
   const mcp = environment?.mcp;
   const skills = environment?.skills;
   const commands = environment?.commands;
   const used = counts?.skills ?? [];
   const usedNames = new Set(used.map((s) => s.name));
   const tools = counts?.tools ?? [];
-  const toolMax = Math.max(1, ...tools.map((t) => t.calls));
-  const toolTotal = tools.reduce((n, t) => n + t.calls, 0) + (counts?.tools_other ?? 0);
+  const toolMax = Math.max(1, ...tools.map((tool) => tool.calls));
+  const toolTotal = tools.reduce((n, tool) => n + tool.calls, 0) + (counts?.tools_other ?? 0);
   const listed = new Set((mcp ?? []).map((m) => m.name));
   const earlierServers = (counts?.servers ?? []).filter((s) => !listed.has(s.name));
   // Skills that were used but are not (or no longer) listed still show, as used.
@@ -245,19 +277,17 @@ function ToolsTab({
   return (
     <div className={styles.tools}>
       {!environment && (
-        <Empty title={live ? "Not reported yet" : "Not running"}>
-          {live
-            ? "This client hasn’t reported its tools. Calls this session are counted below."
-            : "The tools are what the running agent reports; they show while it runs. Calls this session are counted below."}
+        <Empty title={live ? t("structuredRail.tools.notReportedYet") : t("structuredRail.tools.notRunning")}>
+          {live ? t("structuredRail.tools.notReportedBody") : t("structuredRail.tools.notRunningBody")}
         </Empty>
       )}
       {environment && (
-        <section aria-label="MCP servers" data-testid="api-rail-mcp">
-          <SectionHead title="MCP servers" meta={mcp ? mcp.length : "—"} right="Calls" />
+        <section aria-label={t("structuredRail.tools.mcp")} data-testid="api-rail-mcp">
+          <SectionHead title={t("structuredRail.tools.mcp")} meta={mcp ? mcp.length : "—"} right={t("structuredRail.tools.calls")} />
           {!mcp ? (
-            <p className={styles.quiet}>Not reported by this client.</p>
+            <p className={styles.quiet}>{t("structuredRail.tools.notReportedByClient")}</p>
           ) : mcp.length === 0 ? (
-            <p className={styles.quiet}>None configured.</p>
+            <p className={styles.quiet}>{t("structuredRail.tools.noneConfigured")}</p>
           ) : (
             <ul className={styles.rows}>
               {mcp.map((server) => {
@@ -281,7 +311,7 @@ function ToolsTab({
                     <span className={styles.word} data-tone={server.status}>
                       {MCP_WORD[server.status] ?? server.status}
                     </span>
-                    <span className={styles.num} aria-label={`${calls} calls this session`}>
+                    <span className={styles.num} aria-label={t("structuredRail.tools.callsAria", { count: calls, n: String(calls) })}>
                       {calls || "—"}
                     </span>
                   </li>
@@ -300,14 +330,14 @@ function ToolsTab({
             <li key={s.name} className={styles.row} data-testid="api-rail-mcp-earlier">
               <span className={styles.square} aria-hidden="true" />
               <span className={styles.name}>{s.name}</span>
-              <span className={styles.word}>Called earlier in this session</span>
+              <span className={styles.word}>{t("structuredRail.tools.calledEarlier")}</span>
               <span className={styles.num}>{s.calls}</span>
             </li>
           ))}
           {(counts?.servers_other ?? 0) > 0 && (
             <li className={styles.row}>
               <span className={styles.square} aria-hidden="true" />
-              <span className={styles.name}>Other servers</span>
+              <span className={styles.name}>{t("structuredRail.tools.otherServers")}</span>
               <span className={styles.word} />
               <span className={styles.num}>{counts?.servers_other}</span>
             </li>
@@ -315,7 +345,7 @@ function ToolsTab({
           {(counts?.unattributed ?? 0) > 0 && (
             <li className={styles.row} data-testid="api-rail-unattributed">
               <span className={styles.square} aria-hidden="true" />
-              <span className={styles.name}>Unattributed MCP calls</span>
+              <span className={styles.name}>{t("structuredRail.tools.unattributed")}</span>
               <span className={styles.word} />
               <span className={styles.num}>{counts?.unattributed}</span>
             </li>
@@ -323,15 +353,19 @@ function ToolsTab({
         </ul>
       )}
       {(environment || used.length > 0 || (counts?.skills_other ?? 0) > 0) && (
-        <section aria-label="Skills" data-testid="api-rail-skills">
+        <section aria-label={t("structuredRail.skills.title")} data-testid="api-rail-skills">
           <SectionHead
-            title="Skills"
-            meta={`${skills ? `${skills.length} available · ` : ""}${used.length} used`}
+            title={t("structuredRail.skills.title")}
+            meta={
+              skills
+                ? t("structuredRail.skills.metaListed", { available: String(skills.length), used: String(used.length) })
+                : t("structuredRail.skills.metaUsed", { used: String(used.length) })
+            }
           />
           {environment && environment.skill_use === false && (
-            <p className={styles.quiet}>This client doesn’t report using a skill.</p>
+            <p className={styles.quiet}>{t("structuredRail.skills.noUse")}</p>
           )}
-          {!skills && environment && <p className={styles.quiet}>Not listed by this client.</p>}
+          {!skills && environment && <p className={styles.quiet}>{t("structuredRail.skills.notListed")}</p>}
           {skillRows.length > 0 && (
             <ul className={styles.rows}>
               {skillRows.map((name) => (
@@ -339,8 +373,8 @@ function ToolsTab({
                   <span className={styles.name}>{name}</span>
                   {usedNames.has(name) && (
                     <span className={styles.stamp}>
-                      <Check size={10} aria-hidden="true" /> Used this session ·{" "}
-                      {callsOf(used, name)}
+                      <Check size={10} aria-hidden="true" />{" "}
+                      {t("structuredRail.skills.usedThisSession", { n: String(callsOf(used, name)) })}
                     </span>
                   )}
                 </li>
@@ -348,17 +382,22 @@ function ToolsTab({
             </ul>
           )}
           {(counts?.skills_other ?? 0) > 0 && (
-            <p className={styles.quiet}>+ {counts?.skills_other} uses of other skills</p>
+            <p className={styles.quiet}>
+              {t("structuredRail.skills.otherUses", {
+                count: counts?.skills_other ?? 0,
+                n: String(counts?.skills_other),
+              })}
+            </p>
           )}
         </section>
       )}
       {environment && (
-        <section aria-label="Commands" data-testid="api-rail-commands">
-          <SectionHead title="Commands" meta={commands ? commands.length : "—"} />
+        <section aria-label={t("structuredRail.commands.title")} data-testid="api-rail-commands">
+          <SectionHead title={t("structuredRail.commands.title")} meta={commands ? commands.length : "—"} />
           {!commands ? (
-            <p className={styles.quiet}>Not reported by this client.</p>
+            <p className={styles.quiet}>{t("structuredRail.tools.notReportedByClient")}</p>
           ) : commands.length === 0 ? (
-            <p className={styles.quiet}>None available.</p>
+            <p className={styles.quiet}>{t("structuredRail.commands.none")}</p>
           ) : (
             <ul className={styles.commands}>
               {commands.map((c) => (
@@ -370,24 +409,27 @@ function ToolsTab({
           )}
         </section>
       )}
-      <section aria-label="Tools used this session" data-testid="api-rail-tool-counts">
-        <SectionHead title="Tools used" meta={`${toolTotal} calls`} />
+      <section aria-label={t("structuredRail.used.aria")} data-testid="api-rail-tool-counts">
+        <SectionHead
+          title={t("structuredRail.used.title")}
+          meta={t("structuredRail.used.calls", { count: toolTotal, n: String(toolTotal) })}
+        />
         {tools.length === 0 && !(counts?.tools_other ?? 0) ? (
-          <p className={styles.quiet}>No tool calls yet this session.</p>
+          <p className={styles.quiet}>{t("structuredRail.used.none")}</p>
         ) : (
           <ul className={styles.rows}>
-            {tools.map((t) => (
-              <li key={t.name} className={styles.meterRow} data-testid="api-rail-tool-count">
-                <span className={styles.name}>{t.name}</span>
+            {tools.map((tool) => (
+              <li key={tool.name} className={styles.meterRow} data-testid="api-rail-tool-count">
+                <span className={styles.name}>{tool.name}</span>
                 <span className={styles.meter} aria-hidden="true">
-                  <i style={{ width: `${(t.calls / toolMax) * 100}%` }} />
+                  <i style={{ width: `${(tool.calls / toolMax) * 100}%` }} />
                 </span>
-                <span className={styles.num}>{t.calls}</span>
+                <span className={styles.num}>{tool.calls}</span>
               </li>
             ))}
             {(counts?.tools_other ?? 0) > 0 && (
               <li className={styles.meterRow}>
-                <span className={styles.name}>Other tools</span>
+                <span className={styles.name}>{t("structuredRail.used.other")}</span>
                 <span className={styles.meter} aria-hidden="true" />
                 <span className={styles.num}>{counts?.tools_other}</span>
               </li>
@@ -418,6 +460,7 @@ export function ApiRail({
    *  worker reading. */
   session: ReactNode;
 }) {
+  const t = useT();
   const native = snap?.native;
   const plan = native?.plan;
   const environment = native?.environment;
@@ -481,7 +524,7 @@ export function ApiRail({
       data-mode={mode}
       role={mode === "sheet" ? "dialog" : "complementary"}
       aria-modal={mode === "sheet" ? true : undefined}
-      aria-label="Properties"
+      aria-label={t("structuredRail.rail.label")}
       style={mode === "dock" ? ({ "--rail-w": `${width}px` } as CSSProperties) : undefined}
       onKeyDown={onKey}
     >
@@ -489,20 +532,28 @@ export function ApiRail({
       <div className={styles.head}>
         <Tabs<RailTab>
           className={styles.tabs}
-          label="Properties"
+          label={t("structuredRail.rail.label")}
           value={tab}
           onChange={onTab}
           tabs={[
-            { id: "session", label: "Session" },
-            { id: "plan", label: total ? `Plan ${done}/${total}` : "Plan" },
-            { id: "tools", label: toolCount ? `Tools ${toolCount}` : "Tools" },
+            { id: "session", label: t("structuredRail.tab.session") },
+            {
+              id: "plan",
+              label: total
+                ? t("structuredRail.tab.planCount", { done: String(done), total: String(total) })
+                : t("structuredRail.tab.plan"),
+            },
+            {
+              id: "tools",
+              label: toolCount ? t("structuredRail.tab.toolsCount", { n: String(toolCount) }) : t("structuredRail.tab.tools"),
+            },
           ]}
         />
         <button
           type="button"
           className={styles.close}
-          aria-label="Close properties"
-          title="Close"
+          aria-label={t("structuredRail.rail.closeLabel")}
+          title={t("structuredRail.rail.close")}
           onClick={onClose}
         >
           <X size={16} aria-hidden="true" />
@@ -512,7 +563,13 @@ export function ApiRail({
         className={styles.body}
         data-testid="api-rail-body"
         role="tabpanel"
-        aria-label={tab === "session" ? "Session" : tab === "plan" ? "Plan" : "Tools"}
+        aria-label={
+          tab === "session"
+            ? t("structuredRail.tab.session")
+            : tab === "plan"
+              ? t("structuredRail.tab.plan")
+              : t("structuredRail.tab.tools")
+        }
         tabIndex={0}
       >
         {tab === "session" ? (
@@ -530,22 +587,32 @@ export function ApiRail({
         {tab === "session" ? (
           <>
             {/* Neutral in every state (Hermes on #2567): an empty brief never reads as a live recap. */}
-            <span>Recap: from AI review</span>
-            <span>Updates as the session continues</span>
+            <span>{t("structuredRail.foot.recap")}</span>
+            <span>{t("structuredRail.foot.updates")}</span>
           </>
         ) : tab === "plan" ? (
           <>
-            <span>{updated ? <When at={updated} prefix="Updated " /> : "No plan shared"}</span>
+            <span>
+              {updated ? (
+                <When at={updated} format={(time) => t("structuredRail.foot.updated", { time })} />
+              ) : (
+                t("structuredRail.foot.noPlan")
+              )}
+            </span>
             <span data-testid="api-rail-plan-state">
               {/* A checklist the client said it can no longer reconcile, or one an earlier
                   generation wrote that the live one has not re-confirmed (review on #1811). */}
-              {plan?.stale ? "Saved — may be out of date" : native?.worker ? "Live" : "Saved"}
+              {plan?.stale
+                ? t("structuredRail.foot.stale")
+                : native?.worker
+                  ? t("structuredRail.foot.live")
+                  : t("structuredRail.foot.saved")}
             </span>
           </>
         ) : (
           <>
-            <span>{environment ? "Reported by the running client" : "Not reported"}</span>
-            <span>Calls: this session</span>
+            <span>{environment ? t("structuredRail.foot.reported") : t("structuredRail.foot.notReported")}</span>
+            <span>{t("structuredRail.foot.calls")}</span>
           </>
         )}
       </div>

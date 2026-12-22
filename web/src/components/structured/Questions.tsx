@@ -2,6 +2,7 @@
  *  as plain text; the buttons come only from the structured field, never from the reply's prose. */
 import { useContext, useId, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
+import { useT } from "../../lib/i18n/useT";
 import chat from "../chat/ChatPane.module.css";
 import { DockMinimise } from "./questionDockContext";
 import styles from "./Questions.module.css";
@@ -57,6 +58,7 @@ export function ChoiceQuestions({
   status?: ReactNode;
   testId?: string;
 }) {
+  const t = useT();
   const id = useId();
   const [answers, setAnswers] = useState<ChoiceAnswer[]>(() => questions.map(() => ({ selected: [] })));
   // One question shows at a time (#2234): a tab per question, the others kept (hidden) so a
@@ -122,7 +124,10 @@ export function ChoiceQuestions({
           {heading}
           {several && (
             <span className={styles.count}>
-              {" "}· {questions.length - missing.length} of {questions.length} answered
+              {" "}· {t("structuredQueue.questions.answeredCount", {
+                done: questions.length - missing.length,
+                total: questions.length,
+              })}
             </span>
           )}
         </span>
@@ -131,8 +136,8 @@ export function ChoiceQuestions({
             type="button"
             className={styles.toggle}
             aria-expanded={!minimised}
-            aria-label={minimised ? "Show the question" : "Minimise the question"}
-            title={minimised ? "Show the question" : "Minimise the question"}
+            aria-label={minimised ? t("structuredQueue.questions.show") : t("structuredQueue.questions.minimise")}
+            title={minimised ? t("structuredQueue.questions.show") : t("structuredQueue.questions.minimise")}
             onClick={dock.toggle}
             data-testid={`${testId}-minimise`}
           >
@@ -141,7 +146,7 @@ export function ChoiceQuestions({
         )}
       </div>
       {!minimised && several && (
-        <div className={styles.tabs} role="tablist" aria-label="Questions">
+        <div className={styles.tabs} role="tablist" aria-label={t("structuredQueue.questions.tabsAria")}>
           {questions.map((q, i) => {
             const done = answered(answers[i]);
             return (
@@ -163,8 +168,12 @@ export function ChoiceQuestions({
                 <span className={done ? styles.tabDone : styles.tabOpen} aria-hidden="true">
                   {done ? "✓" : ""}
                 </span>
-                <span className={styles.tabLabel}>{q.header || `Question ${i + 1}`}</span>
-                <span className={styles.srOnly}>{done ? ", answered" : ", not answered"}</span>
+                <span className={styles.tabLabel}>
+                  {q.header || t("structuredQueue.questions.numbered", { n: String(i + 1) })}
+                </span>
+                <span className={styles.srOnly}>
+                  {done ? t("structuredQueue.questions.tabAnswered") : t("structuredQueue.questions.tabNotAnswered")}
+                </span>
               </button>
             );
           })}
@@ -187,7 +196,7 @@ export function ChoiceQuestions({
               {q.header && <span className={styles.tag}>{q.header}</span>}
               {q.title}
             </legend>
-            {q.multi && <p className={styles.note}>Choose any number</p>}
+            {q.multi && <p className={styles.note}>{t("structuredQueue.questions.chooseAny")}</p>}
             <div className={styles.options}>
               {q.options.map((o, j) => {
                 const on = a.selected.includes(o.label) && !a.other;
@@ -223,13 +232,13 @@ export function ChoiceQuestions({
             </div>
             {allowOther && (
               <label className={styles.otherRow}>
-                <span className={styles.note}>Or answer in your own words</span>
+                <span className={styles.note}>{t("structuredQueue.questions.ownWords")}</span>
                 <input
                   type="text"
                   className={styles.other}
                   maxLength={2000}
                   value={a.other ?? ""}
-                  placeholder="Other answer…"
+                  placeholder={t("structuredQueue.questions.otherPlaceholder")}
                   data-testid={`${testId}-other`}
                   onChange={(e) =>
                     set(i, e.target.value ? { selected: [], other: e.target.value } : { selected: [] })
@@ -264,11 +273,19 @@ export function ChoiceQuestions({
           {missing.length > 0 && !disabled && (
             <p className={styles.note} data-testid={`${testId}-missing`}>
               {several
-                ? `Answer ${questions
-                  .map((q, i) => (answered(answers[i]) ? null : `“${q.header || `Question ${i + 1}`}”`))
-                  .filter(Boolean)
-                  .join(", ")} to send.`
-                : "Choose an answer to send."}
+                ? t("structuredQueue.questions.answerToSend", {
+                  list: questions
+                    .map((q, i) =>
+                      answered(answers[i])
+                        ? null
+                        : t("structuredQueue.questions.quoted", {
+                          name: q.header || t("structuredQueue.questions.numbered", { n: String(i + 1) }),
+                        }),
+                    )
+                    .filter(Boolean)
+                    .join(", "),
+                })
+                : t("structuredQueue.questions.chooseToSend")}
             </p>
           )}
           {hint && !(missing.length > 0 && !disabled) && <p className={styles.note}>{hint(answers)}</p>}

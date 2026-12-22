@@ -1,5 +1,7 @@
 /** Pure view logic for a structured (native API) session (#1311). No React, no fetch: the pane
  *  renders these answers, and the tests pin them. */
+import { STOCK_BRAND } from "../../app/brand";
+import { t as tr } from "../../lib/i18n/runtime";
 import type {
   StructuredAgentTurn,
   StructuredGrant,
@@ -25,7 +27,10 @@ export function messageTimestamp(epoch: number | null | undefined, kind: "user" 
   return {
     iso: date.toISOString(),
     compact: messageTime.format(date),
-    label: `${kind === "user" ? "Message submitted" : "Response started"}: ${fullMessageTime.format(date)}`,
+    label:
+      kind === "user"
+        ? tr("structured.time.submitted", { time: fullMessageTime.format(date) })
+        : tr("structured.time.started", { time: fullMessageTime.format(date) }),
   };
 }
 
@@ -141,20 +146,21 @@ export interface RequestRow {
   files?: { path: string; diff: string }[];
 }
 
+// Getters: each label is read in the language active when a card renders.
 const LABELS: Record<string, string> = {
-  command: "Command",
-  cwd: "Folder",
-  reason: "Reason",
-  title: "Title",
-  tool_name: "Tool",
-  input: "Input",
-  blocked_path: "Path",
-  decision_reason: "Why asked",
-  permission_suggestions: "Suggested rules",
-  networkApprovalContext: "Network",
-  proposedExecpolicyAmendment: "Rule changes",
-  changes: "Changes",
-  grantRoot: "Grant root",
+  get command() { return tr("structured.request.label.command"); },
+  get cwd() { return tr("structured.request.label.cwd"); },
+  get reason() { return tr("structured.request.label.reason"); },
+  get title() { return tr("structured.request.label.title"); },
+  get tool_name() { return tr("structured.request.label.toolName"); },
+  get input() { return tr("structured.request.label.input"); },
+  get blocked_path() { return tr("structured.request.label.blockedPath"); },
+  get decision_reason() { return tr("structured.request.label.decisionReason"); },
+  get permission_suggestions() { return tr("structured.request.label.permissionSuggestions"); },
+  get networkApprovalContext() { return tr("structured.request.label.network"); },
+  get proposedExecpolicyAmendment() { return tr("structured.request.label.ruleChanges"); },
+  get changes() { return tr("structured.request.label.changes"); },
+  get grantRoot() { return tr("structured.request.label.grantRoot"); },
 };
 
 // Shown first, in this order, when present; everything else follows alphabetically.
@@ -199,10 +205,10 @@ function patchFiles(value: unknown): { path: string; diff: string }[] | null {
 export function requestRows(req: StructuredRequest): RequestRow[] {
   const payload = req.payload;
   if (payload === undefined || payload === null) {
-    return req.summary ? [{ key: "summary", label: "Request", kind: "code", text: req.summary }] : [];
+    return req.summary ? [{ key: "summary", label: tr("structured.request.label.request"), kind: "code", text: req.summary }] : [];
   }
   if (typeof payload !== "object" || Array.isArray(payload)) {
-    return [{ key: "request", label: "Request", kind: "code", text: typeof payload === "string" ? payload : json(payload) }];
+    return [{ key: "request", label: tr("structured.request.label.request"), kind: "code", text: typeof payload === "string" ? payload : json(payload) }];
   }
   const obj = payload as Record<string, unknown>;
   const keys = Object.keys(obj).filter((k) => !PLUMBING.has(k));
@@ -220,7 +226,7 @@ export function requestRows(req: StructuredRequest): RequestRow[] {
       if (files) return { key, label, kind: "patch", text: "", files };
     }
     if (key === "permission_suggestions") return { key, label, kind: "suggestions", text: json(value) };
-    if (value === null || value === undefined) return { key, label, kind: "text", text: "none" };
+    if (value === null || value === undefined) return { key, label, kind: "text", text: tr("structured.request.none") };
     if (key === "command") {
       return { key, label, kind: "code", text: Array.isArray(value) ? value.map(String).join(" ") : typeof value === "string" ? value : json(value) };
     }
@@ -338,27 +344,36 @@ export function answerWire(a: { selected: string[]; other?: string }) {
   return a.other?.trim() ? { other: a.other } : { selected: [...a.selected] };
 }
 
-export function requestTitle(req: StructuredRequest, agent: string): string {
+export function requestTitle(req: StructuredRequest, agent: string, product: string = STOCK_BRAND.name): string {
   if (isQuestion(req)) {
     return questionAnswerMode(req)
-      ? `${agent} is waiting for your answer`
-      : `${agent} asks a question BattleLab can’t show as choices`;
+      ? tr("structured.request.title.waitingAnswer", { agent })
+      : tr("structured.request.title.questionNoChoices", { agent, product });
   }
-  if (req.kind === "command") return `${agent} asks to run a command`;
-  if (req.kind === "file_change") return `${agent} proposes a file change`;
+  if (req.kind === "command") return tr("structured.request.title.runCommand", { agent });
+  if (req.kind === "file_change") return tr("structured.request.title.fileChange", { agent });
   if (req.kind === MCP_TOOL) {
     // Codex's MCP tool approval (#1506): which tool of which server. Its arguments are the
     // card's action lines (`payload.input`), and everything else stays under Details.
     const p = object(req.payload);
-    const tool = display(p.tool) || "an MCP tool";
+    const tool = display(p.tool);
     const server = display(p.server);
-    return server ? `${agent} asks to use ${tool} from ${server}` : `${agent} asks to use ${tool}`;
+    if (!tool) {
+      return server
+        ? tr("structured.request.title.someMcpToolFrom", { agent, server })
+        : tr("structured.request.title.someMcpTool", { agent });
+    }
+    return server
+      ? tr("structured.request.title.useToolFrom", { agent, tool, server })
+      : tr("structured.request.title.useTool", { agent, tool });
   }
   const payload = object(req.payload);
   const call = object(payload.toolCall);
-  if (call.kind === "execute") return `${agent} asks to run a command`;
-  if (typeof call.title === "string" && call.title.trim()) return `${agent} asks to use ${call.title}`;
-  return `${agent} asks to use ${req.kind}`;
+  if (call.kind === "execute") return tr("structured.request.title.runCommand", { agent });
+  if (typeof call.title === "string" && call.title.trim()) {
+    return tr("structured.request.title.useTool", { agent, tool: call.title });
+  }
+  return tr("structured.request.title.useTool", { agent, tool: req.kind });
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -392,19 +407,25 @@ export function reviewOnly(req: StructuredRequest): boolean {
 export function choiceLabel(choice: string, req: StructuredRequest): string {
   // A background task's request is one-shot (#1725): the words say so, whatever its tool.
   if (req.background_task && !isQuestion(req)) {
-    if (choice === "approve") return "Approve once";
-    if (choice === "reject") return "Decline";
+    if (choice === "approve") return tr("structured.choice.approveOnce");
+    if (choice === "reject") return tr("structured.choice.decline");
   }
   if (isQuestion(req)) {
-    if (choice === "answer") return "Send answer";
-    if (choice === "reject") return "Skip question";
-    if (choice === "cancel") return "Stop the turn";
+    if (choice === "answer") return tr("structured.choice.sendAnswer");
+    if (choice === "reject") return tr("structured.choice.skipQuestion");
+    if (choice === "cancel") return tr("structured.choice.stopTurn");
   }
   const tool = req.kind !== "command" && req.kind !== "file_change";
-  if (choice === "approve") return tool ? "Allow once" : "Approve once";
-  if (choice === "always") return tool ? "Allow always" : "Approve always";
-  if (choice === "reject") return req.kind === "file_change" ? "Decline" : tool ? "Deny" : "Reject";
-  if (choice === "cancel") return "Reject and stop the turn";
+  if (choice === "approve") return tool ? tr("structured.choice.allowOnce") : tr("structured.choice.approveOnce");
+  if (choice === "always") return tool ? tr("structured.choice.allowAlways") : tr("structured.choice.approveAlways");
+  if (choice === "reject") {
+    return req.kind === "file_change"
+      ? tr("structured.choice.decline")
+      : tool
+        ? tr("structured.choice.deny")
+        : tr("structured.choice.reject");
+  }
+  if (choice === "cancel") return tr("structured.choice.rejectAndStop");
   return choice;
 }
 
@@ -422,7 +443,9 @@ export function inlineGrants(always: StructuredGrant[]): StructuredGrant[] | nul
 /** The button text for one inline grant. */
 export function grantChoiceLabel(grant: StructuredGrant, req: StructuredRequest): string {
   if (grant.scope !== "session") return choiceLabel("always", req);
-  return req.kind !== "command" && req.kind !== "file_change" ? "Allow for session" : "Approve for session";
+  return req.kind !== "command" && req.kind !== "file_change"
+    ? tr("structured.choice.allowForSession")
+    : tr("structured.choice.approveForSession");
 }
 
 /** The operation id for a send: reused while the text is the same (a retry after an unknown
@@ -439,15 +462,15 @@ export function operationFor(
 export function turnStateLabel(state: string): string {
   switch (state) {
     case "running":
-      return "working";
+      return tr("structured.turnState.running");
     case "awaiting_approval":
-      return "waiting for your decision";
+      return tr("structured.turnState.awaitingApproval");
     case "interrupted":
-      return "interrupted";
+      return tr("structured.turnState.interrupted");
     case "uncertain":
-      return "outcome unknown";
+      return tr("structured.turnState.uncertain");
     case "failed":
-      return "failed";
+      return tr("structured.turnState.failed");
     default:
       return state;
   }
@@ -513,10 +536,6 @@ export function answerText(
   return questions.map((q, i) => `${q.title}: ${picks[i] ?? ""}`).join("\n");
 }
 
-function jobs(n: number): string {
-  return `${n} ${n === 1 ? "job" : "jobs"}`;
-}
-
 /** Is the background set fully enumerated (#1725)? Not when the agent reported more tasks than
  *  are tracked, or the process scan can't be read: the count is then only what is tracked. */
 function untracked(inventory: StructuredStopInventory): boolean {
@@ -536,16 +555,16 @@ function tracked(inventory: StructuredStopInventory): number {
  *  the set is enumerated, tracked plus "more that isn't tracked" otherwise. */
 export function heldSentence(inventory: StructuredStopInventory | null | undefined): string {
   if (!inventory || (tracked(inventory) === 0 && !untracked(inventory))) {
-    return "Conversation full — it continues when this turn ends.";
+    return tr("structured.held.turn");
   }
   if (untracked(inventory)) {
     const count = tracked(inventory);
     return count > 0
-      ? `Conversation full — it continues once its background work finishes: ${jobs(count).replace(/^(\d+) /, "$1 tracked ")}, plus more work that isn’t tracked.`
-      : "Conversation full — it continues once its background work finishes: work that isn’t tracked.";
+      ? tr("structured.held.trackedAndUntracked", { count, n: String(count) })
+      : tr("structured.held.untracked");
   }
   const count = tracked(inventory);
-  return `Conversation full — it continues once ${count === 1 ? "its background job finishes" : `${count} background jobs finish`}.`;
+  return tr("structured.held.jobs", { count, n: String(count) });
 }
 
 /** What Stop and resume would end (#1725), said before it is pressed. Names only what the
@@ -554,13 +573,14 @@ export function remedyWarning(inventory: StructuredStopInventory | null | undefi
   if (!hasBackgroundWork(inventory) || !inventory) return null;
   const names = [
     ...inventory.tasks.map((t) => t.description || t.task_type || t.task_id),
-    ...inventory.processes.map((p) => `${p.comm} · pid ${p.pid}`),
+    ...inventory.processes.map((p) => tr("structured.workerEnd.process", { comm: p.comm, pid: p.pid })),
   ];
   const count = tracked(inventory);
   const shown = names.slice(0, 3).join(", ");
-  const rest = untracked(inventory) ? ", plus more work that isn’t tracked" : count > 3 ? ", and more" : "";
-  if (count === 0) return "Ends background work that can’t be listed.";
-  return `Ends ${count} background ${count === 1 ? "job" : "jobs"}: ${shown}${rest}`;
+  if (count === 0) return tr("structured.remedyWarning.unlisted");
+  const values = { count, n: String(count), names: shown };
+  if (untracked(inventory)) return tr("structured.remedyWarning.listUntracked", values);
+  return count > 3 ? tr("structured.remedyWarning.listMore", values) : tr("structured.remedyWarning.list", values);
 }
 
 /** Does Stop end background work (#1724)? Agent tasks, processes, or a process scan that cannot

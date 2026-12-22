@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
+import { useT } from "../../lib/i18n/useT";
 import { accountSignIn } from "../agents/accountSignIn";
 import { setupPath } from "../plugins/model";
 import { agentPath } from "../../routes/settingsTabs";
@@ -27,6 +28,7 @@ type After = "checking" | "restarted" | "busy" | "failed";
  *  worker refuses if something does, and nothing else is touched. Its next message starts a new
  *  generation on the new login, history kept. */
 export function SigninLink({ agent, label, sessionKey }: { agent: string; label: string; sessionKey: string }) {
+  const t = useT();
   const [login, setLogin] = useState<Login | Elsewhere | null>(null);
   const [open, setOpen] = useState(false);
   const [after, setAfter] = useState<After | null>(null);
@@ -51,14 +53,14 @@ export function SigninLink({ agent, label, sessionKey }: { agent: string; label:
   if (login === "providers") {
     return (
       <Link className={chat.send} to={`${agentPath(agent)}#providers`} data-testid="structured-signin">
-        Connect a provider for {label}
+        {t("structuredRail.signin.provider", { label })}
       </Link>
     );
   }
   if (login === "none") {
     return (
       <Link className={chat.send} to={setupPath({ plugin: agent })} data-testid="structured-signin">
-        Sign in to {label}
+        {t("structuredRail.signin.signIn", { label })}
       </Link>
     );
   }
@@ -74,11 +76,11 @@ export function SigninLink({ agent, label, sessionKey }: { agent: string; label:
         }}
         data-testid="structured-signin"
       >
-        Sign in to {label}
+        {t("structuredRail.signin.signIn", { label })}
       </button>
     );
   }
-  const who = login ? (login.account === "default" ? `${label}’s default login` : login.label) : label;
+  const who = login ? (login.account === "default" ? t("structuredRail.signin.defaultLogin", { label }) : login.label) : label;
   const ended = async (account: string) => {
     setAfter("checking");
     try {
@@ -100,23 +102,23 @@ export function SigninLink({ agent, label, sessionKey }: { agent: string; label:
   };
   return (
     <div data-testid="structured-signin-terminal">
-      <p className={chat.note}>Signing in {who}.</p>
+      <p className={chat.note}>{t("structuredRail.signin.signingIn", { who })}</p>
       {login && (
         <SignInTerminal target={accountSignIn(agent, login.account)} onEnded={() => void ended(login.account)} />
       )}
       {after && (
         <p className={chat.note} role="status" data-testid="structured-signin-after">
           {after === "checking"
-            ? "Checking the sign-in…"
+            ? t("structuredRail.signin.checking")
             : after === "restarted"
-              ? "Signed in. Send your message again: the session restarts on the new login and keeps its history."
+              ? t("structuredRail.signin.restarted")
               : after === "busy"
-                ? "Signed in. This session is still running something, so it keeps its old login until you Stop it; then send your message again."
-                : "The sign-in did not finish. Try again."}
+                ? t("structuredRail.signin.busy")
+                : t("structuredRail.signin.failed")}
         </p>
       )}
       <button className={button.ghost} type="button" onClick={() => setOpen(false)}>
-        Close sign-in
+        {t("structuredRail.signin.close")}
       </button>
     </div>
   );

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { useT } from "../../lib/i18n/useT";
 import { useModalDrawer } from "../pulse/useModalDrawer";
 import { useHoldFocusWhileBusy } from "../templates/useHoldFocusWhileBusy";
 import dialog from "../HudDialog.module.css";
@@ -24,6 +25,7 @@ export function PermissionsDialog({
   returnFocusTo: HTMLElement | null;
   fallbackFocusRef: RefObject<HTMLElement | null>;
 }) {
+  const t = useT();
   const panelRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const triggerRef = useRef(returnFocusTo);
@@ -61,20 +63,15 @@ export function PermissionsDialog({
             here holds the 44px floor (e2e/live-permissions.spec.ts). */}
         <div className={dialog.head}>
           <h2 id={title} className={dialog.tag}>
-            Enable Skip permissions?
+            {t("structuredRail.permissions.title")}
           </h2>
         </div>
-        <p className={dialog.muted}>This session will run tools without asking for permission.</p>
-        <p className={styles.permissionNotice}>
-          The current turn, queued messages, and pending approvals will stop. Your conversation
-          stays here. Send your next message to continue with Skip permissions enabled.
-        </p>
-        <p className={dialog.muted}>
-          This applies only to this session, including when you reopen it.
-        </p>
+        <p className={dialog.muted}>{t("structuredRail.permissions.lead")}</p>
+        <p className={styles.permissionNotice}>{t("structuredRail.permissions.notice")}</p>
+        <p className={dialog.muted}>{t("structuredRail.permissions.scope")}</p>
         {busy && (
           <p role="status" className={dialog.help}>
-            Stopping the session’s tools before enabling…
+            {t("structuredRail.permissions.stopping")}
           </p>
         )}
         {error && (
@@ -90,16 +87,16 @@ export function PermissionsDialog({
             disabled={busy}
             onClick={onClose}
           >
-            {retry ? "Close" : "Cancel"}
+            {retry ? t("structuredRail.permissions.close") : t("structuredRail.permissions.cancel")}
           </button>
           <button type="button" className={dialog.go} disabled={busy} onClick={onConfirm}>
             {busy
-              ? "Enabling…"
+              ? t("structuredRail.permissions.enabling")
               : retry
-                ? "Retry enabling"
+                ? t("structuredRail.permissions.retry")
                 : active
-                  ? "Stop turn & enable"
-                  : "Enable Skip permissions"}
+                  ? t("structuredRail.permissions.stopAndEnable")
+                  : t("structuredRail.permissions.enable")}
           </button>
         </div>
       </div>

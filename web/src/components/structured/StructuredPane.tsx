@@ -1,4 +1,8 @@
 import { useApiLogProps } from "../../theme/apiLookStore";
+import { useBrand } from "../../app/brand";
+import { t as tr } from "../../lib/i18n/runtime";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import { isSessionLimit, openSessionLimit } from "../../lib/sessionLimit";
 import {
   ArrowDown,
@@ -44,8 +48,7 @@ import { CLOSE_ARCHIVED } from "../../lib/termCloseCodes";
 import { ArchivedStrip } from "../session/ArchivedStrip";
 import { useArchivedSession } from "../session/useArchivedSession";
 import { ApiError, api } from "../../lib/api";
-import { t as tr } from "../../lib/i18n/runtime";
-import { said } from "../../lib/i18n/said";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import {
   filesFromData,
   imageFilesFromAsyncClipboard,
@@ -250,7 +253,11 @@ const attachmentName = (path: string) => uploadStoredName(path).replace(/^\d{8}-
 
 const uuid = () => crypto.randomUUID();
 
-function detail(e: unknown, fallback: string): string {
+/** The pane's load error for a session the server does not know: one value, so a poll that
+ *  finds it gone again changes nothing. */
+const NOT_FOUND = keep("structured.load.notFound");
+
+function detail(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
@@ -258,6 +265,7 @@ function detail(e: unknown, fallback: string): string {
  *  it (its header shows that time): a refresh or a reconnect shows the same wait, never a timer
  *  that restarts with the page. */
 function QueuedSince({ ts }: { ts: number }) {
+  const t = useT();
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now() / 1000), 30_000);
@@ -265,7 +273,7 @@ function QueuedSince({ ts }: { ts: number }) {
   }, []);
   return (
     <p className={styles.queuedSince} data-testid="structured-queued-since">
-      Queued for {humanDuration(Math.max(0, now - ts))}
+      {t("structured.queuedFor", { duration: humanDuration(Math.max(0, now - ts)) })}
     </p>
   );
 }
@@ -335,7 +343,7 @@ type Answers = ({ selected: string[] } | { other: string })[];
 type OnDecide = (req: StructuredRequest, choice: string, grant?: string, answers?: Answers) => void;
 /** A question answered as the operator's next message (#1463 `message` mode), while it is on its
  *  way: its own operation id, so a retry resends the identical message and never duplicates it. */
-type MessageAnswer = { id: string; text: string; phase: "sending" | "unknown" | "refused"; message?: string };
+type MessageAnswer = { id: string; text: string; phase: "sending" | "unknown" | "refused"; message?: Said };
 type OnAnswerAsMessage = (req: StructuredRequest, text: string, retry?: MessageAnswer) => void;
 
 function requestKey(req: StructuredRequest): string {
@@ -351,7 +359,7 @@ type HeldAnswer = {
   id: string;
   text: string;
   phase: "sending" | "unknown" | "refused";
-  message?: string;
+  message?: Said;
   /** The action its refusal names (#1725). */
   remedy?: Remedy;
 };
@@ -385,18 +393,19 @@ function Patch({ files }: { files: { path: string; diff: string }[] }) {
 /** The advisory risk of one command (#1339), on a card or a tool row. `RISKY` + reasons in the
  *  warning status colour; "not classified" stays quiet. Nothing is ever labelled safe. */
 export function RiskMark({ risk }: { risk?: StructuredRisk | null }) {
+  const t = useT();
   if (!risk || risk.level === "none") return null;
   if (risk.level === "risky") {
     return (
       <span className={styles.risky} data-testid="structured-risk" data-level="risky">
-        <b>Risky</b>
+        <b>{t("structured.risk.risky")}</b>
         {risk.reasons.length > 0 && <span> — {risk.reasons.join("; ")}</span>}
       </span>
     );
   }
   return (
     <span className={styles.unclassified} data-testid="structured-risk" data-level={risk.level}>
-      not classified
+      {t("structured.risk.unclassified")}
     </span>
   );
 }
@@ -429,24 +438,28 @@ function QuestionRequest({
   answered: string | null;
   onAnswerAsMessage: OnAnswerAsMessage;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const mine = deciding?.key === requestKey(req) ? deciding : null;
   const asMessage = questionAnswerMode(req) === "message";
   const sending = sent?.phase === "sending" || sent?.phase === "unknown" || answered !== null;
   const answerLabel = (a: Answers | undefined) =>
     (a ?? []).map((x) => ("other" in x ? x.other : x.selected.join(", "))).join(" · ");
-  const mineText = mine?.decision === "answer" ? `“${answerLabel(mine.answers)}”` : `“${choiceLabel(mine?.decision ?? "", req)}”`;
+  const mineText = t("structured.quoted", {
+    text: mine?.decision === "answer" ? answerLabel(mine.answers) : choiceLabel(mine?.decision ?? "", req),
+  });
   return (
     <div data-testid="structured-request" data-kind={req.kind}>
       {/* Pinned in the pane's dock above the composer (#2234); its marker stays here. */}
-      <DockedQuestion key={requestKey(req)} label={requestTitle(req, agent)}>
+      <DockedQuestion key={requestKey(req)} label={requestTitle(req, agent, brand.name)}>
       <ChoiceQuestions
         key={requestKey(req)}
         testId="structured-ask"
-        heading={requestTitle(req, agent)}
+        heading={requestTitle(req, agent, brand.name)}
         questions={questions}
         allowOther
         disabled={readOnly || !!mine || sending || (asMessage && interrupting)}
-        submitLabel={questions.length > 1 ? "Send answers" : "Send answer"}
+        submitLabel={questions.length > 1 ? t("structured.question.sendAnswers") : t("structured.question.sendAnswer")}
         onSubmit={(answers) =>
           asMessage
             ? onAnswerAsMessage(req, questionAnswerMessage(questions, answers))
@@ -456,24 +469,26 @@ function QuestionRequest({
           answered !== null && !mine ? (
             <p className={styles.pendingDecision} role="status" data-testid="structured-ask-message-status">
               {sent?.text && sent.text !== answered
-                ? `Another answer was already sent, not yours: “${answered}”. Stop the question so ${agent} reads it, or answer again afterwards.`
-                : `Your answers are sent — stopping the question so ${agent} reads them.`}
+                ? t("structured.question.otherAnswerSent", { answered, agent })
+                : t("structured.question.answersSent", { agent })}
             </p>
           ) : sent && !mine ? (
             <p className={styles.pendingDecision} role="status" data-testid="structured-ask-message-status">
               {sent.phase === "sending"
-                ? "Sending your answers…"
+                ? t("structured.question.sendingAnswers")
                 : sent.phase === "unknown"
-                  ? "Your answers may not have reached BattleLab. Retrying sends the same message."
-                  : `Not sent: ${sent.message}`}
+                  ? t("structured.question.answersMayNotHaveReached", { product: brand.name })
+                  : t("structured.notSentReason", { reason: said(t, sent.message) })}
             </p>
           ) : mine && (
             <p className={styles.pendingDecision} role="status" data-testid="structured-deciding">
               {mine.phase === "sending"
-                ? `Sending ${mineText}…`
+                ? t("structured.deciding.sending", { choice: mineText })
                 : mine.phase === "sent"
-                  ? `${mineText} sent — waiting for ${agent} to take it.`
-                  : `${mineText} may not have reached BattleLab. Retrying sends the same ${mine.decision === "answer" ? "answer" : "decision"}.`}
+                  ? t("structured.deciding.sent", { choice: mineText, agent })
+                  : mine.decision === "answer"
+                    ? t("structured.deciding.answerMayNotHaveReached", { choice: mineText, product: brand.name })
+                    : t("structured.deciding.decisionMayNotHaveReached", { choice: mineText, product: brand.name })}
             </p>
           )
         }
@@ -486,7 +501,7 @@ function QuestionRequest({
               data-testid="structured-ask-stop"
               onClick={() => onDecide(req, "cancel")}
             >
-              Stop the question
+              {t("structured.question.stop")}
             </button>
           ) : sent?.phase === "unknown" && !mine ? (
             <button
@@ -496,7 +511,7 @@ function QuestionRequest({
               data-testid="structured-ask-retry"
               onClick={() => onAnswerAsMessage(req, sent.text, sent)}
             >
-              Retry answers
+              {t("structured.question.retryAnswers")}
             </button>
           ) : mine?.phase === "unknown" ? (
             <button
@@ -506,7 +521,7 @@ function QuestionRequest({
               data-testid="structured-ask-retry"
               onClick={() => onDecide(req, mine.decision, undefined, mine.answers)}
             >
-              Retry {mineText}
+              {t("structured.deciding.retry", { choice: mineText })}
             </button>
           ) : (
             req.choices
@@ -526,9 +541,9 @@ function QuestionRequest({
         }
         hint={() =>
           asMessage
-            ? `This session can’t take answers directly, so ${agent}’s question is stopped and your answers arrive as your next message.`
+            ? t("structured.question.hintAsMessage", { agent })
             : req.choices.includes("reject")
-              ? `Skip question tells ${agent} you didn’t answer; it carries on with its own judgement.`
+              ? t("structured.question.hintSkip", { agent })
               : null
         }
       />
@@ -536,7 +551,7 @@ function QuestionRequest({
       {/* The complete request the answer goes back with (Hermes #6477): an answer returns the
           original input, so nothing in it may be hidden behind the picker. */}
       <details className={styles.requestDetails} data-testid="structured-ask-details">
-        <summary>Details</summary>
+        <summary>{t("structured.request.details")}</summary>
         <div className={styles.detailsScroll}>
           <pre className={styles.json}>{JSON.stringify(req.payload ?? null, null, 2)}</pre>
         </div>
@@ -572,6 +587,8 @@ function RequestCard({
   /** A line above the decision: who is asking, when it isn't the operator's turn (#1725). */
   note?: string;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const mine = deciding?.key === requestKey(req) ? deciding : null;
   // Never on a background task's request: a peer is never offered one.
   const raceLine = useContext(PeerRaceLine);
@@ -591,7 +608,10 @@ function RequestCard({
   const decidedGrant = mine?.grant ? always.find((g) => g.id === mine.grant) : undefined;
   const mineLabel = mine
     ? mine.decision === "always" && decidedGrant
-      ? `${inline ? grantChoiceLabel(decidedGrant, req) : choiceLabel("always", req)}: ${decidedGrant.label}`
+      ? t("structured.request.grantChoice", {
+        choice: inline ? grantChoiceLabel(decidedGrant, req) : choiceLabel("always", req),
+        grant: decidedGrant.label,
+      })
       : choiceLabel(mine.decision, req)
     : "";
   const summary = requestSummary(req, folder);
@@ -603,13 +623,13 @@ function RequestCard({
   return (
     <section
       className={styles.card}
-      aria-label={requestTitle(req, agent)}
+      aria-label={requestTitle(req, agent, brand.name)}
       data-testid="structured-request"
       data-kind={req.kind}
     >
       <div className={styles.cardHead}>
         <span className={styles.ledAsk} aria-hidden="true" />
-        {requestTitle(req, agent)}
+        {requestTitle(req, agent, brand.name)}
       </div>
       {req.risk && req.risk.level !== "none" && (
         <p className={styles.riskLine}>
@@ -620,8 +640,8 @@ function RequestCard({
         <div className={styles.actionSummary} data-testid="structured-question-preview">
           <p className={styles.why}>
             {req.background_task
-              ? "A background task asked this, and it can’t be answered here. Skip it, and the task carries on with its own judgement."
-              : `${agent} asked this, but BattleLab can’t offer it as choices: it carries no options it can read. Stop the turn and answer in a message, or skip it and ${agent} carries on with its own judgement.`}
+              ? t("structured.request.previewBackground")
+              : t("structured.request.previewNoChoices", { agent, product: brand.name })}
           </p>
           {preview.map((q, i) => (
             <div key={i} className={styles.previewQuestion}>
@@ -652,19 +672,20 @@ function RequestCard({
       ))}
       {declineOnly && req.kind === "file_change" && (
         <p className={styles.why} data-testid="structured-review-only">
-          <b>You can review this change but not approve it here.</b> Nothing guarantees that {agent}{" "}
-          writes exactly the patch shown, so BattleLab does not approve file changes for an API
-          session. Decline it and {agent} continues without the edit, or stop the turn.
+          {rich(t("structured.request.reviewOnly", { agent, product: brand.name }), [(s) => <b>{s}</b>])}
         </p>
       )}
       {note && <p className={styles.originNote}>{note}</p>}
       {mine && (
         <p className={styles.pendingDecision} role="status" data-testid="structured-deciding">
           {mine.phase === "sending"
-            ? `Sending “${mineLabel}”…`
+            ? t("structured.deciding.sending", { choice: t("structured.quoted", { text: mineLabel }) })
             : mine.phase === "sent"
-              ? `“${mineLabel}” sent — waiting for ${agent} to take it.`
-              : `“${mineLabel}” may not have reached BattleLab. Retrying sends the same decision.`}
+              ? t("structured.deciding.sent", { choice: t("structured.quoted", { text: mineLabel }), agent })
+              : t("structured.deciding.decisionMayNotHaveReached", {
+                choice: t("structured.quoted", { text: mineLabel }),
+                product: brand.name,
+              })}
         </p>
       )}
       <div className={styles.actions}>
@@ -675,7 +696,7 @@ function RequestCard({
             disabled={readOnly}
             onClick={() => onDecide(req, mine.decision, mine.grant)}
           >
-            Retry “{mineLabel}”
+            {t("structured.deciding.retry", { choice: t("structured.quoted", { text: mineLabel }) })}
           </button>
         ) : (
           req.choices.flatMap((choice) => {
@@ -732,7 +753,7 @@ function RequestCard({
         {/* A background task's request has no turn to stop (#1725): approve once or decline. */}
         {!req.choices.includes("cancel") && !req.background_task && (
           <button type="button" className={chat.ghost} disabled={readOnly || interrupting}
-            onClick={onInterrupt}>Reject and stop the turn</button>
+            onClick={onInterrupt}>{t("structured.choice.rejectAndStop")}</button>
         )}
       </div>
       {peerLine && (
@@ -741,7 +762,7 @@ function RequestCard({
         </p>
       )}
       <details className={styles.requestDetails}>
-        <summary>Details</summary>
+        <summary>{t("structured.request.details")}</summary>
         <div className={styles.detailsScroll}>
           <dl className={styles.kv}>
             {rows.map((row) => (
@@ -759,8 +780,8 @@ function RequestCard({
                       <pre className={styles.json}>{row.text}</pre>
                       <span className={styles.aside}>
                         {always.length > 0
-                          ? "Offered under Approve always, as proposed — read each option's scope and where it is saved."
-                          : "None of these can be approved always here (BattleLab offers only rules it can describe, never a mode switch)."}
+                          ? t("structured.request.suggestionsOffered")
+                          : t("structured.request.suggestionsNone", { product: brand.name })}
                       </span>
                     </>
                   ) : (
@@ -771,7 +792,7 @@ function RequestCard({
             ))}
             {inline && (
               <div className={styles.kvRow} data-testid="structured-field" data-field="grants">
-                <dt>Standing grants</dt>
+                <dt>{t("structured.request.standingGrants")}</dt>
                 <dd>
                   {inline.map((g) => (
                     <p key={g.id}>
@@ -783,7 +804,11 @@ function RequestCard({
             )}
           </dl>
           <p className={styles.ids}>
-            {[`request ${req.request_id}`, ...ids, req.payload_digest ? `digest ${req.payload_digest.slice(0, 8)}…` : null]
+            {[
+              t("structured.request.idRequest", { id: req.request_id }),
+              ...ids,
+              req.payload_digest ? t("structured.request.idDigest", { digest: req.payload_digest.slice(0, 8) }) : null,
+            ]
               .filter(Boolean)
               .join(" · ")}
           </p>
@@ -794,7 +819,7 @@ function RequestCard({
           ref={alwaysList}
           className={styles.alwaysList}
           id={`always-${req.request_id}`}
-          aria-label="Standing grants this request proposed"
+          aria-label={t("structured.request.standingGrantsAria")}
           onKeyDown={(e) => {
             if (e.key !== "Escape") return;
             e.preventDefault();
@@ -820,7 +845,7 @@ function RequestCard({
             </li>
           ))}
           <li className={styles.aside}>
-            Only the grants {agent} proposed for this request. BattleLab never adds or widens one.
+            {t("structured.request.onlyProposed", { agent, product: brand.name })}
           </li>
         </ul>
       )}
@@ -839,16 +864,17 @@ function BackgroundRequest({ req, folder, agent, deciding, readOnly, onDecide }:
   readOnly: boolean;
   onDecide: OnDecide;
 }) {
+  const t = useT();
   const origin = req.background_task!;
   return (
     <div className={styles.backgroundRequest} data-testid="structured-background-request">
       <p className={styles.originHead} data-testid="structured-request-origin">
         <span className={styles.ledAsk} aria-hidden="true" />
-        Background task · <span className={styles.originName}>{origin.description || origin.task_id}</span>
+        {t("structured.background.origin")} · <span className={styles.originName}>{origin.description || origin.task_id}</span>
       </p>
       <RequestCard req={req} folder={folder} agent={agent} deciding={deciding} readOnly={readOnly}
         onDecide={onDecide} onInterrupt={() => {}} interrupting={false}
-        note="Requested by a background task, not your current turn." />
+        note={t("structured.background.note")} />
     </div>
   );
 }
@@ -856,6 +882,7 @@ function BackgroundRequest({ req, folder, agent, deciding, readOnly, onDecide }:
 /** While the pointer is in the queue, preserve space before a pending sibling so answering
  * cannot move another action underneath it. The queue retires unneeded slots separately. */
 function RequestSlot({ children, active }: { children: React.ReactNode; active: boolean }) {
+  const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
   useEffect(() => {
@@ -866,7 +893,7 @@ function RequestSlot({ children, active }: { children: React.ReactNode; active: 
     return () => resize.disconnect();
   }, [active]);
   return <div ref={box} style={active ? undefined : { minHeight: height }}>
-    {active ? children : <p className={styles.closedRequest}>Request closed</p>}
+    {active ? children : <p className={styles.closedRequest}>{t("structured.request.closed")}</p>}
   </div>;
 }
 
@@ -879,6 +906,7 @@ function RequestQueue({ requests, render, label, dockKey }: {
   label?: string;
   dockKey?: string;
 }) {
+  const t = useT();
   const queue = useRef<HTMLDivElement>(null);
   const focused = useRef<string | null>(null);
   const arrive = useArriveClass();
@@ -920,7 +948,7 @@ function RequestQueue({ requests, render, label, dockKey }: {
       if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) focused.current = null;
     }}>
     <p className={styles.queueHead} data-testid="structured-queue" tabIndex={-1}>
-      {requests.length} {requests.length === 1 ? "request" : "requests"} waiting
+      {t("structured.queue.waiting", { count: requests.length, n: String(requests.length) })}
     </p>
     {keys.map((key) => {
       const req = requests.find((r) => requestKey(r) === key);
@@ -936,7 +964,7 @@ function RequestQueue({ requests, render, label, dockKey }: {
       dockKey={dockKey ?? `queue:${requestKey(requests[0])}`}
       label={label}
       count={requests.length}
-      hint="decide below ↓"
+      hint={t("structured.queue.decideBelow")}
       markerTestId="structured-decision-marker"
     >
       {body}
@@ -945,21 +973,26 @@ function RequestQueue({ requests, render, label, dockKey }: {
 }
 
 /** The marker's words for a docked queue: the one request's title, or how many wait. */
-function queueLabel(requests: StructuredRequest[], agent: string, what = "requests"): string {
-  return requests.length === 1 ? requestTitle(requests[0], agent) : `${requests.length} ${what} waiting`;
+function queueLabel(requests: StructuredRequest[], agent: string, product: string, background = false): string {
+  if (requests.length === 1) return requestTitle(requests[0], agent, product);
+  const values = { count: requests.length, n: String(requests.length) };
+  return background ? tr("structured.queue.backgroundWaiting", values) : tr("structured.queue.waiting", values);
 }
 
 /** The `Esc` beside an Interrupt button; shown only with a fine pointer (CSS). */
 function EscHint() {
+  const t = useT();
   return (
     <kbd className={styles.kbd} aria-hidden="true">
-      Esc
+      {t("structured.escKey")}
     </kbd>
   );
 }
 
 function toolCount(tools: StructuredTool[], truncated: boolean): string {
-  return `${truncated ? "Latest " : ""}${tools.length} commands & tools`;
+  return truncated
+    ? tr("structured.tools.countLatest", { n: String(tools.length) })
+    : tr("structured.tools.count", { n: String(tools.length) });
 }
 
 function ToolList({ tools, label, turnId }: { tools: StructuredTool[]; label: string; turnId: string }) {
@@ -994,13 +1027,13 @@ function hasOmission(omitted?: { messages: number; chars: number } | null): bool
 }
 
 function NotLoaded({ omitted }: { omitted?: { messages: number; chars: number } | null }) {
+  const t = useT();
   if (!omitted || !hasOmission(omitted)) return null;
-  const what = omitted.messages
-    ? `${omitted.messages.toLocaleString()} earlier ${omitted.messages === 1 ? "update" : "updates"}`
-    : "Earlier text";
   return (
     <p className={styles.notLoaded} data-testid="structured-not-loaded">
-      … {what} not loaded — this view holds only the newest part of this turn
+      {omitted.messages
+        ? t("structured.notLoaded.updates", { count: omitted.messages, n: omitted.messages.toLocaleString() })
+        : t("structured.notLoaded.text")}
     </p>
   );
 }
@@ -1021,10 +1054,11 @@ function FoldedReply({
    *  live "Working" of the newest calls, failed and risky activity. Shown on its summary. */
   signals: (folded: StructuredTool[][]) => ReactNode;
 }) {
+  const t = useT();
   const folded = fold(parts);
   const lead = partialStart && (
     <p className={styles.notLoaded} data-testid="structured-partial-start">
-      … start of this message not loaded
+      {t("structured.notLoaded.partialStart")}
     </p>
   );
   const run = (list: ReplyPart[], last: boolean) =>
@@ -1039,7 +1073,7 @@ function FoldedReply({
     <>
       <details className={styles.fold} data-testid="structured-fold">
         <summary>
-          {folded.count.toLocaleString()} earlier {folded.count === 1 ? "update" : "updates"}
+          {t("structured.fold.earlierUpdates", { count: folded.count, n: folded.count.toLocaleString() })}
           {signals(folded.folded.map((p) => p.tools))}
         </summary>
         {run(folded.folded, false)}
@@ -1077,12 +1111,17 @@ function AgentTurnView({
   /** The question block when this turn's question is still open (#1463). */
   question?: ReactNode;
 }) {
+  const t = useT();
   const running = turn.state === "running";
   const latest = turn.tools[turn.tools.length - 1];
   const arrive = useArriveClass();
   const primed = usePrimed();
   const ended =
-    turn.state === "interrupted" ? "Interrupted" : turn.state === "failed" ? "Failed" : null;
+    turn.state === "interrupted"
+      ? t("structured.turn.interrupted")
+      : turn.state === "failed"
+        ? t("structured.turn.failed")
+        : null;
   const bars = (
     <span className={chat.bars} aria-hidden="true">
       <span />
@@ -1096,17 +1135,19 @@ function AgentTurnView({
     <details className={styles.activity} data-testid="structured-agent-activity">
       <summary>
         {running && tools === last && bars}
-        {running && tools === last && "Working on its own · "}
+        {running && tools === last && `${t("structured.agentTurn.working")} · `}
         {toolCount(tools, turn.tools_truncated && tools === first)}
         {ended && tools === last && <span className={styles.activityFailed}> · {ended}</span>}
-        {tools.some((t) => t.risk?.level === "risky") && <span className={styles.activityRisk}> · Risky activity</span>}
+        {tools.some((tool) => tool.risk?.level === "risky") && (
+          <span className={styles.activityRisk}> · {t("structured.activity.risky")}</span>
+        )}
         {running && tools === last && latest && (
           <span className={styles.latest} data-testid="structured-agent-latest">
             <b>{latest.name}</b> {latest.summary}
           </span>
         )}
       </summary>
-      <ToolList tools={tools} label="What the agent is doing on its own" turnId={turn.turn_id} />
+      <ToolList tools={tools} label={t("structured.agentTurn.toolsLabel")} turnId={turn.turn_id} />
     </details>
   );
   const reply = (text: string, end: boolean) => (
@@ -1124,10 +1165,10 @@ function AgentTurnView({
       className={`${styles.ownTurn}${arrive(`turn:${turn.turn_id}`)}`}
       data-testid="structured-agent-turn"
       data-state={turn.state}
-      aria-label={`${agent}, on its own`}
+      aria-label={t("structured.agentTurn.aria", { agent })}
     >
       <MessageHeader
-        speaker={`${agent} · on its own`}
+        speaker={t("structured.agentTurn.speaker", { agent })}
         kind="assistant"
         ts={turn.ts}
         shareTurn={turn.state === "completed" && turn.reply ? turn.turn_id : undefined}
@@ -1137,7 +1178,7 @@ function AgentTurnView({
       ) : running ? (
         <div className={chat.wait}>
           {bars}
-          Working on its own
+          {t("structured.agentTurn.working")}
         </div>
       ) : (
         ended && <p className={`${styles.ownNote} ${styles.activityFailed}`}>{ended}</p>
@@ -1157,12 +1198,12 @@ function AgentTurnView({
           )}
           signals={(groups) => (
             <>
-              {running && groups.includes(last) && <span> · Working on its own</span>}
+              {running && groups.includes(last) && <span> · {t("structured.agentTurn.working")}</span>}
               {ended && groups.includes(last) && (
                 <span className={styles.activityFailed}> · {ended}</span>
               )}
-              {groups.flat().some((t) => t.risk?.level === "risky") && (
-                <span className={styles.activityRisk}> · Risky activity</span>
+              {groups.flat().some((tool) => tool.risk?.level === "risky") && (
+                <span className={styles.activityRisk}> · {t("structured.activity.risky")}</span>
               )}
             </>
           )}
@@ -1185,17 +1226,17 @@ function AgentTurnView({
               onClick={() => onInterrupt(turn.turn_id)}
               data-testid="structured-agent-interrupt"
             >
-              {stopping ? "Interrupting…" : "Interrupt"}
+              {stopping ? t("structured.interrupting") : t("structured.interrupt")}
               {!stopping && <EscHint />}
             </button>
           </div>
         ) : ahead ? (
           <p className={styles.ownNote} data-testid="structured-agent-ahead">
-            Your message is next — it starts when this turn ends.
+            {t("structured.agentTurn.ahead")}
           </p>
         ) : (
           <p className={styles.ownNote} data-testid="structured-agent-no-interrupt">
-            This agent can’t be interrupted from here — Stop ends the worker.
+            {t("structured.agentTurn.noInterrupt")}
           </p>
         )
       )}
@@ -1224,6 +1265,7 @@ const RecordFrom = createContext<string | null>(null);
  *  a delimited, labelled block, so it never reads as the operator's own words. The text itself
  *  is unchanged and is never markup. */
 function OperatorText({ text, truncated }: { text: string; truncated: boolean }) {
+  const t = useT();
   const from = useContext(RecordFrom);
   const parts = seedParts(text);
   if (parts.record === text)
@@ -1237,7 +1279,7 @@ function OperatorText({ text, truncated }: { text: string; truncated: boolean })
     <div className={chat.txt} data-testid="turn-record">
       {parts.before && <p className={together.seedLine}>{parts.before}</p>}
       <figure className={together.seedRecord}>
-        <figcaption>{recordLabel(from ?? "another instance")}</figcaption>
+        <figcaption>{recordLabel(from ?? t("structured.record.anotherInstance"))}</figcaption>
         <pre>{parts.record}</pre>
       </figure>
       {parts.after && <p className={together.seedLine}>{parts.after}</p>}
@@ -1258,6 +1300,7 @@ function MessageHeader({ speaker, title, kind, ts, author, shareTurn }: {
   /** A FINISHED reply's turn id: its header carries the share icon (#1956). */
   shareTurn?: string;
 }) {
+  const t = useT();
   const timestamp = messageTimestamp(ts, kind);
   const operator = useContext(OperatorAvatar);
   const openReplyShare = useContext(ReplyShareCtx);
@@ -1278,8 +1321,8 @@ function MessageHeader({ speaker, title, kind, ts, author, shareTurn }: {
         <button
           type="button"
           className={styles.replyShare}
-          aria-label="Share this reply"
-          title="Share this reply: a read-only link, without the commands and tools"
+          aria-label={t("structured.replyShare.aria")}
+          title={t("structured.replyShare.title")}
           data-testid="reply-share-button"
           onClick={(e) => openReplyShare(shareTurn, e.currentTarget)}
         >
@@ -1368,6 +1411,8 @@ function TurnView({
   /** The session's logical key: which of `signinAgent`'s logins Sign in signs in (#2515). */
   signinKey?: string;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const active = turn.state === "running" || turn.state === "awaiting_approval";
   const failed = ["failed", "interrupted", "uncertain", "unavailable"].includes(turn.state);
   const arrive = useArriveClass();
@@ -1379,11 +1424,15 @@ function TurnView({
     <details className={styles.activity} data-testid="structured-activity">
       <summary>
         {toolCount(tools, turn.tools_truncated && tools === first)}
-        {active && tools === last && " · Working"}
-        {tools.some((t) => /failed|error/i.test(t.outcome)) && <span className={styles.activityFailed}> · Failed activity</span>}
-        {tools.some((t) => t.risk?.level === "risky") && <span className={styles.activityRisk}> · Risky activity</span>}
+        {active && tools === last && ` · ${t("structured.activity.working")}`}
+        {tools.some((tool) => /failed|error/i.test(tool.outcome)) && (
+          <span className={styles.activityFailed}> · {t("structured.activity.failed")}</span>
+        )}
+        {tools.some((tool) => tool.risk?.level === "risky") && (
+          <span className={styles.activityRisk}> · {t("structured.activity.risky")}</span>
+        )}
       </summary>
-      <ToolList tools={tools} label="What the agent did" turnId={turn.turn_id} />
+      <ToolList tools={tools} label={t("structured.turn.toolsLabel")} turnId={turn.turn_id} />
     </details>
   );
   // A running reply shows each new word as it lands (#1727): faded in, the caret riding the end of
@@ -1411,26 +1460,26 @@ function TurnView({
           speaker={
             turn.from_hq
               // HQ sent it (#2397): a drive send, or the first message of a session HQ started.
-              ? <span data-testid="structured-from-hq">From HQ</span>
+              ? <span data-testid="structured-from-hq">{t("structured.author.fromHq")}</span>
               : turn.author?.via === "peer"
               // A paired instance's turn (#2061): the SAME label the public viewer and the remote
               // pane draw (`share/Turns.tsx`), so it never passes for the operator's.
               ? <PeerAttribution author={{ name: turn.author.name ?? "", edited: turn.author.edited }} owner />
               : turn.author?.via === "public_link"
-              ? `${turn.author.name} · via public link`
+              ? t("structured.author.publicLink", { name: turn.author.name })
               : turn.author?.via === "unknown"
-                ? "sender unknown"
-                : "you"
+                ? t("structured.author.unknown")
+                : t("structured.author.you")
           }
           title={
             turn.from_hq
-              ? "HQ sent this, on your instruction in one of its conversations"
+              ? t("structured.author.fromHqTitle")
               : turn.author?.via === "peer"
-              ? "Sent by a paired instance"
+              ? t("structured.author.peerTitle")
               : turn.author?.via === "public_link"
-              ? "Sent through a public link — a name the visitor chose"
+              ? t("structured.author.publicLinkTitle")
               : turn.author?.via === "unknown"
-                ? "Who sent this can't be read right now — it may have come through a public link"
+                ? t("structured.author.unknownTitle")
                 : undefined
           }
           kind="user"
@@ -1441,9 +1490,9 @@ function TurnView({
           <span
             className={styles.guardedChip}
             data-testid="structured-guarded"
-            title="The agent got your share guardrails with this message. The sender didn't see them."
+            title={t("structured.guarded.title")}
           >
-            Guardrails
+            {t("structured.guarded.label")}
           </span>
         )}
         {!!turn.attachments?.length && (
@@ -1453,9 +1502,9 @@ function TurnView({
               <span key={a.stored} className={styles.turnImageBox}>
                 <UploadImage
                   path={a.stored}
-                  alt="Attached image"
+                  alt={t("structured.attachment.imageAlt")}
                   className={styles.turnImage}
-                  fallback={<span className={styles.turnImageGone}>image no longer available</span>}
+                  fallback={<span className={styles.turnImageGone}>{t("structured.attachment.imageGone")}</span>}
                 />
               </span>
             ) : (
@@ -1473,7 +1522,7 @@ function TurnView({
         {!!turn.text && <OperatorText text={turn.text} truncated={!!turn.text_truncated} />}
       </div>}
       {activity(order ? order.lead : turn.tools)}
-      <RequestQueue requests={requests} label={queueLabel(requests, agent)} dockKey={`turn:${turn.turn_id}`}
+      <RequestQueue requests={requests} label={queueLabel(requests, agent, brand.name)} dockKey={`turn:${turn.turn_id}`}
         render={(r) => requestQuestions(r) ? (
         <QuestionRequest
           key={requestKey(r)}
@@ -1485,7 +1534,7 @@ function TurnView({
           interrupting={interrupting}
           onDecide={onDecide}
           sent={answerMessages[requestKey(r)] ?? null}
-          answered={questionAnswerIds(r).map((id) => answeredQuestions.get(id)).find((t) => t !== undefined) ?? null}
+          answered={questionAnswerIds(r).map((id) => answeredQuestions.get(id)).find((text) => text !== undefined) ?? null}
           onAnswerAsMessage={onAnswerAsMessage}
         />
       ) : (
@@ -1525,12 +1574,12 @@ function TurnView({
               )}
               signals={(groups) => (
                 <>
-                  {active && groups.includes(last) && <span> · Working</span>}
-                  {groups.flat().some((t) => /failed|error/i.test(t.outcome)) && (
-                    <span className={styles.activityFailed}> · Failed activity</span>
+                  {active && groups.includes(last) && <span> · {t("structured.activity.working")}</span>}
+                  {groups.flat().some((tool) => /failed|error/i.test(tool.outcome)) && (
+                    <span className={styles.activityFailed}> · {t("structured.activity.failed")}</span>
                   )}
-                  {groups.flat().some((t) => t.risk?.level === "risky") && (
-                    <span className={styles.activityRisk}> · Risky activity</span>
+                  {groups.flat().some((tool) => tool.risk?.level === "risky") && (
+                    <span className={styles.activityRisk}> · {t("structured.activity.risky")}</span>
                   )}
                 </>
               )}
@@ -1545,19 +1594,19 @@ function TurnView({
         <div className={styles.queued} data-testid="structured-queued">
           <div className={styles.queueRow}>
             <span role="status">{turn.delivery === "interrupting"
-              ? "Waiting for the current response to stop · sends next"
+              ? t("structured.queued.interrupting")
               : turn.delivery === "steering"
-                ? "Awaiting agent acknowledgement"
+                ? t("structured.queued.awaitingAck")
                 : queuePosition === 1
-                  ? "1st in queue · sends after the current reply"
-                  : `${ordinal(queuePosition ?? 1)} in queue · sends after the message above`}</span>
+                  ? t("structured.queued.first")
+                  : t("structured.queued.later", { place: ordinal(queuePosition ?? 1) })}</span>
             {!readOnly && ((sendNowMode && canSendNow) || (canRemove && turn.delivery !== "steering")) && (
               <span className={styles.queueActions}>
                 {canRemove && turn.delivery !== "steering" && (
                   <button type="button" className={styles.remove} disabled={removing || sendingNow}
-                    aria-label="Remove this queued message" onClick={() => onRemove(turn.turn_id)}>
+                    aria-label={t("structured.queued.removeAria")} onClick={() => onRemove(turn.turn_id)}>
                     <X size={14} aria-hidden />
-                    {removing ? "Removing…" : "Remove"}
+                    {removing ? t("structured.queued.removing") : t("structured.queued.remove")}
                   </button>
                 )}
                 {/* Send now stays while Always send now is on: if an automatic attempt is
@@ -1565,13 +1614,13 @@ function TurnView({
                 {sendNowMode && canSendNow && (
                   <button type="button" className={styles.sendNow} disabled={sendNowDisabled}
                     onClick={() => onSendNow(turn.turn_id)}>
-                    {sendingNow ? "Sending…" : "Send now"}
+                    {sendingNow ? t("structured.queued.sending") : t("structured.queued.sendNow")}
                   </button>
                 )}
                 {sendNowMode && canSendNow && !alwaysSendNow && (
                   <button type="button" className={styles.alwaysSendNow} disabled={sendNowDisabled}
                     onClick={() => onAlwaysSendNow(turn.turn_id)}>
-                    Always send now
+                    {t("structured.queued.alwaysSendNow")}
                   </button>
                 )}
               </span>
@@ -1580,23 +1629,25 @@ function TurnView({
           {typeof turn.ts === "number" && turn.ts > 0 && <QueuedSince ts={turn.ts} />}
           {turn.delivery === "interrupt_failed" && (
             <p className={styles.activityFailed} role="alert">
-              Couldn’t interrupt: {turn.delivery_reason}. This message is still queued.
+              {t("structured.queued.interruptFailed", { reason: turn.delivery_reason ?? "" })}
             </p>
           )}
           {!readOnly && sendNowMode && canSendNow && !alwaysSendNow && (
-            <p className={styles.queueHint}>{sendNowMode === "steer"
-              ? "Adds this message to the current turn."
-              : `Stops ${agent}’s current reply, then sends this — and the messages after it, in order.`}{" "}
-              <strong>Always send now</strong> does this for every message you send while the agent is working.</p>
+            <p className={styles.queueHint}>{rich(
+              sendNowMode === "steer"
+                ? t("structured.queued.hintSteer")
+                : t("structured.queued.hintInterrupt", { agent }),
+              [(s) => <strong>{s}</strong>],
+            )}</p>
           )}
         </div>
       )}
-      {turn.state === "delivering" && <div className={chat.wait} role="status">Awaiting agent acknowledgement</div>}
-      {turn.state === "delivered" && <div className={chat.wait} role="status">Added to the active turn</div>}
+      {turn.state === "delivering" && <div className={chat.wait} role="status">{t("structured.queued.awaitingAck")}</div>}
+      {turn.state === "delivered" && <div className={chat.wait} role="status">{t("structured.queued.delivered")}</div>}
       {!!turn.oom_kills && <OomNotice count={turn.oom_kills} />}
       {active && waiting && (
         <div className={chat.wait} role="status" data-testid="structured-waiting-own-turn">
-          Waiting · {agent} is finishing a turn of its own first
+          {t("structured.turn.waitingOwnTurn", { agent })}
         </div>
       )}
       {active && !waiting && (
@@ -1614,7 +1665,7 @@ function TurnView({
               disabled={interrupting}
               onClick={() => onInterrupt(turn.turn_id)}
             >
-              {interrupting ? "Interrupting…" : "Interrupt"}
+              {interrupting ? t("structured.interrupting") : t("structured.interrupt")}
               {!interrupting && <EscHint />}
             </button>
           )}
@@ -1622,7 +1673,7 @@ function TurnView({
       )}
       {cutOff ? (
         <p className={styles.cutNote} role="status" data-testid="structured-sendnow-cut">
-          Interrupted by Send now — your next message is answered below.
+          {t("structured.turn.cutBySendNow")}
         </p>
       ) : notSent ? (
         notSent
@@ -1632,7 +1683,7 @@ function TurnView({
             {turnStateLabel(turn.state)}
             {turn.reason ? ` — ${turn.reason}` : ""}
             {turn.state === "uncertain" &&
-              " BattleLab will not send it again by itself; check the folder before you repeat it."}
+              ` ${t("structured.turn.uncertainNote", { product: brand.name })}`}
           </div>
           {turn.state === "failed" && turn.remedy === "signin" && !readOnly && signinAgent && (
             <SigninLink agent={signinAgent} label={agent} sessionKey={signinKey ?? ""} />
@@ -1647,6 +1698,7 @@ function TurnView({
  *  count and never a name. In a turn (`oom_kills`, killed while it ran) or between turns
  *  (`between`: a session-level notice that belongs to no turn). */
 function OomNotice({ count, between = false }: { count: number; between?: boolean }) {
+  const t = useT();
   return (
     <div
       className={`${styles.banner} ${styles.memBanner} ${styles.memCritical}`}
@@ -1655,7 +1707,7 @@ function OomNotice({ count, between = false }: { count: number; between?: boolea
       data-count={count}
     >
       <p>
-        <b>Out of memory</b> {oomKillSentence(count)}
+        <b>{t("structured.oom.title")}</b> {oomKillSentence(count)}
       </p>
     </div>
   );
@@ -1708,6 +1760,8 @@ export function StructuredPane({
    *  it renders as "Opening…" (bounded by Retry), never as a verdict. */
   runtimeConfirmed?: boolean;
 }) {
+  const t = useT();
+  const brand = useBrand();
   // The API-session look (#1494 P3), on the conversation log only: `{}` for the default look.
   const logLook = useApiLogProps();
   useEngineRoster();
@@ -1775,13 +1829,13 @@ export function StructuredPane({
   const [attempt, setStartOutcome] = useState<
     | null
     | { key: string; phase: "sending" }
-    | { key: string; phase: "refused"; reason: string }
+    | { key: string; phase: "refused"; reason: Said }
     | { key: string; phase: "unknown" }
   >(() => (peekStart(key) ? { key, phase: "sending" } : null));
   // The latest rendered snapshot, for a POST started from an effect or a click.
   const snapRef = useRef<StructuredSnapshot | null>(null);
   snapRef.current = snap;
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
   // Consecutive failed reads: the uplink veil's try count, as the socket's backoff counter is the
   // terminal's (#1570 follow-up — one veil, every session).
@@ -1848,7 +1902,7 @@ export function StructuredPane({
     };
   }, []);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [sendError, setSendError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<Said | null>(null);
   const [busy, setBusy] = useState(false);
   const [deciding, setDeciding] = useState<Record<string, Deciding>>({});
   const [answerMessages, setAnswerMessages] = useState<Record<string, MessageAnswer>>({});
@@ -1859,7 +1913,7 @@ export function StructuredPane({
   const [answerAttempts, setAnswerAttempts] = useState<Record<string, number>>({});
   const answerIdFor = (req: StructuredRequest) =>
     questionAnswerIds(req)[Math.min(answerAttempts[requestKey(req)] ?? 0, questionAnswerIds(req).length - 1)];
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<Said | null>(null);
   const [interrupting, setInterrupting] = useState(false);
   // The turn an acknowledged Interrupt is waiting on (#1438): "Interrupting…" until it ends, with
   // a retry after STOPPING_RETRY_MS in case the agent never acts on it.
@@ -1956,7 +2010,7 @@ export function StructuredPane({
     trigger: HTMLElement | null;
   } | null>(null);
   const [enablingPermissions, setEnablingPermissions] = useState(false);
-  const [permissionError, setPermissionError] = useState<string | null>(null);
+  const [permissionError, setPermissionError] = useState<Said | null>(null);
   const permissionOperation = useRef<string | null>(null);
   const permissionSending = useRef(false);
   const [handoff, setHandoff] = useState<{
@@ -2059,7 +2113,7 @@ export function StructuredPane({
   );
   const failed = useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 404)
-      setLoadError("This conversation does not exist.");
+      setLoadError(NOT_FOUND);
     else {
       setReconnecting(true);
       setFailures((n) => n + 1);
@@ -2136,11 +2190,11 @@ export function StructuredPane({
     launch?.state === "failed" && !snap?.pending_start && !snap?.start_expired;
   const startFailure =
     startAttempt?.phase === "refused"
-      ? startAttempt.reason
+      ? said(t, startAttempt.reason)
       : launch?.state === "failed"
-        ? (launch.reason ?? "the agent did not become ready")
+        ? (launch.reason ?? t("structured.start.notReady"))
         : snap?.start_failed
-          ? (snap.start_failed_reason ?? "the agent did not become ready")
+          ? (snap.start_failed_reason ?? t("structured.start.notReady"))
           : null;
   // The cursor loop: cheap reads of the journal's revision; a change re-reads the snapshot.
   const active = isActive(snap);
@@ -2283,14 +2337,14 @@ export function StructuredPane({
 
   // Push-to-talk (#1332 Phase 3c): the terminal composer's own recognizer lifecycle, writing into
   // this draft. No global Space hotkey — the terminal composer on the same page keeps that.
-  const [dictNote, setDictNote] = useState("");
+  const [dictNote, setDictNote] = useState<Said>("");
   const dict = useDictation(
     {
       readDraft: () => draft,
       writeDraft: setDraft,
       note: (message) => {
-        // Dictation's notices are kept messages (#2614); this pane's own text is not in a catalog yet.
-        setDictNote(said(tr, message));
+        // Dictation's notices are kept messages (#2614), shown in the language active then.
+        setDictNote(message);
         window.setTimeout(() => setDictNote(""), 4000);
       },
       globalSpace: false,
@@ -2339,7 +2393,7 @@ export function StructuredPane({
     const attempt = operationFor(op.current, sendIdentity(text, names), uuid);
     if (outboxRef.current.some((e) => e.request.id === attempt.id)) {
       // A restored unconfirmed message that is already on its way: one operation, sent once.
-      setSendError("This message is already on its way.");
+      setSendError(keep("structured.send.alreadyOnItsWay"));
       return;
     }
     // Recorded at submit time, untrimmed, so Restore round-trips exactly what was typed. A
@@ -2380,7 +2434,7 @@ export function StructuredPane({
         updateEntry(list, id, (e) => ({
           ...e,
           phase: "refused",
-          reason: "the conversation changed",
+          reason: keep("structured.send.conversationChanged"),
           remedy: "retry",
           resendFence: undefined,
         })),
@@ -2432,7 +2486,12 @@ export function StructuredPane({
             ? {
                 ...x,
                 phase: "refused",
-                reason: detail(e, e instanceof ApiError && e.status === 409 ? "the conversation changed" : "refused"),
+                reason: detail(
+                  e,
+                  e instanceof ApiError && e.status === 409
+                    ? keep("structured.send.conversationChanged")
+                    : keep("structured.fallback.refused"),
+                ),
                 // #1733: a KNOWN refusal before any claim — the session's record could not be
                 // written. Only the server's closed reason says so, never a status alone.
                 unwritable: journalUnwritable(e),
@@ -2562,7 +2621,13 @@ export function StructuredPane({
       if (operatorTurns(s ?? null).some((t) => t.turn_id === attempt.id)) {
         setAnswer(null);
       } else if (definite(e)) {
-        setAnswer({ session: key, ...attempt, phase: "refused", message: detail(e, "refused"), remedy: remedyOf(e) });
+        setAnswer({
+          session: key,
+          ...attempt,
+          phase: "refused",
+          message: detail(e, keep("structured.fallback.refused")),
+          remedy: remedyOf(e),
+        });
       } else {
         setAnswer({ session: key, ...attempt, phase: "unknown" });
       }
@@ -2612,7 +2677,7 @@ export function StructuredPane({
     } catch (e) {
       if (definite(e)) {
         setDeciding((all) => Object.fromEntries(Object.entries(all).filter(([k]) => k !== reqKey)));
-        setActionError(`Decision not taken: ${detail(e, "refused")}`);
+        setActionError(keep("structured.action.decisionNotTaken", { reason: detail(e, keep("structured.fallback.refused")) }));
         await load();
       } else {
         setDeciding((all) => ({ ...all, [reqKey]: { ...next, phase: "unknown" } }));
@@ -2650,7 +2715,7 @@ export function StructuredPane({
       if (sentText !== undefined && sentText !== attempt.text) {
         // Another tab answered first, with other picks: the server refused ours. Say so, and leave
         // the stop to the operator — never claim this selection was sent (Hermes #6498).
-        set({ ...attempt, phase: "refused", message: "another answer was already sent" });
+        set({ ...attempt, phase: "refused", message: keep("structured.question.anotherAnswerSent") });
         return;
       }
       if (sentText === undefined) {
@@ -2658,7 +2723,7 @@ export function StructuredPane({
           // Refused, and the conversation (read successfully) holds none of its ids: this one never
           // reached the agent and may be dead, so the next Send moves to the next derived id.
           if (s) setAnswerAttempts((all) => ({ ...all, [reqKey]: (all[reqKey] ?? 0) + 1 }));
-          set({ ...attempt, phase: "refused", message: detail(e, "refused") });
+          set({ ...attempt, phase: "refused", message: detail(e, keep("structured.fallback.refused")) });
         } else {
           set({ ...attempt, phase: "unknown" });
         }
@@ -2677,7 +2742,7 @@ export function StructuredPane({
       await act(api.structuredInterrupt(key, uuid(), turnId));
       setStoppingTurn(turnId);
     } catch (e) {
-      setActionError(`Interrupt not sent: ${detail(e, "no answer")}`);
+      setActionError(keep("structured.action.interruptNotSent", { reason: detail(e, keep("structured.fallback.noAnswer")) }));
     } finally {
       setInterrupting(false);
       await load();
@@ -2749,7 +2814,7 @@ export function StructuredPane({
           setStopChoice({ key, queuedTurnId, previous: null });
         } else if (!auto || (autoTries.current.get(target)?.tries ?? 0) >= AUTO_SEND_TRIES) {
           // An automatic attempt retries on its own; only its last refusal is worth showing.
-          setActionError(`Send now not applied: ${detail(e, "refused")}`);
+          setActionError(keep("structured.action.sendNowNotApplied", { reason: detail(e, keep("structured.fallback.refused")) }));
         }
       } else {
         setSendNowUnknown({ key, queuedTurnId });
@@ -2795,14 +2860,14 @@ export function StructuredPane({
         } else {
           setStopChoice(null);
           setActionError(head
-            ? "Stop all and send not needed: the agent’s turn ended, and your message is next in line."
-            : "Stop all and send not applied: no message is waiting any more.");
+            ? keep("structured.action.stopAllNotNeeded")
+            : keep("structured.action.stopAllNoMessage"));
         }
       } else {
         setStopChoice(null);
         setActionError(definite(e)
-          ? `Stop all and send not applied: ${detail(e, "refused")}`
-          : "Stop all and send: no answer from the agent, so it may have been applied. Check the conversation before you try again.");
+          ? keep("structured.action.stopAllNotApplied", { reason: detail(e, keep("structured.fallback.refused")) })
+          : keep("structured.action.stopAllUnknown"));
       }
     } finally {
       await load();
@@ -2824,9 +2889,9 @@ export function StructuredPane({
     } catch (e) {
       if (definite(e)) {
         removeIds.current.delete(target);
-        setActionError(`Not removed: ${detail(e, "refused")}`);
+        setActionError(keep("structured.action.notRemoved", { reason: detail(e, keep("structured.fallback.refused")) }));
       } else {
-        setActionError(`Remove status is unknown: ${detail(e, "no answer")}. Press Remove again to check.`);
+        setActionError(keep("structured.action.removeUnknown", { reason: detail(e, keep("structured.fallback.noAnswer")) }));
       }
     } finally {
       await load();
@@ -2872,15 +2937,15 @@ export function StructuredPane({
       <section className={styles.stopChoice} role="dialog" aria-labelledby="structured-stop-choice-title"
         data-testid="structured-stop-choice">
         <h4 id="structured-stop-choice-title" className={styles.stopChoiceTitle}>
-          {changed ? "Background tasks changed" : "Send now would stop background tasks"}
+          {changed ? t("structured.stopChoice.changedTitle") : t("structured.stopChoice.title")}
         </h4>
-        {choiceText && <p className={styles.stopChoiceFor}>For “{choiceText}”</p>}
+        {choiceText && <p className={styles.stopChoiceFor}>{t("structured.stopChoice.for", { text: choiceText })}</p>}
         {choiceTasks.length === 0 ? (
-          <p>The background tasks have ended: Send now no longer stops anything.</p>
+          <p>{t("structured.stopChoice.ended")}</p>
         ) : (
           <p>{changed
-            ? "Since you asked, the agent’s background tasks changed. Confirm against the current list:"
-            : "Cutting this turn now would also end:"}</p>
+            ? t("structured.stopChoice.changedLead")
+            : t("structured.stopChoice.lead")}</p>
         )}
         {(choiceTasks.length > 0 || gone.length > 0) && (
           <ul className={styles.stopChoiceList} data-testid="structured-stop-choice-tasks">
@@ -2889,27 +2954,31 @@ export function StructuredPane({
                 {changed && !before.has(t.task_id) ? "+ " : ""}{taskLabel(t)}
               </li>
             ))}
-            {gone.map((t) => (
-              <li key={`gone:${t.task_id}`} className={styles.stopChoiceGone}>{taskLabel(t)} (ended)</li>
+            {gone.map((task) => (
+              <li key={`gone:${task.task_id}`} className={styles.stopChoiceGone}>
+                {t("structured.stopChoice.taskEnded", { task: taskLabel(task) })}
+              </li>
             ))}
           </ul>
         )}
         <div className={styles.stopChoiceActions}>
           <button type="button" className={styles.sendNow} disabled={stoppingAll}
             onClick={() => setStopChoice(null)}>
-            Wait — send after this turn
+            {t("structured.stopChoice.wait")}
           </button>
           {choiceTasks.length === 0 ? (
             <button type="button" className={styles.sendNow} disabled={stoppingAll || !!sendingNow}
               onClick={() => { setStopChoice(null); void sendNow(choice.queuedTurnId); }}>
-              Send now
+              {t("structured.queued.sendNow")}
             </button>
           ) : (
             <button type="button" className={styles.stopAll} disabled={stoppingAll}
               onClick={() => void stopAllAndSend()}>
               {stoppingAll
-                ? "Stopping…"
-                : changed ? `Stop these ${choiceTasks.length} and send` : "Stop all and send"}
+                ? t("structured.stopChoice.stopping")
+                : changed
+                  ? t("structured.stopChoice.stopThese", { n: String(choiceTasks.length) })
+                  : t("structured.stopChoice.stopAll")}
             </button>
           )}
         </div>
@@ -2923,12 +2992,13 @@ export function StructuredPane({
   const waitingHead = !!snap && operatorTurns(snap).some((t) => t.state === "queued");
   const sendNowShown = !readOnly && isActive(snap) && stopStyle && (alwaysSendNow || waitingHead)
     && (sendNowState === "would_stop_background" || sendNowState === "unknown") && !stopChoiceView;
-  const stoppedWork = choiceTasks.length === 1
-    ? "the background task"
-    : choiceTasks.length > 1 ? `${choiceTasks.length} background tasks` : "background work";
   const sendNowSentence = sendNowState === "unknown"
-    ? "Send now status unknown (the agent hasn’t reported it yet). Your message waits for this turn until it is known."
-    : `Your message waits for this turn: Send now would also stop ${stoppedWork}.`;
+    ? t("structured.sendNow.unknown")
+    : choiceTasks.length === 1
+      ? t("structured.sendNow.wouldStopTask")
+      : choiceTasks.length > 1
+        ? t("structured.sendNow.wouldStopTasks", { n: String(choiceTasks.length) })
+        : t("structured.sendNow.wouldStopWork");
   // With the background strip shown, the hint is a tag on the strip's line (the work it names is
   // the work Send now would stop); the sentence stays here for screen readers. Without it, a line.
   const sendNowInStrip = sendNowShown && hasBackgroundJobs(snap);
@@ -2963,7 +3033,7 @@ export function StructuredPane({
       if (isSessionLimit(e)) openSessionLimit();
       setStartOutcome(
         e instanceof ApiError && e.status >= 400 && e.status < 500
-          ? { key, phase: "refused", reason: detail(e, "refused") }
+          ? { key, phase: "refused", reason: detail(e, keep("structured.fallback.refused")) }
           : { key, phase: "unknown" },
       );
     } finally {
@@ -3051,7 +3121,7 @@ export function StructuredPane({
         resumeAfterStop.current = null;
         setStopConfirm(null);
         setContainment("unknown");
-        setActionError(`Stop not confirmed: ${detail(e, "no answer")}`);
+        setActionError(keep("structured.action.stopNotConfirmed", { reason: detail(e, keep("structured.fallback.noAnswer")) }));
       }
     } finally {
       setStopping(false);
@@ -3095,7 +3165,7 @@ export function StructuredPane({
         if (definite(e) && !latest?.permission_change?.operation_id)
           permissionOperation.current = null;
         setPermissionError(
-          `Skip permissions is not confirmed. ${detail(e, "The response was lost.")} Retry to check and finish the same change.`,
+          keep("structured.permissions.notConfirmed", { detail: detail(e, keep("structured.permissions.responseLost")) }),
         );
       }
     } finally {
@@ -3154,13 +3224,14 @@ export function StructuredPane({
     op.current = null; // a new draft is a new request
     setDraft(text);
     const dropped = uploads.length - kept.length;
+    const left = { count: dropped, n: String(dropped), max: String(MAX_ATTACHMENTS), agent };
     setSendError(
       dropped > 0
-        ? `${dropped} attachment${dropped === 1 ? " was" : "s were"} left out: ${
-            snap?.files || snap?.images
-              ? `only up to ${MAX_ATTACHMENTS} ${snap.files ? "files" : "images"} can be sent here`
-              : `${agent} takes no images`
-          }.`
+        ? snap?.files || snap?.images
+          ? snap.files
+            ? keep("structured.attach.droppedFiles", left)
+            : keep("structured.attach.droppedImages", left)
+          : keep("structured.attach.droppedNoImages", left)
         : null,
     );
     requestAnimationFrame(() => taRef.current?.focus());
@@ -3202,25 +3273,29 @@ export function StructuredPane({
 
   const attach = async (files: File[]) => {
     if (sending.current) {
-      setSendError("Wait until this message is sent before attaching another file.");
+      setSendError(keep("structured.attach.waitForSend"));
       return;
     }
     const supported = snap?.files ? files : files.filter((f) => f.type.startsWith("image/"));
     if (!supported.length) {
-      if (files.length) setSendError("Only images can be attached here.");
+      if (files.length) setSendError(keep("structured.attach.imagesOnly"));
       return;
     }
     // Reserve slots NOW, before any await: a second paste racing this one sees them taken.
     const room = MAX_ATTACHMENTS - slots.current.held - slots.current.inFlight;
     const taken = supported.slice(0, Math.max(0, room));
     if (taken.length < supported.length) {
-      setSendError(`A message carries at most ${MAX_ATTACHMENTS} ${snap?.files ? "files" : "images"}.`);
+      setSendError(
+        snap?.files
+          ? keep("structured.attach.maxFiles", { max: String(MAX_ATTACHMENTS) })
+          : keep("structured.attach.maxImages", { max: String(MAX_ATTACHMENTS) }),
+      );
     } else setSendError(null);
     if (!taken.length) return;
     slots.current.inFlight += taken.length;
     setInFlight(slots.current.inFlight);
     const gen = generation.current;
-    let failure: string | null = null;
+    let failure: Said | null = null;
     try {
       for (const file of taken) {
         try {
@@ -3231,8 +3306,8 @@ export function StructuredPane({
           setAttachments((prev) => [...prev, { name: up.name, stored }]);
         } catch (e) {
           failure = e instanceof ApiError && e.status === 413
-            ? `${file.name}: file too large (max 25 MB).`
-            : detail(e, "A file could not be uploaded.");
+            ? keep("structured.attach.tooLarge", { name: file.name })
+            : detail(e, keep("structured.attach.uploadFailed"));
         } finally {
           // An abandoned draft's slot was already released by `clearAttachments`.
           if (gen === generation.current) {
@@ -3291,18 +3366,18 @@ export function StructuredPane({
 
   const live = !!snap?.native?.worker;
   const workerChip = reconnecting && !startQuiet
-    ? { cls: styles.ledWarn, text: "reconnecting" }
+    ? { cls: styles.ledWarn, text: t("structured.worker.reconnecting") }
     : launchStarting
-      ? { cls: styles.ledIdle, text: "starting" }
+      ? { cls: styles.ledIdle, text: t("structured.worker.starting") }
       : startFailure && (createFailed || snap?.pending_start)
-        ? { cls: styles.ledDown, text: "start failed" }
+        ? { cls: styles.ledDown, text: t("structured.worker.startFailed") }
     : containment === "gone"
-      ? { cls: styles.ledIdle, text: "stopped" }
+      ? { cls: styles.ledIdle, text: t("structured.worker.stopped") }
       : containment === "unknown"
-        ? { cls: styles.ledWarn, text: "stop unconfirmed" }
+        ? { cls: styles.ledWarn, text: t("structured.worker.stopUnconfirmed") }
         : live
-          ? { cls: styles.ledUp, text: "worker live" }
-          : { cls: styles.ledIdle, text: "no worker" };
+          ? { cls: styles.ledUp, text: t("structured.worker.live") }
+          : { cls: styles.ledIdle, text: t("structured.worker.none") };
   // What this session runs (#1511): an "agent default" session names the model and level its
   // client reported, not the literal "agent default" — the same resolution the recap uses.
   const running = resolveApiModel(snap ?? {});
@@ -3314,7 +3389,7 @@ export function StructuredPane({
   const status: TermStatus = provisional
     ? { kind: "connecting" }
     : loadError
-    ? { kind: "rejected", reason: loadError }
+    ? { kind: "rejected", reason: said(t, loadError) }
     : // Still down until a fresh snapshot is APPLIED, not merely once the cursor answers (Hermes on
       // #1592): the veil and the outbox hold on the same condition, so RESTORED is never announced
       // over a conversation that cannot be read yet.
@@ -3336,7 +3411,7 @@ export function StructuredPane({
       archived
         ? {
             kind: "rejected",
-            reason: "session archived — read-only",
+            reason: t("structured.status.archived"),
             code: CLOSE_ARCHIVED,
           }
         : statusKind === "rejected"
@@ -3345,7 +3420,7 @@ export function StructuredPane({
             ? { kind: "reconnecting", attempt: 1 }
             : { kind: statusKind },
     );
-  }, [onTermStatus, statusKind, statusReason, archived]);
+  }, [onTermStatus, statusKind, statusReason, archived, t]);
 
   // The plan & tools rail (#1726). Where it goes follows the Files drawer's measured-width rule
   // (`filePanelLayout`): docked on the pane's right edge when the pane can spare the column,
@@ -3377,9 +3452,9 @@ export function StructuredPane({
       ? [
           {
             id: "skip-permissions",
-            label: "Skip permissions",
-            aria: "Enable Skip permissions for this session",
-            title: "Enable Skip permissions for this existing conversation",
+            label: t("structured.head.skipPermissions"),
+            aria: t("structured.head.skipPermissionsAria"),
+            title: t("structured.head.skipPermissionsTitle"),
             icon: <ShieldOff size={13} aria-hidden="true" />,
             disabled: enablingPermissions,
             run: (trigger?: HTMLElement | null) =>
@@ -3391,9 +3466,9 @@ export function StructuredPane({
       ? [
           {
             id: "files",
-            label: "Files",
-            aria: "Browse session files",
-            title: host.filesDisabledReason ?? "Browse this session's files and folders",
+            label: t("structured.head.files"),
+            aria: t("structured.head.filesAria"),
+            title: host.filesDisabledReason ?? t("structured.head.filesTitle"),
             icon: <PanelRight size={13} aria-hidden="true" />,
             active: host.filesOpen,
             disabled: Boolean(host.filesDisabledReason),
@@ -3406,10 +3481,9 @@ export function StructuredPane({
     // window it folds into the chrome's one ⋯ like every other pane action (#1109).
     {
       id: "properties",
-      label: "Properties",
-      aria: railOpen ? "Hide properties" : "Show properties",
-      title:
-        "Properties: this session's recap and what it runs on (driver, login, model), its plan and its tools",
+      label: t("structured.head.properties"),
+      aria: railOpen ? t("structured.head.propertiesHide") : t("structured.head.propertiesShow"),
+      title: t("structured.head.propertiesTitle"),
       icon: <Info size={13} aria-hidden="true" />,
       active: railOpen,
       run: (trigger?: HTMLElement | null) => toggleRail(trigger),
@@ -3419,10 +3493,9 @@ export function StructuredPane({
       ? [
           {
             id: "handoff",
-            label: "Hand off",
-            aria: "Hand off session to another engine",
-            title:
-              "Hand off: start a new session in another engine, seeded with this session's context",
+            label: t("structured.head.handoff"),
+            aria: t("structured.head.handoffAria"),
+            title: t("structured.head.handoffTitle"),
             icon: <ArrowLeftRight size={13} aria-hidden="true" />,
             run: (trigger?: HTMLElement | null) =>
               setHandoff({
@@ -3445,8 +3518,8 @@ export function StructuredPane({
                   row.mission.title.length > 28
                     ? `${row.mission.title.slice(0, 27)}…`
                     : row.mission.title,
-                aria: `Open mission ${row.mission.title}`,
-                title: `Open mission: ${row.mission.title} (${row.mission.state})`,
+                aria: t("structured.head.missionAria", { title: row.mission.title }),
+                title: t("structured.head.missionTitle", { title: row.mission.title, state: row.mission.state }),
                 icon: <Crosshair size={13} aria-hidden="true" />,
                 active: true,
                 // #1329: the window's ⋯ menu already carries "Open mission" — menu-first.
@@ -3457,9 +3530,9 @@ export function StructuredPane({
                 // The SAME id as Open mission: HeadActions keys its buttons by id, so a successful
                 // adoption relabels this button instead of unmounting the dialog's opener (#953).
                 id: "mission",
-                label: "Adopt to mission",
-                aria: "Adopt this session into a mission",
-                title: "Adopt to mission: add this session to an open mission",
+                label: t("structured.head.adopt"),
+                aria: t("structured.head.adoptAria"),
+                title: t("structured.head.adoptTitle"),
                 icon: <Crosshair size={13} aria-hidden="true" />,
                 // #1329: the window's ⋯ menu already carries "Adopt to mission…" — menu-first.
                 menuFirst: host.suppressHead,
@@ -3477,10 +3550,9 @@ export function StructuredPane({
       ? [
           {
             id: "to-map",
-            label: "To map",
-            aria: "Open this session as a window on the map",
-            title:
-              "To map: open this session as a floating window on the overview map, alongside the others",
+            label: t("structured.head.toMap"),
+            aria: t("structured.head.toMapAria"),
+            title: t("structured.head.toMapTitle"),
             icon: <SquareDashedBottom size={13} aria-hidden="true" />,
             run: () => host.onToMap?.(),
           },
@@ -3506,9 +3578,9 @@ export function StructuredPane({
       ? [
           {
             id: "stop",
-            label: "Stop",
-            aria: "Stop the worker",
-            title: "Stop: end this session's worker and report whether it is confirmed gone",
+            label: t("structured.head.stop"),
+            aria: t("structured.head.stopAria"),
+            title: t("structured.head.stopTitle"),
             icon: <Square size={13} aria-hidden="true" />,
             disabled: stopping,
             run: () => void stop(),
@@ -3530,8 +3602,8 @@ export function StructuredPane({
             ? [
                 {
                   id: "attach",
-                  aria: snap.files ? "Attach files" : "Attach images",
-                  title: snap.files ? "Attach files" : "Attach images",
+                  aria: snap.files ? t("structured.keys.attachFiles") : t("structured.keys.attachImages"),
+                  title: snap.files ? t("structured.keys.attachFiles") : t("structured.keys.attachImages"),
                   icon: <Paperclip size={16} />,
                   disabled: busy || notStarted || attachments.length + inFlight >= MAX_ATTACHMENTS,
                   run: () => fileRef.current?.click(),
@@ -3542,8 +3614,8 @@ export function StructuredPane({
             ? [
                 {
                   id: "history",
-                  aria: "Sent messages",
-                  title: `Sent messages (last ${history.length})`,
+                  aria: t("structured.keys.history"),
+                  title: t("structured.keys.historyTitle", { n: String(history.length) }),
                   icon: <History size={16} />,
                   disabled: toolsBusy,
                   run: () => {
@@ -3556,8 +3628,8 @@ export function StructuredPane({
             : []),
           {
             id: "templates",
-            aria: "Use a template",
-            title: "Use a saved template — fill it in, then insert it here",
+            aria: t("structured.keys.templates"),
+            title: t("structured.keys.templatesTitle"),
             icon: <BookMarked size={16} />,
             disabled: toolsBusy,
             run: () => setTemplatesOpen(document.activeElement as HTMLElement),
@@ -3578,7 +3650,7 @@ export function StructuredPane({
             archived
               ? {
                   kind: "rejected",
-                  reason: "session archived — read-only",
+                  reason: t("structured.status.archived"),
                   code: CLOSE_ARCHIVED,
                 }
               : status
@@ -3607,11 +3679,11 @@ export function StructuredPane({
           <span
             className={`${chat.chip} ${styles.skipChip}`}
             data-testid="structured-bypass"
-            title="Skip permission prompts is enabled: this agent never asks before acting."
+            title={t("structured.head.bypassTitle")}
           >
-            <span className={styles.skipLong}>Skip permissions</span>
+            <span className={styles.skipLong}>{t("structured.head.bypassLong")}</span>
             <span className={styles.skipShort} aria-hidden="true">
-              Skip
+              {t("structured.head.bypassShort")}
             </span>
           </span>
         )}
@@ -3637,7 +3709,7 @@ export function StructuredPane({
           busy={enablingPermissions}
           retry={!!snap?.permission_change?.operation_id || !!permissionError}
           active={active}
-          error={permissionError}
+          error={permissionError && said(t, permissionError)}
           onConfirm={() => void enablePermissions()}
           onClose={() => setPermissionsOpen(null)}
           returnFocusTo={permissionsOpen.trigger}
@@ -3686,7 +3758,7 @@ export function StructuredPane({
         {sharePublic.open && (
           <SharePubliclyModal
             sessionKey={actionKey}
-            title={row?.title || "BattleLab session"}
+            title={row?.title || t("structured.share.fallbackTitle", { product: brand.name })}
             agent={engineLabel(engine)}
             onClose={() => setSharePublic({ open: false, trigger: null })}
             returnFocusTo={sharePublic.trigger}
@@ -3697,7 +3769,7 @@ export function StructuredPane({
         {sharePeer.open && (
           <SharePeerModal
             sessionKey={actionKey}
-            title={row?.title || "BattleLab session"}
+            title={row?.title || t("structured.share.fallbackTitle", { product: brand.name })}
             agent={engineLabel(engine)}
             missionHeld={!!row?.mission}
             onClose={() => setSharePeer({ open: false, trigger: null })}
@@ -3725,7 +3797,7 @@ export function StructuredPane({
         {header}
         {overlays}
         <div className={chat.center}>
-          <p className={chat.note}>{loadError}</p>
+          <p className={chat.note}>{said(t, loadError)}</p>
         </div>
       </div>
     );
@@ -3735,27 +3807,27 @@ export function StructuredPane({
   const groups = conversationGroups(turns);
   const positions = queuePositions(snap);
   const questionTurn = openQuestionTurn(snap);
-  const questionFor = (t: {
+  const questionFor = (turn: {
     turn_id: string;
     questions?: { title: string; options: string[] }[];
     question_id?: string;
   }) => {
-    if (t.turn_id !== questionTurn || !t.questions?.length || !t.question_id) return undefined;
-    const questions = t.questions;
-    const question = t.question_id;
+    if (turn.turn_id !== questionTurn || !turn.questions?.length || !turn.question_id) return undefined;
+    const questions = turn.questions;
+    const question = turn.question_id;
     // An answer in flight, or one whose outcome is unknown, holds this question: its only action
     // is the identical Retry, so a different pick can't race it.
     const mine = answer?.session === key && answer.question === question ? answer : null;
     const holding = mine?.phase === "sending" || mine?.phase === "unknown";
     return (
       // Pinned in the pane's dock above the composer (#2234); its marker stays in the turn.
-      <DockedQuestion key={`${t.turn_id}:${question}`} label={`${agent} asks · it keeps working meanwhile`}>
+      <DockedQuestion key={`${turn.turn_id}:${question}`} label={t("structured.asyncQuestion.heading", { agent })}>
       <ChoiceQuestions
-        key={`${t.turn_id}:${question}`}
-        heading={`${agent} asks · it keeps working meanwhile`}
+        key={`${turn.turn_id}:${question}`}
+        heading={t("structured.asyncQuestion.heading", { agent })}
         questions={questions.map((q) => ({ title: q.title, options: q.options.map((label) => ({ label })) }))}
         disabled={readOnly || permissionPending || notStarted || busy || holding}
-        submitLabel={questions.length > 1 ? "Send answers" : "Send answer"}
+        submitLabel={questions.length > 1 ? t("structured.question.sendAnswers") : t("structured.question.sendAnswer")}
         onSubmit={(answers) =>
           void sendAnswer({
             question,
@@ -3768,10 +3840,13 @@ export function StructuredPane({
             <>
               <p className={styles.pendingDecision} role="status" data-testid="structured-question-status">
                 {mine.phase === "sending"
-                  ? `Sending “${mine.text}”…`
+                  ? t("structured.deciding.sending", { choice: t("structured.quoted", { text: mine.text }) })
                   : mine.phase === "unknown"
-                    ? `“${mine.text}” may not have reached BattleLab. Retrying sends the same message.`
-                    : `Not sent: ${mine.message}`}
+                    ? t("structured.asyncQuestion.mayNotHaveReached", {
+                      choice: t("structured.quoted", { text: mine.text }),
+                      product: brand.name,
+                    })
+                    : t("structured.notSentReason", { reason: said(t, mine.message) })}
               </p>
               {mine.phase === "unknown" && (
                 <button
@@ -3781,7 +3856,7 @@ export function StructuredPane({
                   onClick={() => void sendAnswer({ question: mine.question, id: mine.id, text: mine.text })}
                   data-testid="structured-question-retry"
                 >
-                  Retry answer
+                  {t("structured.asyncQuestion.retry")}
                 </button>
               )}
               {/* The action its refusal names (#1725). Stop asks first when work is running, and
@@ -3799,7 +3874,7 @@ export function StructuredPane({
                       : void stop()
                   }
                 >
-                  {mine.remedy === "retry" ? "Retry answer" : "Stop and resume"}
+                  {mine.remedy === "retry" ? t("structured.asyncQuestion.retry") : t("structured.asyncQuestion.stopResume")}
                 </button>
               )}
             </>
@@ -3808,8 +3883,8 @@ export function StructuredPane({
         hint={(answers) => {
           const text = answerText(questions, answers.map((a) => a.selected[0]));
           return answers.every((a) => a.selected.length)
-            ? `Sent as your next message, after earlier turns: “${text}”. Or type your own answer below.`
-            : "Pick an option, or type your own answer below.";
+            ? t("structured.asyncQuestion.hintSent", { text })
+            : t("structured.asyncQuestion.hintPick");
         }}
       />
       </DockedQuestion>
@@ -3927,7 +4002,7 @@ export function StructuredPane({
           {focused && pending.some((r) => r.background_task && r.turn_id === focusTurn) && (
             <div className={styles.backgroundRequests} data-testid="structured-background-requests">
               <RequestQueue
-                label={queueLabel(pending.filter((r) => r.background_task && r.turn_id === focusTurn), agent, "background requests")}
+                label={queueLabel(pending.filter((r) => r.background_task && r.turn_id === focusTurn), agent, brand.name, true)}
                 dockKey={`background:${actionKey}`}
                 requests={pending.filter((r) => r.background_task && r.turn_id === focusTurn)}
                 render={(r) => (
@@ -3972,7 +4047,7 @@ export function StructuredPane({
         {sendNowHint}
         {(sendError || actionError) && (
           <p className={chat.sendError} role="alert" data-testid="structured-error">
-            {sendError ?? actionError}
+            {said(t, sendError ?? actionError)}
           </p>
         )}
       </div>
@@ -4001,8 +4076,7 @@ export function StructuredPane({
       {snap?.permission_change?.state === "stopping" && !enablingPermissions && (
         <div className={styles.banner} role="status">
           <p>
-            Enabling Skip permissions has not finished. New messages are paused until the session’s
-            tools are confirmed stopped.
+            {t("structured.permissions.stopping")}
           </p>
           {!readOnly && (
             <button
@@ -4010,7 +4084,7 @@ export function StructuredPane({
               className={chat.send}
               onClick={(e) => setPermissionsOpen({ trigger: e.currentTarget })}
             >
-              Retry enabling
+              {t("structured.permissions.retryEnabling")}
             </button>
           )}
         </div>
@@ -4023,18 +4097,17 @@ export function StructuredPane({
         >
           {startAttempt?.phase === "unknown" ? (
             <p data-testid="structured-start-unknown">
-              Start may not have reached BattleLab. Check again, or start it again — a repeat
-              start only observes one that already went through.
+              {t("structured.start.unknown", { product: brand.name })}
             </p>
           ) : startFailure && startAttempt?.phase !== "sending" ? (
             <p data-testid="structured-start-failed">
-              <b>Couldn’t start:</b> {startFailure}
+              <b>{t("structured.start.couldNotStart")}</b> {startFailure}
             </p>
           ) : (
             <p>
               {snap.start_incomplete
-                ? "This session’s start didn’t finish. Nothing has run; start it again or discard it."
-                : "This session skips permission prompts and hasn’t started. Nothing has run."}
+                ? t("structured.start.incomplete")
+                : t("structured.start.pending")}
             </p>
           )}
           {startAttempt?.phase === "unknown" && (
@@ -4044,7 +4117,7 @@ export function StructuredPane({
               disabled={checking || starting || stopping}
               onClick={() => void checkStart()}
             >
-              Check again
+              {t("structured.start.checkAgain")}
             </button>
           )}
           <button
@@ -4054,8 +4127,8 @@ export function StructuredPane({
             onClick={() => void startPending()}
           >
             {startFailure || startAttempt?.phase === "unknown"
-              ? "Start again"
-              : "Start (skips prompts)"}
+              ? t("structured.start.again")
+              : t("structured.start.skipsPrompts")}
           </button>
           <button
             type="button"
@@ -4063,7 +4136,7 @@ export function StructuredPane({
             disabled={starting || stopping}
             onClick={() => void stop()}
           >
-            Discard
+            {t("structured.start.discard")}
           </button>
         </div>
       )}
@@ -4074,16 +4147,16 @@ export function StructuredPane({
           data-testid="structured-create-failed"
         >
           <p>
-            <b>Couldn’t start:</b> {startFailure}
+            <b>{t("structured.start.couldNotStart")}</b> {startFailure}
           </p>
           <button
             type="button"
             className={chat.send}
             onClick={newSessionLikeThis}
             disabled={rowPending}
-            title={rowPending ? "Reading this session’s project…" : undefined}
+            title={rowPending ? t("structured.start.readingProject") : undefined}
           >
-            New session
+            {t("structured.start.newSession")}
           </button>
           <button
             type="button"
@@ -4091,18 +4164,18 @@ export function StructuredPane({
             disabled={stopping}
             onClick={() => void stop()}
           >
-            Discard
+            {t("structured.start.discard")}
           </button>
         </div>
       )}
       {snap?.start_discarded && (
         <p className={styles.banner} role="status" data-testid="structured-start-discarded">
-          This session was discarded before it started. Nothing ran.
+          {t("structured.start.discarded")}
         </p>
       )}
       {snap?.start_expired && (
         <p className={styles.banner} role="status" data-testid="structured-start-expired">
-          This session’s start expired before it was confirmed. It never ran.
+          {t("structured.start.expired")}
         </p>
       )}
       {/* A map window hides this pane's head behind its own chrome (#1109), and that chrome
@@ -4114,7 +4187,7 @@ export function StructuredPane({
           role="status"
           data-testid="structured-bypass-banner"
         >
-          <b>Skip permissions</b> — this agent never asks before acting.
+          {rich(t("structured.bypassBanner"), [(s) => <b>{s}</b>])}
         </p>
       )}
       {/* Near its memory limit (#1643): the live generation's own reading, fresh and pinned
@@ -4130,7 +4203,7 @@ export function StructuredPane({
           data-scope={memory.scope ?? "session"}
         >
           <p>
-            <b>{memory.level === "critical" ? "Memory critical" : "Memory high"}</b>{" "}
+            <b>{memory.level === "critical" ? t("structured.memory.critical") : t("structured.memory.high")}</b>{" "}
             {memorySentence(memory)}
           </p>
           {ownLimitHelps(memory) && (
@@ -4139,7 +4212,7 @@ export function StructuredPane({
               className={`${chat.ghost} ${styles.inline}`}
               onClick={() => navigate(settingsPath("resources"))}
             >
-              Resource limits
+              {t("structured.memory.resourceLimits")}
             </button>
           )}
         </div>
@@ -4150,8 +4223,7 @@ export function StructuredPane({
           role="status"
           data-testid="structured-read-only"
         >
-          Read only — {snap?.read_only}. The history stays; new messages and
-          decisions are off until the client is available again.
+          {t("structured.readOnly", { reason: snap?.read_only ?? "" })}
         </p>
       )}
       {/* The conversation area: the log, and the uplink veil over it (a sibling, so the veil's
@@ -4177,24 +4249,24 @@ export function StructuredPane({
               {launchStarting && (
                 <div className={styles.starting} role="status" data-testid="structured-starting">
                   <p>
-                    Starting {agent} API… <span>the agent is getting ready</span>
+                    {rich(t("structured.starting", { agent }), [(s) => <span>{s}</span>])}
                   </p>
                   <div className={styles.startingBar} aria-hidden="true" />
                 </div>
               )}
-              <section className={styles.info} aria-label="Session info">
-                <p className={styles.infoTag}>{agent} · API</p>
+              <section className={styles.info} aria-label={t("structured.info.aria")}>
+                <p className={styles.infoTag}>{t("structured.info.tag", { agent })}</p>
                 <dl className={styles.infoFacts}>
                   <div>
-                    <dt>Agent</dt>
+                    <dt>{t("structured.info.agent")}</dt>
                     <dd>{agent}</dd>
                   </div>
                   <div>
-                    <dt>Client</dt>
+                    <dt>{t("structured.info.client")}</dt>
                     <dd>{engineLabel(engine)}</dd>
                   </div>
                   <div>
-                    <dt>Model</dt>
+                    <dt>{t("structured.info.model")}</dt>
                     <dd data-testid="structured-model">
                       {/* One inline run: `dd` is a flex row, which would gap every fragment. */}
                       <span>
@@ -4202,23 +4274,23 @@ export function StructuredPane({
                           <>
                             {running.model} · {running.effort}
                             {running.agentDefault && (
-                              <span className={styles.infoMuted}> · agent default</span>
+                              <span className={styles.infoMuted}> · {t("structured.info.agentDefault")}</span>
                             )}
                           </>
                         ) : (
-                          "agent default"
+                          t("structured.info.agentDefault")
                         )}
                       </span>
                     </dd>
                   </div>
                   <div>
-                    <dt>Folder</dt>
+                    <dt>{t("structured.info.folder")}</dt>
                     <dd>
                       <code title={snap.cwd}>{snap.cwd}</code>
                     </dd>
                   </div>
                   <div>
-                    <dt>Worker</dt>
+                    <dt>{t("structured.info.worker")}</dt>
                     <dd data-testid="structured-worker" role={veil ? undefined : "status"}>
                       <span className={`${styles.led} ${workerChip.cls}`} aria-hidden="true" />
                       {workerChip.text}
@@ -4232,33 +4304,33 @@ export function StructuredPane({
           <WorkerEnds ends={endsAfter.get(null)} />
           {!!snap?.oom_kills_start && <OomNotice count={snap.oom_kills_start} between />}
           {conversation.map((group) => {
-            const { turn: t, additions } = group;
+            const { turn, additions } = group;
             // Session-level OOM kills after this group, before the next turn (#1732).
-            const oomAfter = [t, ...additions].reduce((n, x) => n + (x.oom_kills_after ?? 0), 0);
+            const oomAfter = [turn, ...additions].reduce((n, x) => n + (x.oom_kills_after ?? 0), 0);
             return (
-              <Fragment key={t.turn_id}>
-                {t.turn_id === seam && (
+              <Fragment key={turn.turn_id}>
+                {turn.turn_id === seam && (
                   <p className={styles.historySeam} data-history-row="" data-testid="api-history-seam">
-                    {earlier.catchingUp ? "catching up on newer turns…" : "earlier turns ↑"}
+                    {earlier.catchingUp ? t("structured.history.catchingUp") : t("structured.history.seam")}
                   </p>
                 )}
-                {isAgentTurn(t) ? (
+                {isAgentTurn(turn) ? (
                   <AgentTurnView
                     beforeReply={additions.map((added) => renderTurn(added))}
-                    turn={t}
+                    turn={turn}
                     agent={agent}
-                    interruptible={ownTurnInterruptible(snap, t)}
+                    interruptible={ownTurnInterruptible(snap, turn)}
                     ahead={waitingBehindOwnTurn(snap)}
                     readOnly={readOnly}
                     live={!!snap?.native?.worker}
-                    stopping={interrupting || stoppingNow === t.turn_id}
+                    stopping={interrupting || stoppingNow === turn.turn_id}
                     onInterrupt={(tid) => void interrupt(tid)}
-                    question={questionFor(t)}
+                    question={questionFor(turn)}
                   />
-                ) : renderTurn(t, additions.map((added) => renderTurn(added)))}
+                ) : renderTurn(turn, additions.map((added) => renderTurn(added)))}
                 {/* Ends anchored to the group's turn OR a nested addition (a delivered steer): after
                     the group, as the server placed them after that turn (#1724, Hermes). */}
-                <WorkerEnds ends={[t, ...additions].flatMap((x) => endsAfter.get(x.turn_id) ?? [])} />
+                <WorkerEnds ends={[turn, ...additions].flatMap((x) => endsAfter.get(x.turn_id) ?? [])} />
                 {oomAfter > 0 && <OomNotice count={oomAfter} between />}
               </Fragment>
             );
@@ -4266,7 +4338,7 @@ export function StructuredPane({
           {pending.some((r) => r.background_task) && (
             <div className={styles.backgroundRequests} data-testid="structured-background-requests">
               <RequestQueue
-                label={queueLabel(pending.filter((r) => r.background_task), agent, "background requests")}
+                label={queueLabel(pending.filter((r) => r.background_task), agent, brand.name, true)}
                 dockKey={`background:${actionKey}`}
                 requests={pending.filter((r) => r.background_task)}
                 render={(r) => (
@@ -4289,11 +4361,11 @@ export function StructuredPane({
             agent={agent}
             headHold={
               archived
-                ? "Can’t go out while this session is archived. Unarchive it, then Retry."
+                ? t("structured.hold.archived")
                 : readOnly
-                  ? "Can’t go out while this conversation is read only."
+                  ? t("structured.hold.readOnly")
                   : permissionPending
-                    ? "Goes out once the permission change has finished."
+                    ? t("structured.hold.permission")
                     : null
             }
             editBlocked={composerHolds}
@@ -4310,19 +4382,18 @@ export function StructuredPane({
           {recoveringSendNow && (
             <div className={styles.queued} data-testid="structured-send-now-recovery">
               <div className={styles.queueRow}>
-                <span role="alert">Send now status is unknown.</span>
+                <span role="alert">{t("structured.sendNowRecovery.unknown")}</span>
                 <button type="button" className={styles.sendNow} disabled={!!sendingNow}
                   onClick={() => void sendNow(recoveringSendNow.queuedTurnId)}>
-                  {sendingNow ? "Checking…" : "Retry Send now"}
+                  {sendingNow ? t("structured.sendNowRecovery.checking") : t("structured.sendNowRecovery.retry")}
                 </button>
               </div>
-              <p className={styles.queueHint}>Checks the original request without sending it twice.</p>
+              <p className={styles.queueHint}>{t("structured.sendNowRecovery.hint")}</p>
             </div>
           )}
           {reconnecting && snap && !startQuiet && (
             <p className={chat.notice} data-testid="structured-reconnecting">
-              Connection to BattleLab lost. The turn keeps running on the server; this view resumes
-              from event {snap.event_cursor} when it reconnects. Nothing was cancelled or re-sent.
+              {t("structured.connectionLost", { product: brand.name, cursor: String(snap.event_cursor) })}
             </p>
           )}
         </div>
@@ -4335,11 +4406,15 @@ export function StructuredPane({
             className={styles.jump}
             onClick={jumpToLatest}
             data-testid="structured-jump"
-            aria-label={follow.rows ? `Jump to latest, ${follow.rows} new` : "Jump to latest"}
+            aria-label={follow.rows
+              ? t("structured.jump.ariaNew", { n: String(follow.rows) })
+              : t("structured.jump.label")}
           >
             <ArrowDown size={14} aria-hidden />
-            <span>Jump to latest</span>
-            {follow.rows > 0 && <span className={styles.jumpCount}>· {follow.rows} new</span>}
+            <span>{t("structured.jump.label")}</span>
+            {follow.rows > 0 && (
+              <span className={styles.jumpCount}>· {t("structured.jump.count", { n: String(follow.rows) })}</span>
+            )}
           </button>
         )}
         {veil && <TermUplinkVeil veil={veil} title={row?.title} input="outbox" />}
@@ -4382,12 +4457,12 @@ export function StructuredPane({
       {sendNowHint}
       {(sendError || actionError) && (
         <p className={chat.sendError} role="alert" data-testid="structured-error">
-          {sendError ?? actionError}
+          {said(t, sendError ?? actionError)}
         </p>
       )}
       {/* A request a paired instance answered (#2062): the answer and its stored author. */}
       {!readOnly && peerAnswered.length > 0 && (
-        <section className={together.zone} aria-label="Answered by a paired instance" data-testid="owner-decisions">
+        <section className={together.zone} aria-label={t("structured.peerAnswered")} data-testid="owner-decisions">
           {peerAnswered.map((d) => (
             <SettledDecisionCard
               key={d.key}
@@ -4425,7 +4500,7 @@ export function StructuredPane({
       ) : (
         <form
           className={compose.compose}
-          aria-label="Compose message"
+          aria-label={t("structured.composer.aria")}
           onSubmit={(e) => {
             e.preventDefault();
             void send();
@@ -4435,7 +4510,7 @@ export function StructuredPane({
             {attachments.length > 0 && (
               <div
                 className={compose.pills}
-                aria-label="Attachments"
+                aria-label={t("structured.composer.attachments")}
                 role="list"
               >
                 {attachments.map((a) => (
@@ -4449,7 +4524,7 @@ export function StructuredPane({
                     <span className={compose.pn}>{a.name}</span>
                     <button
                       type="button"
-                      aria-label={`Remove ${a.name}`}
+                      aria-label={t("structured.composer.removeAttachment", { name: a.name })}
                       disabled={busy}
                       onClick={() => removeAttachment(a.stored)}
                     >
@@ -4462,31 +4537,31 @@ export function StructuredPane({
             <textarea
               ref={taRef}
               className={compose.textarea}
-              aria-label={`Message ${agent}`}
+              aria-label={t("structured.composer.messageAria", { agent })}
               placeholder={
                 readOnly
-                  ? "This conversation is read only"
+                  ? t("structured.composer.readOnly")
                   : createFailed
-                    ? "This session didn’t start"
+                    ? t("structured.composer.didNotStart")
                     : snap?.start_discarded
-                      ? "This session was discarded"
+                      ? t("structured.composer.discarded")
                       : notStarted
-                        ? "Start this session first"
+                        ? t("structured.composer.startFirst")
                         : snap?.driver?.who === "hq"
-                          ? `Message ${agent}… (sending takes over from HQ)`
+                          ? t("structured.composer.hqDriving", { agent })
                           : active &&
                             alwaysSendNow &&
                             sendNowTarget(snap) &&
                             snap?.native?.send_now_state ===
                               "would_stop_background"
-                          ? `Message ${agent} — queues behind the agent’s current turn.`
+                          ? t("structured.composer.queuesBehind", { agent })
                           : active && alwaysSendNow && sendNowTarget(snap)
                             ? sendNowTarget(snap)?.mode === "steer"
-                              ? `Message ${agent} — sends now, into the current turn.`
-                              : `Message ${agent} — sends now, stopping the current reply.`
+                              ? t("structured.composer.sendsNowSteer", { agent })
+                              : t("structured.composer.sendsNowInterrupt", { agent })
                             : active
-                              ? `Message ${agent} — sends after earlier turns.`
-                              : `Message ${agent} — Enter sends, Shift+Enter = newline.`
+                              ? t("structured.composer.sendsAfter", { agent })
+                              : t("structured.composer.idle", { agent })
               }
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -4509,16 +4584,16 @@ export function StructuredPane({
                   aria-pressed={alwaysSendNow}
                   title={
                     alwaysSendNow
-                      ? "Always send now is on. Click to queue messages again."
+                      ? t("structured.composer.alwaysOnTitle")
                       : snap?.native?.send_now === "steer"
-                        ? "Send each queued message into the current turn while the agent works."
-                        : "Stop the current reply and send each queued message while the agent works."
+                        ? t("structured.composer.alwaysSteerTitle")
+                        : t("structured.composer.alwaysInterruptTitle")
                   }
                   onClick={() => setAlwaysSendNow(!alwaysSendNow)}
                   data-testid="structured-always-send-now"
                 >
                   <Zap size={14} aria-hidden />
-                  <span className={styles.alwaysLabel}>Always send now</span>
+                  <span className={styles.alwaysLabel}>{t("structured.queued.alwaysSendNow")}</span>
                 </button>
               )}
             </div>
@@ -4526,9 +4601,9 @@ export function StructuredPane({
               className={`${compose.spacer} ${styles.composeNote}`}
               role="status"
             >
-              {dictNote ||
+              {said(t, dictNote) ||
                 (launchStarting && !readOnly
-                  ? "Type now — Send unlocks when the agent is ready."
+                  ? t("structured.composer.typeNow")
                   : "")}
             </span>
             {!readOnly && snap && dictSupported && (
@@ -4544,19 +4619,19 @@ export function StructuredPane({
                 }`}
                 aria-label={
                   dictListening
-                    ? "Stop voice input — release to finish"
+                    ? t("structured.mic.stop")
                     : dictFinalizing
-                      ? "Finishing voice input"
-                      : "Start voice input — hold to talk"
+                      ? t("structured.mic.finishing")
+                      : t("structured.mic.start")
                 }
                 aria-pressed={dictListening}
                 aria-disabled={dictFinalizing || busy || notStarted}
                 title={
                   dictListening
-                    ? "Release to stop — the last phrase still lands"
+                    ? t("structured.mic.stopTitle")
                     : dictFinalizing
-                      ? "Finishing transcription…"
-                      : "Hold to talk"
+                      ? t("structured.mic.finishingTitle")
+                      : t("structured.mic.startTitle")
                 }
                 disabled={busy || notStarted}
                 {...micHandlers}
@@ -4578,7 +4653,7 @@ export function StructuredPane({
             <button
               type="submit"
               className={`${compose.send} shine`}
-              title="Send + Enter"
+              title={t("structured.composer.sendTitle")}
               disabled={
                 readOnly ||
                 notStarted ||
@@ -4595,10 +4670,10 @@ export function StructuredPane({
               <Send size={15} aria-hidden />
               <span className={styles.actionLabel}>
                 {uploading
-                  ? "Uploading"
+                  ? t("structured.composer.uploading")
                   : launchStarting
-                    ? "Starting…"
-                    : "Send"}
+                    ? t("structured.composer.starting")
+                    : t("structured.composer.send")}
               </span>
             </button>
           </div>
@@ -4631,7 +4706,7 @@ export function StructuredPane({
       {templatesOpen && (
         <TemplatePickerModal
           onInsert={insertTemplate}
-          insertLabel="Insert into message"
+          insertLabel={t("structured.composer.insertLabel")}
           insertTarget="message"
           onClose={() => setTemplatesOpen(null)}
           returnFocusTo={templatesOpen}

@@ -7,6 +7,8 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { missionLink } from "../../lib/missionLink";
 import { hqConversationPath } from "../../lib/routes";
 import type { Session, StructuredDriver } from "../../types/api";
@@ -16,18 +18,22 @@ import s from "./DriverBanner.module.css";
 const short = (t: string, n = 28) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 type RoomStamp = Session["room"];
+type T = ReturnType<typeof useT>;
 
 /** "Checkout redesign", or for a room a paired instance hosts, what the stamp says of it. */
-const roomName = (room: RoomStamp) => room?.title || "a room";
+const roomName = (room: RoomStamp, t: T) => room?.title || t("structuredRail.driver.aRoom");
 
 export function DriverChip({ driver, room }: { driver?: StructuredDriver; room?: RoomStamp }) {
+  const t = useT();
   if (!driver || driver.who === "unknown") return null;
   if (driver.who === "room") {
     const to = roomLink(room?.id);
     const body = (
       <>
         <span className={s.led} aria-hidden="true" />
-        In a room{room ? ` · ${short(roomName(room))}` : ""}
+        {room
+          ? t("structuredRail.driver.inRoomNamed", { room: short(roomName(room, t)) })
+          : t("structuredRail.driver.inRoom")}
       </>
     );
     return to ? (
@@ -36,7 +42,10 @@ export function DriverChip({ driver, room }: { driver?: StructuredDriver; room?:
         className={s.chip}
         data-testid="structured-driver"
         data-who="room"
-        title={`It is @${room?.nickname ?? "a bot"} in “${roomName(room)}”. Open the room.`}
+        title={t("structuredRail.driver.roomTitle", {
+          nickname: room?.nickname ?? t("structuredRail.driver.aBot"),
+          room: roomName(room, t),
+        })}
       >
         {body}
       </Link>
@@ -47,8 +56,8 @@ export function DriverChip({ driver, room }: { driver?: StructuredDriver; room?:
     );
   }
   if (driver.who === "hq") {
-    const title = driver.conversation?.title || "an HQ conversation";
-    const label = `HQ driving · “${short(title)}”`;
+    const title = driver.conversation?.title || t("structuredRail.driver.anHqConversation");
+    const label = t("structuredRail.driver.hq", { title: short(title) });
     const body = (
       <>
         <span className={s.led} aria-hidden="true" />
@@ -61,7 +70,7 @@ export function DriverChip({ driver, room }: { driver?: StructuredDriver; room?:
         className={`${s.chip} ${s.hq}`}
         data-testid="structured-driver"
         data-who="hq"
-        title={`HQ drives this session from “${title}”. Open that conversation.`}
+        title={t("structuredRail.driver.hqTitle", { title })}
       >
         {body}
       </Link>
@@ -72,29 +81,29 @@ export function DriverChip({ driver, room }: { driver?: StructuredDriver; room?:
     );
   }
   if (driver.who === "mission") {
-    const title = driver.mission?.title || "a mission";
+    const title = driver.mission?.title || t("structuredRail.driver.aMission");
     return driver.mission?.id ? (
       <Link
         to={missionLink(driver.mission.id)}
         className={`${s.chip} ${s.mission}`}
         data-testid="structured-driver"
         data-who="mission"
-        title={`The mission “${title}” holds this session`}
+        title={t("structuredRail.driver.missionTitle", { title })}
       >
         <span className={s.led} aria-hidden="true" />
-        Mission · {short(title)}
+        {t("structuredRail.driver.mission", { title: short(title) })}
       </Link>
     ) : (
       <span className={`${s.chip} ${s.mission}`} data-testid="structured-driver" data-who="mission">
         <span className={s.led} aria-hidden="true" />
-        Mission · {short(title)}
+        {t("structuredRail.driver.mission", { title: short(title) })}
       </span>
     );
   }
   return (
     <span className={s.chip} data-testid="structured-driver" data-who="commander">
       <span className={s.led} aria-hidden="true" />
-      You&rsquo;re driving
+      {t("structuredRail.driver.you")}
     </span>
   );
 }
@@ -102,10 +111,11 @@ export function DriverChip({ driver, room }: { driver?: StructuredDriver; room?:
 /** Properties → Session's line under the Driving chip, for a session you drive that HQ never
  *  drove: the hint the bar above the composer used to carry. */
 export function DriverHint({ driver }: { driver?: StructuredDriver }) {
+  const t = useT();
   if (driver?.who !== "commander" || driver.can_hand_back) return null;
   return (
     <span className={s.hint} data-testid="structured-driver-hint">
-      Ask HQ to take it over.
+      {t("structuredRail.driver.hint")}
     </span>
   );
 }
@@ -127,8 +137,9 @@ export function DriverBar({
   room?: RoomStamp;
   onChanged: () => void;
 }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   if (!driver || driver.who === "unknown") return null;
   // A session you drive and HQ never drove: nothing to say above the composer, since typing just
   // sends. Its "Ask HQ to take it over" hint lives in Properties → Session (DriverHint).
@@ -143,8 +154,10 @@ export function DriverBar({
       const status = (e as { status?: number }).status;
       setError(
         status === 409
-          ? "Who drives this session changed meanwhile, so nothing was handed back. Here it is now."
-          : `Not handed back: ${(e as Error).message || "refused"}.`,
+          ? keep("structuredRail.bar.changed")
+          : keep("structuredRail.bar.notHandedBack", {
+              reason: (e as Error).message || keep("structuredRail.bar.refused"),
+            }),
       );
     } finally {
       setBusy(false);
@@ -156,16 +169,20 @@ export function DriverBar({
     return (
       <div className={s.bar} data-testid="structured-driver-bar" data-who="room" role="note">
         <span>
-          {room ? `In a room: @${room.nickname} in “${roomName(room)}”. ` : "In a room. "}
-          Turns come from the room.{" "}
-          {isPeerRoomId(room?.id)
-            ? "The room is hosted by a paired instance; this session runs here and asks before every tool, so answer here. "
-            : ""}
-          Typing here is your own message and is not posted to the room.
+          {room
+            ? t("structuredRail.bar.inRoomNamed", { nickname: room.nickname, room: roomName(room, t) })
+            : t("structuredRail.bar.inRoom")}{" "}
+          {t("structuredRail.bar.turnsFromRoom")}{" "}
+          {isPeerRoomId(room?.id) ? (
+            <>
+              {t("structuredRail.bar.peerHosted")}{" "}
+            </>
+          ) : null}
+          {t("structuredRail.bar.typingNotPosted")}
         </span>
         {to ? (
           <Link to={to} className={s.roomLink} data-testid="structured-room-link">
-            Open the room
+            {t("structuredRail.bar.openRoom")}
           </Link>
         ) : null}
       </div>
@@ -173,15 +190,15 @@ export function DriverBar({
   }
   let text: string;
   if (driver.who === "hq") {
-    text = "HQ is steering this session. Typing below takes it over; HQ stops sending.";
+    text = t("structuredRail.bar.hq");
   } else if (driver.who === "mission") {
-    text = "A mission holds this session. HQ never steers it; the mission’s own controls apply.";
+    text = t("structuredRail.bar.mission");
   } else if (driver.can_hand_back) {
     const at = clock(driver.since);
-    text = `You took over${at ? ` at ${at}` : ""}. HQ reads it but does not send.`;
+    text = at ? t("structuredRail.bar.tookOverAt", { time: at }) : t("structuredRail.bar.tookOver");
   } else {
     // Only after a failed Hand back moved the driver here: the error below says what happened.
-    text = "You’re driving.";
+    text = t("structuredRail.bar.youDrive");
   }
   return (
     <div className={s.bar} data-testid="structured-driver-bar" data-who={driver.who} role="note">
@@ -194,12 +211,12 @@ export function DriverBar({
           onClick={() => void handBack()}
           data-testid="structured-hand-back"
         >
-          Hand back to HQ
+          {t("structuredRail.bar.handBack")}
         </button>
       ) : null}
       {error ? (
         <span className={s.error} role="status" data-testid="structured-hand-back-error">
-          {error}
+          {said(t, error)}
         </span>
       ) : null}
     </div>

@@ -16,7 +16,6 @@
     "components/pulse": 4,
     "components/rooms": 3,
     "components/shares": 1,
-    "components/structured": 3,
     "lib": 7,
     "routes": 3
   },
@@ -43,7 +42,6 @@
     "components/settings": 1,
     "components/share": 17,
     "components/shares": 1,
-    "components/structured": 16,
     "components/templates": 9,
     "components/variables": 1,
     "lib": 16,

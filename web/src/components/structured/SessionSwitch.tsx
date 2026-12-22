@@ -12,7 +12,10 @@
  *  id, so a switch whose answer was lost is a replay on the server, never a second switch. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
+import { rich } from "../../lib/i18n/rich";
 import type { SessionSwitchView } from "../../types/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { Callsign } from "../hud/Panel";
 import button from "../ui/actionButton.module.css";
 import styles from "./SessionSwitch.module.css";
@@ -30,8 +33,8 @@ function current(view: SessionSwitchView): Pick {
   };
 }
 
-function accountText(a: { id: string; label: string; email: string | null }, agent: string) {
-  if (a.id === DEFAULT) return `${agent}’s default login`;
+function accountWords(a: { id: string; label: string; email: string | null }, agent: string): Said {
+  if (a.id === DEFAULT) return keep("structuredRail.switch.defaultLogin", { agent });
   return a.email && a.email !== a.label ? `${a.label} · ${a.email}` : a.label;
 }
 
@@ -49,8 +52,9 @@ export function SessionSwitch({
   /** A switch landed: what the pane shows about the session's login is read again. */
   onSwitched?: () => void;
 }) {
+  const t = useT();
   // The view as read for one session: another session's never shows while this one loads.
-  const [loaded, setLoaded] = useState<{ key: string; view: SessionSwitchView | null; failed: string | null } | null>(
+  const [loaded, setLoaded] = useState<{ key: string; view: SessionSwitchView | null; failed: Said | null } | null>(
     null,
   );
   const view = loaded?.key === sessionKey ? loaded.view : null;
@@ -58,11 +62,12 @@ export function SessionSwitch({
   const setView = (v: SessionSwitchView) => setLoaded({ key: sessionKey, view: v, failed: null });
   const [pick, setPick] = useState<Pick | null>(null);
   // The model list of the picked account, when it is not the one the view was read for.
-  const [listFor, setListFor] = useState<{ account: string; view: SessionSwitchView } | null>(null);
+  // `failed`: why its list could not be asked for (the list itself then has no reason).
+  const [listFor, setListFor] = useState<{ account: string; view: SessionSwitchView; failed?: Said } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [done, setDone] = useState<string | null>(null);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [done, setDone] = useState<Said | null>(null);
+  const [refused, setRefused] = useState<Said | null>(null);
   // The operation id of the pick being sent, kept until it lands (a lost answer retried replays).
   const attempt = useRef<{ pick: string; id: string } | null>(null);
 
@@ -78,7 +83,7 @@ export function SessionSwitch({
       .catch(
         (e: unknown) =>
           alive &&
-          setLoaded({ key: sessionKey, view: null, failed: e instanceof Error && e.message ? e.message : "Unavailable" }),
+          setLoaded({ key: sessionKey, view: null, failed: e instanceof Error && e.message ? e.message : keep("structuredRail.switch.unavailable") }),
       );
     return () => {
       alive = false;
@@ -104,13 +109,10 @@ export function SessionSwitch({
               model: {
                 ...view.model,
                 for_account: picked,
-                list: {
-                  status: "unavailable",
-                  models: [],
-                  reason: e instanceof Error && e.message ? e.message : "it could not be asked",
-                },
+                list: { status: "unavailable", models: [], reason: null },
               },
             },
+            failed: e instanceof Error && e.message ? e.message : keep("structuredRail.switch.notAsked"),
           }),
       );
     return () => {
@@ -124,6 +126,7 @@ export function SessionSwitch({
         ? listFor.view.model.list
         : null
       : (view?.model.list ?? null);
+  const listFailed = picked && picked !== ownAccount && listFor?.account === picked ? listFor.failed : undefined;
   const models = useMemo(() => (list?.status === "ok" ? list.models : []), [list]);
   const levels = useMemo(
     () => (pick && pick.model !== DEFAULT ? (models.find((m) => m.id === pick.model)?.efforts ?? []) : []),
@@ -132,17 +135,17 @@ export function SessionSwitch({
 
   if (failed) {
     return (
-      <section aria-label="Run on" data-testid="session-switch">
-        <Callsign as="h3" className={styles.head} title="Run on" />
-        <p className={styles.note}>Account and model switching is unavailable: {failed}</p>
+      <section aria-label={t("structuredRail.switch.title")} data-testid="session-switch">
+        <Callsign as="h3" className={styles.head} title={t("structuredRail.switch.title")} />
+        <p className={styles.note}>{t("structuredRail.switch.failed", { reason: said(t, failed) })}</p>
       </section>
     );
   }
   if (!view || !pick) {
     return (
-      <section aria-label="Run on" data-testid="session-switch">
-        <Callsign as="h3" className={styles.head} title="Run on" />
-        <p className={styles.note}>Checking what this session can switch to…</p>
+      <section aria-label={t("structuredRail.switch.title")} data-testid="session-switch">
+        <Callsign as="h3" className={styles.head} title={t("structuredRail.switch.title")} />
+        <p className={styles.note}>{t("structuredRail.switch.checking")}</p>
       </section>
     );
   }
@@ -155,7 +158,7 @@ export function SessionSwitch({
   const listed = pick.model === DEFAULT || models.some((m) => m.id === pick.model);
   const levelOk = pick.effort === DEFAULT || levels.includes(pick.effort);
   const waitingList = !!picked && picked !== ownAccount && listFor?.account !== picked;
-  const blocked = busy ?? (!changed ? null : !listed || !levelOk ? "pick a model this account offers" : null);
+  const blocked = busy ?? (!changed ? null : !listed || !levelOk ? t("structuredRail.switch.pickOffered") : null);
   const disabled = !!busy || saving;
   const chosen = view.account.options.find((a) => a.id === pick.account);
 
@@ -178,11 +181,13 @@ export function SessionSwitch({
       setPick(current(next));
       setListFor(null);
       setConfirming(false);
-      const who = next.account.current ? accountText(next.account.current, agent) : null;
-      const what = next.model.current.model ?? "the agent’s default model";
-      setDone(`Switched${who ? ` to ${who}` : ""} · ${what}. Your next message runs on it, with this session’s history.`);
+      const who = next.account.current ? accountWords(next.account.current, agent) : null;
+      const what = next.model.current.model ?? keep("structuredRail.switch.agentDefaultModel");
+      setDone(
+        who ? keep("structuredRail.switch.doneTo", { who, what }) : keep("structuredRail.switch.done", { what }),
+      );
     } catch (e) {
-      setRefused(e instanceof Error && e.message ? e.message : "The switch was refused.");
+      setRefused(e instanceof Error && e.message ? e.message : keep("structuredRail.switch.refused"));
       setConfirming(false);
       if ((e as { status?: number } | null)?.status === 409) {
         // The session changed (another tab switched it, a turn started): show what it runs on
@@ -198,14 +203,19 @@ export function SessionSwitch({
   };
 
   return (
-    <section aria-label="Run on" data-testid="session-switch">
-      <Callsign as="h3" className={styles.head} title="Run on" value="account · model" />
+    <section aria-label={t("structuredRail.switch.title")} data-testid="session-switch">
+      <Callsign
+        as="h3"
+        className={styles.head}
+        title={t("structuredRail.switch.title")}
+        value={t("structuredRail.switch.value")}
+      />
       <div className={styles.fields}>
         <label className={styles.field}>
-          <span className={styles.label}>Account</span>
+          <span className={styles.label}>{t("structuredRail.switch.account")}</span>
           {view.account.supported ? (
             <select
-              aria-label="Account"
+              aria-label={t("structuredRail.switch.account")}
               data-testid="session-switch-account"
               value={pick.account}
               disabled={disabled}
@@ -214,30 +224,38 @@ export function SessionSwitch({
                 setPick({ ...pick, account: e.target.value });
               }}
             >
-              {!view.account.current && <option value="">(this session’s account was removed)</option>}
-              {view.account.current?.id === DEFAULT && <option value={DEFAULT}>{`${agent}’s default login`}</option>}
+              {!view.account.current && <option value="">{t("structuredRail.switch.accountRemoved")}</option>}
+              {view.account.current?.id === DEFAULT && (
+                <option value={DEFAULT}>{t("structuredRail.switch.defaultLogin", { agent })}</option>
+              )}
               {view.account.options.map((a) => (
                 <option key={a.id} value={a.id} disabled={!a.usable}>
-                  {accountText(a, agent)}
-                  {a.usable ? "" : ` — ${a.problem ?? "cannot be used"}`}
+                  {a.usable
+                    ? said(t, accountWords(a, agent))
+                    : t("structuredRail.switch.accountUnusable", {
+                        account: said(t, accountWords(a, agent)),
+                        problem: a.problem ?? t("structuredRail.switch.cannotBeUsed"),
+                      })}
                 </option>
               ))}
             </select>
           ) : (
             <span className={styles.fixed} data-testid="session-switch-account-fixed">
-              {view.account.current ? accountText(view.account.current, agent) : `${agent}’s own login`}
-              <span className={styles.why}>{view.account.reason ?? "Not offered for this client."}</span>
+              {view.account.current
+                ? said(t, accountWords(view.account.current, agent))
+                : t("structuredRail.switch.ownLogin", { agent })}
+              <span className={styles.why}>{view.account.reason ?? t("structuredRail.switch.notOffered")}</span>
             </span>
           )}
         </label>
         <label className={styles.field}>
           <span className={styles.label}>
-            Model
-            {waitingList && <span className={styles.status}>asking this account…</span>}
+            {t("structuredRail.switch.model")}
+            {waitingList && <span className={styles.status}>{t("structuredRail.switch.askingAccount")}</span>}
           </span>
           {view.model.supported ? (
             <select
-              aria-label="Model"
+              aria-label={t("structuredRail.switch.model")}
               data-testid="session-switch-model"
               value={pick.model}
               disabled={disabled}
@@ -246,7 +264,7 @@ export function SessionSwitch({
                 setPick({ ...pick, model: e.target.value, effort: DEFAULT });
               }}
             >
-              <option value={DEFAULT}>default</option>
+              <option value={DEFAULT}>{t("structuredRail.switch.modelDefault")}</option>
               {models.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id}
@@ -254,22 +272,24 @@ export function SessionSwitch({
               ))}
               {pick.model !== DEFAULT && !models.some((m) => m.id === pick.model) && (
                 <option value={pick.model}>
-                  {pick.model} {waitingList ? "(checking…)" : "(not offered on this account)"}
+                  {waitingList
+                    ? t("structuredRail.switch.modelChecking", { model: pick.model })
+                    : t("structuredRail.switch.modelNotOffered", { model: pick.model })}
                 </option>
               )}
             </select>
           ) : (
             <span className={styles.fixed} data-testid="session-switch-model-fixed">
-              {view.model.current.model ?? "Agent default"}
-              <span className={styles.why}>{view.model.reason ?? "Not offered for this client."}</span>
+              {view.model.current.model ?? t("structuredRail.switch.agentDefault")}
+              <span className={styles.why}>{view.model.reason ?? t("structuredRail.switch.notOffered")}</span>
             </span>
           )}
         </label>
         {view.model.supported && (levels.length > 0 || pick.effort !== DEFAULT) && (
           <label className={styles.field}>
-            <span className={styles.label}>Reasoning effort</span>
+            <span className={styles.label}>{t("structuredRail.switch.effort")}</span>
             <select
-              aria-label="Reasoning effort"
+              aria-label={t("structuredRail.switch.effort")}
               data-testid="session-switch-effort"
               value={pick.effort}
               disabled={disabled}
@@ -278,54 +298,67 @@ export function SessionSwitch({
                 setPick({ ...pick, effort: e.target.value });
               }}
             >
-              <option value={DEFAULT}>model’s default</option>
+              <option value={DEFAULT}>{t("structuredRail.switch.effortDefault")}</option>
               {levels.map((l) => (
                 <option key={l} value={l}>
                   {l}
                 </option>
               ))}
               {pick.effort !== DEFAULT && !levels.includes(pick.effort) && (
-                <option value={pick.effort}>{pick.effort} (not offered for this model)</option>
+                <option value={pick.effort}>
+                  {t("structuredRail.switch.effortNotOffered", { effort: pick.effort })}
+                </option>
               )}
             </select>
           </label>
         )}
         {list && list.status !== "ok" && view.model.supported && (
           <p className={styles.note} data-testid="session-switch-models-unavailable">
-            Models unavailable — {list.reason ?? "the agent listed no models"}. Only default can be picked.
+            {t("structuredRail.switch.modelsUnavailable", {
+              reason: list.reason ?? (listFailed ? said(t, listFailed) : t("structuredRail.switch.noModels")),
+            })}
           </p>
         )}
       </div>
       {busy ? (
         <p className={styles.note} role="status" data-testid="session-switch-busy">
-          Can’t switch now: {busy}. Wait for it to finish, or Stop it.
+          {t("structuredRail.switch.busy", { busy })}
         </p>
       ) : (
         <p className={styles.note}>
-          Takes effect from the next message: the session restarts on the new choice and keeps its history.
+          {t("structuredRail.switch.takesEffect")}
         </p>
       )}
       {refused && (
         <p className={styles.error} role="alert" data-testid="session-switch-refused">
-          {refused}
+          {said(t, refused)}
         </p>
       )}
       {done && !changed && (
         <p className={styles.done} role="status" data-testid="session-switch-done">
-          {done}
+          {said(t, done)}
         </p>
       )}
       {confirming && changed && !busy ? (
-        <div className={styles.confirm} role="group" aria-label="Confirm the switch" data-testid="session-switch-confirm">
+        <div
+          className={styles.confirm}
+          role="group"
+          aria-label={t("structuredRail.switch.confirmLabel")}
+          data-testid="session-switch-confirm"
+        >
           <p>
-            Switch this session to{" "}
-            <strong>
-              {accountChanged && chosen ? `${accountText(chosen, agent)} · ` : ""}
-              {pick.model === DEFAULT ? "the agent’s default model" : pick.model}
-              {pick.effort !== DEFAULT ? ` · ${pick.effort}` : ""}
-            </strong>
-            ? Nothing is running, so its worker stops now; your next message starts it again on the new
-            choice, with this session’s history.
+            {rich(
+              t("structuredRail.switch.confirm", {
+                target: [
+                  accountChanged && chosen ? said(t, accountWords(chosen, agent)) : null,
+                  pick.model === DEFAULT ? t("structuredRail.switch.agentDefaultModel") : pick.model,
+                  pick.effort !== DEFAULT ? pick.effort : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+              }),
+              [(x) => <strong>{x}</strong>],
+            )}
           </p>
           <div className={styles.actions}>
             <button
@@ -335,10 +368,10 @@ export function SessionSwitch({
               disabled={saving}
               data-testid="session-switch-apply"
             >
-              {saving ? "Switching…" : "Switch now"}
+              {saving ? t("structuredRail.switch.switching") : t("structuredRail.switch.switchNow")}
             </button>
             <button type="button" className={button.ghost} onClick={() => setConfirming(false)} disabled={saving}>
-              Cancel
+              {t("structuredRail.switch.cancel")}
             </button>
           </div>
         </div>
@@ -347,14 +380,14 @@ export function SessionSwitch({
           type="button"
           className={`${button.ghost} ${styles.switch}`}
           disabled={disabled || !changed || !!blocked || waitingList}
-          title={blocked ?? (changed ? undefined : "Pick another account or model first")}
+          title={blocked ?? (changed ? undefined : t("structuredRail.switch.pickFirst"))}
           onClick={() => {
             setRefused(null);
             setConfirming(true);
           }}
           data-testid="session-switch-start"
         >
-          Switch…
+          {t("structuredRail.switch.start")}
         </button>
       )}
     </section>

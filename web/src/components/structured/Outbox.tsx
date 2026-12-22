@@ -1,4 +1,8 @@
 import { Paperclip } from "lucide-react";
+import { useBrand } from "../../app/brand";
+import { t as tr } from "../../lib/i18n/runtime";
+import { said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import chat from "../chat/ChatPane.module.css";
 import compose from "../terminal/Compose.module.css";
 import styles from "./Outbox.module.css";
@@ -8,21 +12,20 @@ import { ordinal } from "./structuredView";
 
 /** Why BattleLab could not write the session's record (#1733), from the server's closed error
  *  class in its refusal; fixed words, never the server's text. */
-function unwritableCause(reason: string | undefined): { label: string; sentence: string } {
+function unwritableCause(kept: Said | undefined): { label: string; sentence: string } {
+  // Only the server's own words carry its error class; a kept message of ours never does.
+  const reason = typeof kept === "string" ? kept : undefined;
   if (reason && /\(disk full\)/.test(reason)) {
-    return { label: "disk full", sentence: "The disk is full." };
+    return { label: tr("structuredQueue.unwritable.diskFull"), sentence: tr("structuredQueue.unwritable.diskFullSentence") };
   }
   if (reason && /\(I\/O error\)/.test(reason)) {
-    return { label: "I/O error", sentence: "The disk reported an I/O error." };
+    return { label: tr("structuredQueue.unwritable.ioError"), sentence: tr("structuredQueue.unwritable.ioErrorSentence") };
   }
-  return { label: "record not writable", sentence: "The session’s record could not be written." };
+  return {
+    label: tr("structuredQueue.unwritable.notWritable"),
+    sentence: tr("structuredQueue.unwritable.notWritableSentence"),
+  };
 }
-
-const REMEDY_LABEL: Record<Remedy, string> = {
-  retry: "Retry",
-  stop_resume: "Stop and resume",
-  resume_with_attachments: "Resume with attachments",
-};
 
 /** The action a refusal names (#1725), inline: the notice keeps its reason and gains its one way
  *  on. One that ends a job says so before it is pressed. The refusal stays a state in grey (nothing
@@ -32,19 +35,26 @@ function RemedyPanel({ entry, warning, onRemedy }: {
   warning: string | null;
   onRemedy: (id: string, remedy: Remedy) => void;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const remedy = entry.remedy!;
   const stops = remedy !== "retry";
+  const REMEDY_LABEL: Record<Remedy, string> = {
+    retry: t("structuredQueue.remedy.retry"),
+    stop_resume: t("structuredQueue.remedy.stopResume"),
+    resume_with_attachments: t("structuredQueue.remedy.resumeWithAttachments"),
+  };
   return (
-    <section className={styles.remedy} role="group" aria-label="What you can do about this"
+    <section className={styles.remedy} role="group" aria-label={t("structuredQueue.remedy.aria")}
       data-testid="structured-remedy" data-remedy={remedy}>
       <p className={styles.remedyTag}>
         <span className={styles.idleLed} aria-hidden="true" />
-        {entry.phase === "refused" ? "Refused" : "Unknown"}
+        {entry.phase === "refused" ? t("structuredQueue.remedy.refused") : t("structuredQueue.remedy.unknown")}
       </p>
       <p className={styles.remedyReason} data-testid="structured-pending-state">
         {entry.phase === "refused"
-          ? `Not sent: ${entry.reason ?? "refused"}`
-          : "May not have reached BattleLab. Retrying sends the same message; it won’t be duplicated."}
+          ? t("structuredQueue.outbox.notSentReason", { reason: entry.reason != null ? said(t, entry.reason) : t("structuredQueue.outbox.refusedFallback") })
+          : t("structuredQueue.outbox.mayNotHaveReached", { product: brand.name })}
       </p>
       {stops && warning && (
         <p className={styles.remedyWarning} data-testid="structured-remedy-warning">
@@ -55,8 +65,8 @@ function RemedyPanel({ entry, warning, onRemedy }: {
       <button type="button" className={stops ? styles.remedyStop : styles.primary}
         data-testid="structured-remedy-action"
         title={stops
-          ? "Stops this session’s worker, asking first if work is running, then sends this message again"
-          : "Sends the same message again; BattleLab keeps it once"}
+          ? t("structuredQueue.remedy.stopsTitle")
+          : t("structuredQueue.outbox.retryTitle", { product: brand.name })}
         onClick={() => onRemedy(entry.request.id, remedy)}>
         {REMEDY_LABEL[remedy]}
       </button>
@@ -111,10 +121,12 @@ export function OutboxBlock({
    *  at Send, and the turn that later replaces it does not arrive a second time. */
   arrive?: boolean;
 }) {
+  const t = useT();
+  const brand = useBrand();
   if (entries.length === 0) return null;
   const note = leavingNote(entries);
   return (
-    <section className={styles.outbox} aria-label="Messages not yet in the conversation" data-testid="structured-outbox">
+    <section className={styles.outbox} aria-label={t("structuredQueue.outbox.aria")} data-testid="structured-outbox">
       {entries.map((e, i) => {
         const { id, text, attachments } = e.request;
         if (e.phase === "refused" && e.unwritable && onSendAgain) {
@@ -124,23 +136,22 @@ export function OutboxBlock({
               data-testid="structured-pending" data-phase={e.phase} data-unwritable=""
               data-operation={id}>
               <div className={`${chat.turn} ${chat.user}`}>
-                <div className={chat.who}>you · not sent</div>
+                <div className={chat.who}>{t("structuredQueue.outbox.who.notSent")}</div>
                 {!!text && <div className={`${chat.txt} ${styles.text} ${styles.failedText}`}>{text}</div>}
               </div>
               <p className={`${styles.state} ${styles.refused}`} data-testid="structured-pending-state">
-                Not sent — {cause.label}, nothing was claimed
+                {t("structuredQueue.unwritable.state", { cause: cause.label })}
               </p>
               <section className={styles.unwritable} role="region"
-                aria-label="Session record can’t be written" data-testid="structured-unwritable">
+                aria-label={t("structuredQueue.unwritable.aria")} data-testid="structured-unwritable">
                 <div className={styles.unwritableTitle}>
-                  <span aria-hidden="true">■ </span>BattleLab can’t write this session right now
+                  <span aria-hidden="true">■ </span>{t("structuredQueue.unwritable.title", { product: brand.name })}
                 </div>
                 <p className={styles.unwritableText}>
-                  {cause.sentence} Free space, then send again — your text stays below until it’s
-                  sent. Hand off also needs to write a new session, so it may fail until there’s space.
+                  {t("structuredQueue.unwritable.text", { sentence: cause.sentence })}
                 </p>
                 <div className={styles.draft} data-testid="structured-unwritable-draft"
-                  aria-label="Your message, not sent yet">
+                  aria-label={t("structuredQueue.unwritable.draftAria")}>
                   {attachments.length > 0 && (
                     <div className={styles.files}>
                       {attachments.map((a) => (
@@ -155,38 +166,38 @@ export function OutboxBlock({
                 </div>
                 <div className={styles.unwritableActions}>
                   <button type="button" className={styles.primary} onClick={() => onSendAgain(id)}
-                    title="Sends these words again as a new message; nothing was sent before">
-                    Send again
+                    title={t("structuredQueue.unwritable.sendAgainTitle")}>
+                    {t("structuredQueue.unwritable.sendAgain")}
                   </button>
                   {onHandOff && (
                     <button type="button" className={styles.action}
                       onClick={(ev) => onHandOff(ev.currentTarget)}
-                      title="Start a new session seeded with this one — it may also fail while the disk is full">
-                      Hand off to a new session
+                      title={t("structuredQueue.unwritable.handOffTitle")}>
+                      {t("structuredQueue.unwritable.handOff")}
                     </button>
                   )}
                   <button type="button" className={styles.action} onClick={() => onDrop(id)}>
-                    Discard
+                    {t("structuredQueue.outbox.discard")}
                   </button>
                 </div>
               </section>
             </div>
           );
         }
-        const label =
+        const who =
           e.phase === "sending"
-            ? "sending"
+            ? t("structuredQueue.outbox.who.sending")
             : e.phase === "waiting"
-              ? `waiting to send · ${ordinal(i + 1)}`
+              ? t("structuredQueue.outbox.who.waiting", { place: ordinal(i + 1) })
               : e.phase === "refused"
-                ? "not sent"
-                : "unknown";
+                ? t("structuredQueue.outbox.who.notSent")
+                : t("structuredQueue.outbox.who.unknown");
         return (
           <div key={id} className={arrive ? `${styles.pending} ${ARRIVE_CLASS}` : styles.pending}
             data-testid="structured-pending" data-phase={e.phase}
             data-operation={id}>
             <div className={`${chat.turn} ${chat.user}`}>
-              <div className={chat.who}>you · {label}</div>
+              <div className={chat.who}>{who}</div>
               {attachments.length > 0 && (
                 <div className={styles.files}>
                   {attachments.map((a) => (
@@ -211,32 +222,40 @@ export function OutboxBlock({
                     : styles.state
               } data-testid="structured-pending-state">
                 {e.phase === "sending"
-                  ? e.recorded ? "Recorded by BattleLab · updating the conversation…" : "Sending to BattleLab…"
+                  ? e.recorded
+                    ? t("structuredQueue.outbox.recorded", { product: brand.name })
+                    : t("structuredQueue.outbox.sending", { product: brand.name })
                   : e.phase === "waiting"
-                    ? i === 0 ? headHold ?? "Goes out next." : "Goes out after the message above."
+                    ? i === 0
+                      ? headHold ?? t("structuredQueue.outbox.goesNext")
+                      : t("structuredQueue.outbox.goesAfter")
                     : e.phase === "refused"
-                      ? `Not sent: ${e.reason ?? "refused"}`
-                      : "May not have reached BattleLab. Retrying sends the same message; it won’t be duplicated."}
+                      ? t("structuredQueue.outbox.notSentReason", { reason: e.reason != null ? said(t, e.reason) : t("structuredQueue.outbox.refusedFallback") })
+                      : t("structuredQueue.outbox.mayNotHaveReached", { product: brand.name })}
               </p>
             )}
             {e.phase !== "sending" && (
               <div className={styles.actions}>
                 {e.phase === "unknown" && e.remedy !== "retry" && (
                   <button type="button" className={styles.primary} onClick={() => onRetry(id)}
-                    title="Sends the same message again; BattleLab keeps it once">
-                    Retry
+                    title={t("structuredQueue.outbox.retryTitle", { product: brand.name })}>
+                    {t("structuredQueue.outbox.retry")}
                   </button>
                 )}
                 {e.phase === "refused" && (
                   <button type="button" className={styles.action} disabled={editBlocked}
-                    title={editBlocked ? "Send or clear the message you are writing first" : `Put it back in the message to ${agent}`}
+                    title={editBlocked ? t("structuredQueue.outbox.editBlocked") : t("structuredQueue.outbox.editTitle", { agent })}
                     onClick={() => onEdit(id)}>
-                    Edit
+                    {t("structuredQueue.outbox.edit")}
                   </button>
                 )}
                 <button type="button" className={styles.action} onClick={() => onDrop(id)}
-                  aria-label={e.phase === "waiting" ? "Remove this waiting message" : undefined}>
-                  {e.phase === "waiting" ? "Remove" : e.phase === "unknown" ? "Discard — it may still arrive" : "Discard"}
+                  aria-label={e.phase === "waiting" ? t("structuredQueue.outbox.removeAria") : undefined}>
+                  {e.phase === "waiting"
+                    ? t("structuredQueue.outbox.remove")
+                    : e.phase === "unknown"
+                      ? t("structuredQueue.outbox.discardMayArrive")
+                      : t("structuredQueue.outbox.discard")}
                 </button>
               </div>
             )}
