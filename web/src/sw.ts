@@ -20,7 +20,9 @@ import { clientsClaim } from "workbox-core";
 import { NavigationRoute, registerRoute } from "workbox-routing";
 import { createHandlerBoundToURL, precacheAndRoute } from "workbox-precaching";
 import { NAVIGATE_FALLBACK_DENYLIST } from "./sw-denylist";
+import { SHELL_HTML } from "./pwaShell";
 import { isLanguageChunk, serveLanguageChunk } from "./swLanguageChunks";
+import { activeBrandIcon, brandFile, brandShell, keepBrand, parseBrandMessage, serveBrandFile } from "./swBrand";
 import { MISSION_PATH } from "./lib/missionLink";
 import {
   createPushHandler,
@@ -45,9 +47,35 @@ registerRoute(
   ({ request }) => serveLanguageChunk(request, self.caches, (r) => self.fetch(r)),
 );
 
-// Navigation fallback: serve the cached SPA shell for client-side routes, and ONLY those.
+// The active brand's files (#2551 W1): kept on the device, so an installed app shows its brand
+// offline too. The page says which brand is active; swBrand.ts says why the rest is as it is.
 registerRoute(
-  new NavigationRoute(createHandlerBoundToURL("index.html"), {
+  ({ url, request }) => request.method === "GET" && brandFile(url, self.location.origin) !== null,
+  ({ request }) => serveBrandFile(request, self.caches, (r) => self.fetch(r)),
+);
+let brandChain: Promise<unknown> = Promise.resolve();
+self.addEventListener("message", (event: ExtendableMessageEvent) => {
+  const msg = parseBrandMessage(event.data);
+  if (!msg) return;
+  // One brand at a time, in the order the pages said them: a later message never races an earlier.
+  const done = brandChain.then(() => keepBrand(msg, self.caches, (r) => self.fetch(r), self.location.origin));
+  brandChain = done.catch(() => null);
+  const reply = event.ports[0];
+  event.waitUntil(
+    done.then(
+      (gen) => reply?.postMessage({ ready: gen === null ? null : msg.hash, gen }),
+      () => reply?.postMessage({ ready: null }),
+    ),
+  );
+});
+
+// Navigation fallback: serve the cached SPA shell for client-side routes, and ONLY those.
+const shellHandler = createHandlerBoundToURL(SHELL_HTML);
+registerRoute(
+  // `shell.html`, not `index.html` (#2551 W1): the copy a device keeps names no product, so a
+  // renamed instance never opens as BattleLab (`pwaShell.ts`). The worker paints it as the brand
+  // whose files it keeps (`brandShell`).
+  new NavigationRoute((options) => shellHandler(options).then((res) => brandShell(res, self.caches)), {
     // The shared list, passed STRAIGHT through — no adapter object, no cast.
     //
     // This previously wrapped `isDenied` in a fake RegExp whose `test` took a `URL`. Workbox
@@ -68,6 +96,8 @@ const onPush = createPushHandler(
   MISSION_PATH,
   // The server's closed-episode ledger decides what is retracted (#1086 Phase 4).
   serverRetractions((input, init) => self.fetch(input, init)),
+  // A renamed instance's notification wears its own icon, never BattleLab's (#2551 W1).
+  () => activeBrandIcon(self.caches),
 );
 
 self.addEventListener("push", (event: PushEvent) => {

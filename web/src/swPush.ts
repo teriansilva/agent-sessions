@@ -61,10 +61,16 @@ async function closeTags(
   }
 }
 
+/** The app's own notification icon (the stock brand's). */
+export const STOCK_PUSH_ICON = "/icon-192.png";
+
 export function createPushHandler(
   reg: NotificationSurface,
   fallbackUrl: string,
   isRetracted: IsRetracted,
+  /** The active brand's icon (#2551 W1, `swBrand.activeBrandIcon`): `null` for the stock brand,
+   *  or before the worker was told one. A renamed instance never shows BattleLab's icon. */
+  brandIcon: () => Promise<string | null> = async () => null,
 ) {
   let chain: Promise<void> = Promise.resolve();
 
@@ -83,10 +89,11 @@ export function createPushHandler(
     await closeTags(reg, close).catch(() => undefined);
     const tag = data.tag || data.url || "mission";
     const retracted = await ask(tag);
+    const icon = (await brandIcon().catch(() => null)) ?? STOCK_PUSH_ICON;
     await reg.showNotification(data.title || "Mission control", {
       body: data.body || "Needs your attention",
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
+      icon,
+      badge: icon,
       // Coalesce per session: a second escalation for the same session replaces the first rather
       // than stacking. An episode (needs-you or mission) uses its own tag, which a retraction
       // closes exactly.

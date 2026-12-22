@@ -142,9 +142,17 @@ export function lastKnownBrand(): BrandInfo | null {
   }
 }
 
-export function rememberBrand(b: BrandInfo): void {
+/** Remember `b` for the next first paint. `gen` is the service worker's generation for it
+ *  (`swBrand.keepBrand`): a brand the worker kept is written only when no later one is held, so an
+ *  older tab's late answer never puts back a brand the worker has moved on from. Without `gen`
+ *  (no worker, the server's own answer) it is written as is. */
+export function rememberBrand(b: BrandInfo, gen?: number): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(b));
+    if (gen !== undefined) {
+      const held = (JSON.parse(localStorage.getItem(KEY) || "null") as { gen?: unknown } | null)?.gen;
+      if (typeof held === "number" && held > gen) return;
+    }
+    localStorage.setItem(KEY, JSON.stringify({ ...b, gen }));
   } catch {
     /* private mode / quota: the next load paints from the server's answer instead */
   }
@@ -206,12 +214,14 @@ export function PageBrandProvider({ children }: { children: ReactNode }) {
 
 let appliedTitle = STOCK_BRAND.name;
 
-/** The app's own head: the title (the stock build's `<title>` names BattleLab, and the service
- *  worker serves that copy), and the manifest link. The icon is `useFavicon`'s. Only the shell's
- *  title is replaced (as built, or the name this put there): a route's own title (a pop-out's
- *  "<session> · <product>") is the route's. */
+/** The app's own head: the title (the stock build's `<title>` names BattleLab; the service
+ *  worker's copy, `shell.html`, has none until its script names the last brand seen), and the
+ *  manifest link. The icon is `useFavicon`'s. Only the shell's title is replaced (as built, empty,
+ *  or the name this put there): a route's own title (a pop-out's "<session> · <product>") is the
+ *  route's. */
 export function applyBrandHead(b: BrandInfo, doc: Document = document): void {
-  if ((doc.title === STOCK_BRAND.name || doc.title === appliedTitle) && doc.title !== b.name) {
+  const shellTitle = doc.title === "" || doc.title === STOCK_BRAND.name || doc.title === appliedTitle;
+  if (shellTitle && doc.title !== b.name) {
     doc.title = b.name;
   }
   appliedTitle = b.name;

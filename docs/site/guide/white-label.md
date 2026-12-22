@@ -43,6 +43,15 @@ the app exports. Set `managed = true` in it to make the brand read-only in the a
 manual pages (`docs/`) are coming with
 #2663.
 
+## The installed app
+
+An installed deck (on a phone's home screen, or as its own window on a computer) keeps a copy of
+its page and of your brand's files on the device. It opens with your name, icon and colours, also
+offline, and its notifications show your icon. After a brand change, the next time the app opens it
+reloads once and shows the new brand. If you already started typing, it switches in place instead.
+Offline, it shows the last brand it downloaded completely. The browser refreshes the name and icon
+your phone or computer shows for the installed app on its own schedule, which can take a while.
+
 ## Your own services
 
 A renamed deck, or any deck with a pack, never reaches a service BattleLab runs: the relay, the

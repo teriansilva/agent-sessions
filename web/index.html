@@ -27,7 +27,7 @@
     <meta name="twitter:description" content="A self-hosted command deck for your AI-coding agents." />
     <meta name="twitter:image" content="/og-image.png" />
     <!-- Apply the device-cached theme before first paint so a light user doesn't see a dark
-         flash. Dark is the BattleLab default (#211); a legacy "royal" value is ignored here so
+         flash. Dark is the default (#211); a legacy "royal" value is ignored here so
          it falls back to dark. Mirrors web/src/theme/applyTheme.ts; inline + tiny so it runs
          ahead of the bundle. -->
     <script>
@@ -92,6 +92,42 @@
             mo = "reduced";
         } catch (e) {}
         root.setAttribute("data-motion", mo);
+        // The service worker's copy of this page (shell.html, #2551 W1) names no product: its
+        // title is empty, and it has no icon links. Paint it before the bundle runs as the brand
+        // the worker keeps (the x-brand meta it writes in, web/src/swBrand.ts brandShell), else
+        // the last brand this device saw (tr-brand, web/src/app/brand.ts): the tab's title, the
+        // icon, the manifest and the brand's accent sheet. Only the app's own paths. A page the
+        // server sent has a title, and is left as the server wrote it.
+        try {
+          var kept = document.title === "" && document.querySelector('meta[name="x-brand"]');
+          var b =
+            document.title === "" &&
+            JSON.parse((kept && kept.getAttribute("content")) || localStorage.getItem("tr-brand") || "null");
+          var u = b && b.urls;
+          if (u && typeof b.name === "string") {
+            var own = function (v) {
+              return typeof v === "string" && /^\/(?!\/)[\w.\/-]*$/.test(v) ? v : null;
+            };
+            var put = function (rel, href, attrs) {
+              var l = document.createElement("link");
+              l.rel = rel;
+              l.href = href;
+              for (var k in attrs) l.setAttribute(k, attrs[k]);
+              document.head.appendChild(l);
+            };
+            document.title = b.name;
+            var icon = own(u.icon);
+            var custom = (own(u.manifest) || "").indexOf("/brand/") === 0;
+            if (icon) put("icon", icon, {});
+            // iOS draws no SVG home-screen icon (brand_html.rebrand's rule).
+            var apple = icon && (custom ? (/\.png$/.test(icon) ? icon : null) : "/apple-touch-icon.png");
+            if (apple) put("apple-touch-icon", apple, {});
+            var mf = document.head.querySelector('link[rel="manifest"]');
+            if (mf && custom) mf.setAttribute("href", u.manifest);
+            var sheet = own(u.accent);
+            if (sheet) put("stylesheet", sheet, { "data-brand-accent": "", blocking: "render" });
+          }
+        } catch (e) {}
       })();
     </script>
   </head>

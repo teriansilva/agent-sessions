@@ -12,6 +12,11 @@ import { offerLink } from "./lib/linkHandoff";
 import { bootLanguage } from "./lib/i18n/boot";
 import { setNeutralWording } from "./lib/i18n/translate";
 import { bootWording } from "./app/brand";
+import { watchInteraction } from "./app/brandWorker";
+
+// From the first script on: once the operator pressed, tapped or typed, a brand change is applied
+// in place, never by a reload (#2551 W1, brandWorker.ts).
+watchInteraction();
 
 // Re-apply the device-cached theme, accent and motion mode in case the inline pre-paint script in
 // index.html was stripped (e.g. a strict CSP). No-op when it already ran (same values).

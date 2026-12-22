@@ -21,8 +21,24 @@ function shareViewerWithoutManifest(): Plugin {
     },
   };
 }
+/** The service worker's brand-neutral copy of the app's page (#2551 W1, `src/pwaShell.ts`): made
+ *  from the emitted `index.html` after every other plugin wrote to it (VitePWA's manifest link
+ *  included), and precached in its place. */
+function brandNeutralShell(): Plugin {
+  return {
+    name: "brand-neutral-shell",
+    apply: "build",
+    enforce: "post",
+    generateBundle(_options, bundle) {
+      const index = bundle["index.html"];
+      if (!index || index.type !== "asset" || typeof index.source !== "string") return;
+      this.emitFile({ type: "asset", fileName: SHELL_HTML, source: shellFromIndex(index.source) });
+    },
+  };
+}
 import { VitePWA } from "vite-plugin-pwa";
 import { existsSync, readFileSync } from "node:fs";
+import { SHELL_HTML, shellFromIndex } from "./src/pwaShell";
 import {
   isLazyOnlyChunk,
   LAZY_CHUNK_DIR,
@@ -121,7 +137,9 @@ function languageChunksStayLazy(): Plugin {
         // The manifest's entries, not the worker's code: its cache route names the folder. A
         // manifest this can't read fails too, so a format change can't make the check vacuous.
         const text = readFileSync(sw, "utf8");
-        if (!text.includes(`"url":"index.html"`)) throw new Error("sw.js: no precache manifest entry for index.html found");
+        if (!text.includes(`"url":"${SHELL_HTML}"`)) throw new Error(`sw.js: no precache manifest entry for ${SHELL_HTML} found`);
+        // The network page names the product; only the brand-neutral shell is kept (#2551 W1).
+        if (text.includes(`"url":"index.html"`)) throw new Error("sw.js precaches index.html — the globIgnores entry is not applied");
         if (text.includes(`"url":"${LANGUAGE_CHUNK_DIR}/`)) {
           throw new Error(`sw.js precaches ${LANGUAGE_CHUNK_DIR}/ — the globIgnores entry is not applied`);
         }
@@ -195,7 +213,7 @@ export default defineConfig({
       // injectManifest, not generateSW (#726 Phase 3): Web Push needs a `push` listener, and
       // generateSW offers no seam to add one. The hand-written worker in src/sw.ts reproduces
       // the previous behaviour exactly — precache the shell, navigation-fallback to
-      // index.html, deny that fallback for every server-rendered route. The denylist moved to
+      // it (shell.html since #2551 W1), deny that fallback for every server-rendered route. The denylist moved to
       // src/sw-denylist.ts so the SW and its test share one source of truth; dropping an entry
       // there is silent at build AND runtime, and shows up only as someone locked out.
       strategies: "injectManifest",
@@ -215,7 +233,8 @@ export default defineConfig({
         globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
         // #2114: Mermaid's chunks load on first use, never at install (src/pwaLazyChunks.ts).
         // #2614: a language's catalogs neither; the worker caches the active one on first use.
-        globIgnores: [`${LAZY_CHUNK_DIR}/**`, `${LANGUAGE_CHUNK_DIR}/**`],
+        // #2551 W1: `index.html` names the product; the worker keeps the brand-neutral `shell.html`.
+        globIgnores: [`${LAZY_CHUNK_DIR}/**`, `${LANGUAGE_CHUNK_DIR}/**`, "index.html"],
         // The app chunk (`assets/App-*.js`) carries English, which is eager (#2614): each
         // extracted screen moves its English into it. It was 2.07 MB before L1, near the default
         // 2 MiB limit, past which the worker silently doesn't precache it. English as a whole is
@@ -255,6 +274,7 @@ export default defineConfig({
       },
     }),
     shareViewerWithoutManifest(),
+    brandNeutralShell(),
     lazyChunksStayOutOfPrecache(),
     languageChunksStayLazy(),
   ],
