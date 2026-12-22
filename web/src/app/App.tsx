@@ -150,6 +150,7 @@ import { useBoot } from "../components/shell/useBoot";
 import { Loader } from "../components/hud/Loader";
 import shellStates from "./ShellStates.module.css";
 import { SectionNav } from "../components/shell/SectionNav";
+import { rich } from "../lib/i18n/rich";
 import { useT } from "../lib/i18n/useT";
 import {
   activeSection,
@@ -730,7 +731,7 @@ function Layout() {
             data-testid="brand-home"
             onClick={closeMobileDrawer}
           >
-            <span className="sr-only">{`${brand.name}: ${t("shell.nav.dashboard")}`}</span>
+            <span className="sr-only">{t("app.nav.brandHome", { product: brand.name, section: t("shell.nav.dashboard") })}</span>
             <BrandMark size={28} themed className="brand-mark" />
             <span className="wm">
               <BrandWordmark height={13} />
@@ -749,11 +750,11 @@ function Layout() {
               aria-label={
                 railInSidebar
                   ? surfaceOpen
-                    ? "Collapse mission list"
-                    : "Open mission list"
+                    ? t("app.nav.collapseMissions")
+                    : t("app.nav.openMissions")
                   : surfaceOpen
-                    ? "Collapse session list"
-                    : "Open session list"
+                    ? t("app.nav.collapseSessions")
+                    : t("app.nav.openSessions")
               }
               aria-expanded={surfaceOpen}
               onClick={toggle}
@@ -824,8 +825,8 @@ function Layout() {
           aria-label={
             drawerIsModal
               ? railInSidebar
-                ? "Missions"
-                : "Sessions"
+                ? t("app.sidebar.missions")
+                : t("app.sidebar.sessions")
               : undefined
           }
         >
@@ -842,7 +843,7 @@ function Layout() {
               onClick={closeMobileDrawer}
               data-testid="drawer-dismiss"
             >
-              Close
+              {t("app.sidebar.close")}
             </button>
           ) : null}
           {/* Header row (#548): the decorative "Sessions / SEC // 01" label gave way to the
@@ -852,7 +853,7 @@ function Layout() {
             className={`sidebar-head${railInSidebar ? " isMissionSection" : ""}`}
           >
             <h2 className="hud-h sr-only">
-              {railInSidebar ? "Missions" : "Sessions"}
+              {railInSidebar ? t("app.sidebar.missions") : t("app.sidebar.sessions")}
             </h2>
             {/* THE WHOLE CONTROL STANDS DOWN, NOT JUST ITS LABEL (#935, #937 review 1,
                 finding 3). Hiding only the "Order" tag left Recent / Created rendered above the
@@ -868,7 +869,7 @@ function Layout() {
                  names the landmark — and the rail portals its counts into the slot beside it. */
               <>
                 <span className="hud-tag" aria-hidden="true">
-                  Missions
+                  {t("app.sidebar.missions")}
                 </span>
                 <span
                   className="missionHeadSlot"
@@ -879,7 +880,7 @@ function Layout() {
             ) : (
               <>
                 <span className="hud-tag" id="list-order-label">
-                  Order
+                  {t("app.sidebar.order")}
                 </span>
                 <span
                   className="hud-seg"
@@ -891,18 +892,18 @@ function Layout() {
                     role="radio"
                     aria-checked={listOrder === "recent_activity"}
                     onClick={() => chooseOrder("recent_activity")}
-                    title="Newest update first"
+                    title={t("app.sidebar.recentTitle")}
                   >
-                    Recent
+                    {t("app.sidebar.recent")}
                   </button>
                   <button
                     type="button"
                     role="radio"
                     aria-checked={listOrder === "created_at"}
                     onClick={() => chooseOrder("created_at")}
-                    title="Newest-created first — order stays put as sessions update"
+                    title={t("app.sidebar.createdTitle")}
                   >
-                    Created
+                    {t("app.sidebar.created")}
                   </button>
                 </span>
               </>
@@ -937,10 +938,12 @@ function Layout() {
               <span
                 className="hud-tag"
                 data-testid="sidebar-counts"
-                title="Sessions in this list, and how many have an agent running"
+                title={t("app.sidebar.countsTitle")}
               >
-                <b className="num">{counts?.total ?? "—"}</b> SESSIONS ·{" "}
-                <b className="num">{counts?.live ?? "—"}</b> LIVE
+                {rich(t("app.sidebar.counts", { total: counts?.total ?? "—", live: counts?.live ?? "—" }), [
+                  (s) => <b className="num">{s}</b>,
+                  (s) => <b className="num">{s}</b>,
+                ])}
               </span>
             )}
           </footer>
@@ -954,7 +957,7 @@ function Layout() {
             role="separator"
             aria-orientation="vertical"
             aria-label={
-              railInSidebar ? "Resize mission list" : "Resize session list"
+              railInSidebar ? t("app.sidebar.resizeMissions") : t("app.sidebar.resizeSessions")
             }
             aria-valuenow={sidebarW}
             aria-valuemin={MIN_W}
@@ -974,7 +977,7 @@ function Layout() {
           className="backdrop"
           ref={backdropRef}
           aria-label={
-            railInSidebar ? "Close mission list" : "Close session list"
+            railInSidebar ? t("app.sidebar.closeMissions") : t("app.sidebar.closeSessions")
           }
           tabIndex={-1}
           onClick={() => setNavOpen(false)}
@@ -984,7 +987,7 @@ function Layout() {
             <Suspense
               fallback={
                 <div className={shellStates.state}>
-                  <Loader kind="radar" label="Loading…" />
+                  <Loader kind="radar" label={t("app.loading")} />
                 </div>
               }
             >
@@ -1107,12 +1110,12 @@ function Layout() {
           <span className="hud-footer-left">
             <span className="hud-tag">
               {config?.hostname
-                ? `HOST // ${config.hostname.toUpperCase()}`
+                ? t("app.footer.host", { host: config.hostname.toUpperCase() })
                 : ""}
             </span>
             {version.displayVersion !== null && (
               <span className="hud-tag hud-version">
-                V{version.displayVersion}
+                {t("app.footer.version", { version: version.displayVersion })}
               </span>
             )}
           </span>
@@ -1122,8 +1125,9 @@ function Layout() {
               className="hud-update-chip"
               onClick={version.applyUpdate}
             >
-              ⟳ {version.server !== null ? `V${version.server} ` : ""}READY —
-              TAP TO RELOAD
+              {version.server !== null
+                ? t("app.footer.updateReadyVersion", { version: version.server })
+                : t("app.footer.updateReady")}
             </button>
           )}
         </footer>
@@ -1227,12 +1231,13 @@ function MissionIdRedirect() {
 /** The pop-out window's root (`/pop/:engine/:id`): the session alone, with the same chunk-error
  *  and loading boundaries the shell gives its routes (a pane may load a lazy chunk). */
 function PopoutRoute() {
+  const t = useT();
   return (
     <ChunkErrorBoundary>
       <Suspense
         fallback={
           <div className={shellStates.state}>
-            <Loader kind="radar" label="Loading…" />
+            <Loader kind="radar" label={t("app.loading")} />
           </div>
         }
       >

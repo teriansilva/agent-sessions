@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSessionsStore } from "../../app/sessionsStore";
 import { api } from "../../lib/api";
+import { keep, type Said } from "../../lib/i18n/said";
 import type { Session } from "../../types/api";
 
 /** Where an Unarchive pressed in the pane stands (#2064). */
 export type UnarchiveState =
   | { phase: "idle" }
   | { phase: "busy" }
-  | { phase: "failed"; message: string };
+  | { phase: "failed"; message: Said };
 
 /** The server's own words for a failed unarchive, trimmed of a trailing full stop (the strip adds
  *  its own sentence after it). */
-function failure(e: unknown): string {
-  const raw = e instanceof Error && e.message ? e.message : "the request failed";
-  return raw.trim().replace(/[.。]+$/, "") || "the request failed";
+function failure(e: unknown): Said {
+  const raw = e instanceof Error && e.message ? e.message.trim().replace(/[.。]+$/, "") : "";
+  return raw || keep("sessions.archived.requestFailed");
 }
 
 /** Is the session a pane has open archived — frozen, read-only (#2064)? And the pane's Unarchive.
@@ -76,7 +77,10 @@ export function useArchivedSession(key: string, row: Session | undefined) {
       await api.unarchive(key);
       const fresh = await api.session(key);
       if (!alive.current) return;
-      if (!fresh || fresh.archived) throw new Error("the session still reads archived");
+      if (!fresh || fresh.archived) {
+        setState({ phase: "failed", message: keep("sessions.archived.stillArchived") });
+        return;
+      }
       remember(key, fresh);
       setConfirmed({ over: rowRef.current });
       setRefused(false);

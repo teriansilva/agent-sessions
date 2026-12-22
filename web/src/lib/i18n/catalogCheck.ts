@@ -112,10 +112,10 @@ export async function checkCatalogs(
   return { errors, warnings };
 }
 
-/** Message ids the code names literally: `t("…")`, `useT()`'s `t("…")`, `<Trans id="…">`. */
+/** Message ids the code names literally: `t("…")`, `useT()`'s `t("…")`, the runtime `t` imported as `tr`, a kept message `keep("…")` (`said.ts`), `<Trans id="…">`. */
 export function idsInSource(source: string): string[] {
   const out: string[] = [];
-  const re = /\bt\(\s*["'`]([a-z][\w-]*\.[\w.-]+)["'`]|<Trans[^>]*\bid=["']([a-z][\w-]*\.[\w.-]+)["']/g;
+  const re = /\b(?:t|tr|keep)\(\s*["'`]([a-z][\w-]*\.[\w.-]+)["'`]|<Trans[^>]*\bid=["']([a-z][\w-]*\.[\w.-]+)["']/g;
   for (const m of source.matchAll(re)) out.push(m[1] ?? m[2]);
   return out;
 }

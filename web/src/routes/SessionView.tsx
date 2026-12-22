@@ -24,6 +24,7 @@ import { RuntimeGate } from "../components/terminal/RuntimeGate";
 import { StartedFromStrip } from "../components/federation/ContinueHereDialog";
 import together from "../components/federation/Together.module.css";
 import { startedFrom } from "../lib/federationTogether";
+import { useT } from "../lib/i18n/useT";
 
 /** Session view at "/s/:engine/:id" — the URL is the single source of truth for which
  *  session is open (deep-linkable, refresh-safe). When arrived at from the new-session
@@ -44,6 +45,7 @@ import { startedFrom } from "../lib/federationTogether";
  *  dock-vs-sheet depends on what this pane can actually spare (a 1400px viewport can hold a
  *  400px pane). */
 export function SessionView() {
+  const t = useT();
   const { engine, id } = useParams<{ engine: string; id: string }>();
   useEngineRoster();
   // Popped out (`PopoutSession`): the same view in its own window, so every in-place URL move
@@ -321,7 +323,7 @@ export function SessionView() {
   // Always present, even before the cwd resolves: #783 pins a VISIBLE DISABLED trigger during
   // reconciliation. Dropping the action made it vanish and reappear, which reads as a glitch
   // rather than as "not ready yet".
-  const filesDisabledReason = cwd ? undefined : "This session has not reported a folder yet";
+  const filesDisabledReason = cwd ? undefined : t("sessions.view.noFolder");
   const onToggleFiles = (trigger?: HTMLElement | null) => {
     setFilesTrigger(trigger ?? null);
     setFilesOpen(!filesOpen);

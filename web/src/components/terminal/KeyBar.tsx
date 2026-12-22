@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./Compose.module.css";
 
 export interface KeyAction {
@@ -31,6 +32,7 @@ const GAP = 4; // matches .keys gap
  *  (ResizeObserver); when measurement is unavailable (jsdom) it defaults to all-inline so behaviour
  *  + tests are unchanged. The action list (and its order) is owned by the parent (Compose). */
 export function KeyBar({ actions }: { actions: KeyAction[] }) {
+  const t = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -165,10 +167,12 @@ export function KeyBar({ actions }: { actions: KeyAction[] }) {
         <button
           ref={moreRef}
           type="button"
-          aria-label="More keys"
+          // Found by this marker, never by its label, which is in the UI language (useInertBehind).
+          data-keybar-more=""
+          aria-label={t("terminal.keys.more")}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          title="More keys"
+          title={t("terminal.keys.more")}
           className={styles.moreKey}
           onClick={() => setMenuOpen((o) => !o)}
         >

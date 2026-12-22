@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./RowMenu.module.css";
 
 /** One action in the row's ⋯ menu (#384). `label` is the visible text; `ariaLabel`
@@ -56,10 +57,6 @@ function isMenuNonItem(entry: RowMenuEntry): entry is "separator" | RowMenuGroup
  *    pointer, flipped left and/or up to stay on screen. */
 export type MenuAnchor = { element: HTMLElement } | { point: { x: number; y: number } };
 
-/** The mobile bottom sheet's heading when the caller does not name one. Every menu before #967 was
- *  a session's, so this was hard-coded; a caller acting on something else passes `sheetTitle`. */
-const DEFAULT_SHEET_TITLE = "Session actions";
-
 interface MenuPopoverProps {
   items: RowMenuEntry[];
   anchor: MenuAnchor;
@@ -98,12 +95,18 @@ export function MenuPopover({
   items,
   anchor,
   title,
-  sheetTitle = DEFAULT_SHEET_TITLE,
-  label = "Session actions",
+  sheetTitle: sheetTitleProp,
+  label: labelProp,
   onClose,
   ownerRef,
   placement = "auto",
 }: MenuPopoverProps) {
+  const t = useT();
+  /** The mobile bottom sheet's heading when the caller does not name one. Every menu before #967
+   *  was a session's, so this was the default; a caller acting on something else passes
+   *  `sheetTitle`. */
+  const sheetTitle = sheetTitleProp ?? t("sidebar.rowMenu.sessionActions");
+  const label = labelProp ?? t("sidebar.rowMenu.sessionActions");
   const anchored = placement === "anchored";
   const menuRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -429,7 +432,7 @@ export function MenuPopover({
             tabIndex={-1}
             onClick={() => onClose(true)}
           >
-            Cancel
+            {t("sidebar.rowMenu.cancel")}
           </button>
         </div>
       </div>
@@ -463,11 +466,13 @@ export function RowMenu({
   title,
   sheetTitle,
   triggerIcon,
-  triggerLabel = "Session actions",
+  triggerLabel: triggerLabelProp,
   triggerClassName,
   triggerTestId,
   onOpenChange,
 }: RowMenuProps) {
+  const t = useT();
+  const triggerLabel = triggerLabelProp ?? t("sidebar.rowMenu.sessionActions");
   // The open state IS the anchor: the trigger element the press landed on. Held in state rather
   // than read off the ref during render, so opening is an ordinary render input.
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);

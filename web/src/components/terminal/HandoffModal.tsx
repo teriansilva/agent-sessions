@@ -2,11 +2,15 @@ import { ArrowLeftRight, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
+import { useBrand } from "../../app/brand";
 import { useConfig } from "../../app/config";
 import { isActive, resolveDefault } from "../../app/engineRoster";
 import { unavailableDefaultNotice } from "../../lib/agentDefaults";
 import { api, ApiError } from "../../lib/api";
 import { pickHandoffTarget } from "../../lib/handoffTarget";
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { EngineInfo, HandoffMode } from "../../types/api";
 import { handStart } from "../structured/startHandoff";
 import styles from "./HandoffModal.module.css";
@@ -47,6 +51,8 @@ export function HandoffModal({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const navigate = useNavigate();
   // The operator's default agent (#1128) — the default target when it can take a handoff.
   const config = useConfig();
@@ -87,7 +93,7 @@ export function HandoffModal({
       cap: number;
       notice?: string;
     };
-    error?: string;
+    error?: Said;
   } | null>(null);
   // The user's edit, keyed by target|mode — deliberately NOT by the nonce, so renewing an
   // expired handle (which only bumps the nonce) PRESERVES a brief the user wrote, while a
@@ -120,7 +126,7 @@ export function HandoffModal({
     archive_source: boolean;
   } | null>(null);
   const frozen = committing || apiAttempt !== null;
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [unavailable, setUnavailable] = useState<{
     stored: string;
     fallback: string | null;
@@ -128,7 +134,7 @@ export function HandoffModal({
   // An INFO line explaining why a fresh seed is being prepared (expired handle) — kept
   // SEPARATE from `error` so a failure of that re-prepare surfaces the authoritative
   // `prepError` instead of being masked by a reassuring message (#703 review follow-up).
-  const [renewalNotice, setRenewalNotice] = useState<string | null>(null);
+  const [renewalNotice, setRenewalNotice] = useState<Said | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
@@ -243,7 +249,7 @@ export function HandoffModal({
         const defId = pickHandoffTarget(list, r.families, engine, storedDefault);
         const def = defId ? list.find((e) => e.id === defId) : undefined;
         if (def) setTarget(String(def.id));
-        else setError("No engine on this host can accept a handoff yet.");
+        else setError(keep("terminal.handoff.noEngine"));
         // Say so when the stored default is not the one in effect (#1128) — but not when it is
         // simply the SOURCE: not defaulting to yourself is by design, not an unavailable default.
         setUnavailable(
@@ -252,7 +258,7 @@ export function HandoffModal({
             : null,
         );
       })
-      .catch(() => alive && setError("Couldn't load the engine list."));
+      .catch(() => alive && setError(keep("terminal.handoff.enginesFailed")));
     return () => {
       alive = false;
     };
@@ -288,7 +294,7 @@ export function HandoffModal({
             error:
               e instanceof ApiError
                 ? e.message
-                : "Couldn't prepare the handoff.",
+                : keep("terminal.handoff.prepareFailed"),
           });
       });
     return () => {
@@ -387,17 +393,17 @@ export function HandoffModal({
           // known, keep the frozen request, and leave "New handoff" as the explicit way out.
           setError(
             e instanceof ApiError && e.status === 404
-              ? "This handoff expired before BattleLab confirmed it. If the new session appeared in your list, continue there; otherwise start a new handoff."
+              ? keep("terminal.handoff.expired", { product: brand.name })
               : e instanceof ApiError && e.status < 500
-                ? `${e.message} Start a new handoff to change it.`
-                : "Couldn't confirm the handoff. Hand off again retries the same one — it never makes a second session.",
+                ? keep("terminal.handoff.refused", { message: e.message })
+                : keep("terminal.handoff.unconfirmed"),
           );
           setCommitting(false);
           return;
         }
         if (r.delivery === null || r.delivery === undefined) {
           if (!mountedRef.current) return;
-          setError(r.detail ?? "The new session did not take the brief yet. Hand off again.");
+          setError(r.detail ?? keep("terminal.handoff.notTaken"));
           setCommitting(false);
           return;
         }
@@ -442,13 +448,10 @@ export function HandoffModal({
       // error ?? prepError) and dead-ended the modal. Clearing `error` lets `prepError`
       // surface if the fresh prepare fails, and the Retry affordance (below) recovers it.
       if (e instanceof ApiError && (e.status === 404 || e.status === 409)) {
-        setRenewalNotice(
-          "That handoff could no longer be committed — a fresh seed is being prepared. " +
-            "Review it and hand off again.",
-        );
+        setRenewalNotice(keep("terminal.handoff.renewal"));
         setNonce((n) => n + 1);
       } else {
-        setError(e instanceof ApiError ? e.message : "Handoff failed.");
+        setError(e instanceof ApiError ? e.message : keep("terminal.handoff.failed"));
       }
       setCommitting(false);
     }
@@ -478,7 +481,7 @@ export function HandoffModal({
       >
         <div className={styles.head}>
           <span className={styles.tag} id={titleId}>
-            Hand off // session
+            {t("terminal.handoff.tag")}
           </span>
           <button
             ref={closeRef}
@@ -486,28 +489,28 @@ export function HandoffModal({
             className={styles.close}
             onClick={dismiss}
             disabled={committing}
-            aria-label="Close hand-off dialog"
+            aria-label={t("terminal.handoff.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
 
         <p className={styles.from}>
-          <span className={styles.fromLabel}>FROM //</span>
+          <span className={styles.fromLabel}>{t("terminal.handoff.from")}</span>
           <b className={styles.fromTitle}>
             {engine.toUpperCase()} · {title}
           </b>
         </p>
 
         <div className={styles.section}>
-          <span className={styles.label}>Target engine //</span>
+          <span className={styles.label}>{t("terminal.handoff.targetLabel")}</span>
           {tiles === null && !error ? (
-            <p className={styles.muted}>Loading engines…</p>
+            <p className={styles.muted}>{t("terminal.handoff.loadingEngines")}</p>
           ) : (
             <div
               className={styles.tiles}
               role="radiogroup"
-              aria-label="Target engine"
+              aria-label={t("terminal.handoff.target")}
             >
               {(tiles ?? []).map((e) => (
                 <button
@@ -538,11 +541,11 @@ export function HandoffModal({
         </div>
 
         <div className={styles.section}>
-          <span className={styles.label}>Seed mode //</span>
+          <span className={styles.label}>{t("terminal.handoff.modeLabel")}</span>
           <div
             className={styles.tiles}
             role="radiogroup"
-            aria-label="Seed mode"
+            aria-label={t("terminal.handoff.mode")}
           >
             <button
               type="button"
@@ -552,7 +555,7 @@ export function HandoffModal({
               disabled={frozen}
               onClick={() => requestSwitch({ mode: "quick" })}
             >
-              <span className={styles.tileName}>Quick tail</span>
+              <span className={styles.tileName}>{t("terminal.handoff.quick")}</span>
             </button>
             <button
               type="button"
@@ -562,13 +565,13 @@ export function HandoffModal({
               disabled={frozen}
               onClick={() => requestSwitch({ mode: "ai" })}
             >
-              <span className={styles.tileName}>AI summary</span>
+              <span className={styles.tileName}>{t("terminal.handoff.ai")}</span>
             </button>
           </div>
           <p className={styles.hint}>
             {mode === "ai"
-              ? "AI summary sends this session's transcript tail to your configured AI-review endpoint to build the brief."
-              : "Quick tail builds the seed locally — no AI endpoint is called."}
+              ? t("terminal.handoff.aiHint")
+              : t("terminal.handoff.quickHint")}
           </p>
         </div>
 
@@ -576,7 +579,7 @@ export function HandoffModal({
             client that maps "Skip permission prompts", and disabled with that reason otherwise. */}
         {apiTarget && (
           <div className={styles.section}>
-            <span className={styles.label}>Permissions //</span>
+            <span className={styles.label}>{t("terminal.handoff.permissionsLabel")}</span>
             <label
               className={`${styles.optRow} ${bypass ? styles.optRowOn : ""} ${
                 canBypass ? "" : styles.optRowOff
@@ -592,13 +595,13 @@ export function HandoffModal({
                 }
               />
               <span className={styles.optText}>
-                Skip permission prompts
+                {t("terminal.handoff.bypass")}
                 <span className={styles.optHint}>
                   {!canBypass
-                    ? `Not available for ${target}: it can't skip prompts yet. It runs guarded.`
+                    ? t("terminal.handoff.bypassUnavailable", { target })
                     : bypass
-                      ? "The agent runs tools without asking. The brief is sent once the session is ready."
-                      : "The agent asks before running tools."}
+                      ? t("terminal.handoff.bypassOn")
+                      : t("terminal.handoff.bypassOff")}
                 </span>
               </span>
             </label>
@@ -609,7 +612,7 @@ export function HandoffModal({
             has no further job. The copy states the commit-time promise and the row-menu
             recovery for a refusal, because the archive is best-effort. */}
         <div className={styles.section}>
-          <span className={styles.label}>After handoff //</span>
+          <span className={styles.label}>{t("terminal.handoff.afterLabel")}</span>
           <label
             className={`${styles.optRow} ${archiveSource ? styles.optRowOn : ""}`}
           >
@@ -621,15 +624,11 @@ export function HandoffModal({
               onChange={(e) => requestArchive(e.target.checked)}
             />
             <span className={styles.optText}>
-              Archive current session after handoff
+              {t("terminal.handoff.archive")}
               <span className={styles.optHint}>
                 {apiTarget
-                  ? "Archived once the new session has the brief. "
-                  : "Archived once the handoff is committed. "}
-                Its history is kept — you
-                can unarchive it later. If it can&apos;t be archived (a mission
-                owns it, or a background agent is running), it stays active —
-                archive it from the row menu.
+                  ? t("terminal.handoff.archiveHintApi")
+                  : t("terminal.handoff.archiveHint")}
               </span>
             </span>
           </label>
@@ -643,7 +642,7 @@ export function HandoffModal({
             Disabled while archiving (#1274): archive can MOVE the transcript, so the embedded
             locator would go stale. */}
         <div className={styles.section}>
-          <span className={styles.label}>Source reference //</span>
+          <span className={styles.label}>{t("terminal.handoff.srcRefLabel")}</span>
           <label
             className={`${styles.optRow} ${
               srcRef ? styles.optRowOn : ""
@@ -657,11 +656,11 @@ export function HandoffModal({
               onChange={(e) => requestSwitch({ srcRef: e.target.checked })}
             />
             <span className={styles.optText}>
-              Reference the source session
+              {t("terminal.handoff.srcRef")}
               <span className={styles.optHint}>
                 {archiveSource
-                  ? "Not available while archiving — the archived transcript may move, so the reference would go stale. Uncheck archive to use it."
-                  : "Adds where the transcript lives so the new agent can read the full history. Uses extra tokens."}
+                  ? t("terminal.handoff.srcRefArchiving")
+                  : t("terminal.handoff.srcRefHint")}
               </span>
             </span>
           </label>
@@ -669,12 +668,12 @@ export function HandoffModal({
 
         <div className={styles.section}>
           <div className={styles.previewHead}>
-            <span className={styles.label}>Seed preview // editable</span>
+            <span className={styles.label}>{t("terminal.handoff.previewLabel")}</span>
             {prep && (
               <span
                 className={`${styles.previewMeta} ${overCap ? styles.previewOver : ""}`}
               >
-                {prep.turns} TURNS · {kb(seedBytes)} / {kb(cap)} KB
+                {t("terminal.handoff.previewMeta", { turns: prep.turns, size: kb(seedBytes), cap: kb(cap) })}
               </span>
             )}
           </div>
@@ -690,21 +689,21 @@ export function HandoffModal({
                 setEditState({ for: editKey, text: e.target.value })
               }
               disabled={frozen}
-              aria-label="Handoff seed preview"
+              aria-label={t("terminal.handoff.preview")}
               spellCheck={false}
             />
           ) : preparing ? (
             <p className={styles.muted} role="status">
               {mode === "ai"
-                ? "Summarizing this session…"
-                : "Building the handoff seed…"}
+                ? t("terminal.handoff.summarizing")
+                : t("terminal.handoff.building")}
             </p>
           ) : (
-            !shownError && <p className={styles.muted}>No preview yet.</p>
+            !shownError && <p className={styles.muted}>{t("terminal.handoff.noPreview")}</p>
           )}
           {preparing && (prep || edited !== null) && (
             <p className={styles.muted} role="status">
-              Preparing a fresh handoff…
+              {t("terminal.handoff.preparingFresh")}
             </p>
           )}
           {prep?.notice && (
@@ -716,26 +715,25 @@ export function HandoffModal({
               surfaces its own error instead of this reassuring line (#703 review follow-up). */}
           {renewalNotice && !shownError && (
             <p className={styles.notice} role="status">
-              {renewalNotice}
+              {said(t, renewalNotice)}
             </p>
           )}
           {overCap && (
             <p className={styles.error} role="alert">
-              This brief is {kb(seedBytes)} KB — over the {kb(cap)} KB limit the
-              target accepts. Trim it to hand off.
+              {t("terminal.handoff.overCap", { size: kb(seedBytes), cap: kb(cap) })}
             </p>
           )}
         </div>
 
         {apiAttempt && !shownError && !committing && (
           <p className={styles.hint} role="status">
-            This handoff is committed: Hand off again retries the same one.
+            {t("terminal.handoff.committed")}
           </p>
         )}
 
         {shownError && (
           <p className={styles.error} role="alert">
-            {shownError}
+            {said(t, shownError)}
             {/* Leaving a sent API commit is explicit (#2141): a fresh handle, a fresh session. */}
             {apiAttempt && !committing && (
               <button
@@ -747,7 +745,7 @@ export function HandoffModal({
                   setNonce((n) => n + 1);
                 }}
               >
-                New handoff
+                {t("terminal.handoff.new")}
               </button>
             )}
             {/* A prepare failure (including a failed renewal) can be retried in place —
@@ -758,7 +756,7 @@ export function HandoffModal({
                 className={styles.retry}
                 onClick={retryPrepare}
               >
-                Retry
+                {t("terminal.handoff.retry")}
               </button>
             )}
           </p>
@@ -769,10 +767,10 @@ export function HandoffModal({
             className={styles.confirm}
             role="alertdialog"
             aria-modal="true"
-            aria-label="Discard your edits?"
+            aria-label={t("terminal.handoff.discardTitle")}
           >
             <span>
-              Switching rebuilds the seed and discards your edited brief.
+              {t("terminal.handoff.discardBody")}
             </span>
             <div className={styles.confirmBtns}>
               <button
@@ -782,7 +780,7 @@ export function HandoffModal({
                 onClick={() => setPendingSwitch(null)}
                 disabled={committing}
               >
-                Keep editing
+                {t("terminal.handoff.keepEditing")}
               </button>
               <button
                 type="button"
@@ -790,7 +788,7 @@ export function HandoffModal({
                 onClick={applyPendingSwitch}
                 disabled={committing}
               >
-                Discard &amp; rebuild
+                {t("terminal.handoff.discard")}
               </button>
             </div>
           </div>
@@ -798,13 +796,10 @@ export function HandoffModal({
 
         <div className={styles.actions}>
           <span className={styles.foot}>
-            The seed is pasted into the new session as its first prompt — that
-            engine's model provider sees it.
+            {t("terminal.handoff.privacy")}
             {srcRef && (
               <span className={styles.privacyMore}>
-                Also sends the transcript's <b>location</b> — a local path that
-                can reveal your username and project name. No transcript
-                contents are included.
+                {rich(t("terminal.handoff.privacySrcRef"), [(s) => <b>{s}</b>])}
               </span>
             )}
           </span>
@@ -815,7 +810,7 @@ export function HandoffModal({
               onClick={dismiss}
               disabled={committing}
             >
-              Cancel
+              {t("terminal.handoff.cancel")}
             </button>
             <button
               type="button"
@@ -831,7 +826,7 @@ export function HandoffModal({
               }
             >
               <ArrowLeftRight size={13} aria-hidden="true" />
-              {committing ? "Handing off…" : "Hand off"}
+              {committing ? t("terminal.handoff.handingOff") : t("terminal.handoff.go")}
             </button>
           </div>
         </div>

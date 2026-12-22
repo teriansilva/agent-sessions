@@ -4,7 +4,7 @@
 import { X } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-import { isCustom, useBrand } from "../../app/brand";
+import { isCustom, STOCK_WORDMARK, useBrand } from "../../app/brand";
 import { useT } from "../../lib/i18n/useT";
 import styles from "../../routes/Onboarding.module.css";
 import { BrandMark } from "../brand/Brand";
@@ -63,7 +63,8 @@ export function Overlay({
               <span data-testid="onboarding-brand">{product.name.toUpperCase()}</span>
             ) : (
               <span>
-                BATTLE<b>LAB</b>
+                {STOCK_WORDMARK[0]}
+                <b>{STOCK_WORDMARK[1]}</b>
               </span>
             )}
           </span>

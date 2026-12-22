@@ -12,6 +12,7 @@ import {
 
 import type { Filters } from "../../hooks/useSessionsList";
 import { projectColor } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import {
   addsPick,
   parentLookup,
@@ -58,6 +59,7 @@ export function ScopeTags({
   filterUnavailable,
   onChange,
 }: Props) {
+  const t = useT();
   const sel = selectionOf(filters);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -121,7 +123,9 @@ export function ScopeTags({
   const chips: { id: string; node: ReactNode; label: string }[] = [];
   if (sel.unclustered) {
     const name = sel.projects[0] ? projectName(facets, sel.projects[0]) : "";
-    const label = name ? `${name} › Not clustered` : "Not clustered";
+    const label = name
+      ? t("sidebar.scopeTags.notClusteredIn", { name })
+      : t("sidebar.scopeTags.notClustered");
     chips.push({
       id: sel.projects[0] ?? "none",
       label,
@@ -130,7 +134,7 @@ export function ScopeTags({
           <span className={styles.bulletOpen} aria-hidden="true" />
           <span className={styles.chipText}>
             {name ? <span className={styles.parent}>{name} › </span> : null}
-            Not clustered
+            {t("sidebar.scopeTags.notClustered")}
           </span>
         </>
       ),
@@ -258,7 +262,7 @@ export function ScopeTags({
       onBlur={onWrapBlur}
     >
       <div className={styles.caption} id={captionId}>
-        Projects &amp; clusters
+        {t("sidebar.scopeTags.caption")}
       </div>
       <div
         className={styles.field}
@@ -278,7 +282,7 @@ export function ScopeTags({
             <button
               type="button"
               className={styles.x}
-              aria-label={`Remove ${c.label}`}
+              aria-label={t("sidebar.scopeTags.remove", { label: c.label })}
               onClick={() => remove(c.id)}
             >
               <X size={13} aria-hidden="true" />
@@ -289,9 +293,9 @@ export function ScopeTags({
           ref={inputRef}
           className={styles.input}
           type="text"
-          aria-label="Find a project or cluster"
+          aria-label={t("sidebar.scopeTags.find")}
           aria-controls={open ? treeId : undefined}
-          placeholder={chips.length ? "Add…" : "All projects"}
+          placeholder={chips.length ? t("sidebar.scopeTags.add") : t("sidebar.scopeTags.allProjects")}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -303,7 +307,7 @@ export function ScopeTags({
         <button
           type="button"
           className={styles.toggle}
-          aria-label="Projects and clusters"
+          aria-label={t("sidebar.scopeTags.toggle")}
           aria-expanded={open}
           aria-controls={open ? treeId : undefined}
           onClick={() => {
@@ -318,12 +322,12 @@ export function ScopeTags({
       </div>
       {filterUnavailable ? (
         <p className={styles.note} role="status">
-          The cluster filter could not be applied — clusters are unavailable.
+          {t("sidebar.scopeTags.filterUnavailable")}
         </p>
       ) : null}
       {/* Mounted only while open: closed, the filter is the one line above. */}
       {open ? (
-        <div id={treeId} className={styles.drop} role="group" aria-label="Projects and clusters">
+        <div id={treeId} className={styles.drop} role="group" aria-label={t("sidebar.scopeTags.toggle")}>
           <ProjectTree
             filters={filters}
             shown={shown}

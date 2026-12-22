@@ -37,6 +37,9 @@ import type { SessionDefault } from "../types/api";
 import { agentPath } from "./settingsTabs";
 import { owningProjectId } from "../lib/projectTree";
 import { shortCwd } from "../lib/format";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { useProjectPicker } from "../app/useProjectPicker";
 import { usePrefetchStructuredModels, useStructuredModels } from "../app/useStructuredModels";
 import { listAgeMinutes, structuredModelsStore } from "../lib/structuredModelsStore";
@@ -85,8 +88,8 @@ function isStaleDefault(record: unknown): boolean {
 }
 
 /** "12 min old" — how old a kept model list is (#1503). */
-function ageText(minutes: number): string {
-  return minutes < 1 ? "less than a minute old" : `${minutes} min old`;
+function ageText(minutes: number, t: ReturnType<typeof useT>): string {
+  return minutes < 1 ? t("newSession.form.ageUnderMinute") : t("newSession.form.ageMinutes", { minutes });
 }
 
 /** The page host (`/new`, #1648): today's behaviour. Back to the map as a window when the map
@@ -131,6 +134,7 @@ export function NewSessionForm({
   onLaunched: (outcome: LaunchOutcome) => void;
   onBusy?: (busy: boolean) => void;
 }) {
+  const t = useT();
   const config = useConfig();
   const navigate = useNavigate();
   const location = useLocation();
@@ -429,6 +433,10 @@ export function NewSessionForm({
     ? (projectModel ?? config?.agent_defaults?.session_defaults?.[engine])
     : undefined;
   const preset = resolveSessionDefault(savedDefault, apiList);
+  // The saved defaults as the hint names them: `model · effort`.
+  const savedSummary = savedDefault
+    ? `${savedDefault.model}${savedDefault.effort ? ` · ${savedDefault.effort}` : ""}`
+    : "";
   // A terminal agent's project model preselects only while the roster still offers it.
   const consolePreset =
     !isApi && projectModel && offeredModels(engine).some((m) => m.id === projectModel.model)
@@ -456,9 +464,8 @@ export function NewSessionForm({
     !(effortChoice?.engine === engine && effortChoice.model === model) &&
     !!projectModel?.effort &&
     effort === projectModel.effort;
-  const defaultsFrom = projectModel
-    ? `the ${selectedProject?.name ?? "project"} project’s defaults`
-    : `your ${engineLabel(engine)} defaults`;
+  // Where the saved defaults come from, said in the defaults hint below.
+  const defaultsProject = projectModel ? (selectedProject?.name ?? t("newSession.form.projectFallback")) : null;
   const changedFromDefaults =
     preset.model !== null &&
     (model !== preset.model || effort !== (presetEffort ?? "default"));
@@ -638,8 +645,8 @@ export function NewSessionForm({
       !awaitingRestoredSpecialist,
   );
 
-  const [startError, setStartError] = useState<string | null>(() =>
-    arrivedStale ? `${arrivedStale}. Check the agent above and press Start again.` : null,
+  const [startError, setStartError] = useState<Said | null>(() =>
+    arrivedStale ? keep("newSession.form.staleDefault", { reason: arrivedStale }) : null,
   );
   useEffect(() => {
     if (!arrivedStale) return;
@@ -696,7 +703,7 @@ export function NewSessionForm({
       noteExplicitPick();
       if (!mounted.current) return;
       const id = key.slice(key.indexOf(":") + 1);
-      openLaunched({ key, engine, id, title: "New session" });
+      openLaunched({ key, engine, id, title: t("newSession.form.newSessionTitle") });
       const owningId = owningProjectId(cwd, entities);
       if (projectSel && projectSel !== owningId) {
         api.setSessionProject(key, projectSel).catch(() => {});
@@ -704,7 +711,7 @@ export function NewSessionForm({
     } catch (e) {
       if (!mounted.current) return;
       setStartError(
-        e instanceof ApiError && e.message ? e.message : "Couldn’t start that conversation.",
+        e instanceof ApiError && e.message ? e.message : keep("newSession.form.chatFailed"),
       );
     } finally {
       chatStarting.current = false;
@@ -736,7 +743,7 @@ export function NewSessionForm({
       noteExplicitPick();
       if (!mounted.current) return;
       const id = key.slice(key.indexOf(":") + 1);
-      openLaunched({ key, engine, id, title: "New session" });
+      openLaunched({ key, engine, id, title: t("newSession.form.newSessionTitle") });
       const owningId = owningProjectId(cwd, entities);
       if (projectSel && projectSel !== owningId) {
         api.setSessionProject(key, projectSel).catch(() => {});
@@ -750,7 +757,7 @@ export function NewSessionForm({
       }
       if (!mounted.current) return;
       if (isSessionLimit(e)) {
-        setStartError(e instanceof Error ? e.message : "Session limit reached.");
+        setStartError(e instanceof Error ? e.message : keep("newSession.form.limitReached"));
         // Asks the form as it is THEN, not this attempt's closure: a Skip choice covers one create
         // and was just reset (below), and a retry must not spend it behind a guarded form.
         openSessionLimit(() => {
@@ -763,14 +770,14 @@ export function NewSessionForm({
       // without the operator seeing it.
       if (e instanceof ApiError && e.status === 409 && isStaleDefault(e.record)) {
         refreshAgents();
-        setStartError(`${e.message}. Check the agent above and press Start again.`);
+        setStartError(keep("newSession.form.staleDefault", { reason: e.message }));
         return;
       }
+      const reason = e instanceof ApiError && e.message ? e.message : keep("newSession.form.startFailed");
       setStartError(
-        (e instanceof ApiError && e.message ? e.message : "Couldn’t start that session.") +
-          (skip && !(e instanceof ApiError && e.status < 500)
-            ? " If it was created, it waits in your session list and runs only if you start it there."
-            : ""),
+        skip && !(e instanceof ApiError && e.status < 500)
+          ? keep("newSession.form.startFailedThenSkip", { reason, skip: keep("newSession.form.startFailedSkip") })
+          : reason,
       );
     } finally {
       chatStarting.current = false;
@@ -796,11 +803,11 @@ export function NewSessionForm({
   useEffect(() => {
     latestStart.current = startStructured;
   });
-  const staleWords = (fam: NonNullable<ReturnType<typeof familyOf>>) => {
+  const staleWords = (fam: NonNullable<ReturnType<typeof familyOf>>): Said => {
     const now = fam.interactive_default.engine;
     return now
-      ? `The default for ${fam.family} changed to ${engineLabel(now)} since this was shown — nothing was started. Check the agent above and press Start again.`
-      : `The default for ${fam.family} changed and none of its clients can start now — nothing was started.`;
+      ? keep("newSession.form.defaultMoved", { family: fam.family, agent: engineLabel(now) })
+      : keep("newSession.form.defaultGone", { family: fam.family });
   };
   // A terminal launch opens its session page BEFORE the socket is admitted, so an automatic default
   // is confirmed against the server's CURRENT family decision first (#1728): if it moved, the form
@@ -866,7 +873,7 @@ export function NewSessionForm({
     // a full workspace falls back to the ordinary full-screen launch rather than losing it. On the
     // page it does NOT consult `mapReady` (this form replaced the map, so that is already false);
     // in the map's modal it does, since the map is right there (#1648, `openLaunched`).
-    openLaunched({ key: `${engine}:${id}`, engine, id, title: "New session" }, fresh);
+    openLaunched({ key: `${engine}:${id}`, engine, id, title: t("newSession.form.newSessionTitle") }, fresh);
     // Stamp the project only when it's an explicit choice folder-resolution wouldn't already
     // produce (#361): a redundant owning entity isn't stamped; "" never stamps.
     const owningId = owningProjectId(cwd, entities);
@@ -901,10 +908,10 @@ export function NewSessionForm({
     runtimeOf(engine) === "chat"
       ? ""
       : isApi && !apiCanBypass
-        ? "asks before each request"
+        ? t("newSession.form.asks")
         : bypass
-          ? "skips permission prompts"
-          : "asks before each request";
+          ? t("newSession.form.skips")
+          : t("newSession.form.asks");
 
   return (
     <div className={styles.landing}>
@@ -925,7 +932,7 @@ export function NewSessionForm({
               </div>
               <p className={styles.tagline}>Command &amp; Code</p>
             </div>
-            <h1>Start a new session</h1>
+            <h1>{t("newSession.form.heading")}</h1>
           </>
         )}
 
@@ -936,17 +943,17 @@ export function NewSessionForm({
         {specialistChoices.length > 0 && (
           <section className={styles.section} aria-labelledby="new-session-specialist-head">
             <h2 id="new-session-specialist-head" className={styles.sectionHead}>
-              Start from a specialist
+              {t("newSession.form.specialistHead")}
             </h2>
             <label className={styles.field}>
-              <span>Specialist</span>
+              <span>{t("newSession.form.specialist")}</span>
               <select
-                aria-label="Specialist"
+                aria-label={t("newSession.form.specialist")}
                 data-testid="new-session-specialist"
                 value={specialist?.id ?? ""}
                 onChange={(e) => chooseSpecialist(e.target.value)}
               >
-                <option value="">None — a plain session</option>
+                <option value="">{t("newSession.form.specialistNone")}</option>
                 {specialistChoices.map((o) => (
                   <option key={o.id} value={o.id} disabled={o.blocked !== null}>
                     {o.text}
@@ -963,14 +970,13 @@ export function NewSessionForm({
         )}
         {restoredSpecialistLost && (
           <p className={styles.hint} role="status" data-testid="new-session-specialist-dropped">
-            The specialist you chose can’t start as it was (it changed or is full) — this is a plain
-            session unless you choose one again.
+            {t("newSession.form.specialistDropped")}
           </p>
         )}
         {(engines.length > 1 || unavailable.length > 0) && (
           <section className={styles.section} aria-labelledby="new-session-agent-head">
             <h2 id="new-session-agent-head" className={styles.sectionHead}>
-              Agent
+              {t("newSession.form.agentHead")}
             </h2>
             <AgentTiles
               engines={engines}
@@ -1008,8 +1014,13 @@ export function NewSessionForm({
             />
             {shownPick?.reason === "remembered_explicit" && (
               <p className={styles.hint} data-testid="new-session-remembered">
-                Remembered: you last chose <b>{engineLabel(shownPick.engine ?? "")}</b> for{" "}
-                {shownPick.family.family} on this device.{" "}
+                {rich(
+                  t("newSession.form.remembered", {
+                    agent: engineLabel(shownPick.engine ?? ""),
+                    family: shownPick.family.family,
+                  }),
+                  [(x) => <b>{x}</b>],
+                )}{" "}
                 <button
                   type="button"
                   className={styles.linkButton}
@@ -1017,16 +1028,24 @@ export function NewSessionForm({
                   onClick={() => forgetFamilyPick(shownPick.family.family)}
                 >
                   {engineInfo(shownPick.family.interactive_default.engine ?? "")?.runtime === "api"
-                    ? "Use API"
-                    : "Use the default"}
+                    ? t("newSession.form.useApi")
+                    : t("newSession.form.useDefault")}
                 </button>
               </p>
             )}
             {shownPick?.stale && (
               <p className={styles.hint} role="status" data-testid="new-session-remembered-stale">
-                Your last choice for {shownPick.family.family},{" "}
-                <b>{engineLabel(shownPick.stale.engine)}</b>, isn’t used: {shownPick.stale.why}.
-                {shownPick.engine ? ` Starting ${engineLabel(shownPick.engine)} instead.` : ""}
+                {rich(
+                  t("newSession.form.rememberedStale", {
+                    family: shownPick.family.family,
+                    agent: engineLabel(shownPick.stale.engine),
+                    why: shownPick.stale.why,
+                  }),
+                  [(x) => <b>{x}</b>],
+                )}
+                {shownPick.engine
+                  ? ` ${t("newSession.form.startingInstead", { agent: engineLabel(shownPick.engine) })}`
+                  : ""}
               </p>
             )}
           </section>
@@ -1034,7 +1053,7 @@ export function NewSessionForm({
         {/* The agent catalog, one tap away (#1739): the same Add-agent flow as Settings → Agents. */}
         <div className={styles.addAgentRow}>
           <Link className={`${button.ghost} ${styles.addAgent}`} to={setupPath()} data-testid="new-session-add-agent">
-            + Add agent
+            {t("newSession.form.addAgent")}
           </Link>
         </div>
 
@@ -1042,23 +1061,25 @@ export function NewSessionForm({
             its select, so what will be sent stays visible and `default` stays one click away. */}
         {isApi && apiList && apiList.status !== "ok" && (
           <p className={styles.hint} data-testid="new-session-model-api">
-            {`Models unavailable — ${apiList.reason ?? "the agent listed no models"}. Only default can start.`}
+            {t("newSession.form.modelsUnavailable", {
+              reason: apiList.reason ?? t("newSession.form.noModelsListed"),
+            })}
           </p>
         )}
         {models.length > 0 || model !== "default" ? (
           <label className={styles.field}>
             <span>
-              Model
+              {t("newSession.form.model")}
               {modelFromProject && <ProjectBadge />}
               {/* The server is refreshing the list behind this one (#1503): said, never waited on. */}
               {refreshing && (
                 <span className={styles.fieldStatus} data-testid="new-session-model-refreshing">
-                  refreshing…
+                  {t("newSession.form.refreshing")}
                 </span>
               )}
             </span>
             <select
-              aria-label="Model"
+              aria-label={t("newSession.form.model")}
               data-testid="new-session-model"
               value={model}
               onChange={(e) => {
@@ -1066,7 +1087,7 @@ export function NewSessionForm({
                 setModelChoice({ engine, model: e.target.value });
               }}
             >
-              <option value="default">default</option>
+              <option value="default">{t("newSession.form.modelDefault")}</option>
               {models.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.text}
@@ -1076,7 +1097,8 @@ export function NewSessionForm({
                   what will be sent — and refused, rather than silently becoming `default`. */}
               {model !== "default" && !models.some((m) => m.id === model) && (
                 <option value={model}>
-                  {model} {isApi && apiList === null ? "(checking…)" : "(no longer offered)"}
+                  {model}{" "}
+                  {isApi && apiList === null ? t("newSession.form.checking") : t("newSession.form.noLongerOffered")}
                 </option>
               )}
             </select>
@@ -1084,12 +1106,12 @@ export function NewSessionForm({
         ) : isApi ? (
           apiList === null ? (
             <p className={styles.hint} data-testid="new-session-model-loading">
-              Model: asking the agent which models it offers…
+              {t("newSession.form.modelAsking")}
             </p>
           ) : null
         ) : modelSelect?.configured_elsewhere && engineInfo(engine)?.runtime !== "chat" ? (
           <p className={styles.hint} data-testid="new-session-model-elsewhere">
-            Model: set in {engineName(engine)}’s own configuration.
+            {t("newSession.form.modelElsewhere", { agent: engineName(engine) })}
           </p>
         ) : null}
 
@@ -1098,7 +1120,7 @@ export function NewSessionForm({
           // the select stays, so `default` (which needs no list) is one pick away, and any pick
           // ends the wait (#1503 PR review).
           <p className={styles.hint} data-testid="new-session-model-checking">
-            Checking your saved model <code>{model}</code>… or pick one to start now.
+            {rich(t("newSession.form.checkingSaved", { model }), [(x) => <code>{x}</code>])}
           </p>
         )}
         {refreshFailed && (
@@ -1108,17 +1130,17 @@ export function NewSessionForm({
             data-testid="new-session-model-refresh-failed"
           >
             <span className={styles.led} aria-hidden="true" />
-            Couldn’t refresh the list — showing the last one ({ageText(listAgeMinutes(apiModels))}).
+            {t("newSession.form.refreshFailed", { age: ageText(listAgeMinutes(apiModels), t) })}
           </p>
         )}
         {isApi && (levels.length > 0 || effort !== "default") && (
           <label className={styles.field}>
             <span>
-              Reasoning effort
+              {t("newSession.form.effort")}
               {effortFromProject && <ProjectBadge />}
             </span>
             <select
-              aria-label="Reasoning effort"
+              aria-label={t("newSession.form.effort")}
               data-testid="new-session-effort"
               value={effort}
               onChange={(e) => {
@@ -1126,7 +1148,7 @@ export function NewSessionForm({
                 setEffortChoice({ engine, model, effort: e.target.value });
               }}
             >
-              <option value="default">model’s default</option>
+              <option value="default">{t("newSession.form.effortDefault")}</option>
               {levels.map((l) => (
                 <option key={l} value={l}>
                   {l}
@@ -1134,7 +1156,8 @@ export function NewSessionForm({
               ))}
               {effort !== "default" && !levels.includes(effort) && (
                 <option value={effort}>
-                  {effort} {apiList === null ? "(checking…)" : "(no longer offered)"}
+                  {effort}{" "}
+                  {apiList === null ? t("newSession.form.checking") : t("newSession.form.noLongerOffered")}
                 </option>
               )}
             </select>
@@ -1142,17 +1165,28 @@ export function NewSessionForm({
         )}
         {isApi && savedDefault && (
           <p className={`${styles.hint} ${styles.defaultsHint}`} data-testid="new-session-defaults">
-            {preset.modelStale
-              ? `Your default model ${preset.modelStale} is no longer offered — starting with ${engineLabel(apiSource || engine)}’s default. `
-              : preset.unverified
-                ? `Your default model couldn’t be checked, so only default can start. `
-                : preset.effortStale
-                  ? `Your default effort ${preset.effortStale} is no longer offered for ${model}. `
-                  : changedFromDefaults
-                    ? `Changed for this session — ${projectModel ? "the project’s" : "your"} defaults are ${savedDefault.model}${savedDefault.effort ? ` · ${savedDefault.effort}` : ""}. `
-                    : preset.pending
-                      ? `From ${defaultsFrom}. `
-                      : `From ${defaultsFrom}; change them here for this session only. `}
+            {`${
+              preset.modelStale
+                ? t("newSession.form.modelStale", {
+                    model: preset.modelStale,
+                    agent: engineLabel(apiSource || engine),
+                  })
+                : preset.unverified
+                  ? t("newSession.form.modelUnverified")
+                  : preset.effortStale
+                    ? t("newSession.form.effortStale", { effort: preset.effortStale, model })
+                    : changedFromDefaults
+                      ? projectModel
+                        ? t("newSession.form.changedProject", { defaults: savedSummary })
+                        : t("newSession.form.changedYours", { defaults: savedSummary })
+                      : defaultsProject !== null
+                        ? preset.pending
+                          ? t("newSession.form.fromProject", { project: defaultsProject })
+                          : t("newSession.form.fromProjectEdit", { project: defaultsProject })
+                        : preset.pending
+                          ? t("newSession.form.fromAgent", { agent: engineLabel(engine) })
+                          : t("newSession.form.fromAgentEdit", { agent: engineLabel(engine) })
+            } `}
             {changedFromDefaults ? (
               <button
                 type="button"
@@ -1163,11 +1197,11 @@ export function NewSessionForm({
                   setEffortChoice(null);
                 }}
               >
-                Reset to defaults
+                {t("newSession.form.resetDefaults")}
               </button>
             ) : (
               <Link to={projectModel ? (selectedProject ? projectPath(selectedProject.id, "defaults") : PROJECTS_PATH) : agentPath(engine)}>
-                Edit defaults
+                {t("newSession.form.editDefaults")}
               </Link>
             )}
           </p>
@@ -1185,7 +1219,7 @@ export function NewSessionForm({
             summary names the one this session resolves to (#1458). */}
         <section className={styles.section} aria-labelledby="new-session-project-head">
           <h2 id="new-session-project-head" className={styles.sectionHead}>
-            Project
+            {t("newSession.form.projectHead")}
           </h2>
           <ProjectList
             projects={picker.projects}
@@ -1206,13 +1240,17 @@ export function NewSessionForm({
           {/* What the project's sessions start with (#1508) — the fields it fills are badged. */}
           {selectedProject && Object.keys(projectDefaults).length > 0 && (
             <p className={styles.hint} data-testid="new-session-project-defaults">
-              <b>{selectedProject.name}</b> starts as{" "}
-              {describeLaunchDefaults(projectDefaults, {
-                engine: globalEngine,
-                bypass: config?.agent_defaults?.bypass ?? true,
-              })}
-              .{" "}
-              <Link to={projectPath(selectedProject.id, "defaults")}>Edit project defaults</Link>
+              {rich(
+                t("newSession.form.projectDefaults", {
+                  project: selectedProject.name,
+                  defaults: describeLaunchDefaults(projectDefaults, {
+                    engine: globalEngine,
+                    bypass: config?.agent_defaults?.bypass ?? true,
+                  }),
+                }),
+                [(x) => <b>{x}</b>],
+              )}{" "}
+              <Link to={projectPath(selectedProject.id, "defaults")}>{t("newSession.form.editProjectDefaults")}</Link>
             </p>
           )}
         </section>
@@ -1228,48 +1266,47 @@ export function NewSessionForm({
             onChange={(e) => setBypass(e.target.checked)}
           />
           <span>
-            Skip permission prompts
+            {t("newSession.form.skipPrompts")}
             {bypassFromProject && <ProjectBadge />}
           </span>
         </label>
         )}
         {isApi && apiCanBypass && bypass && (
           <p className={styles.hint} data-testid="api-bypass-warning">
-            {engineLabel(apiSource)} won’t ask before running commands or editing files, and
-            runs without its sandbox. Fixed for this session.
+            {t("newSession.form.bypassWarning", { agent: engineLabel(apiSource) })}
           </p>
         )}
         {isApi && recovered?.engine === engine && isStoredAttempt(recovered) && (
           <div className={styles.recovery} role="status" data-testid="api-recovered-create">
-            <p>A previous {engineLabel(recovered.engine)} session is saved. Open it to check its status.</p>
+            <p>{t("newSession.form.recovered", { agent: engineLabel(recovered.engine) })}</p>
             <div className={styles.recoveryActions}>
               <Link
                 to={`/s/${recovered.engine}/${recovered.id}`}
                 onClick={forgetRecovered}
                 data-during-create=""
               >
-                Open previous session
+                {t("newSession.form.openPrevious")}
               </Link>
               <button
                 type="button"
                 disabled={startingChat}
                 onClick={forgetRecovered}
               >
-                Dismiss reminder
+                {t("newSession.form.dismiss")}
               </button>
             </div>
-            <p>Dismissing keeps it in your session list.</p>
+            <p>{t("newSession.form.dismissNote")}</p>
           </div>
         )}
         </div>
         </div>
 
         <p className={styles.hint}>
-          …or open an existing session from the list.
+          {t("newSession.form.orOpen")}
         </p>
         {startError && (
           <p className={styles.startError} role="alert" data-testid="start-error">
-            {startError}
+            {said(t, startError)}
           </p>
         )}
         </div>
@@ -1277,38 +1314,47 @@ export function NewSessionForm({
         <div className={styles.startBar}>
           <p className={styles.summary} data-testid="new-session-summary" data-cwd={cwd}>
             {checkingSaved ? (
-              "Checking your saved model…"
+              t("newSession.form.summaryCheckingSaved")
             ) : awaitingProjects ? (
-              "Checking projects…"
+              t("newSession.form.summaryCheckingProjects")
             ) : awaitingConfig ? (
-              "Loading your settings…"
+              t("newSession.form.summaryLoadingSettings")
             ) : unconfirmedChoice ? (
-              "Couldn’t confirm the project you chose — pick it again once your projects load, or choose another."
+              t("newSession.form.summaryUnconfirmed")
             ) : engine && cwd ? (
               <>
-                Start <b>{engineLabel(engine)}</b> in <code>{shortCwd(cwd)}</code>
+                {rich(t("newSession.form.summaryStart", { agent: engineLabel(engine), folder: shortCwd(cwd) }), [
+                  (x) => <b>{x}</b>,
+                  (x) => <code>{x}</code>,
+                ])}
                 <br />
                 {[
-                  selectedProject ? `project ${selectedProject.name}` : "no project",
-                  usingGlobalDefault ? "using your global default folder" : "",
+                  selectedProject
+                    ? t("newSession.form.summaryProject", { project: selectedProject.name })
+                    : t("newSession.form.summaryNoProject"),
+                  usingGlobalDefault ? t("newSession.form.summaryGlobalFolder") : "",
                   permissionNote,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
               </>
             ) : selectedProject ? (
-              <>
-                “{selectedProject.name}” has no default folder — set one in{" "}
-                <Link to={projectPath(selectedProject.id)}>HQ → Projects</Link>
-                {inModal && <span className={styles.leavesMap}> ↗ leaves the map</span>}.
-              </>
+              rich(
+                inModal
+                  ? t("newSession.form.noFolderMap", { project: selectedProject.name })
+                  : t("newSession.form.noFolder", { project: selectedProject.name }),
+                [
+                  (x) => <Link to={projectPath(selectedProject.id)}>{x}</Link>,
+                  (x) => <span className={styles.leavesMap}>{x}</span>,
+                ],
+              )
             ) : (
-              "Pick a project to start in."
+              t("newSession.form.pickProject")
             )}
           </p>
           {mapFull && (
             <p className={styles.mapFull} role="status" data-testid="new-session-map-full">
-              <b>The map is full.</b> Close a window to start here, or start it full screen.
+              {rich(t("newSession.form.mapFull"), [(x) => <b>{x}</b>])}
             </p>
           )}
           <button
@@ -1318,7 +1364,11 @@ export function NewSessionForm({
             onClick={start}
             aria-keyshortcuts="Control+Enter Meta+Enter"
           >
-            {startingChat ? "Starting…" : mapFull ? "Start full screen" : "Start session"}
+            {startingChat
+              ? t("newSession.form.starting")
+              : mapFull
+                ? t("newSession.form.startFullScreen")
+                : t("newSession.form.startSession")}
           </button>
         </div>
       </div>
@@ -1328,9 +1378,10 @@ export function NewSessionForm({
 
 /** Marks a field the selected project's session defaults filled (#1508). */
 function ProjectBadge() {
+  const t = useT();
   return (
     <span className={styles.projectBadge} data-testid="project-badge">
-      project
+      {t("newSession.form.projectBadge")}
     </span>
   );
 }

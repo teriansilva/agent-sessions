@@ -4,6 +4,9 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
 import { engineName, relTime } from "../../lib/format";
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { listenSessionLimit } from "../../lib/sessionLimit";
 import { settingsPath } from "../../routes/settingsTabs";
 import type { RunningSessionRow, SessionCapacity } from "../../types/resources";
@@ -20,6 +23,7 @@ export function SessionLimitDialog({
   onClose: () => void;
   onRetry: (() => void) | null;
 }) {
+  const t = useT();
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   // What opened it: read on the first render, before `#root` goes inert and takes focus away.
@@ -35,7 +39,7 @@ export function SessionLimitDialog({
   const [failed, setFailed] = useState(false);
   const [archiving, setArchiving] = useState<string | null>(null);
   const [archived, setArchived] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
 
   const [reload, setReload] = useState(0);
   const load = useCallback(() => setReload((n) => n + 1), []);
@@ -63,7 +67,7 @@ export function SessionLimitDialog({
       setArchived(row.title);
       load();
     } catch (e) {
-      setError(e instanceof Error && e.message ? e.message : "That session couldn't be archived.");
+      setError(e instanceof Error && e.message ? e.message : keep("sessions.limit.archiveFailed"));
     } finally {
       setArchiving(null);
     }
@@ -93,13 +97,13 @@ export function SessionLimitDialog({
       >
         <div className={dlg.head}>
           <span id={titleId} className={dlg.tag}>
-            {free ? "Slot free" : "Session limit reached"}
+            {free ? t("sessions.limit.slotFree") : t("sessions.limit.reached")}
           </span>
           <button
             type="button"
             className={dlg.close}
             onClick={onClose}
-            aria-label="Close session limit dialog"
+            aria-label={t("sessions.limit.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
@@ -107,43 +111,38 @@ export function SessionLimitDialog({
         <div className={styles.body}>
           {running !== null && limit !== null && (
             <p className={styles.count} data-testid="session-limit-count">
-              {running} <em>of {limit} running</em>
+              {rich(t("sessions.limit.count", { running, limit }), [(s) => <em>{s}</em>])}
             </p>
           )}
           {unreadable ? (
             <p className={styles.copy} role="alert">
-              Couldn't read the running sessions. Nothing was started. Reload, or raise the limit.
+              {t("sessions.limit.unreadable")}
             </p>
           ) : free ? (
             <p className={styles.copy} role="status">
-              {archived ? `“${archived}” is archived and its history kept. ` : ""}
-              {onRetry ? "You can start this now." : "You can start a session now."}
+              {archived ? `${t("sessions.limit.archived", { title: archived })} ` : ""}
+              {onRetry ? t("sessions.limit.startThis") : t("sessions.limit.startSession")}
             </p>
           ) : rows.length === 0 && data !== null ? (
             <p className={styles.copy}>
-              None of the running sessions can be listed here. A session has no row until its first
-              turn, and some may sit outside this list's folders. End one from its own page, or
-              raise the limit.
+              {t("sessions.limit.noneListed")}
             </p>
           ) : !canArchive && data !== null ? (
             <p className={styles.copy}>
-              Every running session here belongs to a mission, so none can be archived from here.
-              Finish or stop the mission, or raise the limit.
+              {t("sessions.limit.allMission")}
             </p>
           ) : over && data?.source === "recommended" ? (
             <p className={styles.copy}>
-              This limit was set from what this machine is recommended. Nothing was stopped. Raise
-              it if this machine can carry more, or archive {toFree} sessions to start another.
+              {t("sessions.limit.recommended", { toFree })}
             </p>
           ) : (
             <p className={styles.copy}>
-              Nothing was started. Archive a session to free a slot; its history is kept and you can
-              restore it later. Or raise the limit.
+              {t("sessions.limit.archiveOne")}
             </p>
           )}
           {error && (
             <p className={styles.copy} role="alert">
-              {error}
+              {said(t, error)}
             </p>
           )}
           {rows.length > 0 && (
@@ -151,15 +150,15 @@ export function SessionLimitDialog({
               {rows.map((row) => (
                 <li key={row.id} className={styles.row}>
                   <div className={styles.what}>
-                    <b>{row.title || "Untitled session"}</b>
+                    <b>{row.title || t("sessions.limit.untitled")}</b>
                     <span>
                       {/* The time first: on a phone the line truncates, and it's what decides. */}
-                      {row.working ? "working" : `active ${relTime(row.last_mtime)}`} ·{" "}
+                      {row.working ? t("sessions.limit.working") : t("sessions.limit.active", { when: relTime(row.last_mtime) })} ·{" "}
                       {engineName(row.engine)} · {row.project}
                     </span>
                   </div>
                   {row.mission ? (
-                    <span className={styles.held}>Held by mission</span>
+                    <span className={styles.held}>{t("sessions.limit.held")}</span>
                   ) : (
                     <button
                       type="button"
@@ -167,7 +166,7 @@ export function SessionLimitDialog({
                       disabled={archiving !== null}
                       onClick={() => void archive(row)}
                     >
-                      {archiving === row.id ? "Archiving…" : "Archive"}
+                      {archiving === row.id ? t("sessions.limit.archiving") : t("sessions.limit.archive")}
                     </button>
                   )}
                 </li>
@@ -176,8 +175,7 @@ export function SessionLimitDialog({
           )}
           {data !== null && data.others > 0 && (
             <p className={styles.more} data-testid="session-limit-others">
-              {data.others} more {data.others === 1 ? "isn't" : "aren't"} listed here: just started,
-              outside this list's folders, or not answering. They count as running.
+              {t("sessions.limit.others", { count: data.others, n: String(data.others) })}
             </p>
           )}
           <div className={styles.actions}>
@@ -186,12 +184,12 @@ export function SessionLimitDialog({
               to={settingsPath("resources")}
               onClick={onClose}
             >
-              Raise the limit
+              {t("sessions.limit.raise")}
             </Link>
             <span className={styles.grow} />
             {unreadable ? (
               <button type="button" className={styles.primary} onClick={load}>
-                Reload
+                {t("sessions.limit.reload")}
               </button>
             ) : onRetry ? (
               <button
@@ -203,11 +201,11 @@ export function SessionLimitDialog({
                   onRetry();
                 }}
               >
-                Try again
+                {t("sessions.limit.tryAgain")}
               </button>
             ) : (
               <button type="button" className={free ? styles.primary : styles.secondary} onClick={onClose}>
-                Close
+                {t("sessions.limit.closeButton")}
               </button>
             )}
           </div>

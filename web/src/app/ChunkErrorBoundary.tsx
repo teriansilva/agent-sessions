@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from "react";
 
+import { t } from "../lib/i18n/runtime";
 import s from "./ShellStates.module.css";
 
 /** Catches the second-failure case from `lazyWithReload` (and any non-chunk render error from
@@ -19,9 +20,9 @@ export class ChunkErrorBoundary extends Component<
         this.props.fallback ?? (
           <div className={s.state}>
             <div className={s.failed} role="alert">
-              We couldn’t load this part of the app.
+              {t("app.chunkError.message")}
               <button type="button" className={s.reload} onClick={() => window.location.reload()}>
-                Reload
+                {t("app.chunkError.reload")}
               </button>
             </div>
           </div>

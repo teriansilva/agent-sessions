@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import menu from "../files/filePanel.module.css";
 import { MenuPopover } from "../sidebar/RowMenu";
+import { useT } from "../../lib/i18n/useT";
 import { foldSelection } from "./headActionsFold";
 
 export interface HeadAction {
@@ -168,6 +169,7 @@ export interface HeadActionsProps {
  *  without a single extra render. The chips that fit stay chips; the rest are reachable only
  *  through that one menu, which is the point: a window never shows two menus. */
 export function HeadActions({ actions, className, btnClassName, labelClassName, collapsed = false, reservePx, reserveRef, foldInto = "self", overflowRef, allRef, barRef, merged }: HeadActionsProps) {
+  const t = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -196,8 +198,10 @@ export function HeadActions({ actions, className, btnClassName, labelClassName, 
 
   // A stable identity for "which actions are these". `actions` is rebuilt every render, so keying
   // anything on the array itself re-runs on every commit and re-measures against a target that is
-  // still moving — the head visibly thrashes.
-  const sig = actions.map((a) => a.id).join(",");
+  // still moving — the head visibly thrashes. The labels are part of it: a chip's width is its
+  // label's, and a language switch (#2614) changes every label at once, so the widths cached in
+  // the old language must be measured again from the full set.
+  const sig = actions.map((a) => `${a.id}\u0000${a.label}`).join("\u0001");
 
   // Derived-state reconciliation during render (not an effect): when the action set changes, show
   // them all and re-measure from scratch. setState-during-render is React's documented way to
@@ -508,14 +512,14 @@ export function HeadActions({ actions, className, btnClassName, labelClassName, 
             className={btnClassName}
             aria-haspopup="menu"
             aria-expanded={merged ? merged.expanded : open}
-            aria-label={collapsed ? "Actions for this session" : "More session actions"}
-            title={collapsed ? "Actions for this session" : "More session actions"}
+            aria-label={collapsed ? t("terminal.headActions.menuCollapsed") : t("terminal.headActions.more")}
+            title={collapsed ? t("terminal.headActions.menuCollapsed") : t("terminal.headActions.more")}
             onClick={(e) => (merged ? merged.toggle(e.currentTarget) : setOpen((o) => !o))}
             data-testid={collapsed ? "head-actions-menu" : undefined}
             data-head-more=""
             data-head-more-merged={merged ? "" : undefined}
           >
-            {collapsed ? <span>Actions</span> : null}
+            {collapsed ? <span>{t("terminal.headActions.actions")}</span> : null}
             <MoreHorizontal size={13} aria-hidden="true" />
           </button>
           {open &&
@@ -525,7 +529,7 @@ export function HeadActions({ actions, className, btnClassName, labelClassName, 
                 ref={menuRef}
                 className={menu.headMenu}
                 role="menu"
-                aria-label={collapsed ? "Actions for this session" : "More session actions"}
+                aria-label={collapsed ? t("terminal.headActions.menuCollapsed") : t("terminal.headActions.more")}
                 style={{ top: pos.top, right: pos.right, maxHeight: pos.maxHeight }}
               >
                 {overflow.map((a, i) =>

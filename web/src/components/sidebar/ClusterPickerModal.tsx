@@ -4,6 +4,8 @@ import { createPortal } from "react-dom";
 import { api, ApiError } from "../../lib/api";
 import { announceClustersChanged } from "../../lib/clusterEvents";
 import { CLUSTER_TITLE_MAX } from "../../lib/clusters";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { ClusterDetail } from "../../types/api";
 import dlg from "../HudDialog.module.css";
 import { useFocusContainment } from "../pulse/useModalDrawer";
@@ -52,11 +54,13 @@ export function ClusterPickerModal({
   error,
   returnFocusTo,
 }: Props) {
+  const t = useT();
   const [clusters, setClusters] = useState<ClusterDetail[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  /** Why the list could not be shown, said when rendered. */
+  const [loadError, setLoadError] = useState<"unavailable" | "failed" | null>(null);
   const [draft, setDraft] = useState("");
   const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<Said | null>(null);
   /** The title of a cluster this dialog created, said once it exists. */
   const [created, setCreated] = useState<string | null>(null);
   const firstRef = useRef<HTMLButtonElement>(null);
@@ -69,10 +73,10 @@ export function ClusterPickerModal({
       .clusters(projectId)
       .then((r) => {
         if (!alive) return;
-        if (r.unreadable) setLoadError("Clusters are unavailable right now.");
+        if (r.unreadable) setLoadError("unavailable");
         else setClusters(r.clusters.filter((c) => c.id !== excludeId));
       })
-      .catch(() => alive && setLoadError("Couldn’t load clusters."));
+      .catch(() => alive && setLoadError("failed"));
     return () => {
       alive = false;
     };
@@ -112,7 +116,7 @@ export function ClusterPickerModal({
       announceClustersChanged();
       onPick({ id: made.id, title: made.title });
     } catch (e) {
-      setCreateError(e instanceof ApiError ? e.message : "That didn’t save.");
+      setCreateError(e instanceof ApiError ? e.message : keep("sidebar.picker.saveFailed"));
     } finally {
       setCreating(false);
     }
@@ -141,7 +145,7 @@ export function ClusterPickerModal({
             type="button"
             className={dlg.close}
             onClick={onCancel}
-            aria-label="Close cluster dialog"
+            aria-label={t("sidebar.picker.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
@@ -150,13 +154,15 @@ export function ClusterPickerModal({
           <span className={dlg.fromLabel}>{subjectLabel} //</span>
           <b className={dlg.fromTitle}>{subject}</b>
         </p>
-        <span className={dlg.label}>Cluster //</span>
+        <span className={dlg.label}>{t("sidebar.picker.cluster")}</span>
         {loadError ? (
           <p className={dlg.muted} role="alert">
-            {loadError}
+            {loadError === "unavailable"
+              ? t("sidebar.picker.unavailable")
+              : t("sidebar.picker.loadFailed")}
           </p>
         ) : clusters === null ? (
-          <p className={dlg.muted}>Loading clusters…</p>
+          <p className={dlg.muted}>{t("sidebar.picker.loading")}</p>
         ) : (
           <ul className={dlg.list}>
             {clusters.map((c, i) => (
@@ -172,7 +178,7 @@ export function ClusterPickerModal({
                   <span className={styles.bullet} aria-hidden="true" />
                   <span className={dlg.optName}>{c.title}</span>
                   <span className={styles.pickCount}>{c.count}</span>
-                  {currentId === c.id && <Check size={14} aria-label="current" />}
+                  {currentId === c.id && <Check size={14} aria-label={t("sidebar.picker.current")} />}
                 </button>
               </li>
             ))}
@@ -185,7 +191,7 @@ export function ClusterPickerModal({
                   onClick={onRelease}
                 >
                   <Undo2 size={14} aria-hidden="true" />
-                  <span className={dlg.optName}>Back to HQ’s choice</span>
+                  <span className={dlg.optName}>{t("sidebar.picker.release")}</span>
                 </button>
               </li>
             ) : null}
@@ -193,9 +199,7 @@ export function ClusterPickerModal({
         )}
         {clusters?.length === 0 && !loadError ? (
           <p className={dlg.help}>
-            {allowCreate
-              ? "This project has no clusters yet. Name one below."
-              : "This project has no other cluster."}
+            {allowCreate ? t("sidebar.picker.noneCreate") : t("sidebar.picker.noOther")}
           </p>
         ) : null}
         {allowCreate && clusters !== null ? (
@@ -207,7 +211,7 @@ export function ClusterPickerModal({
             }}
           >
             <label className={dlg.label} htmlFor="cluster-picker-new">
-              New cluster //
+              {t("sidebar.picker.newCluster")}
             </label>
             <div className={styles.createRow}>
               <input
@@ -215,7 +219,7 @@ export function ClusterPickerModal({
                 className={dlg.input}
                 value={draft}
                 maxLength={CLUSTER_TITLE_MAX}
-                placeholder="Topic"
+                placeholder={t("sidebar.picker.topic")}
                 disabled={locked}
                 onChange={(e) => setDraft(e.target.value)}
               />
@@ -224,24 +228,25 @@ export function ClusterPickerModal({
                 className={dlg.go}
                 disabled={locked || !draft.trim()}
               >
-                Create
+                {t("sidebar.picker.create")}
               </button>
             </div>
           </form>
         ) : null}
         {onRelease || allowCreate ? (
           <p className={dlg.help}>
-            A session you move stays where you put it. HQ keeps grouping the others.
+            {t("sidebar.picker.stays")}
           </p>
         ) : null}
         {created ? (
           <p className={dlg.help} role="status" data-testid="cluster-picker-created">
-            Created “{created}”.{error ? " Pick it above to try the move again." : ""}
+            {t("sidebar.picker.created", { title: created })}
+            {error ? ` ${t("sidebar.picker.retry")}` : ""}
           </p>
         ) : null}
         {error || createError ? (
           <p className={styles.err} role="alert">
-            {error || createError}
+            {error || said(t, createError)}
           </p>
         ) : null}
         <div className={dlg.actions}>
@@ -251,7 +256,7 @@ export function ClusterPickerModal({
             className={dlg.cancel}
             onClick={onCancel}
           >
-            Cancel
+            {t("sidebar.picker.cancel")}
           </button>
         </div>
       </div>

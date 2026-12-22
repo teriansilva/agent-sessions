@@ -1,7 +1,9 @@
 import { Bookmark, Copy, RotateCcw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useBrand } from "../../app/brand";
 import { relTime } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import type { SentMessage } from "../../lib/sentHistory";
 import { useInertBehind } from "../templates/useInertBehind";
 import styles from "./SentMessagesModal.module.css";
@@ -35,6 +37,8 @@ export function SentMessagesModal({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const closeRef = useRef<HTMLButtonElement>(null);
   // Per-row transient feedback for Copy — the clipboard can fail (insecure origin) and must say so.
   const [copied, setCopied] = useState<{ id: string; ok: boolean } | null>(
@@ -84,14 +88,14 @@ export function SentMessagesModal({
       >
         <div className={styles.head}>
           <span id={titleId} className={styles.tag}>
-            Sent messages · last {entries.length}
+            {t("terminal.sent.title", { count: entries.length })}
           </span>
           <button
             ref={closeRef}
             type="button"
             className={styles.close}
             onClick={onClose}
-            aria-label="Close sent messages"
+            aria-label={t("terminal.sent.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
@@ -109,27 +113,26 @@ export function SentMessagesModal({
                     // An API send whose answer was lost: it may well have been recorded.
                     <span
                       className={styles.badge}
-                      title="BattleLab never heard back about this send. Restoring it unchanged sends it again safely — the server recognises it and never runs it twice."
+                      title={t("terminal.sent.unknownHint", { product: brand.name })}
                     >
-                      Outcome unknown
+                      {t("terminal.sent.unknown")}
                     </span>
                   ) : (
                     <span
                       className={styles.badge}
-                      title="This send never reached the socket"
+                      title={t("terminal.sent.unconfirmedHint")}
                     >
-                      Unconfirmed
+                      {t("terminal.sent.unconfirmed")}
                     </span>
                   ))}
                 {e.session !== currentSession && (
-                  <span className={styles.other}>· other session</span>
+                  <span className={styles.other}>{t("terminal.sent.otherSession")}</span>
                 )}
               </div>
               <p className={styles.body}>{e.text}</p>
               {e.attachments.length > 0 && (
                 <p className={styles.attachments}>
-                  {e.attachments.length} attachment
-                  {e.attachments.length === 1 ? "" : "s"}
+                  {t("terminal.sent.attachments", { count: e.attachments.length, n: String(e.attachments.length) })}
                 </p>
               )}
               <div className={styles.acts}>
@@ -139,7 +142,7 @@ export function SentMessagesModal({
                   onClick={() => onRestore(e)}
                 >
                   <RotateCcw size={12} aria-hidden="true" />
-                  Restore
+                  {t("terminal.sent.restore")}
                 </button>
                 <button
                   type="button"
@@ -149,19 +152,19 @@ export function SentMessagesModal({
                   <Copy size={12} aria-hidden="true" />
                   {copied?.id === e.id
                     ? copied.ok
-                      ? "Copied"
-                      : "Copy failed"
-                    : "Copy"}
+                      ? t("terminal.sent.copied")
+                      : t("terminal.sent.copyFailed")
+                    : t("terminal.sent.copy")}
                 </button>
                 {onSaveAsTemplate && (
                   <button
                     type="button"
                     className={styles.act}
                     onClick={() => onSaveAsTemplate(e)}
-                    aria-label="Save as template"
+                    aria-label={t("terminal.sent.saveAsTemplate")}
                   >
                     <Bookmark size={12} aria-hidden="true" />
-                    Save as template
+                    {t("terminal.sent.saveAsTemplate")}
                   </button>
                 )}
               </div>
@@ -170,7 +173,7 @@ export function SentMessagesModal({
         </ul>
 
         <p className={styles.foot}>
-          Kept on this device · newest first · cleared on sign-out
+          {t("terminal.sent.foot")}
         </p>
       </div>
     </div>,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { assembleSpoken, isSpaceDelimitedLang, type SpokenSegment } from "../../lib/dictation";
+import { keep, type Said } from "../../lib/i18n/said";
 
 /** Push-to-talk dictation as a hook (#1332 Phase 3c), moved out of `Compose` so the terminal
  *  composer and the API session composer share ONE recognizer lifecycle — every hardening below
@@ -17,7 +18,8 @@ export type DictationOptions = {
   /** Write the full dictated text — the host's typing path (set, grow, mark dirty). */
   writeDraft: (text: string) => void;
   /** A transient note for the operator (the host clears it after a few seconds). */
-  note: (message: string) => void;
+  /** A notice for the composer, shown in the language active when it is shown. */
+  note: (message: Said) => void;
   /** Runs where a recognizer (re)anchors and where a release completes: Compose lands the path
    *  tokens it queued behind a dictation handoff here (#792). */
   onAnchor?: () => void;
@@ -78,23 +80,23 @@ export const DICTATION_FINALIZE_MS = 3_000;
  *  DOMException `name`s that getUserMedia rejects with to something actionable — and, crucially,
  *  the default arm echoes the raw code so an unmapped failure names itself instead of hiding behind
  *  a generic "microphone blocked" (the string that made the #659 header bug so hard to pin down). */
-const micErrorNote = (code: string): string => {
+const micErrorNote = (code: string): Said => {
   switch (code) {
     case "not-allowed":
     case "NotAllowedError":
     case "SecurityError":
-      return "mic blocked — allow microphone for this site in your browser settings";
+      return keep("terminal.dictation.blocked");
     case "service-not-allowed":
-      return "speech recognition unavailable on this device/browser";
+      return keep("terminal.dictation.unavailable");
     case "audio-capture":
     case "NotFoundError":
-      return "no microphone found";
+      return keep("terminal.dictation.noMic");
     case "network":
-      return "voice input needs a network connection";
+      return keep("terminal.dictation.network");
     case "language-not-supported":
-      return "dictation language not supported";
+      return keep("terminal.dictation.language");
     default:
-      return `voice input error: ${code}`;
+      return keep("terminal.dictation.error", { code });
   }
 };
 
@@ -282,7 +284,7 @@ export function useDictation(opts: DictationOptions, active: boolean) {
       // Silence is a normal way to stop (the user walked away); an engine that won't run is not —
       // say so rather than letting the chip wink out unexplained, which is how #736 was reported.
       if (engineDead) {
-        optsRef.current.note("dictation stopped — the speech engine kept dropping the session",);
+        optsRef.current.note(keep("terminal.dictation.engineDead"));
       }
       return;
     }

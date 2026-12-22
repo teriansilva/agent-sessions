@@ -1,5 +1,6 @@
 import type { RowMenuEntry } from "../sidebar/RowMenu";
 import type { HeadAction } from "../terminal/HeadActions";
+import { t } from "../../lib/i18n/runtime";
 
 /** The merged session menu's PANE half (#1109, shared in #2173): what a host that shows the
  *  session menu beside a mounted pane needs to build it. Two hosts, one rule: a map window's
@@ -47,7 +48,7 @@ export function paneMenuEntries(
     disabled: a.disabled,
     // A pressed pane toggle (Files, Properties) says so in the menu too (#1726); an item
     // that is off says why (#2173).
-    hint: a.active ? "Shown" : a.hint,
+    hint: a.active ? t("sessions.paneMenu.shown") : a.hint,
     data: { "data-head-menu-item": a.id },
     onSelect: () => a.run(opener),
   });

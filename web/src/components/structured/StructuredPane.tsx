@@ -44,6 +44,8 @@ import { CLOSE_ARCHIVED } from "../../lib/termCloseCodes";
 import { ArchivedStrip } from "../session/ArchivedStrip";
 import { useArchivedSession } from "../session/useArchivedSession";
 import { ApiError, api } from "../../lib/api";
+import { t as tr } from "../../lib/i18n/runtime";
+import { said } from "../../lib/i18n/said";
 import {
   filesFromData,
   imageFilesFromAsyncClipboard,
@@ -2287,7 +2289,8 @@ export function StructuredPane({
       readDraft: () => draft,
       writeDraft: setDraft,
       note: (message) => {
-        setDictNote(message);
+        // Dictation's notices are kept messages (#2614); this pane's own text is not in a catalog yet.
+        setDictNote(said(tr, message));
         window.setTimeout(() => setDictNote(""), 4000);
       },
       globalSpace: false,

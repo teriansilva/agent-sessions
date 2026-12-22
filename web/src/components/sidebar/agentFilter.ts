@@ -2,6 +2,7 @@
  *  Runs as. One choice is in force at a time; picking one clears the other three. An agent's
  *  menu value is its bare id, as it always was; the other groups' is `<kind>:<id>` (an agent id
  *  has no colon). The list's filter state keeps the four fields the server takes. */
+import { t } from "../../lib/i18n/runtime";
 import type { SessionRefFacet } from "../../types/api";
 
 type Kind = "engine" | "specialist" | "room" | "runtime";
@@ -45,7 +46,15 @@ export function agentPatch(value: string): Required<Picks> {
 }
 
 export const ANY_ROOM = "any";
-const RUNTIME_LABEL: Record<string, string> = { api: "API sessions", pty: "Terminal sessions" };
+/** Read in the active language when the menu is built. */
+const RUNTIME_LABEL: Record<string, string> = {
+  get api() {
+    return t("sidebar.agentFilter.runtimeApi");
+  },
+  get pty() {
+    return t("sidebar.agentFilter.runtimePty");
+  },
+};
 
 /** The groups worth offering. A group with fewer than two values is not a choice, so it is left
  *  out, except Room (one room is still "bots vs. everything else") and whatever is selected:
@@ -61,21 +70,26 @@ export function groupsOf(facets: Facets, picks: Picks): AgentGroup[] {
   };
   add(
     "engine",
-    "Agent",
+    t("sidebar.agentFilter.agent"),
     facets.engines.map((e) => ({ id: e, label: e })),
     2,
   );
   add(
     "specialist",
-    "Specialist",
+    t("sidebar.agentFilter.specialist"),
     (facets.specialists ?? []).map((s) => ({ id: s.id, label: s.title })),
     1,
   );
   const rooms = (facets.rooms ?? []).map((r) => ({ id: r.id, label: r.title }));
-  add("room", "Room", rooms.length ? [{ id: ANY_ROOM, label: "Any room" }, ...rooms] : [], 1);
+  add(
+    "room",
+    t("sidebar.agentFilter.room"),
+    rooms.length ? [{ id: ANY_ROOM, label: t("sidebar.agentFilter.anyRoom") }, ...rooms] : [],
+    1,
+  );
   add(
     "runtime",
-    "Runs as",
+    t("sidebar.agentFilter.runsAs"),
     Object.keys(facets.runtimes ?? {})
       .filter((r) => r in RUNTIME_LABEL)
       .sort()

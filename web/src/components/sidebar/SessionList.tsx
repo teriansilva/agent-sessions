@@ -29,6 +29,9 @@ import { searchRemoteShares } from "../../lib/federation";
 import { RemoteRows } from "../federation/RemoteRow";
 import { originChoice, scopePatch, useSessionsList } from "../../hooks/useSessionsList";
 import { ApiError } from "../../lib/api";
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   engineBadge,
   engineName,
@@ -213,6 +216,7 @@ const Row = memo(function Row({
   subagentMode = "nested",
   onToggleSubagents,
 }: RowProps) {
+  const t = useT();
   const bindRow = useCallback(
     (el: HTMLLIElement | null) => rowRef?.(s.id, el),
     [rowRef, s.id],
@@ -314,8 +318,8 @@ const Row = memo(function Row({
           <input
             ref={(el) => el?.focus()}
             className={styles.editInput}
-            aria-label={isTag ? "Session tag" : "Session title"}
-            placeholder={isTag ? "Tag (text or emoji)" : undefined}
+            aria-label={isTag ? t("sidebar.row.tagInput") : t("sidebar.row.titleInput")}
+            placeholder={isTag ? t("sidebar.row.tagPlaceholder") : undefined}
             maxLength={isTag ? 32 : undefined}
             value={draft}
             disabled={busy}
@@ -327,7 +331,7 @@ const Row = memo(function Row({
           <button
             type="submit"
             className={styles.iconBtn}
-            aria-label={isTag ? "Save tag" : "Save title"}
+            aria-label={isTag ? t("sidebar.row.saveTag") : t("sidebar.row.saveTitle")}
             disabled={busy}
           >
             <Check size={15} />
@@ -335,7 +339,7 @@ const Row = memo(function Row({
           <button
             type="button"
             className={styles.iconBtn}
-            aria-label={isTag ? "Cancel tag edit" : "Cancel rename"}
+            aria-label={isTag ? t("sidebar.row.cancelTag") : t("sidebar.row.cancelRename")}
             disabled={busy}
             onClick={() => setEditMode("none")}
           >
@@ -370,10 +374,10 @@ const Row = memo(function Row({
     s.ai_summary &&
     reviewIsStale(s) &&
     s.reviewed_at != null
-      ? ` · reviewed ${relTime(s.reviewed_at)}`
+      ? ` · ${t("sidebar.row.reviewed", { when: relTime(s.reviewed_at) })}`
       : "";
   const summaryBody = s.review_excluded
-    ? "Excluded from AI review"
+    ? t("sidebar.row.excluded")
     : (s.ai_summary ?? "");
   const showSummary = !!(s.tag || summaryBody);
   const summaryText =
@@ -420,13 +424,13 @@ const Row = memo(function Row({
           <MarqueeText
             active={active}
             className={styles.title}
-            text={s.title || "(untitled)"}
+            text={s.title || t("sidebar.row.untitled")}
           />
           {/* One-line summary (#356): optional custom tag (#551) + AI summary / exclusion
               marker + stale-age hint when there's been activity since the last review. */}
           {crumb || s.orphan ? (
             <div className={styles.crumb} data-testid="row-crumb">
-              {crumb ?? "↳ from an archived or unlisted session"}
+              {crumb ?? t("sidebar.row.orphan")}
             </div>
           ) : null}
           {showSummary && (
@@ -439,7 +443,7 @@ const Row = memo(function Row({
               {s.tag && summaryBody ? " · " : null}
               {s.review_excluded ? (
                 <span className={styles.summaryExcluded}>
-                  Excluded from AI review
+                  {t("sidebar.row.excluded")}
                 </span>
               ) : (
                 <>
@@ -447,7 +451,7 @@ const Row = memo(function Row({
                   {reviewIsStale(s) && s.reviewed_at != null && (
                     <span className={styles.summaryStale}>
                       {" "}
-                      · reviewed {relTime(s.reviewed_at)}
+                      · {t("sidebar.row.reviewed", { when: relTime(s.reviewed_at) })}
                     </span>
                   )}
                 </>
@@ -462,10 +466,12 @@ const Row = memo(function Row({
             <div
               className={styles.agentNote}
               data-testid="row-agent-note"
-              title={`Agent says: ${s.agent_report.summary}`}
+              title={t("sidebar.row.agentSaysTitle", { summary: s.agent_report.summary })}
             >
               <span className={styles.agentTag}>
-                Agent says{s.agent_report.state === "done" ? " · done" : ""}
+                {s.agent_report.state === "done"
+                  ? t("sidebar.row.agentSaysDone")
+                  : t("sidebar.row.agentSays")}
               </span>
               <span className={styles.agentText}>{s.agent_report.summary}</span>
               <span className={styles.agentAge}>{relTime(s.agent_report.at)}</span>
@@ -479,7 +485,7 @@ const Row = memo(function Row({
               <span
                 className={styles.favStar}
                 aria-hidden="true"
-                title="Favorited"
+                title={t("sidebar.row.favorited")}
               >
                 <Star size={11} fill="currentColor" />
               </span>
@@ -512,7 +518,7 @@ const Row = memo(function Row({
             {s.model_requested ? (
               <span
                 className={styles.modelTag}
-                title={`Requested model: ${s.model_requested}`}
+                title={t("sidebar.row.modelTitle", { model: s.model_requested })}
                 data-testid="row-model-tag"
               >
                 {s.model_requested}
@@ -523,7 +529,10 @@ const Row = memo(function Row({
             {s.mission ? (
               <span
                 className={styles.missionTag}
-                title={`Mission: ${s.mission.title} (${s.mission.state})`}
+                title={t("sidebar.row.missionTitle", {
+                  title: s.mission.title,
+                  state: s.mission.state,
+                })}
                 data-testid="row-mission-tag"
               >
                 <Crosshair size={9} aria-hidden="true" />
@@ -535,7 +544,7 @@ const Row = memo(function Row({
             {s.cluster ? (
               <span
                 className={styles.clusterTag}
-                title={`Cluster: ${s.cluster.title}`}
+                title={t("sidebar.row.clusterTitle", { title: s.cluster.title })}
                 data-testid="row-cluster-tag"
               >
                 {s.cluster.title}
@@ -555,11 +564,19 @@ const Row = memo(function Row({
                 }
                 title={
                   p.inbound
-                    ? `Handed off from ${engineName(p.parsed!.engine)} · ${p.key}`
-                    : `Handed off to ${engineName(p.parsed!.engine)} · ${p.key}`
+                    ? t("sidebar.row.handoffFromTitle", {
+                        agent: engineName(p.parsed!.engine),
+                        key: p.key,
+                      })
+                    : t("sidebar.row.handoffToTitle", {
+                        agent: engineName(p.parsed!.engine),
+                        key: p.key,
+                      })
                 }
               >
-                ⇄ {p.inbound ? "from" : "to"} {engineBadge(p.parsed!.engine)}
+                {p.inbound
+                  ? t("sidebar.row.handoffFrom", { agent: engineBadge(p.parsed!.engine) })
+                  : t("sidebar.row.handoffTo", { agent: engineBadge(p.parsed!.engine) })}
               </span>
             ))}
             <span className={styles.metaText}>
@@ -595,7 +612,7 @@ const Row = memo(function Row({
       >
         <RowMenu
           items={menu.items}
-          title={s.title || "(untitled)"}
+          title={s.title || t("sidebar.row.untitled")}
           triggerIcon={
             reviewing ? (
               <Sparkles size={15} className={styles.spin} />
@@ -624,6 +641,7 @@ export function SessionList({
   onNavigate,
   hidden = false,
 }: SessionListProps = {}) {
+  const t = useT();
   // Does "+ New session" hand its result back to the map? Only when a map is actually up and
   // can host a window — the same single boolean the rows use, so the two entrances can never
   // disagree about whether window mode is available.
@@ -739,7 +757,7 @@ export function SessionList({
   // follows the sessions to the target; after a dissolve the cluster's project takes its place.
   const clusterHeadProject =
     (selectedCluster && facets.projects.find((p) => p.id === parentOf(selectedCluster))?.name) ||
-    "project";
+    t("sidebar.list.projectFallback");
   const onClusterHeadSelect = useCallback(
     (id: string) => {
       if (!selectedCluster) return;
@@ -803,7 +821,7 @@ export function SessionList({
         el.classList.add(cls);
         const timer = window.setTimeout(() => {
           el.classList.remove(cls);
-          arrivalTimers.current = arrivalTimers.current.filter((t) => t !== timer);
+          arrivalTimers.current = arrivalTimers.current.filter((x) => x !== timer);
         }, ROW_ARRIVAL_CLEAR_MS);
         arrivalTimers.current.push(timer);
       }
@@ -871,13 +889,13 @@ export function SessionList({
   // (e.g. "review endpoint returned HTTP 502") and lingers longer so it can be read.
   const [reviewToast, setReviewToast] = useState<{
     kind: "ok" | "err";
-    text: string;
+    text: Said;
   } | null>(null);
   useEffect(() => {
     if (!reviewToast) return;
     const ms = reviewToast.kind === "ok" ? TOAST_OK_MS : TOAST_ERR_MS;
-    const t = window.setTimeout(() => setReviewToast(null), ms);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setReviewToast(null), ms);
+    return () => window.clearTimeout(timer);
   }, [reviewToast]);
   const reviewNowWithOutcome = useCallback(
     async (id: string) => {
@@ -885,7 +903,7 @@ export function SessionList({
         const r = await reviewRow(id);
         setReviewToast({
           kind: "ok",
-          text: r.ai_summary || "Review complete.",
+          text: r.ai_summary || keep("sidebar.list.reviewDone"),
         });
       } catch (e) {
         // `api.reviewNow` surfaces the server's `detail` (already operator-safe: the
@@ -893,7 +911,9 @@ export function SessionList({
         const detail = e instanceof ApiError ? e.message : "";
         setReviewToast({
           kind: "err",
-          text: `Review failed — ${detail || "unexpected error."}`,
+          text: keep("sidebar.list.reviewFailed", {
+            detail: detail || keep("sidebar.list.reviewUnexpected"),
+          }),
         });
       }
     },
@@ -927,7 +947,7 @@ export function SessionList({
     let id: number | undefined;
     const start = () => {
       if (id == null)
-        id = window.setInterval(() => setClockTick((t) => t + 1), 30_000);
+        id = window.setInterval(() => setClockTick((n) => n + 1), 30_000);
     };
     const stop = () => {
       if (id != null) window.clearInterval(id);
@@ -948,7 +968,10 @@ export function SessionList({
   const sharedList = sharedMatches.length > 0 ? (
     <ul
       className={styles.list}
-      aria-label={`${sharedMatches.length} session${sharedMatches.length === 1 ? "" : "s"} shared by peers`}
+      aria-label={t("sidebar.list.sharedLabel", {
+        count: sharedMatches.length,
+        n: String(sharedMatches.length),
+      })}
       data-testid="shared-list"
     >
       <RemoteRows remote={sharedMatches} onNavigate={onNavigate} />
@@ -957,24 +980,24 @@ export function SessionList({
     <div className={styles.empty} data-testid="shared-empty">
       {remote.length > 0 ? (
         <>
-          <b>No shared session matches.</b>
+          <b>{t("sidebar.list.sharedNoMatch")}</b>
           <br />
-          {`Clear the search to see all ${remote.length}.`}
+          {t("sidebar.list.sharedClearSearch", { n: String(remote.length) })}
         </>
       ) : remoteStatus.loaded ? (
         <>
-          <b>Nothing is shared with you right now.</b>
+          <b>{t("sidebar.list.sharedNone")}</b>
           <br />
-          A paired instance shares a session from that session’s Share → Peer…
+          {t("sidebar.list.sharedHow")}
         </>
       ) : remoteStatus.attempts > 0 ? (
         <>
-          <b>The shared sessions could not be read.</b>
+          <b>{t("sidebar.list.sharedUnreadable")}</b>
           <br />
-          This list is read again shortly.
+          {t("sidebar.list.sharedRetry")}
         </>
       ) : (
-        "Reading shared sessions…"
+        t("sidebar.list.sharedReading")
       )}
     </div>
   );
@@ -1043,7 +1066,7 @@ export function SessionList({
         onClick={openNewSessionHere}
       >
         <Plus size={16} />
-        New session
+        {t("sidebar.list.newSession")}
       </Link>
       <FiltersBar
         filters={filters}
@@ -1083,8 +1106,8 @@ export function SessionList({
       {!shared && originFilterUnavailable ? (
         <div className={styles.originLine} role="status" data-testid="origin-unavailable">
           {origin === "automation"
-            ? "Couldn’t tell which sessions automations started."
-            : "Couldn’t tell which sessions automations started — showing all."}
+            ? t("sidebar.list.originUnknown")
+            : t("sidebar.list.originUnknownAll")}
         </div>
       ) : !shared && origin === "operator" && originHidden && originHidden.count > 0 ? (
         <div className={styles.originLine} role="status" data-testid="origin-hidden">
@@ -1092,11 +1115,18 @@ export function SessionList({
             ⟳
           </span>
           <span className={styles.originText}>
-            <b>{originHidden.count}</b> started by automations, hidden
+            {rich(t("sidebar.list.originHidden", { n: String(originHidden.count) }), [
+              (x) => <b>{x}</b>,
+            ])}
             {originHidden.needs_you > 0 ? (
               <>
                 {" · "}
-                <b className={styles.originNeeds}>{originHidden.needs_you} need you</b>
+                <b className={styles.originNeeds}>
+                  {t("sidebar.list.originNeedYou", {
+                    count: originHidden.needs_you,
+                    n: String(originHidden.needs_you),
+                  })}
+                </b>
               </>
             ) : null}
           </span>
@@ -1104,9 +1134,12 @@ export function SessionList({
             type="button"
             className={styles.originShow}
             onClick={() => update({ origin: "all" })}
-            aria-label={`Show the ${originHidden.count} sessions automations started`}
+            aria-label={t("sidebar.list.originShowLabel", {
+              count: originHidden.count,
+              n: String(originHidden.count),
+            })}
           >
-            Show
+            {t("sidebar.list.originShow")}
           </button>
         </div>
       ) : null}
@@ -1123,17 +1156,20 @@ export function SessionList({
           !isEmptySelection(scopeSel) ||
           filters.engine ||
           filters.mission
-            ? "No sessions match — clear filters."
+            ? t("sidebar.list.emptyFiltered")
             : origin === "operator" && (originHidden?.count ?? 0) > 0
-              ? "No sessions started by you."
+              ? t("sidebar.list.emptyMine")
               : origin === "automation"
-                ? "No sessions started by automations."
+                ? t("sidebar.list.emptyAutomation")
                 : filters.archived
-              ? "No archived sessions."
-              : "No sessions yet."}
+                  ? t("sidebar.list.emptyArchived")
+                  : t("sidebar.list.empty")}
         </div>
       ) : (
-        <ul className={styles.list} aria-label={`${total} sessions`}>
+        <ul
+          className={styles.list}
+          aria-label={t("sidebar.list.label", { count: total, n: String(total) })}
+        >
           {sessions.map((s, i) => {
             // A text search's groups (#2373): the server sorts title, details, conversation;
             // a divider opens each group, with how many of the loaded rows are in it.
@@ -1163,7 +1199,7 @@ export function SessionList({
                 onClick={loadMore}
                 disabled={loading}
               >
-                {loading ? "Loading…" : "Load more"}
+                {loading ? t("sidebar.list.loading") : t("sidebar.list.loadMore")}
               </button>
             </li>
           )}
@@ -1182,11 +1218,11 @@ export function SessionList({
             }`}
           >
             <span className={styles.toastLed} aria-hidden="true" />
-            <span className={styles.toastText}>{reviewToast.text}</span>
+            <span className={styles.toastText}>{said(t, reviewToast.text)}</span>
             <button
               type="button"
               className={styles.toastClose}
-              aria-label="Dismiss review result"
+              aria-label={t("sidebar.list.dismissReview")}
               onClick={() => setReviewToast(null)}
             >
               <X size={14} />

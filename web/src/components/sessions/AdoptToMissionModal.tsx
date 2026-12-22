@@ -3,6 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, ApiError } from "../../lib/api";
 import { engineName, relTime } from "../../lib/format";
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { announceSessionMissionChanged } from "../../lib/missionEvents";
 import { MISSION_PATH } from "../../lib/missionLink";
 import type { MissionListRow, Session, SessionMissionRef } from "../../types/api";
@@ -16,9 +19,18 @@ const TERMINAL_STATES = new Set(["done", "failed", "abandoned"]);
 const PAGE = 50;
 const SEARCH_DEBOUNCE_MS = 250;
 
-function stateLabel(m: MissionListRow): string {
-  if (m.needs_you) return "needs you";
-  return m.state === "dispatching" ? "starting" : m.state;
+type T = ReturnType<typeof useT>;
+
+function stateLabel(m: MissionListRow, t: T): string {
+  if (m.needs_you) return t("sessions.adopt.needsYou");
+  return m.state === "dispatching" ? t("sessions.adopt.starting") : m.state;
+}
+
+/** Why the store refuses a mission in `TERMINAL_STATES`. */
+function refusalText(state: string, t: T): string {
+  if (state === "done") return t("sessions.adopt.refusalDone");
+  if (state === "failed") return t("sessions.adopt.refusalFailed");
+  return t("sessions.adopt.refusalAbandoned");
 }
 
 /** Adopt a session into a mission (#948 P5) — opened from the sidebar row's ⋯ menu and from the
@@ -62,15 +74,19 @@ export function AdoptToMissionModal({
   // Re-render when the engine roster lands or changes (#853 P4): this renders agent names,
   // badges or colours, which come from the roster, not from a client-side list.
   useEngineRoster();
+  const t = useT();
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const [rows, setRows] = useState<MissionListRow[] | null>(null);
   const [total, setTotal] = useState(0);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  // The server's own words, or which of this dialog's sentences to say (read at render).
+  const [loadError, setLoadError] = useState<
+    { text: string } | { storeError: string } | "failed" | null
+  >(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   // Every read carries a generation, so a slow earlier search cannot replace a newer result.
@@ -86,8 +102,8 @@ export function AdoptToMissionModal({
   const titleId = "adopt-to-mission-title";
 
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(query.trim()), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setDebounced(query.trim()), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
   }, [query]);
 
   useEffect(() => {
@@ -100,7 +116,7 @@ export function AdoptToMissionModal({
         // missions", and offering to start one would say it was (#953 review).
         if (r.store_error) {
           setRows(null);
-          setLoadError(`Missions could not be read: ${r.store_error}`);
+          setLoadError({ storeError: r.store_error });
           return;
         }
         snapshot.current = r.snapshot ?? null;
@@ -110,7 +126,7 @@ export function AdoptToMissionModal({
       })
       .catch((e: unknown) => {
         if (mine !== gen.current) return;
-        setLoadError(e instanceof Error ? e.message : "Could not load missions.");
+        setLoadError(e instanceof Error ? { text: e.message } : "failed");
       });
   }, [debounced, restart]);
 
@@ -178,10 +194,10 @@ export function AdoptToMissionModal({
     } catch (e) {
       setBusy(false);
       if (e instanceof ApiError && e.status === 503) {
-        setError("Mission control is busy with this mission — try again.");
+        setError(keep("sessions.adopt.busy"));
       } else {
         // The server's own detail, verbatim: a 409 names the mission that already holds it.
-        setError(e instanceof Error && e.message ? e.message : "That session could not be adopted.");
+        setError(e instanceof Error && e.message ? e.message : keep("sessions.adopt.failed"));
       }
     }
   };
@@ -202,33 +218,33 @@ export function AdoptToMissionModal({
           {/* The tag is the accessible name, so its text stays "Adopt to mission"; the uppercase is
               CSS and does not change what a screen reader or a test reads. */}
           <span id={titleId} className={dlg.tag}>
-            Adopt to mission
+            {t("sessions.adopt.title")}
           </span>
           <button
             type="button"
             className={dlg.close}
             onClick={onClose}
-            aria-label="Close adopt dialog"
+            aria-label={t("sessions.adopt.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
         <p className={dlg.from}>
-          <span className={dlg.fromLabel}>SESSION //</span>
+          <span className={dlg.fromLabel}>{t("sessions.adopt.fromLabel")}</span>
           <b className={dlg.fromTitle}>
-            {engineName(session.engine).toUpperCase()} · {session.title || "(untitled)"}
+            {engineName(session.engine).toUpperCase()} · {session.title || t("sessions.adopt.untitled")}
             {session.project.kind === "project" ? ` · ${session.project.name}` : ""}
           </b>
         </p>
-        <span className={dlg.label}>Mission //</span>
+        <span className={dlg.label}>{t("sessions.adopt.missionLabel")}</span>
         <label className={styles.searchWrap}>
           <Search size={13} aria-hidden="true" />
           <input
             ref={searchRef}
             className={styles.search}
             type="search"
-            placeholder="Search missions…"
-            aria-label="Search missions to adopt into"
+            placeholder={t("sessions.adopt.searchPlaceholder")}
+            aria-label={t("sessions.adopt.searchLabel")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -239,7 +255,11 @@ export function AdoptToMissionModal({
             role="status"
             data-testid="adopt-load-error"
           >
-            {loadError}{" "}
+            {loadError === "failed"
+              ? t("sessions.adopt.loadFailed")
+              : "storeError" in loadError
+                ? t("sessions.adopt.storeError", { error: loadError.storeError })
+                : loadError.text}{" "}
             <button
               type="button"
               className={dlg.cancel}
@@ -249,29 +269,23 @@ export function AdoptToMissionModal({
                 setRestart((n) => n + 1);
               }}
             >
-              Retry
+              {t("sessions.adopt.retry")}
             </button>
           </p>
         ) : rows === null ? (
           <p className={dlg.muted} role="status">
-            Loading missions…
+            {t("sessions.adopt.loading")}
           </p>
         ) : rows.length === 0 ? (
           <p className={dlg.muted} data-testid="adopt-empty">
-            {debounced ? (
-              "No open mission matches that search."
-            ) : (
-              <>
-                No open missions yet. <a href={MISSION_PATH}>Start one in Missions</a>.
-              </>
-            )}
+            {debounced
+              ? t("sessions.adopt.noMatch")
+              : rich(t("sessions.adopt.empty"), [(s) => <a href={MISSION_PATH}>{s}</a>])}
           </p>
         ) : (
           <ul className={dlg.list}>
             {rows.map((m) => {
-              const refusal = TERMINAL_STATES.has(m.state)
-                ? `${m.state.charAt(0).toUpperCase()}${m.state.slice(1)} — reopen it before adopting a session`
-                : null;
+              const refusal = TERMINAL_STATES.has(m.state) ? refusalText(m.state, t) : null;
               return (
                 <li key={m.id}>
                   <button
@@ -285,8 +299,7 @@ export function AdoptToMissionModal({
                     <span className={styles.body}>
                       <span className={dlg.optName}>{m.title}</span>
                       <span className={styles.meta}>
-                        {stateLabel(m)} · {m.session_keys.length}{" "}
-                        {m.session_keys.length === 1 ? "session" : "sessions"} ·{" "}
+                        {stateLabel(m, t)} · {t("sessions.adopt.sessionCount", { count: m.session_keys.length, n: String(m.session_keys.length) })} ·{" "}
                         {relTime(m.updated_at)}
                       </span>
                       {refusal ? <span className={styles.why}>{refusal}</span> : null}
@@ -303,7 +316,7 @@ export function AdoptToMissionModal({
                   onClick={loadMore}
                   disabled={loadingMore}
                 >
-                  {loadingMore ? "Loading…" : `Load more — ${rows.length} of ${total}`}
+                  {loadingMore ? t("sessions.adopt.loadingMore") : t("sessions.adopt.loadMore", { shown: rows.length, total })}
                 </button>
               </li>
             ) : null}
@@ -311,12 +324,12 @@ export function AdoptToMissionModal({
         )}
         {error ? (
           <p className={dlg.error} role="alert" data-testid="adopt-error">
-            {error}
+            {said(t, error)}
           </p>
         ) : null}
         <div className={dlg.actions}>
           <button type="button" className={dlg.cancel} onClick={onClose}>
-            Cancel
+            {t("sessions.adopt.cancel")}
           </button>
           <button
             type="button"
@@ -326,7 +339,7 @@ export function AdoptToMissionModal({
             data-testid="adopt-confirm"
           >
             <Crosshair size={13} aria-hidden="true" />
-            {busy ? "Adopting…" : "Adopt"}
+            {busy ? t("sessions.adopt.adopting") : t("sessions.adopt.adopt")}
           </button>
         </div>
       </div>

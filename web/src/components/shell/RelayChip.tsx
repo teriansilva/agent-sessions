@@ -29,6 +29,8 @@ import {
   subscribeRelay,
   type RelaySnapshot,
 } from "../../homefree/relayStatus";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import bell from "../pulse/NotificationBell.module.css";
 import { AnchoredMenu } from "../ui/AnchoredMenu";
 import help from "./HelpMenu.module.css";
@@ -36,25 +38,28 @@ import styles from "./RelayChip.module.css";
 
 const getServerSnapshot = () => null;
 
-function stateWord(snap: RelaySnapshot): string {
-  return snap.link === "ending" ? "session ends soon" : "linked";
+type T = ReturnType<typeof useT>;
+
+function stateWord(snap: RelaySnapshot, t: T): string {
+  return snap.link === "ending" ? t("shell.relay.ending") : t("shell.relay.linked");
 }
 
 /** "Relay connection: linked — onyx-9780" — the plate's NAME. No countdown in it: focus parks on
  *  this plate, and a name that changed every second would be re-announced every second (#1662
  *  review). The time left is the plate's DESCRIPTION and tooltip instead, to the minute. */
-function relayPlateName(snap: RelaySnapshot): string {
-  return `Relay connection: ${stateWord(snap)} — ${snap.name}`;
+function relayPlateName(snap: RelaySnapshot, t: T): string {
+  return t("shell.relay.plateName", { state: stateWord(snap, t), name: snap.name });
 }
 
 export function RelayChip() {
+  const t = useT();
   const snap = useSyncExternalStore(subscribeRelay, getRelaySnapshot, getServerSnapshot);
   const headId = useId();
   const live = snap !== null;
   useEffect(() => (live ? dockRelayPlate() : undefined), [live]);
   if (!snap) return null;
 
-  const name = relayPlateName(snap);
+  const name = relayPlateName(snap, t);
   const left = minutesLeft(snap.remaining);
   const led = snap.link === "ending" ? "attention" : "up";
   return (
@@ -64,9 +69,9 @@ export function RelayChip() {
         {left}
       </span>
       <AnchoredMenu
-        label="Relay connection"
+        label={t("shell.relay.label")}
         triggerLabel={name}
-        triggerTitle={left ? `${name} · ${left}` : name}
+        triggerTitle={left ? t("shell.relay.titleLeft", { name, left }) : name}
         triggerDescribedBy={left ? `${headId}-left` : undefined}
         trigger={<span className={`hud-led ${led}`} aria-hidden="true" data-testid="relay-led" />}
         triggerClassName={bell.btn}
@@ -83,7 +88,7 @@ export function RelayChip() {
             <div className={styles.state}>
               <span className={`hud-led ${led}`} aria-hidden="true" />
               <span data-testid="relay-state">
-                {stateWord(snap)} — {snap.name}
+                {t("shell.relay.state", { state: stateWord(snap, t), name: snap.name })}
               </span>
             </div>
             <div className={styles.status} data-testid="relay-status">
@@ -91,7 +96,7 @@ export function RelayChip() {
             </div>
             {snap.remaining ? (
               <div className={styles.clock}>
-                Session <b>{snap.remaining}</b> left
+                {rich(t("shell.relay.remaining", { remaining: snap.remaining }), [(v) => <b>{v}</b>])}
               </div>
             ) : null}
           </div>
@@ -113,7 +118,7 @@ export function RelayChip() {
             <span className={help.icon} aria-hidden="true">
               <LogOut size={15} />
             </span>
-            Sign out
+            {t("shell.relay.signOut")}
           </button>
         )}
       </AnchoredMenu>

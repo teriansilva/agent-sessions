@@ -33,7 +33,10 @@ import type { ProjectRef, Session } from "../../types/api";
 import type { RowMenuEntry } from "../sidebar/RowMenu";
 import { MoveToProjectModal } from "../sidebar/MoveToProjectModal";
 import { ClusterPickerModal } from "../sidebar/ClusterPickerModal";
+import { useBrand } from "../../app/brand";
 import { useConfig } from "../../app/config";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { api, ApiError } from "../../lib/api";
 import { announceClustersChanged } from "../../lib/clusterEvents";
 import { clusterProjectId } from "../../lib/clusters";
@@ -128,6 +131,8 @@ export function useSessionMenu(
   // Re-render when the engine roster lands or changes (#853 P4): this renders agent names,
   // badges or colours, which come from the roster, not from a client-side list.
   useEngineRoster();
+  const t = useT();
+  const brand = useBrand();
   const [busy, setBusy] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   // "Move to project" picker (#424 Phase 5b) — the keyboard path for drag-to-reassign.
@@ -178,7 +183,7 @@ export function useSessionMenu(
   const canCluster = clustersOn && !s.archived && s.mission === null;
   const [clustering, setClustering] = useState(false);
   const [clusterReturnFocus, setClusterReturnFocus] = useState<HTMLElement | null>(null);
-  const [clusterError, setClusterError] = useState<string | null>(null);
+  const [clusterError, setClusterError] = useState<Said | null>(null);
   const placeInCluster = async (clusterId: string | null) => {
     setClusterError(null);
     // No shortcut for the cluster the session is already in: the row cannot tell an automatic
@@ -191,7 +196,7 @@ export function useSessionMenu(
       announceClustersChanged();
     } catch (e) {
       // The dialog stays open with the server's reason (another project, a mission took it).
-      setClusterError(e instanceof ApiError ? e.message : "That didn’t work. Please try again.");
+      setClusterError(e instanceof ApiError ? e.message : keep("sessions.menu.failed"));
     } finally {
       setBusy(false);
     }
@@ -218,7 +223,7 @@ export function useSessionMenu(
       setMainError(null);
       announceLineageChanged();
     } catch (e) {
-      const text = e instanceof ApiError ? e.message : "That didn’t work. Please try again.";
+      const text = e instanceof ApiError ? e.message : t("sessions.menu.failed");
       // Nesting: the picker stays open with the server's reason (a cycle, a session that left
       // the list). Make main session: the reason opens its own notice.
       if (parent !== null) setNestError(text);
@@ -266,8 +271,8 @@ export function useSessionMenu(
   if (!omit?.has("brief")) {
     primary.push({
       key: "brief",
-      label: "Session brief",
-      ariaLabel: "Open session brief",
+      label: t("sessions.menu.brief"),
+      ariaLabel: t("sessions.menu.briefAria"),
       icon: <ScrollText size={15} />,
       onSelect: () => {
         setRecapReturnFocus(document.activeElement as HTMLElement | null);
@@ -279,8 +284,8 @@ export function useSessionMenu(
   if (isAgent(s.engine) && !omit?.has("handoff")) {
     primary.push({
       key: "handoff",
-      label: "Hand off…",
-      ariaLabel: "Hand off session to another engine",
+      label: t("sessions.menu.handoff"),
+      ariaLabel: t("sessions.menu.handoffAria"),
       icon: <ArrowLeftRight size={15} />,
       onSelect: () => {
         setHandoffReturnFocus(document.activeElement as HTMLElement | null);
@@ -294,8 +299,8 @@ export function useSessionMenu(
   if (!inPopout && !isNewSessionPlaceholder(s.id)) {
     primary.push({
       key: "popout",
-      label: "Pop out",
-      ariaLabel: "Pop out session into its own window",
+      label: t("sessions.menu.popout"),
+      ariaLabel: t("sessions.menu.popoutAria"),
       icon: <ExternalLink size={15} />,
       onSelect: () => {
         popOutSession(s.id);
@@ -336,8 +341,8 @@ export function useSessionMenu(
         ? null
         : {
             key: "open-mission",
-            label: "Open mission",
-            ariaLabel: `Open mission ${held.title}`,
+            label: t("sessions.menu.openMission"),
+            ariaLabel: t("sessions.menu.openMissionAria", { title: held.title }),
             icon: <Crosshair size={15} />,
             onSelect: () => navigate(missionLink(held.id)),
           }
@@ -345,8 +350,8 @@ export function useSessionMenu(
         ? null
         : {
             key: "adopt-mission",
-            label: "Adopt to mission…",
-            ariaLabel: "Adopt session to a mission",
+            label: t("sessions.menu.adopt"),
+            ariaLabel: t("sessions.menu.adoptAria"),
             icon: <Crosshair size={15} />,
             disabled: busy,
             onSelect: () => {
@@ -363,8 +368,8 @@ export function useSessionMenu(
     pushGroup([
       {
         key: "artifacts",
-        label: "Artifacts…",
-        ariaLabel: "Artifacts tool for this session",
+        label: t("sessions.menu.artifacts"),
+        ariaLabel: t("sessions.menu.artifactsAria"),
         icon: <Package size={15} />,
         onSelect: () => {
           setArtifactsReturnFocus(document.activeElement as HTMLElement | null);
@@ -383,10 +388,10 @@ export function useSessionMenu(
     if (!path || !p.parsed) continue;
     peerItems.push({
       key: p.inbound ? "handoff-source" : "handoff-target",
-      label: p.inbound ? "Open source session" : "Open handoff target",
+      label: p.inbound ? t("sessions.menu.handoffSource") : t("sessions.menu.handoffTarget"),
       ariaLabel: p.inbound
-        ? `Open the session this was handed off from (${engineName(p.parsed.engine)})`
-        : `Open the session this was handed off to (${engineName(p.parsed.engine)})`,
+        ? t("sessions.menu.handoffSourceAria", { engine: engineName(p.parsed.engine) })
+        : t("sessions.menu.handoffTargetAria", { engine: engineName(p.parsed.engine) }),
       icon: <ArrowLeftRight size={15} />,
       onSelect: () => navigate(path),
     });
@@ -399,8 +404,8 @@ export function useSessionMenu(
   if (h.onReviewNow && !s.review_excluded) {
     reviewItems.push({
       key: "review",
-      label: "Review now",
-      ariaLabel: "Review session now",
+      label: t("sessions.menu.review"),
+      ariaLabel: t("sessions.menu.reviewAria"),
       icon: <Sparkles size={15} className={reviewBusy ? rowStyles.spin : undefined} />,
       disabled: busy || reviewBusy,
       onSelect: () => void reviewNow(),
@@ -410,7 +415,7 @@ export function useSessionMenu(
   if (onToggleReviewExcluded) {
     reviewItems.push({
       key: "exclude",
-      label: s.review_excluded ? "Include in AI review" : "Exclude from AI review",
+      label: s.review_excluded ? t("sessions.menu.includeReview") : t("sessions.menu.excludeReview"),
       icon: s.review_excluded ? <Eye size={15} /> : <EyeOff size={15} />,
       disabled: busy || reviewBusy,
       onSelect: () =>
@@ -424,8 +429,8 @@ export function useSessionMenu(
     reviewItems.push({
       key: "orchestrate",
       label: s.orchestrator_excluded
-        ? "Include in automation"
-        : "Exclude from automation",
+        ? t("sessions.menu.includeAutomation")
+        : t("sessions.menu.excludeAutomation"),
       icon: s.orchestrator_excluded ? <Bot size={15} /> : <BotOff size={15} />,
       disabled: busy,
       onSelect: () =>
@@ -442,16 +447,16 @@ export function useSessionMenu(
       // Favorite toggle (#508): the visible ★ lives as a small prefix on the row's meta line;
       // this item carries the on/off accessible state.
       key: "favorite",
-      label: s.sticky ? "Unfavorite" : "Favorite",
-      ariaLabel: s.sticky ? "Unfavorite session" : "Favorite session",
+      label: s.sticky ? t("sessions.menu.unfavorite") : t("sessions.menu.favorite"),
+      ariaLabel: s.sticky ? t("sessions.menu.unfavoriteAria") : t("sessions.menu.favoriteAria"),
       icon: <Star size={15} fill={s.sticky ? "currentColor" : "none"} />,
       disabled: busy,
       onSelect: () => void runBusy(() => h.onToggleFavorite(s.id, !s.sticky)),
     },
     {
       key: "rename",
-      label: "Rename",
-      ariaLabel: "Rename session",
+      label: t("sessions.menu.rename"),
+      ariaLabel: t("sessions.menu.renameAria"),
       icon: <Pencil size={15} />,
       disabled: busy,
       onSelect: () => h.onEdit("title"),
@@ -459,16 +464,16 @@ export function useSessionMenu(
     {
       // Custom tag (#551): the same editor as Rename, seeded with the current tag.
       key: "tag",
-      label: s.tag ? "Edit tag…" : "Set tag…",
-      ariaLabel: s.tag ? "Edit session tag" : "Set session tag",
+      label: s.tag ? t("sessions.menu.editTag") : t("sessions.menu.setTag"),
+      ariaLabel: s.tag ? t("sessions.menu.editTagAria") : t("sessions.menu.setTagAria"),
       icon: <Tag size={15} />,
       disabled: busy,
       onSelect: () => h.onEdit("tag"),
     },
     {
       key: "move",
-      label: "Move to project…",
-      ariaLabel: "Move session to a project",
+      label: t("sessions.menu.move"),
+      ariaLabel: t("sessions.menu.moveAria"),
       icon: <FolderInput size={15} />,
       disabled: busy,
       onSelect: () => {
@@ -481,8 +486,8 @@ export function useSessionMenu(
       ? [
           {
             key: "cluster",
-            label: "Move to cluster…",
-            ariaLabel: "Move session to a cluster",
+            label: t("sessions.menu.cluster"),
+            ariaLabel: t("sessions.menu.clusterAria"),
             icon: <Shapes size={15} />,
             disabled: busy,
             onSelect: () => {
@@ -497,8 +502,8 @@ export function useSessionMenu(
       ? [
           {
             key: "nest",
-            label: "Nest under…",
-            ariaLabel: "Nest session under another session",
+            label: t("sessions.menu.nest"),
+            ariaLabel: t("sessions.menu.nestAria"),
             icon: <CornerDownRight size={15} />,
             disabled: busy,
             onSelect: () => {
@@ -512,8 +517,8 @@ export function useSessionMenu(
       ? [
           {
             key: "make-main",
-            label: "Make main session",
-            ariaLabel: "Make this a main session",
+            label: t("sessions.menu.makeMain"),
+            ariaLabel: t("sessions.menu.makeMainAria"),
             icon: <CornerLeftUp size={15} />,
             disabled: busy,
             onSelect: () => void setParent(null),
@@ -522,8 +527,8 @@ export function useSessionMenu(
       : []),
     {
       key: "archive",
-      label: s.archived ? "Unarchive" : "Archive",
-      ariaLabel: s.archived ? "Unarchive session" : "Archive session",
+      label: s.archived ? t("sessions.menu.unarchive") : t("sessions.menu.archive"),
+      ariaLabel: s.archived ? t("sessions.menu.unarchiveAria") : t("sessions.menu.archiveAria"),
       icon: s.archived ? <ArchiveRestore size={15} /> : <Archive size={15} />,
       disabled: busy,
       onSelect: () => {
@@ -558,7 +563,7 @@ export function useSessionMenu(
         {sharing?.which === "public" && (
           <SharePubliclyModal
             sessionKey={s.id}
-            title={s.title || "BattleLab session"}
+            title={s.title || t("sessions.menu.shareTitle", { product: brand.name })}
             agent={engineLabel(s.engine)}
             onClose={() => setSharing(null)}
             returnFocusTo={sharing.returnFocus}
@@ -570,7 +575,7 @@ export function useSessionMenu(
           <SharePeerModal
             kind={shareSubject}
             sessionKey={s.id}
-            title={s.title || "BattleLab session"}
+            title={s.title || t("sessions.menu.shareTitle", { product: brand.name })}
             agent={engineLabel(s.engine)}
             // As the pane's own mount (#2061): a mission-held session is never offered Send.
             missionHeld={!!s.mission}
@@ -599,10 +604,10 @@ export function useSessionMenu(
       )}
       {mainError && (
         <ConfirmDialog
-          tag="MAKE MAIN SESSION"
-          title="Couldn’t make it a main session"
-          cancelLabel="Close"
-          confirmLabel="Try again"
+          tag={t("sessions.menu.makeMainTag")}
+          title={t("sessions.menu.makeMainFailed")}
+          cancelLabel={t("sessions.menu.close")}
+          confirmLabel={t("sessions.menu.tryAgain")}
           busy={busy}
           onCancel={() => setMainError(null)}
           onConfirm={() => void setParent(null)}
@@ -614,8 +619,8 @@ export function useSessionMenu(
       )}
       {clustering && (
         <ClusterPickerModal
-          heading="Move to cluster"
-          subjectLabel="SESSION"
+          heading={t("sessions.menu.clusterHeading")}
+          subjectLabel={t("sessions.menu.clusterSubject")}
           subject={s.title || shortCwd(s.cwd)}
           projectId={clusterProjectId(s.project)}
           currentId={s.cluster?.id}
@@ -624,7 +629,7 @@ export function useSessionMenu(
           onPick={(c) => void placeInCluster(c.id)}
           onCancel={() => setClustering(false)}
           busy={busy}
-          error={clusterError}
+          error={clusterError && said(t, clusterError)}
           returnFocusTo={clusterReturnFocus}
         />
       )}

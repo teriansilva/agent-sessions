@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { announceSessionRowChanged } from "../../lib/sessionRowEvents";
+import { useT } from "../../lib/i18n/useT";
 import type { ArchiveSubagentResult, Session } from "../../types/api";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
 import styles from "./ArchiveSubagentsDialog.module.css";
@@ -38,7 +39,7 @@ async function descendants(id: string, archived: boolean): Promise<Session[] | "
 type Phase =
   | { kind: "counting" }
   | { kind: "ready"; subs: Session[] }
-  | { kind: "unavailable"; why: string }
+  | { kind: "unavailable"; why: "too-many" | "none-listed" | "read-failed" | "request-failed" }
   | { kind: "done"; results: ArchiveSubagentResult[]; titles: Record<string, string> };
 
 export function ArchiveSubagentsDialog({
@@ -52,6 +53,7 @@ export function ArchiveSubagentsDialog({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const [phase, setPhase] = useState<Phase>({ kind: "counting" });
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -61,20 +63,28 @@ export function ArchiveSubagentsDialog({
         if (!live) return;
         setPhase(
           subs === "too-many"
-            ? { kind: "unavailable", why: `More than ${ARCHIVE_SUBAGENTS_MAX} subagents.` }
+            ? { kind: "unavailable", why: "too-many" }
             : subs.length
               ? { kind: "ready", subs }
-              : { kind: "unavailable", why: "No subagents are listed any more." },
+              : { kind: "unavailable", why: "none-listed" },
         );
       },
-      () => live && setPhase({ kind: "unavailable", why: "Couldn't read its subagents." }),
+      () => live && setPhase({ kind: "unavailable", why: "read-failed" }),
     );
     return () => {
       live = false;
     };
   }, [s.id, s.archived]);
 
-  const title = s.title || "(untitled)";
+  const title = s.title || t("sessions.subagents.untitled");
+  const whyText = (why: Extract<Phase, { kind: "unavailable" }>["why"]) =>
+    why === "too-many"
+      ? t("sessions.subagents.tooMany", { max: ARCHIVE_SUBAGENTS_MAX })
+      : why === "none-listed"
+        ? t("sessions.subagents.noneListed")
+        : why === "read-failed"
+          ? t("sessions.subagents.readFailed")
+          : t("sessions.subagents.requestFailed");
 
   if (phase.kind === "done") {
     const ok = phase.results.filter((r) => r.result === "archived").length;
@@ -88,16 +98,16 @@ export function ArchiveSubagentsDialog({
     };
     return (
       <ConfirmDialog
-        tag="ARCHIVE SESSION"
-        title={`Archived with subagents — ${ok} of ${phase.results.length} done`}
-        cancelLabel="Close"
-        confirmLabel="Done"
+        tag={t("sessions.subagents.tag")}
+        title={t("sessions.subagents.resultTitle", { ok, total: phase.results.length })}
+        cancelLabel={t("sessions.subagents.close")}
+        confirmLabel={t("sessions.subagents.done")}
         onCancel={close}
         onConfirm={close}
         returnFocusTo={returnFocusTo}
         markers={{ dialog: { "data-testid": "archive-subagents-result" } }}
       >
-        {ok < phase.results.length ? <p>Partial result. Nothing that failed was retried.</p> : null}
+        {ok < phase.results.length ? <p>{t("sessions.subagents.partial")}</p> : null}
         <ul className={styles.results}>
           {phase.results.map((r) => (
             <li key={r.id} className={styles.result} data-result={r.result}>
@@ -107,11 +117,11 @@ export function ArchiveSubagentsDialog({
               <span className={styles.name}>{phase.titles[r.id] || r.id}</span>
               {r.result !== "archived" ? (
                 <span className={styles[r.result]}>
-                  {r.result === "skipped" ? "skipped" : "failed"}
+                  {r.result === "skipped" ? t("sessions.subagents.skipped") : t("sessions.subagents.failed")}
                   {r.reason ? ` · ${r.reason}` : ""}
                 </span>
               ) : (
-                <span className={styles.srOnly}>archived</span>
+                <span className={styles.srOnly}>{t("sessions.subagents.archived")}</span>
               )}
             </li>
           ))}
@@ -130,10 +140,10 @@ export function ArchiveSubagentsDialog({
         subs.map((c) => c.id),
       );
       const titles: Record<string, string> = { [s.id]: title };
-      for (const c of subs) titles[c.id] = c.title || "(untitled)";
+      for (const c of subs) titles[c.id] = c.title || t("sessions.subagents.untitled");
       setPhase({ kind: "done", results: r.results, titles });
     } catch {
-      setPhase({ kind: "unavailable", why: "The archive request failed; nothing was confirmed." });
+      setPhase({ kind: "unavailable", why: "request-failed" });
     } finally {
       setBusy(false);
     }
@@ -149,9 +159,9 @@ export function ArchiveSubagentsDialog({
   };
   return (
     <ConfirmDialog
-      tag="ARCHIVE SESSION"
-      title={`Archive “${title}”?`}
-      confirmLabel="Archive only this"
+      tag={t("sessions.subagents.tag")}
+      title={t("sessions.subagents.confirmTitle", { title })}
+      confirmLabel={t("sessions.subagents.onlyThis")}
       onCancel={onClose}
       onConfirm={() => void onlyThis()}
       busy={busy}
@@ -161,7 +171,7 @@ export function ArchiveSubagentsDialog({
       secondary={
         phase.kind === "ready"
           ? {
-              label: `Archive with ${phase.subs.length} subagent${phase.subs.length === 1 ? "" : "s"}`,
+              label: t("sessions.subagents.withSubagents", { count: phase.subs.length, n: String(phase.subs.length) }),
               onClick: () => void withSubagents(),
               markers: { "data-testid": "archive-with-subagents" },
             }
@@ -169,15 +179,14 @@ export function ArchiveSubagentsDialog({
       }
     >
       {phase.kind === "counting" ? (
-        <p role="status">Counting its subagents…</p>
+        <p role="status">{t("sessions.subagents.counting")}</p>
       ) : phase.kind === "unavailable" ? (
-        <p>{phase.why} You can still archive only this session.</p>
+        <p>{t("sessions.subagents.unavailable", { why: whyText(phase.why) })}</p>
       ) : (
         <p>
-          It has {subs.length} subagent{subs.length === 1 ? "" : "s"} (all descendants
-          {running ? `, ${running} running` : ""}). Archiving only this session leaves them
-          listed as main sessions. Archiving them too stops their agents; each one passes its own
-          archive checks.
+          {running
+            ? t("sessions.subagents.bodyRunning", { count: subs.length, n: String(subs.length), running })
+            : t("sessions.subagents.body", { count: subs.length, n: String(subs.length) })}
         </p>
       )}
     </ConfirmDialog>

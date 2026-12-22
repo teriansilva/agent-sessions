@@ -67,6 +67,10 @@ export const STOCK_BRAND: BrandInfo = {
   battlelab_services: true,
 };
 
+/** The stock wordmark as lettered in a bar: its two halves, the second in the heavier weight. The
+ *  product's name as artwork, part of the brand definition, the same in every language. */
+export const STOCK_WORDMARK = ["BATTLE", "LAB"] as const;
+
 /** Whether this is a custom brand: its files are served under `/brand/<hash>/`, and the bundled
  *  BattleLab kit is never shown. */
 export function isCustom(b: BrandInfo): boolean {

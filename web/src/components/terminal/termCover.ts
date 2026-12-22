@@ -4,6 +4,7 @@ import {
   CLOSE_SESSION_LIMIT,
   CLOSE_STALE_DEFAULT,
 } from "../../lib/termCloseCodes";
+import { t } from "../../lib/i18n/runtime";
 import type { TermStatus } from "../../lib/termSocket";
 
 /** What covers the terminal area instead of its status chip (#1502), from the socket status and
@@ -45,5 +46,6 @@ export function termCover(
   return null;
 }
 
-/** The chip text for a 4404 whose lookup could not be asked (#1502) — not "not found". */
-export const LOOKUP_FAILED_TEXT = "couldn’t check this session — retrying";
+/** The chip text for a 4404 whose lookup could not be asked (#1502) — not "not found". Read at
+ *  use time, so it follows the UI language. */
+export const lookupFailedText = (): string => t("terminal.status.lookupFailed");

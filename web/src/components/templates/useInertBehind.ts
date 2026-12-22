@@ -8,11 +8,14 @@ import { useEffect } from "react";
  *  root is still inert is refused by the browser and lands on document.body (Hermes on #908,
  *  round 7 — jsdom never enforces inert, so only a real browser showed it). A trigger that
  *  unmounted meanwhile (a KeyBar "…" overflow item goes the moment it is clicked) cannot take
- *  focus either; the composer's stable "More keys" trigger stands in for it. */
+ *  focus either; the composer's stable "More keys" trigger stands in for it, found by its
+ *  `data-keybar-more` marker (its label is in the UI language). */
 export function useInertBehind(
   returnFocusTo?: HTMLElement | null,
   /** Where focus goes when the trigger is gone (default: the composer's "More keys"). */
-  fallbackSelector: string = 'button[aria-label="More keys"]',
+  // The marker holds in every language; the English label form is what older callers' stand-ins
+  // carry, and only ever matches the same button.
+  fallbackSelector: string = 'button[data-keybar-more], button[aria-label="More keys"]',
 ) {
   useEffect(() => {
     const root = document.getElementById("root");

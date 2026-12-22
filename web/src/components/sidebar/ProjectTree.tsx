@@ -4,6 +4,8 @@ import { Link } from "react-router-dom";
 
 import type { Filters } from "../../hooks/useSessionsList";
 import { projectColor } from "../../lib/format";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import {
   addsPick,
   pickMissionProject,
@@ -70,6 +72,7 @@ export function ProjectTree({
   query = "",
   onChange,
 }: Props) {
+  const t = useT();
   const bodyId = useId();
   // Projects the operator folded or unfolded by hand. A project that holds the selection is
   // open unless it was folded explicitly.
@@ -94,23 +97,23 @@ export function ProjectTree({
     <div className={styles.tree} data-testid="project-tree">
       {clustersOn && !configured ? (
         <p className={styles.note} data-testid="cluster-tree-unconfigured">
-          Clusters need an AI endpoint. Set one in{" "}
-          <Link to={settingsPath("ai-endpoint")}>Settings → AI</Link>, or turn
-          clusters off{" "}
-          <Link to={settingsPath("ai-clusters")}>there</Link>.
+          {rich(t("sidebar.tree.unconfigured"), [
+            (s) => <Link to={settingsPath("ai-endpoint")}>{s}</Link>,
+            (s) => <Link to={settingsPath("ai-clusters")}>{s}</Link>,
+          ])}
         </p>
       ) : null}
       {clustersOn && configured && !known ? (
         <p className={styles.note} role="status">
-          Clusters are unavailable right now. The projects below still filter the list.
+          {t("sidebar.tree.unavailable")}
         </p>
       ) : null}
       {shown.length === 0 ? (
         <p className={styles.note} role="status" data-testid="project-tree-empty">
-          {q ? `No project or cluster matches “${query.trim()}”.` : "No projects yet."}
+          {q ? t("sidebar.tree.noMatch", { query: query.trim() }) : t("sidebar.tree.empty")}
         </p>
       ) : null}
-      <ul className={styles.nodes} aria-label="Projects">
+      <ul className={styles.nodes} aria-label={t("sidebar.tree.label")}>
         {shown.map((group) => {
           const { p, clusters: allClusters, missions: allMissions, nameHit } = group;
           const clusters = nameHit ? allClusters : allClusters.filter((c) => hit(c.title));
@@ -135,7 +138,11 @@ export function ProjectTree({
                     className={styles.fold}
                     aria-expanded={isOpen}
                     aria-controls={childrenId}
-                    aria-label={`${isOpen ? "Fold" : "Unfold"} ${p.name}`}
+                    aria-label={
+                      isOpen
+                        ? t("sidebar.tree.fold", { name: p.name })
+                        : t("sidebar.tree.unfold", { name: p.name })
+                    }
                     onClick={() =>
                       setExpanded((e) => ({ ...e, [p.id]: !isOpen }))
                     }
@@ -188,8 +195,8 @@ export function ProjectTree({
                           <span className={styles.bullet} aria-hidden="true" />
                           <span className={styles.name}>{c.title}</span>
                           {c.kept ? (
-                            <span className={styles.kept} title="You chose this title; HQ no longer renames it">
-                              Kept
+                            <span className={styles.kept} title={t("sidebar.tree.keptTitle")}>
+                              {t("sidebar.tree.kept")}
                             </span>
                           ) : null}
                           <span className={styles.count}>{c.count}</span>
@@ -215,7 +222,7 @@ export function ProjectTree({
                         >
                           <Crosshair size={10} aria-hidden="true" className={styles.missionMark} />
                           <span className={styles.name}>
-                            <span className={styles.kind}>Mission</span>
+                            <span className={styles.kind}>{t("sidebar.tree.mission")}</span>
                             {" · "}
                             {m.title}
                           </span>
@@ -235,15 +242,14 @@ export function ProjectTree({
                           data-testid="cluster-none-node"
                         >
                           <span className={`${styles.bullet} ${styles.bulletOpen}`} aria-hidden="true" />
-                          <span className={styles.name}>Not clustered</span>
+                          <span className={styles.name}>{t("sidebar.tree.notClustered")}</span>
                           <span className={styles.count}>{unclusteredCount(group)}</span>
                         </button>
                       </li>
                     ) : null}
                     {!q && known && configured && clusters.length === 0 && missions.length === 0 ? (
                       <li className={styles.note}>
-                        A cluster needs two sessions on one topic. HQ groups this
-                        project once it has them.
+                        {t("sidebar.tree.needsTwo")}
                       </li>
                     ) : null}
                   </>

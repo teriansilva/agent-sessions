@@ -49,6 +49,9 @@ import { reloadRoster } from "../../app/reloadRoster";
 import { useCompactHead, useIsMobile } from "../../lib/useIsMobile";
 import { isNewSessionPlaceholder } from "../../app/sessionsStore";
 import { CLOSE_ARCHIVED, CLOSE_NOT_FOUND, CLOSE_SESSION_LIMIT } from "../../lib/termCloseCodes";
+import { rich } from "../../lib/i18n/rich";
+import { t as tr } from "../../lib/i18n/runtime";
+import { useT } from "../../lib/i18n/useT";
 import { ArchivedStrip } from "../session/ArchivedStrip";
 import { useArchivedSession } from "../session/useArchivedSession";
 import {
@@ -81,7 +84,7 @@ import { HeadFacts } from "./HeadFacts";
 import { SessionRecapModal } from "./SessionRecapModal";
 import { NotFoundPanel, OPENING_GIVE_UP_MS, OpeningPanel, SessionLimitPanel,
   StaleDefaultPanel } from "./SessionOpening";
-import { LOOKUP_FAILED_TEXT, termCover } from "./termCover";
+import { lookupFailedText, termCover } from "./termCover";
 import styles from "./Terminal.module.css";
 import { missionLink } from "../../lib/missionLink";
 import { openTerminalLink } from "../../lib/terminalLink";
@@ -118,9 +121,9 @@ const COPY_FAILED_TOAST_MS = 2600;
 function statusText(s: TermStatus): string {
   switch (s.kind) {
     case "connecting":
-      return "connecting…";
+      return tr("terminal.status.connecting");
     case "reconnecting":
-      return "reconnecting…";
+      return tr("terminal.status.reconnecting");
     case "rejected":
       return s.reason;
     case "idle":
@@ -296,6 +299,7 @@ export function Terminal({
   // Live column count for the quick-zoom readout (#859). Fed by xterm's own resize event, so
   // it tracks a rotation or a sidebar toggle, not just a stepper tap.
   const [cols, setCols] = useState(0);
+  const t = useT();
   // The shell's own ≤800px breakpoint (#948 P6): the header becomes one Actions menu there.
   const isMobile = useIsMobile();
   // The in-pane head's compact form also covers touch tablets (#1589); a map window's chrome keeps
@@ -1030,7 +1034,7 @@ export function Terminal({
       const startRule =
         loader.state === "end"
           ? (() => {
-              const lbl = " start of history ";
+              const lbl = ` ${tr("terminal.history.ruleStart")} `;
               const f = Math.max(4, term.cols - lbl.length);
               return (
                 "\x1b[38;5;240m" +
@@ -1041,7 +1045,7 @@ export function Terminal({
               );
             })()
           : "";
-      const seamLabel = " older history ↑ (transcript) ";
+      const seamLabel = ` ${tr("terminal.history.ruleSeam")} `;
       const fill = Math.max(4, term.cols - seamLabel.length);
       const seam =
         "\x1b[38;5;240m" +
@@ -1912,7 +1916,7 @@ export function Terminal({
     : status.kind === "rejected" &&
         status.code === CLOSE_NOT_FOUND &&
         (lookupPhase === "failed" || (lookupPhase === "pending" && lookupGaveUp))
-      ? LOOKUP_FAILED_TEXT
+      ? lookupFailedText()
       : statusText(status);
   // #284: use the server-resolved display title only (manual rename → AI title → meaningful
   // first message, else ""). Never fall back to the RAW first message, or a stray "a" / "."
@@ -2032,10 +2036,10 @@ export function Terminal({
       ? [
           {
             id: "files",
-            label: "Files",
-            aria: "Browse session files",
+            label: t("terminal.actions.files"),
+            aria: t("terminal.actions.filesAria"),
             title:
-              filesDisabledReason ?? "Browse this session's files and folders",
+              filesDisabledReason ?? t("terminal.actions.filesHint"),
             icon: <PanelRight size={13} aria-hidden="true" />,
             active: filesOpen,
             disabled: Boolean(filesDisabledReason),
@@ -2050,10 +2054,9 @@ export function Terminal({
       ? [
           {
             id: "repaint",
-            label: "Repaint",
-            aria: "Repaint screen",
-            title:
-              "Repaint the screen: nudge the agent to redraw its current frame (recovers a blank/fragment) — does not restart the agent",
+            label: t("terminal.actions.repaint"),
+            aria: t("terminal.actions.repaintAria"),
+            title: t("terminal.actions.repaintHint"),
             icon: <RotateCw size={13} aria-hidden="true" />,
             disabled: status.kind !== "connected",
             // An inline arrow, not `run: repaint`: handing the ref-reading callback across as a value
@@ -2065,10 +2068,9 @@ export function Terminal({
       : []),
     {
       id: "recap",
-      label: "Recap",
-      aria: "Open session brief",
-      title:
-        "Session brief: full title, summary, and a chronological recap of this session",
+      label: t("terminal.actions.recap"),
+      aria: t("terminal.actions.recapAria"),
+      title: t("terminal.actions.recapHint"),
       icon: <ScrollText size={13} aria-hidden="true" />,
       // #1329: in a window the session ⋯ menu already carries "Session brief", so this
       // chip is menu-first — it folds into that ONE menu before any trailing action, and
@@ -2086,10 +2088,9 @@ export function Terminal({
       ? [
           {
             id: "handoff",
-            label: "Hand off",
-            aria: "Hand off session to another engine",
-            title:
-              "Hand off: start a new session in another engine, seeded with this session's context",
+            label: t("terminal.actions.handoff"),
+            aria: t("terminal.actions.handoffAria"),
+            title: t("terminal.actions.handoffHint"),
             icon: <ArrowLeftRight size={13} aria-hidden="true" />,
             // #1329: the window's ⋯ menu already carries "Hand off…" — menu-first.
             menuFirst: suppressHead,
@@ -2115,8 +2116,11 @@ export function Terminal({
               row.mission.title.length > 28
                 ? `${row.mission.title.slice(0, 27)}…`
                 : row.mission.title,
-            aria: `Open mission ${row.mission.title}`,
-            title: `Open mission: ${row.mission.title} (${row.mission.state})`,
+            aria: t("terminal.actions.missionAria", { title: row.mission.title }),
+            title: t("terminal.actions.missionHint", {
+              title: row.mission.title,
+              state: row.mission.state,
+            }),
             icon: <Crosshair size={13} aria-hidden="true" />,
             active: true,
             // #1329: the window's ⋯ menu already carries "Open mission" — menu-first.
@@ -2142,10 +2146,9 @@ export function Terminal({
       ? [
           {
             id: "to-map",
-            label: "To map",
-            aria: "Open this session as a window on the map",
-            title:
-              "To map: open this session as a floating window on the overview map, alongside the others",
+            label: t("terminal.actions.toMap"),
+            aria: t("terminal.actions.toMapAria"),
+            title: t("terminal.actions.toMapHint"),
             icon: <SquareDashedBottom size={13} aria-hidden="true" />,
             run: () => onToMap(),
           },
@@ -2169,18 +2172,22 @@ export function Terminal({
       : [
           {
             id: "text-smaller",
-            label: "Smaller text",
-            aria: "Smaller terminal text",
-            title: `Smaller terminal text — a wider terminal for the agent${cols ? ` (now ${cols} columns)` : ""}`,
+            label: t("terminal.actions.smaller"),
+            aria: t("terminal.actions.smallerAria"),
+            title: cols
+              ? t("terminal.actions.smallerHintCols", { cols })
+              : t("terminal.actions.smallerHint"),
             icon: <AArrowDown size={13} aria-hidden="true" />,
             disabled: termFontSize <= TERM_FONT_SIZE_MIN,
             run: () => setTermFontSize(stepTermFontSize(termFontSize, -1)),
           },
           {
             id: "text-bigger",
-            label: "Bigger text",
-            aria: "Bigger terminal text",
-            title: `Bigger terminal text — a narrower terminal for the agent${cols ? ` (now ${cols} columns)` : ""}`,
+            label: t("terminal.actions.bigger"),
+            aria: t("terminal.actions.biggerAria"),
+            title: cols
+              ? t("terminal.actions.biggerHintCols", { cols })
+              : t("terminal.actions.biggerHint"),
             icon: <AArrowUp size={13} aria-hidden="true" />,
             disabled: termFontSize >= TERM_FONT_SIZE_MAX,
             run: () => setTermFontSize(stepTermFontSize(termFontSize, 1)),
@@ -2320,11 +2327,11 @@ export function Terminal({
             heading, which assistive tech may otherwise hold back until the link is restored. */}
         {frozen ? (
           <div className={styles.archivedBody} role="status" data-testid="term-archived">
-            Archived — read-only. No terminal is running.
+            {t("terminal.pane.archived")}
           </div>
         ) : resumeOnSend ? (
           <div className={styles.archivedBody} role="status">
-            Send a message to resume this session.
+            {t("terminal.pane.resumeOnSend")}
           </div>
         ) : (
           <div
@@ -2364,7 +2371,7 @@ export function Terminal({
             data-copy-ok={copied.ok ? "" : undefined}
             data-copy-failed={copied.ok ? undefined : ""}
           >
-            {copied.ok ? "Copied" : "Copy needs a secure origin"}
+            {copied.ok ? t("terminal.pane.copied") : t("terminal.pane.copyInsecure")}
           </div>
         )}
         {/* Scroll-up lazy-load pills (#348 Phase 3, per the issue mockup): absolutely
@@ -2382,7 +2389,7 @@ export function Terminal({
                 <i />
                 <i />
               </span>
-              loading older history…
+              {t("terminal.history.loading")}
             </span>
           </div>
         )}
@@ -2393,7 +2400,7 @@ export function Terminal({
               role="status"
               data-hist-pill="end"
             >
-              — start of history —
+              {t("terminal.history.start")}
             </span>
           </div>
         )}
@@ -2406,7 +2413,7 @@ export function Terminal({
               role="status"
               data-hist-pill="capped"
             >
-              — older history beyond local cap —
+              {t("terminal.history.capped")}
             </span>
           </div>
         )}
@@ -2416,11 +2423,12 @@ export function Terminal({
               type="button"
               className={`${styles.histPill} ${styles.histPillError}`}
               data-hist-pill="error"
-              aria-label="Couldn't load older history — tap to retry"
+              aria-label={t("terminal.history.errorAria")}
               onClick={() => histRetryRef.current()}
             >
-              couldn&apos;t load older history —{" "}
-              <span className={styles.histRetry}>tap to retry ↻</span>
+              {rich(t("terminal.history.error"), [
+                (s) => <span className={styles.histRetry}>{s}</span>,
+              ])}
             </button>
           </div>
         )}
@@ -2436,8 +2444,8 @@ export function Terminal({
             ref={fabRef}
             type="button"
             className={styles.scrollFab}
-            aria-label="Scroll to bottom"
-            title="Scroll to bottom"
+            aria-label={t("terminal.pane.scrollBottom")}
+            title={t("terminal.pane.scrollBottom")}
             onClick={scrollToTail}
           >
             <ArrowDown size={20} />
@@ -2449,16 +2457,16 @@ export function Terminal({
           <div className={styles.secondaryBanner} role="status">
             <span>
               {holder?.label?.trim()
-                ? `Read-only — "${holder.label.trim()}" is the active viewer. Your input is disabled.`
-                : "This session is open in another tab. You're viewing in read-only mode."}
+                ? t("terminal.pane.readOnlyHolder", { holder: holder.label.trim() })
+                : t("terminal.pane.readOnly")}
             </span>
             <button
               type="button"
               className={styles.takeoverBtn}
               onClick={takeover}
-              aria-label="Take over this session"
+              aria-label={t("terminal.pane.takeoverAria")}
             >
-              Take over
+              {t("terminal.pane.takeover")}
             </button>
           </div>
         )}

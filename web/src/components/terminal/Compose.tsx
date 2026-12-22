@@ -24,6 +24,8 @@ import {
   useState,
 } from "react";
 import { api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { spliceToken } from "../../lib/pathToken";
 import {
   imageFilesFromAsyncClipboard,
@@ -227,10 +229,11 @@ export const Compose = forwardRef<
   },
   ref,
 ) {
+  const t = useT();
   const [open, setOpen] = useState(defaultOpen);
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState<Said>("");
   // ONE pending clear for the note, cancelled on unmount (a 3 s timer outliving the composer set
   // state on a torn-down tree — CI: "window is not defined" in React's update path) and replaced
   // by a later note's (an older timer must not wipe a newer note early).
@@ -557,7 +560,7 @@ export const Compose = forwardRef<
   const modalTrigger = (): HTMLElement | null => {
     const el = document.activeElement as HTMLElement | null;
     if (el?.closest('[role="menu"]')) {
-      return document.querySelector<HTMLElement>('button[aria-label="More keys"]') ?? el;
+      return document.querySelector<HTMLElement>("button[data-keybar-more]") ?? el;
     }
     return el;
   };
@@ -568,7 +571,7 @@ export const Compose = forwardRef<
     // `flushDraft` would be a no-op and the navigation would unmount the only copy. Say so
     // instead of losing it (Hermes on #908, round 4 addendum).
     if (!sessionId) {
-      setNote("Save as template needs a started session — this one has no id to keep the draft under yet");
+      setNote(keep("terminal.compose.saveNeedsSession"));
       clearNoteAfter(4000);
       return;
     }
@@ -583,7 +586,7 @@ export const Compose = forwardRef<
     if (!sessionId && (text.trim() || attachments.length > 0)) {
       // No id yet (a `new-…` placeholder): the flush would be a no-op and the navigation would
       // unmount the only copy. Stay, and say why (Hermes on #908, round 5).
-      setNote("The gallery can wait until this session has started — leaving now would lose the draft, which has no id to live under yet");
+      setNote(keep("terminal.compose.galleryNeedsSession"));
       clearNoteAfter(4000);
       return;
     }
@@ -647,7 +650,7 @@ export const Compose = forwardRef<
         // content path and would erase or double-submit the console-typed prompt line). If the socket
         // is mid-reconnect (`sendInput` returns false) surface the same note instead of dropping it.
         if (!sendInput(KEYSEQ.enter)) {
-          setNote("reconnecting — not sent, try again");
+          setNote(keep("terminal.compose.reconnecting"));
           clearNoteAfter(3000);
         }
         resolve("empty");
@@ -659,7 +662,7 @@ export const Compose = forwardRef<
       // A (re)paste that didn't reach the socket means the message isn't there — restore the composer
       // and surface why, and (the caller) must NOT submit a bare Enter (that's the empty-turn bug).
       const abortNotDelivered = (
-        why = "reconnecting — not sent, try again",
+        why: Said = keep("terminal.compose.reconnecting"),
         outcome: SendOutcome = "failed",
       ) => {
         if (opts.fromComposer) {
@@ -803,14 +806,14 @@ export const Compose = forwardRef<
         return;
       }
       const token = ++holdRef.current;
-      setNote("waiting for agent…");
+      setNote(keep("terminal.compose.waiting"));
       void ready.then((ok) => {
         if (!mountedRef.current || holdRef.current !== token) {
           resolve("failed"); // removed (archive / navigation), or superseded by a newer Send
           return;
         }
         if (!ok) {
-          abortNotDelivered("agent not ready — not sent, try again", "not_ready");
+          abortNotDelivered(keep("terminal.compose.notReady"), "not_ready");
           return;
         }
         setNote("");
@@ -880,7 +883,7 @@ export const Compose = forwardRef<
   const send = () => {
     if (!dictationSettled()) {
       sendAfterDictationRef.current = true;
-      setNote("finishing dictation…");
+      setNote(keep("terminal.compose.finishingDictation"));
       // A hold still down: end capture the way letting go would, so the engine delivers its
       // tail and `onend` (or the bounded finalization timeout) settles the draft. A hold whose
       // mic grant is still pending has nothing to deliver: the release cancels the grant token
@@ -928,13 +931,13 @@ export const Compose = forwardRef<
     const id = appendSent({ text: result.masked, attachments: [], session: sessionId });
     if (id) confirmSent(id);
     setHistory(readSent());
-    setNote("sent");
+    setNote(keep("terminal.compose.sent"));
     clearNoteAfter(2000);
   };
 
   const uploadFiles = async (files: File[], forceAttachment = false) => {
     if (!files.length) return;
-    setNote("uploading…");
+    setNote(keep("terminal.compose.uploading"));
     try {
       for (const file of files) {
         const up = await api.upload(file);
@@ -951,14 +954,14 @@ export const Compose = forwardRef<
             setOpen(true);
             dirtyRef.current = true;
             setAttachments((prev) => [...prev, { name: up.name, path: up.path }]);
-            setNote("the console did not take the upload — kept as an attachment");
+            setNote(keep("terminal.compose.uploadKept"));
             clearNoteAfter(4000);
           });
         }
       }
       setNote("");
     } catch {
-      setNote("upload failed");
+      setNote(keep("terminal.compose.uploadFailed"));
       clearNoteAfter(3000);
     }
     if (fileRef.current) fileRef.current.value = "";
@@ -1051,7 +1054,7 @@ export const Compose = forwardRef<
       } else if (hadFileKind) {
         // The event claimed to carry a file we couldn't read anywhere — say so instead of
         // leaving the paste a dead keystroke.
-        setNote("couldn't read image from clipboard");
+        setNote(keep("terminal.compose.clipboardFailed"));
         clearNoteAfter(3000);
       }
     });
@@ -1067,36 +1070,36 @@ export const Compose = forwardRef<
   const keyActions: KeyAction[] = [
     {
       id: "up",
-      aria: "Up",
-      title: "Up",
+      aria: t("terminal.keys.up"),
+      title: t("terminal.keys.up"),
       icon: <ArrowUp size={16} />,
       run: () => rawInput(KEYSEQ.up),
     },
     {
       id: "down",
-      aria: "Down",
-      title: "Down",
+      aria: t("terminal.keys.down"),
+      title: t("terminal.keys.down"),
       icon: <ArrowDown size={16} />,
       run: () => rawInput(KEYSEQ.down),
     },
     {
       id: "left",
-      aria: "Left",
-      title: "Left",
+      aria: t("terminal.keys.left"),
+      title: t("terminal.keys.left"),
       icon: <ArrowLeft size={16} />,
       run: () => rawInput(KEYSEQ.left),
     },
     {
       id: "right",
-      aria: "Right",
-      title: "Right",
+      aria: t("terminal.keys.right"),
+      title: t("terminal.keys.right"),
       icon: <ArrowRight size={16} />,
       run: () => rawInput(KEYSEQ.right),
     },
     {
       id: "enter",
-      aria: "Return",
-      title: "Return",
+      aria: t("terminal.keys.return"),
+      title: t("terminal.keys.return"),
       icon: <CornerDownLeft size={16} />,
       // Through the delivery fence like every other raw key (#908 rounds 4-5): a bare Return
       // inside another send's paste→Enter window would submit that paste early and leave its own
@@ -1106,22 +1109,22 @@ export const Compose = forwardRef<
     },
     {
       id: "esc",
-      aria: "Escape",
-      title: "Escape",
+      aria: t("terminal.keys.escape"),
+      title: t("terminal.keys.escape"),
       text: "esc",
       run: () => rawInput(KEYSEQ.esc),
     },
     {
       id: "tab",
-      aria: "Tab",
-      title: "Tab",
+      aria: t("terminal.keys.tab"),
+      title: t("terminal.keys.tab"),
       icon: <ArrowRightToLine size={16} />,
       run: () => rawInput(KEYSEQ.tab),
     },
     {
       id: "attach",
-      aria: "Attach file",
-      title: "Attach an image or file",
+      aria: t("terminal.keys.attach"),
+      title: t("terminal.keys.attachHint"),
       icon: <Paperclip size={16} />,
       run: () => fileRef.current?.click(),
     },
@@ -1129,8 +1132,8 @@ export const Compose = forwardRef<
       ? [
           {
             id: "history",
-            aria: "Sent messages",
-            title: `Sent messages (last ${history.length})`,
+            aria: t("terminal.keys.history"),
+            title: t("terminal.keys.historyHint", { count: history.length }),
             icon: <History size={16} />,
             run: () => {
               // The chip may be inline or inside KeyBar's "…" overflow menu — either way the
@@ -1144,8 +1147,8 @@ export const Compose = forwardRef<
       : []),
     {
       id: "templates",
-      aria: "Use a template",
-      title: "Use a saved template — fill it in, then send or insert",
+      aria: t("terminal.keys.templates"),
+      title: t("terminal.keys.templatesHint"),
       icon: <BookMarked size={16} />,
       run: () => {
         templatesBtnRef.current = modalTrigger();
@@ -1156,10 +1159,10 @@ export const Compose = forwardRef<
       ? [
           {
             id: "save-template",
-            aria: "Save as template",
+            aria: t("terminal.keys.saveTemplate"),
             title: sessionId
-              ? "Save this message as a template"
-              : "Save as template — available once the session has started",
+              ? t("terminal.keys.saveTemplateHint")
+              : t("terminal.keys.saveTemplateLater"),
             icon: <Bookmark size={16} />,
             run: () => saveDraftAsTemplate({ body: text, images: attachments }),
           },
@@ -1169,8 +1172,8 @@ export const Compose = forwardRef<
       ? [
           {
             id: "close",
-            aria: "Collapse compose box",
-            title: "Collapse",
+            aria: t("terminal.keys.collapse"),
+            title: t("terminal.keys.collapseHint"),
             icon: <X size={16} />,
             run: () => setOpen(false),
           },
@@ -1189,7 +1192,7 @@ export const Compose = forwardRef<
                   <span className={styles.pn}>{a.name}</span>
                   <button
                     type="button"
-                    aria-label="Remove attachment"
+                    aria-label={t("terminal.compose.removeAttachment")}
                     onClick={() => {
                       dirtyRef.current = true; // #477: removing a pill edits the draft
                       setAttachments((prev) => prev.filter((_, j) => j !== i));
@@ -1206,7 +1209,7 @@ export const Compose = forwardRef<
             className={styles.textarea}
             rows={2}
             value={text}
-            placeholder="Type here — Enter sends, Shift+Enter = newline."
+            placeholder={t("terminal.compose.placeholder")}
             onChange={(e) => {
               dirtyRef.current = true; // #477: user edit → eligible for draft auto-save
               setText(e.target.value);
@@ -1225,7 +1228,7 @@ export const Compose = forwardRef<
 
       <div className={styles.row}>
         <KeyBar actions={keyActions} />
-        <span className={styles.spacer}>{note}</span>
+        <span className={styles.spacer}>{said(t, note)}</span>
         {open && speechSupported && (
           <button
             type="button"
@@ -1241,35 +1244,35 @@ export const Compose = forwardRef<
             // has always been, with the gesture spelled out after (#738).
             aria-label={
               listening
-                ? "Stop voice input — release to finish"
+                ? t("terminal.compose.micStop")
                 : finalizing
-                  ? "Finishing voice input"
-                  : "Start voice input — hold to talk"
+                  ? t("terminal.compose.micFinishing")
+                  : t("terminal.compose.micStart")
             }
             aria-pressed={listening}
             aria-disabled={finalizing}
             title={
               listening
-                ? "Release to stop — the last phrase still lands"
+                ? t("terminal.compose.micStopHint")
                 : finalizing
-                  ? "Finishing transcription…"
-                  : "Hold to talk (or hold Space outside a text field)"
+                  ? t("terminal.compose.micFinishingHint")
+                  : t("terminal.compose.micStartHint")
             }
             {...dict.micHandlers}
           >
             <Mic size={16} />
-            <span className={styles.micLabel}>Talk</span>
+            <span className={styles.micLabel}>{t("terminal.compose.talk")}</span>
           </button>
         )}
         {open ? (
           <button
             type="button"
             className={`${styles.send} shine`}
-            title="Send + Enter"
+            title={t("terminal.compose.sendHint")}
             onClick={send}
           >
             <Send size={15} />
-            Send
+            {t("terminal.compose.send")}
           </button>
         ) : (
           // Collapsed (desktop default): the only inline control is "compose" (open). Collapse lives
@@ -1277,8 +1280,8 @@ export const Compose = forwardRef<
           <button
             type="button"
             className={styles.toggle}
-            aria-label="Open compose box"
-            title="Compose"
+            aria-label={t("terminal.compose.open")}
+            title={t("terminal.compose.openHint")}
             onClick={() => setOpen(true)}
           >
             <Pencil size={16} />

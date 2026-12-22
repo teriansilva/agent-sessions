@@ -1,14 +1,12 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Session } from "../../types/api";
 import type { RowMenuEntry } from "../sidebar/RowMenu";
 import { type HeadAction, HeadActions, type HeadActionsProps } from "../terminal/HeadActions";
 import { omittedSessionKeys, paneMenuEntries } from "./paneMenu";
 import { SessionMenuHost } from "./SessionMenuHost";
 import { usePaneSessionHandlers } from "./usePaneSessionHandlers";
+import { useT } from "../../lib/i18n/useT";
 
-/** The names the pane's trigger and its menu have always had, by header form (#948 P6). */
-const COLLAPSED_LABEL = "Actions for this session";
-const FOLD_LABEL = "More session actions";
 
 interface MenuTarget {
   /** The trigger, while the popover is open; `null` once it closed (a dialog may still be up). */
@@ -43,6 +41,7 @@ export function PaneHeadActions({
 }: Omit<HeadActionsProps, "foldInto" | "overflowRef" | "allRef" | "merged"> & {
   row: Session | undefined;
 }) {
+  const t = useT();
   const overflowRef = useRef<HeadAction[]>([]);
   const allRef = useRef<HeadAction[]>([]);
   const triggerRef = useRef<HTMLElement | null>(null);
@@ -62,8 +61,16 @@ export function PaneHeadActions({
       omit: omittedSessionKeys(allRef.current),
     });
   };
+  // The menu's pane items are copied from the header when it opens. A language switch while it is
+  // open copies them again, so they read the new language like the rest of the menu (#2614).
+  // The header's own effect publishes its fold first (a child's effects run before its parent's).
+  useEffect(() => {
+    setTarget((cur) =>
+      cur?.anchor ? { ...cur, paneItems: paneMenuEntries(overflowRef.current, cur.anchor) } : cur,
+    );
+  }, [t]);
   const onMenuClose = useCallback((refocus: boolean) => {
-    setTarget((t) => (t ? { ...t, anchor: null } : t));
+    setTarget((cur) => (cur ? { ...cur, anchor: null } : cur));
     if (refocus) triggerRef.current?.focus();
   }, []);
   const onDone = useCallback(() => setTarget(null), []);
@@ -80,7 +87,8 @@ export function PaneHeadActions({
         <PaneSessionMenu
           session={row ?? target.row}
           target={target}
-          label={head.collapsed ? COLLAPSED_LABEL : FOLD_LABEL}
+          // The names the pane's trigger and its menu have always had, by header form (#948 P6).
+          label={head.collapsed ? t("sessions.pane.collapsedLabel") : t("sessions.pane.foldLabel")}
           triggerRef={triggerRef}
           onMenuClose={onMenuClose}
           onDone={onDone}

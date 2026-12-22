@@ -1,5 +1,7 @@
 import { useRef, useState } from "react";
 import { api, ApiError } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 
 /** What a session brief shows that a review writes: the summary, the recap timeline, the
  *  intervention pair and when it was reviewed. */
@@ -39,6 +41,7 @@ const fromInput = (i: BriefInput): BriefState => ({
  *  busy state). Derived-
  *  state reconciliation during render, so there is no extra commit. */
 export function useSessionBrief(sessionId: string, input: BriefInput) {
+  const tl = useT();
   const incoming = fromInput(input);
   const incomingKey = JSON.stringify(incoming);
   // `life` counts the times this surface was pointed at a session: every switch starts a new one,
@@ -72,7 +75,7 @@ export function useSessionBrief(sessionId: string, input: BriefInput) {
   // The one review this surface shows: its life and its own request number. Only that request
   // settles it, and only while its life is the current one is it shown, so an obsolete request
   // can neither end another request's busy state nor show its error elsewhere.
-  const [run, setRun] = useState<{ life: number; req: number; reviewing: boolean; error: string | null }>({
+  const [run, setRun] = useState<{ life: number; req: number; reviewing: boolean; error: Said | null }>({
     life: 0,
     req: 0,
     reviewing: false,
@@ -89,7 +92,7 @@ export function useSessionBrief(sessionId: string, input: BriefInput) {
     const life = brief.life;
     const req = ++requests.current;
     setRun({ life, req, reviewing: true, error: null });
-    let error: string | null = null;
+    let error: Said | null = null;
     try {
       const r = await api.reviewNow(asked);
       // Accepted only by the life that asked: a switch away (and back) since drops it.
@@ -114,16 +117,17 @@ export function useSessionBrief(sessionId: string, input: BriefInput) {
       const status = e instanceof ApiError ? e.status : 0;
       error =
         status === 409
-          ? "AI review isn't configured — set it up in Settings → AI → Endpoint & model."
+          ? keep("terminal.brief.unconfigured")
           : status === 422
-            ? "Nothing to review yet — the session hasn't done any work."
-            : "Review failed — showing the last result.";
+            ? keep("terminal.brief.nothingYet")
+            : keep("terminal.brief.failed");
     }
     // Settled only if it is still the request on record; a newer one owns `run` otherwise.
     setRun((r) => (r.req !== req ? r : { ...r, reviewing: false, error }));
   };
 
-  return { state, reviewing, error, reviewNow };
+  // The error is kept as its message and worded here, in the language active when it is shown.
+  return { state, reviewing, error: error ? said(tl, error) : null, reviewNow };
 }
 
 /** The recap is a newline-separated timeline by contract (review.py `_recap_shape_guard`), so

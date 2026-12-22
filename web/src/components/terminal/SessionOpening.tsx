@@ -3,6 +3,8 @@ import { openSessionLimit } from "../../lib/sessionLimit";
 import { Link } from "react-router-dom";
 import type { RosterReload } from "../../app/reloadRoster";
 import { NEW_SESSION_PATH, SESSIONS_PATH } from "../../lib/routes";
+import { useBrand } from "../../app/brand";
+import { useT } from "../../lib/i18n/useT";
 import button from "../ui/actionButton.module.css";
 import styles from "./RuntimeGate.module.css";
 
@@ -29,6 +31,8 @@ export function OpeningPanel({
   reloadOnMount?: boolean;
   overlay?: boolean;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const [failed, setFailed] = useState(false);
   // Bumped by Retry: each attempt gets its own timer and its own reload.
   const [attempt, setAttempt] = useState(0);
@@ -57,24 +61,24 @@ export function OpeningPanel({
     <div className={`${styles.panel} ${styles.failed}`} role="alert" data-session-opening="failed">
       <div className={styles.tagLine}>
         <span className={styles.led} aria-hidden="true" />
-        <p className={styles.tag}>SESSION VIEW // AGENT LIST UNAVAILABLE</p>
+        <p className={styles.tag}>{t("terminal.opening.unavailableTag")}</p>
       </div>
-      <p className={styles.message}>Couldn’t load the agent list.</p>
-      <p className={styles.detail}>Nothing was started. BattleLab keeps trying in the background.</p>
+      <p className={styles.message}>{t("terminal.opening.unavailable")}</p>
+      <p className={styles.detail}>{t("terminal.opening.unavailableDetail", { product: brand.name })}</p>
       <button type="button" className={`${button.primary} ${styles.retry}`} onClick={retry}>
-        Retry
+        {t("terminal.opening.retry")}
       </button>
     </div>
   ) : (
     <div className={styles.panel} role="status" data-session-opening="opening">
-      <p className={styles.tag}>SESSION VIEW // OPENING</p>
+      <p className={styles.tag}>{t("terminal.opening.tag")}</p>
       <p className={styles.line}>
         <span className={styles.pips} aria-hidden="true">
           <i />
           <i />
           <i />
         </span>
-        Opening this session…
+        {t("terminal.opening.line")}
       </p>
     </div>
   );
@@ -85,12 +89,13 @@ export function OpeningPanel({
  *  never while anything is still being looked up. Neutral, not an alarm: a link to a session that
  *  no longer exists is not a failure of BattleLab. */
 export function NotFoundPanel({ overlay = false }: { overlay?: boolean }) {
+  const t = useT();
   const body = (
     <div className={styles.panel} role="status" data-session-opening="not-found">
-      <p className={styles.tag}>SESSION VIEW // NOT FOUND</p>
-      <p>This session was not found.</p>
+      <p className={styles.tag}>{t("terminal.notFound.tag")}</p>
+      <p>{t("terminal.notFound.body")}</p>
       <Link className={styles.back} to={SESSIONS_PATH}>
-        ← Back to Sessions
+        {t("terminal.notFound.back")}
       </Link>
     </div>
   );
@@ -102,9 +107,10 @@ export function NotFoundPanel({ overlay = false }: { overlay?: boolean }) {
  *  lets the operator start again — deliberately, on the default they can now see. */
 export const STALE_DEFAULT_STATE = "staleDefault";
 export function StaleDefaultPanel({ overlay = false, reason }: { overlay?: boolean; reason: string }) {
+  const t = useT();
   const body = (
     <div className={styles.panel} role="status" data-session-opening="stale-default">
-      <p className={styles.tag}>NEW SESSION // DEFAULT CHANGED</p>
+      <p className={styles.tag}>{t("terminal.staleDefault.tag")}</p>
       <p>{reason}</p>
       <Link
         className={styles.back}
@@ -112,7 +118,7 @@ export function StaleDefaultPanel({ overlay = false, reason }: { overlay?: boole
         state={{ [STALE_DEFAULT_STATE]: reason }}
         data-testid="stale-default-back"
       >
-        ← Back to New session
+        {t("terminal.staleDefault.back")}
       </Link>
     </div>
   );
@@ -130,9 +136,10 @@ export function SessionLimitPanel({
   reason: string;
   onRetry: () => void;
 }) {
+  const t = useT();
   const body = (
     <div className={styles.panel} role="status" data-session-opening="session-limit">
-      <p className={styles.tag}>SESSION VIEW // SESSION LIMIT REACHED</p>
+      <p className={styles.tag}>{t("terminal.sessionLimit.tag")}</p>
       <p>{reason}</p>
       <button
         type="button"
@@ -140,7 +147,7 @@ export function SessionLimitPanel({
         data-testid="session-limit-free"
         onClick={() => openSessionLimit(onRetry)}
       >
-        Free a slot
+        {t("terminal.sessionLimit.free")}
       </button>
     </div>
   );

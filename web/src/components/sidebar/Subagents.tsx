@@ -7,6 +7,7 @@
  *  only subagent rows shown. Rows are rendered by the list's own `renderRow`, so a subagent row
  *  has the same link, status dot and ⋯ menu as any other. */
 import { Fragment, useState, type ReactNode } from "react";
+import { useT } from "../../lib/i18n/useT";
 import type { Session, SessionRollup, SessionsPage } from "../../types/api";
 import { Led } from "../hud/Meters";
 import type { SubagentMode } from "./subagentMode";
@@ -25,16 +26,13 @@ const ROLLUP_TONE: Record<SessionRollup, "att" | "up" | "draft" | "idle"> = {
   idle: "idle",
 };
 
-const ROLLUP_WORD: Record<SessionRollup, string> = {
-  attention: "one needs you",
-  working: "working",
-  draft: "unsent draft",
-  idle: "idle",
+/** Each rolled-up state's words. */
+const ROLLUP_WORD: Record<SessionRollup, (t: ReturnType<typeof useT>) => string> = {
+  attention: (t) => t("sidebar.subagents.rollup.attention"),
+  working: (t) => t("sidebar.subagents.rollup.working"),
+  draft: (t) => t("sidebar.subagents.rollup.draft"),
+  idle: (t) => t("sidebar.subagents.rollup.idle"),
 };
-
-function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
 
 /** The disclosure chip on a main session row: `▸ N` + the rolled-up LED. A real button in
  *  `nested` mode; in `hidden` mode a count only (the attention rows still show by themselves). */
@@ -49,17 +47,21 @@ export function SubagentChip({
   mode: SubagentMode;
   onToggle: () => void;
 }) {
+  const t = useT();
   const n = s.child_count ?? 0;
   if (n <= 0) return null;
   const roll = s.rollup ?? "idle";
   const state = s.attention_count
-    ? `${plural(s.attention_count, "needs", "need")} you`
-    : ROLLUP_WORD[roll];
-  const label = `${plural(n, "subagent")}, ${state}`;
+    ? t("sidebar.subagents.chip.needYou", {
+        count: s.attention_count,
+        n: String(s.attention_count),
+      })
+    : ROLLUP_WORD[roll](t);
+  const label = t("sidebar.subagents.chip.label", { count: n, n: String(n), state });
   const led = <Led tone={ROLLUP_TONE[roll]} className={styles.chipLed} />;
   if (mode === "hidden") {
     return (
-      <span className={styles.chip} aria-label={`${label} (hidden)`} role="img" data-testid="subagent-count">
+      <span className={styles.chip} aria-label={t("sidebar.subagents.chip.hidden", { label })} role="img" data-testid="subagent-count">
         {n}
         {led}
       </span>
@@ -70,7 +72,11 @@ export function SubagentChip({
       type="button"
       className={`${styles.chip} ${open ? styles.chipOpen : ""}`}
       aria-expanded={open}
-      aria-label={`${open ? "Hide" : "Show"} ${label}`}
+      aria-label={
+        open
+          ? t("sidebar.subagents.chip.hide", { label })
+          : t("sidebar.subagents.chip.show", { label })
+      }
       title={label}
       onClick={onToggle}
       data-testid="subagent-toggle"
@@ -84,10 +90,10 @@ export function SubagentChip({
   );
 }
 
-function crumbOf(s: Session, mainId: string): string | undefined {
+function crumbOf(s: Session, mainId: string, untitled: string): string | undefined {
   const path = (s.path ?? []).filter((p) => p.id !== mainId);
   if (!path.length) return undefined;
-  return `↳ ${path.map((p) => p.title || "(untitled)").join(" › ")}`;
+  return `↳ ${path.map((p) => p.title || untitled).join(" › ")}`;
 }
 
 /** The subagent rows under one main session (or under a subagent that has its own). */
@@ -106,6 +112,8 @@ export function SubagentRows({
   depth: number;
   renderRow: RenderRow;
 }) {
+  const t = useT();
+  const untitled = t("sidebar.subagents.untitled");
   const wantAttention = (main.attention_count ?? 0) > 0 && (open || mode === "hidden");
   const wantChildren = open && mode === "nested";
   const version = `${main.child_count ?? 0}:${main.attention_count ?? 0}:${main.rollup ?? ""}`;
@@ -120,16 +128,16 @@ export function SubagentRows({
     <li className={styles.group} data-depth={Math.min(depth, 2)}>
       <ul
         className={styles.list}
-        aria-label={`Subagents of ${main.title || "(untitled)"}`}
+        aria-label={t("sidebar.subagents.groupLabel", { title: main.title || untitled })}
         data-testid="subagent-group"
       >
         {att.items.map((s) => (
-          <Fragment key={`a:${s.id}`}>{renderRow(s, depth, crumbOf(s, main.id))}</Fragment>
+          <Fragment key={`a:${s.id}`}>{renderRow(s, depth, crumbOf(s, main.id, untitled))}</Fragment>
         ))}
         {att.next != null && (
           <li className={styles.note}>
             <button type="button" className={styles.moreBtn} onClick={att.more} disabled={att.loading}>
-              +{att.total - att.items.length} more need you
+              {t("sidebar.subagents.moreNeedYou", { n: String(att.total - att.items.length) })}
             </button>
           </li>
         )}
@@ -138,18 +146,18 @@ export function SubagentRows({
         {wantChildren && kids.next != null && (
           <li className={styles.note}>
             <button type="button" className={styles.moreBtn} onClick={kids.more} disabled={kids.loading}>
-              More subagents ({kids.total - kids.items.length})
+              {t("sidebar.subagents.moreSubagents", { n: String(kids.total - kids.items.length) })}
             </button>
           </li>
         )}
         {(att.loading || kids.loading) && !att.items.length && !kids.items.length && (
           <li className={styles.note} role="status">
-            Loading subagents…
+            {t("sidebar.subagents.loading")}
           </li>
         )}
         {(att.error || kids.error) && (
           <li className={styles.note} role="alert">
-            Couldn&apos;t load subagents.{" "}
+            {t("sidebar.subagents.loadFailed")}{" "}
             <button
               type="button"
               className={styles.retryBtn}
@@ -158,13 +166,13 @@ export function SubagentRows({
                 if (kids.error) kids.retry();
               }}
             >
-              Retry
+              {t("sidebar.subagents.retry")}
             </button>
           </li>
         )}
         {nothing && (
           <li className={styles.note} data-testid="subagent-empty">
-            No subagents listed right now.
+            {t("sidebar.subagents.empty")}
           </li>
         )}
       </ul>
@@ -184,6 +192,7 @@ export function AttentionOutside({
   archived: boolean;
   renderRow: RenderRow;
 }) {
+  const t = useT();
   const [show, setShow] = useState(false);
   const [shown, setShown] = useState(OUTSIDE_PAGE);
   if (!data || data.count <= 0) return null;
@@ -198,13 +207,12 @@ export function AttentionOutside({
       >
         <Led tone="att" />
         <span className={styles.outsideText}>
-          {plural(data.count, "session")} {data.count === 1 ? "needs" : "need"} you outside this
-          filter
+          {t("sidebar.subagents.outside", { count: data.count, n: String(data.count) })}
         </span>
-        <span className={styles.outsideAction}>{show ? "HIDE" : "SHOW"}</span>
+        <span className={styles.outsideAction}>{show ? t("sidebar.subagents.outsideHide") : t("sidebar.subagents.outsideShow")}</span>
       </button>
       {show && (
-        <ul className={styles.list} aria-label="Sessions that need you outside this filter">
+        <ul className={styles.list} aria-label={t("sidebar.subagents.outsideLabel")}>
           {data.mains.slice(0, shown).map((m) => (
             <OutsideMain key={m.id} main={m} archived={archived} renderRow={renderRow} />
           ))}
@@ -215,7 +223,7 @@ export function AttentionOutside({
                 className={styles.moreBtn}
                 onClick={() => setShown((n) => n + OUTSIDE_PAGE)}
               >
-                More sessions that need you ({rest} more main {rest === 1 ? "session" : "sessions"})
+                {t("sidebar.subagents.outsideMore", { count: rest, n: String(rest) })}
               </button>
             </li>
           )}
@@ -234,31 +242,33 @@ function OutsideMain({
   archived: boolean;
   renderRow: RenderRow;
 }) {
+  const t = useT();
+  const untitled = t("sidebar.subagents.untitled");
   const att = useLineagePages(main.id, "attention", true, archived, String(main.attention_count));
   return (
     <>
       {att.items.map((s) => (
         <Fragment key={s.id}>
-          {renderRow(s, 1, `↳ ${[main.title || "(untitled)", ...crumbParts(s, main.id)].join(" › ")}`)}
+          {renderRow(s, 1, `↳ ${[main.title || untitled, ...crumbParts(s, main.id, untitled)].join(" › ")}`)}
         </Fragment>
       ))}
       {att.next != null && (
         <li className={styles.note}>
           <button type="button" className={styles.moreBtn} onClick={att.more} disabled={att.loading}>
-            +{att.total - att.items.length} more need you
+            {t("sidebar.subagents.moreNeedYou", { n: String(att.total - att.items.length) })}
           </button>
         </li>
       )}
       {att.loading && !att.items.length && (
         <li className={styles.note} role="status">
-          Loading…
+          {t("sidebar.subagents.outsideLoading")}
         </li>
       )}
       {att.error && (
         <li className={styles.note} role="alert">
-          Couldn&apos;t load.{" "}
+          {t("sidebar.subagents.outsideLoadFailed")}{" "}
           <button type="button" className={styles.retryBtn} onClick={att.retry}>
-            Retry
+            {t("sidebar.subagents.retry")}
           </button>
         </li>
       )}
@@ -266,6 +276,6 @@ function OutsideMain({
   );
 }
 
-function crumbParts(s: Session, mainId: string): string[] {
-  return (s.path ?? []).filter((p) => p.id !== mainId).map((p) => p.title || "(untitled)");
+function crumbParts(s: Session, mainId: string, untitled: string): string[] {
+  return (s.path ?? []).filter((p) => p.id !== mainId).map((p) => p.title || untitled);
 }

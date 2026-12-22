@@ -18,6 +18,7 @@ import {
   selectionOf,
   selectionPatch,
 } from "../../lib/scopeSelection";
+import { useT } from "../../lib/i18n/useT";
 import type {
   ProjectRef,
   SessionClusterFacet,
@@ -71,34 +72,36 @@ function readOpen(): boolean {
   }
 }
 
+type T = ReturnType<typeof useT>;
+
 const ORIGINS: OriginFilter[] = ["operator", "automation", "all"];
-const ORIGIN_LABEL: Record<OriginFilter, string> = {
-  operator: "You",
-  automation: "Auto",
-  all: "All",
+const ORIGIN_LABEL: Record<OriginFilter, (t: T) => string> = {
+  operator: (t) => t("sidebar.filters.origin.operator"),
+  automation: (t) => t("sidebar.filters.origin.automation"),
+  all: (t) => t("sidebar.filters.origin.all"),
 };
-const ORIGIN_TITLE: Record<OriginFilter, string> = {
-  operator: "Sessions you started, and every other session no automation launched",
-  automation: "Only sessions an automation launched",
-  all: "Every session",
+const ORIGIN_TITLE: Record<OriginFilter, (t: T) => string> = {
+  operator: (t) => t("sidebar.filters.origin.operatorTitle"),
+  automation: (t) => t("sidebar.filters.origin.automationTitle"),
+  all: (t) => t("sidebar.filters.origin.allTitle"),
 };
 
-const TAB_LABEL: Record<SessionScope, string> = {
-  active: "Active",
-  archived: "Archived",
-  shared: "Shared",
+const TAB_LABEL: Record<SessionScope, (t: T) => string> = {
+  active: (t) => t("sidebar.filters.tab.active"),
+  archived: (t) => t("sidebar.filters.tab.archived"),
+  shared: (t) => t("sidebar.filters.tab.shared"),
 };
 
 /** The scope the tag field, the tree or the mission dropdown narrows the list to, by name (#2187,
  *  #2438): the picks ("Sophia, Shadow pilot"), "project › Not clustered", and "› mission". Empty
  *  for all sessions. Never empty while a scope filter is set, so the folded header cannot hide one;
  *  the chip ellipsizes. */
-function scopeLabel(filters: Filters, facets: Props["facets"]): string {
+function scopeLabel(filters: Filters, facets: Props["facets"], t: T): string {
   const sel = selectionOf(filters);
   const mission = filters.mission ?? "";
   const picks = sel.unclustered
     ? [
-        [sel.projects[0] ? projectName(facets, sel.projects[0]) : "", "Not clustered"]
+        [sel.projects[0] ? projectName(facets, sel.projects[0]) : "", t("sidebar.filters.notClustered")]
           .filter(Boolean)
           .join(" › "),
       ]
@@ -110,9 +113,9 @@ function scopeLabel(filters: Filters, facets: Props["facets"]): string {
       ];
   const leaf =
     mission === "none"
-      ? "Not in a mission"
+      ? t("sidebar.filters.noMission")
       : mission
-        ? (facets.missions?.find((m) => m.id === mission)?.title ?? "Mission")
+        ? (facets.missions?.find((m) => m.id === mission)?.title ?? t("sidebar.filters.mission"))
         : "";
   return [picks.join(", "), leaf].filter(Boolean).join(" › ");
 }
@@ -121,15 +124,15 @@ function scopeLabel(filters: Filters, facets: Props["facets"]): string {
  *  quietly narrowing the list. The scope has its own chip; this is Active/Archived/Shared and how
  *  many of search, agent and tag are set — "+N" beside a scope chip, "N filters" without one. In the
  *  Shared scope (#2198) only its own search counts: the local filters are not in force there. */
-function summary(filters: Filters, scoped: boolean): string {
+function summary(filters: Filters, scoped: boolean, t: T): string {
   const tab = scopeOf(filters);
   const n = (
     tab === "shared"
       ? [filters.sharedQ]
       : [filters.q, agentValue(filters), filters.tag, originChoice(filters) !== DEFAULT_ORIGIN]
   ).filter(Boolean).length;
-  const parts = [TAB_LABEL[tab]];
-  if (n) parts.push(scoped ? `+${n}` : `${n} filter${n === 1 ? "" : "s"}`);
+  const parts = [TAB_LABEL[tab](t)];
+  if (n) parts.push(scoped ? `+${n}` : t("sidebar.filters.count", { count: n, n: String(n) }));
   return parts.join(" · ");
 }
 
@@ -154,6 +157,7 @@ export function FiltersBar({
   sharedCount = 0,
   children,
 }: Props) {
+  const t = useT();
   const mission = filters.mission ?? "";
   const tab = scopeOf(filters);
   const shared = tab === "shared";
@@ -203,7 +207,7 @@ export function FiltersBar({
         : originCounts[o];
   const captionId = useId();
   // The project / cluster / mission chip names a filter of the LOCAL list: not in force on Shared.
-  const scope = shared ? "" : scopeLabel(filters, facets);
+  const scope = shared ? "" : scopeLabel(filters, facets, t);
   const tabs: SessionScope[] =
     sharedCount > 0 || shared ? ["active", "archived", "shared"] : ["active", "archived"];
   const tabRefs = useRef<Partial<Record<SessionScope, HTMLButtonElement | null>>>({});
@@ -252,7 +256,7 @@ export function FiltersBar({
         data-testid="filters-toggle"
       >
         <ChevronRight size={14} aria-hidden="true" className={styles.chev} />
-        <span>Filters</span>
+        <span>{t("sidebar.filters.toggle")}</span>
         {scope ? (
           <small
             className={`${styles.summaryOn} ${styles.scope}`}
@@ -263,7 +267,7 @@ export function FiltersBar({
           </small>
         ) : null}
         <small className={hasFilter && !scope ? styles.summaryOn : undefined}>
-          {summary(filters, !!scope)}
+          {summary(filters, !!scope, t)}
         </small>
       </button>
       {/* The fold expands (#1568): `.body` is a one-row grid whose row grows 0fr → 1fr, so the
@@ -280,8 +284,8 @@ export function FiltersBar({
               <input
                 className={styles.search}
                 type="search"
-                placeholder="Search shared sessions…"
-                aria-label="Search shared sessions"
+                placeholder={t("sidebar.filters.sharedPlaceholder")}
+                aria-label={t("sidebar.filters.sharedLabel")}
                 value={sharedQ}
                 onChange={(e) => onChange({ sharedQ: e.target.value })}
               />
@@ -290,9 +294,9 @@ export function FiltersBar({
                   type="button"
                   className={styles.clear}
                   onClick={() => onChange({ sharedQ: "" })}
-                  aria-label="Clear search"
+                  aria-label={t("sidebar.filters.clearSearch")}
                 >
-                  Clear
+                  {t("sidebar.filters.clear")}
                 </button>
               )}
             </div>
@@ -301,8 +305,8 @@ export function FiltersBar({
               <input
                 className={styles.search}
                 type="search"
-                placeholder="Search titles…"
-                aria-label="Search sessions"
+                placeholder={t("sidebar.filters.searchPlaceholder")}
+                aria-label={t("sidebar.filters.searchLabel")}
                 value={filters.q}
                 onChange={(e) => onChange({ q: e.target.value })}
               />
@@ -311,9 +315,9 @@ export function FiltersBar({
                   type="button"
                   className={styles.clear}
                   onClick={onClear}
-                  aria-label="Clear filters"
+                  aria-label={t("sidebar.filters.clearFilters")}
                 >
-                  Clear
+                  {t("sidebar.filters.clear")}
                 </button>
               )}
             </div>
@@ -329,11 +333,11 @@ export function FiltersBar({
                   one value or none is not offered, except the value that is selected. */}
               {agentGroups.length > 0 && (
                 <select
-                  aria-label="Filter by agent"
+                  aria-label={t("sidebar.filters.byAgent")}
                   value={agentValue(filters)}
                   onChange={(e) => onChange(agentPatch(e.target.value))}
                 >
-                  <option value="">All agents</option>
+                  <option value="">{t("sidebar.filters.allAgents")}</option>
                   {agentGroups.map((g) => (
                     <optgroup key={g.label} label={g.label}>
                       {g.options.map((o) => (
@@ -347,7 +351,7 @@ export function FiltersBar({
               )}
               {facets.missions ? (
                 <select
-                  aria-label="Filter by mission"
+                  aria-label={t("sidebar.filters.byMission")}
                   value={mission}
                   // A session a mission holds is never in a cluster, so a mission picked here
                   // drops the cluster picks rather than intersecting with them; the project picks
@@ -365,12 +369,14 @@ export function FiltersBar({
                     })
                   }
                 >
-                  <option value="">All missions</option>
+                  <option value="">{t("sidebar.filters.allMissions")}</option>
                   <option value="none">
-                    {`Not in a mission${facets.no_mission != null ? ` (${facets.no_mission})` : ""}`}
+                    {facets.no_mission != null
+                      ? t("sidebar.filters.noMissionCount", { n: String(facets.no_mission) })
+                      : t("sidebar.filters.noMission")}
                   </option>
                   {mission && mission !== "none" && !facets.missions.some((m) => m.id === mission) ? (
-                    <option value={mission}>Selected mission</option>
+                    <option value={mission}>{t("sidebar.filters.selectedMission")}</option>
                   ) : null}
                   {facets.missions.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -390,15 +396,15 @@ export function FiltersBar({
           {!shared && (tags.length > 0 || tag) ? (
             <div className={styles.selects}>
               <select
-                aria-label="Filter by tag"
+                aria-label={t("sidebar.filters.byTag")}
                 value={tag}
                 onChange={(e) => onChange({ tag: e.target.value })}
               >
-                <option value="">All tags</option>
-                {tag && !tags.some((t) => t.key === tag) ? <option value={tag}>{tag}</option> : null}
-                {tags.map((t) => (
-                  <option key={t.key} value={t.key}>
-                    {`${t.tag} (${t.count})`}
+                <option value="">{t("sidebar.filters.allTags")}</option>
+                {tag && !tags.some((g) => g.key === tag) ? <option value={tag}>{tag}</option> : null}
+                {tags.map((g) => (
+                  <option key={g.key} value={g.key}>
+                    {`${g.tag} (${g.count})`}
                   </option>
                 ))}
               </select>
@@ -411,7 +417,7 @@ export function FiltersBar({
           {!shared && offersOrigin(filters, originCounts) ? (
             <>
               <div className={styles.caption} id={captionId}>
-                Started by
+                {t("sidebar.filters.startedBy")}
               </div>
               <div
                 className={`${styles.tabs} ${styles.three}`}
@@ -432,7 +438,7 @@ export function FiltersBar({
                       aria-checked={o === origin}
                       tabIndex={o === origin ? 0 : -1}
                       className={o === origin ? styles.on : ""}
-                      title={ORIGIN_TITLE[o]}
+                      title={ORIGIN_TITLE[o](t)}
                       onClick={() => pickOrigin(o)}
                       onKeyDown={onOriginKey}
                       data-testid={`origin-${o}`}
@@ -442,7 +448,7 @@ export function FiltersBar({
                           ⟳
                         </span>
                       ) : null}
-                      {ORIGIN_LABEL[o]}
+                      {ORIGIN_LABEL[o](t)}
                       {n != null ? (
                         <>
                           {" "}
@@ -457,38 +463,37 @@ export function FiltersBar({
           ) : null}
           {missionFilterUnavailable && !shared ? (
             <div className={styles.note} role="status">
-              The mission filter could not be applied — mission memberships are unavailable.
+              {t("sidebar.filters.missionUnavailable")}
             </div>
           ) : null}
           {roomFilterUnavailable && !shared ? (
             <div className={styles.note} role="status" data-testid="room-filter-unavailable">
-              The room or specialist filter could not be applied: rooms are unavailable right now.
-              No sessions are shown.
+              {t("sidebar.filters.roomUnavailable")}
             </div>
           ) : null}
           <div
             className={`${styles.tabs} ${tabs.length === 3 ? styles.three : ""}`}
             role="tablist"
-            aria-label="Which sessions"
+            aria-label={t("sidebar.filters.tabs")}
           >
-            {tabs.map((t) => (
+            {tabs.map((id) => (
               <button
-                key={t}
+                key={id}
                 ref={(el) => {
-                  tabRefs.current[t] = el;
+                  tabRefs.current[id] = el;
                 }}
                 type="button"
                 role="tab"
-                aria-selected={t === tab}
+                aria-selected={id === tab}
                 // Roving focus: the selected tab is the tablist's one tab stop.
-                tabIndex={t === tab ? 0 : -1}
-                className={t === tab ? styles.on : ""}
-                onClick={() => select(t)}
+                tabIndex={id === tab ? 0 : -1}
+                className={id === tab ? styles.on : ""}
+                onClick={() => select(id)}
                 onKeyDown={onTabKey}
-                data-testid={`scope-tab-${t}`}
+                data-testid={`scope-tab-${id}`}
               >
-                {TAB_LABEL[t]}
-                {t === "shared" && sharedCount > 0 ? (
+                {TAB_LABEL[id](t)}
+                {id === "shared" && sharedCount > 0 ? (
                   <>
                     {/* A space for the tab's name ("Shared 3"); the flex gap draws the distance. */}{" "}
                     <span className={styles.tabCount} data-testid="shared-count">

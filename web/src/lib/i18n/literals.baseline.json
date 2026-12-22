@@ -21,7 +21,6 @@
     "routes": 3
   },
   "plural-ternary": {
-    "app": 2,
     "artifact": 1,
     "components/agents": 1,
     "components/artifacts": 9,
@@ -41,14 +40,11 @@
     "components/playbooks": 3,
     "components/pulse": 25,
     "components/rooms": 6,
-    "components/sessions": 4,
     "components/settings": 1,
     "components/share": 17,
     "components/shares": 1,
-    "components/sidebar": 6,
     "components/structured": 16,
     "components/templates": 9,
-    "components/terminal": 1,
     "components/variables": 1,
     "lib": 16,
     "routes": 58,

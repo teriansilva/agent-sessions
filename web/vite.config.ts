@@ -216,6 +216,12 @@ export default defineConfig({
         // #2114: Mermaid's chunks load on first use, never at install (src/pwaLazyChunks.ts).
         // #2614: a language's catalogs neither; the worker caches the active one on first use.
         globIgnores: [`${LAZY_CHUNK_DIR}/**`, `${LANGUAGE_CHUNK_DIR}/**`],
+        // The app chunk (`assets/App-*.js`) carries English, which is eager (#2614): each
+        // extracted screen moves its English into it. It was 2.07 MB before L1, near the default
+        // 2 MiB limit, past which the worker silently doesn't precache it. English as a whole is
+        // capped at 150 kB gzip by the build (`CATALOG_BUDGET.englishEntry`), which is what bounds
+        // this file's growth from extraction.
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
       },
       manifest: {
         name: "BattleLab",

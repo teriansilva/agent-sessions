@@ -10,6 +10,7 @@ import {
 import { Link } from "react-router-dom";
 import { engineColor, engineInfo, engineLabel } from "../../app/engineRoster";
 import { shortCwd } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import type { UnavailableClient } from "../../types/api";
 import { familyKeyOf, groupFamilies, type AgentFamily } from "./agentFamilies";
@@ -31,33 +32,35 @@ function familyLabel(fam: AgentFamily): string {
 
 /** How a client runs, as its segment says it: `API`, `Chat` or `Terminal`. A family with more than
  *  one API client names each by its own label. */
-function modeLabel(id: string, fam: AgentFamily): string {
+type T = ReturnType<typeof useT>;
+
+function modeLabel(id: string, fam: AgentFamily, t: T): string {
   const runtime = engineInfo(id)?.runtime;
-  if (runtime === "chat") return "Chat";
+  if (runtime === "chat") return t("newSession.mode.chat");
   if (runtime === "api") {
     const apis = [...fam.offered, ...fam.unavailable.map((c) => c.id)].filter(
       (c) => engineInfo(c)?.runtime === "api",
     );
-    return apis.length > 1 ? engineLabel(id) : "API";
+    return apis.length > 1 ? engineLabel(id) : t("newSession.mode.api");
   }
-  return "Terminal";
+  return t("newSession.mode.terminal");
 }
 
 /** What a mode segment says under its name. */
-function modeSub(id: string): string {
+function modeSub(id: string, t: T): string {
   const info = engineInfo(id);
-  if (info?.runtime === "chat") return "no tools";
-  if (info?.runtime === "api") return "structured";
-  return "full TUI";
+  if (info?.runtime === "chat") return t("newSession.mode.chatSub");
+  if (info?.runtime === "api") return t("newSession.mode.apiSub");
+  return t("newSession.mode.terminalSub");
 }
 
 /** What an agent tile says under its name: the ways it can run here. */
-function familySub(fam: AgentFamily): string {
+function familySub(fam: AgentFamily, t: T): string {
   if (fam.offered.length === 1 && engineInfo(fam.offered[0])?.runtime === "chat")
-    return "chat · no tools";
+    return t("newSession.mode.chatOnly");
   const modes = [...fam.offered, ...fam.unavailable.map((c) => c.id)]
     .sort((a, b) => Number(engineInfo(b)?.runtime === "api") - Number(engineInfo(a)?.runtime === "api"))
-    .map((id) => modeLabel(id, fam));
+    .map((id) => modeLabel(id, fam, t));
   return [...new Set(modes)].join(" · ");
 }
 
@@ -98,6 +101,7 @@ export function AgentTiles({
    *  so the pick can be remembered. Nothing else about the form changes (a radio fires no change). */
   onReaffirm?: (id: string) => void;
 }) {
+  const t = useT();
   const modeHead = useId();
   const families = groupFamilies(engines, unavailable);
   const selected = families.find((f) => f.offered.includes(value));
@@ -131,20 +135,20 @@ export function AgentTiles({
           {familyLabel(fam)}
           {!down &&
             (fam.key === projectFamily ? (
-              <span className={styles.badge}>project</span>
+              <span className={styles.badge}>{t("newSession.tiles.project")}</span>
             ) : (
-              fam.key === defaultFamily && !projectEngine && <span className={styles.badge}>default</span>
+              fam.key === defaultFamily && !projectEngine && <span className={styles.badge}>{t("newSession.tiles.default")}</span>
             ))}
         </span>
         {down ? (
           // A client that cannot start is listed, disabled, with its reason ON the tile — its
           // absence is explained, never silent (#1311), without a separate box.
           <span className={styles.tileSub}>
-            <span className="sr-only">unavailable: </span>
+            <span className="sr-only">{`${t("newSession.tiles.unavailable")} `}</span>
             {fam.unavailable.map((c) => c.reason).join("; ")}
           </span>
         ) : (
-          <span className={styles.tileSub}>{familySub(fam)}</span>
+          <span className={styles.tileSub}>{familySub(fam, t)}</span>
         )}
       </label>
     );
@@ -165,14 +169,14 @@ export function AgentTiles({
           }}
         />
         <span className={styles.modeName}>
-          {modeLabel(id, fam)}
+          {modeLabel(id, fam, t)}
           {mark && (
             <span className={styles.badge} data-testid="new-session-family-mark">
               {mark.word}
             </span>
           )}
         </span>
-        <span className={styles.tileSub}>{modeSub(id)}</span>
+        <span className={styles.tileSub}>{modeSub(id, t)}</span>
       </label>
     );
   };
@@ -186,13 +190,13 @@ export function AgentTiles({
 
   return (
     <div className={styles.group}>
-      <div role="radiogroup" aria-label="Agent" className={styles.tiles}>
+      <div role="radiogroup" aria-label={t("newSession.tiles.label")} className={styles.tiles}>
         {families.map(tile)}
       </div>
       {selected && (
         <div className={styles.modeRow} data-testid="new-session-mode">
           <span className={styles.groupHead} id={modeHead}>
-            Run {familyLabel(selected)} as
+            {t("newSession.tiles.runAs", { agent: familyLabel(selected) })}
           </span>
           <div role="radiogroup" aria-labelledby={modeHead} className={styles.modes}>
             {apiFirst(selected.offered).map((id) => segment(id, selected))}
@@ -205,10 +209,10 @@ export function AgentTiles({
                 <input type="radio" name="new-session-agent" value={`unavailable:${c.id}`} disabled />
                 <span className={styles.modeName}>
                   <span className={styles.ledDown} aria-hidden="true" />
-                  {modeLabel(c.id, selected)}
+                  {modeLabel(c.id, selected, t)}
                 </span>
                 <span className={styles.tileSub}>
-                  <span className="sr-only">unavailable: </span>
+                  <span className="sr-only">{`${t("newSession.tiles.unavailable")} `}</span>
                   {c.reason}
                 </span>
               </label>
@@ -259,6 +263,7 @@ export function ProjectList({
   /** In the map's New session modal (#1648): the wizard is a full page, so say it leaves the map. */
   leavesMap?: boolean;
 }) {
+  const t = useT();
   const [filter, setFilter] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
   const showFilter = (projects?.length ?? 0) >= FILTER_FROM;
@@ -266,16 +271,16 @@ export function ProjectList({
     if (!showFilter) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
-      const t = e.target as HTMLElement | null;
+      const el = e.target as HTMLElement | null;
       // From inside the New session form, or with nothing focused (the body) — never from the
       // sidebar or a dialog beside the form (#1437 review)…
       // Never while a modal is open — whatever has focus: a click on a dialog's padding drops it to
       // the body (#1437 reviews).
       if (document.querySelector('[aria-modal="true"]')) return;
-      if (!t || (t !== document.body && !t.closest?.("[data-new-session-form]"))) return;
+      if (!el || (el !== document.body && !el.closest?.("[data-new-session-form]"))) return;
       // …and never while typing. A radio or a checkbox is not typing: focus sits on one after a
       // tile or row is clicked, and `/` must still reach the filter from there.
-      if (t.isContentEditable || isTextEntry(t)) return;
+      if (el.isContentEditable || isTextEntry(el)) return;
       e.preventDefault();
       filterRef.current?.focus();
     };
@@ -320,16 +325,16 @@ export function ProjectList({
             ref={filterRef}
             type="search"
             className={styles.filter}
-            aria-label="Filter projects"
-            placeholder="Filter projects…  /"
+            aria-label={t("newSession.projects.filterLabel")}
+            placeholder={t("newSession.projects.filterPlaceholder")}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
         )}
-        <div role="radiogroup" aria-label="Project" aria-busy={loading} className={styles.rows}>
+        <div role="radiogroup" aria-label={t("newSession.projects.label")} aria-busy={loading} className={styles.rows}>
         {/* "No project" is a real row even while the list loads (#1437 review): it needs no list
             to confirm, so it is the way out of a request that never answers. */}
-        {row("", <span className={styles.rowNone}>No project</span>)}
+        {row("", <span className={styles.rowNone}>{t("newSession.projects.none")}</span>)}
         {projects === null && !failed ? (
           [0, 1].map((i) => (
             <div key={i} className={styles.skeleton} data-testid="project-skeleton" aria-hidden="true">
@@ -348,8 +353,8 @@ export function ProjectList({
                     <code className={styles.rowFolder}>{shortCwd(p.default_folder)}</code>
                   )}
                   {p.id === starredId && (
-                    <span className={styles.star} title="Your default project">
-                      ★<span className="sr-only"> default</span>
+                    <span className={styles.star} title={t("newSession.projects.starredTitle")}>
+                      ★<span className="sr-only">{` ${t("newSession.projects.starred")}`}</span>
                     </span>
                   )}
                 </>,
@@ -365,14 +370,14 @@ export function ProjectList({
           className={styles.newProject}
           onClick={onNewProject}
         >
-          + New project…
-          {leavesMap && <span className={styles.leavesMap}> ↗ leaves the map</span>}
+          {t("newSession.projects.newProject")}
+          {leavesMap && <span className={styles.leavesMap}>{` ${t("newSession.projects.leavesMap")}`}</span>}
         </Link>
         {failed && (
           <p className={`${styles.note} ${styles.listNote}`} role="status">
             {projects === null
-              ? "Couldn’t load your projects — you can still start without one."
-              : "Couldn’t refresh your projects — showing the last list."}
+              ? t("newSession.projects.loadFailed")
+              : t("newSession.projects.refreshFailed")}
           </p>
         )}
       </div>

@@ -1,17 +1,20 @@
 import { useEffect, useRef } from "react";
 import compose from "../terminal/Compose.module.css";
+import { useT } from "../../lib/i18n/useT";
+import { said } from "../../lib/i18n/said";
 import type { UnarchiveState } from "./useArchivedSession";
 
 /** Both panes restore their composer on Unarchive and resume the agent on the next send. */
+type T = ReturnType<typeof useT>;
+
 const ARCHIVED_COPY = {
-  api: "This session is frozen: no processes, no memory. Unarchive it to send a message — the agent resumes on your next send.",
-  terminal:
-    "This session is frozen: no processes, no memory. Unarchive it to send a message — the agent resumes on your next send.",
+  api: (t: T) => t("sessions.archived.frozen"),
+  terminal: (t: T) => t("sessions.archived.frozen"),
 } as const;
 
 const BUSY_COPY = {
-  api: "Unarchiving… the composer comes back once the session reads active.",
-  terminal: "Unarchiving… the composer comes back once the session reads active.",
+  api: (t: T) => t("sessions.archived.busy"),
+  terminal: (t: T) => t("sessions.archived.busy"),
 } as const;
 
 /** Is focus somewhere the operator is typing (outside this strip)? Then the strip does not take it. */
@@ -36,6 +39,7 @@ export function ArchivedStrip({
   state: UnarchiveState;
   onUnarchive: () => void;
 }) {
+  const t = useT();
   const stripRef = useRef<HTMLElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   // Focus moves to UNARCHIVE when the strip appears — unless the operator is typing elsewhere (a
@@ -57,20 +61,20 @@ export function ArchivedStrip({
     <section
       ref={stripRef}
       className={compose.archived}
-      aria-label="Archived session"
+      aria-label={t("sessions.archived.label")}
       data-testid="archived-strip"
       data-state={phase}
     >
       <div className={compose.archivedInner}>
         <div className={compose.archivedText}>
-          <p className={compose.archivedTitle}>Archived · read-only</p>
+          <p className={compose.archivedTitle}>{t("sessions.archived.title")}</p>
           {state.phase === "failed" ? (
             <p className={`${compose.archivedCopy} ${compose.archivedError}`} role="alert">
-              Couldn’t unarchive: {state.message}. Still archived.
+              {t("sessions.archived.failed", { message: said(t, state.message) })}
             </p>
           ) : (
             <p className={compose.archivedCopy} role="status">
-              {busy ? BUSY_COPY[pane] : ARCHIVED_COPY[pane]}
+              {busy ? BUSY_COPY[pane](t) : ARCHIVED_COPY[pane](t)}
             </p>
           )}
         </div>
@@ -83,7 +87,11 @@ export function ArchivedStrip({
           aria-busy={busy || undefined}
           data-testid="archived-unarchive"
         >
-          {busy ? "Unarchiving…" : phase === "failed" ? "Retry" : "Unarchive"}
+          {busy
+            ? t("sessions.archived.unarchiving")
+            : phase === "failed"
+              ? t("sessions.archived.retry")
+              : t("sessions.archived.unarchive")}
         </button>
       </div>
     </section>

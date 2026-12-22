@@ -4,6 +4,7 @@
  *  uplink log in the boot sequence's idiom says what is happening. Real reads only: the session
  *  title, the elapsed time, the socket's own try count — never invented telemetry. */
 import { useEffect, useState } from "react";
+import { useT } from "../../lib/i18n/useT";
 import s from "./TermUplinkVeil.module.css";
 import type { UplinkVeil } from "./useUplinkVeil";
 
@@ -27,6 +28,7 @@ export function TermUplinkVeil({
   title?: string | null;
   input?: VeilInput;
 }) {
+  const t = useT();
   // A 1 s ticker for the elapsed readout, only while an outage is on screen.
   const [now, setNow] = useState(() => Date.now());
   const ticking = veil.phase !== "restored";
@@ -39,10 +41,10 @@ export function TermUplinkVeil({
   const name = title?.trim();
   const head =
     veil.phase === "establishing"
-      ? "Uplink // establishing"
+      ? t("terminal.veil.establishing")
       : veil.phase === "lost"
-        ? "Uplink // re-establishing"
-        : "Uplink // restored";
+        ? t("terminal.veil.reestablishing")
+        : t("terminal.veil.restored");
 
   return (
     <div
@@ -59,18 +61,18 @@ export function TermUplinkVeil({
         </div>
         {name && (
           <div className={s.line}>
-            <span className={s.key}>Session //</span> <span className={s.val}>{name}</span>
+            <span className={s.key}>{t("terminal.veil.session")}</span> <span className={s.val}>{name}</span>
           </div>
         )}
         {veil.phase === "establishing" && (
           <div className={s.line}>
-            <span className={s.key}>Waiting //</span> <span className={s.val}>{clock(now - veil.since)}</span>
+            <span className={s.key}>{t("terminal.veil.waiting")}</span> <span className={s.val}>{clock(now - veil.since)}</span>
           </div>
         )}
         {veil.phase === "lost" && (
           <div className={s.line}>
             <span className={s.key}>
-              <span className={s.lost}>▲</span> Link lost //
+              <span className={s.lost}>▲</span> {t("terminal.veil.linkLost")}
             </span>{" "}
             <span className={s.val} data-testid="uplink-elapsed">
               {clock(now - veil.since)}
@@ -80,24 +82,24 @@ export function TermUplinkVeil({
         {veil.phase === "restored" ? (
           <div className={s.line}>
             <span className={s.key}>
-              <span className={s.ok}>✓</span> Down for //
+              <span className={s.ok}>✓</span> {t("terminal.veil.downFor")}
             </span>{" "}
             <span className={s.val}>{clock(veil.downMs ?? 0)}</span>
           </div>
         ) : (
           <div className={s.line}>
-            <span className={s.key}>Attempt //</span> <span className={s.val}>{veil.attempt}</span>
+            <span className={s.key}>{t("terminal.veil.attempt")}</span> <span className={s.val}>{veil.attempt}</span>
           </div>
         )}
         <div className={`${s.bar} ${veil.phase === "restored" ? s.done : ""}`} />
         <div className={s.note}>
           {veil.phase === "restored"
-            ? "Input is live again."
+            ? t("terminal.veil.live")
             : input === "outbox"
-              ? "Messages you send now wait in the outbox and go out when the link is back."
+              ? t("terminal.veil.outbox")
               : veil.phase === "lost"
-                ? "Input is paused — keys typed now are not sent."
-                : "Input is paused until the link is up."}
+                ? t("terminal.veil.pausedLost")
+                : t("terminal.veil.paused")}
         </div>
       </div>
     </div>

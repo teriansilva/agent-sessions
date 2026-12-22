@@ -20,6 +20,7 @@
  * roster lands.
  */
 import { useSyncExternalStore } from "react";
+import { t } from "../lib/i18n/runtime";
 import type { EngineFamily, EngineInfo, EngineProblem, OfferedModel } from "../types/api";
 
 export type RosterStatus = "loading" | "ready" | "failed";
@@ -441,8 +442,8 @@ export function pickInFamily(
     stale = {
       engine: remembered,
       why: !listed
-        ? "it is no longer installed"
-        : family.reasons[remembered] || "it can’t start a session here right now",
+        ? t("app.roster.staleRemoved")
+        : family.reasons[remembered] || t("app.roster.staleCantStart"),
     };
   }
   const base = family.interactive_default.engine;
@@ -462,14 +463,14 @@ export function familyMark(pick: FamilyPick): { word: string; sub?: string } | n
   if (!pick.engine || pick.family.clients.length < 2) return null;
   switch (pick.reason) {
     case "remembered_explicit":
-      return { word: "remembered", sub: "your last choice on this device" };
+      return { word: t("app.roster.markRemembered"), sub: t("app.roster.markRememberedSub") };
     case "api_ready":
-      return { word: "default" };
+      return { word: t("app.roster.markDefault") };
     case "api_unready":
     case "remembered_stale":
       return pick.family.interactive_default.reason === "api_unready"
-        ? { word: "default here", sub: "used because the API client is unavailable" }
-        : { word: "default" };
+        ? { word: t("app.roster.markDefaultHere"), sub: t("app.roster.markDefaultHereSub") }
+        : { word: t("app.roster.markDefault") };
     default:
       return null;
   }
@@ -569,7 +570,7 @@ export function clientChoices(
   for (const e of engines) {
     if (e.runtime !== "api" || seen.has(e.id) || !isActive(e)) continue;
     seen.add(e.id);
-    unready.push({ id: e.id, label: e.label, reason: e.api?.unavailable_reason || "not ready" });
+    unready.push({ id: e.id, label: e.label, reason: e.api?.unavailable_reason || t("app.roster.notReady") });
   }
   return { api, terminal, unready, preselect: api[0] ?? terminal[0] ?? null };
 }

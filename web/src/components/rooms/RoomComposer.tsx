@@ -16,6 +16,8 @@ import {
 } from "react";
 
 import { ApiError, api } from "../../lib/api";
+import { t as tr } from "../../lib/i18n/runtime";
+import { said } from "../../lib/i18n/said";
 import { filesFromData, imageFilesFromAsyncClipboard } from "../../lib/clipboardImages";
 import {
   appendSent,
@@ -104,7 +106,8 @@ export function RoomComposer({
 
   // Hold to talk: the one recognizer the other composers use, writing into this box.
   const dict = useDictation(
-    { readDraft: () => text, writeDraft: setText, note: say, globalSpace: false },
+    // Dictation's notices are kept messages (#2614); this composer's own text is not in a catalog yet.
+    { readDraft: () => text, writeDraft: setText, note: (m) => say(said(tr, m)), globalSpace: false },
     true,
   );
   const {

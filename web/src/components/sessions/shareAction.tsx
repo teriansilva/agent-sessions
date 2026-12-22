@@ -1,4 +1,6 @@
 import { Globe, Share2 } from "lucide-react";
+import { STOCK_BRAND } from "../../app/brand";
+import { t } from "../../lib/i18n/runtime";
 import { PeerGlyph } from "../federation/PeerBadge";
 import type { RowMenuEntry } from "../sidebar/RowMenu";
 import type { HeadAction } from "../terminal/HeadActions";
@@ -11,17 +13,15 @@ import type { HeadAction } from "../terminal/HeadActions";
 /** What is being shared: an API session's conversation, or a terminal session's screen. */
 export type ShareSubject = "api" | "terminal";
 
-export const SHARE_LABEL = "Share";
-/** Public links cover API sessions only (#1404), so a terminal lists Public with this reason. */
-export const SHARE_PUBLIC_UNAVAILABLE = "Not available for terminal sessions";
+/** Public links cover API sessions only (#1404), so a terminal lists Public with this reason.
+ *  The English text, read once at import (tests compare against it); the menus below read the
+ *  active language's at use time. */
+export const SHARE_PUBLIC_UNAVAILABLE = t("sessions.share.publicUnavailable");
 
-const PUBLIC_LABEL = "Public…";
-const PEER_LABEL = "Peer…";
-const PUBLIC_ARIA = "Share this session publicly";
 const peerAria = (subject: ShareSubject) =>
-  subject === "terminal"
-    ? "Share this terminal's screen with a paired instance"
-    : "Share this session with a paired instance";
+  subject === "terminal" ? t("sessions.share.peerAriaTerminal") : t("sessions.share.peerAria");
+/** No brand reaches these plain builders: the stock name, as before (#2551 W1). */
+const product = STOCK_BRAND.name;
 
 /** The pane head's `share` action. `onPublic` is never called for a terminal: its Public item is
  *  listed, disabled, with the reason. Each handler gets the element focus returns to. */
@@ -41,9 +41,9 @@ export function shareHeadAction({
     trigger ?? (document.activeElement as HTMLElement | null);
   return {
     id: "share",
-    label: SHARE_LABEL,
-    aria: "Share this session",
-    title: "Share: a public link, or one paired BattleLab instance",
+    label: t("sessions.share.label"),
+    aria: t("sessions.share.aria"),
+    title: t("sessions.share.title", { product }),
     icon: <Share2 size={13} aria-hidden="true" />,
     menuFirst,
     // Never runs: an action with `menu` opens its menu (a chip) or is drawn as a group (folded).
@@ -51,25 +51,25 @@ export function shareHeadAction({
     menu: [
       {
         id: "share-public",
-        label: PUBLIC_LABEL,
-        aria: PUBLIC_ARIA,
+        label: t("sessions.share.public"),
+        aria: t("sessions.share.publicAria"),
         title: terminal
-          ? SHARE_PUBLIC_UNAVAILABLE
-          : "Public: a link anyone can open without a BattleLab account — view only or able to send, with an optional password and expiry",
+          ? t("sessions.share.publicUnavailable")
+          : t("sessions.share.publicTitle", { product }),
         icon: <Globe size={13} aria-hidden="true" />,
         disabled: terminal || !onPublic,
-        hint: terminal ? SHARE_PUBLIC_UNAVAILABLE : undefined,
+        hint: terminal ? t("sessions.share.publicUnavailable") : undefined,
         run: (trigger) => {
           if (!terminal) onPublic?.(opener(trigger));
         },
       },
       {
         id: "share-peer",
-        label: PEER_LABEL,
+        label: t("sessions.share.peer"),
         aria: peerAria(subject),
         title: terminal
-          ? "Peer: let one paired BattleLab instance watch this terminal's screen as text. View only, with an expiry"
-          : "Peer: let one paired BattleLab instance read this session — view only, with an expiry",
+          ? t("sessions.share.peerTitleTerminal", { product })
+          : t("sessions.share.peerTitle", { product }),
         icon: <PeerGlyph size={13} />,
         run: (trigger) => onPeer(opener(trigger)),
       },
@@ -95,22 +95,22 @@ export function shareMenuEntries({
   if (!omit?.has("share-public")) {
     entries.push({
       key: "share-public",
-      label: PUBLIC_LABEL,
-      ariaLabel: PUBLIC_ARIA,
+      label: t("sessions.share.public"),
+      ariaLabel: t("sessions.share.publicAria"),
       icon: <Globe size={15} />,
       disabled: terminal,
-      hint: terminal ? SHARE_PUBLIC_UNAVAILABLE : undefined,
+      hint: terminal ? t("sessions.share.publicUnavailable") : undefined,
       onSelect: onPublic,
     });
   }
   if (!omit?.has("share-peer")) {
     entries.push({
       key: "share-peer",
-      label: PEER_LABEL,
+      label: t("sessions.share.peer"),
       ariaLabel: peerAria(subject),
       icon: <PeerGlyph size={15} />,
       onSelect: onPeer,
     });
   }
-  return entries.length ? [{ group: SHARE_LABEL }, ...entries] : [];
+  return entries.length ? [{ group: t("sessions.share.label") }, ...entries] : [];
 }

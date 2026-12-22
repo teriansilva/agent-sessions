@@ -1,7 +1,7 @@
-import { useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useScreen, useScreenOutcomes } from "../../app/screenControl";
 import { screenLines, type ScreenOpen, type ScreenShow } from "../../app/screenDirective";
+import { useT } from "../../lib/i18n/useT";
 import action from "../ui/actionButton.module.css";
 import { matchRoute } from "./askMatches";
 import { ASK_DRAWER_MQ, useAskPanel } from "./askPanel";
@@ -17,10 +17,11 @@ export function AskShown({ shows }: { shows: ScreenShow[] }) {
   const outcomes = useScreenOutcomes();
   const navigate = useNavigate();
   const panel = useAskPanel();
-  const lines = useMemo(
-    () => screenLines(shows, (id) => outcomes.get(id)),
-    [shows, outcomes],
-  );
+  // Worded by `screenLines` in the active language on every render, and `useT` re-renders this
+  // row on a language switch, so the lines follow it (#2614). (A memo keyed on the records would
+  // keep the old language's words.)
+  useT();
+  const lines = screenLines(shows, (id) => outcomes.get(id));
   if (!lines.length) return null;
   const open = (to: ScreenOpen) => {
     if (screen) screen.open(to);

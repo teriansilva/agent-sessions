@@ -6,7 +6,10 @@ import {
   runtimeHint,
   useEngineRoster,
 } from "../../app/engineRoster";
+import { useBrand } from "../../app/brand";
 import { reloadRoster } from "../../app/reloadRoster";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import { ChatPane } from "../chat/ChatPane";
 import { StructuredPane } from "../structured/StructuredPane";
 import type { PaneHost } from "./paneHost";
@@ -46,6 +49,8 @@ export function RuntimeGate({
   host?: PaneHost;
   children: ReactNode;
 }) {
+  const t = useT();
+  const brand = useBrand();
   useEngineRoster();
   const hint = runtimeHint(engine);
   if (hint === undefined) {
@@ -83,10 +88,12 @@ export function RuntimeGate({
   if (!runtimeConfirmed(engine)) return <OpeningPanel reload={reloadRoster} />;
   return (
     <div className={styles.panel} role="status">
-      <p className={styles.tag}>SESSION VIEW // RUNTIME {runtime.toUpperCase()}</p>
+      <p className={styles.tag}>{t("terminal.runtime.tag", { runtime: runtime.toUpperCase() })}</p>
       <p>
-        {engineLabel(engine)} sessions run as <code>{runtime}</code>, which needs a newer
-        BattleLab to show. Nothing was started.
+        {rich(
+          t("terminal.runtime.body", { engine: engineLabel(engine), runtime, product: brand.name }),
+          [(s) => <code>{s}</code>],
+        )}
       </p>
     </div>
   );

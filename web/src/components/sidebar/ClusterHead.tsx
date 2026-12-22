@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { announceClustersChanged, CLUSTERS_CHANGED_EVENT } from "../../lib/clusterEvents";
 import { CLUSTER_TITLE_MAX } from "../../lib/clusters";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { ClusterDetail, SessionClusterFacet } from "../../types/api";
 import { ClusterPickerModal } from "./ClusterPickerModal";
 import { RowMenu, type RowMenuEntry } from "./RowMenu";
@@ -25,12 +27,13 @@ interface Props {
  *  cluster routes and then announces the change, so the list, the tree and the row chips re-read
  *  from the server instead of being patched here. */
 export function ClusterHead({ cluster, clusterId, projectName, configured, onSelect }: Props) {
+  const t = useT();
   const [detail, setDetail] = useState<ClusterDetail | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
+  const [notice, setNotice] = useState<Said | null>(null);
   const [merging, setMerging] = useState(false);
   const [mergeReturnFocus, setMergeReturnFocus] = useState<HTMLElement | null>(null);
   const projectId = cluster?.project_id;
@@ -65,7 +68,7 @@ export function ClusterHead({ cluster, clusterId, projectName, configured, onSel
       await fn();
       announceClustersChanged();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "That didn’t work. Please try again.");
+      setError(e instanceof ApiError ? e.message : keep("sidebar.clusterHead.failed"));
     } finally {
       setBusy(false);
     }
@@ -75,11 +78,11 @@ export function ClusterHead({ cluster, clusterId, projectName, configured, onSel
     return (
       <div className={styles.head} data-testid="cluster-head">
         <p className={styles.note} role="status">
-          This cluster is no longer there. It was dissolved, merged, or its sessions moved on.
+          {t("sidebar.clusterHead.gone")}
         </p>
         <div className={styles.headActions}>
           <button type="button" className={styles.btn} onClick={() => onSelect("")}>
-            Show the project
+            {t("sidebar.clusterHead.showProject")}
           </button>
         </div>
       </div>
@@ -102,8 +105,8 @@ export function ClusterHead({ cluster, clusterId, projectName, configured, onSel
   const menu: RowMenuEntry[] = [
     {
       key: "merge",
-      label: "Merge into…",
-      ariaLabel: "Merge this cluster into another",
+      label: t("sidebar.clusterHead.merge"),
+      ariaLabel: t("sidebar.clusterHead.mergeAria"),
       icon: <GitMerge size={15} />,
       disabled: busy,
       onSelect: () => {
@@ -113,8 +116,8 @@ export function ClusterHead({ cluster, clusterId, projectName, configured, onSel
     },
     {
       key: "recluster",
-      label: `Re-cluster ${projectName} now`,
-      ariaLabel: `Re-cluster ${projectName} now`,
+      label: t("sidebar.clusterHead.recluster", { project: projectName }),
+      ariaLabel: t("sidebar.clusterHead.recluster", { project: projectName }),
       icon: <RefreshCw size={15} />,
       disabled: busy || !configured,
       onSelect: () =>
@@ -123,16 +126,18 @@ export function ClusterHead({ cluster, clusterId, projectName, configured, onSel
           const mine = r.projects.find((p) => p.project_id === cluster.project_id);
           setNotice(
             mine?.status === "error"
-              ? `HQ could not re-cluster: ${mine.error ?? "the AI endpoint failed"}.`
-              : "HQ looked at this project again.",
+              ? keep("sidebar.clusterHead.reclusterFailed", {
+                  error: mine.error ?? keep("sidebar.clusterHead.endpointFailed"),
+                })
+              : keep("sidebar.clusterHead.reclustered"),
           );
         }),
     },
     "separator",
     {
       key: "dissolve",
-      label: "Dissolve cluster",
-      ariaLabel: "Dissolve this cluster",
+      label: t("sidebar.clusterHead.dissolve"),
+      ariaLabel: t("sidebar.clusterHead.dissolveAria"),
       icon: <Trash2 size={15} />,
       danger: true,
       disabled: busy,
@@ -147,9 +152,9 @@ export function ClusterHead({ cluster, clusterId, projectName, configured, onSel
   return (
     <div className={styles.head} data-testid="cluster-head">
       <div className={styles.headKicker}>
-        <span>Cluster · {projectName}</span>
+        <span>{t("sidebar.clusterHead.kicker", { project: projectName })}</span>
         <span className={cluster.kept ? styles.tagKept : styles.tag} data-testid="cluster-head-tag">
-          {cluster.kept ? "Kept · your title" : "AI title"}
+          {cluster.kept ? t("sidebar.clusterHead.kept") : t("sidebar.clusterHead.aiTitle")}
         </span>
       </div>
       {editing ? (
@@ -163,7 +168,7 @@ export function ClusterHead({ cluster, clusterId, projectName, configured, onSel
           <input
             ref={(el) => el?.focus()}
             className={styles.renameInput}
-            aria-label="Cluster title"
+            aria-label={t("sidebar.clusterHead.titleInput")}
             maxLength={CLUSTER_TITLE_MAX}
             value={draft}
             disabled={busy}
@@ -172,13 +177,13 @@ export function ClusterHead({ cluster, clusterId, projectName, configured, onSel
               if (e.key === "Escape") setEditing(false);
             }}
           />
-          <button type="submit" className={styles.iconBtn} aria-label="Save cluster title" disabled={busy}>
+          <button type="submit" className={styles.iconBtn} aria-label={t("sidebar.clusterHead.save")} disabled={busy}>
             <Check size={15} aria-hidden="true" />
           </button>
           <button
             type="button"
             className={styles.iconBtn}
-            aria-label="Cancel cluster rename"
+            aria-label={t("sidebar.clusterHead.cancelRename")}
             disabled={busy}
             onClick={() => setEditing(false)}
           >
@@ -193,16 +198,16 @@ export function ClusterHead({ cluster, clusterId, projectName, configured, onSel
       {summary ? <p className={styles.headSummary}>{summary}</p> : null}
       {cluster.kept && !editing ? (
         <p className={styles.headSummary}>
-          HQ still moves new sessions in and out. It no longer changes the title.
+          {t("sidebar.clusterHead.keptNote")}
         </p>
       ) : null}
       {error ? (
         <p className={styles.err} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       ) : null}
       <p className={styles.note} role="status">
-        {notice}
+        {said(t, notice)}
       </p>
       {!editing ? (
         <div className={styles.headActions}>
@@ -215,7 +220,7 @@ export function ClusterHead({ cluster, clusterId, projectName, configured, onSel
               setEditing(true);
             }}
           >
-            Rename
+            {t("sidebar.clusterHead.rename")}
           </button>
           <button
             type="button"
@@ -227,13 +232,13 @@ export function ClusterHead({ cluster, clusterId, projectName, configured, onSel
               })
             }
           >
-            {cluster.kept ? "Let HQ rename" : "Keep title"}
+            {cluster.kept ? t("sidebar.clusterHead.letHqRename") : t("sidebar.clusterHead.keepTitle")}
           </button>
           <RowMenu
             items={menu}
             title={cluster.title}
-            sheetTitle="Cluster actions"
-            triggerLabel="Cluster actions"
+            sheetTitle={t("sidebar.clusterHead.actions")}
+            triggerLabel={t("sidebar.clusterHead.actions")}
             triggerClassName={styles.iconBtn}
             triggerTestId="cluster-head-menu"
           />
@@ -241,13 +246,13 @@ export function ClusterHead({ cluster, clusterId, projectName, configured, onSel
       ) : null}
       {merging ? (
         <ClusterPickerModal
-          heading="Merge into"
-          subjectLabel="CLUSTER"
+          heading={t("sidebar.clusterHead.mergeHeading")}
+          subjectLabel={t("sidebar.clusterHead.subjectLabel")}
           subject={cluster.title}
           projectId={cluster.project_id}
           excludeId={clusterId}
           busy={busy}
-          error={error}
+          error={error && said(t, error)}
           onCancel={() => setMerging(false)}
           onPick={(target) =>
             void run(async () => {

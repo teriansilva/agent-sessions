@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { engineLabel } from "../../app/engineRoster";
 import { api } from "../../lib/api";
 import { shortCwd } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import type { Session } from "../../types/api";
 import dlg from "../HudDialog.module.css";
 import { useFocusContainment } from "../pulse/useModalDrawer";
@@ -32,9 +33,10 @@ interface Props {
  *  focus enters on mount and returns to the trigger, Tab is contained, Esc / the close button /
  *  the backdrop cancel, every option is a real button. */
 export function NestUnderModal({ session, onPick, onCancel, busy, error, returnFocusTo }: Props) {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<Session[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
@@ -57,23 +59,23 @@ export function NestUnderModal({ session, onPick, onCancel, busy, error, returnF
   useEffect(() => {
     const ctl = new AbortController();
     const q = query.trim();
-    const t = setTimeout(
+    const timer = setTimeout(
       () => {
         api
           .sessions({ q: q || undefined, limit: NEST_PICK_LIMIT }, { signal: ctl.signal })
           .then((page) => {
             if (ctl.signal.aborted) return; // a newer query replaced this one
-            setLoadError(null);
+            setLoadFailed(false);
             setRows(page.sessions.filter((s) => s.id !== session.id));
           })
           .catch(() => {
-            if (!ctl.signal.aborted) setLoadError("Couldn’t load sessions.");
+            if (!ctl.signal.aborted) setLoadFailed(true);
           });
       },
       q ? SEARCH_DEBOUNCE_MS : 0,
     );
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       ctl.abort();
     };
   }, [query, session.id]);
@@ -95,23 +97,23 @@ export function NestUnderModal({ session, onPick, onCancel, busy, error, returnF
       >
         <div className={dlg.head}>
           <span id={titleId} className={dlg.tag}>
-            Nest under
+            {t("sessions.nest.title")}
           </span>
           <button
             type="button"
             className={dlg.close}
             onClick={onCancel}
-            aria-label="Close nest dialog"
+            aria-label={t("sessions.nest.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
         <p className={dlg.from}>
-          <span className={dlg.fromLabel}>SESSION //</span>
+          <span className={dlg.fromLabel}>{t("sessions.nest.fromLabel")}</span>
           <b className={dlg.fromTitle}>{session.title || shortCwd(session.cwd)}</b>
         </p>
         <label className={dlg.label} htmlFor="nest-under-search">
-          Main session //
+          {t("sessions.nest.searchLabel")}
         </label>
         <input
           id="nest-under-search"
@@ -119,20 +121,20 @@ export function NestUnderModal({ session, onPick, onCancel, busy, error, returnF
           className={dlg.input}
           type="search"
           value={query}
-          placeholder="Search sessions"
+          placeholder={t("sessions.nest.searchPlaceholder")}
           autoComplete="off"
           onChange={(e) => setQuery(e.target.value)}
         />
-        {loadError ? (
+        {loadFailed ? (
           <p className={dlg.muted} role="alert">
-            {loadError}
+            {t("sessions.nest.loadFailed")}
           </p>
         ) : rows === null ? (
-          <p className={dlg.muted}>Loading sessions…</p>
+          <p className={dlg.muted}>{t("sessions.nest.loading")}</p>
         ) : rows.length === 0 ? (
-          <p className={dlg.muted}>No other session matches.</p>
+          <p className={dlg.muted}>{t("sessions.nest.empty")}</p>
         ) : (
-          <ul className={dlg.list} aria-label="Main sessions">
+          <ul className={dlg.list} aria-label={t("sessions.nest.listLabel")}>
             {rows.map((r) => (
               <li key={r.id}>
                 <button
@@ -146,15 +148,14 @@ export function NestUnderModal({ session, onPick, onCancel, busy, error, returnF
                   <span className={clusterStyles.bullet} aria-hidden="true" />
                   <span className={dlg.optName}>{r.title || shortCwd(r.cwd)}</span>
                   <span className={clusterStyles.pickCount}>{engineLabel(r.engine)}</span>
-                  {current === r.id && <Check size={14} aria-label="current" />}
+                  {current === r.id && <Check size={14} aria-label={t("sessions.nest.current")} />}
                 </button>
               </li>
             ))}
           </ul>
         )}
         <p className={dlg.help}>
-          This session will appear under the selected main session’s subagents. Make it a main
-          session again from its own menu.
+          {t("sessions.nest.help")}
         </p>        {error ? (
           <p className={clusterStyles.err} role="alert">
             {error}
@@ -162,7 +163,7 @@ export function NestUnderModal({ session, onPick, onCancel, busy, error, returnF
         ) : null}
         <div className={dlg.actions}>
           <button type="button" className={dlg.cancel} onClick={onCancel}>
-            Cancel
+            {t("sessions.nest.cancel")}
           </button>
         </div>
       </div>

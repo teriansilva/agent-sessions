@@ -9,6 +9,7 @@ import {
   relTime,
   shortCwd,
 } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import { inlineMarkup } from "../../lib/inlineMarkup";
 import { sessionStatus, type SessionStatusBase } from "../../lib/sessionStatus";
 import type { ProjectRef } from "../../types/api";
@@ -80,6 +81,7 @@ export function SessionRecapModal({
   /** The element that opened the modal — focus returns here on close. */
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   // Re-render when the engine roster lands or changes (#853 P4): this renders agent names,
   // badges or colours, which come from the roster, not from a client-side list.
   useEngineRoster();
@@ -157,8 +159,8 @@ export function SessionRecapModal({
 
   const titleId = "session-recap-title";
   const reviewedLabel = state.reviewedAt
-    ? `reviewed ${relTime(state.reviewedAt)}`
-    : "not reviewed yet";
+    ? t("terminal.recap.reviewed", { when: relTime(state.reviewedAt) })
+    : t("terminal.recap.notReviewed");
   // A folder ref's `name` is the FULL cwd by server contract (projects.resolve) — clients
   // shorten it; an adopted project keeps its entity name and gets the colour dot.
   const projectLabel = project
@@ -175,8 +177,8 @@ export function SessionRecapModal({
   // Subtitle = the sidebar row's summary line, same precedence: the exclusion marker wins over
   // the AI summary, and an unreviewed session says so rather than showing an empty gap.
   const subtitle = reviewExcluded
-    ? "Excluded from AI review"
-    : state.summary || "No summary yet.";
+    ? t("terminal.recap.excluded")
+    : state.summary || t("terminal.recap.noSummary");
   const steps = recapSteps(state.recap);
 
   // Portal to <body>: the terminal pane is a backdrop-filter containing block, which would
@@ -193,13 +195,13 @@ export function SessionRecapModal({
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className={styles.head}>
-          <span className={styles.tag}>Session brief</span>
+          <span className={styles.tag}>{t("terminal.recap.tag")}</span>
           <button
             ref={closeRef}
             type="button"
             className={styles.close}
             onClick={onClose}
-            aria-label="Close session brief"
+            aria-label={t("terminal.recap.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
@@ -249,7 +251,7 @@ export function SessionRecapModal({
             <span
               className={styles.modelChip}
               data-testid="recap-model"
-              title={running.agentDefault ? "The agent's default model" : undefined}
+              title={running.agentDefault ? t("terminal.recap.defaultModel") : undefined}
             >
               {running.model} · {running.effort}
             </span>
@@ -259,7 +261,7 @@ export function SessionRecapModal({
               <span className={styles.sep} aria-hidden="true">
                 ·
               </span>
-              <span>updated {relTime(lastMtime)}</span>
+              <span>{t("terminal.recap.updated", { when: relTime(lastMtime) })}</span>
             </>
           )}
           <span className={styles.sep} aria-hidden="true">
@@ -272,14 +274,15 @@ export function SessionRecapModal({
           <p className={styles.chip} role="status">
             <AlertTriangle size={13} aria-hidden="true" />
             <span>
-              Needs you
-              {state.interventionReason ? ` · ${state.interventionReason}` : ""}
+              {state.interventionReason
+                ? t("terminal.recap.needsYouReason", { reason: state.interventionReason })
+                : t("terminal.recap.needsYou")}
             </span>
           </p>
         )}
 
         <div className={styles.section}>
-          <span className={styles.label}>Recap // chronological</span>
+          <span className={styles.label}>{t("terminal.recap.label")}</span>
           {steps.length > 0 ? (
             /* An ordered timeline (#744): one step per line, first → last, with the final step
                accented — "where we are now" is what you re-enter a session to find. <ol> carries
@@ -299,8 +302,8 @@ export function SessionRecapModal({
           ) : (
             <p className={styles.muted}>
               {reviewExcluded
-                ? "This session is excluded from AI review."
-                : "No recap yet — generated when this session is reviewed."}
+                ? t("terminal.recap.excludedBody")
+                : t("terminal.recap.noRecap")}
             </p>
           )}
         </div>
@@ -309,7 +312,7 @@ export function SessionRecapModal({
 
         <div className={styles.actions}>
           <span className={styles.foot}>
-            Auto-generated from this session · updates as it continues
+            {t("terminal.recap.foot")}
           </span>
           <button
             type="button"
@@ -318,8 +321,8 @@ export function SessionRecapModal({
             disabled={reviewing || reviewExcluded}
             title={
               reviewExcluded
-                ? "This session is excluded from AI review"
-                : "Re-run the AI review now"
+                ? t("terminal.recap.excludedHint")
+                : t("terminal.recap.reviewHint")
             }
           >
             <RefreshCw
@@ -327,7 +330,7 @@ export function SessionRecapModal({
               className={reviewing ? styles.spin : ""}
               aria-hidden="true"
             />
-            {reviewing ? "Reviewing…" : "Review now"}
+            {reviewing ? t("terminal.recap.reviewing") : t("terminal.recap.reviewNow")}
           </button>
         </div>
       </div>

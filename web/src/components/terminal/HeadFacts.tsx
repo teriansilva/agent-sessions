@@ -7,6 +7,7 @@ import {
   relTime,
   shortCwd,
 } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import { CLOSE_ARCHIVED } from "../../lib/termCloseCodes";
 import type { TermStatus } from "../../lib/termSocket";
 import type { Session } from "../../types/api";
@@ -18,22 +19,26 @@ import styles from "./Terminal.module.css";
  *  that renders it always declares its link state. #744: the label is the LED's accessible name
  *  + tooltip, never printed beside the dot. MOVED HERE from Terminal.tsx (#1109): both the pane's
  *  own bar and a window's chrome render the same run, so the resolver lives beside the run. */
-function headStatus(s: TermStatus): { label: string; led: string } {
+function headStatus(
+  s: TermStatus,
+  t: (id: string) => string,
+): { state: string; label: string; led: string } {
+  // `state` is the stable hook (`data-head-led`), `label` the words a person reads or hears.
   switch (s.kind) {
     case "idle":
-      return { label: "READY", led: "idle" };
+      return { state: "ready", label: t("terminal.head.ready"), led: "idle" };
     case "connected":
-      return { label: "LIVE", led: "up" };
+      return { state: "live", label: t("terminal.head.live"), led: "up" };
     case "connecting":
     case "wrong-runtime": // #1502: re-gating to the right pane — still opening, not offline
-      return { label: "CONNECTING", led: "" };
+      return { state: "connecting", label: t("terminal.head.connecting"), led: "" };
     case "reconnecting":
-      return { label: "RECONNECTING", led: "" };
+      return { state: "reconnecting", label: t("terminal.head.reconnecting"), led: "" };
     case "rejected":
       // An archived session (#2064) is not down — it is frozen on purpose: neutral, steady.
       return s.code === CLOSE_ARCHIVED
-        ? { label: "ARCHIVED", led: "idle" }
-        : { label: "OFFLINE", led: "down" };
+        ? { state: "archived", label: t("terminal.head.archived"), led: "idle" }
+        : { state: "offline", label: t("terminal.head.offline"), led: "down" };
   }
 }
 
@@ -69,7 +74,8 @@ export function HeadFacts({
   /** Render the session's custom tag (#551). Windows pass true; the full-screen pane does not. */
   showTag?: boolean;
 }) {
-  const head = headStatus(status);
+  const t = useT();
+  const head = headStatus(status, t);
   // Header meta run (#744): the same facts the sidebar row carries — project and how stale the
   // session is. A folder ref's `name` is the FULL cwd by server contract (projects.resolve), so
   // clients shorten it themselves; an adopted project keeps its entity name + colour dot.
@@ -105,9 +111,9 @@ export function HeadFacts({
       <span
         className={`${styles.headLed} hud-led ${head.led}`}
         role="img"
-        aria-label={`status: ${head.label.toLowerCase()}`}
+        aria-label={t("terminal.head.statusAria", { state: head.label.toLowerCase() })}
         title={head.label}
-        data-head-led={head.label.toLowerCase()}
+        data-head-led={head.state}
       />
       <span className={styles.headEng} title={engineName(engine)}>
         {engineBadge(engine)}
@@ -115,7 +121,7 @@ export function HeadFacts({
       {showTag && row?.tag ? (
         <span
           className={styles.headTag}
-          title={`Tag: ${row.tag}`}
+          title={t("terminal.head.tag", { tag: row.tag })}
           data-head-tag=""
         >
           {row.tag}
@@ -129,7 +135,7 @@ export function HeadFacts({
       {row?.mission ? (
         <span
           className={styles.headMission}
-          title={`Mission: ${row.mission.title} (${row.mission.state})`}
+          title={t("terminal.head.mission", { title: row.mission.title, state: row.mission.state })}
           data-testid="head-mission-tag"
         >
           <Crosshair size={9} aria-hidden="true" />

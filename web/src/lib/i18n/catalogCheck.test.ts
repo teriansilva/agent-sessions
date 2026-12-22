@@ -82,3 +82,10 @@ test("ids are read from t() calls and <Trans id>", () => {
     "onboarding.welcome",
   ]);
 });
+
+test("ids are read from the runtime t imported as tr and from kept messages, not from other calls ending in t", () => {
+  expect(idsInSource('tr("terminal.compose.send"); keep("sidebar.list.reviewDone"); sort("a.b"); attr("x.y"); upkeep("p.q")')).toEqual([
+    "terminal.compose.send",
+    "sidebar.list.reviewDone",
+  ]);
+});

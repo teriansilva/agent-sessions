@@ -1,5 +1,6 @@
 /** How the project/cluster picks are named (#2438), for the chips and the folded header alike. A
  *  pick the facets no longer list keeps an honest name, never a blank and never someone else's. */
+import { t } from "../../lib/i18n/runtime";
 import type { ProjectRef, SessionClusterFacet } from "../../types/api";
 
 export interface ScopeFacets {
@@ -13,7 +14,7 @@ export interface ScopeFacets {
  *  only) by its last segment, anything else (a project that has since gone) honestly. */
 export function unlistedProject(id: string): string {
   if (id.startsWith("/")) return id.replace(/\/+$/, "").split("/").pop() || id;
-  return "Project no longer there";
+  return t("sidebar.scope.projectGone");
 }
 
 export function projectName(facets: ScopeFacets, id: string): string {
@@ -23,8 +24,8 @@ export function projectName(facets: ScopeFacets, id: string): string {
 /** A cluster's title. ``known`` is the last title seen for it (the tag field remembers them), so a
  *  chip keeps its name while the cluster store is unreadable. */
 export function clusterName(facets: ScopeFacets, id: string, known?: string): string {
-  if (facets.clusters === undefined) return known ? `${known} (unavailable)` : "Cluster (unavailable)";
-  return facets.clusters.find((c) => c.id === id)?.title ?? "Cluster no longer there";
+  if (facets.clusters === undefined) return known ? t("sidebar.scope.clusterKnownUnavailable", { name: known }) : t("sidebar.scope.clusterUnavailable");
+  return facets.clusters.find((c) => c.id === id)?.title ?? t("sidebar.scope.clusterGone");
 }
 
 /** The project a cluster belongs to, by name, or "" when unknown. */

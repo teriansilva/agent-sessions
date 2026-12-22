@@ -8,6 +8,7 @@
  *  `tests/test_ask_screen.py` pins the keys of the three tables below against the server's
  *  catalog. A member this build does not know is not executed and reads as a link-less note. */
 import { matchRoute } from "../components/ask/askMatches";
+import { t } from "../lib/i18n/runtime";
 import { missionLink } from "../lib/missionLink";
 import {
   ARTIFACTS_PATH,
@@ -76,26 +77,26 @@ export interface ScreenSection {
 
 /** The app's sections outside Settings, by the server's name for each. */
 export const SCREEN_SECTIONS: Record<string, ScreenSection> = {
-  dashboard: { label: "Dashboard", to: DASHBOARD_PATH },
-  hq: { label: "HQ", to: HQ_PATH },
-  missions: { label: "Missions", to: MISSION_PATH },
-  dispatches: { label: "Notifications", group: "HQ", to: HQ_DISPATCHES_PATH },
-  projects: { label: "Projects", group: "HQ", to: PROJECTS_PATH },
-  sessions: { label: "New session", group: "Sessions", to: SESSIONS_PATH },
-  map: { label: "Sessions map", to: MAP_PATH },
-  templates: { label: "Prompt Templates", group: "Library", to: TEMPLATES_PATH },
+  dashboard: { get label() { return t("app.screen.section.dashboard"); }, to: DASHBOARD_PATH },
+  hq: { get label() { return t("app.screen.section.hq"); }, to: HQ_PATH },
+  missions: { get label() { return t("app.screen.section.missions"); }, to: MISSION_PATH },
+  dispatches: { get label() { return t("app.screen.section.dispatches"); }, get group() { return t("app.screen.group.hq"); }, to: HQ_DISPATCHES_PATH },
+  projects: { get label() { return t("app.screen.section.projects"); }, get group() { return t("app.screen.group.hq"); }, to: PROJECTS_PATH },
+  sessions: { get label() { return t("app.screen.section.sessions"); }, get group() { return t("app.screen.group.sessions"); }, to: SESSIONS_PATH },
+  map: { get label() { return t("app.screen.section.map"); }, to: MAP_PATH },
+  templates: { get label() { return t("app.screen.section.templates"); }, get group() { return t("app.screen.group.library"); }, to: TEMPLATES_PATH },
   // The names are the server's and stay; the labels follow the menu (#2626).
-  variables: { label: "Variables", group: "Library", to: VARIABLES_PATH },
-  memory: { label: "Memory", group: "Library", to: MEMORY_PATH },
-  artifacts: { label: "Reports", group: "Library", to: ARTIFACTS_PATH },
-  automations: { label: "Automations", group: "Workflows", to: AUTOMATIONS_PATH },
-  skills: { label: "Skills", group: "Library", to: SKILLS_PATH },
-  specialists: { label: "Specialists", group: "Library", to: SPECIALISTS_PATH },
-  playbooks: { label: "Playbooks", group: "Library", to: PLAYBOOKS_PATH },
-  mission_plans: { label: "Mission plans", group: "Library", to: MISSION_PLANS_PATH },
-  gallery_playbooks: { label: "Playbook gallery", group: "Library", to: GALLERY_PLAYBOOKS_PATH },
-  gallery_skills: { label: "Skill gallery", group: "Library", to: GALLERY_SKILLS_PATH },
-  settings: { label: "Settings", to: settingsPath() },
+  variables: { get label() { return t("app.screen.section.variables"); }, get group() { return t("app.screen.group.library"); }, to: VARIABLES_PATH },
+  memory: { get label() { return t("app.screen.section.memory"); }, get group() { return t("app.screen.group.library"); }, to: MEMORY_PATH },
+  artifacts: { get label() { return t("app.screen.section.artifacts"); }, get group() { return t("app.screen.group.library"); }, to: ARTIFACTS_PATH },
+  automations: { get label() { return t("app.screen.section.automations"); }, get group() { return t("app.screen.group.workflows"); }, to: AUTOMATIONS_PATH },
+  skills: { get label() { return t("app.screen.section.skills"); }, get group() { return t("app.screen.group.library"); }, to: SKILLS_PATH },
+  specialists: { get label() { return t("app.screen.section.specialists"); }, get group() { return t("app.screen.group.library"); }, to: SPECIALISTS_PATH },
+  playbooks: { get label() { return t("app.screen.section.playbooks"); }, get group() { return t("app.screen.group.library"); }, to: PLAYBOOKS_PATH },
+  mission_plans: { get label() { return t("app.screen.section.missionPlans"); }, get group() { return t("app.screen.group.library"); }, to: MISSION_PLANS_PATH },
+  gallery_playbooks: { get label() { return t("app.screen.section.galleryPlaybooks"); }, get group() { return t("app.screen.group.library"); }, to: GALLERY_PLAYBOOKS_PATH },
+  gallery_skills: { get label() { return t("app.screen.section.gallerySkills"); }, get group() { return t("app.screen.group.library"); }, to: GALLERY_SKILLS_PATH },
+  settings: { get label() { return t("app.screen.section.settings"); }, to: settingsPath() },
 };
 
 const SETTINGS_PREFIX = "settings.";
@@ -106,7 +107,7 @@ export function sectionOf(name: string): ScreenSection | null {
   if (name.startsWith(SETTINGS_PREFIX)) {
     const page = name.slice(SETTINGS_PREFIX.length);
     if (!isSettingsSection(page)) return null;
-    return { label: settingsSection(page).label, group: "Settings", to: settingsPath(page) };
+    return { label: settingsSection(page).label, group: t("app.screen.group.settings"), to: settingsPath(page) };
   }
   return Object.hasOwn(SCREEN_SECTIONS, name) ? SCREEN_SECTIONS[name] : null;
 }
@@ -224,17 +225,15 @@ export interface ScreenLine {
   open: ScreenOpen | null;
 }
 
-const REASON: Record<MapRefusal, string> = {
-  host: "the map can't host a window here",
-  cap: "the map is full",
+/** Why the map refused a window, read when a line is built so it follows the UI language. */
+const reasonOf = (r: MapRefusal): string =>
+  r === "host" ? t("app.screen.reason.host") : t("app.screen.reason.cap");
+const NOUN: Record<ScreenTargetType, () => string> = {
+  session: () => t("app.screen.noun.session"),
+  mission: () => t("app.screen.noun.mission"),
+  artifact: () => t("app.screen.noun.artifact"),
+  conversation: () => t("app.screen.noun.conversation"),
 };
-const NOUN: Record<ScreenTargetType, string> = {
-  session: "a session",
-  mission: "a mission",
-  artifact: "an artifact",
-  conversation: "this conversation",
-};
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 interface Entry {
   d: ScreenDirective;
@@ -245,10 +244,10 @@ interface Entry {
 /** The target's words: the server's title, else what kind of thing it is. */
 function nameOf(e: Entry): string {
   const { d } = e;
-  if (d.op === "go") return sectionOf(d.section)?.label ?? "a section";
-  if (d.op === "map_close_all" || d.op === "map_arrange") return "the map";
-  if (d.op === "open") return e.title || NOUN[d.target.type];
-  return e.title || NOUN.session;
+  if (d.op === "go") return sectionOf(d.section)?.label ?? t("app.screen.noun.section");
+  if (d.op === "map_close_all" || d.op === "map_arrange") return t("app.screen.noun.map");
+  if (d.op === "open") return e.title || NOUN[d.target.type]();
+  return e.title || NOUN.session();
 }
 
 /** Where it is (or was asked to be), after the "·". */
@@ -256,21 +255,24 @@ function placeOf(e: Entry): string {
   const { d, outcome } = e;
   if (d.op === "go") return sectionOf(d.section)?.group ?? "";
   if (d.op !== "open") {
-    if (d.op === "map_minimize") return "minimised in the map";
-    if (d.op === "map_close") return "window closed";
-    if (d.op === "map_close_all") return "all windows closed";
-    if (d.op === "map_arrange") return "windows arranged";
-    return outcome?.state === "fallback" ? `full screen (${REASON[outcome.reason]})` : "in the map";
+    if (d.op === "map_minimize") return t("app.screen.place.minimised");
+    if (d.op === "map_close") return t("app.screen.place.windowClosed");
+    if (d.op === "map_close_all") return t("app.screen.place.allClosed");
+    if (d.op === "map_arrange") return t("app.screen.place.arranged");
+    return outcome?.state === "fallback"
+      ? t("app.screen.place.fullScreenWhy", { reason: reasonOf(outcome.reason) })
+      : t("app.screen.place.inMap");
   }
   if (d.target.type !== "session") {
-    return d.target.type === "conversation" ? "HQ page" : d.target.type;
+    if (d.target.type === "conversation") return t("app.screen.place.hqPage");
+    return d.target.type === "mission" ? t("app.screen.place.mission") : t("app.screen.place.artifact");
   }
-  if (outcome?.state === "fallback") return `full screen (${REASON[outcome.reason]})`;
-  if (outcome?.state === "shown") return outcome.where === "map" ? "in the map" : "full screen";
-  return d.where === "map" ? "in the map" : "full screen";
+  if (outcome?.state === "fallback") return t("app.screen.place.fullScreenWhy", { reason: reasonOf(outcome.reason) });
+  if (outcome?.state === "shown") return outcome.where === "map" ? t("app.screen.place.inMap") : t("app.screen.place.fullScreen");
+  return d.where === "map" ? t("app.screen.place.inMap") : t("app.screen.place.fullScreen");
 }
 
-const tailOf = (place: string) => (place ? ` · ${place}` : "");
+const tailOf = (place: string) => (place ? t("app.screen.tail", { place }) : "");
 
 function openOf(entries: Entry[]): ScreenOpen {
   const sessions = entries.map((e) => {
@@ -318,7 +320,7 @@ export function screenLines(
     const [e] = applied;
     lines.push({
       kind: "shown",
-      lead: "Shown: ",
+      lead: t("app.screen.lead.shown"),
       strong: nameOf(e),
       tail: tailOf(placeOf(e)),
       open: { type: "route", to: directiveRoute(e.d) },
@@ -328,26 +330,28 @@ export function screenLines(
       (e) => asksMapWindow(e.d) && e.outcome?.state === "shown" && e.outcome.where === "map",
     );
     const onlyWindows = inMap.length === applied.length;
-    const why = left[0]?.outcome?.state === "left" ? ` (${REASON[left[0].outcome.reason]})` : "";
+    const why = left[0]?.outcome?.state === "left" ? left[0].outcome.reason : null;
     let strong: string;
     let tail = "";
     if (onlyWindows) {
       const of = inMap.length + left.length;
       strong = left.length
-        ? `${inMap.length} of ${count(of, "session", "sessions")}`
-        : count(inMap.length, "session", "sessions");
-      tail = ` · in the map${why}`;
+        ? t("app.screen.someOfSessions", { shown: inMap.length, count: of, n: String(of) })
+        : t("app.screen.sessionCount", { count: inMap.length, n: String(inMap.length) });
+      tail = tailOf(
+        why ? t("app.screen.place.inMapWhy", { reason: reasonOf(why) }) : t("app.screen.place.inMap"),
+      );
     } else if (applied.length === 1) {
       strong = nameOf(applied[0]);
       tail = tailOf(placeOf(applied[0]));
     } else {
       strong = allSessions(applied)
-        ? count(applied.length, "session", "sessions")
-        : count(applied.length, "item", "items");
+        ? t("app.screen.sessionCount", { count: applied.length, n: String(applied.length) })
+        : t("app.screen.itemCount", { count: applied.length, n: String(applied.length) });
     }
     lines.push({
       kind: "shown",
-      lead: "Shown: ",
+      lead: t("app.screen.lead.shown"),
       strong,
       tail,
       open: onlyWindows
@@ -361,31 +365,35 @@ export function screenLines(
     const [e] = rest;
     lines.push({
       kind: "asked",
-      lead: "Asked to show: ",
+      lead: t("app.screen.lead.asked"),
       strong: nameOf(e),
       tail: tailOf(placeOf({ ...e, outcome: null })),
       open: openOf(rest),
     });
   } else if (rest.length > 0) {
-    const more = applied.length > 0 ? "more " : "";
+    const more = applied.length > 0;
     const strong = allSessions(rest)
-      ? `${rest.length} ${more}${rest.length === 1 ? "session" : "sessions"}`
-      : `${rest.length} ${more}${rest.length === 1 ? "item" : "items"}`;
+      ? more
+        ? t("app.screen.moreSessionCount", { count: rest.length, n: String(rest.length) })
+        : t("app.screen.sessionCount", { count: rest.length, n: String(rest.length) })
+      : more
+        ? t("app.screen.moreItemCount", { count: rest.length, n: String(rest.length) })
+        : t("app.screen.itemCount", { count: rest.length, n: String(rest.length) });
     const windows = applied.length === 0 && rest.every((e) => asksMapWindow(e.d));
     lines.push({
       kind: "asked",
-      lead: "Asked to show: ",
+      lead: t("app.screen.lead.asked"),
       strong,
-      tail: windows ? " · in the map" : "",
+      tail: windows ? tailOf(t("app.screen.place.inMap")) : "",
       open: openOf(rest),
     });
   }
   if (unknown > 0) {
     lines.push({
       kind: "asked",
-      lead: "Asked to show: ",
+      lead: t("app.screen.lead.asked"),
       strong: "",
-      tail: "something this version of the app cannot open",
+      tail: t("app.screen.unknown"),
       open: null,
     });
   }
@@ -393,33 +401,33 @@ export function screenLines(
   if (held.length > 0) {
     lines.push({
       kind: "held",
-      lead: "Not opened: ",
+      lead: t("app.screen.lead.held"),
       strong: "",
-      tail: "you have unsaved changes on this page",
+      tail: t("app.screen.held.unsaved"),
       open: openOf(held),
     });
   } else if (unanswered.length > 0) {
     lines.push({
       kind: "held",
-      lead: "Not opened: ",
+      lead: t("app.screen.lead.held"),
       strong: "",
-      tail: "the map did not open in time",
+      tail: t("app.screen.held.unanswered"),
       open: openOf(unanswered),
     });
   } else if (none.length > 0) {
     const why = none[0].outcome?.state === "none" ? none[0].outcome.reason : undefined;
     lines.push({
       kind: "held",
-      lead: "Not opened: ",
+      lead: t("app.screen.lead.held"),
       strong: "",
       tail:
         why === "parked"
-          ? "every window in the map is minimised"
+          ? t("app.screen.held.parked")
           : why === "host"
-            ? REASON.host
+            ? reasonOf("host")
             : none.length === 1 && sessionOf(none[0].d)
-              ? "that session has no window in the map"
-              : "the map has no window for it",
+              ? t("app.screen.held.noSessionWindow")
+              : t("app.screen.held.noWindow"),
       open: null,
     });
   }

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../../lib/api";
 import { shortCwd } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import type { ProjectRef, Session } from "../../types/api";
 import dlg from "../HudDialog.module.css";
@@ -33,8 +34,9 @@ export function MoveToProjectModal({
   /** The element that opened the modal — focus returns here on close. */
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const [projects, setProjects] = useState<ProjectPickerEntity[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const firstRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
@@ -47,7 +49,7 @@ export function MoveToProjectModal({
     api
       .projectPickerEntities()
       .then((r) => alive && setProjects(r.projects.filter((p) => !p.archived)))
-      .catch(() => alive && setError("Couldn’t load projects."));
+      .catch(() => alive && setError(true));
     return () => {
       alive = false;
     };
@@ -119,26 +121,26 @@ export function MoveToProjectModal({
       >
         <div className={dlg.head}>
           <span id={titleId} className={dlg.tag}>
-            Move to project
+            {t("sidebar.move.title")}
           </span>
           <button
             type="button"
             className={dlg.close}
             onClick={onCancel}
-            aria-label="Close move dialog"
+            aria-label={t("sidebar.move.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
         <p className={dlg.from}>
-          <span className={dlg.fromLabel}>SESSION //</span>
+          <span className={dlg.fromLabel}>{t("sidebar.move.session")}</span>
           <b className={dlg.fromTitle}>{session.title || shortCwd(session.cwd)}</b>
         </p>
-        <span className={dlg.label}>Project //</span>
+        <span className={dlg.label}>{t("sidebar.move.project")}</span>
         {error ? (
-          <p className={dlg.muted}>{error}</p>
+          <p className={dlg.muted}>{t("sidebar.move.loadFailed")}</p>
         ) : projects === null ? (
-          <p className={dlg.muted}>Loading projects…</p>
+          <p className={dlg.muted}>{t("sidebar.move.loading")}</p>
         ) : (
           <ul className={dlg.list}>
             {projects.map((p, i) => (
@@ -166,7 +168,7 @@ export function MoveToProjectModal({
                   )}
                   <span className={dlg.optName}>{p.name}</span>
                   {currentId === p.id && (
-                    <Check size={14} aria-label="current" />
+                    <Check size={14} aria-label={t("sidebar.move.current")} />
                   )}
                 </button>
               </li>
@@ -180,15 +182,15 @@ export function MoveToProjectModal({
                 onClick={() => onMove(null)}
               >
                 <FolderTree size={14} aria-hidden="true" />
-                <span className={dlg.optName}>Default project</span>
-                {currentId === null && <Check size={14} aria-label="current" />}
+                <span className={dlg.optName}>{t("sidebar.move.defaultProject")}</span>
+                {currentId === null && <Check size={14} aria-label={t("sidebar.move.current")} />}
               </button>
             </li>
           </ul>
         )}
         {projects?.length === 0 && !error && (
           <p className={dlg.help}>
-            No projects yet — create one in Settings or the overview map.
+            {t("sidebar.move.none")}
           </p>
         )}
         <div className={dlg.actions}>
@@ -198,7 +200,7 @@ export function MoveToProjectModal({
             className={dlg.cancel}
             onClick={onCancel}
           >
-            Cancel
+            {t("sidebar.move.cancel")}
           </button>
         </div>
       </div>
