@@ -1,5 +1,5 @@
 import type { Messages } from "@lingui/core";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { compileCatalog } from "./catalogPlugin";
 import {
   activateLanguage,
@@ -7,9 +7,12 @@ import {
   i18n,
   keepActiveLanguage,
   loadLanguage,
+  loadLanguagesWhole,
   namespaced,
   resetI18nForTests,
   retryIncompleteLanguage,
+  SEEN_STORAGE_KEY,
+  sectionOf,
   setNeutralWording,
   t,
 } from "./runtime";
@@ -163,5 +166,128 @@ describe("the pseudo-locale", () => {
     expect(document.documentElement.lang).toBe("en-XA");
     await activateLanguage("en");
     expect(i18n.locale).toBe("en-XA");
+  });
+});
+
+describe("namespaces per screen (#2814)", () => {
+  beforeEach(() => loadLanguagesWhole(false));
+  afterEach(() => {
+    loadLanguagesWhole(true);
+    history.replaceState(null, "", "/");
+  });
+
+  const german = () =>
+    files({
+      "../../locales/de/app.json": { title: "Titel" },
+      "../../locales/de/shell.json": { nav: "Navigation" },
+      "../../locales/de/files.json": { open: "Öffnen" },
+      "../../locales/de/settings.json": { save: "Speichern" },
+      "../../locales/de/broken.json": new Error("offline"),
+      "../../locales/fr/files.json": { open: "Ouvrir" },
+    });
+  const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+
+  test("a switch loads the core and what this page used; another namespace loads on first use", async () => {
+    const { out, calls } = german();
+    t("files.open"); // this page showed the files panel in English
+    await activateLanguage("de", out);
+    expect(calls.sort()).toEqual(["../../locales/de/app.json", "../../locales/de/files.json", "../../locales/de/shell.json"]);
+    expect(t("files.open")).toBe("Öffnen");
+
+    const changes = vi.fn();
+    const off = i18n.on("change", changes);
+    expect(t("settings.save")).toBe("settings.save"); // English has no such key here: the id
+    await tick();
+    expect(calls).toContain("../../locales/de/settings.json");
+    expect(t("settings.save")).toBe("Speichern");
+    expect(changes).toHaveBeenCalledTimes(1);
+    t("settings.save");
+    expect(calls.filter((c) => c.endsWith("settings.json"))).toHaveLength(1);
+    off();
+  });
+
+  test("namespaces that arrive together re-render once", async () => {
+    const { out } = german();
+    await activateLanguage("de", out);
+    const changes = vi.fn();
+    const off = i18n.on("change", changes);
+    t("files.open");
+    t("settings.save");
+    await tick();
+    expect(changes).toHaveBeenCalledTimes(1);
+    expect([t("files.open"), t("settings.save")]).toEqual(["Öffnen", "Speichern"]);
+    off();
+  });
+
+  test("a namespace that fails on first use stays English until the next navigation tries it again", async () => {
+    let fail = true;
+    const out: Record<string, () => Promise<Messages>> = {
+      "../../locales/de/app.json": async () => compiled({ title: "Titel" }),
+      "../../locales/de/files.json": async () => {
+        if (fail) throw new Error("offline");
+        return compiled({ open: "Öffnen" });
+      },
+    };
+    await activateLanguage("de", out);
+    t("files.open");
+    await tick();
+    expect(t("files.open")).toBe("files.open");
+    fail = false;
+    t("files.open"); // a render alone does not ask again
+    await tick();
+    expect(t("files.open")).toBe("files.open");
+    retryIncompleteLanguage();
+    await tick();
+    expect(t("files.open")).toBe("Öffnen");
+  });
+
+  test("a boot loads what this device used before in the same section, and remembers new ones", async () => {
+    history.replaceState(null, "", "/settings/appearance");
+    localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify({ settings: ["settings"], s: ["files"] }));
+    const { out, calls } = german();
+    await activateLanguage("de", out);
+    expect(calls.sort()).toEqual(["../../locales/de/app.json", "../../locales/de/settings.json", "../../locales/de/shell.json"]);
+
+    t("files.open");
+    await tick(1100);
+    expect(JSON.parse(localStorage.getItem(SEEN_STORAGE_KEY)!)).toEqual({ settings: ["settings", "files"], s: ["files"] });
+  });
+
+  test("what is remembered is checked: anything but namespace names is dropped", async () => {
+    localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify({ "": ["files", "../x", 3, "settings"], other: "files" }));
+    const { out, calls } = german();
+    await activateLanguage("de", out);
+    expect(calls.sort()).toEqual([
+      "../../locales/de/app.json",
+      "../../locales/de/files.json",
+      "../../locales/de/settings.json",
+      "../../locales/de/shell.json",
+    ]);
+    localStorage.setItem(SEEN_STORAGE_KEY, "not json");
+    expect(sectionOf("/s/claude/1")).toBe("s");
+    expect(sectionOf("/")).toBe("");
+  });
+
+  test("the worker's first control asks again only for what this page loaded or tried", async () => {
+    vi.stubGlobal("console", { ...console, warn: () => {} });
+    const { out, calls } = german();
+    await activateLanguage("de", out);
+    t("broken.x");
+    await tick();
+    calls.length = 0;
+    await keepActiveLanguage(out);
+    expect(calls.sort()).toEqual(["../../locales/de/app.json", "../../locales/de/broken.json", "../../locales/de/shell.json"]);
+    vi.unstubAllGlobals();
+  });
+
+  test("English and the pseudo-locale load nothing on first use", async () => {
+    const { out, calls } = german();
+    t("files.open");
+    await activateLanguage("de", out);
+    await activateLanguage("en", out);
+    calls.length = 0;
+    t("settings.save");
+    await tick();
+    expect(calls).toEqual([]);
   });
 });

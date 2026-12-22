@@ -15,7 +15,15 @@ export function setNeutralWording(on: boolean): void {
   i18n.activate(i18n.locale);
 }
 
+/** Told of every message id the UI asks for (`runtime.ts`: a namespace loads on its first use). */
+let onUse: ((id: string) => void) | null = null;
+
+export function setUseListener(fn: ((id: string) => void) | null): void {
+  onUse = fn;
+}
+
 export function pickId(id: string, messages: Messages = i18n.messages, on: boolean = neutral): string {
+  onUse?.(id);
   const alt = id + NEUTRAL_SUFFIX;
   return on && Object.prototype.hasOwnProperty.call(messages, alt) ? alt : id;
 }

@@ -9,9 +9,15 @@
  *    loads on the next navigation once it can. A 404 is never kept in place of the catalog.
  *  - The runtime budgets: the catalogs from the worker's cache, on a cold 3G-fast link, and the
  *    language switch, measured in the page and attached to the run (`i18n-timings`).
+ *  - Namespaces load per screen (#2814): a screen loads the frame's namespaces and its own, never
+ *    the whole language, and what one screen loads is held to the 60 kB active budget. A boot
+ *    loads what this device used before in that section, so the screen's first paint is German.
  *
  *  The server is mocked; the language comes from `/api/config.ui_language`. */
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 
 import { DASHBOARD_PATH } from "../src/lib/routes";
 import { settingsPath } from "../src/routes/settingsTabs";
@@ -262,5 +268,75 @@ test.describe("the runtime budgets", () => {
     await record("i18n-timings-warm", { warmLoad: warmLoad!, warmSwitch });
     expect(warmLoad!, "catalogs from the worker's cache").toBeLessThan(BUDGET.warmLoad * SLACK);
     expect(warmSwitch, "a warm language switch").toBeLessThan(BUDGET.warmSwitch * SLACK);
+  });
+});
+
+/** The German namespaces a page fetches, by name, with their shipped gzip size (read from the
+ *  build `vite preview` serves). */
+function germanFetches(page: Page) {
+  const seen = new Map<string, number>();
+  page.on("requestfinished", (req) => {
+    const path = new URL(req.url()).pathname;
+    const m = /^\/assets\/i18n\/de\/(.+)-[0-9a-f]{10}\.json$/.exec(path);
+    if (m && !seen.has(m[1])) seen.set(m[1], gzipSync(readFileSync(resolve(process.cwd(), `dist${path}`)), { level: 9 }).length);
+  });
+  return seen;
+}
+
+const ACTIVE_BUDGET = 60_000;
+const SHIPPED = readFileSync(resolve(process.cwd(), "src/lib/i18n/coreNamespaces.json"), "utf8");
+
+test.describe("namespaces per screen", () => {
+  const SCREENS = [
+    { name: "the dashboard", path: DASHBOARD_PATH, not: ["structured", "terminal"] },
+    { name: "Settings → Appearance", path: settingsPath("appearance"), not: ["structured", "terminal", "dashboard"] },
+  ];
+  for (const screen of SCREENS) {
+    test(`${screen.name} loads the frame's namespaces and its own, not the whole language, within the active budget`, async ({
+      page,
+    }) => {
+      const fetched = germanFetches(page);
+      await instance(page, { now: "de" });
+      await page.goto(screen.path);
+      await expect(operator(page)).toHaveAccessibleName(OPERATOR.de);
+      await page.waitForLoadState("networkidle");
+      const names = [...fetched.keys()];
+      for (const core of JSON.parse(SHIPPED) as string[]) expect(names, "the frame's namespaces").toContain(core);
+      for (const other of screen.not) expect(names, "not another screen's namespaces").not.toContain(other);
+      const total = [...fetched.values()].reduce((a, b) => a + b, 0);
+      const body = { screen: screen.name, namespaces: Object.fromEntries(fetched), total, budget: ACTIVE_BUDGET };
+      await test.info().attach("i18n-screen-namespaces", { body: JSON.stringify(body, null, 2), contentType: "application/json" });
+      console.log(`i18n-screen-namespaces: ${JSON.stringify(body)}`);
+      expect(total, "German loaded on this screen (gzip)").toBeLessThanOrEqual(ACTIVE_BUDGET);
+    });
+  }
+
+  test("a namespace loads on its screen's first use; a reload loads it before the screen's first paint", async ({ page }) => {
+    // What the language card says the first time it is on the page, on every load.
+    await page.addInitScript(() => {
+      const w = window as unknown as { firstCard?: string };
+      new MutationObserver(() => {
+        const card = document.querySelector('[data-testid="language-setting"]');
+        if (card && w.firstCard === undefined) w.firstCard = card.textContent ?? "";
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
+    const firstCard = () => page.evaluate(() => (window as unknown as { firstCard?: string }).firstCard);
+    const fetched = germanFetches(page);
+    await instance(page, { now: "de" });
+    await page.goto(settingsPath("appearance"));
+    const card = page.getByTestId("language-setting");
+    // Never seen on this device: English first, German once its namespace has loaded.
+    await expect(card).toContainText("Automatisch");
+    expect(await firstCard(), "the card's first paint, before its namespace was ever loaded").toContain("Automatic");
+    expect(fetched.has("language"), "loaded on first use").toBe(true);
+    expect(fetched.has("structured"), "not another screen's").toBe(false);
+    // Remembered for this section of the app (written a second after use).
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("tr-seen-namespaces") ?? "{}").settings ?? []))
+      .toContain("language");
+
+    await page.reload();
+    await expect(card).toContainText("Automatisch");
+    expect(await firstCard(), "the card's first paint after a reload").toContain("Automatisch");
   });
 });

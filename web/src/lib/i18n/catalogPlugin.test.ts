@@ -35,12 +35,16 @@ describe("the catalog budget", () => {
     ]);
   });
 
-  test("an oversized namespace, a language that loads too much at once, or a whole language too big fails", () => {
+  test("an oversized namespace, core namespaces that load too much on every screen, or a whole language too big fails", () => {
     const big = Array.from({ length: 6 }, (_, i) => ns("de", `ns${i}`, 11_000));
+    const core = big.map((r) => r.ns);
     expect(checkCatalogBudget([ns("de", "settings", CATALOG_BUDGET.namespace + 1)]).errors[0]).toMatch(/de\/settings: .* split it/);
-    expect(checkCatalogBudget(big).errors).toEqual([expect.stringMatching(/de: 66.0 kB gzip loads at once/)]);
-    // English is inlined in the entry: no "loads at once" limit, but an entry budget of its own.
-    expect(checkCatalogBudget(big.map((r) => ({ ...r, lang: "en" }))).errors).toEqual([]);
+    expect(checkCatalogBudget(big, CATALOG_BUDGET, core).errors).toEqual([expect.stringMatching(/de: 66.0 kB gzip loads on every screen/)]);
+    // Per-screen loading (#2814): namespaces outside the core load with their screen, so many of
+    // them pass the build; the real-browser spec measures what one screen loads.
+    expect(checkCatalogBudget(big).errors).toEqual([]);
+    // English is inlined in the entry: no per-screen limit, but an entry budget of its own.
+    expect(checkCatalogBudget(big.map((r) => ({ ...r, lang: "en" })), CATALOG_BUDGET, core).errors).toEqual([]);
     const entry = Array.from({ length: 14 }, (_, i) => ns("en", `ns${i}`, 11_000));
     expect(checkCatalogBudget(entry).errors).toEqual([expect.stringMatching(/en: 154.0 kB gzip in the entry, over the 150.0 kB budget/)]);
     const huge = Array.from({ length: 23 }, (_, i) => ns("de", `ns${i}`, 11_000));

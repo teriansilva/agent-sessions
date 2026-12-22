@@ -70,10 +70,11 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   text are never translated. A save the server refuses leaves the previous language selected and
   says why. If the server saved it but the page couldn't read the setting back, the new language
   stays selected with a note and **Check again**. Setup's first step offers the same choice.
-  The installed app downloads a language other than English the first time it is used and keeps
-  it, so it works offline from then on. If it can't be downloaded yet (offline, or just after an
-  update), the screens read English and switch to the language at the next page change once it
-  can.
+  The installed app downloads a language other than English screen by screen, the first time each
+  screen is used, and keeps it, so it works offline from then on. A screen opened for the first
+  time may read English for a moment while its words arrive. If they can't be downloaded yet
+  (offline, or just after an update), the screen reads English and switches to the language at
+  the next page change once it can.
 - **Mode**: **Dark**, **Light**, or **Match device**, which follows your operating system's
   light/dark setting and switches the moment it changes, open terminals included. Each card shows a
   miniature of the app in that mode.

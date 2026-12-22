@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
+import { CORE_NAMESPACES } from "./coreNamespaces";
 import { checkMessage } from "./messageSubset";
 
 /** `…/src/locales/<lang>/<namespace>.json`; the dotfiles beside them (fixtures, vectors) are not
@@ -111,10 +112,10 @@ export const LANGUAGE_CHUNK_DIR = "assets/i18n";
 
 /** The catalog budgets of #2614 (gzip bytes), checked on every build by `vite.config.ts`.
  *
- *  - One namespace, in any language, ≤ 12 kB: namespaces stay small enough to load per area.
- *  - One language's namespaces that load together ≤ 60 kB. Today a language loads all of its
- *    namespaces when it is activated, so that is the whole language: when the catalogs outgrow it,
- *    namespaces must load per route first.
+ *  - One namespace, in any language, ≤ 12 kB: namespaces stay small enough to load per screen.
+ *  - The namespaces active on one screen ≤ 60 kB. A language loads per screen (`runtime.ts`), so
+ *    the build holds what loads on EVERY screen (`CORE_NAMESPACES`) to it; what one screen adds is
+ *    measured per screen in the real browser (`e2e/i18n-language-chunks.spec.ts`).
  *  - One language's whole catalog ≤ 250 kB.
  *  - English, all of it compiled into the entry, ≤ 150 kB: every user downloads it before the first
  *    paint. Past that, English namespaces must move out of the entry with their screens. */
@@ -128,7 +129,11 @@ export interface CatalogSize {
 }
 
 /** The budget's verdict on a build's catalogs: one line per language, and every breach. */
-export function checkCatalogBudget(sizes: readonly CatalogSize[], budget = CATALOG_BUDGET): {
+export function checkCatalogBudget(
+  sizes: readonly CatalogSize[],
+  budget = CATALOG_BUDGET,
+  coreNamespaces: readonly string[] = CORE_NAMESPACES,
+): {
   report: string[];
   errors: string[];
 } {
@@ -146,8 +151,9 @@ export function checkCatalogBudget(sizes: readonly CatalogSize[], budget = CATAL
         errors.push(`${lang}/${r.ns}: ${kb(r.gzip)} gzip, over the ${kb(budget.namespace)} namespace budget: split it`);
       }
     }
-    if (lang !== "en" && total > budget.active) {
-      errors.push(`${lang}: ${kb(total)} gzip loads at once, over the ${kb(budget.active)} budget: load namespaces per route`);
+    const core = rows.filter((r) => coreNamespaces.includes(r.ns)).reduce((n, r) => n + r.gzip, 0);
+    if (lang !== "en" && core > budget.active) {
+      errors.push(`${lang}: ${kb(core)} gzip loads on every screen (${coreNamespaces.join(", ")}), over the ${kb(budget.active)} budget`);
     }
     if (total > budget.language) errors.push(`${lang}: ${kb(total)} gzip, over the ${kb(budget.language)} language budget`);
     if (lang === "en" && total > budget.englishEntry) {
