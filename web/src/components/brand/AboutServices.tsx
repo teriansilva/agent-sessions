@@ -5,77 +5,101 @@ import { useEffect, useState } from "react";
 import { useBrand } from "../../app/brand";
 import { api } from "../../lib/api";
 import { formatNumber } from "../../lib/i18n/format";
-import settings from "../../routes/Settings.module.css";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
+import page from "../../routes/Settings.module.css";
 import type { BrandService, BrandServices } from "../../types/brandEditor";
 import s from "./AboutServices.module.css";
 
-const LABELS: Record<BrandService["key"], string> = {
-  relay: "Home Free relay",
-  plugin_feed: "Plugin feed",
-  freshness: "Freshness",
-  updates_repo: "Updates + changelog",
-  manual: "In-app manual",
-  gallery: "Public gallery",
-  analytics: "Usage analytics",
+type T = ReturnType<typeof useT>;
+
+const LABELS: Record<BrandService["key"], (t: T) => string> = {
+  relay: (t) => t("settings.about.services.label.relay"),
+  plugin_feed: (t) => t("settings.about.services.label.pluginFeed"),
+  freshness: (t) => t("settings.about.services.label.freshness"),
+  updates_repo: (t) => t("settings.about.services.label.updatesRepo"),
+  manual: (t) => t("settings.about.services.label.manual"),
+  gallery: (t) => t("settings.about.services.label.gallery"),
+  analytics: (t) => t("settings.about.services.label.analytics"),
 };
 
-const WHAT: Partial<Record<BrandService["key"], string>> = {
-  relay: "the connect page and its links use it too",
-  freshness: "keeps long-lived feed and gallery cuts current",
+const WHAT: Partial<Record<BrandService["key"], (t: T) => string>> = {
+  relay: (t) => t("settings.about.services.what.relay"),
+  freshness: (t) => t("settings.about.services.what.freshness"),
 };
 
 /** Why a brand pack's manual is refused (`docs_index.PackRefused`). */
-const REFUSED: Record<NonNullable<BrandService["problem"]>, string> = {
-  not_a_folder: "the pack's docs is not a folder",
-  too_many_pages: "the pack's docs/ has more than 500 pages",
-  too_large: "the pack's docs/ is larger than 6 MB",
-  too_many_files: "the pack's docs/ holds too many files",
+const REFUSED: Record<NonNullable<BrandService["problem"]>, (t: T) => string> = {
+  not_a_folder: (t) => t("settings.about.services.refused.notAFolder"),
+  too_many_pages: (t) => t("settings.about.services.refused.tooManyPages"),
+  too_large: (t) => t("settings.about.services.refused.tooLarge"),
+  too_many_files: (t) => t("settings.about.services.refused.tooManyFiles"),
 };
 
-function stateText(row: BrandService, product: string): string {
+function stateText(t: T, row: BrandService, product: string): string {
   if (row.key === "manual") {
-    if (row.state === "brand") return "From the brand pack";
-    if (row.state === "battlelab") return "Shipped with this release";
-    return "Not available";
+    if (row.state === "brand") return t("settings.about.services.state.fromPack");
+    if (row.state === "battlelab") return t("settings.about.services.state.shipped");
+    return t("settings.about.services.state.unavailable");
   }
   switch (row.state) {
     case "battlelab":
     case "brand":
-      return `${product} service`;
+      return t("settings.about.services.state.service", { product });
     case "install":
-      return "Set by this install";
+      return t("settings.about.services.state.install");
     default:
-      return "Not available";
+      return t("settings.about.services.state.unavailable");
   }
 }
 
-function manualDetail(row: BrandService): string[] {
-  if (row.problem) return [`refused: ${REFUSED[row.problem] ?? "the pack's docs/ can't be read"}`];
-  if (row.state === "off") return ["the brand pack has no docs/ folder"];
+function manualDetail(t: T, row: BrandService): string[] {
+  if (row.problem) {
+    const reason = REFUSED[row.problem]?.(t) ?? t("settings.about.services.refused.unreadable");
+    return [t("settings.about.services.detail.refused", { reason })];
+  }
+  if (row.state === "off") return [t("settings.about.services.detail.noDocs")];
   const out: string[] = [];
   if (typeof row.pages === "number") {
     const pages = formatNumber(row.pages);
-    out.push(row.state === "brand" ? `pages from the pack's docs/ folder: ${pages}` : `pages: ${pages}`);
+    out.push(
+      row.state === "brand"
+        ? t("settings.about.services.detail.packPages", { pages })
+        : t("settings.about.services.detail.pages", { pages }),
+    );
   }
-  out.push(row.url ? `links to ${row.url}` : "its pages link nowhere: the brand names no docs site");
+  out.push(
+    row.url
+      ? t("settings.about.services.detail.linksTo", { url: row.url })
+      : t("settings.about.services.detail.linksNowhere"),
+  );
   return out;
 }
 
-function detail(row: BrandService): string[] {
-  if (row.key === "manual") return manualDetail(row);
-  if (row.state === "off") return ["the brand names no such service"];
+function detail(t: T, row: BrandService): string[] {
+  if (row.key === "manual") return manualDetail(t, row);
+  if (row.state === "off") return [t("settings.about.services.detail.noSuchService")];
   if (row.state === "install" && !row.url) {
-    return ["Off unless this install names its own relay (AGENT_SESSIONS_RELAY_URL)."];
+    return [t("settings.about.services.detail.relayOff")];
   }
   const out: string[] = [];
-  if (row.url) out.push(row.key === "updates_repo" && row.state === "brand" ? `${row.url} releases` : row.url);
+  if (row.url) {
+    out.push(
+      row.key === "updates_repo" && row.state === "brand"
+        ? t("settings.about.services.detail.releases", { url: row.url })
+        : row.url,
+    );
+  }
   const what = WHAT[row.key];
-  if (what) out.push(what);
-  for (const t of row.trust) out.push(`signed by ${t.file} · SHA-256 ${t.fingerprint}`);
+  if (what) out.push(what(t));
+  for (const k of row.trust) {
+    out.push(t("settings.about.services.detail.signedBy", { file: k.file, fingerprint: k.fingerprint }));
+  }
   return out;
 }
 
 export function AboutServices() {
+  const t = useT();
   const product = useBrand();
   const [data, setData] = useState<BrandServices | null>(null);
   const [failed, setFailed] = useState(false);
@@ -99,25 +123,25 @@ export function AboutServices() {
 
   const stock = data?.edition !== "whitelabel";
   return (
-    <section className={settings.section} aria-labelledby="services-h" data-testid="about-services">
-      <h2 id="services-h">Services</h2>
-      <p className={settings.blurb}>
-        What this deck reaches beyond this machine, and who runs it.
-        {data && !stock && " A service the brand doesn't name stays off: it never falls back to another one."}
+    <section className={page.section} aria-labelledby="services-h" data-testid="about-services">
+      <h2 id="services-h">{t("settings.about.services.title")}</h2>
+      <p className={page.blurb}>
+        {t("settings.about.services.blurb")}
+        {data && !stock && ` ${t("settings.about.services.noFallback")}`}
       </p>
       {failed && (
-        <p className={settings.err} role="alert">
-          The service list couldn&apos;t be read.
+        <p className={page.err} role="alert">
+          {t("settings.about.services.unreadable")}
         </p>
       )}
       {data && (
         <dl className={s.list}>
           {data.services.map((row) => (
             <div key={row.key} className={s.row} data-testid={`service-${row.key}`}>
-              <dt className={s.label}>{LABELS[row.key]}</dt>
+              <dt className={s.label}>{LABELS[row.key]?.(t)}</dt>
               <dd className={`${s.value} ${row.state === "off" ? s.off : ""}`}>
-                <b>{stateText(row, product.name)}</b>
-                {detail(row).map((line) => (
+                <b>{stateText(t, row, product.name)}</b>
+                {detail(t, row).map((line) => (
                   <span key={line}>
                     {" · "}
                     {line}
@@ -129,11 +153,12 @@ export function AboutServices() {
         </dl>
       )}
       {data?.trust_note && (
-        <p className={`${settings.hint} ${s.note}`} data-testid="about-trust-note">
-          The brand&apos;s trust files (<code>trust/</code>) can be changed by the account this deck
-          runs as, the same boundary as a stock install&apos;s built-in keys. To lock them, make the
-          pack root-owned and read-only (<code>chown -R root:root</code>, <code>chmod -R a-w</code>)
-          or mount it read-only.
+        <p className={`${page.hint} ${s.note}`} data-testid="about-trust-note">
+          {rich(t("settings.about.services.trustNote"), [
+            (c) => <code>{c}</code>,
+            (c) => <code>{c}</code>,
+            (c) => <code>{c}</code>,
+          ])}
         </p>
       )}
     </section>

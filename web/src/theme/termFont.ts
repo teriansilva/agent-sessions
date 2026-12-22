@@ -13,6 +13,12 @@
 // fixture that pins both implementations against each other is
 // tests/fixtures/term_font_family_cases.json.
 
+// Not `runtime`: an e2e spec imports this module outside Vite (see `translate.ts`).
+import { tOr } from "../lib/i18n/translate";
+import english from "../locales/en/appearance.json" with { type: "json" };
+
+const tr = (id: string): string => tOr(english, id);
+
 /** The stack the terminal has always used. Keep byte-identical to prefs.py's
  *  DEFAULT_TERM_FONT_FAMILY: it is what a device with no choice is seeded with, and a drift
  *  would show up as "the System card isn't selected even though nothing was changed". */
@@ -197,45 +203,45 @@ export interface TermFontPreset {
 export const TERM_FONT_PRESETS: readonly TermFontPreset[] = [
   {
     id: "system",
-    label: "System",
+    get label() { return tr("appearance.preset.font.system"); },
     stack: DEFAULT_TERM_FONT_FAMILY,
     primary: null,
-    note: "This device's default",
+    get note() { return tr("appearance.preset.font.systemNote"); },
   },
   {
     id: "jetbrains",
     label: "JetBrains Mono",
     stack: `"JetBrains Mono", ${DEFAULT_TERM_FONT_FAMILY}`,
     primary: "JetBrains Mono",
-    note: "Wide, high-contrast; box drawing",
+    get note() { return tr("appearance.preset.font.jetbrainsNote"); },
   },
   {
     id: "fira",
     label: "Fira Code",
     stack: `"Fira Code", ${DEFAULT_TERM_FONT_FAMILY}`,
     primary: "Fira Code",
-    note: "Ligatures render unligated here",
+    get note() { return tr("appearance.preset.font.firaNote"); },
   },
   {
     id: "cascadia",
     label: "Cascadia Mono",
     stack: `"Cascadia Mono", ${DEFAULT_TERM_FONT_FAMILY}`,
     primary: "Cascadia Mono",
-    note: "Ships with Windows Terminal",
+    get note() { return tr("appearance.preset.font.cascadiaNote"); },
   },
   {
     id: "sfmono",
     label: "SF Mono",
     stack: `"SF Mono", ${DEFAULT_TERM_FONT_FAMILY}`,
     primary: "SF Mono",
-    note: "macOS / iOS",
+    get note() { return tr("appearance.preset.font.sfmonoNote"); },
   },
   {
     id: "roboto",
     label: "Roboto Mono",
     stack: `"Roboto Mono", ${DEFAULT_TERM_FONT_FAMILY}`,
     primary: "Roboto Mono",
-    note: "Android's monospace",
+    get note() { return tr("appearance.preset.font.robotoNote"); },
   },
 ] as const;
 

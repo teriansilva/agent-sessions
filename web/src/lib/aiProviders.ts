@@ -2,13 +2,15 @@
  *  test and send is bound there to the lock-current provider and origin — so everything here is
  *  feedback: what the warning says, and which controls wait for the acknowledgement. */
 import type { AiEgressAck, AiProvider } from "../types/api";
+import { t } from "./i18n/runtime";
 
 export const CUSTOM_ID = "custom";
 
 /** What the picker shows when the catalog cannot be loaded: Custom alone — today's form. */
 export const CUSTOM_ROW: AiProvider = {
   id: CUSTOM_ID,
-  label: "Custom (OpenAI-compatible)",
+  // Read at use: the label is in the UI language of the moment (a spread copies it then).
+  get label() { return t("aiEndpoint.providers.custom"); },
   group: "custom",
   kind: "openai-chat",
   base_url: "",
@@ -89,7 +91,7 @@ export function groups(
   );
   const hosted = rows.filter((r) => r.group === "api");
   return [
-    { title: "Self-hosted · your server", rows: selfHosted },
-    { title: "API · your key", rows: hosted },
+    { title: t("aiEndpoint.providers.selfHosted"), rows: selfHosted },
+    { title: t("aiEndpoint.providers.api"), rows: hosted },
   ].filter((g) => g.rows.length > 0);
 }

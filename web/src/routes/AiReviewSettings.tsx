@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { useBrand } from "../app/brand";
 import { useConfig, useConfigRefresh } from "../app/config";
 import { api, ApiError } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import type { AiReviewConfig, Session, SessionReviewConfig } from "../types/api";
 import styles from "./Settings.module.css";
 import { promptPath } from "./settingsTabs";
@@ -38,6 +42,8 @@ const DEPTH_FALLBACK: SessionReviewConfig = {
  *  commit-on-change shape as the rest of this page, and the same refresh of the shared config
  *  context after a save, so a remount never shows the pre-save value (#667). */
 export function SessionReviewDepth() {
+  const t = useT();
+  const brand = useBrand();
   const cfgBlock = useConfig()?.session_review;
   const endpointReady = useConfig()?.ai_review?.configured === true;
   const refreshConfig = useConfigRefresh();
@@ -47,7 +53,7 @@ export function SessionReviewDepth() {
     setSynced(cfgBlock);
     if (cfgBlock) setBlock(cfgBlock);
   }
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   // ONE save at a time (review 5180): with overlapping saves, an older request that failed would
   // restore ITS snapshot over a newer request that succeeded. The controls are disabled while a
   // save is in flight, so there is never a second request whose answer could be overtaken.
@@ -67,7 +73,7 @@ export function SessionReviewDepth() {
       // A refused save must not LOOK saved: show the last known value now, and re-read the
       // server's authoritative block below rather than trusting the local snapshot alone.
       setBlock(before);
-      setError(e instanceof ApiError ? e.message : "Couldn’t save — please try again.");
+      setError(e instanceof ApiError ? e.message : keep("aiSettings.review.saveFailed"));
     } finally {
       setSaving(false);
       refreshConfig();
@@ -76,10 +82,10 @@ export function SessionReviewDepth() {
 
   return (
     <div className={styles.aiField} data-testid="session-review-depth">
-      <span className={styles.aiFieldLabel}>Reading sessions</span>
+      <span className={styles.aiFieldLabel}>{t("aiSettings.review.readingSessions")}</span>
       {error && (
         <p className={styles.err} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
       <label className={styles.aiToggle}>
@@ -89,14 +95,10 @@ export function SessionReviewDepth() {
           disabled={saving}
           onChange={(e) => void save({ recognise_prompts: e.currentTarget.checked })}
         />
-        <span>Recognise questions and choices</span>
+        <span>{t("aiSettings.review.recognise")}</span>
       </label>
-      <p className={styles.hint}>
-        Reads the live screen for numbered options, yes/no prompts and permission
-        requests, so a session that needs you says what kind of answer it is waiting
-        for, and the orchestrator can see the options.
-      </p>
-      <span className={styles.aiFieldLabel}>Titles</span>
+      <p className={styles.hint}>{t("aiSettings.review.recogniseHint")}</p>
+      <span className={styles.aiFieldLabel}>{t("aiSettings.review.titles")}</span>
       <label className={styles.aiToggle}>
         <input
           type="checkbox"
@@ -105,14 +107,9 @@ export function SessionReviewDepth() {
           onChange={(e) => void save({ rename_sessions: e.currentTarget.checked })}
           data-testid="session-review-rename"
         />
-        <span>Rename sessions with the reviewed title</span>
+        <span>{t("aiSettings.review.rename")}</span>
       </label>
-      <p className={styles.hint}>
-        On: the title follows every review. Off: every session keeps its own title, if it has
-        one — the review still writes its summary, recap and intervention flag, and project
-        sorting still reads them. A manual rename always wins. Turning it back on restores the
-        reviewed titles at once.
-      </p>
+      <p className={styles.hint}>{t("aiSettings.review.renameHint")}</p>
       <label className={styles.aiToggle}>
         <input
           type="checkbox"
@@ -121,21 +118,18 @@ export function SessionReviewDepth() {
           onChange={(e) => void save({ title_once: e.currentTarget.checked })}
           data-testid="session-review-title-once"
         />
-        <span>Title new sessions once</span>
+        <span>{t("aiSettings.review.titleOnce")}</span>
       </label>
       <p className={styles.hint}>
-        While renaming is off, each new session’s first messages are sent once to the AI
-        endpoint — even with periodic reviews off — and the title it returns is kept; later
-        reviews never change it. Without an endpoint nothing is sent. Sessions from before this
-        option are left as they are.
+        {t("aiSettings.review.titleOnceHint")}
         {block.rename_sessions === true
-          ? " Not used while renaming is on: the title already follows every review."
+          ? ` ${t("aiSettings.review.titleOnceRenaming")}`
           : !endpointReady
-            ? " Needs the AI endpoint from Endpoint & model."
+            ? ` ${t("aiSettings.review.titleOnceNoEndpoint")}`
             : ""}
       </p>
       <span className={styles.aiFieldLabel} id="decision-context-label">
-        Decision context
+        {t("aiSettings.review.decisionContext")}
       </span>
       <div
         className={styles.modeRow}
@@ -150,7 +144,7 @@ export function SessionReviewDepth() {
             disabled={saving}
           onChange={() => void save({ decision_context: "standard" })}
           />
-          Standard
+          {t("aiSettings.review.standard")}
         </label>
         <label className={styles.modeOpt}>
           <input
@@ -160,13 +154,13 @@ export function SessionReviewDepth() {
             disabled={saving}
           onChange={() => void save({ decision_context: "deep" })}
           />
-          Deep
+          {t("aiSettings.review.deep")}
         </label>
       </div>
       <p className={styles.hint}>
         {block.decision_context === "deep"
-          ? "Deep: before it suggests an answer, the orchestrator also reads the end of the conversation and what was already done or refused — for the few sessions a decision is about, not the whole list."
-          : "Standard: the orchestrator reads where each session stands now, why it needs you, and what its screen is waiting on."}
+          ? t("aiSettings.review.deepHint")
+          : t("aiSettings.review.standardHint")}
       </p>
       <label className={styles.aiToggle}>
         <input
@@ -176,21 +170,15 @@ export function SessionReviewDepth() {
           onChange={(e) => void save({ notify: e.currentTarget.checked })}
           data-testid="session-review-notify"
         />
-        <span>Notify me when a session needs me</span>
+        <span>{t("aiSettings.review.notify")}</span>
       </label>
-      <p className={styles.hint}>
-        One notification when a session without a mission starts needing you — a
-        question, a choice or an approval — and it is taken back when it doesn’t:
-        answered, decided, dismissed, archived or taken into a mission. The bell
-        clears at once; on a device it closes the next time BattleLab is open there
-        or the next notification arrives. Nothing is sent for sessions that are just
-        working or finished.
-      </p>
+      <p className={styles.hint}>{t("aiSettings.review.notifyHint", { product: brand.name })}</p>
     </div>
   );
 }
 
 export function AiReviewSettings() {
+  const t = useT();
   const cfgBlock = useConfig()?.ai_review;
   // Rides on the in-app prompt link so the #155 "Back to sessions" target survives the hop.
   const location = useLocation();
@@ -212,7 +200,7 @@ export function AiReviewSettings() {
     setIntervalDraft(String(block.interval_minutes));
   }
 
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [savedNote, setSavedNote] = useState(false);
 
   // Refetch the shared /api/config context after EVERY successful save (#956): with one page per
@@ -238,8 +226,8 @@ export function AiReviewSettings() {
         setError(
           e instanceof ApiError && e.status === 422
             ? // The server names the field and the bound it broke (#834).
-              e.message || "That value was rejected — check the number."
-            : "Couldn’t save — please try again.",
+              e.message || keep("aiSettings.review.rejected")
+            : keep("aiSettings.review.saveFailed"),
         );
       }
     },
@@ -281,15 +269,11 @@ export function AiReviewSettings() {
 
   return (
     <section className={styles.section} aria-labelledby="ai-review-h">
-      <h2 id="ai-review-h">Session review</h2>
-      <p className={styles.hint}>
-        Periodically reviews sessions with new activity and produces a one-line
-        summary, a title, and an intervention flag per session — using the AI
-        endpoint from Endpoint &amp; model.
-      </p>
+      <h2 id="ai-review-h">{t("aiSettings.review.title")}</h2>
+      <p className={styles.hint}>{t("aiSettings.review.intro")}</p>
       {error && (
         <p className={styles.err} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
 
@@ -299,16 +283,13 @@ export function AiReviewSettings() {
           checked={block.enabled}
           onChange={(e) => void save({ enabled: e.currentTarget.checked })}
         />
-        <span>Enable periodic reviews</span>
+        <span>{t("aiSettings.review.enable")}</span>
       </label>
-      <p className={styles.hint}>
-        Reviews run in the background at the interval below. “Review now” on a
-        session works whenever the endpoint is configured, even with this off.
-      </p>
+      <p className={styles.hint}>{t("aiSettings.review.enableHint")}</p>
 
       <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor="ai-interval">
-          Review every
+          {t("aiSettings.review.interval")}
         </label>
         <div className={styles.aiIntervalRow}>
           <input
@@ -320,60 +301,56 @@ export function AiReviewSettings() {
             onChange={(e) => setIntervalDraft(e.target.value)}
             onBlur={commitInterval}
           />
-          <span>minutes</span>
+          <span>{t("aiSettings.review.minutes")}</span>
         </div>
-        <p className={styles.hint}>
-          Only sessions with new activity since their last review are sent. One
-          bounded request per session — no streaming.
-        </p>
+        <p className={styles.hint}>{t("aiSettings.review.intervalHint")}</p>
       </div>
 
       <SessionReviewDepth />
 
       <div className={styles.aiField}>
         <p className={styles.hint}>
-          The review prompt lives in{" "}
-          <Link
-            className={styles.nameLink}
-            to={promptPath("tail_review")}
-            state={location.state}
-          >
-            Prompts → Tail review
-          </Link>
-          , alongside every other prompt this app sends.
+          {rich(t("aiSettings.review.promptLink"), [
+            (s) => (
+              <Link
+                className={styles.nameLink}
+                to={promptPath("tail_review")}
+                state={location.state}
+              >
+                {s}
+              </Link>
+            ),
+          ])}
         </p>
       </div>
 
       <div className={styles.aiField}>
-        <span className={styles.aiFieldLabel}>Excluded sessions</span>
-        <p className={styles.hint}>
-          Exclude a session from review via its row actions in the sidebar.
-          Currently excluded:
-        </p>
+        <span className={styles.aiFieldLabel}>{t("aiSettings.review.excluded")}</span>
+        <p className={styles.hint}>{t("aiSettings.review.excludedHint")}</p>
         {excluded === null ? (
           <p className={styles.hint}>…</p>
         ) : excluded.length === 0 ? (
-          <p className={styles.hint}>No sessions are excluded.</p>
+          <p className={styles.hint}>{t("aiSettings.review.noneExcluded")}</p>
         ) : (
-          <ul className={styles.aiExcludedList} aria-label="Excluded sessions">
+          <ul className={styles.aiExcludedList} aria-label={t("aiSettings.review.excluded")}>
             {excluded.map((s) => (
               <li key={s.id} className={styles.aiExcludedRow}>
                 <span className={styles.aiExcludedTitle}>
-                  {s.title || "(untitled)"}
+                  {s.title || t("aiSettings.review.untitled")}
                 </span>
                 <button
                   type="button"
                   className={styles.secBtnGhost}
                   onClick={() => void include(s.id)}
                 >
-                  Include
+                  {t("aiSettings.review.include")}
                 </button>
               </li>
             ))}
           </ul>
         )}
       </div>
-      {savedNote && <p className={styles.hint}>Saved.</p>}
+      {savedNote && <p className={styles.hint}>{t("aiSettings.review.saved")}</p>}
     </section>
   );
 }

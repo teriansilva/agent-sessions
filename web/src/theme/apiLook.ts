@@ -13,6 +13,7 @@
 // Ids mirror prefs.API_* via tests/fixtures/appearance_ids.json.
 
 import type { CSSProperties } from "react";
+import { t } from "../lib/i18n/runtime";
 import { DEFAULT_ACCENT, readableAccent } from "./accent";
 import { isTermFontFamily, TERM_FONT_FAMILY_MAX_LEN } from "./termFont";
 import type { ThemeId } from "./themes";
@@ -76,7 +77,7 @@ export interface ApiPalette {
 export const API_PALETTES: ApiPalette[] = [
   {
     id: "graphite",
-    label: "Graphite",
+    get label() { return t("appearance.preset.apiPalette.graphite"); },
     dark: { bg: "#16171a", panel: "#202226", text: "#d9dbe0", muted: "#9aa0a9", faint: "#80868f", line: "#2c2f35", lineStrong: "#3a3e45", code: "#101114", you: "#7aa2ff", rule: "#6b717b" },
     light: { bg: "#f5f5f6", panel: "#ffffff", text: "#1d1f23", muted: "#555a63", faint: "#6b7079", line: "#dcdee2", lineStrong: "#c4c7cd", code: "#eceef1", you: "#2f5fd0", rule: "#8a9099" },
   },
@@ -94,32 +95,33 @@ export const API_PALETTES: ApiPalette[] = [
   },
   {
     id: "sepia",
-    label: "Sepia",
+    get label() { return t("appearance.preset.apiPalette.sepia"); },
     dark: { bg: "#1f1a14", panel: "#2a231b", text: "#e9dcc6", muted: "#bfae93", faint: "#a19077", line: "#3c3226", lineStrong: "#4d4133", code: "#17130e", you: "#e0a458", rule: "#8c7a5f" },
     light: { bg: "#f4ecd8", panel: "#fbf5e6", text: "#3b2f20", muted: "#5f5039", faint: "#6f5f46", line: "#ddd0b2", lineStrong: "#c9b993", code: "#ebe1c8", you: "#8a4b0f", rule: "#a8916c" },
   },
   {
     id: "contrast",
-    label: "High contrast",
+    get label() { return t("appearance.preset.apiPalette.contrast"); },
     dark: { bg: "#000000", panel: "#0a0a0a", text: "#ffffff", muted: "#d6d6d6", faint: "#b8b8b8", line: "#6a6a6a", lineStrong: "#9a9a9a", code: "#000000", you: "#ffd400", rule: "#ffffff" },
     light: { bg: "#ffffff", panel: "#ffffff", text: "#000000", muted: "#1f1f1f", faint: "#3d3d3d", line: "#8a8a8a", lineStrong: "#000000", code: "#f0f0f0", you: "#5a3a00", rule: "#000000" },
   },
 ];
 
-export const API_PALETTE_LABELS: Record<ApiPaletteId, string> = {
-  battlelab: "BattleLab",
-  ...(Object.fromEntries(API_PALETTES.map((p) => [p.id, p.label])) as Record<
-    Exclude<ApiPaletteId, "battlelab">,
-    string
-  >),
-};
+// Each label is read from its palette at use (a getter), so it is in the UI language of the
+// moment; "BattleLab", "Solarized" and "Nord" are names, the same in every language.
+export const API_PALETTE_LABELS: Record<ApiPaletteId, string> = Object.defineProperties(
+  { battlelab: "BattleLab" } as Record<ApiPaletteId, string>,
+  Object.fromEntries(
+    API_PALETTES.map((p) => [p.id, { get: () => p.label, enumerable: true }]),
+  ),
+);
 
 export const API_BACKGROUND_LABELS: Record<ApiBackgroundId, string> = {
-  none: "None",
-  grid: "Grid",
-  dots: "Dots",
-  ruled: "Ruled",
-  scanlines: "Scanlines",
+  get none() { return t("appearance.preset.apiBackground.none"); },
+  get grid() { return t("appearance.preset.apiBackground.grid"); },
+  get dots() { return t("appearance.preset.apiBackground.dots"); },
+  get ruled() { return t("appearance.preset.apiBackground.ruled"); },
+  get scanlines() { return t("appearance.preset.apiBackground.scanlines"); },
 };
 
 /** Body-font stacks. `sans` is absent on purpose: it is the app's own face, so it sets nothing. */

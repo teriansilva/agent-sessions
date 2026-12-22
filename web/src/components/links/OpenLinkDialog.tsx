@@ -4,6 +4,8 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { engineName } from "../../app/engineRoster";
 import { useSessionRow } from "../../app/useSessionRow";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import type { LinkEntry } from "../../lib/linkEntry";
 import type { LinkOpenMode } from "../../lib/linkOpenMode";
 import { settingsPath } from "../../routes/settingsTabs";
@@ -27,6 +29,7 @@ export function OpenLinkDialog({
 }) {
   // Checked by default: remembering is what the operator asked this prompt to do, and Settings
   // resets it.
+  const t = useT();
   const [remember, setRemember] = useState(true);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const firstRef = useRef<HTMLButtonElement | null>(null);
@@ -60,13 +63,13 @@ export function OpenLinkDialog({
       >
         <div className={dlg.head}>
           <span id={titleId} className={dlg.tag}>
-            Open session
+            {t("links.dialog.title")}
           </span>
           <button
             type="button"
             className={dlg.close}
             onClick={onCancel}
-            aria-label="Close open-session dialog"
+            aria-label={t("links.dialog.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
@@ -84,8 +87,8 @@ export function OpenLinkDialog({
             onClick={() => onChoose("fullscreen", remember, title)}
           >
             <Maximize2 size={16} aria-hidden="true" />
-            <span className={styles.choiceName}>Full screen</span>
-            <span className={styles.choiceHelp}>The session fills the Sessions pane.</span>
+            <span className={styles.choiceName}>{t("links.dialog.fullscreen")}</span>
+            <span className={styles.choiceHelp}>{t("links.dialog.fullscreenHelp")}</span>
           </button>
           <button
             type="button"
@@ -94,10 +97,8 @@ export function OpenLinkDialog({
             onClick={() => onChoose("map", remember, title)}
           >
             <SquareDashedBottom size={16} aria-hidden="true" />
-            <span className={styles.choiceName}>In map</span>
-            <span className={styles.choiceHelp}>
-              A floating window on the map, beside your other sessions.
-            </span>
+            <span className={styles.choiceName}>{t("links.dialog.map")}</span>
+            <span className={styles.choiceHelp}>{t("links.dialog.mapHelp")}</span>
           </button>
         </div>
         <label className={styles.remember}>
@@ -107,14 +108,16 @@ export function OpenLinkDialog({
             onChange={(e) => setRemember(e.target.checked)}
             data-testid="open-link-remember"
           />
-          Remember my choice on this device
+          {t("links.dialog.remember")}
         </label>
         <p className={dlg.help}>
-          Change or reset it in{" "}
-          <Link to={settingsPath("appearance", "opening-links")} onClick={onCancel}>
-            Settings → Appearance → Interface → Opening links
-          </Link>
-          .
+          {rich(t("links.dialog.reset"), [
+            (s) => (
+              <Link to={settingsPath("appearance", "opening-links")} onClick={onCancel}>
+                {s}
+              </Link>
+            ),
+          ])}
         </p>
       </div>
     </div>,

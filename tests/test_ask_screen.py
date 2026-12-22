@@ -100,7 +100,7 @@ def test_every_catalog_entry_resolves_to_a_target_the_webs_one_route_table_knows
     assert _web_table("SCREEN_OPS") == set(ask_screen.OPS)
     tabs = (WEB / "routes" / "settingsTabs.ts").read_text(encoding="utf-8")
     listed = tabs[tabs.index("export const SETTINGS_SECTIONS") : tabs.index("] as const satisfies")]
-    pages = re.findall(r'\{ id: "([a-z-]+)", label: ', listed)
+    pages = re.findall(r'\{ id: "([a-z-]+)", (?:get )?label', listed)
     assert pages == list(ask_screen.SETTINGS_PAGES)
     assert set(ask_screen.SECTIONS) == set(ask_screen.APP_SECTIONS) | {
         f"settings.{p}" for p in pages

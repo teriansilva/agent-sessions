@@ -3,6 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useConfig, useConfigRefresh, useConfigReload } from "../app/config";
 import { api, ApiError } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { t as tr } from "../lib/i18n/runtime";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import type { AutomationPolicy, AutomationScope, OrchestratorConfig, OrchestratorTier } from "../types/api";
 import styles from "./Settings.module.css";
 import { promptPath } from "./settingsTabs";
@@ -31,19 +35,20 @@ const FALLBACK: OrchestratorConfig = {
 };
 
 /** Idle-window presets (#768). The useful values are few and the units need saying, so a
- *  select beats a free number field — but the stored value is not restricted to these. */
-const STALE_PRESETS: [number, string][] = [
-  [6, "6 hours"],
-  [12, "12 hours"],
-  [24, "1 day (recommended)"],
-  [48, "2 days"],
-  [168, "1 week"],
+ *  select beats a free number field — but the stored value is not restricted to these. Each
+ *  label is read when it is shown. */
+const STALE_PRESETS: [number, () => string][] = [
+  [6, () => tr("aiSettings.orch.stale6h")],
+  [12, () => tr("aiSettings.orch.stale12h")],
+  [24, () => tr("aiSettings.orch.stale1d")],
+  [48, () => tr("aiSettings.orch.stale2d")],
+  [168, () => tr("aiSettings.orch.stale1w")],
 ];
 
 const TIER_LABELS: Record<OrchestratorTier, string> = {
-  off: "Off — no automatic actions",
-  suggest: "Suggest — propose for approval",
-  yolo: "YOLO — act above the confidence threshold",
+  get off() { return tr("aiSettings.orch.tierOff"); },
+  get suggest() { return tr("aiSettings.orch.tierSuggest"); },
+  get yolo() { return tr("aiSettings.orch.tierYolo"); },
 };
 
 const readable = (policy: AutomationPolicy | undefined) =>
@@ -53,11 +58,12 @@ const readable = (policy: AutomationPolicy | undefined) =>
  * may be in flight in an editor. A conflict reloads without replay; unreadable authority disables
  * editing. The legacy combined orchestrator endpoint is never a fallback. */
 export function OrchestratorSettings({ scope = "session" }: { scope?: AutomationScope }) {
+  const t = useT();
   const config = useConfig();
   const cfgBlock = config?.automation?.version === 1 ? config.automation[scope] : undefined;
   const available = readable(cfgBlock);
   const mission = scope === "mission";
-  const title = mission ? "Mission orchestration" : "Session assistance";
+  const title = mission ? t("aiSettings.orch.titleMission") : t("aiSettings.orch.titleSession");
   const refreshConfig = useConfigRefresh();
   const reloadConfig = useConfigReload();
   // Rides on the in-app prompt link so the #155 "Back to sessions" target survives the hop.
@@ -92,7 +98,7 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
     setNudgeDraft(block.nudge_template);
   }
 
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
@@ -144,8 +150,8 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
         if (!alive.current) return;
         setReadFailed(!loaded);
         setError(loaded
-          ? "These settings changed elsewhere. Latest values loaded; review them before saving again."
-          : "These settings changed elsewhere, but HQ could not read the latest values. Reload settings before editing.");
+          ? keep("aiSettings.orch.conflictLoaded")
+          : keep("aiSettings.orch.conflictUnread"));
         return;
       }
       if (e instanceof ApiError && e.status === 503) setReadFailed(true);
@@ -153,8 +159,8 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
         e instanceof ApiError && e.status === 422
           ? e.message
           : e instanceof ApiError && e.status === 503
-            ? "HQ could not read or update this policy. Reload settings before editing."
-            : "Couldn’t save — please try again.",
+            ? keep("aiSettings.orch.unavailable")
+            : keep("aiSettings.orch.saveFailed"),
       );
     } finally {
       busy.current = false;
@@ -171,7 +177,7 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
     if (!alive.current) return;
     setSaving(false);
     setReadFailed(!loaded);
-    setError(loaded ? null : "HQ could not read the latest settings. Try reloading again.");
+    setError(loaded ? null : keep("aiSettings.orch.reloadFailed"));
   };
 
   const commitConf = () => {
@@ -198,9 +204,7 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
     const n = Number(intervalDraft);
     if (!Number.isInteger(n) || n < 5 || n > 1440) {
       setIntervalDraft(String(block.interval_minutes));
-      setError(
-        "The interval must be a whole number between 5 and 1440 minutes.",
-      );
+      setError(keep("aiSettings.orch.intervalInvalid"));
       return;
     }
     setError(null);
@@ -221,7 +225,7 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
   // to reach for, so it moves here beside the configuration rather than going away with the
   // chrome. Without this the badge would name a recovery with nothing to press.
   const [running, setRunning] = useState(false);
-  const [passNote, setPassNote] = useState<string | null>(null);
+  const [passNote, setPassNote] = useState<Said | null>(null);
   const runNow = async () => {
     if (running) return;
     setRunning(true);
@@ -230,10 +234,10 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
       const s = await api.orchestrate();
       // The assessment is the pass's own words; falling back to a fixed string would claim a
       // result the server never reported.
-      setPassNote(s.assessment || "Pass complete.");
+      setPassNote(s.assessment || keep("aiSettings.orch.passComplete"));
     } catch (e) {
       setPassNote(
-        e instanceof ApiError ? e.message : "The pass failed — please try again.",
+        e instanceof ApiError ? e.message : keep("aiSettings.orch.passFailed"),
       );
     } finally {
       setRunning(false);
@@ -244,30 +248,27 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
     <section className={styles.section} aria-labelledby={`${scope}-orch-h`}>
       <h2 id={`${scope}-orch-h`}>{title}</h2>
       <p className={styles.hint}>
-        {mission
-          ? "HQ’s mission supervision and proposed actions. This policy does not change session assistance."
-          : "HQ’s assistance for sessions no active mission holds. This policy does not change mission orchestration."}
-        {" "}Uses the AI endpoint from Endpoint &amp; model. Changes save automatically.
+        {mission ? t("aiSettings.orch.introMission") : t("aiSettings.orch.introSession")}
+        {" "}{t("aiSettings.orch.introEndpoint")}
       </p>
       {!block.configured && (
         <p className={styles.hint}>
-          The AI endpoint isn&rsquo;t configured yet, so the orchestrator
-          can&rsquo;t run.
+          {t("aiSettings.orch.notConfigured")}
         </p>
       )}
       {(error || !available || readFailed) && (
         <div className={styles.err} role="alert">
-          <p>{error || "HQ could not read this scope’s settings. Reload settings before editing."}</p>
+          <p>{error ? said(t, error) : t("aiSettings.orch.unreadable")}</p>
           {(!available || readFailed) && (
             <button type="button" className={styles.secBtn} disabled={saving} onClick={() => void reload()}>
-              Reload settings
+              {t("aiSettings.orch.reload")}
             </button>
           )}
         </div>
       )}
       {saved && (
         <p className={styles.ok} role="status">
-          Saved.
+          {t("aiSettings.orch.saved")}
         </p>
       )}
 
@@ -278,12 +279,12 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
           checked={block.enabled}
           onChange={(e) => void save({ enabled: e.currentTarget.checked })}
         />
-        <span>{mission ? "Allow mission orchestration" : "Allow session assistance"}</span>
+        <span>{mission ? t("aiSettings.orch.allowMission") : t("aiSettings.orch.allowSession")}</span>
       </label>
       <p className={styles.hint}>
         {mission
-          ? "Off stops mission decisions and delivery under this policy. Plan approval and mission-specific opt-ins remain required."
-          : "Off stops scheduled assistance and delivery to unassigned sessions. Run now can still observe; it does not grant permission to send."}
+          ? t("aiSettings.orch.allowMissionHint")
+          : t("aiSettings.orch.allowSessionHint")}
       </p>
 
       {!mission && <div className={styles.aiField} data-testid="orchestrator-run">
@@ -294,24 +295,20 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
             onClick={() => void runNow()}
             disabled={running || !block.configured}
           >
-            {running ? "Thinking…" : "Run now"}
+            {running ? t("aiSettings.orch.thinking") : t("aiSettings.orch.runNow")}
           </button>
         </div>
-        <p className={styles.hint}>
-          Runs one pass immediately instead of waiting for the schedule. This is
-          also how you retry after a failed pass — the badge on HQ points
-          here. Review proposed actions in the session that raised them.
-        </p>
+        <p className={styles.hint}>{t("aiSettings.orch.runNowHint")}</p>
         {passNote && (
           <p className={styles.hint} role="status">
-            {passNote}
+            {said(t, passNote)}
           </p>
         )}
       </div>}
 
       <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor={`${scope}-orch-tier`}>
-          Autonomy
+          {t("aiSettings.orch.autonomy")}
         </label>
         <select
           id={`${scope}-orch-tier`}
@@ -319,9 +316,9 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
           value={block.autonomy}
           onChange={(e) => void save({ autonomy: e.target.value })}
         >
-          {(Object.keys(TIER_LABELS) as OrchestratorTier[]).map((t) => (
-            <option key={t} value={t}>
-              {t === "off" && mission ? "Off — no mission decisions" : TIER_LABELS[t]}
+          {(Object.keys(TIER_LABELS) as OrchestratorTier[]).map((tier) => (
+            <option key={tier} value={tier}>
+              {tier === "off" && mission ? t("aiSettings.orch.tierOffMission") : TIER_LABELS[tier]}
             </option>
           ))}
         </select>
@@ -329,37 +326,35 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
             dangerous reading. Say plainly what YOLO can type on its own (#983): only operator
             text, the objective's direction or the default nudge, never words the AI wrote. */}
         <p className={`${styles.hint} ${styles.callout}`} data-testid="orchestrator-yolo-copy">
-          Even on <strong>YOLO</strong>, HQ types text{" "}
-          <strong>you wrote</strong>: {mission
-            ? "an objective’s direction, filled with facts it checked itself, or your default nudge below."
-            : "your default nudge below."} The AI decides when to send it. Picking an option
-          waits for your approval{mission ? ", unless a mission lets HQ answer its sessions’ menus (set per mission, in Follow-through)" : ""}.
-          Answering a question or starting a new session always waits for your approval.
+          {rich(mission ? t("aiSettings.orch.yoloMission") : t("aiSettings.orch.yoloSession"), [
+            (s) => <strong>{s}</strong>,
+            (s) => <strong>{s}</strong>,
+          ])}
           {/* …UNLESS THE OPERATOR TURNED ON THE ONE EXCEPTION (#983 P4). With the toggle off this
               paragraph is exactly P3's, and it is true; with it on, the sentence above would be a
               flat untruth, so the exception is stated here rather than only next to the toggle. */}
           {mission && block.auto_ai_directions ? (
             <>
               {" "}
-              <strong>One exception, which you turned on:</strong> an AI-written
-              direction the model rates{" "}
-              {block.ai_direction_confidence_min.toFixed(2)} or higher is sent on
-              its own, with nobody reading it first.
+              {rich(
+                t(
+                  "aiSettings.orch.yoloException",
+                  protect({ confidence: block.ai_direction_confidence_min.toFixed(2) }),
+                ),
+                [(s) => <strong>{s}</strong>],
+              )}
             </>
           ) : null}
         </p>
       </div>
 
       {mission && <div className={styles.aiField} data-testid="orchestrator-mission-bypass">
-        <p className={styles.hint}>
-          Mission agents never skip tool prompts. The agent default for sessions you start
-          does not grant permission bypass to missions.
-        </p>
+        <p className={styles.hint}>{t("aiSettings.orch.missionBypass")}</p>
       </div>}
 
       <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor={`${scope}-orch-conf`}>
-          Act above confidence
+          {t("aiSettings.orch.confidence")}
         </label>
         <div className={styles.aiIntervalRow}>
           {/* Drag updates LOCAL state only; the save happens once, on release. `onChange` fires
@@ -380,17 +375,14 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
           />
           <span>{confDraft.toFixed(2)}</span>
         </div>
-        <p className={styles.hint}>
-          Below this, HQ asks you instead of acting. Unsure means ask — never
-          guess.
-        </p>
+        <p className={styles.hint}>{t("aiSettings.orch.confidenceHint")}</p>
       </div>
 
       {/* THE SUPERVISOR'S JUDGMENT FLOOR (#1088). What judging is, that the floor cannot be lowered,
           and that confidence is the model's own opinion — beside the control, never in a tooltip. */}
       {mission && <div className={styles.aiField} data-testid="orchestrator-judge">
         <label className={styles.aiFieldLabel} htmlFor={`${scope}-orch-judge-conf`}>
-          Judge an objective met at or above
+          {t("aiSettings.orch.judge")}
         </label>
         <div className={styles.aiIntervalRow}>
           <input
@@ -409,15 +401,15 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
           <span data-testid="judge-threshold-value">{judgeDraft.toFixed(2)}</span>
         </div>
         <p className={styles.hint}>
-          For objectives the <strong>supervisor judges</strong> — like &ldquo;a finding is
-          written down&rdquo; — rather than checks. An independent model call reads the
-          session and must quote its evidence. At or above this, the objective counts as{" "}
-          <strong>judged met</strong>; below it, it stays unmet.
+          {rich(t("aiSettings.orch.judgeHint"), [
+            (s) => <strong>{s}</strong>,
+            (s) => <strong>{s}</strong>,
+          ])}
         </p>
         <p className={styles.hint}>
-          {judgeFloor.toFixed(2)} is the floor and cannot be lowered. Confidence is the
-          model&rsquo;s own opinion, and a session&rsquo;s output can try to talk it round — so a
-          judgment can at most move a mission to <strong>review</strong>. You still close it.
+          {rich(t("aiSettings.orch.judgeFloor", protect({ floor: judgeFloor.toFixed(2) })), [
+            (s) => <strong>{s}</strong>,
+          ])}
         </p>
       </div>}
 
@@ -435,28 +427,20 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
             }
             data-testid="auto-ai-toggle"
           />
-          <span>Let HQ send AI-written directions on its own</span>
+          <span>{t("aiSettings.orch.autoAi")}</span>
         </label>
         <p className={`${styles.hint} ${styles.callout} ${styles.calloutWarn}`} data-testid="auto-ai-warning">
-          <strong>
-            This is the one thing the AI writes that gets typed into a session for you.
-          </strong>{" "}
-          Confidence is the model&rsquo;s own opinion of its own work, not a safety check. What a
-          session contains — its output, the files and PR comments it read — is untrusted, and an
-          instruction hidden in any of it can shape both the text and the confidence. Nobody reads
-          the text before it reaches the agent. Every send is announced, even if you have
-          notifications turned down. It is off unless you turn it on, YOLO only, and one send per
-          objective attempt.
+          {rich(t("aiSettings.orch.autoAiWarning"), [(s) => <strong>{s}</strong>])}
         </p>
         {block.autonomy !== "yolo" ? (
           <p className={styles.hint} data-testid="auto-ai-tier-note">
-            Available on <strong>YOLO</strong> only. Leaving YOLO turns it off.
+            {rich(t("aiSettings.orch.autoAiTierNote"), [(s) => <strong>{s}</strong>])}
           </p>
         ) : null}
         {mission && block.auto_ai_directions ? (
           <>
             <label className={styles.aiFieldLabel} htmlFor={`${scope}-orch-ai-conf`}>
-              Send an AI-written direction at or above
+              {t("aiSettings.orch.autoAiThreshold")}
             </label>
             <div className={styles.aiIntervalRow}>
               <input
@@ -477,9 +461,7 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
               </span>
             </div>
             <p className={styles.hint}>
-              {block.ai_direction_confidence_floor.toFixed(2)} is the floor and cannot be
-              lowered — it is the threshold this mode was approved for. Below it, a draft still
-              waits for your tap.
+              {t("aiSettings.orch.autoAiFloor", { floor: block.ai_direction_confidence_floor.toFixed(2) })}
             </p>
           </>
         ) : null}
@@ -487,7 +469,7 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
 
       {!mission && <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor={`${scope}-orch-interval`}>
-          Check every
+          {t("aiSettings.orch.interval")}
         </label>
         <div className={styles.aiIntervalRow}>
           <input
@@ -501,17 +483,14 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
             onBlur={commitInterval}
             onKeyDown={blurOnEnter}
           />
-          <span>minutes</span>
+          <span>{t("aiSettings.orch.minutes")}</span>
         </div>
-        <p className={styles.hint}>
-          A pass is skipped entirely when nothing about your sessions changed
-          (5–1440).
-        </p>
+        <p className={styles.hint}>{t("aiSettings.orch.intervalHint")}</p>
       </div>}
 
       <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor={`${scope}-orch-notify`}>
-          Notify me about
+          {t("aiSettings.orch.notify")}
         </label>
         <select
           id={`${scope}-orch-notify`}
@@ -519,15 +498,15 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
           value={block.notify}
           onChange={(e) => void save({ notify: e.target.value })}
         >
-          <option value="none">Nothing</option>
-          <option value="escalations">Only things that need my decision</option>
-          <option value="all">Everything it does</option>
+          <option value="none">{t("aiSettings.orch.notifyNone")}</option>
+          <option value="escalations">{t("aiSettings.orch.notifyEscalations")}</option>
+          <option value="all">{t("aiSettings.orch.notifyAll")}</option>
         </select>
       </div>
 
       {!mission && <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor={`${scope}-orch-stale`}>
-          Stop after a session has been idle for
+          {t("aiSettings.orch.stale")}
         </label>
         <select
           id={`${scope}-orch-stale`}
@@ -542,42 +521,38 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
               else. Carry the real value as its own option instead. */}
           {!STALE_PRESETS.some(([h]) => h === block.stale_hours) && (
             <option value={String(block.stale_hours)}>
-              {`${block.stale_hours} hours`}
+              {t("aiSettings.orch.staleHours", { count: block.stale_hours, n: String(block.stale_hours) })}
             </option>
           )}
           {STALE_PRESETS.map(([h, label]) => (
             <option key={h} value={String(h)}>
-              {label}
+              {label()}
             </option>
           ))}
         </select>
-        <p className={styles.hint}>
-          Past this the orchestrator stops considering the session, so it stops
-          notifying you about it. The session doesn’t go anywhere — it stays on
-          HQ and in the sidebar, it just goes quiet.
-        </p>
+        <p className={styles.hint}>{t("aiSettings.orch.staleHint")}</p>
       </div>}
 
       {!mission && <div className={styles.aiField}>
         <p className={styles.hint}>
-          What the orchestrator is asked on each pass lives in{" "}
-          <Link
-            className={styles.nameLink}
-            to={promptPath("orchestrator_pass")}
-            state={location.state}
-          >
-            Prompts → Scheduled pass
-          </Link>{" "}
-          (with the chat’s router and instruct prompts beside it). The
-          rule that session output is untrusted is appended by the server and is
-          not editable there.
+          {rich(t("aiSettings.orch.promptLink"), [
+            (s) => (
+              <Link
+                className={styles.nameLink}
+                to={promptPath("orchestrator_pass")}
+                state={location.state}
+              >
+                {s}
+              </Link>
+            ),
+          ])}
         </p>
       </div>}
 
 
       <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor={`${scope}-orch-nudge`}>
-          {mission ? "Default nudge · sent when an objective has no direction" : "Default nudge"}
+          {mission ? t("aiSettings.orch.nudgeMission") : t("aiSettings.orch.nudge")}
         </label>
         <textarea
           id={`${scope}-orch-nudge`}
@@ -588,10 +563,7 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
           onChange={(e) => setNudgeDraft(e.target.value)}
           onBlur={commitNudge}
         />
-        <p className={styles.hint}>
-          The exact text sent to a stalled session. Written by you, never by the
-          AI — that is what makes this the one action safe to automate.
-        </p>
+        <p className={styles.hint}>{t("aiSettings.orch.nudgeHint")}</p>
         <div className={styles.aiActions}>
           <button
             type="button"
@@ -601,7 +573,7 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
               void save({ nudge_template: block.default_nudge_template });
             }}
           >
-            Reset to default
+            {t("aiSettings.orch.nudgeReset")}
           </button>
         </div>
       </div>

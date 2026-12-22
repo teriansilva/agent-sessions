@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { t } from "./i18n/runtime";
 
 /** What the Settings LED says about the SAVED AI connection (#956).
  *
@@ -88,11 +89,12 @@ export const ENDPOINT_LED_CLASS: Record<EndpointLed, string> = {
   down: "down",
 };
 
+/** Read at use, so it is in the UI language of the moment. */
 export const ENDPOINT_LED_LABEL: Record<EndpointLed, string> = {
-  unset: "Not set up",
-  up: "Connected",
-  degraded: "Not verified",
-  down: "Check failed",
+  get unset() { return t("aiEndpoint.status.unset"); },
+  get up() { return t("aiEndpoint.status.up"); },
+  get degraded() { return t("aiEndpoint.status.degraded"); },
+  get down() { return t("aiEndpoint.status.down"); },
 };
 
 /** Test seam: the store is module state and would otherwise leak between tests. */

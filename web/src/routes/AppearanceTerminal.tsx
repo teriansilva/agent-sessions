@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { onRadioGroupKeyDown, rovingTabIndex } from "../lib/radioArrows";
 import { isFontAvailable } from "../theme/fontAvailable";
 import {
@@ -22,11 +24,30 @@ import { useTheme } from "../theme/themeStore";
 import a from "./Appearance.module.css";
 import styles from "./Settings.module.css";
 
+/** What a scheme card paints: a few lines of CLI output, the same in every language (it is what an
+ *  agent prints, not the app's copy). */
+const SAMPLE = {
+  cwd: "~/app",
+  branch: "main",
+  command: "$ npm test",
+  passed: "214 passed",
+  time: "(3.1 s)",
+  failed: "1 failed",
+  warn: "warn",
+  file: "x.ts",
+  ref: "#42",
+} as const;
+
+/** The characters that separate one mono face from another (zero vs capital O, one vs lowercase L
+ *  vs capital I): a glyph specimen, never translated. */
+const SPECIMEN = "0O1lI {} 8B5S";
+
 /** Settings → Appearance → Terminal sessions (#1494). Everything about how the terminal looks —
  *  every CLI agent and the plain shell share ONE terminal, so these are single choices, saved
  *  per device. The font and size controls moved here unchanged from the old Appearance page;
  *  their invariants (docs/invariants/terminal-text-size.md, #866) are untouched. */
 export function AppearanceTerminal() {
+  const t = useT();
   const { theme } = useTheme();
   const { scheme, setScheme } = useTermScheme();
   const { size: termFontSize, setSize: setTermFontSize } = useTermSize();
@@ -51,7 +72,7 @@ export function AppearanceTerminal() {
   const [fontDraft, setFontDraft] = useState(
     activePreset ? "" : termFontFamily,
   );
-  const [fontDraftError, setFontDraftError] = useState("");
+  const [fontDraftError, setFontDraftError] = useState<Said>("");
   const [customOpen, setCustomOpen] = useState(!activePreset);
   // …and RECONCILE when the family changes from outside this component, which is not an edge
   // case: <ConfigProvider> renders children before /api/config resolves, so on a device with no
@@ -120,8 +141,8 @@ export function AppearanceTerminal() {
     if (norm !== raw && raw !== DEFAULT_TERM_FONT_FAMILY) {
       setFontDraftError(
         raw.length > TERM_FONT_FAMILY_MAX_LEN
-          ? `Too long — ${TERM_FONT_FAMILY_MAX_LEN} characters max.`
-          : "Not a usable font stack. Check for an unclosed quote, an empty name between commas, or a character other than letters, digits, spaces, commas, hyphens, dots and quotes.",
+          ? keep("appearance.font.tooLong", { max: String(TERM_FONT_FAMILY_MAX_LEN) })
+          : keep("appearance.font.unusable"),
       );
       return;
     }
@@ -133,20 +154,13 @@ export function AppearanceTerminal() {
 
   return (
     <section className={styles.section} aria-labelledby="terminal-appearance-h">
-      <h2 id="terminal-appearance-h">Terminal sessions</h2>
-      <p className={styles.hint}>
-        The look of every terminal. Every CLI agent and the plain shell share one terminal, so
-        each of these is one choice, saved per device.
-      </p>
+      <h2 id="terminal-appearance-h">{t("appearance.terminal.title")}</h2>
+      <p className={styles.hint}>{t("appearance.terminal.hint")}</p>
 
       <h3 className={styles.subhead} id="termscheme-h">
-        Colour scheme
+        {t("appearance.terminal.scheme")}
       </h3>
-      <p className={styles.hint}>
-        The ground, the text and the 16 ANSI colours agents paint with. &ldquo;Follows mode&rdquo;
-        schemes switch between their dark and light variants with Interface &rarr; Mode. The
-        cursor always takes your accent.
-      </p>
+      <p className={styles.hint}>{t("appearance.terminal.schemeHint")}</p>
       <div
         className={a.schemes}
         role="radiogroup"
@@ -155,9 +169,9 @@ export function AppearanceTerminal() {
       >
         {TERM_SCHEMES.map((sch, i) => {
           // Each card shows the variant the terminal would paint RIGHT NOW (the resolved mode).
-          const t = resolveTermScheme(sch.id, theme);
+          const colors = resolveTermScheme(sch.id, theme);
           const on = scheme === sch.id;
-          const low = lowContrast(t);
+          const low = lowContrast(colors);
           return (
             <button
               key={sch.id}
@@ -171,37 +185,39 @@ export function AppearanceTerminal() {
             >
               <span
                 className={a.schemeSample}
-                style={{ background: t.background, color: t.foreground }}
+                style={{ background: colors.background, color: colors.foreground }}
                 aria-hidden="true"
               >
                 <span>
-                  <span style={{ color: t.ansi.green }}>~/app</span>{" "}
-                  <span style={{ color: t.ansi.blue }}>main</span> $ npm test
+                  <span style={{ color: colors.ansi.green }}>{SAMPLE.cwd}</span>{" "}
+                  <span style={{ color: colors.ansi.blue }}>{SAMPLE.branch}</span> {SAMPLE.command}
                 </span>
                 <span>
-                  <span style={{ color: t.ansi.brightGreen }}>&#10003;</span> 214 passed{" "}
-                  <span style={{ color: t.ansi.brightBlack }}>(3.1 s)</span>
+                  <span style={{ color: colors.ansi.brightGreen }}>&#10003;</span> {SAMPLE.passed}{" "}
+                  <span style={{ color: colors.ansi.brightBlack }}>{SAMPLE.time}</span>
                 </span>
                 <span>
-                  <span style={{ color: t.ansi.red }}>&#10007;</span> 1 failed{" "}
-                  <span style={{ color: t.ansi.yellow }}>warn</span>{" "}
-                  <span style={{ color: t.ansi.magenta }}>x.ts</span>{" "}
-                  <span style={{ color: t.ansi.cyan }}>#42</span>
+                  <span style={{ color: colors.ansi.red }}>&#10007;</span> {SAMPLE.failed}{" "}
+                  <span style={{ color: colors.ansi.yellow }}>{SAMPLE.warn}</span>{" "}
+                  <span style={{ color: colors.ansi.magenta }}>{SAMPLE.file}</span>{" "}
+                  <span style={{ color: colors.ansi.cyan }}>{SAMPLE.ref}</span>
                 </span>
               </span>
               <span className={a.ansiStrip} aria-hidden="true">
-                {Object.values(t.ansi).map((c, i) => (
+                {Object.values(colors.ansi).map((c, i) => (
                   <i key={i} style={{ background: c }} />
                 ))}
               </span>
               <span className={a.schemeLabel}>
                 <span className={a.radio} aria-hidden="true" />
                 <span className={a.schemeName}>{sch.label}</span>
-                <span className={a.tag}>{sch.light ? "Follows mode" : "Dark only"}</span>
+                <span className={a.tag}>
+                  {sch.light ? t("appearance.followsMode") : t("appearance.terminal.darkOnly")}
+                </span>
               </span>
               {low && (
                 <span className={a.schemeNote} id={`termscheme-low-${sch.id}`}>
-                  Some colours low contrast
+                  {t("appearance.terminal.lowContrast")}
                 </span>
               )}
             </button>
@@ -210,13 +226,9 @@ export function AppearanceTerminal() {
       </div>
 
       <h3 className={styles.subhead} id="termfont-h">
-        Terminal font
+        {t("appearance.terminal.font")}
       </h3>
-      <p className={styles.hint}>
-        The face every agent renders in — every agent and the plain shell share one
-        terminal, so this is one choice, not one per engine. Faces this device doesn&rsquo;t have are greyed
-        out rather than quietly falling back. Saved per device, like the size below.
-      </p>
+      <p className={styles.hint}>{t("appearance.terminal.fontHint")}</p>
       <div
         className={styles.fonts}
         role="radiogroup"
@@ -250,10 +262,10 @@ export function AppearanceTerminal() {
                 style={{ fontFamily: f.stack }}
                 aria-hidden="true"
               >
-                0O1lI {"{}"} 8B5S
+                {SPECIMEN}
               </span>
               <span className={styles.fontNote}>
-                {available ? f.note : "Not on this device"}
+                {available ? f.note : t("appearance.terminal.notOnDevice")}
               </span>
             </button>
           );
@@ -272,15 +284,15 @@ export function AppearanceTerminal() {
             setFontDraft((d) => d || termFontFamily);
           }}
         >
-          <span className={styles.fontName}>Custom&hellip;</span>
+          <span className={styles.fontName}>{t("appearance.terminal.custom")}</span>
           <span
             className={styles.fontSpecimen}
             style={{ fontFamily: termFontFamily }}
             aria-hidden="true"
           >
-            0O1lI {"{}"} 8B5S
+            {SPECIMEN}
           </span>
-          <span className={styles.fontNote}>Type a CSS stack</span>
+          <span className={styles.fontNote}>{t("appearance.terminal.customNote")}</span>
         </button>
       </div>
       {customOpen && (
@@ -298,7 +310,7 @@ export function AppearanceTerminal() {
                   ? `${styles.fontCustomInput} ${styles.invalid}`
                   : styles.fontCustomInput
               }
-              aria-label="Custom font stack"
+              aria-label={t("appearance.terminal.customLabel")}
               aria-invalid={fontDraftError ? true : undefined}
               aria-describedby={
                 fontDraftError ? "termfont-err" : undefined
@@ -321,22 +333,16 @@ export function AppearanceTerminal() {
           </div>
           {fontDraftError && (
             <p className={styles.fontCustomError} id="termfont-err" role="alert">
-              {fontDraftError}
+              {said(t, fontDraftError)}
             </p>
           )}
         </>
       )}
 
       <h3 className={styles.subhead} id="termsize-h">
-        Terminal text size
+        {t("appearance.terminal.size")}
       </h3>
-      <p className={styles.hint}>
-        Sets how many columns the agent sees. Smaller text means a wider
-        terminal, which is what a column-laid-out TUI like opencode
-        needs — on a phone the shipped 13&nbsp;px leaves it only about
-        50 columns. Saved per device, so a phone and a desktop can
-        differ.
-      </p>
+      <p className={styles.hint}>{t("appearance.terminal.sizeHint")}</p>
       <div className={styles.termSize}>
         <div
           className={styles.termSizeStepper}
@@ -346,24 +352,24 @@ export function AppearanceTerminal() {
           <button
             type="button"
             className={styles.termSizeStep}
-            aria-label="Smaller terminal text"
+            aria-label={t("appearance.terminal.smaller")}
             disabled={termFontSize <= TERM_FONT_SIZE_MIN}
             onClick={() =>
               setTermFontSize(stepTermFontSize(termFontSize, -1))
             }
           >
-            &minus;
+            {"\u2212"}
           </button>
           {/* aria-live so the value is announced on each step — the buttons keep focus,
               so without it a screen-reader user gets no feedback that anything changed. */}
           <output
             className={styles.termSizeValue}
             aria-live="polite"
-          >{`${termFontSize} px`}</output>
+          >{t("appearance.sizeValue", { size: termFontSize })}</output>
           <button
             type="button"
             className={styles.termSizeStep}
-            aria-label="Bigger terminal text"
+            aria-label={t("appearance.terminal.bigger")}
             disabled={termFontSize >= TERM_FONT_SIZE_MAX}
             onClick={() =>
               setTermFontSize(stepTermFontSize(termFontSize, 1))
@@ -378,7 +384,7 @@ export function AppearanceTerminal() {
           disabled={termFontSize === DEFAULT_TERM_FONT_SIZE}
           onClick={() => setTermFontSize(DEFAULT_TERM_FONT_SIZE)}
         >
-          {`Reset to ${DEFAULT_TERM_FONT_SIZE} px`}
+          {t("appearance.resetSize", { size: DEFAULT_TERM_FONT_SIZE })}
         </button>
         {/* A sample at the chosen size AND the chosen face, NOT a column count:
             Settings can be routed with no terminal mounted, so any number here would

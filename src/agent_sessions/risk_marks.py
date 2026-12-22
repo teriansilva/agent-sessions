@@ -12,6 +12,7 @@ the same ``classify`` on the same command, so a card and its tool row can never 
 
 from __future__ import annotations
 
+import functools
 import os
 import shlex
 
@@ -172,8 +173,42 @@ def _program(seg: list[str]) -> tuple[str, list[str]]:
     return os.path.basename(words[0]), words[1:]
 
 
+#: Distinct (command, cwd, home) answers kept by `classify` (#2821 follow-up), and the longest
+#: command kept (in characters, argv words joined). The command text alone is then about 8 MB
+#: (an estimate: Python object overhead, cwd and home add to it). A longer command is classified
+#: on every call, as before.
+CACHE_SIZE = 4096
+CACHE_MAX_CHARS = 2048
+
+
 def classify(command, cwd: str | None = None) -> dict:
-    """``{level: risky|none|unknown, reasons: [...]}`` for one command (string or argv)."""
+    """``{level: risky|none|unknown, reasons: [...]}`` for one command (string or argv).
+
+    Remembered (#2821 follow-up): a snapshot read classifies every shown call again, and the
+    pane re-reads its snapshot every few seconds, so a long session re-tokenized the same few
+    hundred commands on every read (two thirds of a snapshot's CPU). The answer depends only on
+    the command, ``cwd`` and the home ``~`` expands to, which together are the key; each caller
+    gets its own copy, so mutating an answer never changes another's."""
+    if isinstance(command, str):
+        key = command
+    elif isinstance(command, list) and all(isinstance(w, str) for w in command):
+        key = tuple(command)
+    else:
+        return _classify(command, cwd)
+    size = sum(map(len, key)) if isinstance(key, tuple) else len(key)
+    if size > CACHE_MAX_CHARS:
+        return _classify(command, cwd)
+    level, reasons = _remembered(key, cwd, os.path.expanduser("~"))
+    return {"level": level, "reasons": list(reasons)}
+
+
+@functools.lru_cache(maxsize=CACHE_SIZE)
+def _remembered(key, cwd: str | None, _home: str) -> tuple[str, tuple[str, ...]]:
+    out = _classify(list(key) if isinstance(key, tuple) else key, cwd)
+    return out["level"], tuple(out["reasons"])
+
+
+def _classify(command, cwd: str | None) -> dict:
     tokens = command_words(command)
     if tokens is None:
         return unknown()

@@ -38,13 +38,12 @@
     "components/playbooks": 3,
     "components/pulse": 25,
     "components/rooms": 6,
-    "components/settings": 1,
     "components/share": 17,
     "components/shares": 1,
     "components/templates": 9,
     "components/variables": 1,
     "lib": 16,
-    "routes": 58,
+    "routes": 44,
     "share": 6
   }
 }

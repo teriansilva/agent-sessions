@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useConfigRefresh } from "../app/config";
 import { api, ApiError } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import type { PromptEntry } from "../types/api";
 import { settingsPath } from "./settingsTabs";
 import styles from "./Settings.module.css";
@@ -9,7 +12,7 @@ import styles from "./Settings.module.css";
 /** The hash that deep-links one row: /settings/ai-review#prompt-session_recap. */
 const HASH_PREFIX = "#prompt-";
 
-type RowState = { draft: string; error: string | null; saving: boolean };
+type RowState = { draft: string; error: Said | null; saving: boolean };
 
 /** Prompt catalog (#824) — every system prompt this app sends, editable in one place.
  *
@@ -23,9 +26,10 @@ type RowState = { draft: string; error: string | null; saving: boolean };
  *  immediately — one tap to get the shipped prompt back, the same as the AI-review reset it
  *  replaces. A failed save keeps the draft, so a network blip never eats an edit. */
 export function PromptsSettings() {
+  const t = useT();
   const refreshConfig = useConfigRefresh();
   const [rows, setRows] = useState<PromptEntry[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [state, setState] = useState<Record<string, RowState>>({});
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -46,7 +50,7 @@ export function PromptsSettings() {
       })
       .catch((e) => {
         setRows(null);
-        setLoadError(e instanceof ApiError ? e.message : "Could not load prompts.");
+        setLoadError(e instanceof ApiError ? e.message : keep("aiSettings.prompts.loadFailed"));
       });
   }, []);
 
@@ -115,38 +119,34 @@ export function PromptsSettings() {
           e instanceof ApiError
             ? e.message
             : action === "reset"
-              ? "Reset failed — the prompt is unchanged."
-              : "Save failed — the server did not respond. Your edit is still here.",
+              ? keep("aiSettings.prompts.resetFailed")
+              : keep("aiSettings.prompts.saveFailed"),
       });
     }
   }
 
   return (
     <section className={styles.section} aria-labelledby="ai-prompts-h">
-      <h2 id="ai-prompts-h">Prompts</h2>
+      <h2 id="ai-prompts-h">{t("aiSettings.prompts.title")}</h2>
       <p className={styles.hint}>
-        Every system prompt this app sends to your AI endpoint, in one place. Editing one
-        changes <em>what</em> the model is asked for — never <em>where</em> the request goes.
+        {rich(t("aiSettings.prompts.intro"), [(s) => <em>{s}</em>, (s) => <em>{s}</em>])}
       </p>
       <p className={styles.promptNote}>
-        Each prompt must keep returning the JSON shape shown above its editor. If a reply stops
-        matching, that feature falls back to its no-answer state — nothing breaks, and{" "}
-        <strong>Reset to default</strong> puts the shipped prompt back.
+        {rich(t("aiSettings.prompts.contractNote"), [(s) => <strong>{s}</strong>])}
       </p>
 
       {loadError !== null ? (
         <div className={styles.promptError} role="alert">
-          <b>Could not load prompts.</b> The app is running and your prompts are unchanged —
-          only this list failed to load.
+          {rich(t("aiSettings.prompts.loadError"), [(s) => <b>{s}</b>])}
           <div className={styles.aiActions}>
             <button type="button" className={styles.secBtnGhost} onClick={() => load()}>
-              Retry
+              {t("aiSettings.prompts.retry")}
             </button>
           </div>
         </div>
       ) : rows === null ? (
         <p className={styles.hint} aria-busy="true">
-          Loading prompts…
+          {t("aiSettings.prompts.loading")}
         </p>
       ) : (
         rows.map((p, i) => {
@@ -183,10 +183,10 @@ export function PromptsSettings() {
                     <span className={styles.promptTitle}>{p.label}</span>
                     <span className={styles.promptDesc}>{p.description}</span>
                   </span>
-                  {!p.is_default && <span className={styles.promptBadge}>Edited</span>}
+                  {!p.is_default && <span className={styles.promptBadge}>{t("aiSettings.prompts.badgeEdited")}</span>}
                   {p.guarded && (
                     <span className={`${styles.promptBadge} ${styles.promptBadgeGuard}`}>
-                      Guarded
+                      {t("aiSettings.prompts.badgeGuarded")}
                     </span>
                   )}
                 </button>
@@ -194,19 +194,24 @@ export function PromptsSettings() {
                 {expanded && p.read_only ? (
                   <div id={`prompt-body-${p.id}`} data-testid="prompt-read-only">
                     <p className={styles.promptLockLabel}>
-                      This personality is edited in{" "}
-                      <Link to={settingsPath("ai-hq", "hq-contact")}>Settings → HQ → Contacts</Link>
+                      {rich(t("aiSettings.prompts.personalityLink"), [
+                        (s) => <Link to={settingsPath("ai-hq", "hq-contact")}>{s}</Link>,
+                      ])}
                     </p>
                     <p className={styles.promptLocked}>{p.value}</p>
                   </div>
                 ) : null}
                 {expanded && !p.read_only && (
                   <div id={`prompt-body-${p.id}`}>
-                    <p className={styles.promptContract}>must return {p.contract}</p>
+                    <p className={styles.promptContract}>{t("aiSettings.prompts.mustReturn", { contract: p.contract })}</p>
                     <label className={styles.aiFieldLabel} htmlFor={`prompt-ta-${p.id}`}>
-                      Prompt
+                      {t("aiSettings.prompts.field")}
                       <span className={styles.promptState}>
-                        {dirty ? "Unsaved" : p.is_default ? "Default" : "Edited"}
+                        {dirty
+                          ? t("aiSettings.prompts.stateUnsaved")
+                          : p.is_default
+                            ? t("aiSettings.prompts.stateDefault")
+                            : t("aiSettings.prompts.stateEdited")}
                       </span>
                     </label>
                     <textarea
@@ -214,26 +219,25 @@ export function PromptsSettings() {
                       className={`${styles.aiInput} ${styles.aiPrompt} ${
                         over > 0 ? styles.promptOver : ""
                       }`}
-                      aria-label={`${p.label} prompt`}
+                      aria-label={t("aiSettings.prompts.textareaLabel", { label: p.label })}
                       aria-invalid={over > 0}
                       value={st.draft}
                       onChange={(e) => patch(p.id, { draft: e.target.value, error: null })}
                     />
                     {p.guard_suffix && (
                       <>
-                        <p className={styles.promptLockLabel}>Always appended — not editable</p>
+                        <p className={styles.promptLockLabel}>{t("aiSettings.prompts.guardLabel")}</p>
                         <p className={styles.promptLocked}>{p.guard_suffix}</p>
                       </>
                     )}
                     {over > 0 && (
                       <p className={styles.promptInlineError}>
-                        Too long by {over} character{over === 1 ? "" : "s"}. Trim it, or press
-                        Reset to default.
+                        {t("aiSettings.prompts.tooLong", { count: over, n: String(over) })}
                       </p>
                     )}
                     {st.error && (
                       <p className={styles.promptInlineError} role="alert">
-                        {st.error}
+                        {said(t, st.error)}
                       </p>
                     )}
                     <div className={styles.aiActions}>
@@ -243,7 +247,7 @@ export function PromptsSettings() {
                         disabled={!dirty || over > 0 || st.saving}
                         onClick={() => void commit(p, "save")}
                       >
-                        Save
+                        {t("aiSettings.prompts.save")}
                       </button>
                       <button
                         type="button"
@@ -251,7 +255,7 @@ export function PromptsSettings() {
                         disabled={p.is_default || st.saving}
                         onClick={() => void commit(p, "reset")}
                       >
-                        Reset to default
+                        {t("aiSettings.prompts.reset")}
                       </button>
                       <span
                         className={`${styles.promptCount} ${over > 0 ? styles.promptOverText : ""}`}

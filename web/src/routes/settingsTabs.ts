@@ -7,58 +7,63 @@
  *  one-line change. Lives outside Settings.tsx so non-component exports don't break fast refresh
  *  (and so e2e specs can import it without pulling in React). */
 
+// Not `runtime`: e2e specs import this module outside Vite (see `translate.ts`).
+import { tOr } from "../lib/i18n/translate";
 import { PROJECTS_FOLDERS_PATH, PROJECTS_PATH } from "../lib/routes";
+import english from "../locales/en/settings.json" with { type: "json" };
+
+const tr = (id: string): string => tOr(english, id);
 
 export const SETTINGS_PATH = "/settings";
 
 export const SETTINGS_GROUPS = [
-  { id: "general", label: "General" },
-  { id: "appearance", label: "Appearance" },
-  { id: "ai", label: "AI" },
-  { id: "agents", label: "Agents" },
-  { id: "system", label: "System" },
-  { id: "about", label: "About" },
+  { id: "general", get label() { return tr("settings.tabs.group.general"); } },
+  { id: "appearance", get label() { return tr("settings.tabs.group.appearance"); } },
+  { id: "ai", get label() { return tr("settings.tabs.group.ai"); } },
+  { id: "agents", get label() { return tr("settings.tabs.group.agents"); } },
+  { id: "system", get label() { return tr("settings.tabs.group.system"); } },
+  { id: "about", get label() { return tr("settings.tabs.group.about"); } },
 ] as const;
 
 export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number]["id"];
 
 export const SETTINGS_SECTIONS = [
   // The operator's avatar (#1931): shown beside their messages and to API-link visitors.
-  { id: "profile", label: "Profile", group: "general" },
+  { id: "profile", get label() { return tr("settings.tabs.section.profile"); }, group: "general" },
   // The product's own name, logo, colours and links (#2551 W2): white-label edition only.
-  { id: "brand", label: "Brand", group: "general" },
-  { id: "session-defaults", label: "Session defaults", group: "general" },
+  { id: "brand", get label() { return tr("settings.tabs.section.brand"); }, group: "general" },
+  { id: "session-defaults", get label() { return tr("settings.tabs.section.sessionDefaults"); }, group: "general" },
   // APPEARANCE (#1494): split by WHAT is being styled. Interface keeps the `appearance` id so
   // every existing `/settings/appearance` link (Opening links, bookmarks) still lands on it.
-  { id: "appearance", label: "Interface", group: "appearance" },
-  { id: "terminal-appearance", label: "Terminal sessions", group: "appearance" },
-  { id: "api-appearance", label: "API sessions", group: "appearance" },
-  { id: "ai-endpoint", label: "Endpoint & model", group: "ai" },
-  { id: "ai-session-review", label: "Session review", group: "ai" },
-  { id: "ai-auto-sort", label: "Auto-sort", group: "ai" },
+  { id: "appearance", get label() { return tr("settings.tabs.section.appearance"); }, group: "appearance" },
+  { id: "terminal-appearance", get label() { return tr("settings.tabs.section.terminalAppearance"); }, group: "appearance" },
+  { id: "api-appearance", get label() { return tr("settings.tabs.section.apiAppearance"); }, group: "appearance" },
+  { id: "ai-endpoint", get label() { return tr("settings.tabs.section.aiEndpoint"); }, group: "ai" },
+  { id: "ai-session-review", get label() { return tr("settings.tabs.section.aiSessionReview"); }, group: "ai" },
+  { id: "ai-auto-sort", get label() { return tr("settings.tabs.section.aiAutoSort"); }, group: "ai" },
   // Session clusters (#1997): HQ groups each project's sessions by topic.
-  { id: "ai-clusters", label: "Session clusters", group: "ai" },
+  { id: "ai-clusters", get label() { return tr("settings.tabs.section.aiClusters"); }, group: "ai" },
   // One HQ home (#2037): its conversations, missions, calls and connected services.
-  { id: "ai-hq", label: "HQ", group: "ai" },
-  { id: "ai-prompts", label: "Prompts", group: "ai" },
-  { id: "ai-activity", label: "Activity", group: "ai" },
+  { id: "ai-hq", get label() { return tr("settings.tabs.section.aiHq"); }, group: "ai" },
+  { id: "ai-prompts", get label() { return tr("settings.tabs.section.aiPrompts"); }, group: "ai" },
+  { id: "ai-activity", get label() { return tr("settings.tabs.section.aiActivity"); }, group: "ai" },
   // AGENTS (#853 P4, #1128): the roster keeps the `/settings/agents` URL it had as "Agents &
   // usage"; each agent's own page is `/settings/agents/<id>` (`agentPath`), not a registry entry.
-  { id: "agents", label: "All agents", group: "agents" },
-  { id: "agents-defaults", label: "Defaults", group: "agents" },
-  { id: "security", label: "Security", group: "system" },
+  { id: "agents", get label() { return tr("settings.tabs.section.agents"); }, group: "agents" },
+  { id: "agents-defaults", get label() { return tr("settings.tabs.section.agentsDefaults"); }, group: "agents" },
+  { id: "security", get label() { return tr("settings.tabs.section.security"); }, group: "system" },
   // Public share links (#1404 P4): list and revoke every live link.
-  { id: "sharing", label: "Sharing", group: "system" },
+  { id: "sharing", get label() { return tr("settings.tabs.section.sharing"); }, group: "system" },
   // Federation (#1246 P2): pair with another BattleLab, list, rename and revoke peers.
-  { id: "peers", label: "Peers", group: "system" },
+  { id: "peers", get label() { return tr("settings.tabs.section.peers"); }, group: "system" },
   // Artifacts (#1932): the global switch, the limits and the store's usage.
-  { id: "artifacts", label: "Artifacts", group: "system" },
-  { id: "updates", label: "Updates", group: "system" },
-  { id: "analytics", label: "Usage analytics", group: "system" },
-  { id: "system", label: "Host", group: "system" },
-  { id: "resources", label: "Resources", group: "system" },
-  { id: "maintenance", label: "Maintenance", group: "system" },
-  { id: "about", label: "About", group: "about" },
+  { id: "artifacts", get label() { return tr("settings.tabs.section.artifacts"); }, group: "system" },
+  { id: "updates", get label() { return tr("settings.tabs.section.updates"); }, group: "system" },
+  { id: "analytics", get label() { return tr("settings.tabs.section.analytics"); }, group: "system" },
+  { id: "system", get label() { return tr("settings.tabs.section.system"); }, group: "system" },
+  { id: "resources", get label() { return tr("settings.tabs.section.resources"); }, group: "system" },
+  { id: "maintenance", get label() { return tr("settings.tabs.section.maintenance"); }, group: "system" },
+  { id: "about", get label() { return tr("settings.tabs.section.about"); }, group: "about" },
 ] as const satisfies readonly {
   id: string;
   label: string;

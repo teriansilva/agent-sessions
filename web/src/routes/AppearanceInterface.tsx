@@ -3,6 +3,9 @@ import { Link, useLocation } from "react-router-dom";
 import { OpeningLinksSetting } from "../components/links/OpeningLinksSetting";
 import { LanguageSetting } from "../components/settings/LanguageSetting";
 import { SubagentModeSetting } from "../components/sidebar/SubagentModeSetting";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { onRadioGroupKeyDown, rovingTabIndex } from "../lib/radioArrows";
 import {
   accentPresetFor,
@@ -22,33 +25,47 @@ import a from "./Appearance.module.css";
 import styles from "./Settings.module.css";
 import { settingsPath } from "./settingsTabs";
 
-const MODES: { id: ThemeChoice; label: string; description: string }[] = [
-  { id: "dark", label: "Dark", description: "Near-black tactical HUD" },
-  { id: "light", label: "Light", description: "Paper-grey daylight" },
+/** `label` and `description` are kept messages, rendered with the page's `t`. */
+const MODES: { id: ThemeChoice; label: Said; description: Said }[] = [
+  { id: "dark", label: keep("appearance.interface.mode.dark"), description: keep("appearance.interface.mode.darkDesc") },
+  { id: "light", label: keep("appearance.interface.mode.light"), description: keep("appearance.interface.mode.lightDesc") },
   {
     id: "system",
-    label: "Match device",
-    description: "Follows your OS, switches live",
+    label: keep("appearance.interface.matchDevice"),
+    description: keep("appearance.interface.mode.systemDesc"),
   },
 ];
 
 /** The motion choices (#1531, docs/design.md v2 §8). `system` follows the device's
- *  prefers-reduced-motion (Reduced when it asks, else Full). */
-const MOTIONS: { value: MotionChoice; label: string; description: string }[] = [
-  { value: "system", label: "Match device", description: "Follows your device's reduce-motion setting." },
+ *  prefers-reduced-motion (Reduced when it asks, else Full). `label` and `description` are
+ *  kept messages. */
+const MOTIONS: { value: MotionChoice; label: Said; description: Said }[] = [
+  {
+    value: "system",
+    label: keep("appearance.interface.matchDevice"),
+    description: keep("appearance.interface.motion.systemDesc"),
+  },
   {
     value: "full",
-    label: "Full",
-    description: "Ambient scanlines and pulses, boot sequence, arrivals, streaming and transitions.",
+    label: keep("appearance.interface.motion.full"),
+    description: keep("appearance.interface.motion.fullDesc"),
   },
   {
     value: "reduced",
-    label: "Reduced",
-    description: "Short fades on state changes only. No loops, no boot, no video; LEDs hold steady.",
+    label: keep("appearance.interface.motion.reduced"),
+    description: keep("appearance.interface.motion.reducedDesc"),
   },
-  { value: "off", label: "Off", description: "Nothing moves. The look stays complete." },
+  {
+    value: "off",
+    label: keep("appearance.interface.motion.off"),
+    description: keep("appearance.interface.motion.offDesc"),
+  },
 ];
-const MODE_WORD = { full: "Full", reduced: "Reduced", off: "Off" } as const;
+const MODE_WORD: Record<"full" | "reduced" | "off", Said> = {
+  full: keep("appearance.interface.motion.full"),
+  reduced: keep("appearance.interface.motion.reduced"),
+  off: keep("appearance.interface.motion.off"),
+};
 
 /** A miniature of the app in one mode: sidebar, title, a panel with a CTA (no status LED — a
  *  preview is not a state, design §3). Its ground is the mode's OWN, read from the canonical tokens
@@ -110,11 +127,13 @@ function MotionStage() {
 /** Settings → Appearance → Interface (#1494): how BattleLab itself looks — language (#2614), mode, motion (#1531), accent, the
  *  primary HQ contact (#1525), and how outside links open. The terminal and API-session looks have their own pages. */
 export function AppearanceInterface() {
+  const t = useT();
+  const brand = useBrand();
   const { choice, setTheme } = useTheme();
   const { accent, own: ownChoice, setAccent } = useAccent();
   const own = ownChoice === undefined ? accent : ownChoice;
   const motion = useMotion();
-  const motionDesc = MOTIONS.find((m) => m.value === motion.choice)?.description ?? "";
+  const motionDesc = said(t, MOTIONS.find((m) => m.value === motion.choice)?.description);
   // Draft for the free-text hex field — committed on Enter/blur so mid-typing (e.g. a
   // transient valid #rgb prefix) doesn't churn the live accent or the server. When the
   // accent changes elsewhere (a preset, the colour well, another device) we reflect it into
@@ -137,15 +156,13 @@ export function AppearanceInterface() {
 
   return (
     <section className={styles.section} aria-labelledby="appearance-h">
-      <h2 id="appearance-h">Interface</h2>
-      <p className={styles.hint}>
-        How BattleLab itself looks: the frame, menus, buttons and panels.
-      </p>
+      <h2 id="appearance-h">{t("appearance.interface.title")}</h2>
+      <p className={styles.hint}>{t("appearance.interface.hint", { product: brand.name })}</p>
 
       <LanguageSetting />
 
       <h3 className={styles.subhead} id="mode-h">
-        Mode
+        {t("appearance.interface.modeTitle")}
       </h3>
       <div
         className={a.modes}
@@ -178,8 +195,8 @@ export function AppearanceInterface() {
               <span className={a.modeLabel}>
                 <span className={a.radio} aria-hidden="true" />
                 <span className={a.modeText}>
-                  <span className={a.modeName}>{m.label}</span>
-                  <span className={a.modeDesc}>{m.description}</span>
+                  <span className={a.modeName}>{said(t, m.label)}</span>
+                  <span className={a.modeDesc}>{said(t, m.description)}</span>
                 </span>
               </span>
             </button>
@@ -188,12 +205,9 @@ export function AppearanceInterface() {
       </div>
 
       <h3 className={styles.subhead} id="motion-h">
-        Motion
+        {t("appearance.interface.motionTitle")}
       </h3>
-      <p className={styles.hint}>
-        Animation in the frame: never on the terminal, the editor or text you are typing, and never
-        delaying input. Saved on this device.
-      </p>
+      <p className={styles.hint}>{t("appearance.interface.motionHint")}</p>
       <div
         className={a.motions}
         role="radiogroup"
@@ -217,7 +231,7 @@ export function AppearanceInterface() {
               <span className={a.modeLabel}>
                 <span className={a.radio} aria-hidden="true" />
                 <span className={a.modeText}>
-                  <span className={a.modeName}>{m.label}</span>
+                  <span className={a.modeName}>{said(t, m.label)}</span>
                 </span>
               </span>
             </button>
@@ -226,15 +240,15 @@ export function AppearanceInterface() {
       </div>
       <p className={styles.hint} data-testid="motion-desc" aria-live="polite">
         {motionDesc}
-        {motion.choice === "system" ? ` Now: ${MODE_WORD[motion.mode]}.` : ""}
+        {motion.choice === "system"
+          ? ` ${t("appearance.interface.motionNow", { mode: said(t, MODE_WORD[motion.mode]) })}`
+          : ""}
       </p>
 
       <h3 className={styles.subhead} id="accent-h">
-        Accent
+        {t("appearance.interface.accent")}
       </h3>
-      <p className={styles.hint}>
-        The brand colour: buttons, highlights, selection and the terminal cursor.
-      </p>
+      <p className={styles.hint}>{t("appearance.interface.accentHint")}</p>
       <div
         className={a.swatches}
         role="radiogroup"
@@ -259,10 +273,10 @@ export function AppearanceInterface() {
         ))}
       </div>
       <div className={a.customRow}>
-        <label className={a.well} title="Custom colour">
+        <label className={a.well} title={t("appearance.interface.customColour")}>
           <input
             type="color"
-            aria-label="Custom accent colour"
+            aria-label={t("appearance.interface.customAccent")}
             value={accent}
             onChange={(e) => setAccent(e.target.value)}
           />
@@ -272,7 +286,7 @@ export function AppearanceInterface() {
           inputMode="text"
           spellCheck={false}
           className={a.hex}
-          aria-label="Accent hex value"
+          aria-label={t("appearance.interface.hexValue")}
           value={hexDraft}
           onChange={(e) => setHexDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -289,11 +303,11 @@ export function AppearanceInterface() {
           disabled={accent === DEFAULT_ACCENT}
           onClick={() => setAccent(DEFAULT_ACCENT)}
         >
-          Reset
+          {t("appearance.interface.reset")}
         </button>
         <span className={a.chosen} data-testid="accent-name">
-          {preset ? preset.label : "Custom"}
-          {accent === DEFAULT_ACCENT ? " · default" : ""}
+          {preset ? preset.label : t("appearance.interface.customAccentName")}
+          {accent === DEFAULT_ACCENT ? ` · ${t("appearance.interface.default")}` : ""}
         </span>
       </div>
 
@@ -303,15 +317,18 @@ export function AppearanceInterface() {
       <SubagentModeSetting />
 
       <p className={a.moved}>
-        The terminal&rsquo;s colours, font and size are under{" "}
-        <Link to={settingsPath("terminal-appearance")} state={location.state}>
-          Terminal sessions
-        </Link>
-        ; how API-session conversations read is under{" "}
-        <Link to={settingsPath("api-appearance")} state={location.state}>
-          API sessions
-        </Link>
-        .
+        {rich(t("appearance.interface.moved"), [
+          (s) => (
+            <Link to={settingsPath("terminal-appearance")} state={location.state}>
+              {s}
+            </Link>
+          ),
+          (s) => (
+            <Link to={settingsPath("api-appearance")} state={location.state}>
+              {s}
+            </Link>
+          ),
+        ])}
       </p>
     </section>
   );

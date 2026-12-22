@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { useBrand } from "../../app/brand";
+import { t } from "../../lib/i18n/runtime";
+import { useT } from "../../lib/i18n/useT";
 import {
   readLinkOpenMode,
   writeLinkOpenMode,
@@ -8,27 +11,38 @@ import { useIsMobile } from "../../lib/useIsMobile";
 import styles from "../../routes/Settings.module.css";
 
 const OPTIONS: { id: LinkOpenMode; label: string; description: string }[] = [
-  { id: "ask", label: "Ask each time", description: "Full screen or map, per link" },
-  { id: "fullscreen", label: "Full screen", description: "The session fills the Sessions pane" },
-  { id: "map", label: "In map", description: "A window on the map, beside the others" },
+  {
+    id: "ask",
+    get label() { return t("links.opening.ask"); },
+    get description() { return t("links.opening.askDesc"); },
+  },
+  {
+    id: "fullscreen",
+    get label() { return t("links.opening.fullscreen"); },
+    get description() { return t("links.opening.fullscreenDesc"); },
+  },
+  {
+    id: "map",
+    get label() { return t("links.opening.map"); },
+    get description() { return t("links.opening.mapDesc"); },
+  },
 ];
 
 /** Settings → Appearance → Opening links (#1232): how a session link from outside the app opens
  *  on THIS device. "Ask each time" is the reset. Not shown on a phone, where a link always opens
  *  full screen and there is nothing to choose. */
 export function OpeningLinksSetting() {
+  const t = useT();
+  const brand = useBrand();
   const isMobile = useIsMobile();
   const [mode, setMode] = useState<LinkOpenMode>(readLinkOpenMode);
   if (isMobile) return null;
   return (
     <>
       <h3 className={styles.subhead} id="opening-links">
-        Opening links
+        {t("links.opening.title")}
       </h3>
-      <p className={styles.hint}>
-        How a BattleLab session link from outside the app opens on this device. Mission links
-        always open in Missions.
-      </p>
+      <p className={styles.hint}>{t("links.opening.hint", { product: brand.name })}</p>
       <div
         className={styles.themes}
         role="radiogroup"

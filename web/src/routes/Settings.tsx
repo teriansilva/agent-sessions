@@ -41,6 +41,9 @@ import {
   saveAnalyticsConsent,
 } from "../lib/analyticsConsent";
 import { humanBytes, humanDuration } from "../lib/format";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { AiActivityPanel } from "./AiActivityPanel";
 import { AppearanceApi } from "./AppearanceApi";
 import { AppearanceInterface } from "./AppearanceInterface";
@@ -138,12 +141,13 @@ function groupSections(group: SettingsGroupId, edition: string | undefined) {
  *  SAVED connection (`useEndpointLed`), and it carries its state as an accessible label so colour
  *  is never the only signal (docs/design.md §8). */
 function EndpointLed() {
+  const t = useT();
   const led = useEndpointLed(useConfig()?.ai_review);
   return (
     <span
       className={`hud-led ${ENDPOINT_LED_CLASS[led]} ${styles.navLed}`}
       role="img"
-      aria-label={`AI endpoint: ${ENDPOINT_LED_LABEL[led]}`}
+      aria-label={t("settings.nav.endpointLed", { state: ENDPOINT_LED_LABEL[led] })}
       title={ENDPOINT_LED_LABEL[led]}
     />
   );
@@ -161,10 +165,11 @@ function SettingsNav({
   /** On an agent's own page (#1128): the agent, listed under All agents as the current page. */
   agentId?: string | null;
 }) {
+  const t = useT();
   const location = useLocation();
   const edition = useBrand().edition;
   return (
-    <nav className={styles.nav} aria-label="Settings">
+    <nav className={styles.nav} aria-label={t("settings.nav.label")}>
       {SETTINGS_GROUPS.map((g) => {
         const { items, label, showLabel } = groupSections(g.id, edition);
         return (
@@ -227,6 +232,7 @@ function IndexEndpointMeta() {
 /** The phone settings index (#956): a phone has no room for a sidebar, so bare `/settings` is
  *  the grouped list and each section opens full-width with a back link to it. */
 function SettingsIndex({ returnTo }: { returnTo: string }) {
+  const t = useT();
   const location = useLocation();
   const edition = useBrand().edition;
   return (
@@ -235,13 +241,13 @@ function SettingsIndex({ returnTo }: { returnTo: string }) {
         <Link
           to={returnTo}
           className={styles.back}
-          aria-label="Back to sessions"
+          aria-label={t("settings.nav.backToSessions")}
         >
           <ArrowLeft size={18} />
         </Link>
-        <h1>Settings</h1>
+        <h1>{t("settings.nav.title")}</h1>
       </header>
-      <nav className={styles.index} aria-label="Settings">
+      <nav className={styles.index} aria-label={t("settings.nav.label")}>
         {SETTINGS_GROUPS.map((g) => {
           const { items, label, showLabel } = groupSections(g.id, edition);
           return (
@@ -284,6 +290,7 @@ function SettingsIndex({ returnTo }: { returnTo: string }) {
 
 /** System: a tidy definition list of host capacity (fail-soft — any field may be absent). */
 function SystemCard() {
+  const t = useT();
   const [sys, setSys] = useState<SystemInfo | null>(null);
 
   useEffect(() => {
@@ -301,22 +308,22 @@ function SystemCard() {
 
   const rows: { label: string; value: string | null }[] = sys
     ? [
-        { label: "OS", value: sys.os ?? null },
+        { label: t("settings.system.os"), value: sys.os ?? null },
         {
-          label: "Platform",
+          label: t("settings.system.platform"),
           value: [sys.platform, sys.arch].filter(Boolean).join(" · ") || null,
         },
         {
-          label: "CPU",
+          label: t("settings.system.cpu"),
           value:
             sys.cpus != null
               ? sys.load
-                ? `${sys.cpus} cores · load ${sys.load["1"].toFixed(2)}`
-                : `${sys.cpus} cores`
+                ? t("settings.system.coresLoad", { cpus: sys.cpus, load: sys.load["1"].toFixed(2) })
+                : t("settings.system.cores", { cpus: sys.cpus })
               : null,
         },
         {
-          label: "Memory",
+          label: t("settings.system.memory"),
           value:
             sys.mem_total != null
               ? sys.mem_available != null
@@ -325,26 +332,26 @@ function SystemCard() {
               : null,
         },
         {
-          label: "Disk",
+          label: t("settings.system.disk"),
           value:
             sys.disk_total != null && sys.disk_free != null
-              ? `${humanBytes(sys.disk_free)} free / ${humanBytes(sys.disk_total)}`
+              ? t("settings.system.diskFree", { free: humanBytes(sys.disk_free), total: humanBytes(sys.disk_total) })
               : null,
         },
         {
-          label: "Uptime",
+          label: t("settings.system.uptime"),
           value:
             sys.uptime_seconds != null
               ? humanDuration(sys.uptime_seconds)
               : null,
         },
-        { label: "Python", value: sys.python ?? null },
+        { label: t("settings.system.python"), value: sys.python ?? null },
       ]
     : [];
 
   return (
     <section className={styles.section} aria-labelledby="system-h">
-      <h2 id="system-h">Host</h2>
+      <h2 id="system-h">{t("settings.system.title")}</h2>
       {sys === null ? (
         <p className={styles.hint}>…</p>
       ) : (
@@ -367,6 +374,7 @@ function SystemCard() {
  *  a failed save, the reconciled state, never the click — and is disabled while a save is in flight
  *  or when the server has analytics turned off wholesale. */
 function AnalyticsCard() {
+  const t = useT();
   const config = useConfig();
   const product = useBrand();
   const refresh = useConfigRefresh();
@@ -402,12 +410,12 @@ function AnalyticsCard() {
   const host = state?.collector_host ?? null;
   return (
     <section className={styles.section} aria-labelledby="analytics-h">
-      <h2 id="analytics-h">Usage analytics</h2>
+      <h2 id="analytics-h">{t("settings.analytics.title")}</h2>
       {state && !available && (
         <p className={styles.warn}>
           {state.off === "no_collector"
-            ? `${product.name} has no usage analytics collector — nothing is sent, and this setting can't be changed here.`
-            : "Turned off for this server by AGENT_SESSIONS_ANALYTICS=0 — nothing is sent, and this setting can't be changed here."}
+            ? t("settings.analytics.noCollector", { product: product.name })
+            : t("settings.analytics.envOff")}
         </p>
       )}
       <label className={styles.aiToggle}>
@@ -417,48 +425,35 @@ function AnalyticsCard() {
           disabled={!state || !available || busy}
           onChange={(e) => void save(e.currentTarget.checked)}
         />
-        <span>Share usage analytics</span>
+        <span>{t("settings.analytics.toggle")}</span>
       </label>
       {err && (
         <p className={styles.err} role="alert">
           {err}
         </p>
       )}
-      <p className={styles.hint}>
-        When on, {product.name} sends a daily active-install report on days you
-        open it, with up to three delivery attempts: a random install ID (not
-        derived from this machine, your account or your network), the{" "}
-        {product.name} version and your operating system. Nothing about your
-        sessions, prompts, code, files, projects or hosts is sent.
-      </p>
+      <p className={styles.hint}>{t("settings.analytics.what", { product: product.name })}</p>
       <p className={styles.hint}>
         {/* Where it goes is the server's answer (#2551 W6): nothing is named until it arrives, so
             a brand's deck never shows BattleLab's collector while its config loads. */}
         {state && host && (
           <>
-            It goes to the Umami server at <b>{host}</b>, which the provider of{" "}
-            {product.name} runs; they decide what it and the web server in front
-            of it keep.{" "}
+            {rich(t("settings.analytics.whereHost", protect({ host, product: product.name })), [(s) => <b>{s}</b>])}{" "}
           </>
         )}
         {state && !host && state.off !== "no_collector" && (
           <>
-            It goes to the BattleLab team&apos;s self-hosted Umami server, which
-            uses your IP address to estimate an approximate location and does not
-            store the address; the web server in front of it keeps standard
-            access logs, which include it, for up to 52 days.{" "}
+            {t("settings.analytics.whereTeam")}{" "}
           </>
         )}
-        Switching it off deletes the install ID and stops future reports — one
-        already under way may still arrive; switching it back on creates a new
-        ID.{" "}
+        {t("settings.analytics.switchOff")}{" "}
         <a
           className={styles.inlineLink}
           href={ANALYTICS_DOCS_URL}
           target="_blank"
           rel="noopener noreferrer"
         >
-          What exactly is sent
+          {t("settings.analytics.docs")}
         </a>
       </p>
     </section>
@@ -478,6 +473,8 @@ function AnalyticsCard() {
  *  #1994: automatic updates are ON by default and cover BattleLab AND its installed agents.
  *  There is no opt-in toggle: one status line, Pause behind a confirmation, Resume. */
 function UpdatesCard() {
+  const t = useT();
+  const product = useBrand();
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   // Bumped when this card starts an update, so the progress panel polls at once (#1085).
   const [startedGen, setStartedGen] = useState(0);
@@ -487,8 +484,8 @@ function UpdatesCard() {
   const [state, setState] = useState<
     "idle" | "checking" | "applying" | "applied" | "error"
   >("idle");
-  const [msg, setMsg] = useState<string | null>(null);
-  const [saveErr, setSaveErr] = useState<string | null>(null);
+  const [msg, setMsg] = useState<Said | null>(null);
+  const [saveErr, setSaveErr] = useState<Said | null>(null);
   const [saving, setSaving] = useState(false);
   // The Pause button that opened the confirmation: focus returns there on Cancel, or to Resume
   // (which replaces it) once paused.
@@ -530,7 +527,7 @@ function UpdatesCard() {
       setSettings(await api.setUpdateSettings(patch));
     } catch {
       setSettings(prev);
-      setSaveErr("Couldn’t save update settings.");
+      setSaveErr(keep("settings.updates.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -546,7 +543,7 @@ function UpdatesCard() {
       setState("idle");
     } catch {
       setState("error");
-      setMsg("Couldn’t check for updates.");
+      setMsg(keep("settings.updates.checkFailed"));
     }
   };
 
@@ -564,16 +561,16 @@ function UpdatesCard() {
         // (`blocked`), so fetch it — check() resets the message, hence it is set afterwards.
         await check();
         setState("error");
-        setMsg("The update was refused — the reason is shown above.");
+        setMsg(keep("settings.updates.refused"));
         return;
       }
       setState("error");
       setMsg(
         e instanceof ApiError && e.status === 503
-          ? "Self-update isn’t available for this install."
+          ? keep("settings.updates.unavailable")
           : e instanceof ApiError && e.status === 409
-            ? "An update is already in progress."
-            : "Update failed to start.",
+            ? keep("settings.updates.inProgress")
+            : keep("settings.updates.startFailed"),
       );
     }
   };
@@ -581,10 +578,10 @@ function UpdatesCard() {
   const channel = settings?.channel ?? info?.channel ?? "stable";
   return (
     <section className={styles.section} aria-labelledby="updates-h">
-      <h2 id="updates-h">Updates</h2>
+      <h2 id="updates-h">{t("settings.updates.title")}</h2>
       <dl className={styles.meta}>
         <div className={styles.metaRow}>
-          <dt>Current</dt>
+          <dt>{t("settings.updates.current")}</dt>
           <dd>{info?.current ?? current ?? "—"}</dd>
         </div>
       </dl>
@@ -596,16 +593,19 @@ function UpdatesCard() {
               className={`hud-led ${settings.auto_update ? "up" : "idle"}`}
               aria-hidden="true"
             />
-            Automatic updates: {settings.auto_update ? "on" : "paused"}
+            {settings.auto_update ? t("settings.updates.statusOn") : t("settings.updates.statusPaused")}
           </p>
           <p className={styles.hint}>
             {settings.auto_update
-              ? `BattleLab and your installed agents update themselves daily. ${
+              ? `${t("settings.updates.autoOn", { product: product.name })} ${
                   settings.last_auto
-                    ? `Last check: ${new Date(settings.last_auto.ts * 1000).toLocaleString()} — ${settings.last_auto.result}.`
-                    : "No automatic check yet since the last restart."
+                    ? t("settings.updates.lastCheck", {
+                        when: new Date(settings.last_auto.ts * 1000).toLocaleString(),
+                        result: settings.last_auto.result,
+                      })
+                    : t("settings.updates.noCheckYet")
                 }`
-              : "Nothing installs until you resume; the catalog is still checked."}
+              : t("settings.updates.autoPaused")}
           </p>
           <div className={styles.updateActions}>
             {settings.auto_update ? (
@@ -616,7 +616,7 @@ function UpdatesCard() {
                 disabled={saving}
                 data-testid="auto-update-pause"
               >
-                Pause
+                {t("settings.updates.pause")}
               </button>
             ) : (
               <button
@@ -626,7 +626,7 @@ function UpdatesCard() {
                 disabled={saving}
                 data-testid="auto-update-resume"
               >
-                Resume
+                {t("settings.updates.resume")}
               </button>
             )}
           </div>
@@ -634,9 +634,9 @@ function UpdatesCard() {
       )}
       {pauseOpener && (
         <ConfirmDialog
-          tag="AUTOMATIC UPDATES"
-          title="Pause automatic updates?"
-          confirmLabel="Pause updates"
+          tag={t("settings.updates.pauseTag")}
+          title={t("settings.updates.pauseTitle")}
+          confirmLabel={t("settings.updates.pauseConfirm")}
           busy={saving}
           returnFocusTo={pauseOpener}
           fallbackFocusSelector='[data-testid="auto-update-resume"]'
@@ -646,26 +646,24 @@ function UpdatesCard() {
             void save({ auto_update: false }).finally(() => setPauseOpener(null))
           }
         >
-          BattleLab and your agents stay on their current versions until you
-          resume. The catalog is still checked, so you’ll still hear if it
-          expires.
+          {t("settings.updates.pauseBody", { product: product.name })}
         </ConfirmDialog>
       )}
       <div
         className={styles.themes}
         role="radiogroup"
-        aria-label="Release channel"
+        aria-label={t("settings.updates.channel")}
       >
         {[
           {
             id: "stable",
             label: "stable",
-            description: "Tagged releases (recommended)",
+            description: t("settings.updates.channelStable"),
           },
           {
             id: "main",
             label: "main",
-            description: "Development branch — expect rough edges",
+            description: t("settings.updates.channelMain"),
           },
         ].map((o) => (
           <button
@@ -686,11 +684,8 @@ function UpdatesCard() {
           </button>
         ))}
       </div>
-      <p className={styles.hint}>
-        Switching back to stable waits for the next tagged release (it never
-        downgrades on its own).
-      </p>
-      {saveErr && <p className={styles.err}>{saveErr}</p>}
+      <p className={styles.hint}>{t("settings.updates.channelHint")}</p>
+      {saveErr && <p className={styles.err}>{said(t, saveErr)}</p>}
       {/* THREE VERDICTS, NOT TWO (#931). "We could not tell" used to render as "You’re on the
           latest", which is the sentence a frozen install showed for 26 days while it sat on a
           release tag and `main` moved on without it. `undetermined` is reported separately so
@@ -700,26 +695,26 @@ function UpdatesCard() {
           self-update here": say what was refused and why, above the verdict. */}
       {info?.blocked && (
         <p className={styles.err} role="alert" data-testid="update-blocked">
-          Update refused: {info.blocked}
+          {t("settings.updates.blocked", { reason: info.blocked })}
         </p>
       )}
       {info &&
         (info.undetermined ? (
           <p className={styles.hint} data-testid="update-undetermined">
-            Couldn’t determine whether an update is available
-            {info.latest ? ` (${info.channel} is at ${info.latest})` : ""}. Not
-            updating.
+            {info.latest
+              ? t("settings.updates.undeterminedAt", { channel: info.channel, latest: info.latest })
+              : t("settings.updates.undetermined")}
           </p>
         ) : info.update_available ? (
-          <p className={styles.hint}>Update available: {info.latest}</p>
+          <p className={styles.hint}>{t("settings.updates.available", { latest: info.latest ?? "" })}</p>
         ) : (
           <p className={styles.hint}>
             {info.latest
-              ? `You’re on the latest (${info.latest}).`
-              : "You’re up to date."}
+              ? t("settings.updates.latestIs", { latest: info.latest })
+              : t("settings.updates.upToDate")}
           </p>
         ))}
-      {msg && <p className={styles.hint}>{msg}</p>}
+      {msg && <p className={styles.hint}>{said(t, msg)}</p>}
       <div className={styles.updateActions}>
         <button
           type="button"
@@ -728,7 +723,7 @@ function UpdatesCard() {
           disabled={state === "checking" || state === "applying" || saving}
         >
           <RefreshCw size={15} />{" "}
-          {state === "checking" ? "Checking…" : "Check for updates"}
+          {state === "checking" ? t("settings.updates.checking") : t("settings.updates.check")}
         </button>
         {/* ALWAYS REACHABLE, AND HONESTLY NAMED (#931).
             Gating this on `update_available` meant a wrong verdict was terminal: the only
@@ -750,10 +745,10 @@ function UpdatesCard() {
           >
             <Download size={15} />{" "}
             {state === "applying"
-              ? "Updating…"
+              ? t("settings.updates.applying")
               : info.update_available
-                ? "Update now"
-                : "Reinstall latest"}
+                ? t("settings.updates.updateNow")
+                : t("settings.updates.reinstall")}
           </button>
         )}
       </div>
@@ -762,8 +757,7 @@ function UpdatesCard() {
           offered — when one is, the restart is the thing they came for. */}
       {info && !info.update_available && (
         <p className={styles.hint} data-testid="update-restart-cost">
-          Reinstalls the current release and restarts the service — open
-          terminals reconnect.
+          {t("settings.updates.restartCost")}
         </p>
       )}
       <UpdateProgressPanel started={startedGen} />
@@ -780,6 +774,7 @@ function UpdatesCard() {
 /** A read-once recovery-code panel: list + copy + download. The codes live only in
  *  component state and are never persisted by the SPA (issue #116). */
 function RecoveryCodes({ codes, label }: { codes: string[]; label: string }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   const text = codes.join("\n");
   const copy = async () => {
@@ -804,17 +799,17 @@ function RecoveryCodes({ codes, label }: { codes: string[]; label: string }) {
   return (
     <div className={styles.recoveryBox}>
       <p className={styles.warn}>{label}</p>
-      <ul className={styles.recoveryList} aria-label="Recovery codes">
+      <ul className={styles.recoveryList} aria-label={t("settings.recovery.list")}>
         {codes.map((c) => (
           <li key={c}>{c}</li>
         ))}
       </ul>
       <div className={styles.twofaActions}>
         <button type="button" className={styles.secBtnGhost} onClick={copy}>
-          <Copy size={14} /> {copied ? "Copied" : "Copy"}
+          <Copy size={14} /> {copied ? t("settings.recovery.copied") : t("settings.recovery.copy")}
         </button>
         <button type="button" className={styles.secBtnGhost} onClick={download}>
-          <Download size={14} /> Download
+          <Download size={14} /> {t("settings.recovery.download")}
         </button>
       </div>
     </div>
@@ -834,6 +829,7 @@ function proofPayload(value: string): { code?: string; password?: string } {
  *  disable, and regenerate recovery codes. Hidden when there is no login (auth_mode=none).
  *  The TOTP secret/recovery codes are shown once and never re-fetched. */
 function TwoFactorCard() {
+  const t = useT();
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [enroll, setEnroll] = useState<TwoFactorEnrollment | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -843,7 +839,7 @@ function TwoFactorCard() {
   const [proof, setProof] = useState("");
   const [regenCodes, setRegenCodes] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -884,7 +880,7 @@ function TwoFactorCard() {
       setEnroll(await api.enroll2fa());
       setConfirmed(false);
     } catch {
-      setError("Couldn’t start enrollment.");
+      setError(keep("settings.twofa.startFailed"));
     } finally {
       setBusy(false);
     }
@@ -900,8 +896,8 @@ function TwoFactorCard() {
     } catch (e) {
       setError(
         e instanceof ApiError && e.status === 400
-          ? "That code didn’t match — check your authenticator and try again."
-          : "Couldn’t confirm the code.",
+          ? keep("settings.twofa.codeMismatch")
+          : keep("settings.twofa.confirmFailed"),
       );
     } finally {
       setBusy(false);
@@ -918,8 +914,8 @@ function TwoFactorCard() {
     } catch (e) {
       setError(
         e instanceof ApiError && e.status === 403
-          ? "Enter a current authenticator code or your password."
-          : "Couldn’t disable 2FA.",
+          ? keep("settings.twofa.proofRequired")
+          : keep("settings.twofa.disableFailed"),
       );
     } finally {
       setBusy(false);
@@ -937,8 +933,8 @@ function TwoFactorCard() {
     } catch (e) {
       setError(
         e instanceof ApiError && e.status === 403
-          ? "Enter a current authenticator code or your password."
-          : "Couldn’t regenerate recovery codes.",
+          ? keep("settings.twofa.proofRequired")
+          : keep("settings.twofa.regenFailed"),
       );
     } finally {
       setBusy(false);
@@ -947,11 +943,8 @@ function TwoFactorCard() {
 
   return (
     <section className={styles.section} aria-labelledby="twofa-h">
-      <h2 id="twofa-h">Two-factor authentication</h2>
-      <p className={styles.hint}>
-        Require a 6-digit code from an authenticator app (Google Authenticator,
-        Authy, 1Password, Aegis…) in addition to your password.
-      </p>
+      <h2 id="twofa-h">{t("settings.twofa.title")}</h2>
+      <p className={styles.hint}>{t("settings.twofa.hint")}</p>
 
       {enabled !== null && (
         <p className={styles.twofaStatus}>
@@ -959,12 +952,12 @@ function TwoFactorCard() {
           <span
             className={`${styles.twofaBadge} ${enabled ? styles.twofaOn : styles.twofaOff}`}
           >
-            {enabled ? "On" : "Off"}
+            {enabled ? t("settings.twofa.on") : t("settings.twofa.off")}
           </span>
         </p>
       )}
 
-      {error && <p className={styles.err}>{error}</p>}
+      {error && <p className={styles.err}>{said(t, error)}</p>}
 
       {/* Disabled, not mid-enrollment → offer Enable. */}
       {enabled === false && !enroll && (
@@ -975,41 +968,34 @@ function TwoFactorCard() {
           disabled={busy}
         >
           <ShieldCheck size={15} />{" "}
-          {busy ? "Starting…" : "Enable two-factor auth"}
+          {busy ? t("settings.twofa.starting") : t("settings.twofa.enable")}
         </button>
       )}
 
       {/* Enrollment in progress: QR + manual key + recovery codes + confirm. */}
       {enroll && !confirmed && (
         <div className={styles.enrollPanel}>
-          <p className={styles.hint}>
-            1. Scan this with your authenticator app:
-          </p>
+          <p className={styles.hint}>{t("settings.twofa.scan")}</p>
           {qrSvg && (
             <img
               className={styles.qr}
-              alt="TOTP QR code"
+              alt={t("settings.twofa.qrAlt")}
               src={`data:image/svg+xml,${encodeURIComponent(qrSvg)}`}
             />
           )}
-          <p className={styles.hint}>…or enter this key manually:</p>
+          <p className={styles.hint}>{t("settings.twofa.manualKey")}</p>
           <code className={styles.manualKey}>{enroll.secret}</code>
-          <p className={styles.hint}>
-            2. Save these recovery codes somewhere safe — each works once if you
-            lose your device. They’re shown only now.
-          </p>
+          <p className={styles.hint}>{t("settings.twofa.saveCodes")}</p>
           <RecoveryCodes
             codes={enroll.recovery_codes}
-            label="Recovery codes (shown once)"
+            label={t("settings.twofa.codesShownOnce")}
           />
-          <p className={styles.hint}>
-            3. Enter the current 6-digit code to finish:
-          </p>
+          <p className={styles.hint}>{t("settings.twofa.enterCode")}</p>
           <input
             className={styles.codeInput}
             inputMode="numeric"
             autoComplete="one-time-code"
-            placeholder="6-digit code"
+            placeholder={t("settings.twofa.codePlaceholder")}
             value={confirmCode}
             onChange={(e) => setConfirmCode(e.target.value)}
           />
@@ -1020,7 +1006,7 @@ function TwoFactorCard() {
               onClick={confirm}
               disabled={busy || confirmCode.trim().length < 6}
             >
-              {busy ? "Confirming…" : "Confirm & enable"}
+              {busy ? t("settings.twofa.confirming") : t("settings.twofa.confirm")}
             </button>
             <button
               type="button"
@@ -1028,7 +1014,7 @@ function TwoFactorCard() {
               onClick={reset}
               disabled={busy}
             >
-              Cancel
+              {t("settings.twofa.cancel")}
             </button>
           </div>
         </div>
@@ -1038,14 +1024,14 @@ function TwoFactorCard() {
       {enroll && confirmed && (
         <div className={styles.enrollPanel}>
           <p className={styles.twofaStatus}>
-            <ShieldCheck size={15} /> Two-factor authentication is on.
+            <ShieldCheck size={15} /> {t("settings.twofa.isOn")}
           </p>
           <RecoveryCodes
             codes={enroll.recovery_codes}
-            label="Make sure you’ve saved your recovery codes — they won’t be shown again."
+            label={t("settings.twofa.codesSaved")}
           />
           <button type="button" className={styles.secBtn} onClick={reset}>
-            Done
+            {t("settings.twofa.done")}
           </button>
         </div>
       )}
@@ -1063,7 +1049,7 @@ function TwoFactorCard() {
               setError(null);
             }}
           >
-            <RefreshCw size={14} /> Regenerate recovery codes
+            <RefreshCw size={14} /> {t("settings.twofa.regenerateCodes")}
           </button>
           <button
             type="button"
@@ -1075,7 +1061,7 @@ function TwoFactorCard() {
               setError(null);
             }}
           >
-            Disable
+            {t("settings.twofa.disable")}
           </button>
         </div>
       )}
@@ -1084,17 +1070,13 @@ function TwoFactorCard() {
       {enabled === true && !enroll && (showDisable || showRegen) && (
         <div className={styles.enrollPanel}>
           <p className={styles.hint}>
-            Enter a current authenticator code or your password to{" "}
-            {showDisable
-              ? "disable two-factor auth"
-              : "regenerate your recovery codes"}
-            .
+            {showDisable ? t("settings.twofa.proofDisable") : t("settings.twofa.proofRegenerate")}
           </p>
           <input
             className={styles.codeInput}
             type="password"
             autoComplete="off"
-            placeholder="6-digit code or password"
+            placeholder={t("settings.twofa.proofPlaceholder")}
             value={proof}
             onChange={(e) => setProof(e.target.value)}
           />
@@ -1105,7 +1087,11 @@ function TwoFactorCard() {
               onClick={showDisable ? disable : regenerate}
               disabled={busy || !proof}
             >
-              {busy ? "Working…" : showDisable ? "Disable" : "Regenerate"}
+              {busy
+                ? t("settings.twofa.working")
+                : showDisable
+                  ? t("settings.twofa.disable")
+                  : t("settings.twofa.regenerate")}
             </button>
             <button
               type="button"
@@ -1117,7 +1103,7 @@ function TwoFactorCard() {
               }}
               disabled={busy}
             >
-              Cancel
+              {t("settings.twofa.cancel")}
             </button>
           </div>
         </div>
@@ -1128,14 +1114,14 @@ function TwoFactorCard() {
         <div className={styles.enrollPanel}>
           <RecoveryCodes
             codes={regenCodes}
-            label="New recovery codes — the old ones no longer work. Shown only now."
+            label={t("settings.twofa.newCodes")}
           />
           <button
             type="button"
             className={styles.secBtn}
             onClick={() => setRegenCodes(null)}
           >
-            Done
+            {t("settings.twofa.done")}
           </button>
         </div>
       )}
@@ -1152,12 +1138,13 @@ export const MIN_PASSWORD_LENGTH = 12;
  *  login-on install. This session stays signed in; the new password applies from the next
  *  sign-in, and to the 2FA card's "or your password" proof at once. */
 function PasswordCard() {
+  const t = useT();
   const config = useConfig();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [changed, setChanged] = useState(false);
 
   const tooShort = next.length > 0 && next.length < MIN_PASSWORD_LENGTH;
@@ -1182,10 +1169,10 @@ function PasswordCard() {
     } catch (e) {
       setError(
         e instanceof ApiError && e.status === 403
-          ? "Your current password is incorrect."
+          ? keep("settings.password.incorrect")
           : e instanceof ApiError && e.status === 422
-            ? `The new password must be at least ${MIN_PASSWORD_LENGTH} characters.`
-            : "Couldn’t change the password.",
+            ? keep("settings.password.tooShortError", { min: MIN_PASSWORD_LENGTH })
+            : keep("settings.password.failed"),
       );
     } finally {
       setBusy(false);
@@ -1194,11 +1181,8 @@ function PasswordCard() {
 
   return (
     <section className={styles.section} aria-labelledby="password-h">
-      <h2 id="password-h">Password</h2>
-      <p className={styles.hint}>
-        Change the password you sign in with. Devices already signed in stay
-        signed in.
-      </p>
+      <h2 id="password-h">{t("settings.password.title")}</h2>
+      <p className={styles.hint}>{t("settings.password.hint")}</p>
       <form
         aria-labelledby="password-h"
         onSubmit={(e) => {
@@ -1217,7 +1201,7 @@ function PasswordCard() {
         />
         <div className={styles.aiField}>
           <label className={styles.aiFieldLabel} htmlFor="password-current">
-            Current password
+            {t("settings.password.current")}
           </label>
           <input
             id="password-current"
@@ -1235,7 +1219,7 @@ function PasswordCard() {
         </div>
         <div className={styles.aiField}>
           <label className={styles.aiFieldLabel} htmlFor="password-new">
-            New password
+            {t("settings.password.new")}
           </label>
           <input
             id="password-new"
@@ -1256,12 +1240,12 @@ function PasswordCard() {
             id="password-new-rule"
             className={`${styles.fieldNote} ${tooShort ? styles.fieldNoteErr : ""}`}
           >
-            At least {MIN_PASSWORD_LENGTH} characters.
+            {t("settings.password.rule", { min: MIN_PASSWORD_LENGTH })}
           </span>
         </div>
         <div className={styles.aiField}>
           <label className={styles.aiFieldLabel} htmlFor="password-confirm">
-            Confirm new password
+            {t("settings.password.confirm")}
           </label>
           <input
             id="password-confirm"
@@ -1283,22 +1267,22 @@ function PasswordCard() {
               id="password-confirm-err"
               className={`${styles.fieldNote} ${styles.fieldNoteErr}`}
             >
-              The passwords don’t match.
+              {t("settings.password.mismatch")}
             </span>
           )}
         </div>
         {error && (
           <p className={styles.err} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
         {changed && (
           <p className={styles.ok} role="status">
-            Password changed. Use the new one the next time you sign in.
+            {t("settings.password.changed")}
           </p>
         )}
         <button type="submit" className={styles.secBtn} disabled={!ready}>
-          <KeyRound size={15} /> {busy ? "Changing…" : "Change password"}
+          <KeyRound size={15} /> {busy ? t("settings.password.changing") : t("settings.password.change")}
         </button>
       </form>
     </section>
@@ -1310,12 +1294,14 @@ function PasswordCard() {
 /** Sign out. Only ever mounted by `SecurityPanel` for a login-on install, which is what makes a
  *  second `auth_mode` check here dead code (#956). */
 function AccountCard() {
+  const t = useT();
+  const product = useBrand();
   const [busy, setBusy] = useState(false);
 
   return (
     <section className={styles.section} aria-labelledby="account-h">
-      <h2 id="account-h">Account</h2>
-      <p className={styles.hint}>You’re signed in to this BattleLab.</p>
+      <h2 id="account-h">{t("settings.account.title")}</h2>
+      <p className={styles.hint}>{t("settings.account.signedIn", { product: product.name })}</p>
       <button
         type="button"
         className={styles.secBtnGhost}
@@ -1326,7 +1312,7 @@ function AccountCard() {
           api.logout().catch(() => setBusy(false));
         }}
       >
-        <LogOut size={16} /> {busy ? "Signing out…" : "Sign out"}
+        <LogOut size={16} /> {busy ? t("settings.account.signingOut") : t("settings.account.signOut")}
       </button>
     </section>
   );
@@ -1336,13 +1322,12 @@ function AccountCard() {
  *  manage, so the 2FA + Account cards hide and the Security tab would otherwise render empty.
  *  Show what login-off means plus the (verified) recipe to turn a password login on instead. */
 function LoginOffCard() {
+  const t = useT();
   return (
     <section className={styles.section} aria-labelledby="loginoff-h">
-      <h2 id="loginoff-h">Login</h2>
+      <h2 id="loginoff-h">{t("settings.loginOff.title")}</h2>
       <p className={styles.blurb}>
-        Login is off — you’re running <strong>Home Free</strong>. The app is
-        bound to loopback and reached only through the blind relay with your
-        access key, so there’s no in-app password or two-factor to manage here.
+        {rich(t("settings.loginOff.body"), [(s) => <strong>{s}</strong>])}
       </p>
       <EnableLoginDetails />
     </section>
@@ -1368,10 +1353,11 @@ function SecurityPanel() {
 /** Maintenance (#142): bulk-archive sessions older than N hours. Reversible (archived
  *  sessions can be unarchived); a two-step confirm guards the bulk action. */
 function CleanupCard() {
+  const t = useT();
   const [hours, setHours] = useState(168); // default: a week
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<Said | null>(null);
 
   const run = async () => {
     setBusy(true);
@@ -1379,11 +1365,12 @@ function CleanupCard() {
     try {
       const r = await api.archiveOlder(hours);
       setResult(
-        `Archived ${r.archived} session${r.archived === 1 ? "" : "s"}` +
-          (r.skipped ? ` (${r.skipped} skipped).` : "."),
+        r.skipped
+          ? keep("settings.cleanup.archivedSkipped", { count: r.archived, n: String(r.archived), skipped: String(r.skipped) })
+          : keep("settings.cleanup.archived", { count: r.archived, n: String(r.archived) }),
       );
     } catch {
-      setResult("Couldn’t archive — please try again.");
+      setResult(keep("settings.cleanup.failed"));
     } finally {
       setBusy(false);
       setConfirming(false);
@@ -1394,23 +1381,22 @@ function CleanupCard() {
 
   return (
     <section className={styles.section} aria-labelledby="cleanup-h">
-      <h2 id="cleanup-h">Archive old sessions</h2>
-      <p className={styles.hint}>
-        Archive sessions you haven’t touched in a while. Archived sessions are
-        hidden from the list but can be unarchived — nothing is deleted.
-      </p>
+      <h2 id="cleanup-h">{t("settings.cleanup.title")}</h2>
+      <p className={styles.hint}>{t("settings.cleanup.hint")}</p>
       <div className={styles.cleanupRow}>
         <label className={styles.cleanupLabel}>
-          Older than
-          <input
-            className={styles.hoursInput}
-            type="number"
-            min={1}
-            value={hours}
-            onChange={(e) => setHours(Number(e.target.value))}
-            aria-label="Age in hours"
-          />
-          hours
+          {rich(t("settings.cleanup.olderThan"), [
+            () => (
+              <input
+                className={styles.hoursInput}
+                type="number"
+                min={1}
+                value={hours}
+                onChange={(e) => setHours(Number(e.target.value))}
+                aria-label={t("settings.cleanup.ageLabel")}
+              />
+            ),
+          ])}
         </label>
         {confirming ? (
           <span className={styles.confirmRow}>
@@ -1420,7 +1406,7 @@ function CleanupCard() {
               disabled={busy}
               onClick={run}
             >
-              <Archive size={16} /> {busy ? "Archiving…" : "Confirm archive"}
+              <Archive size={16} /> {busy ? t("settings.cleanup.archiving") : t("settings.cleanup.confirm")}
             </button>
             <button
               type="button"
@@ -1428,7 +1414,7 @@ function CleanupCard() {
               onClick={() => setConfirming(false)}
               disabled={busy}
             >
-              Cancel
+              {t("settings.cleanup.cancel")}
             </button>
           </span>
         ) : (
@@ -1441,11 +1427,11 @@ function CleanupCard() {
               setConfirming(true);
             }}
           >
-            <Archive size={16} /> Archive older
+            <Archive size={16} /> {t("settings.cleanup.archiveOlder")}
           </button>
         )}
       </div>
-      {result && <p className={styles.hint}>{result}</p>}
+      {result && <p className={styles.hint}>{said(t, result)}</p>}
     </section>
   );
 }
@@ -1454,12 +1440,13 @@ function CleanupCard() {
  *  survive restarts. Shows the cache size and lets the user reclaim it — either just the
  *  archived sessions' caches, or everything. A two-step confirm guards each clear. */
 function ScrollbackCacheCard() {
+  const t = useT();
   const [info, setInfo] = useState<{ bytes: number; files: number } | null>(
     null,
   );
   const [confirming, setConfirming] = useState<"all" | "archived" | null>(null);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<Said | null>(null);
 
   const refresh = () =>
     api
@@ -1477,11 +1464,11 @@ function ScrollbackCacheCard() {
     try {
       const r = await api.clearScrollback(scope);
       setResult(
-        `Cleared ${r.removed} cache file${r.removed === 1 ? "" : "s"} (${humanBytes(r.bytes_freed)} freed).`,
+        keep("settings.scrollback.cleared", { count: r.removed, n: String(r.removed), freed: humanBytes(r.bytes_freed) }),
       );
       await refresh();
     } catch {
-      setResult("Couldn’t clear the cache — please try again.");
+      setResult(keep("settings.scrollback.failed"));
     } finally {
       setBusy(false);
       setConfirming(null);
@@ -1490,15 +1477,13 @@ function ScrollbackCacheCard() {
 
   return (
     <section className={styles.section} aria-labelledby="scrollback-h">
-      <h2 id="scrollback-h">Scrollback cache</h2>
+      <h2 id="scrollback-h">{t("settings.scrollback.title")}</h2>
       <p className={styles.hint}>
-        Terminal history is cached on disk per session so scrollback survives
-        restarts.
+        {t("settings.scrollback.intro")}
         {info
-          ? ` Currently ${humanBytes(info.bytes)} across ${info.files} session${info.files === 1 ? "" : "s"}.`
+          ? ` ${t("settings.scrollback.currently", { count: info.files, n: String(info.files), bytes: humanBytes(info.bytes) })}`
           : ""}{" "}
-        Clearing only drops cached scrollback — sessions and their on-disk
-        transcripts are untouched.
+        {t("settings.scrollback.clearingNote")}
       </p>
       {confirming ? (
         <span className={styles.confirmRow}>
@@ -1510,10 +1495,10 @@ function ScrollbackCacheCard() {
           >
             <Trash2 size={16} />{" "}
             {busy
-              ? "Clearing…"
+              ? t("settings.scrollback.clearing")
               : confirming === "all"
-                ? "Confirm clear all"
-                : "Confirm clear archived"}
+                ? t("settings.scrollback.confirmAll")
+                : t("settings.scrollback.confirmArchived")}
           </button>
           <button
             type="button"
@@ -1521,7 +1506,7 @@ function ScrollbackCacheCard() {
             onClick={() => setConfirming(null)}
             disabled={busy}
           >
-            Cancel
+            {t("settings.scrollback.cancel")}
           </button>
         </span>
       ) : (
@@ -1534,7 +1519,7 @@ function ScrollbackCacheCard() {
               setConfirming("archived");
             }}
           >
-            <Archive size={16} /> Clear archived sessions’ cache
+            <Archive size={16} /> {t("settings.scrollback.clearArchived")}
           </button>
           <button
             type="button"
@@ -1544,11 +1529,11 @@ function ScrollbackCacheCard() {
               setConfirming("all");
             }}
           >
-            <Trash2 size={16} /> Clear all cache
+            <Trash2 size={16} /> {t("settings.scrollback.clearAll")}
           </button>
         </div>
       )}
-      {result && <p className={styles.hint}>{result}</p>}
+      {result && <p className={styles.hint}>{said(t, result)}</p>}
     </section>
   );
 }
@@ -1557,6 +1542,7 @@ function ScrollbackCacheCard() {
  *  sections — Appearance, Projects, AI Review (#356 placeholder), Security, System,
  *  Maintenance, About. Deep-linkable as /settings/:tab. Reached via the gear in the topbar. */
 export function Settings() {
+  const t = useT();
   // The product (#2551 W1): BattleLab's own extras only on BattleLab, the attribution and the
   // Source offer (AGPL §13) on every renamed product.
   const product = useBrand();
@@ -1682,8 +1668,8 @@ export function Settings() {
   const meta = settingsSection(section);
   const crumb =
     meta.group === "about"
-      ? "Settings"
-      : `Settings // ${settingsGroup(meta.group).label}`;
+      ? t("settings.page.crumb")
+      : t("settings.page.crumbGroup", { group: settingsGroup(meta.group).label });
 
   return (
     <div className={isMobile ? styles.wrap : styles.split}>
@@ -1693,11 +1679,11 @@ export function Settings() {
             to={agentId ? settingsPath("agents") : SETTINGS_PATH}
             state={location.state}
             className={styles.back}
-            aria-label={agentId ? "Back to agents" : "Back to settings"}
+            aria-label={agentId ? t("settings.page.backToAgents") : t("settings.page.backToSettings")}
           >
             <ArrowLeft size={18} />
           </Link>
-          <h1>Settings</h1>
+          <h1>{t("settings.page.title")}</h1>
         </header>
       ) : (
         <aside className={styles.sidebar}>
@@ -1705,11 +1691,11 @@ export function Settings() {
             <Link
               to={returnTo}
               className={styles.back}
-              aria-label="Back to sessions"
+              aria-label={t("settings.page.backToSessions")}
             >
               <ArrowLeft size={18} />
             </Link>
-            <h1>Settings</h1>
+            <h1>{t("settings.page.title")}</h1>
           </header>
           <SettingsNav active={section} agentId={agentId} />
         </aside>
@@ -1735,18 +1721,13 @@ export function Settings() {
               className={styles.section}
               aria-labelledby="session-defaults-h"
             >
-              <h2 id="session-defaults-h">Session defaults</h2>
-              <p className={styles.hint}>
-                How a session opens and how the sidebar lists them.
-              </p>
+              <h2 id="session-defaults-h">{t("settings.defaults.title")}</h2>
+              <p className={styles.hint}>{t("settings.defaults.hint")}</p>
 
               <h3 className={styles.subhead} id="compose-h">
-                Compose box
+                {t("settings.defaults.compose")}
               </h3>
-              <p className={styles.hint}>
-                Default state when a session opens. Applies after the next
-                reload.
-              </p>
+              <p className={styles.hint}>{t("settings.defaults.composeHint")}</p>
               <div
                 className={styles.themes}
                 role="radiogroup"
@@ -1755,18 +1736,18 @@ export function Settings() {
                 {[
                   {
                     id: "auto",
-                    label: "Auto",
-                    description: "Open on touch, collapsed on desktop",
+                    label: t("settings.defaults.composeAuto"),
+                    description: t("settings.defaults.composeAutoDesc"),
                   },
                   {
                     id: "open",
-                    label: "Open",
-                    description: "Always expanded on load",
+                    label: t("settings.defaults.composeOpen"),
+                    description: t("settings.defaults.composeOpenDesc"),
                   },
                   {
                     id: "collapsed",
-                    label: "Collapsed",
-                    description: "Always collapsed to the bar",
+                    label: t("settings.defaults.composeCollapsed"),
+                    description: t("settings.defaults.composeCollapsedDesc"),
                   },
                 ].map((o) => (
                   <button
@@ -1788,12 +1769,9 @@ export function Settings() {
               </div>
 
               <h3 className={styles.subhead} id="listorder-h">
-                Session list order
+                {t("settings.defaults.order")}
               </h3>
-              <p className={styles.hint}>
-                How sessions are sorted in the sidebar. Favorites always pin to
-                the top.
-              </p>
+              <p className={styles.hint}>{t("settings.defaults.orderHint")}</p>
               <div
                 className={styles.themes}
                 role="radiogroup"
@@ -1802,14 +1780,13 @@ export function Settings() {
                 {[
                   {
                     id: "recent_activity",
-                    label: "Recent activity",
-                    description: "Newest update first (default)",
+                    label: t("settings.defaults.orderRecent"),
+                    description: t("settings.defaults.orderRecentDesc"),
                   },
                   {
                     id: "created_at",
-                    label: "Creation date",
-                    description:
-                      "Newest-created first; order stays put as sessions update",
+                    label: t("settings.defaults.orderCreated"),
+                    description: t("settings.defaults.orderCreatedDesc"),
                   },
                 ].map((o) => (
                   <button
@@ -1869,9 +1846,9 @@ export function Settings() {
           <>
             {stock && (
             <section className={styles.section} aria-labelledby="support-h">
-              <h2 id="support-h">Support</h2>
+              <h2 id="support-h">{t("settings.about.support")}</h2>
               <p className={styles.blurb}>
-                If BattleLab saves you time, you can support its development.
+                {t("settings.about.supportBlurb", { product: product.name })}
               </p>
               <a
                 className={`${styles.coffee} shine`}
@@ -1879,28 +1856,29 @@ export function Settings() {
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <Coffee size={16} /> Buy me a coffee
+                <Coffee size={16} /> {t("settings.about.coffee")}
               </a>
             </section>
             )}
 
             <section className={styles.section} aria-labelledby="about-h">
-              <h2 id="about-h">About</h2>
+              <h2 id="about-h">{t("settings.about.title")}</h2>
               <p className={styles.brandLine}>
                 <BrandLockup
                   height={48}
                   tagline
-                  label={product.tagline ? `${product.name} — ${product.tagline}` : product.name}
+                  label={
+                    product.tagline
+                      ? t("settings.about.lockup", { name: product.name, tagline: product.tagline })
+                      : product.name
+                  }
                 />
               </p>
-              <p className={styles.blurb}>
-                The mobile-first organizer for your AI-coding sessions — every agent you
-                run, all in one place.
-              </p>
+              <p className={styles.blurb}>{t("settings.about.blurb")}</p>
               <dl className={styles.meta}>
-                <dt>Version</dt>
+                <dt>{t("settings.about.version")}</dt>
                 <dd>{version ?? "…"}</dd>
-                <dt>License</dt>
+                <dt>{t("settings.about.license")}</dt>
                 <dd>
                   <a
                     className={styles.nameLink}
@@ -1913,7 +1891,7 @@ export function Settings() {
                 </dd>
                 {stock ? (
                   <>
-                    <dt>Created by</dt>
+                    <dt>{t("settings.about.createdBy")}</dt>
                     <dd>
                       <a
                         className={styles.nameLink}
@@ -1921,24 +1899,33 @@ export function Settings() {
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        Marcus Braun
+                        {t("settings.about.author")}
                       </a>
                     </dd>
                   </>
                 ) : (
                   <>
                     {/* The attribution a renamed product always carries (#2551): not a setting. */}
-                    <dt>Based on</dt>
+                    <dt>{t("settings.about.basedOn")}</dt>
                     <dd data-testid="about-based-on">
-                      <a
-                        className={styles.nameLink}
-                        href={SOURCE_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        {product.attribution.upstream}
-                      </a>{" "}
-                      by Marcus Braun
+                      {rich(
+                        t(
+                          "settings.about.basedOnBy",
+                          protect({ upstream: product.attribution.upstream, author: t("settings.about.author") }),
+                        ),
+                        [
+                          (s) => (
+                            <a
+                              className={styles.nameLink}
+                              href={SOURCE_URL}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {s}
+                            </a>
+                          ),
+                        ],
+                      )}
                     </dd>
                   </>
                 )}
@@ -1961,7 +1948,7 @@ export function Settings() {
                     rel="noopener noreferrer"
                     data-testid="about-source"
                   >
-                    <Code2 size={15} /> Source code
+                    <Code2 size={15} /> {t("settings.about.source")}
                   </a>
                 )}
                 {!stock && supportUrl && (
@@ -1971,7 +1958,7 @@ export function Settings() {
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    <Mail size={15} /> Support
+                    <Mail size={15} /> {t("settings.about.supportLink")}
                   </a>
                 )}
                 {stock && (

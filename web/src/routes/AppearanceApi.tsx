@@ -2,6 +2,8 @@ import { useState, type CSSProperties } from "react";
 import chat from "../components/chat/ChatPane.module.css";
 import { Markdown } from "../components/structured/Markdown";
 import structured from "../components/structured/StructuredPane.module.css";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { onRadioGroupKeyDown, rovingTabIndex } from "../lib/radioArrows";
 import {
   API_BACKGROUND_IDS,
@@ -27,22 +29,23 @@ import styles from "./Settings.module.css";
 
 // The preview's reply. It goes through the real <Markdown>, so every construct the pane styles
 // shows here as it will there. The long unbroken line is deliberate: code must scroll inside its
-// own block and never push the page sideways (#1494 P3, long-content state).
-const SAMPLE_REPLY =
-  "The **diff tokens** mix the status hue at 8% on light, too faint on `--surface-3`.\n\n" +
+// own block and never push the page sideways (#1494 P3, long-content state). The prose is the
+// catalog's (`appearance.api.sampleReply`); the code block is code in every language.
+const SAMPLE_CODE =
   "```css\n--diff-add-bg: color-mix(in srgb, var(--status-up) 14%, transparent);\n" +
   "const aVeryLongIdentifierThatNeverWrapsAndMustScrollInsideItsOwnBlock = resolveTheDiffTokensForTheLightGround();\n```";
 
-const BODY_FONTS: { id: ApiBodyFont; label: string; sample?: string }[] = [
-  { id: "sans", label: "System sans" },
-  { id: "serif", label: "Serif", sample: '"Iowan Old Style", Charter, Georgia, "DejaVu Serif", serif' },
-  { id: "mono", label: "Mono", sample: "var(--font-mono)" },
-  { id: "custom", label: "Custom…" },
+/** `label` is a kept message, rendered with the page's `t`. */
+const BODY_FONTS: { id: ApiBodyFont; label: Said; sample?: string }[] = [
+  { id: "sans", label: keep("appearance.api.font.sans") },
+  { id: "serif", label: keep("appearance.api.font.serif"), sample: '"Iowan Old Style", Charter, Georgia, "DejaVu Serif", serif' },
+  { id: "mono", label: keep("appearance.api.font.mono"), sample: "var(--font-mono)" },
+  { id: "custom", label: keep("appearance.api.font.custom") },
 ];
-const CODE_FONTS: { id: ApiCodeFont; label: string }[] = [
-  { id: "app", label: "App mono" },
-  { id: "terminal", label: "Terminal font" },
-  { id: "custom", label: "Custom…" },
+const CODE_FONTS: { id: ApiCodeFont; label: Said }[] = [
+  { id: "app", label: keep("appearance.api.font.appMono") },
+  { id: "terminal", label: keep("appearance.api.font.terminal") },
+  { id: "custom", label: keep("appearance.api.font.custom") },
 ];
 
 /** A free-text font stack, committed on Enter/blur, refused with a reason (same rules as the
@@ -56,8 +59,9 @@ function StackField({
   initial: string;
   onCommit: (stack: string) => void;
 }) {
+  const t = useT();
   const [draft, setDraft] = useState(initial);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const id = `${label.replace(/\W+/g, "-").toLowerCase()}-err`;
   const commit = () => {
     const s = draft.trim();
@@ -65,8 +69,8 @@ function StackField({
     if (!isApiFontStack(s)) {
       setError(
         s.length > API_FONT_CUSTOM_MAX_LEN
-          ? `Too long — ${API_FONT_CUSTOM_MAX_LEN} characters max.`
-          : "Not a usable font stack. Check for an unclosed quote, an empty name between commas, or a character other than letters, digits, spaces, commas, hyphens, dots and quotes.",
+          ? keep("appearance.font.tooLong", { max: String(API_FONT_CUSTOM_MAX_LEN) })
+          : keep("appearance.font.unusable"),
       );
       return;
     }
@@ -85,7 +89,7 @@ function StackField({
         autoCapitalize="none"
         autoCorrect="off"
         maxLength={API_FONT_CUSTOM_MAX_LEN}
-        placeholder='"Iowan Old Style", Georgia, serif'
+        placeholder={t("appearance.api.stackPlaceholder")}
         value={draft}
         onChange={(e) => {
           setDraft(e.target.value);
@@ -101,7 +105,7 @@ function StackField({
       />
       {error && (
         <p className={a.stackError} id={id} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
     </>
@@ -112,6 +116,7 @@ function StackField({
  *  Every change shows in the live preview first, which renders through the pane's own CSS
  *  modules and the real <Markdown>, so it cannot drift from the pane. */
 export function AppearanceApi() {
+  const t = useT();
   const { look, setLook } = useApiLook();
   const { theme } = useTheme();
   const previewProps = useApiLogProps();
@@ -128,39 +133,39 @@ export function AppearanceApi() {
       ? [p.bg, p.panel, p.text, p.you, p.rule]
       : ["var(--bg)", "var(--bg-1)", "var(--text)", "var(--accent)", "var(--text-muted)"];
   };
-  const fontName = (BODY_FONTS.find((f) => f.id === look.body_font) ?? BODY_FONTS[0]).label;
+  const fontName = said(t, (BODY_FONTS.find((f) => f.id === look.body_font) ?? BODY_FONTS[0]).label);
 
   return (
     <section className={styles.section} aria-labelledby="api-appearance-h">
-      <h2 id="api-appearance-h">API sessions</h2>
-      <p className={styles.hint}>
-        How the conversation in an API session reads: codex-api, claude-api, opencode-api and
-        chat agents. Terminal sessions and the pane&rsquo;s own controls are not affected. Saved
-        per device.
-      </p>
+      <h2 id="api-appearance-h">{t("appearance.api.title")}</h2>
+      <p className={styles.hint}>{t("appearance.api.hint")}</p>
 
       <div className={a.preview} data-testid="api-look-preview">
         <p className={a.previewHead}>
-          <span>Live preview</span>
+          <span>{t("appearance.api.livePreview")}</span>
           <span>
-            {API_PALETTE_LABELS[look.palette]} · {API_BACKGROUND_LABELS[look.background]} ·{" "}
-            {look.body_font === "custom" ? "Custom" : fontName} · {look.text_size} px
+            {t("appearance.api.previewHead", {
+              palette: API_PALETTE_LABELS[look.palette],
+              background: API_BACKGROUND_LABELS[look.background],
+              font: look.body_font === "custom" ? t("appearance.api.customFont") : fontName,
+              size: look.text_size,
+            })}
           </span>
         </p>
         <div className={`${chat.log} ${a.previewLog}`} {...previewProps}>
           <div className={chat.exchange}>
             <div className={`${chat.turn} ${chat.user}`}>
               <div className={chat.who}>
-                you <span className={chat.ts}>10:42</span>
+                {t("appearance.api.sample.you")} <span className={chat.ts}>10:42</span>
               </div>
-              <div className={chat.txt}>Why does the light-mode diff look washed out?</div>
+              <div className={chat.txt}>{t("appearance.api.sample.question")}</div>
             </div>
             <div className={`${chat.turn} ${chat.asst} ${structured.reply}`}>
               <div className={chat.who}>
-                agent <span className={chat.ts}>10:42</span>
+                {t("appearance.api.sample.agent")} <span className={chat.ts}>10:42</span>
               </div>
               <div className={chat.txt}>
-                <Markdown text={SAMPLE_REPLY} />
+                <Markdown text={`${t("appearance.api.sampleReply")}\n\n${SAMPLE_CODE}`} />
               </div>
             </div>
           </div>
@@ -168,12 +173,9 @@ export function AppearanceApi() {
       </div>
 
       <h3 className={styles.subhead} id="api-palette-h">
-        Palette
+        {t("appearance.api.palette")}
       </h3>
-      <p className={styles.hint}>
-        Ground, panel, text, your messages and the agent&rsquo;s rule. Each palette has a dark and a
-        light variant and follows Interface &rarr; Mode.
-      </p>
+      <p className={styles.hint}>{t("appearance.api.paletteHint")}</p>
       <div
         className={a.palettes}
         role="radiogroup"
@@ -200,7 +202,9 @@ export function AppearanceApi() {
               <span className={a.schemeLabel}>
                 <span className={a.radio} aria-hidden="true" />
                 <span className={a.schemeName}>{API_PALETTE_LABELS[id]}</span>
-                <span className={a.tag}>{id === "battlelab" ? "Default" : "Follows mode"}</span>
+                <span className={a.tag}>
+                  {id === "battlelab" ? t("appearance.api.default") : t("appearance.followsMode")}
+                </span>
               </span>
             </button>
           );
@@ -208,7 +212,7 @@ export function AppearanceApi() {
       </div>
 
       <h3 className={styles.subhead} id="api-bg-h">
-        Background
+        {t("appearance.api.background")}
       </h3>
       <div
         className={a.backgrounds}
@@ -245,7 +249,7 @@ export function AppearanceApi() {
       <div className={a.fontRows}>
         <div>
           <h3 className={styles.subhead} id="api-body-h">
-            Text font
+            {t("appearance.api.textFont")}
           </h3>
           <div
             className={a.segs}
@@ -270,14 +274,14 @@ export function AppearanceApi() {
                     set({ body_font: f.id, body_font_custom: undefined });
                   }}
                 >
-                  {f.label}
+                  {said(t, f.label)}
                 </button>
               );
             })}
           </div>
           {bodyCustom && (
             <StackField
-              label="Custom text font stack"
+              label={t("appearance.api.customTextStack")}
               initial={look.body_font_custom ?? ""}
               onCommit={(s) => set({ body_font: "custom", body_font_custom: s })}
             />
@@ -285,7 +289,7 @@ export function AppearanceApi() {
         </div>
         <div>
           <h3 className={styles.subhead} id="api-code-h">
-            Code font
+            {t("appearance.api.codeFont")}
           </h3>
           <div
             className={a.segs}
@@ -309,14 +313,14 @@ export function AppearanceApi() {
                     set({ code_font: f.id, code_font_custom: undefined });
                   }}
                 >
-                  {f.label}
+                  {said(t, f.label)}
                 </button>
               );
             })}
           </div>
           {codeCustom && (
             <StackField
-              label="Custom code font stack"
+              label={t("appearance.api.customCodeStack")}
               initial={look.code_font_custom ?? ""}
               onCommit={(s) => set({ code_font: "custom", code_font_custom: s })}
             />
@@ -325,24 +329,24 @@ export function AppearanceApi() {
       </div>
 
       <h3 className={styles.subhead} id="api-size-h">
-        Text size
+        {t("appearance.api.textSize")}
       </h3>
       <div className={styles.termSize}>
         <div className={styles.termSizeStepper} role="group" aria-labelledby="api-size-h">
           <button
             type="button"
             className={styles.termSizeStep}
-            aria-label="Smaller conversation text"
+            aria-label={t("appearance.api.smaller")}
             disabled={look.text_size <= API_TEXT_SIZE_MIN}
             onClick={() => set({ text_size: look.text_size - 1 })}
           >
-            &minus;
+            {"\u2212"}
           </button>
-          <output className={styles.termSizeValue} aria-live="polite">{`${look.text_size} px`}</output>
+          <output className={styles.termSizeValue} aria-live="polite">{t("appearance.sizeValue", { size: look.text_size })}</output>
           <button
             type="button"
             className={styles.termSizeStep}
-            aria-label="Bigger conversation text"
+            aria-label={t("appearance.api.bigger")}
             disabled={look.text_size >= API_TEXT_SIZE_MAX}
             onClick={() => set({ text_size: look.text_size + 1 })}
           >
@@ -355,12 +359,12 @@ export function AppearanceApi() {
           disabled={look.text_size === API_TEXT_SIZE_DEFAULT}
           onClick={() => set({ text_size: API_TEXT_SIZE_DEFAULT })}
         >
-          {`Reset to ${API_TEXT_SIZE_DEFAULT} px`}
+          {t("appearance.resetSize", { size: API_TEXT_SIZE_DEFAULT })}
         </button>
       </div>
 
       <div className={a.footRow}>
-        <span>The defaults are today&rsquo;s look, exactly.</span>
+        <span>{t("appearance.api.defaultsNote")}</span>
         <button
           type="button"
           className={a.reset}
@@ -371,7 +375,7 @@ export function AppearanceApi() {
             setLook({ ...DEFAULT_API_LOOK });
           }}
         >
-          Reset API sessions
+          {t("appearance.api.reset")}
         </button>
       </div>
     </section>

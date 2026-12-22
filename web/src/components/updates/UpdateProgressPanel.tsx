@@ -14,6 +14,7 @@ import { CircleAlert, CircleCheck, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../../lib/api";
+import { useT } from "../../lib/i18n/useT";
 import type { UpdateProgress } from "../../types/api";
 
 import styles from "./UpdateProgressPanel.module.css";
@@ -36,9 +37,11 @@ function clock(total: number): string {
   return `${m}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function minutes(total: number): string {
+type Translate = ReturnType<typeof useT>;
+
+function minutes(t: Translate, total: number): string {
   const m = Math.max(1, Math.round(total / 60));
-  return `${m} min`;
+  return t("updates.progress.minutes", { m });
 }
 
 export function UpdateProgressPanel({
@@ -47,6 +50,7 @@ export function UpdateProgressPanel({
   /** Bumped when this card starts an update, so the panel begins polling at once. */
   started: number;
 }) {
+  const t = useT();
   const [p, setP] = useState<UpdateProgress | null>(null);
   /** A read failed while an update is in flight — the service is restarting. */
   const [restarting, setRestarting] = useState(false);
@@ -117,7 +121,7 @@ export function UpdateProgressPanel({
   if (!inFlight && !finished) {
     return p.last_duration_s ? (
       <p className={styles.hint} data-testid="update-last-duration">
-        The last update took {minutes(p.last_duration_s)}.
+        {t("updates.progress.lastTook", { duration: minutes(t, p.last_duration_s) })}
       </p>
     ) : null;
   }
@@ -126,7 +130,7 @@ export function UpdateProgressPanel({
     // An old run is history — but how long it took is still worth saying (Hermes on #1089).
     return p.last_duration_s ? (
       <p className={styles.hint} data-testid="update-last-duration">
-        The last update took {minutes(p.last_duration_s)}.
+        {t("updates.progress.lastTook", { duration: minutes(t, p.last_duration_s) })}
       </p>
     ) : null;
   }
@@ -142,7 +146,7 @@ export function UpdateProgressPanel({
   if (p.state === "done") {
     head = (
       <span className={styles.ok}>
-        <CircleCheck size={14} aria-hidden="true" /> Update finished
+        <CircleCheck size={14} aria-hidden="true" /> {t("updates.progress.finished")}
       </span>
     );
   } else if (p.state === "failed" || p.state === "rolled_back" || p.state === "stale") {
@@ -150,22 +154,24 @@ export function UpdateProgressPanel({
       <span className={styles.bad}>
         <CircleAlert size={14} aria-hidden="true" />{" "}
         {p.state === "rolled_back"
-          ? `Update failed at "${p.label}" — rolled back to the previous release`
+          ? t("updates.progress.rolledBack", { label: p.label })
           : p.state === "stale"
-            ? `No progress since "${p.label}" — the update may have stalled`
-            : `Update failed at "${p.label}"`}
+            ? t("updates.progress.stale", { label: p.label })
+            : t("updates.progress.failed", { label: p.label })}
       </span>
     );
   } else if (restarting) {
     head = (
       <span>
-        <RotateCw size={14} aria-hidden="true" className={styles.spin} /> Restarting… reconnecting
+        <RotateCw size={14} aria-hidden="true" className={styles.spin} /> {t("updates.progress.restarting")}
       </span>
     );
   } else {
     head = (
       <span>
-        {index ? `Step ${index} of ${steps} · ${p.label}` : "Starting the installer…"}
+        {index
+          ? t("updates.progress.step", { index, steps, label: p.label })
+          : t("updates.progress.starting")}
       </span>
     );
   }
@@ -175,18 +181,24 @@ export function UpdateProgressPanel({
       <div className={styles.head} role="status" aria-live="polite">
         {head}
         <span className={styles.time}>
-          {clock(elapsed)} {finished ? "total" : "elapsed"}
-          {p.last_duration_s && !finished ? ` · last update took ${minutes(p.last_duration_s)}` : ""}
+          {finished
+            ? t("updates.progress.total", { time: clock(elapsed) })
+            : t("updates.progress.elapsed", { time: clock(elapsed) })}
+          {p.last_duration_s && !finished
+            ? ` ${t("updates.progress.lastTookShort", { duration: minutes(t, p.last_duration_s) })}`
+            : ""}
         </span>
       </div>
       <div
         className={styles.track}
         role="progressbar"
-        aria-label="Update progress"
+        aria-label={t("updates.progress.label")}
         aria-valuemin={0}
         aria-valuemax={steps}
         aria-valuenow={p.state === "done" ? steps : index}
-        aria-valuetext={p.state === "done" ? "Finished" : `Step ${index} of ${steps}`}
+        aria-valuetext={
+          p.state === "done" ? t("updates.progress.valueFinished") : t("updates.progress.valueStep", { index, steps })
+        }
       >
         <div
           className={`${styles.fill} ${p.state === "failed" || p.state === "rolled_back" ? styles.fillBad : ""}`}
@@ -216,13 +228,10 @@ export function UpdateProgressPanel({
           onClick={() => window.location.reload()}
           data-testid="update-reload"
         >
-          Reload to finish
+          {t("updates.progress.reload")}
         </button>
       ) : inFlight ? (
-        <p className={styles.hint}>
-          The app restarts near the end — open terminals reconnect on their own. You can leave
-          this page.
-        </p>
+        <p className={styles.hint}>{t("updates.progress.leaveHint")}</p>
       ) : null}
     </div>
   );

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useBrand } from "../../app/brand";
+import { useT } from "../../lib/i18n/useT";
 import type { LinkEntry } from "../../lib/linkEntry";
 import styles from "./HandoffStub.module.css";
 
@@ -14,19 +16,20 @@ export function HandoffStub({
   entry: LinkEntry;
   onOpenHere: () => void;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const [refused, setRefused] = useState(false);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => closeRef.current?.focus(), []);
-  const what = entry.kind === "session" ? "The session" : "The mission";
+  const open = entry.kind === "session" ? t("links.handoff.sessionOpen") : t("links.handoff.missionOpen");
   return (
     <main className={styles.page} data-testid="link-handoff-stub">
       <section className={styles.card} aria-labelledby="handoff-title">
         <h1 id="handoff-title" className={styles.title}>
-          Opened in your other BattleLab tab
+          {t("links.handoff.title", { product: brand.name })}
         </h1>
         <p className={styles.text}>
-          {what} is open there now. You can close this tab. Installing BattleLab as an app
-          opens links in its own window instead.
+          {open} {t("links.handoff.body", { product: brand.name })}
         </p>
         <div className={styles.actions}>
           <button
@@ -39,15 +42,15 @@ export function HandoffStub({
               setTimeout(() => setRefused(true), 150);
             }}
           >
-            Close this tab
+            {t("links.handoff.close")}
           </button>
           <button type="button" className={styles.here} onClick={onOpenHere}>
-            Open here instead
+            {t("links.handoff.openHere")}
           </button>
         </div>
         {refused && (
           <p className={styles.note} role="status">
-            Your browser keeps this tab open — close it from the tab bar.
+            {t("links.handoff.refused")}
           </p>
         )}
       </section>

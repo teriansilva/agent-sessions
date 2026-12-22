@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useConfig, useConfigRefresh } from "../app/config";
 import { api, ApiError } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import {
   isRecentWindowDays,
   RECENT_WINDOW_DEFAULT,
@@ -26,6 +28,7 @@ const FALLBACK: PulseConfig = {
  *  from app load, and remounting the panel (switching Settings tabs and back) shows the pre-save
  *  value as if the save had been lost. */
 export function PulseSettings() {
+  const t = useT();
   const cfgBlock = useConfig()?.pulse;
   const refreshConfig = useConfigRefresh();
   const [block, setBlock] = useState<PulseConfig>(cfgBlock ?? FALLBACK);
@@ -42,7 +45,7 @@ export function PulseSettings() {
     setWindowDraft(String(block.window_days));
   }
 
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [saved, setSaved] = useState(false);
   const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
@@ -80,8 +83,8 @@ export function PulseSettings() {
       if (!alive.current) return;
       setError(
         e instanceof ApiError && e.status === 422
-          ? "That value was rejected — check the window."
-          : "Couldn’t save — please try again.",
+          ? keep("settings.pulse.rejected")
+          : keep("settings.pulse.saveFailed"),
       );
     }
   };
@@ -92,9 +95,7 @@ export function PulseSettings() {
     const n = Number(windowDraft);
     if (!isRecentWindowDays(n)) {
       setWindowDraft(String(block.window_days));
-      setError(
-        `The recent window must be a whole number between ${RECENT_WINDOW_MIN} and ${RECENT_WINDOW_MAX} days.`,
-      );
+      setError(keep("settings.pulse.outOfRange", { min: RECENT_WINDOW_MIN, max: RECENT_WINDOW_MAX }));
       return;
     }
     setError(null);
@@ -107,16 +108,16 @@ export function PulseSettings() {
       aria-labelledby="pulse-h"
       data-testid="recent-window"
     >
-      <h2 id="pulse-h">Recent window</h2>
-      {error && <p className={styles.err}>{error}</p>}
+      <h2 id="pulse-h">{t("settings.pulse.title")}</h2>
+      {error && <p className={styles.err}>{said(t, error)}</p>}
       {saved && (
         <p className={`${toast.toast} ${toast.chip} ${toast.led} ${toast.ok}`} role="status">
-          Saved.
+          {t("settings.pulse.saved")}
         </p>
       )}
       <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor="pulse-window">
-          How far back to look
+          {t("settings.pulse.label")}
         </label>
         <div className={styles.aiIntervalRow}>
           <input
@@ -132,11 +133,10 @@ export function PulseSettings() {
               if (e.key === "Enter") e.currentTarget.blur();
             }}
           />
-          <span>days</span>
+          <span>{t("settings.pulse.days")}</span>
         </div>
         <p className={styles.hint}>
-          The Needs you list, the work recap and HQ look this many days back
-          ({RECENT_WINDOW_MIN}–{RECENT_WINDOW_MAX}). Changes save automatically.
+          {t("settings.pulse.hint", { min: RECENT_WINDOW_MIN, max: RECENT_WINDOW_MAX })}
         </p>
       </div>
     </section>

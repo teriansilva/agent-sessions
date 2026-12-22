@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { useConfigRefresh } from "../../app/config";
 import { reloadRoster } from "../../app/reloadRoster";
 import { ApiError, api } from "../../lib/api";
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { AgentEndpoint, AgentEndpointPatch, AgentTools } from "../../types/api";
 import styles from "./AgentEndpointCard.module.css";
 
-type Status = { kind: "ok" | "err"; text: string } | null;
+type Status = { kind: "ok" | "err"; text: Said } | null;
 
 /** An API agent's endpoint (#1209): where BattleLab sends its conversations. The key is written,
  *  never read back — the server only says whether one is stored. TEST checks the draft and saves
@@ -15,6 +18,7 @@ export function AgentEndpointCard(props: Props) {
   return <EndpointForm key={`${props.engine}:${props.generation ?? "live"}`} {...props} />;
 }
 function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) {
+  const t = useT();
   const refreshConfig = useConfigRefresh();
   const [stored, setStored] = useState<AgentEndpoint | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -67,7 +71,7 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
     };
   }, [engine, generation]);
 
-  const reason = (e: unknown, fallback: string) =>
+  const reason = (e: unknown, fallback: Said): Said =>
     e instanceof ApiError && e.message ? e.message : fallback;
 
   const test = async () => {
@@ -83,11 +87,11 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
         kind: "ok",
         text:
           r.listing === "ok"
-            ? `The endpoint answered — ${r.models.length} model${r.models.length === 1 ? "" : "s"} listed. Nothing was saved.`
-            : "The endpoint answered but cannot list models — type the model id. Nothing was saved.",
+            ? keep("aiEndpoint.card.testListed", { count: r.models.length, n: String(r.models.length) })
+            : keep("aiEndpoint.card.testNoListing"),
       });
     } catch (e) {
-      if (mounted.current && epoch === draftEpoch.current) setStatus({ kind: "err", text: reason(e, "The test could not run.") });
+      if (mounted.current && epoch === draftEpoch.current) setStatus({ kind: "err", text: reason(e, keep("aiEndpoint.card.testFailed")) });
     } finally {
       setBusy(null);
     }
@@ -122,27 +126,35 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
       setStatus({
         kind: "ok",
         text: ep.configured
-          ? generation ? "Saved — run verification before enabling this installation." : "Saved — the agent is available now."
-          : "Saved. It needs a URL, a key and a model before it can start.",
+          ? generation ? keep("aiEndpoint.card.savedStaged") : keep("aiEndpoint.card.savedLive")
+          : keep("aiEndpoint.card.savedIncomplete"),
       });
     } catch (e) {
-      setStatus({ kind: "err", text: reason(e, "Couldn’t save the endpoint.") });
+      setStatus({ kind: "err", text: reason(e, keep("aiEndpoint.card.saveFailed")) });
     } finally {
       setBusy(null);
     }
   };
 
   if (loadFailed) {
-    return <p className={styles.note}>Couldn’t load this agent’s endpoint.</p>;
+    return <p className={styles.note}>{t("aiEndpoint.card.loadFailed")}</p>;
   }
 
-  if (readOnly) return <div className={styles.card} aria-label="Saved endpoint">
-    <h3 className={styles.h}>Endpoint</h3>
+  if (readOnly) return <div className={styles.card} aria-label={t("aiEndpoint.card.savedLabel")}>
+    <h3 className={styles.h}>{t("aiEndpoint.card.title")}</h3>
     {stored ? <>
       <p className={styles.note}>{stored.base_url} · {stored.model}</p>
-      <p className={styles.note}>Tools: {stored.tools === "write" ? "read files and propose edits" : stored.tools} · API key {stored.api_key_set ? "stored" : "not set"}</p>
-    </> : <p>Loading endpoint…</p>}
-    <p className={styles.note}>This installation’s endpoint is fixed after activation. Use Add agent to prepare a new installation, then verify and enable it.</p>
+      <p className={styles.note}>
+        {stored.api_key_set
+          ? t("aiEndpoint.card.fixedToolsKey", {
+              tools: stored.tools === "write" ? t("aiEndpoint.card.fixedToolsWrite") : stored.tools,
+            })
+          : t("aiEndpoint.card.fixedToolsNoKey", {
+              tools: stored.tools === "write" ? t("aiEndpoint.card.fixedToolsWrite") : stored.tools,
+            })}
+      </p>
+    </> : <p>{t("aiEndpoint.card.loading")}</p>}
+    <p className={styles.note}>{t("aiEndpoint.card.fixedNote")}</p>
   </div>;
 
   return (
@@ -155,10 +167,10 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
       }}
     >
       <h3 id="agent-endpoint-h" className={styles.h}>
-        Endpoint
+        {t("aiEndpoint.card.title")}
       </h3>
       <label className={styles.field}>
-        <span>Base URL</span>
+        <span>{t("aiEndpoint.card.baseUrl")}</span>
         <input
           className={styles.input}
           readOnly={busy === "save"}
@@ -166,27 +178,27 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
           inputMode="url"
           autoComplete="off"
           spellCheck={false}
-          placeholder="https://llm.example.lan/v1"
+          placeholder={t("aiEndpoint.card.baseUrlPlaceholder")}
           value={url}
           onChange={(e) => { invalidateTest(); setUrl(e.target.value); }}
         />
       </label>
       <label className={styles.field}>
-        <span>API key</span>
+        <span>{t("aiEndpoint.card.apiKey")}</span>
         <input
           className={styles.input}
           readOnly={busy === "save"}
           type="password"
           autoComplete="new-password"
           placeholder={
-            stored?.api_key_set ? "•••••••• stored, encrypted — type to replace" : "the endpoint’s API key"
+            stored?.api_key_set ? t("aiEndpoint.card.keyStored") : t("aiEndpoint.card.keyPlaceholder")
           }
           value={key}
           onChange={(e) => { invalidateTest(); setKey(e.target.value); }}
         />
       </label>
       <label className={styles.field}>
-        <span>Model</span>
+        <span>{t("aiEndpoint.card.model")}</span>
         <input
           className={styles.input}
           readOnly={busy === "save"}
@@ -204,7 +216,7 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
       </label>
       <div className={styles.row}>
         <label className={styles.field}>
-          <span>Context window (tokens)</span>
+          <span>{t("aiEndpoint.card.context")}</span>
           <input
             className={styles.input}
             readOnly={busy === "save"}
@@ -214,7 +226,7 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
           />
         </label>
         <label className={styles.field}>
-          <span>Max reply (tokens)</span>
+          <span>{t("aiEndpoint.card.maxReply")}</span>
           <input
             className={styles.input}
             readOnly={busy === "save"}
@@ -225,7 +237,7 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
         </label>
       </div>
       <fieldset className={styles.tools}>
-        <legend>Tools</legend>
+        <legend>{t("aiEndpoint.card.tools")}</legend>
         <label className={styles.choice}>
           <input
             type="radio"
@@ -234,9 +246,7 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
             checked={tools === "none"}
             onChange={() => setTools("none")}
           />
-          <span>
-            <b>None</b> — it can only talk.
-          </span>
+          <span>{rich(t("aiEndpoint.card.toolsNone"), [(s) => <b>{s}</b>])}</span>
         </label>
         <label className={styles.choice}>
           <input
@@ -247,27 +257,24 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
             onChange={() => setTools("read")}
           />
           <span>
-            <b>Read files</b> in the conversation’s folder. The files it opens are sent to this
-            endpoint, and its replies — which are kept — may quote them. Hidden and
-            credential-shaped files (<code>.env</code>, <code>.git/</code>, keys) are refused, but
-            an ordinary file can still hold a secret. It can never write, delete or run anything.
+            {rich(t("aiEndpoint.card.toolsRead"), [
+              (s) => <b>{s}</b>,
+              (s) => <code>{s}</code>,
+              (s) => <code>{s}</code>,
+            ])}
           </span>
         </label>
         <label className={styles.choice}>
           <input type="radio" name={`agent-tools-${engine}`} value="write"
             checked={tools === "write"} onChange={() => setTools("write")} />
-          <span><b>Read files and propose edits</b> in the conversation’s folder. You review a diff
-            and approve each change before it is saved. Files it reads go to this endpoint, and
-            retained replies may quote them. Hidden and credential-shaped files are refused;
-            ordinary files can still hold secrets. No commands, file creation or deletion.
-          </span>
+          <span>{rich(t("aiEndpoint.card.toolsWrite"), [(s) => <b>{s}</b>])}</span>
         </label>
       </fieldset>
       <p className={styles.note}>
-        The key is bound to this endpoint’s origin: a URL on another host is refused unless you
-        enter a new key with it (or remove the key). <b>Save</b> stores the endpoint{generation
-          ? "; this installation still needs verification and explicit enabling"
-          : " and makes the agent available at once"}; <b>Test</b> only checks the draft and saves nothing.
+        {rich(generation ? t("aiEndpoint.card.originNoteStaged") : t("aiEndpoint.card.originNote"), [
+          (s) => <b>{s}</b>,
+          (s) => <b>{s}</b>,
+        ])}
       </p>
       {status && (
         <p
@@ -275,7 +282,7 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
           role={status.kind === "err" ? "alert" : "status"}
           data-testid="endpoint-status"
         >
-          {status.text}
+          {said(t, status.text)}
         </p>
       )}
       <div className={styles.actions}>
@@ -285,10 +292,10 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
           disabled={busy !== null || !url.trim()}
           onClick={() => void test()}
         >
-          Test
+          {t("aiEndpoint.card.test")}
         </button>
         <button type="submit" className={styles.primary} disabled={busy !== null || !stored}>
-          Save
+          {t("aiEndpoint.card.save")}
         </button>
         {stored?.api_key_set && (
           <button
@@ -297,23 +304,18 @@ function EndpointForm({ engine, generation, readOnly = false, onSaved }: Props) 
             disabled={busy !== null}
             onClick={() => void save({ api_key: null })}
           >
-            Remove key
+            {t("aiEndpoint.card.removeKey")}
           </button>
         )}
       </div>
       <p className={styles.note}>
-        Runtime <code>chat</code> · Tools:{" "}
-        {stored?.tools === "write" ? (
-          <><b>propose edits</b> — reads files; every save needs your approval.</>
-        ) : stored?.tools === "read" ? (
-          <>
-            <b>read</b> — it can read files in the conversation’s folder. It cannot run commands or
-            edit files.
-          </>
-        ) : (
-          <>
-            <b>none</b> — this agent can only talk. It cannot run commands or edit files.
-          </>
+        {rich(
+          stored?.tools === "write"
+            ? t("aiEndpoint.card.runtimeWrite")
+            : stored?.tools === "read"
+              ? t("aiEndpoint.card.runtimeRead")
+              : t("aiEndpoint.card.runtimeNone"),
+          [(s) => <code>{s}</code>, (s) => <b>{s}</b>],
         )}
       </p>
     </form>

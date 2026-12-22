@@ -33,3 +33,15 @@ export function pickId(id: string, messages: Messages = i18n.messages, on: boole
 export function t(id: string, values?: Record<string, unknown>): string {
   return i18n._(pickId(id), values);
 }
+
+/** A message for a module e2e specs import outside the app (`routes/settingsTabs.ts`, the theme
+ *  presets): with a language active it is `t(id)`; with none, Lingui would throw, so the answer is
+ *  the text of `english`, the module's own namespace catalog imported as JSON, and a spec
+ *  compares against the words the app shows. */
+export function tOr(english: Record<string, unknown>, id: string): string {
+  if (i18n.locale) return t(id);
+  const source = english[id.slice(id.indexOf(".") + 1)];
+  // Under Vite the catalog arrives compiled (`catalogPlugin.ts`): a plain label is `["text"]`.
+  if (Array.isArray(source)) return source.join("");
+  return typeof source === "string" ? source : id;
+}

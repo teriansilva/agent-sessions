@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { reserveHelp, reserveProblem } from "../../lib/automationQueue";
 import { capacityReason, gib, openSessionLimit } from "../../lib/sessionLimit";
 import type {
@@ -9,37 +11,39 @@ import type {
 } from "../../types/resources";
 import styles from "./ResourceLimits.module.css";
 
-const fields: { key: keyof ResourceValues; label: string; help: string }[] = [
+/** `label` and `help` are kept messages (`help` null when the field has none), rendered with the
+ *  card's `t`. */
+const fields: { key: keyof ResourceValues; label: Said; help: Said | null }[] = [
   {
     key: "max_sessions",
-    label: "Maximum running sessions",
-    help: "",
+    label: keep("maintenance.limits.maxSessions"),
+    help: null,
   },
   {
     // #2422: slots only an automation may take; its hint is the reservation's consequence.
     key: "session_reserved_automations",
-    label: "Reserved for automations",
-    help: "",
+    label: keep("maintenance.limits.reserved"),
+    help: null,
   },
   {
     key: "api_memory_gib",
-    label: "API session memory limit (GiB)",
-    help: "Combined allowance for the agent and all tools it runs.",
+    label: keep("maintenance.limits.apiMemory"),
+    help: keep("maintenance.limits.apiMemoryHelp"),
   },
   {
     key: "console_tasks",
-    label: "Console session task limit",
-    help: "Processes and threads share this budget.",
+    label: keep("maintenance.limits.consoleTasks"),
+    help: keep("maintenance.limits.consoleTasksHelp"),
   },
   {
     key: "api_tasks",
-    label: "API worker task limit",
-    help: "Applies to each new worker generation.",
+    label: keep("maintenance.limits.apiTasks"),
+    help: keep("maintenance.limits.apiTasksHelp"),
   },
   {
     key: "library_threads",
-    label: "Background library threads",
-    help: "Default pool size for supported libraries. Explicit environment overrides are preserved.",
+    label: keep("maintenance.limits.libraryThreads"),
+    help: keep("maintenance.limits.libraryThreadsHelp"),
   },
 ];
 type Draft = Record<keyof ResourceValues, string>;
@@ -62,15 +66,16 @@ export function SessionCapacityFactsRow({
   capacity: SessionCapacityFacts;
   label: string;
 }) {
+  const t = useT();
   return (
     <dl className={styles.spec} data-testid="session-capacity-facts">
       <div>
         <dd>{capacity.cpus ?? "?"}</dd>
-        <dt>CPUs</dt>
+        <dt>{t("maintenance.limits.cpus")}</dt>
       </div>
       <div>
         <dd>{capacity.memory_bytes === null ? "?" : gib(capacity.memory_bytes)}</dd>
-        <dt>Memory</dt>
+        <dt>{t("maintenance.limits.memory")}</dt>
       </div>
       <div className={styles.picked}>
         <dd>{capacity.recommended}</dd>
@@ -81,13 +86,14 @@ export function SessionCapacityFactsRow({
 }
 
 export function ResourceLimits() {
+  const t = useT();
   const [data, setData] = useState<Pick<Resources, "settings"> | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [edited, setEdited] = useState<
     Partial<Record<keyof ResourceValues, boolean>>
   >({});
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const [error, setError] = useState<Said>("");
+  const [message, setMessage] = useState<Said>("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
@@ -112,7 +118,7 @@ export function ResourceLimits() {
           setError(
             e instanceof Error
               ? e.message
-              : "Unable to read resource settings.",
+              : keep("maintenance.limits.readFailed"),
           );
         }
       })
@@ -165,7 +171,7 @@ export function ResourceLimits() {
     if (Object.keys(patch).length === 0) {
       setBusy(false);
       setEdited({});
-      setMessage("No limits were changed.");
+      setMessage(keep("maintenance.limits.unchanged"));
       return;
     }
     try {
@@ -175,12 +181,10 @@ export function ResourceLimits() {
       );
       setDraft(draftOf(result.settings.values));
       setEdited({});
-      setMessage(
-        "Saved for new launches. Running sessions keep their current limits.",
-      );
+      setMessage(keep("maintenance.limits.saved"));
     } catch (e: unknown) {
       setError(
-        e instanceof Error ? e.message : "Unable to save resource limits.",
+        e instanceof Error ? e.message : keep("maintenance.limits.saveFailed"),
       );
     } finally {
       setBusy(false);
@@ -199,12 +203,24 @@ export function ResourceLimits() {
     const reserved = pair
       ? Number(draft.session_reserved_automations)
       : (data.settings.reserved_effective ?? data.settings.values.session_reserved_automations);
-    return `${reserveHelp(max, reserved, "sessions")} At least 1.`;
+    return t("maintenance.limits.reserveHint", { help: reserveHelp(max, reserved, "sessions") });
   }
+
+  /** A field's recommendation and range, as the card prints them. */
+  const recommended = (key: keyof ResourceValues) =>
+    data
+      ? {
+          recommended: data.settings.recommended[key].toLocaleString(),
+          min: data.settings.bounds[key].min.toLocaleString(),
+          max: data.settings.bounds[key].max.toLocaleString(),
+        }
+      : {};
 
   function renderField(field: (typeof fields)[number]) {
     if (!data || !draft) return null;
-    const { key, label, help } = field;
+    const { key } = field;
+    const label = said(t, field.label);
+    const help = said(t, field.help);
     const reserve = key === "session_reserved_automations";
     return (
       <label key={key}>
@@ -230,11 +246,10 @@ export function ResourceLimits() {
         ) : (
           <small>
             {help}
-            {help ? " " : ""}Recommended
-            {key === "max_sessions" ? " for this system" : ""}:{" "}
-            {data.settings.recommended[key].toLocaleString()}. Range:{" "}
-            {data.settings.bounds[key].min.toLocaleString()}–
-            {data.settings.bounds[key].max.toLocaleString()}.
+            {help ? " " : ""}
+            {key === "max_sessions"
+              ? t("maintenance.limits.recommendedSystem", recommended(key))
+              : t("maintenance.limits.recommended", recommended(key))}
           </small>
         )}
       </label>
@@ -244,20 +259,17 @@ export function ResourceLimits() {
   return (
     <>
       <section className={styles.card} aria-labelledby="resources-heading">
-        <h2 id="resources-heading">Sessions and memory</h2>
-        <p className={styles.hint}>
-          Choose how many sessions run at once, and how much memory each API
-          session can use, including the tools it runs.
-        </p>
+        <h2 id="resources-heading">{t("maintenance.limits.title")}</h2>
+        <p className={styles.hint}>{t("maintenance.limits.hint")}</p>
         {error && (
           <p className={styles.notice} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
-        {!data && loading && <p role="status">Loading resource settings…</p>}
+        {!data && loading && <p role="status">{t("maintenance.limits.loading")}</p>}
         {!data && !loading && (
           <button type="button" className={styles.secondary} onClick={refresh}>
-            Retry
+            {t("maintenance.limits.retry")}
           </button>
         )}
         {data && draft && (
@@ -272,21 +284,15 @@ export function ResourceLimits() {
               data-testid="session-limit-card"
             >
               <h3>
-                Session limit
+                {t("maintenance.limits.sessionLimit")}
                 {data.settings.running !== null && (
-                  <span> · {data.settings.running} running</span>
+                  <span> · {t("maintenance.limits.running", { n: data.settings.running })}</span>
                 )}
               </h3>
-              <p className={styles.hint}>
-                How many agent sessions can run at once. Subagents inside a
-                session don't count. At the limit, new sessions and missions are
-                refused until one is archived or ends, or you raise the limit;
-                an automation step waits in a queue for the next free slot
-                instead. Nothing running is ever stopped.
-              </p>
+              <p className={styles.hint}>{t("maintenance.limits.sessionLimitHint")}</p>
               <SessionCapacityFactsRow
                 capacity={data.settings.capacity}
-                label="Recommended"
+                label={t("maintenance.limits.recommendedLabel")}
               />
               <p className={styles.hint}>
                 {capacityReason(data.settings.capacity)}
@@ -308,17 +314,17 @@ export function ResourceLimits() {
               {Number(draft.max_sessions) >
                 data.settings.recommended.max_sessions && (
                 <p className={styles.notice}>
-                  {draft.max_sessions} is above the recommendation for this
-                  system. Sessions may slow each other down.
+                  {t("maintenance.limits.aboveRecommendation", { n: draft.max_sessions })}
                 </p>
               )}
               {data.settings.running !== null &&
                 data.settings.running >
                   data.settings.recommended.max_sessions && (
                   <p className={styles.notice}>
-                    {data.settings.running} sessions are running, above the
-                    recommended {data.settings.recommended.max_sessions}.
-                    Nothing is stopped.
+                    {t("maintenance.limits.runningAbove", {
+                      running: data.settings.running,
+                      recommended: data.settings.recommended.max_sessions,
+                    })}
                   </p>
                 )}
               <button
@@ -327,7 +333,7 @@ export function ResourceLimits() {
                 data-testid="session-limit-see-running"
                 onClick={() => openSessionLimit()}
               >
-                See what's running
+                {t("maintenance.limits.seeRunning")}
               </button>
             </div>
             <div className={styles.memory}>
@@ -335,14 +341,9 @@ export function ResourceLimits() {
                 .filter(({ key }) => key === "api_memory_gib")
                 .map(renderField)}
             </div>
-            <p className={styles.hint}>
-              Reaching this limit kills one of the session’s processes, usually
-              the largest tool; the agent usually keeps running. Choose an
-              allowance that fits your workload and server. A lower host limit
-              still takes precedence.
-            </p>
+            <p className={styles.hint}>{t("maintenance.limits.memoryHint")}</p>
             <details className={styles.advanced}>
-              <summary>Advanced process and thread limits</summary>
+              <summary>{t("maintenance.limits.advanced")}</summary>
               <div className={styles.fields}>
                 {fields
                   .filter(
@@ -354,13 +355,14 @@ export function ResourceLimits() {
               {data.settings.sources.console_tasks === "environment" && (
                 <div className={styles.notice}>
                   <p>
-                    The next console launch currently uses TasksMax=
-                    {data.settings.console_tasks_max} from the host environment.
+                    {t("maintenance.limits.hostOverride", {
+                      value: data.settings.console_tasks_max,
+                    })}
                   </p>
                   <p>
                     {edited.console_tasks
-                      ? "Saving will replace this override with the console value above for new launches."
-                      : "Edit the console limit or select its value to replace this override. Other changes preserve it."}
+                      ? t("maintenance.limits.overrideReplaced")
+                      : t("maintenance.limits.overrideKept")}
                   </p>
                   <button
                     className={styles.secondary}
@@ -382,8 +384,8 @@ export function ResourceLimits() {
                     }}
                   >
                     {edited.console_tasks
-                      ? "Keep host override"
-                      : "Use console value above"}
+                      ? t("maintenance.limits.keepOverride")
+                      : t("maintenance.limits.useConsoleValue")}
                   </button>
                 </div>
               )}
@@ -393,13 +395,11 @@ export function ResourceLimits() {
               {!!data.settings.library_overrides.length && (
                 <details>
                   <summary>
-                    Library environment overrides (
-                    {data.settings.library_overrides.length})
+                    {t("maintenance.limits.libraryOverrides", {
+                      n: data.settings.library_overrides.length,
+                    })}
                   </summary>
-                  <p className={styles.hint}>
-                    These explicit values take precedence over the background
-                    library default. A child tool may also set its own values.
-                  </p>
+                  <p className={styles.hint}>{t("maintenance.limits.libraryOverridesHint")}</p>
                   <ul>
                     {data.settings.library_overrides.map((override) => (
                       <li key={override.name}>
@@ -416,7 +416,7 @@ export function ResourceLimits() {
                 type="submit"
                 disabled={!valid || busy || loading}
               >
-                {busy ? "Saving…" : "Save limits"}
+                {busy ? t("maintenance.saving") : t("maintenance.limits.save")}
               </button>
               <button
                 className={styles.secondary}
@@ -432,19 +432,14 @@ export function ResourceLimits() {
                     max_sessions: true,
                     session_reserved_automations: true,
                   });
-                  setMessage(
-                    "Recommended values selected. Save to apply them to new launches.",
-                  );
+                  setMessage(keep("maintenance.limits.restored"));
                 }}
               >
-                Restore recommended
+                {t("maintenance.limits.restore")}
               </button>
             </div>
-            <p className={styles.hint}>
-              Running sessions keep the limits they started with. Saving does
-              not restart them.
-            </p>
-            {message && <p role="status">{message}</p>}
+            <p className={styles.hint}>{t("maintenance.limits.keepLimits")}</p>
+            {message && <p role="status">{said(t, message)}</p>}
           </form>
         )}
       </section>

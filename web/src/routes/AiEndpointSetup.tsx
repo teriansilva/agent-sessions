@@ -1,5 +1,6 @@
 import { Lock, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useBrand } from "../app/brand";
 import { useConfig, useConfigRefresh } from "../app/config";
 import {
   ENDPOINT_LED_CLASS,
@@ -19,6 +20,10 @@ import {
   recipient,
 } from "../lib/aiProviders";
 import { api, ApiError } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { t as tr } from "../lib/i18n/runtime";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import type {
   AiModelMode,
   AiProvider,
@@ -48,11 +53,11 @@ const FALLBACK: AiReviewConfig = {
 let catalogCache: AiProvider[] | null = null;
 
 const THINKING_LEVELS: readonly { id: AiThinkingLevel; label: string }[] = [
-  { id: "auto", label: "Auto" },
-  { id: "off", label: "Off" },
-  { id: "low", label: "Low" },
-  { id: "medium", label: "Medium" },
-  { id: "high", label: "High" },
+  { id: "auto", get label() { return tr("aiEndpoint.setup.thinkingAuto"); } },
+  { id: "off", get label() { return tr("aiEndpoint.setup.thinkingOff"); } },
+  { id: "low", get label() { return tr("aiEndpoint.setup.thinkingLow"); } },
+  { id: "medium", get label() { return tr("aiEndpoint.setup.thinkingMedium"); } },
+  { id: "high", get label() { return tr("aiEndpoint.setup.thinkingHigh"); } },
 ];
 
 const TIMEOUT_MIN = 10;
@@ -78,7 +83,7 @@ type Outcome =
   | { kind: "untested" }
   | {
       kind: "failed";
-      message: string;
+      message: Said;
       during: "test" | "save";
       /** A gateway that is down right now may be saved on purpose. A request the SERVER refused
        *  (a malformed URL, a key for another host) may not — it would be refused again. */
@@ -90,13 +95,13 @@ type Models =
   | { kind: "loading" }
   | { kind: "ok"; models: string[] }
   | { kind: "unlisted" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: Said };
 
 type ModelSave =
   | { kind: "idle" }
   | { kind: "saving" }
   | { kind: "saved" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: Said };
 
 const isNewKey = (v: string) => v.trim() !== "" && v.trim() !== KEY_MASK;
 const timeoutText = (t: number | null) => (t == null ? "" : String(t));
@@ -119,14 +124,14 @@ function hostOf(url: string): string {
   }
 }
 
-function reason(e: unknown, fallback: string): string {
+function reason(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
 function failure(e: unknown, during: "test" | "save"): Outcome {
   return {
     kind: "failed",
-    message: reason(e, "The endpoint couldn’t be checked."),
+    message: reason(e, keep("aiEndpoint.setup.checkFailed")),
     during,
     canSaveAnyway: !(e instanceof ApiError && e.status === 422),
   };
@@ -163,6 +168,8 @@ export function AiEndpointSetup({
 }: {
   variant?: "settings" | "wizard";
 }) {
+  const t = useT();
+  const brand = useBrand();
   const idp = useId();
   const cfgBlock = useConfig()?.ai_review;
   const refreshConfig = useConfigRefresh();
@@ -400,7 +407,7 @@ export function AiEndpointSetup({
         if (g !== modelsGen.current) return;
         setModels({
           kind: "error",
-          message: reason(e, "The saved endpoint couldn’t be checked."),
+          message: reason(e, keep("aiEndpoint.setup.savedCheckFailed")),
         });
         recordEndpointCheck(origin, keySet, "down");
       }
@@ -603,7 +610,7 @@ export function AiEndpointSetup({
     if (parsedTimeout === undefined) {
       setModelSave({
         kind: "error",
-        message: `Request timeout must be ${TIMEOUT_MIN}–${TIMEOUT_MAX} seconds, or empty for the server default.`,
+        message: keep("aiEndpoint.setup.timeoutInvalidLong", { min: String(TIMEOUT_MIN), max: String(TIMEOUT_MAX) }),
       });
       return;
     }
@@ -650,7 +657,7 @@ export function AiEndpointSetup({
     } catch (e) {
       setModelSave({
         kind: "error",
-        message: reason(e, "Couldn’t save — please try again."),
+        message: reason(e, keep("aiEndpoint.setup.saveFailed")),
       });
     } finally {
       endWrite();
@@ -688,107 +695,110 @@ export function AiEndpointSetup({
     outcome.kind === "testing"
       ? {
           cls: styles.hint,
-          text: `Testing ${draftHost}… nothing is saved yet.`,
+          text: t("aiEndpoint.setup.noteTesting", { host: draftHost }),
         }
       : outcome.kind === "saving"
-        ? { cls: styles.hint, text: `Testing ${draftHost}, then saving…` }
+        ? { cls: styles.hint, text: t("aiEndpoint.setup.noteSaving", { host: draftHost }) }
         : outcome.kind === "failed"
           ? {
               cls: styles.err,
               text:
                 outcome.during === "save"
-                  ? `✗ Not saved — ${outcome.message}`
-                  : `✗ ${outcome.message}`,
+                  ? t("aiEndpoint.setup.noteNotSaved", { message: said(t, outcome.message) })
+                  : t("aiEndpoint.setup.noteFailed", { message: said(t, outcome.message) }),
             }
           : outcome.kind === "listed"
             ? {
                 cls: styles.ok,
                 text: outcome.saved
-                  ? `✓ Connected — ${outcome.count} model${outcome.count === 1 ? "" : "s"} available.`
-                  : `✓ The endpoint answered — ${outcome.count} model${outcome.count === 1 ? "" : "s"} available. Not saved yet.`,
+                  ? t("aiEndpoint.setup.noteConnected", { count: outcome.count, n: String(outcome.count) })
+                  : t("aiEndpoint.setup.noteAnswered", { count: outcome.count, n: String(outcome.count) }),
               }
             : outcome.kind === "unlisted"
               ? {
                   cls: styles.ok,
                   text: outcome.saved
-                    ? "✓ Saved — this endpoint doesn’t list models; type the model id below."
-                    : "✓ The endpoint answered, but doesn’t list models. Not saved yet.",
+                    ? t("aiEndpoint.setup.noteSavedUnlisted")
+                    : t("aiEndpoint.setup.noteAnsweredUnlisted"),
                 }
               : outcome.kind === "untested"
-                ? { cls: styles.warn, text: "Saved without testing." }
+                ? { cls: styles.warn, text: t("aiEndpoint.setup.noteUntested") }
                 : !ackOk
                   ? {
                       cls: styles.warn,
-                      text: "Tick the acknowledgement to test or save. Nothing is sent before.",
+                      text: t("aiEndpoint.setup.noteAck"),
                     }
                   : keyMissing
                     ? {
                         cls: styles.warn,
-                        text: `Enter the API key for ${draftHost} to test or save.`,
+                        text: t("aiEndpoint.setup.noteKeyMissing", { host: draftHost }),
                       }
                     : connectionDirty
                       ? {
                           cls: styles.warn,
-                          text: "● Unsaved — Save connection tests it, then stores it.",
+                          text: t("aiEndpoint.setup.noteDirty"),
                         }
                       : !block.configured
                         ? {
                             cls: styles.hint,
-                            text: "Enter the base URL and an API key, then Save connection.",
+                            text: t("aiEndpoint.setup.noteNotConfigured"),
                           }
                         : models.kind === "loading"
                           ? {
                               cls: styles.hint,
-                              text: "Checking the saved connection…",
+                              text: t("aiEndpoint.setup.noteChecking"),
                             }
                           : models.kind === "error"
-                            ? { cls: styles.err, text: `✗ ${models.message}` }
+                            ? { cls: styles.err, text: t("aiEndpoint.setup.noteFailed", { message: said(t, models.message) }) }
                             : models.kind === "ok"
                               ? {
                                   cls: styles.ok,
-                                  text: `✓ Connected — ${models.models.length} model${models.models.length === 1 ? "" : "s"} available.`,
+                                  text: t("aiEndpoint.setup.noteConnected", {
+                                    count: models.models.length,
+                                    n: String(models.models.length),
+                                  }),
                                 }
                               : models.kind === "unlisted"
                                 ? {
                                     cls: styles.ok,
-                                    text: "✓ Saved — this endpoint doesn’t list models.",
+                                    text: t("aiEndpoint.setup.noteSavedUnlistedShort"),
                                   }
                                 : null;
 
-  const active = block.model || "no active model yet";
+  const active = block.model || t("aiEndpoint.setup.noActiveModel");
   const timeoutLabel =
     block.request_timeout == null
-      ? "server-default timeout"
-      : `${block.request_timeout} s timeout`;
+      ? t("aiEndpoint.setup.timeoutDefault")
+      : t("aiEndpoint.setup.timeoutSeconds", { seconds: String(block.request_timeout) });
   const modelNote: { cls: string; text: string } =
     modelSave.kind === "error"
-      ? { cls: styles.err, text: `✗ ${modelSave.message}` }
+      ? { cls: styles.err, text: t("aiEndpoint.setup.noteFailed", { message: said(t, modelSave.message) }) }
       : modelSave.kind === "saving" || (writing && modelSave.kind !== "saved")
-        ? { cls: styles.hint, text: "Saving…" }
+        ? { cls: styles.hint, text: t("aiEndpoint.setup.modelSaving") }
         : !block.configured
-          ? { cls: styles.hint, text: "Save a connection first." }
+          ? { cls: styles.hint, text: t("aiEndpoint.setup.modelNoConnection") }
           : specificMissing && !modelLocked
-            ? { cls: styles.warn, text: "Pick a model, or switch back to Auto." }
+            ? { cls: styles.warn, text: t("aiEndpoint.setup.modelPick") }
           : modelLocked
-            ? { cls: styles.hint, text: `Active: ${active}` }
+            ? { cls: styles.hint, text: t("aiEndpoint.setup.modelActive", { model: active }) }
             : parsedTimeout === undefined
               ? {
                   cls: styles.warn,
-                  text: `Request timeout must be ${TIMEOUT_MIN}–${TIMEOUT_MAX} seconds, or empty.`,
+                  text: t("aiEndpoint.setup.timeoutInvalid", { min: String(TIMEOUT_MIN), max: String(TIMEOUT_MAX) }),
                 }
               : modelDirty
                 ? {
                     cls: styles.warn,
-                    text: `● Unsaved — active is still ${active}.`,
+                    text: t("aiEndpoint.setup.modelDirty", { model: active }),
                   }
                 : modelSave.kind === "saved"
                   ? {
                       cls: styles.ok,
-                      text: `✓ Model saved — active: ${active} · ${timeoutLabel}. The next AI request uses it.`,
+                      text: t("aiEndpoint.setup.modelSaved", { model: active, timeout: timeoutLabel }),
                     }
                   : {
                       cls: styles.hint,
-                      text: `Active: ${active} · ${timeoutLabel}`,
+                      text: t("aiEndpoint.setup.modelActiveTimeout", { model: active, timeout: timeoutLabel }),
                     };
 
   const cardClass = `${variant === "settings" ? styles.section : styles.endpointPlain} ${styles.endpointCard}`;
@@ -804,13 +814,22 @@ export function AiEndpointSetup({
       {variant === "settings" && (
         <div className={styles.endpointStrip} data-testid="endpoint-status">
           <span>
-            Endpoint <b>{hostOf(block.base_url) || "not set"}</b>
+            {rich(
+              t("aiEndpoint.setup.stripEndpoint", protect({ host: hostOf(block.base_url) || t("aiEndpoint.setup.stripNotSet") })),
+              [(s) => <b>{s}</b>],
+            )}
           </span>
           <span>
-            Key <b>{block.api_key_set ? "stored" : "none"}</b>
+            {rich(
+              block.api_key_set ? t("aiEndpoint.setup.stripKeyStored") : t("aiEndpoint.setup.stripKeyNone"),
+              [(s) => <b>{s}</b>],
+            )}
           </span>
           <span>
-            Model <b>{block.model || "none"}</b>
+            {rich(
+              t("aiEndpoint.setup.stripModel", protect({ model: block.model || t("aiEndpoint.setup.stripModelNone") })),
+              [(s) => <b>{s}</b>],
+            )}
           </span>
           <span className={styles.endpointStripState}>
             <span
@@ -827,18 +846,13 @@ export function AiEndpointSetup({
           <span className={styles.stepNum} aria-hidden="true">
             01
           </span>{" "}
-          Connection
+          {t("aiEndpoint.setup.connectionTitle")}
         </h2>
-        <p className={styles.hint}>
-          Where AI requests go, and the key they carry. One provider powers
-          every AI feature: HQ, session review and recaps, handoff briefs,
-          auto-sort, the mission-control scan, the orchestrator and mission
-          turns. The key is stored server-side and never sent to the browser.
-        </p>
+        <p className={styles.hint}>{t("aiEndpoint.setup.connectionIntro")}</p>
 
         <div className={styles.aiField}>
           <span className={styles.aiFieldLabel} id={`${idp}-provider-h`}>
-            Provider
+            {t("aiEndpoint.setup.provider")}
           </span>
           {groups(catalog).map((g) => (
             <div
@@ -869,36 +883,35 @@ export function AiEndpointSetup({
           ))}
           {variant === "wizard" && !hosted && (
             <p className={styles.hint}>
-              <code>localhost</code> is the machine BattleLab runs on, not this
-              browser&apos;s device. A preset fills in the server&apos;s usual
-              address — check the port, then Save connection. A local server
-              that doesn&apos;t check keys still needs one here: type any text,
-              like <code>local</code>.
+              {rich(t("aiEndpoint.setup.localhostHint", protect({ product: brand.name })), [
+                (s) => <code>{s}</code>,
+                (s) => <code>{s}</code>,
+              ])}
             </p>
           )}
         </div>
 
         {hosted ? (
           <div className={styles.aiField}>
-            <span className={styles.aiFieldLabel}>Endpoint</span>
+            <span className={styles.aiFieldLabel}>{t("aiEndpoint.setup.endpoint")}</span>
             <p
               className={styles.aiFixedEndpoint}
               data-testid="ai-fixed-endpoint"
             >
-              {hostOf(row.base_url)} · fixed by BattleLab
+              {t("aiEndpoint.setup.fixedEndpoint", { host: hostOf(row.base_url), product: brand.name })}
             </p>
           </div>
         ) : (
           <div className={styles.aiField}>
             <label className={styles.aiFieldLabel} htmlFor={`${idp}-base-url`}>
-              Base URL (OpenAI-compatible)
+              {t("aiEndpoint.setup.baseUrl")}
             </label>
             <input
               id={`${idp}-base-url`}
               className={styles.aiInput}
               type="url"
               spellCheck={false}
-              placeholder="https://ai.example.io/v1"
+              placeholder={t("aiEndpoint.setup.baseUrlPlaceholder")}
               value={urlDraft}
               onChange={(e) => editUrl(e.target.value)}
               onKeyDown={enterSaves}
@@ -911,9 +924,9 @@ export function AiEndpointSetup({
             className={styles.aiFieldLabel}
             {...(keyInputShown ? { htmlFor: `${idp}-api-key` } : {})}
           >
-            API key
+            {t("aiEndpoint.setup.apiKey")}
             {block.api_key_set && !hostChanged && (
-              <span className={styles.aiKeyBadge}>set</span>
+              <span className={styles.aiKeyBadge}>{t("aiEndpoint.setup.keySet")}</span>
             )}
           </label>
           <div className={styles.aiKeyRow}>
@@ -932,10 +945,12 @@ export function AiEndpointSetup({
                 spellCheck={false}
                 placeholder={
                   hostChanged
-                    ? `key for ${draftHost}${row.key_hint ? ` (${row.key_hint})` : ""}`
+                    ? row.key_hint
+                      ? t("aiEndpoint.setup.keyForHint", { host: draftHost, hint: row.key_hint })
+                      : t("aiEndpoint.setup.keyFor", { host: draftHost })
                     : block.api_key_set
-                      ? "new key"
-                      : row.key_hint || "sk-…"
+                      ? t("aiEndpoint.setup.keyNew")
+                      : row.key_hint || t("aiEndpoint.setup.keyPlaceholder")
                 }
                 value={keyDraft}
                 onChange={(e) => {
@@ -945,7 +960,7 @@ export function AiEndpointSetup({
                 onKeyDown={enterSaves}
               />
             ) : (
-              <span className={styles.aiSecretReadout}>{KEY_MASK} stored</span>
+              <span className={styles.aiSecretReadout}>{t("aiEndpoint.setup.keyStored", { mask: KEY_MASK })}</span>
             )}
             {block.api_key_set &&
               !hostChanged &&
@@ -958,18 +973,18 @@ export function AiEndpointSetup({
                     setKeyEditing(false);
                     onDraftEdit();
                   }}
-                  title="Keep the stored API key"
+                  title={t("aiEndpoint.setup.keepKeyTitle")}
                 >
-                  Cancel
+                  {t("aiEndpoint.setup.cancel")}
                 </button>
               ) : (
                 <button
                   type="button"
                   className={styles.secBtnGhost}
                   onClick={() => setKeyEditing(true)}
-                  title="Enter a new API key"
+                  title={t("aiEndpoint.setup.replaceKeyTitle")}
                 >
-                  Replace key
+                  {t("aiEndpoint.setup.replaceKey")}
                 </button>
               ))}
             {block.api_key_set && (
@@ -978,16 +993,16 @@ export function AiEndpointSetup({
                 className={styles.secBtnGhost}
                 disabled={writing}
                 onClick={() => void removeKey()}
-                title="Remove the stored API key"
+                title={t("aiEndpoint.setup.removeKeyTitle")}
               >
-                Remove key
+                {t("aiEndpoint.setup.removeKey")}
               </button>
             )}
           </div>
           <p className={hostChanged ? styles.warn : styles.hint}>
             {hostChanged
-              ? `New host — enter its API key. The stored key is only ever sent to the host it was saved for.`
-              : "Write-only: the stored key is never shown."}
+              ? t("aiEndpoint.setup.newHost")
+              : t("aiEndpoint.setup.writeOnly")}
           </p>
         </div>
 
@@ -1001,38 +1016,28 @@ export function AiEndpointSetup({
             >
               <p className={styles.aiEgressHead} id={`${idp}-egress-h`}>
                 <span className="hud-led attention" aria-hidden="true" />
-                Session data leaves this host
+                {t("aiEndpoint.setup.egressHead")}
               </p>
               {hosted ? (
                 <p className={styles.aiEgressText}>
-                  With <b>{who}</b> every AI feature sends what it reads to{" "}
-                  <b>{who}</b>: session transcripts, terminal output, unsent
-                  drafts, mission and HQ conversations. Stored secrets are still
-                  redacted first.
+                  {rich(t("aiEndpoint.setup.egressHosted", protect({ who })), [
+                    (s) => <b>{s}</b>,
+                    (s) => <b>{s}</b>,
+                  ])}
                 </p>
               ) : (
                 <p className={styles.aiEgressText}>
-                  <b>{who}</b> is not on this host. Every AI feature sends what
-                  it reads there: session transcripts, terminal output, unsent
-                  drafts, mission and HQ conversations. Stored secrets are still
-                  redacted first.
+                  {rich(t("aiEndpoint.setup.egressRemote", protect({ who })), [(s) => <b>{s}</b>])}
                 </p>
               )}
               <ul className={styles.aiEgressList}>
                 {hosted ? (
                   <>
-                    <li>
-                      {who}&apos;s terms, retention and data location apply, not
-                      BattleLab&apos;s.
-                    </li>
-                    <li>Usage is billed to your {who} account.</li>
+                    <li>{t("aiEndpoint.setup.egressTerms", { who, product: brand.name })}</li>
+                    <li>{t("aiEndpoint.setup.egressBilling", { who })}</li>
                   </>
                 ) : (
-                  <li>
-                    Whoever runs {who} decides what is kept and for how long.
-                    Check that host&apos;s terms and retention policy, not
-                    BattleLab&apos;s.
-                  </li>
+                  <li>{t("aiEndpoint.setup.egressOperator", { who, product: brand.name })}</li>
                 )}
               </ul>
               <label className={styles.aiAck}>
@@ -1047,21 +1052,18 @@ export function AiEndpointSetup({
                     onDraftEdit();
                   }}
                 />
-                <span>I understand session content is sent to {who}.</span>
+                <span>{t("aiEndpoint.setup.egressAck", { who })}</span>
               </label>
               {storedAckCovers && block.egress_ack?.source === "legacy" && (
                 <p className={styles.hint} data-testid="ai-egress-legacy">
-                  Carried over from before this version: you configured this
-                  endpoint earlier, so it kept working on upgrade. Change the
-                  URL or provider and you are asked again.
+                  {t("aiEndpoint.setup.egressLegacy")}
                 </p>
               )}
             </div>
           ) : (
             isLoopback(urlDraft) && (
               <p className={styles.hint} data-testid="ai-egress-local">
-                <b>{who}</b> is this host (loopback): no session content leaves
-                it.
+                {rich(t("aiEndpoint.setup.egressLocal", protect({ who })), [(s) => <b>{s}</b>])}
               </p>
             )
           ))}
@@ -1082,7 +1084,7 @@ export function AiEndpointSetup({
                 disabled={busy || writing || !canCheck}
                 onClick={() => void saveWithoutTesting()}
               >
-                Save without testing
+                {t("aiEndpoint.setup.saveUntested")}
               </button>
             )}
             <button
@@ -1091,7 +1093,7 @@ export function AiEndpointSetup({
               disabled={busy || !canCheck}
               onClick={() => void test()}
             >
-              Test
+              {t("aiEndpoint.setup.test")}
             </button>
             <button
               type="button"
@@ -1099,7 +1101,7 @@ export function AiEndpointSetup({
               disabled={busy || writing || !canCheck || !connectionDirty}
               onClick={() => void saveConnection()}
             >
-              Save connection
+              {t("aiEndpoint.setup.saveConnection")}
             </button>
           </div>
         </div>
@@ -1110,23 +1112,20 @@ export function AiEndpointSetup({
           <span className={styles.stepNum} aria-hidden="true">
             02
           </span>{" "}
-          Model
+          {t("aiEndpoint.setup.modelTitle")}
         </h2>
-        <p className={styles.hint}>
-          Which model answers, and how long one request may take.
-        </p>
+        <p className={styles.hint}>{t("aiEndpoint.setup.modelIntro")}</p>
         {block.configured && connectionDirty && (
           <p className={styles.lockBand}>
             <Lock size={13} aria-hidden="true" />
-            Save the connection first — this list belongs to the saved endpoint,
-            and the active model keeps serving until then.
+            {t("aiEndpoint.setup.modelLocked")}
           </p>
         )}
 
         {savedHosted && (
           <div className={styles.aiField}>
             <span className={styles.aiFieldLabel} id={`${idp}-mode-h`}>
-              Model
+              {t("aiEndpoint.setup.modelMode")}
             </span>
             <div
               className={styles.aiSeg}
@@ -1147,23 +1146,23 @@ export function AiEndpointSetup({
                     setModelSave({ kind: "idle" });
                   }}
                 >
-                  {m === "auto" ? "Auto" : "Specific"}
+                  {m === "auto" ? t("aiEndpoint.setup.modeAuto") : t("aiEndpoint.setup.modeSpecific")}
                 </button>
               ))}
             </div>
             <p className={styles.hint}>
               {modeDraft === "auto"
-                ? `Auto (default) uses ${savedRow.label}'s recommended model${
-                    savedRow.auto_model ? ` (${savedRow.auto_model} today)` : ""
-                  } and follows it when that model is retired.`
-                : `Specific: pick one from ${savedRow.label}'s own list.`}
+                ? savedRow.auto_model
+                  ? t("aiEndpoint.setup.modeAutoHintToday", { provider: savedRow.label, model: savedRow.auto_model })
+                  : t("aiEndpoint.setup.modeAutoHint", { provider: savedRow.label })
+                : t("aiEndpoint.setup.modeSpecificHint", { provider: savedRow.label })}
             </p>
           </div>
         )}
 
         <div className={styles.aiField} hidden={autoModel}>
           <label className={styles.aiFieldLabel} htmlFor={`${idp}-model`}>
-            {savedHosted ? "Specific model" : "Model"}
+            {savedHosted ? t("aiEndpoint.setup.specificModel") : t("aiEndpoint.setup.model")}
           </label>
           <div className={styles.aiModelRow}>
             {models.kind === "ok" ? (
@@ -1179,7 +1178,7 @@ export function AiEndpointSetup({
                   setModelSave({ kind: "idle" });
                 }}
               >
-                {!modelDraft && <option value="">— pick a model —</option>}
+                {!modelDraft && <option value="">{t("aiEndpoint.setup.pickModel")}</option>}
                 {modelDraft && !models.models.includes(modelDraft) && (
                   <option value={modelDraft}>{modelDraft}</option>
                 )}
@@ -1197,7 +1196,9 @@ export function AiEndpointSetup({
                 spellCheck={false}
                 disabled={modelLocked}
                 placeholder={
-                  models.kind === "loading" ? "loading model list…" : "model id"
+                  models.kind === "loading"
+                    ? t("aiEndpoint.setup.modelListLoading")
+                    : t("aiEndpoint.setup.modelIdPlaceholder")
                 }
                 value={modelDraft}
                 onChange={(e) => {
@@ -1211,8 +1212,8 @@ export function AiEndpointSetup({
             <button
               type="button"
               className={styles.secBtnGhost}
-              aria-label="Refresh model list"
-              title="Refresh model list"
+              aria-label={t("aiEndpoint.setup.refreshModels")}
+              title={t("aiEndpoint.setup.refreshModels")}
               disabled={modelLocked || models.kind === "loading"}
               onClick={() => void loadModels(true)}
             >
@@ -1221,48 +1222,48 @@ export function AiEndpointSetup({
           </div>
           {models.kind === "unlisted" && !modelLocked && (
             <p className={styles.hint}>
-              This endpoint doesn’t list models — type the model id.
+              {t("aiEndpoint.setup.unlistedHint")}
             </p>
           )}
         </div>
 
         <div className={styles.aiField}>
           <span className={styles.aiFieldLabel} id={`${idp}-thinking-h`}>
-            Thinking
+            {t("aiEndpoint.setup.thinking")}
           </span>
           <div
             className={styles.aiSeg}
             role="radiogroup"
             aria-labelledby={`${idp}-thinking-h`}
           >
-            {THINKING_LEVELS.map((t) => (
+            {THINKING_LEVELS.map((lvl) => (
               <button
-                key={t.id}
+                key={lvl.id}
                 type="button"
                 role="radio"
-                aria-checked={thinkingDraft === t.id}
+                aria-checked={thinkingDraft === lvl.id}
                 disabled={modelLocked || !savedRow.thinking_supported}
                 onClick={() => {
-                  setThinkingDraft(t.id);
+                  setThinkingDraft(lvl.id);
                   choiceRev.current += 1;
                   setChoiceEdited(true);
                   setModelSave({ kind: "idle" });
                 }}
               >
-                {t.label}
+                {lvl.label}
               </button>
             ))}
           </div>
           <p className={styles.hint} data-testid="ai-thinking-hint">
             {!savedRow.thinking_supported
-              ? `${savedRow.label} has no thinking setting. Requests are sent without one.`
-              : "Auto (default): background passes (reviews, recaps, sorting) run without thinking so they stay fast; HQ and chat use the provider's default. A level applies everywhere and makes answers slower and costlier."}
+              ? t("aiEndpoint.setup.thinkingUnsupported", { provider: savedRow.label })
+              : t("aiEndpoint.setup.thinkingHint")}
           </p>
         </div>
 
         <div className={styles.aiField}>
           <label className={styles.aiFieldLabel} htmlFor={`${idp}-timeout`}>
-            Request timeout
+            {t("aiEndpoint.setup.timeout")}
           </label>
           <div className={styles.aiIntervalRow}>
             <input
@@ -1281,12 +1282,10 @@ export function AiEndpointSetup({
                 setModelSave({ kind: "idle" });
               }}
             />
-            <span>seconds</span>
+            <span>{t("aiEndpoint.setup.seconds")}</span>
           </div>
           <p className={styles.hint}>
-            Hard timeout per AI request ({TIMEOUT_MIN}–{TIMEOUT_MAX}), for every
-            feature that uses this endpoint. Slow local models often need
-            60–180s. Leave empty to use the server default.
+            {t("aiEndpoint.setup.timeoutHint", { min: String(TIMEOUT_MIN), max: String(TIMEOUT_MAX) })}
           </p>
         </div>
 
@@ -1301,7 +1300,7 @@ export function AiEndpointSetup({
               disabled={modelLocked || !modelDirty || writing || specificMissing}
               onClick={() => void saveModel()}
             >
-              Save model
+              {t("aiEndpoint.setup.saveModel")}
             </button>
           </div>
         </div>

@@ -12,6 +12,8 @@
  */
 import { ExternalLink, Sparkles } from "lucide-react";
 
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import { releaseNotesUrl } from "../../lib/links";
 import { newestRelease, releaseLabel } from "../../whatsnew/due";
 import { bundledReleases, type WhatsNewRelease } from "../../whatsnew/releases";
@@ -34,6 +36,7 @@ export function UpdateWhatsNew({
   onOpen?: () => void;
   releases?: readonly WhatsNewRelease[];
 }) {
+  const t = useT();
   const newest = newestRelease(releases);
   const intro = newest?.slides[0];
   const stable = channel !== "main";
@@ -43,16 +46,18 @@ export function UpdateWhatsNew({
   return (
     <section className={styles.box} aria-labelledby="update-whats-new-h" data-testid="update-whats-new">
       <h3 id="update-whats-new-h" className={styles.h}>
-        {newest ? `What's new in ${releaseLabel(newest.version)}` : "What's new"}
+        {newest
+          ? t("updates.whatsNew.titleFor", { version: releaseLabel(newest.version) })
+          : t("updates.whatsNew.title")}
       </h3>
       {intro ? (
         <>
           <p className={styles.title}>{intro.title}</p>
           {intro.tiles?.length ? (
             <ul className={styles.list}>
-              {intro.tiles.map((t) => (
-                <li key={t.slide}>
-                  <b>{t.label}</b> — {t.text}
+              {intro.tiles.map((tile) => (
+                <li key={tile.slide}>
+                  <b>{tile.label}</b> — {tile.text}
                 </li>
               ))}
             </ul>
@@ -61,12 +66,12 @@ export function UpdateWhatsNew({
           )}
         </>
       ) : (
-        <p className={styles.body}>No release notes are bundled with this build.</p>
+        <p className={styles.body}>{t("updates.whatsNew.none")}</p>
       )}
       <div className={styles.actions}>
         {newest && onOpen ? (
           <button type="button" className={styles.open} onClick={onOpen}>
-            <Sparkles size={14} aria-hidden="true" /> Show what's new
+            <Sparkles size={14} aria-hidden="true" /> {t("updates.whatsNew.show")}
           </button>
         ) : null}
         {notes ? (
@@ -77,15 +82,14 @@ export function UpdateWhatsNew({
             rel="noopener noreferrer"
             data-testid="update-release-notes"
           >
-            Release notes for {notesFor?.replace(/^v?/, "v")} on GitHub
+            {t("updates.whatsNew.notes", { version: notesFor?.replace(/^v?/, "v") ?? "" })}
             <ExternalLink size={13} aria-hidden="true" />
           </a>
         ) : null}
       </div>
       {!stable ? (
         <p className={styles.body} data-testid="update-main-notes">
-          You're on <b>main</b>, the development branch: it moves commit by commit and has no
-          release notes. Stable releases link to theirs here.
+          {rich(t("updates.whatsNew.main"), [(s) => <b>{s}</b>])}
         </p>
       ) : null}
     </section>

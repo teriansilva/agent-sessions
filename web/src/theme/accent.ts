@@ -4,6 +4,12 @@
 // AND an accent. Presets are offered for one-tap selection; any custom hex is allowed.
 // Mirror of the server contract in src/agent_sessions/prefs.py (coerce_accent / DEFAULT_ACCENT).
 
+// Not `runtime`: e2e specs import this module outside Vite (see `translate.ts`).
+import { tOr } from "../lib/i18n/translate";
+import english from "../locales/en/appearance.json" with { type: "json" };
+
+const tr = (id: string): string => tOr(english, id);
+
 export const DEFAULT_ACCENT = "#ffb000"; // phosphor-amber — keep in sync with prefs.py
 
 export interface AccentPreset {
@@ -18,22 +24,22 @@ export interface AccentPreset {
 // (`onAccentFor`), pinned by accent.test.ts — which is why Indigo is a shade darker than the
 // Tailwind indigo it resembles. Order is the order of the swatch grid: warm → cool → neutral.
 export const ACCENT_PRESETS: AccentPreset[] = [
-  { id: "amber", label: "Amber", hex: "#ffb000" },
-  { id: "orange", label: "Orange", hex: "#ff7a1a" },
-  { id: "red", label: "Signal Red", hex: "#c02020" },
-  { id: "rose", label: "Rose", hex: "#f43f5e" },
-  { id: "magenta", label: "Magenta", hex: "#d6409f" },
-  { id: "violet", label: "Violet", hex: "#8b5cf6" },
-  { id: "indigo", label: "Indigo", hex: "#5b5ff0" },
-  { id: "blue", label: "Blue", hex: "#3b82f6" },
-  { id: "sky", label: "Sky", hex: "#38bdf8" },
-  { id: "cyan", label: "Cyan", hex: "#19b6c9" },
-  { id: "teal", label: "Teal", hex: "#14b8a6" },
-  { id: "green", label: "Tactical Green", hex: "#3fbf6f" },
-  { id: "lime", label: "Lime", hex: "#84cc16" },
-  { id: "yellow", label: "Yellow", hex: "#facc15" },
-  { id: "slate", label: "Slate", hex: "#8b98a5" },
-  { id: "ice", label: "Ice", hex: "#dbe4ee" },
+  { id: "amber", get label() { return tr("appearance.preset.accent.amber"); }, hex: "#ffb000" },
+  { id: "orange", get label() { return tr("appearance.preset.accent.orange"); }, hex: "#ff7a1a" },
+  { id: "red", get label() { return tr("appearance.preset.accent.red"); }, hex: "#c02020" },
+  { id: "rose", get label() { return tr("appearance.preset.accent.rose"); }, hex: "#f43f5e" },
+  { id: "magenta", get label() { return tr("appearance.preset.accent.magenta"); }, hex: "#d6409f" },
+  { id: "violet", get label() { return tr("appearance.preset.accent.violet"); }, hex: "#8b5cf6" },
+  { id: "indigo", get label() { return tr("appearance.preset.accent.indigo"); }, hex: "#5b5ff0" },
+  { id: "blue", get label() { return tr("appearance.preset.accent.blue"); }, hex: "#3b82f6" },
+  { id: "sky", get label() { return tr("appearance.preset.accent.sky"); }, hex: "#38bdf8" },
+  { id: "cyan", get label() { return tr("appearance.preset.accent.cyan"); }, hex: "#19b6c9" },
+  { id: "teal", get label() { return tr("appearance.preset.accent.teal"); }, hex: "#14b8a6" },
+  { id: "green", get label() { return tr("appearance.preset.accent.green"); }, hex: "#3fbf6f" },
+  { id: "lime", get label() { return tr("appearance.preset.accent.lime"); }, hex: "#84cc16" },
+  { id: "yellow", get label() { return tr("appearance.preset.accent.yellow"); }, hex: "#facc15" },
+  { id: "slate", get label() { return tr("appearance.preset.accent.slate"); }, hex: "#8b98a5" },
+  { id: "ice", get label() { return tr("appearance.preset.accent.ice"); }, hex: "#dbe4ee" },
 ];
 
 /** The preset a colour is, if it is one — the picker names the active accent ("Amber"), and a

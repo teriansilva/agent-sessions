@@ -3,6 +3,9 @@ import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useConfig, useConfigRefresh } from "../app/config";
 import { api, ApiError } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import type { AutoSortConfig, AutoSortReport } from "../types/api";
 import styles from "./Settings.module.css";
 import { promptPath } from "./settingsTabs";
@@ -28,6 +31,7 @@ const PER_PASS_HI = 50;
  *  so the threshold is an informed choice. Off by default; never touches a manually-assigned
  *  session; only assigns when the classifier clears the floor. */
 export function AutoSortSettings() {
+  const t = useT();
   const cfgBlock = useConfig()?.auto_sort;
   // Refetched after every save (#956): with one page per section, a remount on navigation is
   // routine, and a remount on a stale context shows pre-save values — the #667 failure mode.
@@ -76,9 +80,9 @@ export function AutoSortSettings() {
     };
   }, []);
 
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [running, setRunning] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<Said | null>(null);
   const [nearMisses, setNearMisses] = useState<
     NonNullable<AutoSortReport["near_misses"]>
   >([]);
@@ -96,8 +100,8 @@ export function AutoSortSettings() {
     } catch (e) {
       setError(
         e instanceof ApiError && e.status === 422
-          ? "That value was rejected — check the numbers."
-          : "Couldn’t save — please try again.",
+          ? keep("aiSettings.autoSort.rejected")
+          : keep("aiSettings.autoSort.saveFailed"),
       );
     }
   };
@@ -144,23 +148,23 @@ export function AutoSortSettings() {
       const rep = await api.autoSortNow();
       setNearMisses(rep.near_misses ?? []);
       if (rep.skipped) {
-        setResult(`Nothing to sort (${rep.skipped}).`);
+        setResult(keep("aiSettings.autoSort.skipped", { reason: rep.skipped }));
       } else if (rep.assigned.length > 0) {
         const n = rep.assigned.length;
-        setResult(`Assigned ${n} session${n === 1 ? "" : "s"} to projects.`);
+        setResult(keep("aiSettings.autoSort.assigned", { count: n, n: String(n) }));
       } else {
         const c = rep.candidates;
         setResult(
           c === 0
-            ? "No unassigned sessions to sort."
-            : `No confident matches among ${c} unassigned session${c === 1 ? "" : "s"}.`,
+            ? keep("aiSettings.autoSort.noCandidates")
+            : keep("aiSettings.autoSort.noMatches", { count: c, n: String(c) }),
         );
       }
     } catch (e) {
       setError(
         e instanceof ApiError && e.message
           ? e.message
-          : "Couldn’t run auto-sort — please try again.",
+          : keep("aiSettings.autoSort.runFailed"),
       );
     } finally {
       setRunning(false);
@@ -169,15 +173,9 @@ export function AutoSortSettings() {
 
   return (
     <section className={styles.section} aria-labelledby="auto-sort-h">
-      <h2 id="auto-sort-h">Auto-sort projects</h2>
-      <p className={styles.hint}>
-        When enabled, sessions that aren’t assigned to any project are
-        classified against your existing projects and assigned automatically —
-        using the AI endpoint from Endpoint &amp; model. It runs in the background and only
-        assigns when it clears the confidence floor; ambiguous sessions are left
-        alone, and a session you’ve assigned yourself is never changed.
-      </p>
-      {error && <p className={styles.err}>{error}</p>}
+      <h2 id="auto-sort-h">{t("aiSettings.autoSort.title")}</h2>
+      <p className={styles.hint}>{t("aiSettings.autoSort.intro")}</p>
+      {error && <p className={styles.err}>{said(t, error)}</p>}
 
       <label className={styles.aiToggle}>
         <input
@@ -185,18 +183,15 @@ export function AutoSortSettings() {
           checked={block.enabled}
           onChange={(e) => void save({ enabled: e.currentTarget.checked })}
         />
-        <span>Enable auto-sort</span>
+        <span>{t("aiSettings.autoSort.enable")}</span>
       </label>
       {!block.configured && (
-        <p className={styles.hint}>
-          Configure the AI endpoint above first — auto-sort reuses it and can’t
-          run until it’s set.
-        </p>
+        <p className={styles.hint}>{t("aiSettings.autoSort.notConfigured")}</p>
       )}
 
       <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor="auto-sort-interval">
-          Sort every
+          {t("aiSettings.autoSort.interval")}
         </label>
         <div className={styles.aiIntervalRow}>
           <input
@@ -209,17 +204,14 @@ export function AutoSortSettings() {
             onChange={(e) => setIntervalDraft(e.target.value)}
             onBlur={commitInterval}
           />
-          <span>minutes</span>
+          <span>{t("aiSettings.autoSort.minutes")}</span>
         </div>
-        <p className={styles.hint}>
-          How often the background loop checks for unassigned sessions (5–1440).
-          Each run is bounded — a large backlog is sorted across several runs.
-        </p>
+        <p className={styles.hint}>{t("aiSettings.autoSort.intervalHint")}</p>
       </div>
 
       <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor="auto-sort-confidence">
-          Confidence threshold
+          {t("aiSettings.autoSort.confidence")}
         </label>
         <div className={styles.aiIntervalRow}>
           <input
@@ -233,18 +225,14 @@ export function AutoSortSettings() {
             onChange={(e) => setConfidenceDraft(e.target.value)}
             onBlur={commitConfidence}
           />
-          <span>0 – 1 (lower = more matches)</span>
+          <span>{t("aiSettings.autoSort.confidenceRange")}</span>
         </div>
-        <p className={styles.hint}>
-          A session is assigned only when the classifier is at least this
-          confident (0.50–0.95). Lower it if confident matches are too rare;
-          raise it to be stricter.
-        </p>
+        <p className={styles.hint}>{t("aiSettings.autoSort.confidenceHint")}</p>
       </div>
 
       <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor="auto-sort-per-pass">
-          Sessions per run
+          {t("aiSettings.autoSort.perPass")}
         </label>
         <div className={styles.aiIntervalRow}>
           <input
@@ -257,28 +245,24 @@ export function AutoSortSettings() {
             onChange={(e) => setPerPassDraft(e.target.value)}
             onBlur={commitPerPass}
           />
-          <span>per pass (1–50)</span>
+          <span>{t("aiSettings.autoSort.perPassRange")}</span>
         </div>
-        <p className={styles.hint}>
-          How many unassigned sessions each run classifies — the background loop
-          and the button below. A larger backlog is cleared across several runs;
-          raise this to sort more at once.
-        </p>
+        <p className={styles.hint}>{t("aiSettings.autoSort.perPassHint")}</p>
       </div>
 
       <div className={styles.aiField}>
         <p className={styles.hint}>
-          The classifier instruction lives in{" "}
-          <Link
-            className={styles.nameLink}
-            to={promptPath("auto_sort")}
-            state={location.state}
-          >
-            Prompts → Project classifier
-          </Link>
-          , alongside every other prompt this app sends. Make it less
-          conservative there if too many sessions come back as “no confident
-          match”.
+          {rich(t("aiSettings.autoSort.promptLink"), [
+            (s) => (
+              <Link
+                className={styles.nameLink}
+                to={promptPath("auto_sort")}
+                state={location.state}
+              >
+                {s}
+              </Link>
+            ),
+          ])}
         </p>
       </div>
 
@@ -290,29 +274,31 @@ export function AutoSortSettings() {
           onClick={() => void runNow()}
           title={
             !block.configured
-              ? "Configure the AI endpoint first"
+              ? t("aiSettings.autoSort.needEndpoint")
               : !block.enabled
-                ? "Enable auto-sort first"
-                : "Sort unassigned sessions now"
+                ? t("aiSettings.autoSort.needEnable")
+                : t("aiSettings.autoSort.runTitle")
           }
         >
-          <Sparkles size={14} /> {running ? "Sorting…" : "Auto-sort now"}
+          <Sparkles size={14} /> {running ? t("aiSettings.autoSort.running") : t("aiSettings.autoSort.runNow")}
         </button>
-        {result && <p className={styles.ok}>{result}</p>}
+        {result && <p className={styles.ok}>{said(t, result)}</p>}
       </div>
       {/* Near-misses are the report's known-project picks that fell below the floor (the
           backend bounds + sorts them), so each resolves to a real project name. */}
       {nearMisses.length > 0 && (
         <p className={styles.hint}>
-          <strong>Closest:</strong>{" "}
-          {nearMisses.map((n, i) => (
-            <span key={n.id}>
-              {i > 0 ? " · " : ""}
-              {projNames[n.project_id] ?? n.project_id}{" "}
-              {n.confidence.toFixed(2)}
-            </span>
-          ))}{" "}
-          — lower the threshold to assign them.
+          {rich(t("aiSettings.autoSort.closest"), [
+            (s) => <strong>{s}</strong>,
+            () =>
+              nearMisses.map((n, i) => (
+                <span key={n.id}>
+                  {i > 0 ? " · " : ""}
+                  {projNames[n.project_id] ?? n.project_id}{" "}
+                  {n.confidence.toFixed(2)}
+                </span>
+              )),
+          ])}
         </p>
       )}
     </section>

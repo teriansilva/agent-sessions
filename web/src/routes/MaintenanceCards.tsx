@@ -11,7 +11,13 @@ import {
   type PruneSessionsPreview,
 } from "../lib/api";
 import styles from "./Settings.module.css";
+import { useBrand } from "../app/brand";
 import { engineLabel, useEngineRoster } from "../app/engineRoster";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
+
+type Translate = ReturnType<typeof useT>;
 
 /** Settings → Maintenance (#993): archive missions, prune caches, and compact each engine store that
  *  selects the sqlite-vacuum maintenance kind (#853 P4 — opencode's database today).
@@ -37,7 +43,9 @@ type MissionsInfo = Awaited<ReturnType<typeof api.archiveOldMissionsInfo>>;
 type Tone = "up" | "idle" | "down" | "attention";
 interface ResultLine {
   tone: Tone;
-  text: string;
+  /** Kept as a message (`keep`), rendered in the language active when shown; a server's text
+   *  stays a plain string. */
+  text: Said;
 }
 
 /** A dry run is usable only when its body actually carries the fields the card totals. A 200
@@ -60,9 +68,6 @@ function usableMissionsInfo(r: MissionsInfo): boolean {
     Array.isArray(r.unresolved)
   );
 }
-
-const MAINTENANCE_BUSY_COPY =
-  "Another maintenance job is running — unavailable; retry when maintenance finishes.";
 
 const DAYS_MAX = 3650;
 /** How often a card re-asks while another job holds the runner. */
@@ -87,16 +92,17 @@ function compactBytes(n: number): string {
   return `${v >= 10 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }
 
-const plural = (n: number, one: string, many = `${one}s`) =>
-  `${n.toLocaleString()} ${n === 1 ? one : many}`;
+/** A count's plural arguments: `count` picks the case, `n` is the number as the card prints it. */
+const pl = (n: number) => ({ count: n, n: n.toLocaleString() });
 
 function ResultLines({ lines }: { lines: ResultLine[] }) {
+  const t = useT();
   return (
     <ul className={styles.resultList} aria-live="polite">
       {lines.map((l, i) => (
         <li key={i} className={styles.resultLine} data-tone={l.tone}>
           <span className={`hud-led ${l.tone}`} aria-hidden="true" />
-          <span>{l.text}</span>
+          <span>{said(t, l.text)}</span>
         </li>
       ))}
     </ul>
@@ -107,12 +113,15 @@ function busyLine(job: string | undefined): ResultLine {
   return {
     tone: "attention",
     text: job
-      ? `A maintenance job is running (${job === SCHEDULE_JOB ? "the schedule" : job}) — unavailable; retry when maintenance finishes.`
-      : MAINTENANCE_BUSY_COPY,
+      ? keep("maintenance.busy.job", {
+          job: job === SCHEDULE_JOB ? keep("maintenance.busy.schedule") : job,
+        })
+      : keep("maintenance.busy.any"),
   };
 }
 
 function RefreshButton({ onClick, label }: { onClick: () => void; label: string }) {
+  const t = useT();
   return (
     <button
       type="button"
@@ -120,7 +129,7 @@ function RefreshButton({ onClick, label }: { onClick: () => void; label: string 
       onClick={onClick}
       aria-label={label}
     >
-      <RefreshCw size={16} /> Refresh
+      <RefreshCw size={16} /> {t("maintenance.refresh")}
     </button>
   );
 }
@@ -129,6 +138,7 @@ function RefreshButton({ onClick, label }: { onClick: () => void; label: string 
  *  running mission is never touched; a mission with an unresolved turn is skipped by the server's
  *  own fence and reported as such. Reversible — archived missions can be unarchived. */
 export function ArchiveMissionsCard() {
+  const t = useT();
   const [days, setDays] = useState(30);
   const [fetched, setFetched] = useState<{ days: number; info: MissionsInfo } | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -173,8 +183,8 @@ export function ArchiveMissionsCard() {
   // While another job holds the runner, keep asking: the card must come back on its own.
   useEffect(() => {
     if (!runner) return;
-    const t = setInterval(() => setReload((n) => n + 1), BUSY_POLL_MS);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setReload((n) => n + 1), BUSY_POLL_MS);
+    return () => clearInterval(timer);
   }, [runner]);
 
   const run = async () => {
@@ -185,20 +195,30 @@ export function ArchiveMissionsCard() {
       const lines: ResultLine[] = [
         {
           tone: "up",
-          text:
-            `Archived ${plural(r.archived, "mission")} and ${plural(r.sessions_archived, "of their sessions", "of their sessions")}; ` +
-            `stopped ${plural(r.terminals_stopped, "live terminal")}. Transcripts are kept.`,
+          text: keep("maintenance.archive.done", {
+            ...pl(r.archived),
+            sessionsN: r.sessions_archived.toLocaleString(),
+            terminals: r.terminals_stopped,
+            terminalsN: r.terminals_stopped.toLocaleString(),
+          }),
         },
       ];
       for (const s of r.skipped) {
-        lines.push({ tone: "idle", text: `Skipped mission ${s.mission_id}: ${s.reason}` });
+        lines.push({
+          tone: "idle",
+          text: keep("maintenance.archive.skipped", { id: s.mission_id, reason: s.reason }),
+        });
       }
       for (const f of r.failed) {
         lines.push({
           tone: "down",
           text: f.session_key
-            ? `Session ${f.session_key} was not archived (mission ${f.mission_id} is archived): ${f.reason}`
-            : `Mission ${f.mission_id} was not archived: ${f.reason}`,
+            ? keep("maintenance.archive.sessionFailed", {
+                key: f.session_key,
+                id: f.mission_id,
+                reason: f.reason,
+              })
+            : keep("maintenance.archive.missionFailed", { id: f.mission_id, reason: f.reason }),
         });
       }
       setResult(lines);
@@ -206,7 +226,7 @@ export function ArchiveMissionsCard() {
       setResult([
         e instanceof ApiError && e.status === 409
           ? busyLine((e.record as { busy?: { job?: string } } | undefined)?.busy?.job)
-          : { tone: "down", text: "Couldn’t archive missions — please try again." },
+          : { tone: "down", text: keep("maintenance.archive.failed") },
       ]);
     } finally {
       setBusy(false);
@@ -220,25 +240,24 @@ export function ArchiveMissionsCard() {
 
   return (
     <section className={styles.section} aria-labelledby="missions-archive-h">
-      <h2 id="missions-archive-h">Archive old missions</h2>
-      <p className={styles.hint}>
-        Archive finished missions (done, failed or abandoned). Their sessions
-        are archived with them: live terminals are stopped, transcripts are
-        kept. A mission with an unresolved turn is skipped. Archived missions
-        can be unarchived.
-      </p>
+      <h2 id="missions-archive-h">{t("maintenance.archive.title")}</h2>
+      <p className={styles.hint}>{t("maintenance.archive.hint")}</p>
       {confirming && info ? (
         <div>
           <p className={styles.confirmText}>
-            Archive {plural(eligible, "mission")} older than {plural(days, "day")}?
+            {t("maintenance.archive.confirm", {
+              ...pl(eligible),
+              days,
+              daysN: days.toLocaleString(),
+            })}
           </p>
           <p className={styles.hint}>
-            {plural(info.sessions, "session")} {info.sessions === 1 ? "is" : "are"}{" "}
-            archived with them and {plural(info.live_sessions, "live terminal")}{" "}
-            will be stopped; transcripts are kept.
-            {unresolved
-              ? ` ${plural(unresolved, "mission")} with an unresolved turn will be skipped.`
-              : ""}
+            {t("maintenance.archive.confirmHint", {
+              ...pl(info.sessions),
+              live: info.live_sessions,
+              liveN: info.live_sessions.toLocaleString(),
+            })}
+            {unresolved ? ` ${t("maintenance.archive.confirmUnresolved", pl(unresolved))}` : ""}
           </p>
           <span className={styles.confirmRow}>
             <button
@@ -247,7 +266,8 @@ export function ArchiveMissionsCard() {
               disabled={busy}
               onClick={() => void run()}
             >
-              <Archive size={16} /> {busy ? "Archiving…" : "Confirm mission archive"}
+              <Archive size={16} />{" "}
+              {busy ? t("maintenance.archive.archiving") : t("maintenance.archive.confirmButton")}
             </button>
             <button
               type="button"
@@ -255,14 +275,14 @@ export function ArchiveMissionsCard() {
               onClick={() => setConfirming(false)}
               disabled={busy}
             >
-              Cancel
+              {t("maintenance.cancel")}
             </button>
           </span>
         </div>
       ) : (
         <div className={styles.cleanupRow}>
           <label className={styles.cleanupLabel}>
-            Older than
+            {t("maintenance.archive.olderThan")}
             <input
               className={styles.hoursInput}
               type="number"
@@ -270,9 +290,9 @@ export function ArchiveMissionsCard() {
               max={DAYS_MAX}
               value={days}
               onChange={(e) => setDays(Number(e.target.value))}
-              aria-label="Mission age in days"
+              aria-label={t("maintenance.archive.ageLabel")}
             />
-            days
+            {t("maintenance.days")}
           </label>
           <button
             type="button"
@@ -283,17 +303,20 @@ export function ArchiveMissionsCard() {
               setConfirming(true);
             }}
           >
-            <Archive size={16} /> Archive old missions ({eligible})
+            <Archive size={16} /> {t("maintenance.archive.button", { n: eligible })}
           </button>
           {(runner !== null || loadError) && (
             <RefreshButton
               onClick={() => setReload((n) => n + 1)}
-              label="Refresh the mission counts"
+              label={t("maintenance.archive.refresh")}
             />
           )}
           {info && (
             <span className={styles.inlineHint}>
-              {plural(info.sessions, "session")} · {info.live_sessions.toLocaleString()} live
+              {t("maintenance.archive.counts", {
+                ...pl(info.sessions),
+                live: info.live_sessions.toLocaleString(),
+              })}
             </span>
           )}
         </div>
@@ -305,42 +328,44 @@ export function ArchiveMissionsCard() {
               tone: "down",
               // A refresh that failed AFTER a run must not deny what that run did (#1000).
               text: result
-                ? "Couldn’t refresh the counts — the result above still stands."
-                : "Couldn’t count missions (dry run failed). Nothing was archived.",
+                ? keep("maintenance.archive.refreshFailed")
+                : keep("maintenance.archive.countFailed"),
             },
           ]}
         />
       )}
       {runner && !confirming && <ResultLines lines={[busyLine(runner.job)]} />}
       {info && eligible === 0 && !loadError && !runner && (
-        <p className={styles.hint}>No finished missions older than {plural(days, "day")}.</p>
+        <p className={styles.hint}>{t("maintenance.archive.none", pl(days))}</p>
       )}
       {result && <ResultLines lines={result} />}
     </section>
   );
 }
 
-const CATEGORIES: { id: PruneCategory; label: string; hint: string }[] = [
+/** The cache rows: `label` and `hint` are kept messages, rendered with the card's `t`. */
+const CATEGORIES: { id: PruneCategory; label: Said; hint: Said }[] = [
   {
     id: "stale_sockets",
-    label: "Stale terminal sockets",
-    hint: "No live session behind them. A socket a live session holds is never touched.",
+    label: keep("maintenance.cat.staleSockets.label"),
+    hint: keep("maintenance.cat.staleSockets.hint"),
   },
   {
     id: "archived_scrollback",
-    label: "Archived sessions’ scrollback",
-    hint: "Same as Scrollback cache → Clear archived sessions’ cache.",
+    label: keep("maintenance.cat.archivedScrollback.label"),
+    hint: keep("maintenance.cat.archivedScrollback.hint"),
   },
   {
     // #2415: a worker dir is removed only when its worker is proved stopped and no session
     // record names it; every check is the server's (`native_gc.py`).
     id: "native_worker_state",
-    label: "Ended agent worker records",
-    hint: "State of API-agent workers proved stopped that no session still names. Conversations and their history stay.",
+    label: keep("maintenance.cat.nativeWorkerState.label"),
+    hint: keep("maintenance.cat.nativeWorkerState.hint"),
   },
 ];
 
-const labelOf = (id: string) => CATEGORIES.find((c) => c.id === id)?.label ?? id;
+/** A category's label as a kept message; an id the card doesn't know shows as itself. */
+const labelOf = (id: string): Said => CATEGORIES.find((c) => c.id === id)?.label ?? id;
 
 // ---- SCHEDULE (#1042) ----------------------------------------------------------------------
 
@@ -348,18 +373,17 @@ const INTERVAL_MAX = 168;
 
 /** The schedule's own short names (the reviewed boards'), distinct from the cache rows above so
  *  no two controls in the card share an accessible name. */
-const SCHEDULE_LABEL: Record<PruneCategory, string> = {
-  stale_sockets: "Stale sockets",
-  archived_scrollback: "Archived scrollback",
-  native_worker_state: "Ended worker records",
+const SCHEDULE_LABEL: Record<PruneCategory, Said> = {
+  stale_sockets: keep("maintenance.schedule.cat.staleSockets"),
+  archived_scrollback: keep("maintenance.schedule.cat.archivedScrollback"),
+  native_worker_state: keep("maintenance.schedule.cat.nativeWorkerState"),
 };
 
 /** What one schedule change authorizes, line by line — the consent shows ALL of it. */
-const CONSENT_COPY: Record<PruneCategory, string> = {
-  stale_sockets: "remove stale terminal sockets",
-  archived_scrollback: "remove archived sessions’ scrollback",
-  native_worker_state:
-    "remove ended agent worker records (worker proved stopped, named by no session)",
+const CONSENT_COPY: Record<PruneCategory, Said> = {
+  stale_sockets: keep("maintenance.consent.staleSockets"),
+  archived_scrollback: keep("maintenance.consent.archivedScrollback"),
+  native_worker_state: keep("maintenance.consent.nativeWorkerState"),
 };
 
 function settingsOf(s: PruneScheduleSettings): PruneScheduleSettings {
@@ -413,14 +437,21 @@ const validDays = (n: number | null) =>
   n === null || (Number.isInteger(n) && n >= 1 && n <= DAYS_MAX);
 
 /** DRY RUN for #2415's idle-session archive, or what is known about it. */
-function sessionsPreviewText(p: PruneSessionsPreview | null | undefined, days: number): string {
-  if (!p || p.days !== days) return "Dry run // counting…";
-  if (p.error) return "Dry run // couldn’t count the sessions";
-  const parts = [`${(p.eligible ?? 0).toLocaleString()} eligible`];
-  if (p.running_skipped) parts.push(`${p.running_skipped.toLocaleString()} running, skipped`);
-  if (p.unknown_skipped) parts.push(`${p.unknown_skipped.toLocaleString()} unknown, skipped`);
-  if (p.mission_skipped) parts.push(`${p.mission_skipped.toLocaleString()} in missions, skipped`);
-  return `Dry run // ${parts.join(" · ")}`;
+function sessionsPreviewText(
+  t: Translate,
+  p: PruneSessionsPreview | null | undefined,
+  days: number,
+): string {
+  if (!p || p.days !== days) return t("maintenance.dryRun.counting");
+  if (p.error) return t("maintenance.dryRun.failed");
+  const parts = [t("maintenance.dryRun.eligible", { n: (p.eligible ?? 0).toLocaleString() })];
+  if (p.running_skipped)
+    parts.push(t("maintenance.dryRun.running", { n: p.running_skipped.toLocaleString() }));
+  if (p.unknown_skipped)
+    parts.push(t("maintenance.dryRun.unknown", { n: p.unknown_skipped.toLocaleString() }));
+  if (p.mission_skipped)
+    parts.push(t("maintenance.dryRun.missions", { n: p.mission_skipped.toLocaleString() }));
+  return t("maintenance.dryRun.parts", { parts: parts.join(" · ") });
 }
 
 function at(ts: number): string {
@@ -432,12 +463,12 @@ function at(ts: number): string {
   });
 }
 
-function inTime(ts: number, now: number): string {
+function inTime(t: Translate, ts: number, now: number): string {
   const s = ts - now;
-  if (s <= 0) return "Due now";
-  if (s < 3600) return `in ${Math.max(1, Math.round(s / 60))} min`;
-  if (s < 48 * 3600) return `in ${Math.round(s / 3600)} h`;
-  return `in ${Math.round(s / 86400)} days`;
+  if (s <= 0) return t("maintenance.inTime.due");
+  if (s < 3600) return t("maintenance.inTime.minutes", { n: String(Math.max(1, Math.round(s / 60))) });
+  if (s < 48 * 3600) return t("maintenance.inTime.hours", { n: String(Math.round(s / 3600)) });
+  return t("maintenance.inTime.days", { n: String(Math.round(s / 86400)) });
 }
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -445,25 +476,32 @@ const list = (v: unknown) => (Array.isArray(v) ? (v as Record<string, unknown>[]
 
 /** LAST RUN, step by step. A skip never reads as success and a failure is never counted as freed;
  *  `interrupted` says nothing was rolled back. */
-function runLines(run: PruneScheduleRun): ResultLine[] {
+function runLines(run: PruneScheduleRun, product: string): ResultLine[] {
   const lines: ResultLine[] = [];
   const { caches, missions, compact } = run.steps;
   if (run.state === "running") {
     lines.push({
       tone: "attention",
-      text: `Running since ${at(run.started_at)} — its result appears here when it finishes.`,
+      text: keep("maintenance.run.running", { when: at(run.started_at) }),
     });
   }
   if (caches.result) {
     const r = caches.result;
     lines.push({
       tone: "up",
-      text: `Removed ${plural(num(r.removed), "item")} (${compactBytes(num(r.bytes_freed))} freed).`,
+      text: keep("maintenance.prune.removed", {
+        ...pl(num(r.removed)),
+        bytes: compactBytes(num(r.bytes_freed)),
+      }),
     });
     for (const s of list(r.skipped)) {
       lines.push({
         tone: "idle",
-        text: `Skipped ${num(s.count).toLocaleString()} (${labelOf(String(s.category))}): ${String(s.reason)}.`,
+        text: keep("maintenance.prune.skipped", {
+          n: num(s.count).toLocaleString(),
+          category: labelOf(String(s.category)),
+          reason: String(s.reason),
+        }),
       });
     }
     const failed = num(r.failed_total) || list(r.failed).length;
@@ -471,7 +509,13 @@ function runLines(run: PruneScheduleRun): ResultLine[] {
       const first = list(r.failed)[0];
       lines.push({
         tone: "down",
-        text: `Couldn’t remove ${plural(failed, "item")}${first ? ` — ${String(first.item)}: ${String(first.reason)}` : ""}.`,
+        text: first
+          ? keep("maintenance.run.removeFailedFirst", {
+              ...pl(failed),
+              item: String(first.item),
+              reason: String(first.reason),
+            })
+          : keep("maintenance.run.removeFailed", pl(failed)),
       });
     }
   }
@@ -479,20 +523,24 @@ function runLines(run: PruneScheduleRun): ResultLine[] {
     const r = missions.result;
     lines.push({
       tone: "up",
-      text: `Archived ${plural(num(r.archived), "mission")} and ${plural(num(r.sessions_archived), "session")}.`,
+      text: keep("maintenance.run.missionsArchived", {
+        ...pl(num(r.archived)),
+        sessions: num(r.sessions_archived),
+        sessionsN: num(r.sessions_archived).toLocaleString(),
+      }),
     });
     const skipped = num(r.skipped_total) || list(r.skipped).length;
     if (skipped) {
-      lines.push({ tone: "idle", text: `Skipped ${plural(skipped, "mission")}: still in use.` });
+      lines.push({ tone: "idle", text: keep("maintenance.run.missionsSkipped", pl(skipped)) });
     }
     const failed = num(r.failed_total) || list(r.failed).length;
     if (failed) {
-      lines.push({ tone: "down", text: `${plural(failed, "mission archive failure")}.` });
+      lines.push({ tone: "down", text: keep("maintenance.run.missionsFailed", pl(failed)) });
     }
     if (num(r.not_started)) {
       lines.push({
         tone: "attention",
-        text: `${plural(num(r.not_started), "mission")} not started — the run was stopping.`,
+        text: keep("maintenance.run.missionsNotStarted", pl(num(r.not_started))),
       });
     }
   }
@@ -501,22 +549,25 @@ function runLines(run: PruneScheduleRun): ResultLine[] {
     const r = sessions.result;
     lines.push({
       tone: "up",
-      text: `Archived ${plural(num(r.archived), "idle session")}.`,
+      text: keep("maintenance.run.sessionsArchived", pl(num(r.archived))),
     });
     for (const s of list(r.skipped)) {
       lines.push({
         tone: "idle",
-        text: `Skipped ${plural(num(s.count), "session")}: ${String(s.reason)}.`,
+        text: keep("maintenance.run.sessionsSkipped", {
+          ...pl(num(s.count)),
+          reason: String(s.reason),
+        }),
       });
     }
     const failed = list(r.failed).length;
     if (failed) {
-      lines.push({ tone: "down", text: `${plural(failed, "session")} could not be archived.` });
+      lines.push({ tone: "down", text: keep("maintenance.run.sessionsFailed", pl(failed)) });
     }
     if (num(r.not_started)) {
       lines.push({
         tone: "attention",
-        text: `${plural(num(r.not_started), "session")} not reached — the run was stopping.`,
+        text: keep("maintenance.run.sessionsNotReached", pl(num(r.not_started))),
       });
     }
   }
@@ -524,7 +575,9 @@ function runLines(run: PruneScheduleRun): ResultLine[] {
     const b = list(compact.result?.blockers)[0];
     lines.push({
       tone: "idle",
-      text: `Compaction skipped: ${b ? String(b.detail) : compact.detail ?? "not admitted"}`,
+      text: keep("maintenance.run.compactSkipped", {
+        detail: b ? String(b.detail) : compact.detail ?? keep("maintenance.run.notAdmitted"),
+      }),
     });
   } else if (compact.result?.vacuum === "done") {
     // VACUUM committed, whatever the step's state says afterwards: never hidden, never undone.
@@ -538,27 +591,33 @@ function runLines(run: PruneScheduleRun): ResultLine[] {
       tone: "down",
       text:
         compact.result?.vacuum === "rolled_back"
-          ? "Compaction stopped: VACUUM rolled back, nothing in the database changed."
-          : "Compaction did not finish; its outcome is unknown.",
+          ? keep("maintenance.run.compactRolledBack")
+          : keep("maintenance.run.compactUnfinished"),
     });
   }
   for (const [name, step] of Object.entries(run.steps)) {
     if (!step) continue;
     if (step.state === "failed" && !step.result) {
-      lines.push({ tone: "down", text: `${STEP_LABEL[name]} failed: ${step.detail ?? "unknown"}` });
+      lines.push({
+        tone: "down",
+        text: keep("maintenance.run.stepFailed", {
+          step: stepLabel(name),
+          detail: step.detail ?? keep("maintenance.unknown"),
+        }),
+      });
     } else if (step.state === "interrupted" && !step.result) {
       lines.push({
         tone: "attention",
-        text: `${STEP_LABEL[name]} was cut short; its outcome was not recorded.`,
+        text: keep("maintenance.run.stepCut", { step: stepLabel(name) }),
       });
     } else if (step.state === "not_started") {
-      lines.push({ tone: "idle", text: `${STEP_LABEL[name]} did not start.` });
+      lines.push({ tone: "idle", text: keep("maintenance.run.stepNotStarted", { step: stepLabel(name) }) });
     }
   }
   if (run.state === "interrupted") {
     lines.push({
       tone: "attention",
-      text: "Interrupted: the run stopped before it finished. Nothing was rolled back — what finished stays done, and a mission archive that had started finishes on its own when BattleLab starts.",
+      text: keep("maintenance.run.interrupted", { product }),
     });
   }
   return lines;
@@ -572,29 +631,49 @@ function vacuumDoneLines(result: { checkpoint?: unknown; bytes_freed?: unknown }
   const lines: ResultLine[] = [
     {
       tone: "up",
-      text: `Compaction completed. ${typeof freed === "number" ? `${compactBytes(freed)} reclaimed.` : "Reclaimed space could not be measured."}`,
+      text:
+        typeof freed === "number"
+          ? keep("maintenance.vacuum.done", { bytes: compactBytes(freed) })
+          : keep("maintenance.vacuum.doneUnmeasured"),
     },
   ];
-  if (result.checkpoint === "done") lines.push({ tone: "up", text: "WAL checkpoint completed." });
+  if (result.checkpoint === "done")
+    lines.push({ tone: "up", text: keep("maintenance.vacuum.checkpointDone") });
   else if (result.checkpoint === "deferred" || result.checkpoint === "failed")
     lines.push({
       tone: "attention",
-      text: `WAL checkpoint ${result.checkpoint}. Compaction remains complete; the WAL may shrink after a later successful truncating checkpoint.`,
+      text:
+        result.checkpoint === "deferred"
+          ? keep("maintenance.vacuum.checkpointDeferred")
+          : keep("maintenance.vacuum.checkpointFailed"),
     });
   else
     lines.push({
       tone: "attention",
-      text: "The WAL checkpoint’s outcome is unknown. Compaction remains complete.",
+      text: keep("maintenance.vacuum.checkpointUnknown"),
     });
   return lines;
 }
 
-const STEP_LABEL: Record<string, string> = {
-  caches: "Cache pruning",
-  missions: "Mission archival",
-  sessions: "Session archival",
-  compact: "Compaction",
+const STEP_LABEL: Record<string, Said> = {
+  caches: keep("maintenance.step.caches"),
+  missions: keep("maintenance.step.missions"),
+  sessions: keep("maintenance.step.sessions"),
+  compact: keep("maintenance.step.compact"),
 };
+/** A step's name as a kept message; a step this card doesn't know (a newer server) shows its own
+ *  name. */
+const stepLabel = (name: string): Said => STEP_LABEL[name] ?? name;
+
+/** A run's state word for the LAST RUN line; a state this card doesn't know shows as the server
+ *  sent it. */
+const RUN_STATE: Record<string, Said> = {
+  running: keep("maintenance.runState.running"),
+  done: keep("maintenance.runState.done"),
+  failed: keep("maintenance.runState.failed"),
+  interrupted: keep("maintenance.runState.interrupted"),
+};
+const runState = (t: Translate, state: string) => said(t, RUN_STATE[state] ?? state);
 
 /** SCHEDULE (#1042): off by default. Turning it on, or widening it, opens a confirmation that
  *  lists EVERYTHING the schedule will then do unattended — the server refuses the save without
@@ -615,6 +694,8 @@ function ScheduleSection({
     runner: { job: string; started_at: number | null } | null,
   ) => void;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const usable = usableSchedule(schedule);
   const saved = usable ? settingsOf(schedule) : null;
   const [draft, setDraft] = useState<PruneScheduleSettings | null>(null);
@@ -624,8 +705,8 @@ function ScheduleSection({
   const [now, setNow] = useState(() => Date.now() / 1000);
 
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now() / 1000), 30_000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setNow(Date.now() / 1000), 30_000);
+    return () => clearInterval(timer);
   }, []);
 
   // The idle-session dry run follows the age being edited, debounced; never for an invalid age.
@@ -633,21 +714,21 @@ function ScheduleSection({
   const previewedDays = sessionsPreview?.days ?? null;
   useEffect(() => {
     if (wantedDays === null || !validDays(wantedDays) || wantedDays === previewedDays) return;
-    const t = setTimeout(() => onPreview(wantedDays), 400);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => onPreview(wantedDays), 400);
+    return () => clearTimeout(timer);
   }, [wantedDays, previewedDays, onPreview]);
 
   if (!usable || !saved) {
     return (
       <>
-        <h3 className={styles.subhead}>Schedule</h3>
+        <h3 className={styles.subhead}>{t("maintenance.schedule.title")}</h3>
         <ResultLines
           lines={[
             schedule === undefined
-              ? { tone: "idle", text: "Loading the schedule…" }
+              ? { tone: "idle", text: keep("maintenance.schedule.loading") }
               : {
                   tone: "down",
-                  text: "Couldn’t read the schedule — it can’t be changed until it reads again.",
+                  text: keep("maintenance.schedule.unreadable"),
                 },
           ]}
         />
@@ -683,7 +764,9 @@ function ScheduleSection({
       onSaved(r.schedule, r.runner);
       setMessage({
         tone: "up",
-        text: settings.enabled ? "Schedule saved." : "Schedule turned off. Nothing runs automatically.",
+        text: settings.enabled
+          ? keep("maintenance.schedule.saved")
+          : keep("maintenance.schedule.turnedOff"),
       });
     } catch (e) {
       if (
@@ -694,12 +777,12 @@ function ScheduleSection({
         setConsenting(true);
         setMessage({
           tone: "attention",
-          text: "The saved schedule changed meanwhile — confirm the full scope below.",
+          text: keep("maintenance.schedule.changedMeanwhile"),
         });
       } else {
         setMessage({
           tone: "down",
-          text: "Couldn’t save the schedule — nothing changed. Please try again.",
+          text: keep("maintenance.schedule.saveFailed"),
         });
       }
     } finally {
@@ -714,10 +797,11 @@ function ScheduleSection({
     : now + proposed.interval_hours * 3600;
   const running = schedule.last_run?.state === "running";
   const on = saved.enabled;
+  const consentValues = protect({ ...pl(proposed.interval_hours), product: brand.name });
 
   return (
     <>
-      <h3 className={styles.subhead}>Schedule</h3>
+      <h3 className={styles.subhead}>{t("maintenance.schedule.title")}</h3>
       <div className={styles.scheduleToggleRow}>
         <div role="group" aria-labelledby="schedule-run-label" className={styles.scheduleToggle}>
           <button
@@ -726,7 +810,7 @@ function ScheduleSection({
             disabled={saving || !on}
             onClick={() => void save({ ...saved, enabled: false }, false)}
           >
-            Off
+            {t("maintenance.schedule.off")}
           </button>
           <button
             type="button"
@@ -738,17 +822,17 @@ function ScheduleSection({
               setConsenting(true);
             }}
           >
-            On
+            {t("maintenance.schedule.on")}
           </button>
         </div>
         <span id="schedule-run-label" className={styles.pruneName}>
-          Run automatically
+          {t("maintenance.schedule.runAutomatically")}
         </span>
-        {!on && <span className={styles.inlineHint}>Off by default</span>}
+        {!on && <span className={styles.inlineHint}>{t("maintenance.schedule.offByDefault")}</span>}
       </div>
       <div className={styles.cleanupRow}>
         <label className={styles.cleanupLabel}>
-          Every
+          {t("maintenance.schedule.every")}
           <input
             className={`${styles.hoursInput} ${styles.scheduleNum}`}
             type="number"
@@ -757,12 +841,12 @@ function ScheduleSection({
             value={Number.isNaN(current.interval_hours) ? "" : current.interval_hours}
             disabled={saving || consentOpen}
             onChange={(e) => edit({ interval_hours: e.target.valueAsNumber })}
-            aria-label="Run the schedule every N hours"
+            aria-label={t("maintenance.schedule.intervalLabel")}
           />
-          hours
+          {t("maintenance.schedule.hours")}
         </label>
       </div>
-      <ul className={styles.scheduleOptions} aria-label="What the schedule runs">
+      <ul className={styles.scheduleOptions} aria-label={t("maintenance.schedule.optionsLabel")}>
         {CATEGORIES.map((c) => (
           <li key={c.id}>
             <label className={styles.scheduleOption}>
@@ -778,7 +862,7 @@ function ScheduleSection({
                   })
                 }
               />
-              {SCHEDULE_LABEL[c.id]}
+              {said(t, SCHEDULE_LABEL[c.id])}
             </label>
           </li>
         ))}
@@ -790,7 +874,7 @@ function ScheduleSection({
               disabled={saving || consentOpen}
               onChange={() => edit({ compact: !current.compact })}
             />
-            Compact the OpenCode database, only if idle at run time
+            {t("maintenance.schedule.compact")}
           </label>
         </li>
         <li className={styles.scheduleWide}>
@@ -803,7 +887,7 @@ function ScheduleSection({
                 edit({ mission_archive_days: current.mission_archive_days === null ? 30 : null })
               }
             />
-            Also archive finished missions older than
+            {t("maintenance.schedule.missionsOlderThan")}
           </label>
           <span className={styles.scheduleNumGroup}>
             <input
@@ -818,9 +902,9 @@ function ScheduleSection({
               }
               disabled={saving || consentOpen || current.mission_archive_days === null}
               onChange={(e) => edit({ mission_archive_days: e.target.valueAsNumber })}
-              aria-label="Scheduled mission archival age in days"
+              aria-label={t("maintenance.schedule.missionAgeLabel")}
             />
-            <span className={styles.inlineHint}>days</span>
+            <span className={styles.inlineHint}>{t("maintenance.days")}</span>
           </span>
         </li>
         <li className={styles.scheduleWide}>
@@ -833,7 +917,7 @@ function ScheduleSection({
                 edit({ session_archive_days: current.session_archive_days === null ? 30 : null })
               }
             />
-            Also archive sessions idle for
+            {t("maintenance.schedule.sessionsIdleFor")}
           </label>
           <span className={styles.scheduleNumGroup}>
             <input
@@ -848,17 +932,16 @@ function ScheduleSection({
               }
               disabled={saving || consentOpen || current.session_archive_days === null}
               onChange={(e) => edit({ session_archive_days: e.target.valueAsNumber })}
-              aria-label="Scheduled idle-session archival age in days"
+              aria-label={t("maintenance.schedule.sessionAgeLabel")}
             />
-            <span className={styles.inlineHint}>days</span>
+            <span className={styles.inlineHint}>{t("maintenance.days")}</span>
           </span>
           {current.session_archive_days !== null && (
             <span className={styles.scheduleOptionHint}>
-              Only sessions with nothing running. Mission sessions are left to mission archival.
-              Archived sessions can be unarchived — transcripts are kept.
+              {t("maintenance.schedule.sessionsHint")}
               {validDays(current.session_archive_days) && (
                 <span className={styles.scheduleDryRun} data-testid="schedule-sessions-dry-run">
-                  {sessionsPreviewText(sessionsPreview, current.session_archive_days)}
+                  {sessionsPreviewText(t, sessionsPreview, current.session_archive_days)}
                 </span>
               )}
             </span>
@@ -870,7 +953,10 @@ function ScheduleSection({
           lines={[
             {
               tone: "down",
-              text: `Use whole numbers: every 1–${INTERVAL_MAX} hours, missions older than 1–${DAYS_MAX.toLocaleString()} days.`,
+              text: keep("maintenance.schedule.invalid", {
+                hours: String(INTERVAL_MAX),
+                days: DAYS_MAX.toLocaleString(),
+              }),
             },
           ]}
         />
@@ -878,40 +964,32 @@ function ScheduleSection({
       {consentOpen ? (
         <div className={styles.consentPanel} role="group" aria-labelledby="schedule-consent-h">
           <p id="schedule-consent-h" className={styles.confirmText}>
-            <strong>{on ? "Widen the schedule?" : "Turn on the schedule?"}</strong> Every{" "}
-            {plural(proposed.interval_hours, "hour")} BattleLab will, without asking again:
+            {rich(
+              on
+                ? t("maintenance.consent.widen", consentValues)
+                : t("maintenance.consent.turnOn", consentValues),
+              [(s) => <strong>{s}</strong>],
+            )}
           </p>
           <ul className={styles.consentList}>
             {proposed.categories.map((c) => (
-              <li key={c}>{CONSENT_COPY[c]};</li>
+              <li key={c}>{said(t, CONSENT_COPY[c])}</li>
             ))}
-            {proposed.compact && (
-              <li>
-                compact the OpenCode database if nothing has it open at that moment — new OpenCode
-                sessions can’t start while it runs (retry once it finishes);
-              </li>
-            )}
+            {proposed.compact && <li>{t("maintenance.consent.compact")}</li>}
             {proposed.mission_archive_days !== null && (
-              <li>
-                archive finished missions older than {plural(proposed.mission_archive_days, "day")}{" "}
-                — their sessions are archived and live terminals stopped; transcripts are kept.
-              </li>
+              <li>{t("maintenance.consent.missions", pl(proposed.mission_archive_days))}</li>
             )}
             {proposed.session_archive_days !== null && (
-              <li>
-                archive sessions idle for {plural(proposed.session_archive_days, "day")} that have
-                nothing running — they leave the list and can be unarchived; transcripts are kept.
-                A session with anything running is skipped, never stopped.
-              </li>
+              <li>{t("maintenance.consent.sessions", pl(proposed.session_archive_days))}</li>
             )}
           </ul>
           <p className={styles.hint}>
             {previewDue <= now
-              ? "The next run can begin within a minute."
-              : `The next run is due ${inTime(previewDue, now)}.`}{" "}
-            Session history is never deleted.
+              ? t("maintenance.consent.nextSoon")
+              : t("maintenance.consent.nextDue", { when: inTime(t, previewDue, now) })}{" "}
+            {t("maintenance.consent.historyKept")}
           </p>
-          {nothing && <p className={styles.hint}>Choose at least one thing for it to run.</p>}
+          {nothing && <p className={styles.hint}>{t("maintenance.consent.nothing")}</p>}
           <span className={styles.confirmRow}>
             <button
               type="button"
@@ -919,7 +997,11 @@ function ScheduleSection({
               disabled={saving || nothing}
               onClick={() => void save(proposed, true)}
             >
-              {saving ? "Saving…" : on ? "Confirm schedule" : "Turn on schedule"}
+              {saving
+                ? t("maintenance.saving")
+                : on
+                  ? t("maintenance.consent.confirm")
+                  : t("maintenance.consent.turnOnButton")}
             </button>
             <button
               type="button"
@@ -930,7 +1012,7 @@ function ScheduleSection({
                 if (!on) setDraft(null);
               }}
             >
-              Cancel
+              {t("maintenance.cancel")}
             </button>
           </span>
         </div>
@@ -947,7 +1029,7 @@ function ScheduleSection({
                 else void save(current, false);
               }}
             >
-              {saving ? "Saving…" : "Save schedule"}
+              {saving ? t("maintenance.saving") : t("maintenance.schedule.save")}
             </button>
             <button
               type="button"
@@ -958,7 +1040,7 @@ function ScheduleSection({
                 setMessage(null);
               }}
             >
-              Discard changes
+              {t("maintenance.schedule.discard")}
             </button>
           </div>
         )
@@ -969,7 +1051,7 @@ function ScheduleSection({
           lines={[
             {
               tone: "attention",
-              text: "Automatic maintenance is switched off on this server (AGENT_SESSIONS_PRUNE_LOOP=0), so nothing runs on a schedule. Your settings are kept.",
+              text: keep("maintenance.schedule.loopOff"),
             },
           ]}
         />
@@ -980,7 +1062,7 @@ function ScheduleSection({
           lines={[
             {
               tone: "attention",
-              text: "The saved schedule is wider than what you confirmed, so it doesn’t run until you confirm it again (Save schedule).",
+              text: keep("maintenance.schedule.consentInvalid"),
             },
           ]}
         />
@@ -990,23 +1072,23 @@ function ScheduleSection({
       )}
       <p className={styles.scheduleMeta} data-testid="schedule-meta">
         <span>
-          <span className={styles.scheduleMetaKey}>Last run</span> //{" "}
+          <span className={styles.scheduleMetaKey}>{t("maintenance.schedule.lastRun")}</span> //{" "}
           {schedule.last_run
-            ? `${at(schedule.last_run.started_at)} · ${running ? "running" : schedule.last_run.state}`
-            : "never"}
+            ? `${at(schedule.last_run.started_at)} · ${runState(t, schedule.last_run.state)}`
+            : t("maintenance.schedule.never")}
         </span>
         <span>
-          <span className={styles.scheduleMetaKey}>Next</span> //{" "}
+          <span className={styles.scheduleMetaKey}>{t("maintenance.schedule.next")}</span> //{" "}
           {!on
-            ? "off"
+            ? t("maintenance.schedule.nextOff")
             : schedule.effective_enabled && schedule.next_due !== null
               ? running
-                ? "after this run"
-                : inTime(schedule.next_due, now)
+                ? t("maintenance.schedule.afterThisRun")
+                : inTime(t, schedule.next_due, now)
               : "—"}
         </span>
       </p>
-      {schedule.last_run && <ResultLines lines={runLines(schedule.last_run)} />}
+      {schedule.last_run && <ResultLines lines={runLines(schedule.last_run, brand.name)} />}
     </>
   );
 }
@@ -1014,6 +1096,8 @@ function ScheduleSection({
 /** Prune (#993): BattleLab's own leftovers — never session history. Dry-run counts come from
  *  the server before anything runs; the confirm says exactly what will be removed. */
 export function PruneCard() {
+  const t = useT();
+  const brand = useBrand();
   const [info, setInfo] = useState<PruneInfo | null>(null);
   const [loadError, setLoadError] = useState(false);
   // The schedule (#1042) is refreshed on its own, lightweight read, so it lives beside the
@@ -1087,8 +1171,8 @@ export function PruneCard() {
   const busyManual = !!runner && runner.job !== SCHEDULE_JOB;
   useEffect(() => {
     if (!busyManual) return;
-    const t = setInterval(() => setReload((n) => n + 1), BUSY_POLL_MS);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setReload((n) => n + 1), BUSY_POLL_MS);
+    return () => clearInterval(timer);
   }, [busyManual]);
 
   // The schedule's refresh (#1042): it discovers a run that starts while the card is open, and
@@ -1101,7 +1185,7 @@ export function PruneCard() {
   }, [runner]);
   useEffect(() => {
     let cancelled = false;
-    const t = setInterval(
+    const timer = setInterval(
       () => {
         api
           .pruneSchedule()
@@ -1124,7 +1208,7 @@ export function PruneCard() {
     );
     return () => {
       cancelled = true;
-      clearInterval(t);
+      clearInterval(timer);
     };
   }, [scheduleBusy]);
 
@@ -1152,25 +1236,36 @@ export function PruneCard() {
       const lines: ResultLine[] = [
         {
           tone: "up",
-          text: `Removed ${plural(r.removed, "item")} (${compactBytes(r.bytes_freed)} freed).`,
+          text: keep("maintenance.prune.removed", {
+            ...pl(r.removed),
+            bytes: compactBytes(r.bytes_freed),
+          }),
         },
       ];
       for (const s of r.skipped) {
         lines.push({
           tone: "idle",
-          text: `Skipped ${s.count.toLocaleString()} (${labelOf(s.category)}): ${s.reason}.`,
+          text: keep("maintenance.prune.skipped", {
+            n: s.count.toLocaleString(),
+            category: labelOf(s.category),
+            reason: s.reason,
+          }),
         });
       }
       for (const f of r.failed) {
         lines.push({
           tone: "down",
-          text: `Couldn’t remove ${f.item} (${labelOf(f.category)}): ${f.reason}`,
+          text: keep("maintenance.prune.itemFailed", {
+            item: f.item,
+            category: labelOf(f.category),
+            reason: f.reason,
+          }),
         });
       }
       if (r.failed_total > r.failed.length) {
         lines.push({
           tone: "down",
-          text: `…and ${plural(r.failed_total - r.failed.length, "more failure")}.`,
+          text: keep("maintenance.prune.moreFailures", pl(r.failed_total - r.failed.length)),
         });
       }
       setResult(lines);
@@ -1178,7 +1273,7 @@ export function PruneCard() {
       setResult([
         e instanceof ApiError && e.status === 409
           ? busyLine((e.record as { busy?: { job?: string } } | undefined)?.busy?.job)
-          : { tone: "down", text: "Couldn’t prune — please try again." },
+          : { tone: "down", text: keep("maintenance.prune.failed") },
       ]);
     } finally {
       setBusy(false);
@@ -1189,12 +1284,9 @@ export function PruneCard() {
 
   return (
     <section className={styles.section} aria-labelledby="prune-h">
-      <h2 id="prune-h">Prune</h2>
-      <p className={styles.hint}>
-        Remove BattleLab’s own leftovers. Session history is never deleted, and
-        nothing is removed until you confirm. Sizes are a dry run.
-      </p>
-      <h3 className={styles.subhead}>Caches</h3>
+      <h2 id="prune-h">{t("maintenance.prune.title")}</h2>
+      <p className={styles.hint}>{t("maintenance.prune.hint", { product: brand.name })}</p>
+      <h3 className={styles.subhead}>{t("maintenance.prune.caches")}</h3>
       <ul className={styles.pruneList}>
         {CATEGORIES.map((c) => {
           const m = info?.categories[c.id];
@@ -1208,14 +1300,14 @@ export function PruneCard() {
                   onChange={() => toggle(c.id)}
                 />
                 <span className={styles.pruneText}>
-                  <span className={styles.pruneName}>{c.label}</span>
-                  <span className={styles.pruneHint}>{c.hint}</span>
+                  <span className={styles.pruneName}>{said(t, c.label)}</span>
+                  <span className={styles.pruneHint}>{said(t, c.hint)}</span>
                 </span>
               </label>
               <span className={styles.pruneCount} data-testid={`prune-count-${c.id}`}>
                 {m
                   ? m.error
-                    ? "couldn’t measure"
+                    ? t("maintenance.prune.unmeasured")
                     : `${m.items.toLocaleString()} · ${compactBytes(m.bytes)}`
                   : "…"}
               </span>
@@ -1226,11 +1318,12 @@ export function PruneCard() {
       {confirmOpen ? (
         <div>
           <p className={styles.confirmText}>
-            Permanently remove {plural(items, "item")} ({compactBytes(bytes)})?
+            {t("maintenance.prune.confirm", { ...pl(items), bytes: compactBytes(bytes) })}
           </p>
           <p className={styles.hint}>
-            {chosen.map((c) => c.label).join(" · ")}. Session history is not
-            touched.
+            {t("maintenance.prune.confirmHint", {
+              labels: chosen.map((c) => said(t, c.label)).join(" · "),
+            })}
           </p>
           <span className={styles.confirmRow}>
             <button
@@ -1239,7 +1332,8 @@ export function PruneCard() {
               disabled={busy}
               onClick={() => void run()}
             >
-              <Trash2 size={16} /> {busy ? "Pruning…" : "Confirm prune"}
+              <Trash2 size={16} />{" "}
+              {busy ? t("maintenance.prune.pruning") : t("maintenance.prune.confirmButton")}
             </button>
             <button
               type="button"
@@ -1247,7 +1341,7 @@ export function PruneCard() {
               onClick={() => setConfirming(false)}
               disabled={busy}
             >
-              Cancel
+              {t("maintenance.cancel")}
             </button>
           </span>
         </div>
@@ -1269,17 +1363,17 @@ export function PruneCard() {
               setConfirming(true);
             }}
           >
-            <Trash2 size={16} /> Prune selected ({chosen.length})
+            <Trash2 size={16} /> {t("maintenance.prune.button", { n: chosen.length })}
           </button>
           {(runner !== null || loadError || unmeasured.length > 0) && (
             <RefreshButton
               onClick={() => setReload((n) => n + 1)}
-              label="Refresh the cache measurements"
+              label={t("maintenance.prune.refresh")}
             />
           )}
           {info && (
             <span className={styles.inlineHint}>
-              {plural(items, "item")} · {compactBytes(bytes)}
+              {t("maintenance.prune.counts", { ...pl(items), bytes: compactBytes(bytes) })}
             </span>
           )}
         </div>
@@ -1289,9 +1383,9 @@ export function PruneCard() {
           lines={[
             {
               tone: "down",
-              text: `${unmeasured
-                .map((c) => c.label)
-                .join(" · ")} couldn’t be measured, so its contents are unknown — deselect it or refresh before pruning.`,
+              text: keep("maintenance.prune.unmeasuredHint", {
+                labels: unmeasured.map((c) => said(t, c.label)).join(" · "),
+              }),
             },
           ]}
         />
@@ -1303,15 +1397,15 @@ export function PruneCard() {
               tone: "down",
               // A refresh that failed AFTER a prune must not deny what that prune removed (#1000).
               text: result
-                ? "Couldn’t refresh the measurements — the result above still stands."
-                : "Couldn’t measure the caches (dry run failed). Nothing was removed.",
+                ? keep("maintenance.prune.refreshFailed")
+                : keep("maintenance.prune.measureFailed"),
             },
           ]}
         />
       )}
       {runner && !confirming && <ResultLines lines={[busyLine(runner.job)]} />}
       {info && items === 0 && unmeasured.length === 0 && !runner && (
-        <p className={styles.hint}>Nothing to prune right now.</p>
+        <p className={styles.hint}>{t("maintenance.prune.nothing")}</p>
       )}
       {result && <ResultLines lines={result} />}
       <CompactDatabases />
@@ -1349,8 +1443,8 @@ function rememberJob(id?: string, engine?: string) {
 }
 const jobRunning = (job: CompactJob | null) =>
   !!job && ["checking", "vacuum", "checkpoint"].includes(job.state);
-const measuredBytes = (n: number | null) =>
-  n === null ? "unknown" : compactBytes(n);
+const measuredBytes = (t: Translate, n: number | null) =>
+  n === null ? t("maintenance.unknown") : compactBytes(n);
 
 function measuredNumber(n: unknown): n is number | null {
   return n === null || (typeof n === "number" && Number.isFinite(n) && n >= 0);
@@ -1431,6 +1525,8 @@ export function CompactDatabase({
   /** The default card reports the server's target list, so its parent can add the others. */
   onTargets?: (targets: string[]) => void;
 } = {}) {
+  const t = useT();
+  const brand = useBrand();
   useEngineRoster();
   // Every line naming the store — heading, running line, hint, CONFIRMATION — comes from the SAME
   // target the POST names (#853 P4, Hermes on #1134): a card must never confirm one engine's
@@ -1445,8 +1541,8 @@ export function CompactDatabase({
   const wanted = useRef(rememberedJob(engine));
   const statusEpoch = useRef(0);
   const [reload, setReload] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
+  const [notice, setNotice] = useState<Said | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [uncertain, setUncertain] = useState(false);
@@ -1480,16 +1576,12 @@ export function CompactDatabase({
         setInfo(null);
         setConfirming(false);
         if (e instanceof ApiError && e.status === 404) {
-          setNotice(
-            "The previous compaction result is no longer available: the server restarted or a newer job replaced it. Refresh to view the latest job.",
-          );
+          setNotice(keep("maintenance.compact.lost"));
           setJob(null);
           wanted.current = undefined;
           rememberJob(undefined, engine);
         }
-        setError(
-          "Couldn’t refresh the database status. Refresh before trying again; a running job continues on the server.",
-        );
+        setError(keep("maintenance.compact.refreshFailed"));
       });
     return () => {
       cancelled = true;
@@ -1500,8 +1592,8 @@ export function CompactDatabase({
   const runner = info?.runner;
   useEffect(() => {
     if (!running && !runner) return;
-    const t = setInterval(() => setReload((n) => n + 1), BUSY_POLL_MS);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setReload((n) => n + 1), BUSY_POLL_MS);
+    return () => clearInterval(timer);
   }, [running, runner]);
 
   const c = info?.compact;
@@ -1542,18 +1634,14 @@ export function CompactDatabase({
       setReload((n) => n + 1);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
-        setNotice(
-          "Compaction was refused. Refreshing the current blockers and maintenance job.",
-        );
+        setNotice(keep("maintenance.compact.refused"));
         wanted.current = undefined;
         rememberJob(undefined, engine);
         setInfo(null);
         setReload((n) => n + 1);
       } else {
         setUncertain(true);
-        setError(
-          "Couldn’t confirm whether compaction started. Refresh to check its status before trying again.",
-        );
+        setError(keep("maintenance.compact.uncertain"));
       }
     } finally {
       // Also retire requests started while the POST was pending. In particular, none can
@@ -1568,52 +1656,57 @@ export function CompactDatabase({
   if (running)
     lines.push({
       tone: "attention",
-      text: `${job?.state === "checkpoint" ? "Finishing the WAL checkpoint" : job?.state === "checking" ? "Checking database availability" : "Compacting the database"}… BattleLab’s ${who} launches are unavailable; retry when maintenance finishes.`,
+      text:
+        job?.state === "checkpoint"
+          ? t("maintenance.compact.runningCheckpoint", { product: brand.name, who })
+          : job?.state === "checking"
+            ? t("maintenance.compact.runningChecking", { product: brand.name, who })
+            : t("maintenance.compact.runningVacuum", { product: brand.name, who }),
     });
   if (result?.vacuum === "done") {
     lines.push(...vacuumDoneLines(result));
   } else if (result?.vacuum === "rolled_back") {
     lines.push({
       tone: "down",
-      text: "Compaction stopped and rolled back. This compaction made no database changes.",
+      text: t("maintenance.compact.rolledBack"),
     });
   } else if (result) {
     lines.push({
       tone: "attention",
       text:
         result.vacuum === "not_started"
-          ? "Compaction did not start."
-          : "The compaction outcome is unknown.",
+          ? t("maintenance.compact.notStarted")
+          : t("maintenance.compact.outcomeUnknown"),
     });
   }
   for (const b of result?.blockers ?? [])
     lines.push({ tone: "attention", text: b.detail });
 
   // Labelled from the roster (#853 P4), never a hardcoded product name.
-  const title = `${who} database`;
+  const title = t("maintenance.compact.title", { who });
   return (
     <div className={styles.databaseSection} aria-label={title}>
       <h3 className={styles.subhead}>{title}</h3>
       <dl className={styles.databaseStats}>
         <div>
-          <dt>Size</dt>
-          <dd>{c ? measuredBytes(c.db_bytes) : "…"}</dd>
+          <dt>{t("maintenance.compact.size")}</dt>
+          <dd>{c ? measuredBytes(t, c.db_bytes) : "…"}</dd>
         </div>
         <div>
-          <dt>WAL</dt>
-          <dd>{c ? measuredBytes(c.wal_bytes) : "…"}</dd>
+          <dt>{t("maintenance.compact.wal")}</dt>
+          <dd>{c ? measuredBytes(t, c.wal_bytes) : "…"}</dd>
         </div>
         <div>
-          <dt>Reclaimable</dt>
-          <dd>{c ? measuredBytes(c.reclaimable_bytes) : "…"}</dd>
+          <dt>{t("maintenance.compact.reclaimable")}</dt>
+          <dd>{c ? measuredBytes(t, c.reclaimable_bytes) : "…"}</dd>
         </div>
         <div>
-          <dt>Holders</dt>
+          <dt>{t("maintenance.compact.holders")}</dt>
           <dd>
             {!c
               ? "…"
               : !c.holders || c.holders.unknown
-                ? "unknown"
+                ? t("maintenance.unknown")
                 : c.holders.pids.length}
           </dd>
         </div>
@@ -1625,29 +1718,29 @@ export function CompactDatabase({
       )}
       {c?.disk && (
         <p className={styles.hint}>
-          Disk needed: {compactBytes(c.disk.database_required)} on the database
-          filesystem ({compactBytes(c.disk.database_free)} available).
+          {t("maintenance.compact.disk", {
+            required: compactBytes(c.disk.database_required),
+            free: compactBytes(c.disk.database_free),
+          })}{" "}
           {c.disk.shared_filesystem
-            ? " Includes SQLite’s temporary space on the same filesystem."
-            : ` Temporary filesystem: ${compactBytes(c.disk.temp_required)} needed (${compactBytes(c.disk.temp_free)} available).`}
+            ? t("maintenance.compact.diskShared")
+            : t("maintenance.compact.diskTemp", {
+                required: compactBytes(c.disk.temp_required),
+                free: compactBytes(c.disk.temp_free),
+              })}
         </p>
       )}
-      <p className={styles.hint}>
-        Reclaims pages freed by {who}; session history is kept. While
-        compacting, BattleLab won’t start {who} sessions. {who} started
-        outside BattleLab may report “database busy”; SQLite keeps the file
-        consistent.
-      </p>
+      <p className={styles.hint}>{t("maintenance.compact.hint", { who, product: brand.name })}</p>
       {confirmOpen ? (
         <div>
           <p className={styles.confirmText}>
-            Compact the {who} database ({compactBytes(c.reclaimable_bytes!)}{" "}
-            reclaimable)?
+            {t("maintenance.compact.confirm", {
+              who,
+              bytes: compactBytes(c.reclaimable_bytes!),
+            })}
           </p>
           <p className={styles.hint}>
-            Availability and disk space are checked again before compaction.
-            {who} launches from BattleLab will be unavailable until it
-            finishes.
+            {t("maintenance.compact.confirmHint", { who, product: brand.name })}
           </p>
           <div className={styles.confirmRow}>
             <button
@@ -1655,14 +1748,14 @@ export function CompactDatabase({
               className={`${styles.danger} ${styles.actionBtn}`}
               onClick={() => void submit()}
             >
-              Confirm compaction
+              {t("maintenance.compact.confirmButton")}
             </button>
             <button
               type="button"
               className={`${styles.secBtnGhost} ${styles.actionBtn}`}
               onClick={() => setConfirming(false)}
             >
-              Cancel
+              {t("maintenance.cancel")}
             </button>
           </div>
         </div>
@@ -1675,13 +1768,13 @@ export function CompactDatabase({
             onClick={() => setConfirming(true)}
           >
             {submitting
-              ? "Starting compaction…"
+              ? t("maintenance.compact.starting")
               : running
-                ? "Compacting…"
-                : "Compact database"}
+                ? t("maintenance.compact.compacting")
+                : t("maintenance.compact.button")}
           </button>
           <RefreshButton
-            label="Refresh the database status"
+            label={t("maintenance.compact.refresh")}
             onClick={() => setReload((n) => n + 1)}
           />
         </div>
@@ -1691,8 +1784,10 @@ export function CompactDatabase({
       {runner && !running && <ResultLines lines={[busyLine(runner.job)]} />}
       {job && (
         <p className={styles.hint}>
-          Compaction job {job.id.slice(0, 8)} ·{" "}
-          {new Date(job.started_at * 1000).toLocaleString()}
+          {t("maintenance.compact.job", {
+            id: job.id.slice(0, 8),
+            when: new Date(job.started_at * 1000).toLocaleString(),
+          })}
         </p>
       )}
       {lines.length > 0 && <ResultLines lines={lines} />}

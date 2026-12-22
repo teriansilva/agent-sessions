@@ -33,7 +33,8 @@ const EXEMPT = new Set([
   "whatsnew/fixtureRelease.ts",
 ]);
 const EXEMPT_DIRS = ["test/"];
-/** A whole displayed string that uses a term in its plain sense: the General settings section. */
+/** A whole displayed string that uses a term in its plain sense: the General settings section,
+ *  in source and in the English catalog alike. */
 const PLAIN = new Set(["General"]);
 
 const TERMS = terms as Record<string, string[]>;
@@ -62,7 +63,8 @@ function count(): { catalogs: Record<string, number>; source: Record<string, num
   const en = catalog("en");
   const catalogs: Record<string, number> = {};
   for (const { code } of languages) {
-    catalogs[code] = catalogCount({ ...en, ...catalog(code) }, termPattern(TERMS[code] ?? TERMS.en));
+    const merged = Object.entries({ ...en, ...catalog(code) }).filter(([, v]) => !PLAIN.has(v.trim()));
+    catalogs[code] = catalogCount(Object.fromEntries(merged), termPattern(TERMS[code] ?? TERMS.en));
   }
   const re = termPattern(TERMS.en);
   const source: Record<string, number> = {};

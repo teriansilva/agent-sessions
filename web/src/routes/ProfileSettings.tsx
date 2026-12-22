@@ -12,15 +12,19 @@ import { Avatar } from "../components/chat/Avatar";
 import { operatorAvatarSpec } from "../components/chat/avatarSpec";
 import { ApiError, api } from "../lib/api";
 import { AVATAR_ACCEPT, AvatarImageError, squareAvatar } from "../lib/avatarImage";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { useOperatorAvatarSrc } from "../lib/operatorAvatar";
 import styles from "./Settings.module.css";
 
 export function ProfileSettings() {
+  const t = useT();
   const config = useConfig();
   const reload = useConfigReload();
   const input = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState<"upload" | "remove" | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Said | null>(null);
   const version = config?.avatar ?? null;
   const src = useOperatorAvatarSrc(version);
   // The display name (#1942): edited locally, saved explicitly. A config read after a save (or
@@ -34,7 +38,7 @@ export function ProfileSettings() {
     if (!nameDirty) setName(savedName);
   }
   const [nameBusy, setNameBusy] = useState(false);
-  const [nameErr, setNameErr] = useState<string | null>(null);
+  const [nameErr, setNameErr] = useState<Said | null>(null);
   const [nameSaved, setNameSaved] = useState(false);
 
   const saveName = async () => {
@@ -47,7 +51,7 @@ export function ProfileSettings() {
       setNameDirty(false);
       setNameSaved(true);
     } catch (e) {
-      setNameErr(e instanceof ApiError ? e.message : "That didn’t go through — try again.");
+      setNameErr(e instanceof ApiError ? e.message : keep("settings.profile.failed"));
     } finally {
       await reload();
       setNameBusy(false);
@@ -63,7 +67,7 @@ export function ProfileSettings() {
       setErr(
         e instanceof AvatarImageError || e instanceof ApiError
           ? e.message
-          : "That didn’t go through — try again.",
+          : keep("settings.profile.failed"),
       );
     } finally {
       await reload();
@@ -78,7 +82,7 @@ export function ProfileSettings() {
 
   return (
     <section className={styles.section} aria-labelledby="profile-avatar-h" data-testid="profile-settings">
-      <h2 id="profile-avatar-h">Avatar</h2>
+      <h2 id="profile-avatar-h">{t("settings.profile.avatar")}</h2>
       <div className={styles.avatarRow}>
         <Avatar
           spec={operatorAvatarSpec(src, savedName || config?.username)}
@@ -102,7 +106,11 @@ export function ProfileSettings() {
             disabled={busy !== null}
             onClick={() => input.current?.click()}
           >
-            {busy === "upload" ? "Uploading…" : version ? "Replace image" : "Upload image"}
+            {busy === "upload"
+              ? t("settings.profile.uploading")
+              : version
+                ? t("settings.profile.replace")
+                : t("settings.profile.upload")}
           </button>
           {version && (
             <button
@@ -111,26 +119,23 @@ export function ProfileSettings() {
               disabled={busy !== null}
               onClick={() => void run("remove", () => api.deleteAvatar())}
             >
-              {busy === "remove" ? "Removing…" : "Remove"}
+              {busy === "remove" ? t("settings.profile.removing") : t("settings.profile.remove")}
             </button>
           )}
         </div>
       </div>
       {err && (
         <p className={styles.err} role="alert">
-          {err}
+          {said(t, err)}
         </p>
       )}
+      <p className={styles.hint}>{t("settings.profile.imageHint")}</p>
       <p className={styles.hint}>
-        PNG, JPEG or WebP. It is cropped to a square and scaled to 256 px in your browser. It shows
-        beside your messages in API sessions, and to everyone who opens one of your share links.
+        {rich(t("settings.profile.fallbackHint"), [
+          () => <Avatar spec={{ kind: "agent" }} className={styles.avatarInline} />,
+        ])}
       </p>
-      <p className={styles.hint}>
-        Without an image you appear as your initial. Visitors on a share link appear as theirs, in a
-        colour picked from their name; the agent appears as{" "}
-        <Avatar spec={{ kind: "agent" }} className={styles.avatarInline} />.
-      </p>
-      <h2 id="profile-name-h">Display name</h2>
+      <h2 id="profile-name-h">{t("settings.profile.displayName")}</h2>
       <form
         className={styles.aiField}
         aria-labelledby="profile-name-h"
@@ -140,7 +145,7 @@ export function ProfileSettings() {
         }}
       >
         <label className={styles.aiFieldLabel} htmlFor="profile-display-name">
-          Shown to share-link visitors
+          {t("settings.profile.nameLabel")}
         </label>
         <div className={styles.nameRow}>
           <input
@@ -149,7 +154,7 @@ export function ProfileSettings() {
             type="text"
             maxLength={40}
             autoComplete="nickname"
-            placeholder="Operator"
+            placeholder={t("settings.profile.namePlaceholder")}
             value={name}
             onChange={(e) => {
               setName(e.currentTarget.value);
@@ -163,25 +168,21 @@ export function ProfileSettings() {
             className={styles.secBtnGhost}
             disabled={nameBusy || name.trim() === savedName}
           >
-            {nameBusy ? "Saving…" : "Save"}
+            {nameBusy ? t("settings.profile.saving") : t("settings.profile.save")}
           </button>
         </div>
       </form>
       {nameErr && (
         <p className={styles.err} role="alert" data-testid="profile-name-error">
-          {nameErr}
+          {said(t, nameErr)}
         </p>
       )}
       {nameSaved && (
         <p className={styles.hint} role="status">
-          Saved.
+          {t("settings.profile.saved")}
         </p>
       )}
-      <p className={styles.hint}>
-        Visitors of your share links see this name on your messages instead of “Operator”, and its
-        first letter on your disc when you have no image. Leave it empty to stay “Operator”. Up to
-        40 characters; your login name is never shown to them.
-      </p>
+      <p className={styles.hint}>{t("settings.profile.nameHint")}</p>
     </section>
   );
 }
