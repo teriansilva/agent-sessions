@@ -4,7 +4,12 @@
  *  Everything here is a READING of what the server returned. The server decides every state
  *  (`status`, `enabled.read`, whether a test is current); the page never infers one the server did
  *  not report, because a page that thinks a connector is ready when the store does not would offer
- *  a switch the server then refuses. */
+ *  a switch the server then refuses.
+ *
+ *  Its words are the `connectors` catalog's (#2614), read when a helper is called, so they follow
+ *  the language. */
+import { t } from "./i18n/runtime";
+import { keep, said, type Said } from "./i18n/said";
 
 export type ConnectorStatus =
   "unavailable" | "needs_origin" | "needs_token" | "needs_test" | "ready";
@@ -203,59 +208,105 @@ export function parseHqInbound(raw: unknown): HqInbound {
 export function inboundWords(m: HqInboundMessage): string {
   const what =
     m.kind === "command"
-      ? "A stop"
+      ? t("connectors.inbound.stop")
       : m.kind === "files"
-        ? `Files: ${m.files}`
-        : "A message";
+        ? t("connectors.inbound.files", { n: m.files })
+        : t("connectors.inbound.message");
   switch (m.outcome) {
     case "answered":
-      return `${what} · answered`;
+      return t("connectors.inbound.answered", { what });
     case "working":
-      return `${what} · HQ is on it`;
+      return t("connectors.inbound.working", { what });
     case "not_answered":
-      return `${what} · the answer may not have arrived`;
+      return t("connectors.inbound.notAnswered", { what });
     default:
-      return `${what} · dropped, not answered${m.reason ? ` (${m.reason})` : ""}`;
+      return m.reason
+        ? t("connectors.inbound.droppedWhy", { what, reason: m.reason })
+        : t("connectors.inbound.dropped", { what });
   }
 }
 
+/* Each label is a getter, so it is read in the active language every time (#2614) and
+ * `NOTIFY_CLASS_LABEL[c]` stays a string. */
 export const NOTIFY_CLASS_LABEL: Record<NotifyClass, string> = {
-  "needs you": "Needs you — a session is waiting on you",
-  "mission escalation": "Mission escalations",
-  "automation failed": "Automation failures",
-  "hq on its own": "HQ on its own — what HQ found itself, in its words, and the digest",
-  "workflow trouble": "A workflow paused, was stopped or failed",
-  "workflow finished": "A workflow finished a run",
+  get "needs you"() {
+    return t("connectors.classLabel.needsYou");
+  },
+  get "mission escalation"() {
+    return t("connectors.classLabel.missionEscalation");
+  },
+  get "automation failed"() {
+    return t("connectors.classLabel.automationFailed");
+  },
+  get "hq on its own"() {
+    return t("connectors.classLabel.hqOnItsOwn");
+  },
+  get "workflow trouble"() {
+    return t("connectors.classLabel.workflowTrouble");
+  },
+  get "workflow finished"() {
+    return t("connectors.classLabel.workflowFinished");
+  },
 };
 /** A second line under a kind's label, where the label alone doesn't say what is sent (#2801). */
 export const NOTIFY_CLASS_HELP: Partial<Record<NotifyClass, string>> = {
-  "workflow trouble":
-    "Fixed words and the workflow’s name. A pause or a stop is marked resolved when a later run succeeds; a failure is not.",
-  "workflow finished":
-    "One line per finished run. The result itself is never sent; the link opens it.",
+  get "workflow trouble"() {
+    return t("connectors.classHelp.workflowTrouble");
+  },
+  get "workflow finished"() {
+    return t("connectors.classHelp.workflowFinished");
+  },
 };
 /** A kind as a table row names it ("Where notifications go", #2801). */
 export const NOTIFY_CLASS_ROW: Record<NotifyClass, string> = {
-  "needs you": "A session needs you",
-  "mission escalation": "A mission escalation",
-  "automation failed": "An automation failed",
-  "hq on its own": "HQ on its own",
-  "workflow trouble": "A workflow paused, was stopped or failed",
-  "workflow finished": "A workflow finished a run",
+  get "needs you"() {
+    return t("connectors.classRow.needsYou");
+  },
+  get "mission escalation"() {
+    return t("connectors.classRow.missionEscalation");
+  },
+  get "automation failed"() {
+    return t("connectors.classRow.automationFailed");
+  },
+  get "hq on its own"() {
+    return t("connectors.classRow.hqOnItsOwn");
+  },
+  get "workflow trouble"() {
+    return t("connectors.classRow.workflowTrouble");
+  },
+  get "workflow finished"() {
+    return t("connectors.classRow.workflowFinished");
+  },
 };
 /** A kind inside a sentence ("Sent: needs you, mission escalation"). */
 export const NOTIFY_CLASS_WORD: Record<NotifyClass, string> = {
-  "needs you": "needs you",
-  "mission escalation": "mission escalation",
-  "automation failed": "automation failed",
-  "hq on its own": "HQ on its own",
-  "workflow trouble": "workflow paused / stopped / failed",
-  "workflow finished": "workflow finished",
+  get "needs you"() {
+    return t("connectors.classWord.needsYou");
+  },
+  get "mission escalation"() {
+    return t("connectors.classWord.missionEscalation");
+  },
+  get "automation failed"() {
+    return t("connectors.classWord.automationFailed");
+  },
+  get "hq on its own"() {
+    return t("connectors.classWord.hqOnItsOwn");
+  },
+  get "workflow trouble"() {
+    return t("connectors.classWord.workflowTrouble");
+  },
+  get "workflow finished"() {
+    return t("connectors.classWord.workflowFinished");
+  },
 };
 
 export const NOTIFY_SOURCE_KIND: Record<NotifySource["kind"], string> = {
-  workflow: "Workflow",
-  automation: "Automation",
+  get workflow() {
+    return t("connectors.sourceKind.workflow");
+  },
+  get automation() {
+    return t("connectors.sourceKind.automation");
+  },
 };
 /** The id shapes the server accepts (`connectors.store._ONLY_ID_RES`): an id of another shape is
  *  never offered, because the save would be refused. */
@@ -303,8 +354,8 @@ export function notifySourceOptions(
  *  that is gone, or "Name unavailable" when the server could not read it (or its guard left
  *  nothing of it). Never the id alone. */
 export function notifySourceName(e: NotifyOnlyEntry): string {
-  if (e.gone) return "No longer exists";
-  if (e.unknown || !e.name) return "Name unavailable";
+  if (e.gone) return t("connectors.sourceName.gone");
+  if (e.unknown || !e.name) return t("connectors.sourceName.unknown");
   return e.name;
 }
 
@@ -348,14 +399,16 @@ export function notifyRouteViews(
       {
         id: inst.id,
         connector: manifests.get(inst.manifest_id)?.label ?? inst.manifest_id,
-        audience: room ? `room · ${label ?? n.destination}` : "only me",
+        audience: room
+          ? t("connectors.route.room", { label: label ?? n.destination })
+          : t("connectors.route.onlyMe"),
         sent: NOTIFY_CLASSES.filter((c) => n.classes.includes(c)),
         notSent: NOTIFY_CLASSES.filter((c) => !n.classes.includes(c)),
         from: only
-          ? `Only chosen sources (${only.length})${
-              gone ? ` · no longer existing: ${gone}` : ""
-            }`
-          : "Everything",
+          ? gone
+            ? t("connectors.route.onlyGone", { n: only.length, gone })
+            : t("connectors.route.only", { n: only.length })
+          : t("connectors.route.everything"),
         quiet: n.quiet ? `${n.quiet.from}–${n.quiet.to}` : null,
       },
     ];
@@ -373,66 +426,66 @@ export function notifyEligible(adapter: string, kind: string): boolean {
 /** Why a route went back to off by itself, in words. */
 export function notifyOffLine(off: NotifySettings["off"]): string | null {
   if (!off) return null;
-  return {
-    connector_changed:
-      "Notifications were switched off because this connector changed (its token, address or account). Switch them on again to send here.",
-    needs_test:
-      "Notifications were switched off because the connector’s last test failed. Test it again, then switch them on.",
-    recipients_unbound:
-      "Notifications were switched off because the recipients were chosen for another bot or account. Save them again, then switch notifications on.",
-    destination_removed:
-      "Notifications were switched off because their destination is no longer a saved recipient.",
-  }[off.reason];
+  switch (off.reason) {
+    case "connector_changed":
+      return t("connectors.off.connectorChanged");
+    case "needs_test":
+      return t("connectors.off.needsTest");
+    case "recipients_unbound":
+      return t("connectors.off.recipientsUnbound");
+    case "destination_removed":
+      return t("connectors.off.destinationRemoved");
+    default:
+      // A reason this build doesn't know reads as no line, as before.
+      return null;
+  }
 }
 
 /** One delivery, in plain words: ``[what happened, detail or null]``. */
 export function deliveryWords(d: ConnectorDelivery): [string, string | null] {
-  const code = d.code ? ` (${d.code.replace(/_/g, " ")})` : "";
   switch (d.state) {
     case "retracted":
-      return ["Sent · ✓ resolved", null];
+      return [t("connectors.delivery.resolved"), null];
     case "delivered":
     case "delivered_final":
     case "retract_unsupported":
-      return ["Sent", null];
+      return [t("connectors.delivery.sent"), null];
     case "retract_failed":
-      return ["Sent", "couldn’t mark it resolved yet; trying again"];
+      return [t("connectors.delivery.sent"), t("connectors.delivery.retryMark")];
     case "retract_gave_up":
-      return ["Sent", "couldn’t mark it resolved"];
+      return [t("connectors.delivery.sent"), t("connectors.delivery.markGaveUp")];
     case "retract_lost":
-      return ["Sent", "can’t be marked resolved: the connector changed"];
+      return [t("connectors.delivery.sent"), t("connectors.delivery.markLost")];
     case "retract_window_passed":
-      return ["Sent", "no longer marked when handled (after 30 days)"];
+      return [t("connectors.delivery.sent"), t("connectors.delivery.markWindow")];
     case "retract_evicted":
-      return [
-        "No longer marked when handled",
-        "too many recent notifications were kept",
-      ];
+      return [t("connectors.delivery.unmarked"), t("connectors.delivery.evicted")];
     case "skipped_closed":
-      return ["Skipped · already handled", null];
+      return [t("connectors.delivery.skippedClosed"), null];
     case "skipped_quiet":
-      return ["Skipped · quiet hours", null];
+      return [t("connectors.delivery.skippedQuiet"), null];
     case "skipped_rate":
-      return ["Skipped · hourly limit", null];
+      return [t("connectors.delivery.skippedRate"), null];
     case "skipped_class":
-      return ["Skipped · that kind is off", null];
+      return [t("connectors.delivery.skippedClass"), null];
     case "skipped_source":
-      return ["Skipped · not from a chosen source", null];
+      return [t("connectors.delivery.skippedSource"), null];
     case "expired":
-      return ["Not sent", "it couldn’t be checked in time"];
+      return [t("connectors.delivery.notSent"), t("connectors.delivery.expired")];
     case "unconfirmed":
-      return [
-        "Not confirmed",
-        "no clear answer came back; it is not sent again",
-      ];
+      return [t("connectors.delivery.unconfirmed"), t("connectors.delivery.unconfirmedWhy")];
     case "failed":
-      if (d.code === "source_changed")
-        return ["Not sent", "its sources changed while it was leaving; nothing went out"];
-      return ["Not sent", `nothing went out${code}`];
+      if (d.code === "source_changed") return [t("connectors.delivery.notSent"), t("connectors.delivery.sourceChanged")];
+      return [
+        t("connectors.delivery.notSent"),
+        d.code
+          ? t("connectors.delivery.nothingOutCode", { code: d.code.replace(/_/g, " ") })
+          : t("connectors.delivery.nothingOut"),
+      ];
     case "held_unknown":
-      return ["Waiting", "couldn’t check it yet"];
+      return [t("connectors.delivery.waiting"), t("connectors.delivery.unchecked")];
     case "delivering":
-      return ["Sending", null];
+      return [t("connectors.delivery.sending"), null];
     default:
       return [d.state, null];
   }
@@ -444,21 +497,32 @@ export function routeWords(r: {
   sent: boolean;
   resolved: boolean;
 }): string {
-  if (r.sent) return r.resolved ? "sent · ✓ resolved" : "sent";
-  const skipped: Record<string, string> = {
-    skipped_closed: "skipped · already handled",
-    skipped_quiet: "skipped · quiet hours",
-    skipped_rate: "skipped · hourly limit",
-    skipped_class: "skipped · that kind is off",
-    skipped_source: "skipped · not from a chosen source",
-    expired: "not sent · couldn’t check in time",
-    failed: "not sent",
-    unconfirmed: "not confirmed",
-    held_unknown: "waiting",
-    delivering: "sending",
-    pending: "waiting",
-  };
-  return skipped[r.state] ?? r.state.replace(/_/g, " ");
+  if (r.sent) return r.resolved ? t("connectors.routeState.resolved") : t("connectors.routeState.sent");
+  switch (r.state) {
+    case "skipped_closed":
+      return t("connectors.routeState.skippedClosed");
+    case "skipped_quiet":
+      return t("connectors.routeState.skippedQuiet");
+    case "skipped_rate":
+      return t("connectors.routeState.skippedRate");
+    case "skipped_class":
+      return t("connectors.routeState.skippedClass");
+    case "skipped_source":
+      return t("connectors.routeState.skippedSource");
+    case "expired":
+      return t("connectors.routeState.expired");
+    case "failed":
+      return t("connectors.routeState.failed");
+    case "unconfirmed":
+      return t("connectors.routeState.unconfirmed");
+    case "held_unknown":
+    case "pending":
+      return t("connectors.routeState.waiting");
+    case "delivering":
+      return t("connectors.routeState.sending");
+    default:
+      return r.state.replace(/_/g, " ");
+  }
 }
 
 export type ConnectorCatalog = {
@@ -480,42 +544,63 @@ export type ConnectorTestResult =
   | { status: "stale"; generation: number };
 
 /** What a manifest's read capability names, as the page lists it. */
-const READS: Record<string, string> = {
-  repos: "repositories",
-  issues: "issues",
-  pulls: "pull requests",
-  ci: "CI status",
-  files: "files",
-  folders: "folders",
-  search: "search by name",
-  documents: "text files",
-};
+function readLabel(r: string): string {
+  switch (r) {
+    case "repos":
+      return t("connectors.reads.repos");
+    case "issues":
+      return t("connectors.reads.issues");
+    case "pulls":
+      return t("connectors.reads.pulls");
+    case "ci":
+      return t("connectors.reads.ci");
+    case "files":
+      return t("connectors.reads.files");
+    case "folders":
+      return t("connectors.reads.folders");
+    case "search":
+      return t("connectors.reads.search");
+    case "documents":
+      return t("connectors.reads.documents");
+    default:
+      return r;
+  }
+}
 
 export function readsLabel(reads: string[]): string {
-  return reads.map((r) => READS[r] ?? r).join(" · ");
+  return reads.map(readLabel).join(" · ");
 }
 
 /** A failed test, said in words. The server's own `detail` wins when the page has it (it names the
  *  host and the HTTP status); this is for the stored `last_test`, which keeps only the code. */
-const TEST_CODES: Record<string, string> = {
-  rejected:
-    "The forge refused the token. Replace it with a current one that has the scopes this connector asks for.",
-  unreachable: "That address could not be reached.",
-  timeout: "The forge did not answer in time.",
-  not_found:
-    "That address answered, but not with the API this connector reads.",
-  bad_reply:
-    "That address answered, but not with the API this connector reads.",
-  too_large: "The forge's answer was larger than a connector accepts.",
-  refused: "That address is not one a connector may reach.",
-};
+/** {@link testFailure} as a message to keep in state: the server's `detail` as it came, else the
+ *  catalog's words for the code, read when shown. */
+export function testFailureSaid(code: string | null | undefined, detail?: string): Said {
+  if (detail) return detail;
+  switch (code) {
+    case "rejected":
+      return keep("connectors.testCode.rejected");
+    case "unreachable":
+      return keep("connectors.testCode.unreachable");
+    case "timeout":
+      return keep("connectors.testCode.timeout");
+    case "not_found":
+    case "bad_reply":
+      return keep("connectors.testCode.wrongApi");
+    case "too_large":
+      return keep("connectors.testCode.tooLarge");
+    case "refused":
+      return keep("connectors.testCode.refused");
+    default:
+      return keep("connectors.testCode.other");
+  }
+}
 
 export function testFailure(
   code: string | null | undefined,
   detail?: string,
 ): string {
-  if (detail) return detail;
-  return (code && TEST_CODES[code]) || "The test did not pass.";
+  return said(t, testFailureSaid(code, detail));
 }
 
 /** The last test failed AND it was a test of what is stored now. A failure from before an edit
@@ -539,23 +624,23 @@ export function statusLine(
   category = "versioning",
 ): { tone: ConnectorTone; text: string } {
   if (inst.status === "unavailable")
-    return { tone: "down", text: "No longer in the catalog" };
-  if (failedNow(inst)) return { tone: "down", text: "Test failed" };
+    return { tone: "down", text: t("connectors.status.unavailable") };
+  if (failedNow(inst)) return { tone: "down", text: t("connectors.status.testFailed") };
   switch (inst.status) {
     case "needs_origin":
-      return { tone: "draft", text: "Needs its address" };
+      return { tone: "draft", text: t("connectors.status.needsOrigin") };
     case "needs_token":
-      return { tone: "draft", text: "Needs a token" };
+      return { tone: "draft", text: t("connectors.status.needsToken") };
     case "needs_test":
-      return { tone: "draft", text: "Needs a test" };
+      return { tone: "draft", text: t("connectors.status.needsTest") };
     default:
       if (category === "messenger")
         return inst.send
-          ? { tone: "up", text: "HQ may propose messages" }
-          : { tone: "idle", text: "Tested · sending is off" };
+          ? { tone: "up", text: t("connectors.status.mayPropose") }
+          : { tone: "idle", text: t("connectors.status.sendingOff") };
       return inst.enabled.read
-        ? { tone: "up", text: "HQ reads through it" }
-        : { tone: "idle", text: "Tested · reading is off" };
+        ? { tone: "up", text: t("connectors.status.reading") }
+        : { tone: "idle", text: t("connectors.status.readingOff") };
   }
 }
 
@@ -579,11 +664,14 @@ export function tileLine(m: ConnectorManifest): string {
     const list =
       things.length === 1
         ? things[0]
-        : `${things.slice(0, -1).join(", ")} and ${things[things.length - 1]}`;
-    return `HQ reads your ${list}.`;
+        : t("connectors.tile.list", {
+            first: things.slice(0, -1).join(", "),
+            last: things[things.length - 1],
+          });
+    return t("connectors.tile.reads", { list });
   }
-  if (m.capabilities.read.length) return "HQ looks things up there for you.";
-  return "HQ proposes a message; nothing is sent until you tap it.";
+  if (m.capabilities.read.length) return t("connectors.tile.lookup");
+  return t("connectors.tile.propose");
 }
 
 /** The instance a Connect HQ tile stands for (#1880): the one HQ works through if there is one,
@@ -601,6 +689,6 @@ export function sendOffLine(inst: ConnectorInstance): string | null {
   const off = inst.send_off;
   if (!off) return null;
   return off.reason === "identity_changed"
-    ? `Sending was switched off because this connector now signs in as ${off.now}. The recipients below were chosen for ${off.was}; check them and save again.`
-    : `Sending was switched off because this connector now points at ${off.now}. Check the recipients and save them again.`;
+    ? t("connectors.sendOff.identity", { now: off.now, was: off.was })
+    : t("connectors.sendOff.origin", { now: off.now });
 }

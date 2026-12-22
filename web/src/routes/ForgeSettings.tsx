@@ -22,6 +22,9 @@ import { Link } from "react-router-dom";
 
 import { useConfig, useConfigRefresh } from "../app/config";
 import { ApiError, api } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import type { MissionChecksForge, MissionChecksForgeRow } from "../types/api";
 
 import f from "./ForgeSettings.module.css";
@@ -30,13 +33,21 @@ import { settingsPath } from "./settingsTabs";
 
 const CONNECTORS = settingsPath("ai-hq", "hq-connectors");
 
-function facts(r: MissionChecksForgeRow): string {
+type Translate = (id: string, values?: Record<string, unknown>) => string;
+
+/** A connector's facts, "connector x · read on · tested"; the picker leaves out the connector,
+ *  which its row names already. */
+function facts(t: Translate, r: MissionChecksForgeRow, withConnector = true): string {
   const who = r.login || r.label;
-  const read = r.read_on ? "read on" : "read is off";
-  return [`connector ${who}`, read, r.tested ? "tested" : "not tested"].join(" · ");
+  const read = r.read_on ? t("connectors.forge.factReadOn") : t("connectors.forge.factReadOff");
+  const tested = r.tested ? t("connectors.forge.factTested") : t("connectors.forge.factNotTested");
+  return [...(withConnector ? [t("connectors.forge.factConnector", { who })] : []), read, tested].join(
+    " · ",
+  );
 }
 
 function Row({ r }: { r: MissionChecksForgeRow }) {
+  const t = useT();
   const tone = r.readable ? "up" : "att";
   return (
     <li className={f.row} data-testid="mc-forge-row" data-readable={r.readable ? "true" : "false"}>
@@ -45,18 +56,19 @@ function Row({ r }: { r: MissionChecksForgeRow }) {
         <b>
           {r.label} · {r.host}
         </b>
-        <span className={f.meta}>{facts(r)}</span>
+        <span className={f.meta}>{facts(t, r)}</span>
       </span>
     </li>
   );
 }
 
 export function ForgeSettings() {
+  const t = useT();
   const block: MissionChecksForge | undefined = useConfig()?.mission_checks_forge;
   const legacyCfg = useConfig()?.forge;
   const refreshConfig = useConfigRefresh();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [choice, setChoice] = useState("");
 
   const run = useCallback(
@@ -68,7 +80,9 @@ export function ForgeSettings() {
         await api.setPrefs(patch);
         refreshConfig();
       } catch (e) {
-        setError(e instanceof ApiError && e.message ? e.message : "That could not be saved.");
+        setError(
+          e instanceof ApiError && e.message ? e.message : keep("connectors.forge.saveFailed"),
+        );
       } finally {
         setBusy(false);
       }
@@ -88,19 +102,17 @@ export function ForgeSettings() {
 
   return (
     <section className={styles.section} aria-labelledby="forge-h" data-testid="mc-forge">
-      <h2 id="forge-h">Forge for mission checks</h2>
+      <h2 id="forge-h">{t("connectors.forge.title")}</h2>
       {error && (
         <p className={styles.err} role="alert" data-testid="forge-error">
-          {error}
+          {said(t, error)}
         </p>
       )}
 
       {state === "ready" || state === "read_off" ? (
         <>
           <p className={styles.hint}>
-            {rows.length > 1
-              ? "Mission checks read pull requests, checks and reviews through your connectors."
-              : "Mission checks read pull requests, checks and reviews through your connector. Nothing to configure here."}
+            {rows.length > 1 ? t("connectors.forge.readsMany") : t("connectors.forge.readsOne")}
           </p>
           <ul className={f.rows}>
             {used.map((r) => (
@@ -109,18 +121,17 @@ export function ForgeSettings() {
           </ul>
           {state === "read_off" ? (
             <p className={styles.hint} data-testid="mc-forge-read-off">
-              One switch: turning read off pauses HQ&apos;s reads <strong>and</strong> mission
-              checks, which answer <strong>unknown</strong> until read is on again. The old
-              connection is not used instead.
+              {rich(t("connectors.forge.readOff"), [
+                (s) => <strong>{s}</strong>,
+                (s) => <strong>{s}</strong>,
+              ])}
             </p>
           ) : (
-            <p className={styles.hint}>
-              Missions in a project use the forge of the project&apos;s git remote.
-            </p>
+            <p className={styles.hint}>{t("connectors.forge.remote")}</p>
           )}
           <div className={f.actions}>
             <Link className={styles.secBtnGhost} to={CONNECTORS} data-testid="mc-forge-open">
-              Open Connectors
+              {t("connectors.forge.open")}
             </Link>
           </div>
         </>
@@ -128,24 +139,20 @@ export function ForgeSettings() {
 
       {state === "missing" ? (
         <>
-          <p className={styles.hint}>
-            Mission checks read pull requests, checks and reviews through a connector.
-          </p>
+          <p className={styles.hint}>{t("connectors.forge.missingHint")}</p>
           <ul className={f.rows}>
             <li className={f.row} data-testid="mc-forge-missing">
               <span className="hud-led idle" aria-hidden="true" />
               <span className={f.what}>
-                <b>No forge connector</b>
-                <span className={f.meta}>forge checks answer “unknown”</span>
+                <b>{t("connectors.forge.none")}</b>
+                <span className={f.meta}>{t("connectors.forge.noneMeta")}</span>
               </span>
             </li>
           </ul>
-          <p className={styles.hint}>
-            Unknown is not failed: objectives stay open with this reason until a connector exists.
-          </p>
+          <p className={styles.hint}>{t("connectors.forge.unknownHint")}</p>
           <div className={f.actions}>
             <Link className={styles.secBtn} to={CONNECTORS} data-testid="mc-forge-add">
-              Add a Forgejo connector
+              {t("connectors.forge.addForgejo")}
             </Link>
           </div>
         </>
@@ -154,8 +161,7 @@ export function ForgeSettings() {
       {state === "ambiguous" ? (
         <>
           <p className={styles.hint}>
-            {group.length} connectors reach {block?.ambiguous_host}. Choose the one mission checks
-            read with.
+            {t("connectors.forge.ambiguous", { n: group.length, host: block?.ambiguous_host })}
           </p>
         </>
       ) : null}
@@ -165,18 +171,14 @@ export function ForgeSettings() {
           {state !== "ambiguous" ? (
             block?.needs_pick ? (
               <p className={styles.hint} data-testid="mc-forge-needs-pick">
-                Checks with no project checkout can&apos;t tell which forge to read: they answer
-                unknown until you choose one.
+                {t("connectors.forge.needsPick")}
               </p>
             ) : (
-              <p className={styles.hint}>
-                The pick settles a forge several connectors reach, and is what checks with no
-                project checkout read.
-              </p>
+              <p className={styles.hint}>{t("connectors.forge.pickHint")}</p>
             )
           ) : null}
           <fieldset className={f.picks} data-testid="mc-forge-pick">
-            <legend>Connector mission checks read with</legend>
+            <legend>{t("connectors.forge.legend")}</legend>
             {rows.map((r) => (
               <label className={f.pick} key={r.id}>
                 <input
@@ -190,7 +192,7 @@ export function ForgeSettings() {
                   <b>
                     {r.login || r.label} · {r.host}
                   </b>
-                  <span className={f.meta}>{facts(r).replace(/^connector [^·]+ · /, "")}</span>
+                  <span className={f.meta}>{facts(t, r, false)}</span>
                 </span>
               </label>
             ))}
@@ -203,7 +205,7 @@ export function ForgeSettings() {
               onClick={() => void run({ mission_checks: { connector_id: picked } })}
               data-testid="mc-forge-use"
             >
-              Use this connector
+              {t("connectors.forge.use")}
             </button>
           </div>
         </>
@@ -211,30 +213,30 @@ export function ForgeSettings() {
 
       {state === "legacy" && legacy ? (
         <>
-          <p className={styles.hint}>
-            No connector reaches this forge, so the old Mission checks connection is still used.
-          </p>
+          <p className={styles.hint}>{t("connectors.forge.legacyHint")}</p>
           <ul className={f.rows}>
             <li className={`${f.row} ${f.legacy}`} data-testid="mc-forge-legacy">
               <span className="hud-led att" aria-hidden="true" />
               <span className={f.what}>
-                <b>Legacy connection · {legacy.host}</b>
+                <b>{t("connectors.forge.legacyRow", { host: legacy.host })}</b>
                 <span className={f.meta}>
-                  {[legacy.owner ? `owner ${legacy.owner}` : "", legacy.token_set ? "stored token" : "no token"]
+                  {[
+                    legacy.owner ? t("connectors.forge.owner", { owner: legacy.owner }) : "",
+                    legacy.token_set ? t("connectors.forge.storedToken") : t("connectors.forge.noToken"),
+                  ]
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
               </span>
             </li>
           </ul>
-          <p className={styles.hint}>Add it as a connector; then this connection can be removed.</p>
+          <p className={styles.hint}>{t("connectors.forge.legacyAdd")}</p>
         </>
       ) : null}
 
       {state === "unreadable" ? (
         <p className={styles.err} data-testid="mc-forge-unreadable">
-          The connector store can&apos;t be read, so forge checks answer unknown. Open Connectors
-          to see why.
+          {t("connectors.forge.unreadable")}
         </p>
       ) : null}
 
@@ -242,12 +244,11 @@ export function ForgeSettings() {
         <div className={f.actions}>
           {state === "legacy" ? (
             <Link className={styles.secBtn} to={CONNECTORS} data-testid="mc-forge-legacy-add">
-              Add as connector
+              {t("connectors.forge.addAs")}
             </Link>
           ) : (
             <p className={styles.hint} data-testid="mc-forge-legacy-shadowed">
-              The old Mission checks connection to {legacy.host} is no longer read: a connector
-              reaches the same forge.
+              {t("connectors.forge.shadowed", { host: legacy.host })}
             </p>
           )}
           <button
@@ -257,7 +258,7 @@ export function ForgeSettings() {
             onClick={() => void run({ forge: { enabled: false, token: null } })}
             data-testid="mc-forge-legacy-remove"
           >
-            Remove legacy connection
+            {t("connectors.forge.removeLegacy")}
           </button>
         </div>
       ) : null}

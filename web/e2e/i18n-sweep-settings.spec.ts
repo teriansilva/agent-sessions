@@ -1,6 +1,7 @@
 /** The language sweep over Settings, which L1's fourth extraction moved into catalogs (#2614,
  *  #2814), on mobile 390 and desktop 1280: every section whose copy is now in the `settings`,
- *  `appearance`, `aiEndpoint`, `aiSettings`, `maintenance` and `updates` namespaces.
+ *  `appearance`, `aiEndpoint`, `aiSettings`, `maintenance`, `updates`, `links`, `agents`,
+ *  `hqSettings` and `hqCalls` namespaces.
  *
  *  - In the `en-XA` pseudo-locale (every message bracketed, about 40 % longer) no copy reads plain
  *    English: what does is text no catalog holds. Data (names, versions, paths) is ignored by
@@ -15,7 +16,8 @@ import { findOverflow, findUntranslated, usePseudoLocale } from "./i18nSweep";
 import { mockRoster } from "./roster";
 
 /** What the sweep may show untranslated, and why:
- *  - the agents' names, from their manifests;
+ *  - the agents' names and ids, from their manifests;
+ *  - the HQ contacts' names and regions, from the server's roster;
  *  - the names of third-party colour schemes and fonts, and the product's own scheme: proper
  *    names, the same in every language;
  *  - each language's own name in the language picker (an endonym);
@@ -31,7 +33,10 @@ const NOW = Math.floor(Date.now() / 1000);
 
 const DATA = [
   /^Claude( Code)?$/,
-  /^(Codex|OpenCode|Gemini|Antigravity)$/,
+  /^(Codex|OpenCode( 2)?|Gemini( CLI)?|Antigravity|GitHub Copilot CLI|Kimi Code|Shell|API agent)$/,
+  /^(claude|opencode2?|codex|gemini|copilot|antigravity|kimi|apichat|shell)$/,
+  /^General [\p{L} ]+$/u,
+  /^(Asia|Europe|Russia|US|Africa|South America|Romania)$/,
   /^(BattleLab|Solarized|Gruvbox|Catppuccin|One|GitHub|Dracula|Nord|Tokyo Night)$/,
   /^(JetBrains Mono|Fira Code|Cascadia Mono|SF Mono|Roboto Mono|IBM Plex Mono|Source Code Pro|Menlo|Consolas)$/,
   /^(English|Deutsch)$/,
@@ -151,8 +156,8 @@ async function instance(page: Page, lang: "en" | "de") {
   );
 }
 
-/** The sections whose copy this batch extracted. The rest (Brand, the agents, the HQ settings,
- *  Sharing, Peers, Artifacts, AI activity) move with later batches. */
+/** The sections whose copy is in catalogs: batch 4, then batch 5 (the agents, the HQ settings,
+ *  AI activity). The rest (Brand, Sharing, Peers, Artifacts) move with a later batch. */
 const SECTIONS: SettingsSectionId[] = [
   "profile",
   "appearance",
@@ -164,6 +169,10 @@ const SECTIONS: SettingsSectionId[] = [
   "ai-auto-sort",
   "ai-clusters",
   "ai-prompts",
+  "ai-hq",
+  "ai-activity",
+  "agents",
+  "agents-defaults",
   "security",
   "updates",
   "analytics",

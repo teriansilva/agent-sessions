@@ -10,6 +10,9 @@ import { Link } from "react-router-dom";
 import { useBrand } from "../app/brand";
 import { Stamp } from "../components/hud/Meters";
 import { ApiError, api } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { hqConversationPath } from "../lib/routes";
 import type { HqProactive, HqProactivePatch } from "../types/hq";
 import styles from "./Settings.module.css";
@@ -28,12 +31,13 @@ const when = (ts: number) =>
   });
 
 export function HqProactiveSettings() {
+  const t = useT();
   const product = useBrand().name;
   const live = useRef(true);
   const [state, setState] = useState<HqProactive | null>(null);
   const [readError, setReadError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [stale, setStale] = useState(false);
   const [settle, setSettle] = useState("");
   const [quiet, setQuiet] = useState("");
@@ -83,8 +87,8 @@ export function HqProactiveSettings() {
         if (!live.current) return;
         if (e instanceof ApiError && e.status === 409) {
           setStale(true);
-          setError("This was changed elsewhere. Reload to see the current setting.");
-        } else setError(e instanceof Error ? e.message : "That didn’t save. Try again.");
+          setError(keep("hqSettings.proactive.stale"));
+        } else setError(e instanceof Error ? e.message : keep("hqSettings.proactive.saveFailed"));
       } finally {
         if (live.current) setBusy(false);
       }
@@ -102,25 +106,19 @@ export function HqProactiveSettings() {
 
   return (
     <section className={styles.section} aria-labelledby="hq-proactive-h" data-testid="hq-proactive">
-      <h2 id="hq-proactive-h">Looks for ways to help</h2>
-      <p className={styles.hint}>
-        HQ keeps an eye on {product} without being told what to watch. When it finds something it
-        can do, it does it, the way it would if you had asked: start a session to look into it,
-        file it into a project, send what needs sending. It acts under your Authority setting.
-        When it is unsure, it asks you in plain words.
-      </p>
+      <h2 id="hq-proactive-h">{t("hqSettings.proactive.title")}</h2>
+      <p className={styles.hint}>{t("hqSettings.proactive.hint", { product })}</p>
       {readError && (
         <div role="alert" className={styles.err}>
-          <p>This could not be read. HQ does not look on its own until it can be.</p>
+          <p>{t("hqSettings.proactive.readFailed")}</p>
           <button type="button" className={styles.secBtnGhost} onClick={() => void load()}>
-            Reload
+            {t("hqSettings.proactive.reload")}
           </button>
         </div>
       )}
       {state?.unreadable && (
         <p role="alert" className={styles.err} data-testid="hq-proactive-unreadable">
-          The stored setting could not be read, so HQ does not look on its own and nothing can be
-          saved here.
+          {t("hqSettings.proactive.unreadable")}
         </p>
       )}
       {state && (
@@ -130,16 +128,22 @@ export function HqProactiveSettings() {
             data-testid="hq-proactive-switch"
           >
             <span className={styles.authorityUntrustedText} id="hq-proactive-switch-hint">
-              <b>HQ looks for ways to help</b>
-              {state.state === "on" && ": on. Turning it off stops a running turn at its next step."}
-              {state.state === "off" &&
-                (state.last_wake === null
-                  ? ": off. Turning it on is your consent. HQ first looks after the quiet period below, or when something happens."
-                  : ": off. Turning it on is your consent.")}
-              {state.state === "needs_consent" &&
-                ": your password changed since you turned this on, so HQ does not look on its own. Turn it off and on again to agree once more."}
+              {rich(
+                state.state === "on"
+                  ? t("hqSettings.proactive.switchOn")
+                  : state.state === "off"
+                    ? state.last_wake === null
+                      ? t("hqSettings.proactive.switchOffFirst")
+                      : t("hqSettings.proactive.switchOff")
+                    : state.state === "needs_consent"
+                      ? t("hqSettings.proactive.switchNeedsConsent")
+                      : t("hqSettings.proactive.switchName"),
+                [(s) => <b>{s}</b>],
+              )}
             </span>
-            <Stamp tone={on ? "down" : undefined}>{on ? "ON" : state.state === "off" ? "OFF" : "HELD"}</Stamp>
+            <Stamp tone={on ? "down" : undefined}>
+              {on ? t("hqSettings.proactive.stampOn") : state.state === "off" ? t("hqSettings.proactive.stampOff") : t("hqSettings.proactive.stampHeld")}
+            </Stamp>
             <input
               type="checkbox"
               role="switch"
@@ -147,18 +151,18 @@ export function HqProactiveSettings() {
               checked={state.enabled}
               disabled={off}
               aria-describedby="hq-proactive-switch-hint"
-              aria-label="HQ looks for ways to help"
+              aria-label={t("hqSettings.proactive.switchLabel")}
               onChange={(e) => save({ enabled: e.currentTarget.checked })}
             />
           </label>
-          <h3 className={styles.subhead}>What wakes it</h3>
+          <h3 className={styles.subhead}>{t("hqSettings.proactive.wakesTitle")}</h3>
           <ul className={styles.hint} data-testid="hq-proactive-wakes">
-            <li>A notification, or a session that finished or asks for you</li>
-            <li>A next look HQ sets itself, with its reason</li>
+            <li>{t("hqSettings.proactive.wakeEvent")}</li>
+            <li>{t("hqSettings.proactive.wakeLook")}</li>
           </ul>
           <div className={styles.initiativeLimits}>
             <label className={styles.aiField}>
-              <span className={styles.aiFieldLabel}>Let things settle for (minutes)</span>
+              <span className={styles.aiFieldLabel}>{t("hqSettings.proactive.settle")}</span>
               <input
                 type="number"
                 min={1}
@@ -171,7 +175,7 @@ export function HqProactiveSettings() {
               />
             </label>
             <label className={styles.aiField}>
-              <span className={styles.aiFieldLabel}>Look again after this many quiet hours</span>
+              <span className={styles.aiFieldLabel}>{t("hqSettings.proactive.quiet")}</span>
               <input
                 type="number"
                 min={1}
@@ -184,7 +188,7 @@ export function HqProactiveSettings() {
               />
             </label>
             <label className={styles.aiField}>
-              <span className={styles.aiFieldLabel}>Stop a turn after (minutes)</span>
+              <span className={styles.aiFieldLabel}>{t("hqSettings.proactive.turn")}</span>
               <input
                 type="number"
                 min={1}
@@ -205,16 +209,20 @@ export function HqProactiveSettings() {
               }
               data-testid="hq-proactive-limits-save"
             >
-              Save
+              {t("hqSettings.proactive.save")}
             </button>
           </div>
           <p className={styles.hint} data-testid="hq-proactive-status">
             {state.next_look
-              ? `Next look ${when(state.next_look.at)}${state.next_look.reason ? `: “${state.next_look.reason}”` : " (after the quiet period)"}. `
+              ? `${
+                  state.next_look.reason
+                    ? t("hqSettings.proactive.nextLookReason", { when: when(state.next_look.at), reason: state.next_look.reason })
+                    : t("hqSettings.proactive.nextLookQuiet", { when: when(state.next_look.at) })
+                } `
               : ""}
-            {state.last_wake !== null ? `Last woke ${when(state.last_wake)}. ` : "HQ has not looked on its own yet. "}
-            {`Turns today: ${state.today}. `}
-            Pause now under &ldquo;On its own&rdquo; stops this too.
+            {`${state.last_wake !== null ? t("hqSettings.proactive.lastWoke", { when: when(state.last_wake) }) : t("hqSettings.proactive.notYet")} `}
+            {`${t("hqSettings.proactive.today", { today: state.today })} `}
+            {t("hqSettings.proactive.pauseNote")}
           </p>
           {state.conversation && (
             <div className={styles.twofaActions}>
@@ -223,16 +231,16 @@ export function HqProactiveSettings() {
                 to={hqConversationPath(state.conversation)}
                 data-testid="hq-proactive-open"
               >
-                Open the conversation
+                {t("hqSettings.proactive.open")}
               </Link>
             </div>
           )}
           {error && (
             <div role="alert" className={styles.err} data-testid="hq-proactive-error">
-              <p>{error}</p>
+              <p>{said(t, error)}</p>
               {stale && (
                 <button type="button" className={styles.secBtnGhost} onClick={() => void load()}>
-                  Reload
+                  {t("hqSettings.proactive.reload")}
                 </button>
               )}
             </div>

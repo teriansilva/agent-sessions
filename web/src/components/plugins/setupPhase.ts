@@ -8,11 +8,16 @@ import type { PluginOperation } from "../../types/plugins";
  *  - Turn on: the activation preview + `activate`, bound to the roster read at the operator's click.
  *
  *  Everything here is pure: the flow hands in what it knows, these say what is on screen. */
-export const PHASES = ["Download", "Check", "Turn on"] as const;
-/** The bar's status line while a phase runs. */
-export const PHASE_STATUS = ["Downloading…", "Checking that it runs…", "Turning it on…"] as const;
+export const PHASE_COUNT = 3;
+type Translate = (id: string, values?: Record<string, unknown>) => string;
+/** The phases' labels, in the language of `t` (read at render, never at import, #2614). */
+export const phaseLabels = (t: Translate): readonly string[] =>
+  [t("plugins.phase.download"), t("plugins.phase.check"), t("plugins.phase.turnOn")];
+/** The bar's status line while phase `i` runs. */
+export const phaseStatus = (t: Translate, i: number): string =>
+  [t("plugins.phaseStatus.download"), t("plugins.phaseStatus.check"), t("plugins.phaseStatus.turnOn")][i];
 /** Past the last phase: everything passed. */
-export const DONE = PHASES.length;
+export const DONE = PHASE_COUNT;
 
 export type Screen = "pick" | "update" | "progress" | "signin" | "error" | "resume" | "turnon" | "done";
 
@@ -82,7 +87,7 @@ export type Cell = "done" | "on" | "failed" | "off";
 /** The bar's segments: green when everything passed; the phases behind (and half the current one)
  *  lit while it runs; on a failure, the phases behind lit and one red segment where it stopped. */
 export function barCells(phase: number, failed: boolean, segments = 24): Cell[] {
-  const per = segments / PHASES.length;
+  const per = segments / PHASE_COUNT;
   return Array.from({ length: segments }, (_, i) => {
     if (phase >= DONE) return "done";
     const start = phase * per;
@@ -95,7 +100,7 @@ export function barCells(phase: number, failed: boolean, segments = 24): Cell[] 
 /** The bar's value for `aria-valuenow`, 0–100. */
 export function barValue(phase: number, failed: boolean): number {
   if (phase >= DONE) return 100;
-  return Math.round(((phase + (failed ? 0 : 0.5)) / PHASES.length) * 100);
+  return Math.round(((phase + (failed ? 0 : 0.5)) / PHASE_COUNT) * 100);
 }
 
 /** One phase label's state. */

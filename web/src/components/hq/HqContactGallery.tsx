@@ -6,6 +6,7 @@ import { EyeOff, Shuffle } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 
+import { useBrand } from "../../app/brand";
 import { useConfigReload } from "../../app/config";
 import { useT } from "../../lib/i18n/useT";
 import { onRadioGroupKeyDown, rovingTabIndex } from "../../lib/radioArrows";
@@ -22,11 +23,17 @@ interface Card {
   region: string;
 }
 
-function cards(roster: HqRoster): Card[] {
+/** The cards in order: Random, the roster's contacts (their names and roles are the roster's
+ *  data), then Off. */
+function cards(t: (id: string) => string, roster: HqRoster): Card[] {
   return [
-    { key: "random", name: "Random", region: "A new contact every day" },
+    {
+      key: "random",
+      name: t("hqSettings.contacts.random"),
+      region: t("hqSettings.contacts.randomRegion"),
+    },
     ...roster.contacts.map((c) => ({ key: c.id, name: c.name, region: c.role })),
-    { key: "off", name: "Off", region: "No portrait" },
+    { key: "off", name: t("hqSettings.contacts.off"), region: t("hqSettings.contacts.offRegion") },
   ];
 }
 
@@ -40,6 +47,7 @@ export function HqContactGallery({
   const { choice: stored, roster, ready } = useHqContact();
   const reload = useConfigReload();
   const t = useT();
+  const product = useBrand().name;
   const today = contactForDay(useContactDay(), roster);
   // The pick in flight lives in the app-wide store (`hqChoiceStore`), so it outlives this gallery:
   // the latest pick shows at once, then what the server accepted, then the config (Hermes on #1535).
@@ -63,7 +71,7 @@ export function HqContactGallery({
   return (
     <div id={HQ_GALLERY_ANCHOR} ref={root} data-testid="hq-contact-setting">
       <h3 className={subheadClass} id="hq-contact-h">
-        Select your primary HQ contact
+        {t("hqSettings.contacts.title")}
       </h3>
       <p className={hintClass}>
         {roster.generals && roster.contacts.every((c) => c.builtin)
@@ -72,7 +80,7 @@ export function HqContactGallery({
       </p>
       {ready && roster.chosenRemoved && choice === "off" ? (
         <p className={hintClass} data-testid="hq-contact-removed">
-          Off (the chosen contact was removed).
+          {t("hqSettings.contacts.removed")}
         </p>
       ) : null}
       <div
@@ -82,7 +90,7 @@ export function HqContactGallery({
         onKeyDown={onRadioGroupKeyDown}
         data-testid="hq-gallery"
       >
-        {(ready ? cards(roster) : []).map((c, i) => {
+        {(ready ? cards(t, roster) : []).map((c, i) => {
           const on = choice === c.key;
           const contact = roster.contacts.find((x) => x.id === c.key);
           return (
@@ -128,12 +136,14 @@ export function HqContactGallery({
                 <span className={s.region}>{c.region}</span>
                 {c.key === "random" ? (
                   <span className={s.region} data-testid="hq-random-pick">
-                    {today ? `Today: ${today.name}` : "Nobody to pick from"}
+                    {today
+                      ? t("hqSettings.contacts.today", { name: today.name })
+                      : t("hqSettings.contacts.nobody")}
                   </span>
                 ) : null}
                 {on ? (
                   <span className={s.sel} data-testid="hq-selected">
-                    ✓ Selected
+                    {t("hqSettings.contacts.selected")}
                   </span>
                 ) : null}
               </span>
@@ -143,19 +153,18 @@ export function HqContactGallery({
       </div>
       {problem === "save" ? (
         <p className={hintClass} role="alert" data-testid="hq-contact-error">
-          That choice could not be saved. Try again.
+          {t("hqSettings.contacts.saveFailed")}
         </p>
       ) : problem === "refresh" ? (
         <p className={hintClass} role="alert" data-testid="hq-contact-refresh-error">
-          Saved, but BattleLab could not reload its settings, so HQ may still show the previous
-          contact.{" "}
+          {t("hqSettings.contacts.refreshFailed", { product })}{" "}
           <button
             type="button"
             className={s.retry}
             onClick={() => retryHqChoiceRefresh(reload)}
             data-testid="hq-contact-refresh-retry"
           >
-            Retry
+            {t("hqSettings.contacts.retry")}
           </button>
         </p>
       ) : null}

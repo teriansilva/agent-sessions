@@ -11,6 +11,8 @@ import { agentPath } from "../../routes/settingsTabs";
 import button from "../ui/actionButton.module.css";
 import { pluginError, setupPath } from "../plugins/model";
 import { api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { versionsOf, type RosterRow, type Status, type Versions } from "./agentStatus";
 import { reloadRoster } from "../../app/reloadRoster";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
@@ -22,7 +24,7 @@ const LED = { up: "up", idle: "idle", deg: "attention", down: "down" } as const;
 /** A status: an LED and a word, never colour alone (docs/design.md §8). */
 export function StatusWord({ status }: { status: Status }) {
   return (
-    <span className={r.state} data-status={status.word}>
+    <span className={r.state} data-status={status.marker ?? status.word}>
       <span className={`hud-led ${LED[status.tone]}`} aria-hidden="true" />
       {status.word}
     </span>
@@ -30,16 +32,17 @@ export function StatusWord({ status }: { status: Status }) {
 }
 
 function Usage({ row }: { row: AgentUsageRow | undefined }) {
+  const t = useT();
   if (!row) return null;
   if (row.used_pct === null) {
-    return <span>{row.source === "tokens" ? "tokens · no limit" : "—"}</span>;
+    return <span>{row.source === "tokens" ? t("agents.roster.usage.noLimit") : "—"}</span>;
   }
   const pct = Math.round(row.used_pct);
   const window = row.windows?.[0]?.label;
   return (
-    <span className={r.state} title={`${pct}% used`}>
+    <span className={r.state} title={t("agents.roster.usage.used", { pct: String(pct) })}>
       <span className={r.usageGauge}>
-        <Gauge value={pct / 100} segments={14} low={-1} label={`${pct}% of the plan used`} />
+        <Gauge value={pct / 100} segments={14} low={-1} label={t("agents.roster.usage.planUsed", { pct: String(pct) })} />
       </span>
       {pct}%{window ? ` · ${window}` : ""} {row.source}
     </span>
@@ -51,11 +54,21 @@ const updatedAt = (seconds: number) =>
 
 /** `installed → available`, the current version and what Roll back would restore (#1741), or
  *  that an unattended update installed it on its offline checks (#1994). */
-function versionLine(v: Versions): string | null {
+function versionLine(v: Versions, t: (id: string, values?: Record<string, unknown>) => string): string | null {
   if (!v.installed) return null;
-  if (v.available) return v.setupOnly ? `${v.installed} · setup update` : `${v.installed} → ${v.available}`;
-  if (v.automatic) return `Updated automatically to ${v.installed} · offline checks · ${updatedAt(v.automatic.checkedAt)}`;
-  return v.previous ? `${v.installed} active · ${v.previous.version ?? "previous"} kept` : `${v.installed} · current`;
+  if (v.available) {
+    return v.setupOnly
+      ? t("agents.roster.version.setupUpdate", { installed: v.installed })
+      : `${v.installed} → ${v.available}`;
+  }
+  if (v.automatic) {
+    return t("agents.roster.version.automatic", { installed: v.installed, when: updatedAt(v.automatic.checkedAt) });
+  }
+  return v.previous
+    ? v.previous.version
+      ? t("agents.roster.version.kept", { installed: v.installed, previous: v.previous.version })
+      : t("agents.roster.version.keptPrevious", { installed: v.installed })
+    : t("agents.roster.version.current", { installed: v.installed });
 }
 
 /** Roll back (#1741): activate the generation that was active before, through the existing
@@ -75,10 +88,11 @@ function RollBack({
   expected: { active: string | null; revision: string | null };
   onChanged?: () => void;
 }) {
+  const t = useT();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const version = target.version ?? "the previous version";
+  const version = target.version ?? t("agents.roster.rollBack.previousVersion");
   const confirm = async () => {
     setBusy(true);
     setError("");
@@ -103,13 +117,13 @@ function RollBack({
   return (
     <>
       <button type="button" className={button.ghost} onClick={() => setAsking(true)}>
-        Roll back to {version}
+        {t("agents.roster.rollBack.button", { version })}
       </button>
       {asking && (
         <ConfirmDialog
-          tag="ROLL BACK"
-          title={`Roll back ${label} to ${version}?`}
-          confirmLabel={`Roll back to ${version}`}
+          tag={t("agents.roster.rollBack.tag")}
+          title={t("agents.roster.rollBack.title", { label, version })}
+          confirmLabel={t("agents.roster.rollBack.button", { version })}
           busy={busy}
           onCancel={() => {
             setAsking(false);
@@ -117,10 +131,7 @@ function RollBack({
           }}
           onConfirm={() => void confirm()}
         >
-          <p>
-            New sessions start on {version}. Running sessions keep the version they were started
-            with until they restart. The current version stays installed.
-          </p>
+          <p>{t("agents.roster.rollBack.body", { version })}</p>
           {error && <p role="alert">{error}</p>}
         </ConfirmDialog>
       )}
@@ -139,6 +150,7 @@ function RowView({
   data?: PluginCatalog | null;
   onChanged?: () => void;
 }) {
+  const t = useT();
   const location = useLocation();
   const [open, setOpen] = useState(false);
   const accent = { "--eng": engineColor(row.id) } as CSSProperties;
@@ -149,7 +161,7 @@ function RowView({
           <span className={r.badge} aria-hidden="true">!</span>
           <span className={r.name}>
             <b>{row.label}</b>
-            <small>Invalid agent definition</small>
+            <small>{t("agents.roster.problem.invalid")}</small>
           </span>
           <StatusWord status={row.status} />
           <span className={r.modes} />
@@ -160,16 +172,16 @@ function RowView({
               aria-expanded={open}
               onClick={() => setOpen((v) => !v)}
             >
-              {open ? "Hide details" : "Details"}
+              {open ? t("agents.roster.problem.hideDetails") : t("agents.roster.problem.details")}
             </button>
           </span>
           <span className={r.chev} aria-hidden="true">{open ? "▾" : "▸"}</span>
         </div>
         {open && (
-          <div className={r.diag} role="region" aria-label={`${row.label} manifest error`}>
+          <div className={r.diag} role="region" aria-label={t("agents.roster.problem.region", { label: row.label })}>
             <p>{row.problem.source}</p>
             <p>{row.problem.error}</p>
-            <p>Not loaded: nothing from this agent runs until the definition is fixed.</p>
+            <p>{t("agents.roster.problem.notLoaded")}</p>
             {/* Here, not on some agent's page: a roster of only invalid definitions has none. */}
             <ReloadRoster />
           </div>
@@ -180,7 +192,7 @@ function RowView({
   const action = row.status.action;
   const firstUsage = row.kind === "agent" ? usage.get(row.id) : undefined;
   const versions = versionsOf(row.id, data ?? null);
-  const line = versionLine(versions);
+  const line = versionLine(versions, t);
   return (
     <li
       style={accent}
@@ -194,7 +206,7 @@ function RowView({
           className={r.name}
           to={agentPath(row.id)}
           state={location.state}
-          aria-label={`Details for ${row.label}`}
+          aria-label={t("agents.roster.detailsFor", { label: row.label })}
         >
           <b>{row.label}</b>
           <small>{row.id}</small>
@@ -209,7 +221,7 @@ function RowView({
                 className={r.mode}
                 to={agentPath(m.engine.id)}
                 state={location.state}
-                aria-label={`${m.engine.label}: ${m.label}, ${m.status.word}`}
+                aria-label={t("agents.roster.modeLink", { agent: m.engine.label, mode: m.label, status: m.status.word })}
                 data-mode={m.engine.id}
               >
                 <span className={`hud-led ${LED[m.status.tone]}`} aria-hidden="true" />
@@ -224,8 +236,10 @@ function RowView({
               to={action.to}
               aria-label={
                 versions.setupOnly
-                  ? `${action.label} ${row.label} setup`
-                  : versions.available ? `${action.label} ${row.label} to ${versions.available}` : undefined
+                  ? t("agents.roster.action.setup", { action: action.label, label: row.label })
+                  : versions.available
+                    ? t("agents.roster.action.to", { action: action.label, label: row.label, version: versions.available })
+                    : undefined
               }
             >
               {action.label}
@@ -250,10 +264,10 @@ function RowView({
               state and confirms against it before anything is sent. */}
           {versions.undetermined.length > 0 && (
             <span className={r.undetermined} data-testid="rollback-undetermined">
-              Previous version can’t be determined for older history. Choose a version:{" "}
+              {t("agents.roster.undetermined")}{" "}
               {versions.undetermined.map((g, i) => (
                 <span key={g.id}>
-                  <Link to={setupPath({ plugin: row.id, generation: g.id })} aria-label={`Choose ${row.label} ${g.version ?? g.id}`}>
+                  <Link to={setupPath({ plugin: row.id, generation: g.id })} aria-label={t("agents.roster.choose", { label: row.label, version: g.version ?? g.id })}>
                     {g.version ?? g.id}
                   </Link>
                   {i < versions.undetermined.length - 1 ? " · " : ""}
@@ -271,8 +285,9 @@ function RowView({
 
 /** The installer's reload, then the roster's (the ⋯ menu's flow), for after a definition is fixed. */
 function ReloadRoster() {
+  const t = useT();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const reload = async () => {
     setBusy(true);
     setError("");
@@ -292,7 +307,7 @@ function ReloadRoster() {
       setRoster(d.engines, Array.isArray(d.problems) ? d.problems : [], d.families ?? []);
     } catch {
       markRosterFailed();
-      setError("Reloaded, but couldn’t read the agent list — showing the last one. Try again.");
+      setError(keep("agents.roster.reload.readFailed"));
     } finally {
       setBusy(false);
     }
@@ -300,9 +315,9 @@ function ReloadRoster() {
   return (
     <>
       <button type="button" className={button.ghost} disabled={busy} onClick={() => void reload()}>
-        {busy ? "Reloading…" : "Reload agent roster"}
+        {busy ? t("agents.roster.reload.busy") : t("agents.roster.reload.button")}
       </button>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{said(t, error)}</p>}
     </>
   );
 }
@@ -320,8 +335,9 @@ export function RosterList({
   /** An installer change was made here (Roll back): re-read the catalog. */
   onChanged?: () => void;
 }) {
+  const t = useT();
   return (
-    <ul className={r.list} aria-label="All agents">
+    <ul className={r.list} aria-label={t("agents.roster.list")}>
       {rows.map((row) => (
         <RowView key={row.id} row={row} usage={usage} data={data} onChanged={onChanged} />
       ))}
@@ -331,17 +347,18 @@ export function RosterList({
 
 /** Catalog agents that are not installed: one line, never rows (#1408). */
 export function CatalogOnly({ entries }: { entries: PluginCatalog["catalog"] }) {
+  const t = useT();
   if (!entries.length) return null;
   return (
     <p className={r.more} data-testid="catalog-only">
-      Also in the catalog:{" "}
+      {t("agents.roster.catalogOnly")}{" "}
       {entries.map((c, i) => (
         <span key={c.manifest.identity.id} data-plugin-id={c.manifest.identity.id}>
           {/* Each name sets up THAT agent (the gallery's per-agent "Set up agent"), gated by the
               catalog's own installability — only installable entries reach this line. */}
           <Link
             to={setupPath({ plugin: c.manifest.identity.id })}
-            aria-label={`Set up ${c.manifest.identity.label}`}
+            aria-label={t("agents.roster.setUp", { label: c.manifest.identity.label })}
           >
             {c.manifest.identity.label}
           </Link>

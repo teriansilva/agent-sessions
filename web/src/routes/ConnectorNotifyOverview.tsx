@@ -18,6 +18,8 @@ import {
   type ConnectorInstance,
   type ConnectorManifest,
 } from "../lib/connectors";
+import { protect, rich } from "../lib/i18n/rich";
+import { useT } from "../lib/i18n/useT";
 
 import styles from "./ConnectorsSettings.module.css";
 import settings from "./Settings.module.css";
@@ -32,6 +34,7 @@ export function ConnectorNotifyOverview({
   /** Open this connection's Notifications form. */
   onChange: (instanceId: string) => void;
 }) {
+  const t = useT();
   const routes = notifyRouteViews(instances, manifests);
   const title = (r: (typeof routes)[number]) => `${r.connector} · ${r.audience}`;
   const change = (r: (typeof routes)[number], where: string) => (
@@ -39,30 +42,24 @@ export function ConnectorNotifyOverview({
       type="button"
       className={settings.secBtnGhost}
       onClick={() => onChange(r.id)}
-      aria-label={`Change ${title(r)}`}
+      aria-label={t("connectors.overview.changeAria", { title: title(r) })}
       data-testid={`notify-overview-change-${where}`}
     >
-      Change
+      {t("connectors.overview.change")}
     </button>
   );
   return (
     <div className={styles.overview} data-testid="notify-overview">
       <h3 className={settings.subhead} id="notify-overview-h">
-        Where notifications go
+        {t("connectors.overview.title")}
       </h3>
       {routes.length === 0 ? (
         <p className={settings.hint} data-testid="notify-overview-empty">
-          No connection sends notifications yet. These settings only control
-          copies sent elsewhere: to send them to Telegram, Matrix or mail, open
-          a connection below and switch on “Send notifications here”.
+          {t("connectors.overview.empty")}
         </p>
       ) : (
         <>
-          <p className={settings.hint}>
-            Connections that send: {routes.length}.{" "}
-            These settings only control copies sent elsewhere; the bell and
-            push stay as they are. Change one on its connection.
-          </p>
+          <p className={settings.hint}>{t("connectors.overview.count", { n: routes.length })}</p>
           <div className={styles.overviewWide}>
             <table
               className={styles.overviewTable}
@@ -71,7 +68,7 @@ export function ConnectorNotifyOverview({
             >
               <thead>
                 <tr>
-                  <th scope="col">Kind</th>
+                  <th scope="col">{t("connectors.overview.kind")}</th>
                   {routes.map((r) => (
                     <th key={r.id} scope="col">
                       {r.connector}
@@ -87,11 +84,11 @@ export function ConnectorNotifyOverview({
                     {routes.map((r) =>
                       r.sent.includes(c) ? (
                         <td key={r.id} className={styles.overviewYes}>
-                          Sent
+                          {t("connectors.overview.sent")}
                         </td>
                       ) : (
                         <td key={r.id} className={styles.overviewNo}>
-                          Not sent
+                          {t("connectors.overview.notSent")}
                         </td>
                       ),
                     )}
@@ -99,22 +96,26 @@ export function ConnectorNotifyOverview({
                 ))}
                 <tr>
                   <th scope="row">
-                    From
-                    <span className={styles.overviewSub}>which sources</span>
+                    {t("connectors.overview.from")}
+                    <span className={styles.overviewSub}>
+                      {t("connectors.overview.whichSources")}
+                    </span>
                   </th>
                   {routes.map((r) => (
                     <td key={r.id}>{r.from}</td>
                   ))}
                 </tr>
                 <tr>
-                  <th scope="row">Quiet hours</th>
+                  <th scope="row">{t("connectors.overview.quiet")}</th>
                   {routes.map((r) => (
-                    <td key={r.id}>{r.quiet ?? "None"}</td>
+                    <td key={r.id}>{r.quiet ?? t("connectors.overview.none")}</td>
                   ))}
                 </tr>
                 <tr>
                   <th scope="row">
-                    <span className={styles.overviewSub}>Open its form</span>
+                    <span className={styles.overviewSub}>
+                      {t("connectors.overview.openForm")}
+                    </span>
                   </th>
                   {routes.map((r) => (
                     <td key={r.id}>{change(r, "table")}</td>
@@ -138,19 +139,30 @@ export function ConnectorNotifyOverview({
                 <ul className={styles.overviewFacts}>
                   {r.sent.length > 0 && (
                     <li>
-                      <span className={styles.overviewYes}>Sent:</span>{" "}
-                      {r.sent.map((c) => NOTIFY_CLASS_WORD[c]).join(", ")}
+                      {rich(
+                        t(
+                          "connectors.overview.sentList",
+                          protect({ list: r.sent.map((c) => NOTIFY_CLASS_WORD[c]).join(", ") }),
+                        ),
+                        [(s) => <span className={styles.overviewYes}>{s}</span>],
+                      )}
                     </li>
                   )}
                   {r.notSent.length > 0 && (
                     <li>
-                      <span className={styles.overviewNo}>Not sent:</span>{" "}
-                      {r.notSent.map((c) => NOTIFY_CLASS_WORD[c]).join(", ")}
+                      {rich(
+                        t(
+                          "connectors.overview.notSentList",
+                          protect({ list: r.notSent.map((c) => NOTIFY_CLASS_WORD[c]).join(", ") }),
+                        ),
+                        [(s) => <span className={styles.overviewNo}>{s}</span>],
+                      )}
                     </li>
                   )}
                   <li>
-                    From: {r.from} ·{" "}
-                    {r.quiet ? `Quiet ${r.quiet}` : "No quiet hours"}
+                    {r.quiet
+                      ? t("connectors.overview.fromQuiet", { from: r.from, quiet: r.quiet })
+                      : t("connectors.overview.fromNoQuiet", { from: r.from })}
                   </li>
                 </ul>
                 <div className={styles.actions}>{change(r, "card")}</div>

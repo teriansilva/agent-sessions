@@ -2,19 +2,50 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useConfigRefresh } from "../app/config";
 import { api } from "../lib/api";
+import { t as tr } from "../lib/i18n/runtime";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import type { HqModelChoice, HqThinking } from "../types/hq";
 import styles from "./Settings.module.css";
 
-const THINKING: { value: HqThinking; label: string }[] = [
-  { value: "hq", label: "Inherit" }, { value: "auto", label: "Auto · provider policy" },
-  { value: "off", label: "Off" }, { value: "low", label: "Low" },
-  { value: "medium", label: "Medium" }, { value: "high", label: "High" },
+// Labels are getters: read in the language active when shown, never frozen at import.
+const THINKING: { readonly value: HqThinking; readonly label: string }[] = [
+  { value: "hq", get label() { return tr("hqSettings.models.thinking.hq"); } },
+  { value: "auto", get label() { return tr("hqSettings.models.thinking.auto"); } },
+  { value: "off", get label() { return tr("hqSettings.models.thinking.off"); } },
+  { value: "low", get label() { return tr("hqSettings.models.thinking.low"); } },
+  { value: "medium", get label() { return tr("hqSettings.models.thinking.medium"); } },
+  { value: "high", get label() { return tr("hqSettings.models.thinking.high"); } },
 ];
 const ROWS = [
-  { id: "typed", label: "Typed turns", detail: "Answers and foreground searches for messages you type to HQ." },
-  { id: "route", label: "Question routing", detail: "The deciding request when your endpoint cannot use tools. Routing enablement stays below." },
-  { id: "call", label: "Calls", detail: "Defaults for requests in a spoken turn. Explicit nested choices can override each field." },
-  { id: "mission", label: "Mission conversations", detail: "The mission conversation only. Supervision, judging and execution keep their own policies." },
+  {
+    id: "typed",
+    get label() { return tr("hqSettings.models.typed.label"); },
+    get detail() { return tr("hqSettings.models.typed.detail"); },
+    get modelLabel() { return tr("hqSettings.models.typed.model"); },
+    get thinkingLabel() { return tr("hqSettings.models.typed.thinking"); },
+  },
+  {
+    id: "route",
+    get label() { return tr("hqSettings.models.route.label"); },
+    get detail() { return tr("hqSettings.models.route.detail"); },
+    get modelLabel() { return tr("hqSettings.models.route.model"); },
+    get thinkingLabel() { return tr("hqSettings.models.route.thinking"); },
+  },
+  {
+    id: "call",
+    get label() { return tr("hqSettings.models.call.label"); },
+    get detail() { return tr("hqSettings.models.call.detail"); },
+    get modelLabel() { return tr("hqSettings.models.call.model"); },
+    get thinkingLabel() { return tr("hqSettings.models.call.thinking"); },
+  },
+  {
+    id: "mission",
+    get label() { return tr("hqSettings.models.mission.label"); },
+    get detail() { return tr("hqSettings.models.mission.detail"); },
+    get modelLabel() { return tr("hqSettings.models.mission.model"); },
+    get thinkingLabel() { return tr("hqSettings.models.mission.thinking"); },
+  },
 ] as const;
 type Row = typeof ROWS[number]["id"];
 type Choices = Partial<Record<Row, HqModelChoice>>;
@@ -26,6 +57,7 @@ const isChoice = (v: unknown): v is HqModelChoice => {
 const levelLabel = (value: string) => THINKING.find((o) => o.value === value)?.label ?? value;
 
 export function HqModelsSettings() {
+  const t = useT();
   const refresh = useConfigRefresh();
   const live = useRef(false);
   const settingsRead = useRef(0);
@@ -33,10 +65,10 @@ export function HqModelsSettings() {
   const writing = useRef(new Set<Row>());
   const [choices, setChoices] = useState<Choices>({});
   const [busy, setBusy] = useState<Partial<Record<Row, boolean>>>({});
-  const [errors, setErrors] = useState<Partial<Record<Row, string>>>({});
+  const [errors, setErrors] = useState<Partial<Record<Row, Said>>>({});
   const [saved, setSaved] = useState<Partial<Record<Row, boolean>>>({});
   const [loading, setLoading] = useState(true);
-  const [readError, setReadError] = useState<string | null>(null);
+  const [readError, setReadError] = useState<Said | null>(null);
   const [endpoint, setEndpoint] = useState<{ model: string; thinking: string } | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [catalogError, setCatalogError] = useState(false);
@@ -55,7 +87,8 @@ export function HqModelsSettings() {
         if (isChoice(c.hq_models?.[row])) next[row] = c.hq_models[row];
       }
       if (isChoice(c.hq_route)) next.route = { model: c.hq_route.model, thinking: c.hq_route.thinking };
-      setEndpoint({ model: c.ai_review?.model || "Configured model", thinking: c.ai_review?.thinking || "auto" });
+      // "" stands for "no model configured", named at render.
+      setEndpoint({ model: c.ai_review?.model || "", thinking: c.ai_review?.thinking || "auto" });
     } else setEndpoint(null);
     if (call.status === "fulfilled") {
       const c = { model: call.value?.hq_model, thinking: call.value?.thinking };
@@ -64,7 +97,7 @@ export function HqModelsSettings() {
     setChoices(next);
     setErrors({});
     setSaved({});
-    setReadError(ROWS.every((row) => next[row.id]) ? null : "Some HQ model settings could not be read. Reload settings before editing those rows.");
+    setReadError(ROWS.every((row) => next[row.id]) ? null : keep("hqSettings.models.readFailed"));
     setLoading(false);
   }, []);
 
@@ -73,7 +106,7 @@ export function HqModelsSettings() {
     setCatalogLoading(true);
     try {
       const result = await api.aiReviewModels(fresh ? { refresh: true } : undefined);
-      if (!Array.isArray(result?.models)) throw new Error("No model list");
+      if (!Array.isArray(result?.models)) throw new Error("no model list");
       if (live.current && generation === catalogRead.current) {
         setModels(result.models.filter((m) => typeof m === "string" && m));
         setCatalogError(false);
@@ -113,7 +146,10 @@ export function HqModelsSettings() {
         accepted = row === "route" ? response.hq_route
           : (response.hq_models as Choices | undefined)?.[row];
       }
-      if (!isChoice(accepted)) throw new Error("The saved settings could not be read. Reload settings before trying again.");
+      if (!isChoice(accepted)) {
+        if (live.current) setErrors((c) => ({ ...c, [row]: keep("hqSettings.models.savedUnreadable") }));
+        return;
+      }
       if (live.current) {
         const choice = accepted;
         setChoices((c) => ({ ...c, [row]: choice }));
@@ -121,7 +157,7 @@ export function HqModelsSettings() {
       }
       refresh();
     } catch (e) {
-      if (live.current) setErrors((c) => ({ ...c, [row]: e instanceof Error ? e.message : "Couldn’t save. Try again." }));
+      if (live.current) setErrors((c) => ({ ...c, [row]: e instanceof Error ? e.message : keep("hqSettings.models.saveFailed") }));
     } finally {
       writing.current.delete(row);
       if (live.current) setBusy((c) => ({ ...c, [row]: false }));
@@ -130,48 +166,48 @@ export function HqModelsSettings() {
 
   const source = (row: Row, field: keyof HqModelChoice) => {
     const own = choices[row]?.[field];
-    if (own && (field === "model" || own !== "hq")) return `Own choice · ${field === "thinking" ? levelLabel(own) : own}`;
-    const root = !endpoint ? "unavailable until settings reload"
-      : field === "thinking" ? levelLabel(endpoint.thinking) : endpoint.model;
+    if (own && (field === "model" || own !== "hq")) return t("hqSettings.models.own", { value: field === "thinking" ? levelLabel(own) : own });
+    const root = !endpoint ? t("hqSettings.models.rootUnavailable")
+      : field === "thinking" ? levelLabel(endpoint.thinking) : endpoint.model || t("hqSettings.models.configuredModel");
     if (row === "route" || row === "mission") {
       const call = choices.call?.[field];
       const inherited = call && (field === "model" || call !== "hq") ? (field === "thinking" ? levelLabel(call) : call) : root;
-      return `From the enclosing call (${inherited}) when on a call; otherwise Endpoint & model (${root}).`;
+      return t("hqSettings.models.fromCall", { inherited, root });
     }
-    return `From Endpoint & model · ${root}`;
+    return t("hqSettings.models.fromEndpoint", { root });
   };
 
   return (
     <section className={styles.section} aria-labelledby="hq-models-h" data-testid="hq-models-settings">
-      <h2 id="hq-models-h">HQ models</h2>
-      <p className={styles.hint}>All four rows use the shared AI endpoint. Model and thinking inherit independently. Changes save automatically.</p>
+      <h2 id="hq-models-h">{t("hqSettings.models.title")}</h2>
+      <p className={styles.hint}>{t("hqSettings.models.hint")}</p>
       {readError && <div role="alert" className={styles.err}>
-        <p>{readError}</p>
-        <button className={styles.secBtnGhost} disabled={loading || Object.values(busy).some(Boolean)} onClick={() => void loadSettings()}>Reload settings</button>
+        <p>{said(t, readError)}</p>
+        <button className={styles.secBtnGhost} disabled={loading || Object.values(busy).some(Boolean)} onClick={() => void loadSettings()}>{t("hqSettings.models.reloadSettings")}</button>
       </div>}
-      {catalogError && <p className={styles.hint}>Model list unavailable. Saved choices are preserved.</p>}
+      {catalogError && <p className={styles.hint}>{t("hqSettings.models.catalogError")}</p>}
       <button type="button" className={styles.secBtnGhost} disabled={catalogLoading} onClick={() => void loadModels(true)}>
-        {catalogLoading ? "Reading model list…" : "Reload model list"}
+        {catalogLoading ? t("hqSettings.models.readingList") : t("hqSettings.models.reloadList")}
       </button>
       <div className={styles.modelRows}>
-        {ROWS.map(({ id, label, detail }) => {
+        {ROWS.map(({ id, label, detail, modelLabel, thinkingLabel }) => {
           const value = choices[id];
           return <fieldset key={id} className={styles.modelRow} disabled={loading || busy[id] || !value}>
             <legend>{label}</legend>
             <p className={styles.hint}>{detail}</p>
             <div className={styles.modelGrid}>
               <div className={styles.aiField}>
-                <label className={styles.aiFieldLabel} htmlFor={`hq-model-${id}`}>Model for {label.toLowerCase()}</label>
+                <label className={styles.aiFieldLabel} htmlFor={`hq-model-${id}`}>{modelLabel}</label>
                 <select id={`hq-model-${id}`} className={styles.aiInput} value={value?.model ?? ""}
                   onChange={(e) => void save(id, { model: e.currentTarget.value })}
                   data-testid={id === "route" ? "hq-route-model" : id === "call" ? "hq-calls-model" : undefined}>
-                  <option value="">Inherit</option>
+                  <option value="">{t("hqSettings.models.inherit")}</option>
                   {[...new Set([...(value?.model ? [value.model] : []), ...models])].map((model) => <option key={model} value={model}>{model}</option>)}
                 </select>
                 <p className={styles.modelSource}>{source(id, "model")}</p>
               </div>
               <div className={styles.aiField}>
-                <label className={styles.aiFieldLabel} htmlFor={`hq-thinking-${id}`}>Thinking for {label.toLowerCase()}</label>
+                <label className={styles.aiFieldLabel} htmlFor={`hq-thinking-${id}`}>{thinkingLabel}</label>
                 <select id={`hq-thinking-${id}`} className={styles.aiInput} value={value?.thinking ?? "hq"}
                   onChange={(e) => void save(id, { thinking: e.currentTarget.value as HqThinking })}
                   data-testid={id === "route" ? "hq-route-thinking" : id === "call" ? "hq-calls-thinking" : undefined}>
@@ -181,10 +217,10 @@ export function HqModelsSettings() {
               </div>
             </div>
             {errors[id] && <div role="alert" className={styles.err}>
-              <p>{errors[id]}</p>
-              <button type="button" className={styles.secBtnGhost} disabled={Object.values(busy).some(Boolean)} onClick={() => void loadSettings()}>Reload settings</button>
+              <p>{said(t, errors[id])}</p>
+              <button type="button" className={styles.secBtnGhost} disabled={Object.values(busy).some(Boolean)} onClick={() => void loadSettings()}>{t("hqSettings.models.reloadSettings")}</button>
             </div>}
-            {saved[id] && <p role="status" className={styles.ok}>Saved.</p>}
+            {saved[id] && <p role="status" className={styles.ok}>{t("hqSettings.models.saved")}</p>}
           </fieldset>;
         })}
       </div>

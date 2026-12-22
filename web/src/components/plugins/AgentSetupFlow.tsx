@@ -1,6 +1,7 @@
 import { AgentCatalogStatus } from "../agents/AgentCatalogStatus";
 import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useBrand } from "../../app/brand";
 import { useConfigRefresh } from "../../app/config";
 import { reloadRoster } from "../../app/reloadRoster";
 import { useEngineRoster } from "../../app/engineRoster";
@@ -11,9 +12,12 @@ import { agentPicker } from "./agentPicker";
 import { SignInTerminal } from "./SignInTerminal";
 import { pluginSignIn } from "./signInTarget";
 import { SetupBar } from "./SetupBar";
-import { DONE, PHASE_STATUS, phaseOf, screenOf, type Screen } from "./setupPhase";
-import { AGENTS_PATH, pendingOperation, pluginError, rejectedOperation, missingOperation, SETUP_STEP, SETUP_STEP_SIGNIN, setupPath, verifiedGeneration } from "./model";
+import { DONE, phaseOf, phaseStatus, screenOf, type Screen } from "./setupPhase";
+import { AGENTS_PATH, keptError, pendingOperation, pluginSaid, rejectedOperation, missingOperation, SETUP_STEP, SETUP_STEP_SIGNIN, setupPath, verifiedGeneration } from "./model";
 import { api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { PluginActivationPreview, PluginCatalog, PluginGeneration, PluginOperation, PluginReview } from "../../types/plugins";
 import button from "../ui/actionButton.module.css";
 import s from "./PluginSetup.module.css";
@@ -87,6 +91,8 @@ export function AgentSetupFlow({
   /** The host frame drawn around the flow (the route's `WizardShell`). Absent ⇒ the embedded frame. */
   frame?: ComponentType<SetupFrame>;
 }) {
+  const t = useT();
+  const product = useBrand().name;
   const [ownSearch_, setOwnSearch] = useState(() => query ?? (plugin ? `?${new URLSearchParams({ plugin })}` : ""));
   const search = hostSearch ?? ownSearch_;
   // Embedded, the agent is the host's (the row's) — fixed for the flow's whole life, whatever the
@@ -118,7 +124,8 @@ export function AgentSetupFlow({
     else setOwnSearch(next);
   }, [onNavigate]);
   useEffect(() => () => { routeEpoch.current += 1; }, []);
-  const [error, setError] = useState("");
+  // Kept, never translated (#2614): rendered with `said()` in the language active when shown.
+  const [error, setError] = useState<Said>("");
   const [connected, setConnected] = useState<string | null>(null);
   // The sign-in terminal outlives its command (its last screen is the only diagnosis), so "a
   // terminal is shown" and "a sign-in is running" are separate facts, keyed by the operation.
@@ -230,9 +237,9 @@ export function AgentSetupFlow({
         setCatalog(result);
         const found = result.plugins.find(p => p.id === plugin)?.generations?.find(g => g.id === gen);
         if (found) { setGeneration(gen); setReview(found.review); }
-      }).catch(error => { if (epoch === routeEpoch.current) setError(pluginError(error)); });
+      }).catch(error => { if (epoch === routeEpoch.current) setError(pluginSaid(error)); });
     }
-    setError("Nothing was started on the server. Try again.");
+    setError(keep("plugins.flow.nothingStarted"));
     navigateSetup(setupPath({ ...(plugin ? { plugin } : {}), ...(gen ? { generation: gen } : {}) }));
   }, [navigateSetup]);
   useEffect(() => {
@@ -256,19 +263,19 @@ export function AgentSetupFlow({
       if (!op && gen && id) {
         const row = result.plugins.find(p => p.id === id);
         const found = row?.generations?.find(g => g.id === gen);
-        if (!found) { setError("This installation is unavailable. Pick the agent again."); return; }
+        if (!found) { setError(keep("plugins.flow.installationUnavailable")); return; }
         // A Sign in link (a failed turn's login expired) opens on the sign-in panel even for a
         // verified copy; sign-in never runs on the enabled, active generation (as `canSignin`).
         setGeneration(gen); setReview(found.review);
         setSigninOpen(query.get(SETUP_STEP) === SETUP_STEP_SIGNIN && !(row?.enabled === true && row.active === gen));
       }
-    }).catch(e => alive && setError(pluginError(e)));
+    }).catch(e => alive && setError(pluginSaid(e)));
     if (op) {
       void api.pluginOperation(op).then(result => { if (alive) accept(result); })
         .catch(error => {
           if (!alive) return;
           if (missingOperation(error)) forgetMissing(id ?? "", gen);
-          else setError("The operation could not be read. Check its status before starting again.");
+          else setError(keep("plugins.flow.operationUnreadable"));
         });
     }
     return () => { alive = false; };
@@ -282,7 +289,7 @@ export function AgentSetupFlow({
         if (!alive || epoch !== routeEpoch.current) return;
         accept(op); setError("");
         if (!pendingOperation(op)) await loadCatalog();
-      }).catch(e => alive && epoch === routeEpoch.current && setError(pluginError(e)));
+      }).catch(e => alive && epoch === routeEpoch.current && setError(pluginSaid(e)));
     }, 1200);
     return () => { alive = false; clearInterval(timer); };
   }, [operation, accept, loadCatalog]);
@@ -301,7 +308,7 @@ export function AgentSetupFlow({
       }
     };
     sending.current = true; setBusy(true); setError("");
-    try { await work(current); } catch (e) { if (epoch === routeEpoch.current) { setAuto(false); setError(pluginError(e)); } }
+    try { await work(current); } catch (e) { if (epoch === routeEpoch.current) { setAuto(false); setError(pluginSaid(e)); } }
     finally { if (epoch === routeEpoch.current) { sending.current = false; setBusy(false); } }
   };
   const pinOperation = (id: string, plugin: string, gen?: string) => {
@@ -339,7 +346,7 @@ export function AgentSetupFlow({
     setCatalog(fresh);
     const row = fresh.plugins.find(p => p.id === id);
     if ((row?.active ?? null) !== (shown?.active ?? null) || !!row?.enabled !== !!shown?.enabled) {
-      throw new Error("This agent changed since it was shown (it was turned on, off or updated elsewhere). Nothing was turned on; check it and try again.");
+      throw keptError(keep("plugins.flow.changedSinceShown"));
     }
     setBinding({ active: row?.active ?? null, revision: fresh.roster_revision });
   };
@@ -352,7 +359,7 @@ export function AgentSetupFlow({
     const reviewed = await current(api.pluginReview({ ...(fromLocal ? { local: JSON.parse(local) as unknown } : { plugin_id: target }), ...(!locked && adopted.trim() ? { adopted_path: adopted.trim() } : {}) }));
     // The click covered what was ticked on screen: a local source or an adopted binary needs its own tick.
     if (reviewed.source === "local" && !localConfirmed || reviewed.adopted_path && !adoptConfirmed) {
-      throw new Error("This installation needs your confirmation under Details first. Nothing was installed.");
+      throw keptError(keep("plugins.flow.needsConfirmation"));
     }
     await bindNow(current, reviewed.plugin_id);
     setReview(reviewed); setGeneration(null); setOperation(null);
@@ -367,7 +374,7 @@ export function AgentSetupFlow({
     const body = { request_id: id, plugin_id: review.plugin_id, generation_id: generation };
     // Every activation from this flow is bound (#1741): there is no unconditioned enable path. A
     // disable, removal or other activation since the click makes the server refuse it.
-    if (kind === "activate" && !bound) throw new Error("Turning it on needs a confirmed agent state; reload and try again.");
+    if (kind === "activate" && !bound) throw keptError(keep("plugins.flow.needsBinding"));
     const activation = bound ? { ...body, expected_active: bound.active, expected_revision: bound.revision } : body;
     const op = await submit(current, id, review.plugin_id, generation, () => kind === "signin" ? api.pluginSignin(body) : kind === "verify" ? api.pluginVerify(body) : api.pluginActivate(activation));
     accept(op);
@@ -424,7 +431,7 @@ export function AgentSetupFlow({
     }
     // The versions on screen were read against another roster (Hermes 7701): send nothing; the
     // preview re-reads for the new revision and the operator turns it on against what it shows.
-    if (now.revision !== shownAt) throw new Error("This agent changed since its versions were shown. Check them again, then turn it on.");
+    if (now.revision !== shownAt) throw keptError(keep("plugins.flow.versionsMoved"));
     await begin(current, "activate", updateCandidate ? binding! : now);
   });
   const enableAgain = () => {
@@ -459,14 +466,14 @@ export function AgentSetupFlow({
     const now = row?.generations?.find(g => g.id === row.active);
     const freshEntry = fresh.catalog.find(c => c.manifest.identity.id === selected);
     if (!row?.enabled || !now || row.active !== activeGen?.id || freshEntry?.digest !== entryShown.digest || !updateEligible(freshEntry, now)) {
-      throw new Error("This agent changed since the update was shown (it was disabled, removed or updated). Nothing was installed.");
+      throw keptError(keep("plugins.flow.changedSinceUpdate"));
     }
     setBinding({ active: now.id, revision: fresh.roster_revision });
     const reviewed = await current(api.pluginReview({ plugin_id: selected }));
     // The confirmation covered the entry on screen. A server review of anything else — a newer
     // cut landed meanwhile, or a source that would need its own consent — installs nothing.
     if (reviewed.recipe_digest !== entryShown.digest || reviewed.source === "local" || reviewed.adopted_path) {
-      throw new Error("The agent catalog changed since this update was shown. Nothing was installed; check the update again.");
+      throw keptError(keep("plugins.flow.catalogChanged"));
     }
     setReview(reviewed);
     setUpdateFrom(versionNow); setOrigin("update"); chained.current = null;
@@ -523,7 +530,7 @@ export function AgentSetupFlow({
   };
   const screen = screenOf(facts);
   const phase = phaseOf(facts);
-  const label = review?.entry.manifest.identity.label ?? entryShown?.manifest.identity.label ?? (selected || "the agent");
+  const label = review?.entry.manifest.identity.label ?? entryShown?.manifest.identity.label ?? (selected || t("plugins.flow.theAgent"));
   const version = manifestVersion(review?.entry.manifest ?? entryShown?.manifest);
   const activeHere = !!generation && installation?.active === generation;
   // What the installed copy would replace, said before the click that turns it on.
@@ -531,42 +538,46 @@ export function AgentSetupFlow({
     ? manifestVersion(installation.generations?.find(g => g.id === installation.active)?.review.entry.manifest) : null;
   const dirty = !isEnabled && (busy || unresolved || chainOn || signinLive || !!local.trim() || !!adopted.trim());
 
-  const exitLabel = screen === "update" ? "Not now" : exitTo
-    ? (isEnabled || screen === "progress" ? "Back to agents" : "Cancel")
-    : isEnabled ? "Done" : "Close";
+  const exitLabel = screen === "update" ? t("plugins.flow.exit.notNow") : exitTo
+    ? (isEnabled || screen === "progress" ? t("plugins.flow.exit.backToAgents") : t("plugins.flow.exit.cancel"))
+    : isEnabled ? t("plugins.flow.exit.done") : t("plugins.flow.exit.close");
   const exit = exitTo ? <Link className={button.ghost} to={exitTo}>{exitLabel}</Link>
     : onCancel ? <button type="button" className={button.ghost} onClick={onCancel}>{exitLabel}</button> : null;
-  const alert = error ? <div role="alert" className={`${s.note} ${s.error}`}>{error}</div> : null;
+  const alert = error ? <div role="alert" className={`${s.note} ${s.error}`}>{said(t, error)}</div> : null;
   const access = !entryShown && !local.trim() ? null
-    : local.trim() && !entryShown ? "A local manifest's agent runs as your account on this host and can use your files and the network."
-      : entryShown?.manifest.runtime?.kind === "chat" ? `${label} sends your conversations to the endpoint you set, and its check sends one test message.`
-        : entryShown?.manifest.runtime?.kind === "api" ? `${label} drives the installed ${entryShown.manifest.api?.source ?? "console agent"} CLI through its structured protocol, with that agent's login and config. You approve each request it makes.`
-          : `${label} runs as your account on this host and can use your files and the network. Its check starts a short test conversation, which can contact ${entryShown?.manifest.identity.publisher ?? "the vendor"} and use quota.`;
-  const sourceLine = entryShown && <>{entryShown.manifest.install?.authority ?? entryShown.manifest.identity.publisher}{" · "}{entryShown.source === "bundled" ? "bundled with BattleLab" : `signed catalog${catalog?.feed.sequence ? ` cut #${catalog.feed.sequence}` : ""}`}</>;
+    : local.trim() && !entryShown ? t("plugins.flow.access.local")
+      : entryShown?.manifest.runtime?.kind === "chat" ? t("plugins.flow.access.chat", { label })
+        : entryShown?.manifest.runtime?.kind === "api" ? t("plugins.flow.access.api", { label, source: entryShown.manifest.api?.source ?? t("plugins.flow.access.consoleAgent") })
+          : t("plugins.flow.access.console", { label, publisher: entryShown?.manifest.identity.publisher ?? t("plugins.flow.access.theVendor") });
+  const sourceLine = entryShown && <>{entryShown.manifest.install?.authority ?? entryShown.manifest.identity.publisher}{" · "}{entryShown.source === "bundled" ? t("plugins.flow.source.bundled", { product })
+    : catalog?.feed.sequence ? t("plugins.flow.source.signedCut", { sequence: String(catalog.feed.sequence) }) : t("plugins.flow.source.signed")}</>;
   const installedIds = new Set([...(catalog?.plugins.filter(p => p.enabled).map(p => p.id) ?? []), ...roster.engines.filter(e => e.present).map(e => e.id)]);
-  const staleVersion = staleEntry ? manifestVersion(staleEntry.manifest) ?? "the catalog’s version" : null;
-  const staleNote = staleEntry && review && <section className={s.note} aria-label="Older copy" data-testid="setup-stale">
-    <p>This copy is {review.entry.manifest.identity.label} {manifestVersion(review.entry.manifest) ?? ""}, installed from an older catalog recipe. The catalog now offers {manifestVersion(staleEntry.manifest) ?? "a newer recipe"}.</p>
+  const staleVersion = staleEntry ? manifestVersion(staleEntry.manifest) ?? t("plugins.flow.catalogsVersion") : null;
+  const staleNote = staleEntry && review && <section className={s.note} aria-label={t("plugins.flow.stale.aria")} data-testid="setup-stale">
+    <p>{t("plugins.flow.stale.body", { label: review.entry.manifest.identity.label, version: manifestVersion(review.entry.manifest) ?? "",
+      next: manifestVersion(staleEntry.manifest) ?? t("plugins.flow.stale.newerRecipe") })}</p>
   </section>;
-  const refusalText = refusals.length > 0 && review ? <>
-    {refusals.map(r => `${r.label} needs ${review.entry.manifest.identity.label} ${r.floor} or later`).join("; ")}.
-    {" "}Turning on {shownPreview?.value?.next ?? "this version"} would make {refusals.map(r => r.label).join(" and ")} unavailable, so it can’t be turned on. Install the catalog’s version, or disable {refusals.map(r => r.label).join(" and ")} first.</> : null;
+  const refusalText = refusals.length > 0 && review ? t("plugins.flow.refusal.body", {
+    needs: refusals.map(r => t("plugins.flow.refusal.needs", { agent: r.label, label: review.entry.manifest.identity.label, floor: r.floor })).join("; "),
+    next: shownPreview?.value?.next ?? t("plugins.flow.thisVersion"),
+    agents: refusals.map(r => r.label).join(t("plugins.flow.refusal.and")),
+  }) : null;
   const endpointCard = isChat && review && generation ? <AgentEndpointCard engine={review.plugin_id} generation={generation} readOnly={endpointFrozen} onSaved={async () => {
     setCatalog(current => current && ({ ...current, plugins: current.plugins.map(p => ({ ...p, generations: p.generations?.map(g => g.id === generation ? { ...g, verification: null } : g) })) }));
     setEnabled(false); await loadCatalog();
   }} /> : null;
   const providersNote = providersLater && review && <p className={s.note} data-testid="setup-providers-later">
-    {review.entry.manifest.identity.label} needs no sign-in here: its check uses its free built-in models. Once it is on, connect providers on its page in Settings → Agents.</p>;
+    {t("plugins.flow.providersLater", { label: review.entry.manifest.identity.label })}</p>;
   // What turning on changes (#1852): `current → next`, and a downgrade said in words.
-  const versionsList = shownPreview?.value && <dl className={s.kv} aria-label="What turning on changes">
-    <dt>Version</dt><dd data-testid="enable-versions">{shownPreview.value.current ?? "current version unknown"} → <b>{shownPreview.value.next ?? "unknown"}</b>
-      {shownPreview.value.older && <> <b className={s.older}>older</b></>}</dd>
-    {shownPreview.value.older && <><dt>Running sessions</dt><dd>Keep {shownPreview.value.current} until they restart; new sessions start on the older {shownPreview.value.next}.</dd></>}
+  const versionsList = shownPreview?.value && <dl className={s.kv} aria-label={t("plugins.flow.versions.aria")}>
+    <dt>{t("plugins.flow.kv.version")}</dt><dd data-testid="enable-versions">{shownPreview.value.current ?? t("plugins.flow.versions.currentUnknown")} → <b>{shownPreview.value.next ?? t("plugins.flow.versions.unknown")}</b>
+      {shownPreview.value.older && <> <b className={s.older}>{t("plugins.flow.versions.older")}</b></>}</dd>
+    {shownPreview.value.older && <><dt>{t("plugins.flow.versions.running")}</dt><dd>{t("plugins.flow.versions.keep", { current: shownPreview.value.current ?? "", next: shownPreview.value.next ?? "" })}</dd></>}
   </dl>;
   const failedCheck = pinned?.verification?.results.find(r => !r.passed);
-  const failure = error || (refusals.length > 0 && phase === 2 ? "It can’t be turned on: an API client needs a newer version."
+  const failure = error ? said(t, error) : (refusals.length > 0 && phase === 2 ? t("plugins.flow.fail.refused")
     : phase === 1 && operation?.kind === "verify" && failedCheck ? failedCheck.detail
-      : operation?.error ?? (phase === 0 ? "The download didn’t finish." : phase === 1 ? operation?.kind === "signin" ? "Sign-in didn’t finish." : "Its check didn’t pass." : "It couldn’t be turned on."));
+      : operation?.error ?? (phase === 0 ? t("plugins.flow.fail.download") : phase === 1 ? operation?.kind === "signin" ? t("plugins.flow.fail.signin") : t("plugins.flow.fail.check") : t("plugins.flow.fail.turnOn")));
   const tryAgain = () => {
     if (phase === 0) retryInstall();
     else if (phase === 1) void finishSetup();
@@ -577,20 +588,20 @@ export function AgentSetupFlow({
   let heading: string;
   let body: ReactNode;
   if (screen === "pick") {
-    heading = locked ? `Add ${label}` : "Add an agent";
+    heading = locked ? t("plugins.flow.pick.headingLocked", { label }) : t("plugins.flow.pick.heading");
     const installDisabled = busy || unresolved || !catalog || (!locked && local.trim()
       ? !localConfirmed : !selected || entryShown?.installable === false) || (!locked && !!adopted.trim() && !adoptConfirmed);
     body = <>
-      <p className={s.sub}>{locked ? "BattleLab installs it, checks that it runs and turns it on." : "Pick one. BattleLab installs it, checks that it runs and turns it on."}</p>
+      <p className={s.sub}>{locked ? t("plugins.flow.pick.subLocked", { product }) : t("plugins.flow.pick.sub", { product })}</p>
       {alert}
       {catalog?.feed.error && <p className={`${s.note} ${s.error}`} role="alert">{catalog.feed.error}</p>}
-      {locked ? entryShown && <section className={s.panel} aria-label="Agent">
+      {locked ? entryShown && <section className={s.panel} aria-label={t("plugins.flow.pick.agentAria")}>
         <h2>{entryShown.manifest.identity.label}</h2>
         <p>{manifestVersion(entryShown.manifest)} · {entryShown.manifest.identity.publisher}</p>
       </section> : <>
         {/* #2245: the cards offer what this host can install; what it can't is a disabled card
             (still findable), its reason explained below — a disabled card can't be picked to read it. */}
-        <div role="radiogroup" aria-label="Agent" className={s.cards}>
+        <div role="radiogroup" aria-label={t("plugins.flow.pick.agentAria")} className={s.cards}>
           {[...picker.offered, ...picker.blocked].map(c => {
             const id = c.manifest.identity.id;
             const off = c.installable === false;
@@ -599,47 +610,48 @@ export function AgentSetupFlow({
               <input type="radio" name={radioName} value={id} checked={on} disabled={off} onChange={() => setSelected(id)} />
               <span className={s.cardName}>{c.manifest.identity.label}</span>
               <span className={s.cardMeta}>{manifestVersion(c.manifest)} · {c.manifest.identity.publisher}</span>
-              {off ? <span className={s.tag}>Can’t be installed here</span>
-                : on ? <span className={`${s.tag} ${s.tagOn}`}>✓ Selected</span>
-                  : installedIds.has(id) ? <span className={`${s.tag} ${s.tagOk}`}>Installed</span> : null}
+              {off ? <span className={s.tag}>{t("plugins.flow.pick.cantInstall")}</span>
+                : on ? <span className={`${s.tag} ${s.tagOn}`}>{t("plugins.flow.pick.selected")}</span>
+                  : installedIds.has(id) ? <span className={`${s.tag} ${s.tagOk}`}>{t("plugins.flow.pick.installed")}</span> : null}
             </label>;
           })}
         </div>
         {picker.blocked.length > 0 && <div className={`${s.note} ${s.listNote}`} data-testid="agents-blocked">
-          <span>These agents can’t be installed on this host right now:</span>
+          <span>{t("plugins.flow.pick.blocked")}</span>
           <ul className={s.reasons}>{picker.blocked.map(c => <li key={c.manifest.identity.id}><b>{c.manifest.identity.label}</b>{c.reason && c.reason !== catalog?.feed.error ? <> — {c.reason}</> : null}</li>)}</ul>
         </div>}
         {picker.included.length > 0 && <div data-testid="agents-included">
-          <p>Included with BattleLab: {picker.included.map(c => c.manifest.identity.label).join(", ")}.
-            {" "}An API agent isn’t installed on its own: it uses its source agent’s installation. Set it up in <Link to={AGENTS_PATH}>Agents</Link>.</p>
+          <p>{rich(t("plugins.flow.pick.included", protect({ product, agents: picker.included.map(c => c.manifest.identity.label).join(", ") })),
+            [(text) => <Link to={AGENTS_PATH}>{text}</Link>])}</p>
           {picker.needs.length > 0 && <ul className={s.reasons}>
-            {picker.needs.map(n => <li key={n.entry.manifest.identity.id}><b>{n.entry.manifest.identity.label}</b> needs <b>{n.source}</b> installed first.</li>)}
+            {picker.needs.map(n => <li key={n.entry.manifest.identity.id}>{rich(t("plugins.flow.pick.needsSource", protect({ agent: n.entry.manifest.identity.label, source: n.source })),
+              [(text) => <b>{text}</b>, (text) => <b>{text}</b>])}</li>)}
           </ul>}
         </div>}
       </>}
       {access && <p data-testid="setup-access">{access}</p>}
       {entryShown && !local.trim() && versionNow && selectedRow?.active && <p className={s.note} data-testid="setup-replaces">
-        {label} {versionNow} is on this host already: Install sets up {versionNext ?? "the catalog’s version"} and turns it on in its place once it passes its check.</p>}
+        {t("plugins.flow.pick.replaces", { label, now: versionNow, next: versionNext ?? t("plugins.flow.catalogsVersion") })}</p>}
       {entryShown?.reason && <p className={s.note}>{entryShown.reason}</p>}
       <details className={s.details}>
-        <summary>Details — source, version and pinned files{!locked && " · local manifest · existing binary"}</summary>
+        <summary>{locked ? t("plugins.flow.pick.details") : t("plugins.flow.pick.detailsLocal")}</summary>
         <div className={s.stack}>
-          {entryShown && <dl className={s.kv} aria-label="Source and pinned files">
-            <dt>Source</dt><dd>{sourceLine}</dd>
-            <dt>Version</dt><dd>{manifestVersion(entryShown.manifest)}</dd>
-            <dt>Publisher</dt><dd>{entryShown.manifest.identity.publisher}</dd>
-            <dt>Recipe</dt><dd className={s.digest}>{entryShown.digest}</dd>
+          {entryShown && <dl className={s.kv} aria-label={t("plugins.flow.pick.kvAria")}>
+            <dt>{t("plugins.flow.kv.source")}</dt><dd>{sourceLine}</dd>
+            <dt>{t("plugins.flow.kv.version")}</dt><dd>{manifestVersion(entryShown.manifest)}</dd>
+            <dt>{t("plugins.flow.kv.publisher")}</dt><dd>{entryShown.manifest.identity.publisher}</dd>
+            <dt>{t("plugins.flow.kv.recipe")}</dt><dd className={s.digest}>{entryShown.digest}</dd>
           </dl>}
           {!locked && <>
-            <label className={s.field}><span>Manifest and recipe JSON</span><textarea className={s.input} value={local}
+            <label className={s.field}><span>{t("plugins.flow.pick.manifestField")}</span><textarea className={s.input} value={local}
               onChange={e => { setLocal(e.target.value); setLocalConfirmed(false); }} spellCheck={false} autoComplete="off" /></label>
             {local.trim() && <>
-              <p className={s.note}>Local manifests are untrusted: Install uses this manifest instead of the card, and passing its check does not make its publisher trusted.</p>
-              <label className={s.check}><input type="checkbox" checked={localConfirmed} onChange={e => setLocalConfirmed(e.target.checked)} />I trust this exact local manifest and artifact recipe.</label>
+              <p className={s.note}>{t("plugins.flow.pick.localUntrusted")}</p>
+              <label className={s.check}><input type="checkbox" checked={localConfirmed} onChange={e => setLocalConfirmed(e.target.checked)} />{t("plugins.flow.pick.trustLocal")}</label>
             </>}
-            <label className={s.field}><span>Existing binary path (optional)</span><input className={s.input} value={adopted}
-              onChange={e => { setAdopted(e.target.value); setAdoptConfirmed(false); }} placeholder="/absolute/path/to/agent" autoComplete="off" /></label>
-            {adopted.trim() && <label className={s.check}><input type="checkbox" checked={adoptConfirmed} onChange={e => setAdoptConfirmed(e.target.checked)} />Use the existing binary at this path. BattleLab pins its SHA-256 when it installs.</label>}
+            <label className={s.field}><span>{t("plugins.flow.pick.binaryField")}</span><input className={s.input} value={adopted}
+              onChange={e => { setAdopted(e.target.value); setAdoptConfirmed(false); }} placeholder={t("plugins.flow.pick.binaryPlaceholder")} autoComplete="off" /></label>
+            {adopted.trim() && <label className={s.check}><input type="checkbox" checked={adoptConfirmed} onChange={e => setAdoptConfirmed(e.target.checked)} />{t("plugins.flow.pick.adoptConfirm", { product })}</label>}
             <AgentCatalogStatus feed={catalog?.feed} busy={busy}
               refresh={() => void run(async current => {
                 try { setCatalog(await current(api.pluginRefresh())); }
@@ -650,171 +662,175 @@ export function AgentSetupFlow({
       </details>
       <div className={s.row}>
         <button type="button" className={button.primary} disabled={installDisabled} onClick={() => void installNow()}>
-          {!locked && local.trim() ? "Install from manifest" : selected && entryShown ? `Install ${label}` : "Install"}</button>
+          {!locked && local.trim() ? t("plugins.flow.pick.installManifest") : selected && entryShown ? t("plugins.flow.pick.installLabel", { label }) : t("plugins.flow.pick.install")}</button>
         {exit}
       </div>
     </>;
   } else if (screen === "update") {
-    heading = `Update ${label}`;
+    heading = t("plugins.flow.update.heading", { label });
     body = <>
       {alert}
-      {updatable && <section className={s.panel} aria-label="Update summary">
-        <h2>Update {label}?</h2>
-        <p className={s.versions} data-testid="update-versions">{setupOnly ? <>{versionNow} · same version</> : <>{versionNow ?? "not installed"} → <b>{versionNext ?? "?"}</b></>}</p>
-        {setupOnly && <p data-testid="update-changes">BattleLab’s setup for {label}: {setupOnly.join(", ")}. The {label} program itself stays the same.</p>}
-        <p>Keeps your sign-in. Running sessions stay on {versionNow ?? "the current version"} until they restart. If anything fails, nothing changes.</p>
+      {updatable && <section className={s.panel} aria-label={t("plugins.flow.update.aria")}>
+        <h2>{t("plugins.flow.update.title", { label })}</h2>
+        <p className={s.versions} data-testid="update-versions">{setupOnly ? t("plugins.flow.update.sameVersion", { now: versionNow ?? "" }) : <>{versionNow ?? t("plugins.flow.update.notInstalled")} → <b>{versionNext ?? "?"}</b></>}</p>
+        {setupOnly && <p data-testid="update-changes">{t("plugins.flow.update.changes", { product, label, changes: setupOnly.join(", ") })}</p>}
+        <p>{t("plugins.flow.update.keeps", { now: versionNow ?? t("plugins.flow.update.currentVersion") })}</p>
         {entryShown?.reason && <p className={s.note}>{entryShown.reason}</p>}
-        <details className={s.details}><summary>Details</summary>
+        <details className={s.details}><summary>{t("plugins.flow.update.details")}</summary>
           <dl className={s.kv}>
-            <dt>Source</dt><dd>{sourceLine}</dd>
-            <dt>Check</dt><dd>Runs the {setupOnly ? "updated setup" : "new version"} in a separate workspace before anything switches: it starts and resumes a test conversation, can access host files, create vendor history, contact the vendor and use quota.</dd>
-            <dt>Recipe</dt><dd className={s.digest}>{entryShown?.digest}</dd>
+            <dt>{t("plugins.flow.kv.source")}</dt><dd>{sourceLine}</dd>
+            <dt>{t("plugins.flow.kv.check")}</dt><dd>{setupOnly ? t("plugins.flow.update.checkSetup") : t("plugins.flow.update.checkVersion")}</dd>
+            <dt>{t("plugins.flow.kv.recipe")}</dt><dd className={s.digest}>{entryShown?.digest}</dd>
           </dl>
         </details>
         <div className={s.row}>
-          <button type="button" className={button.primary} disabled={busy || !entryShown || entryShown.installable === false} onClick={() => void update()}>{setupOnly ? "Apply setup update" : "Update"}</button>
+          <button type="button" className={button.primary} disabled={busy || !entryShown || entryShown.installable === false} onClick={() => void update()}>{setupOnly ? t("plugins.flow.update.applySetup") : t("plugins.flow.update.update")}</button>
           {exit}
         </div>
       </section>}
       {!updatable && catalog && <>
         <p className={s.note} role="status" data-testid="update-unavailable">
           {selectedRow?.enabled && activeGen && olderCatalog
-            ? <>There is no update to confirm: the catalog’s {label} {entryShown?.manifest.identity.version} is older than the installed {activeGen.review.entry.manifest.identity.version}. Nothing will be installed. To go back to an earlier version, use Roll back on the agent’s page.</>
-            : <>There is no update to confirm: {label} is {!selectedRow?.enabled || !activeGen ? "not enabled on this host" : "already on the catalog’s version"}. Nothing will be installed.</>}</p>
+            ? t("plugins.flow.update.olderCatalog", { label, catalog: entryShown?.manifest.identity.version ?? "", installed: activeGen.review.entry.manifest.identity.version })
+            : !selectedRow?.enabled || !activeGen ? t("plugins.flow.update.notEnabled", { label }) : t("plugins.flow.update.alreadyCurrent", { label })}</p>
         <div className={s.row}>{exit}</div>
       </>}
     </>;
   } else if (screen === "progress") {
-    heading = origin === "update" && updateFrom ? setupOnly ? `Updating ${label} setup` : `Updating to ${version ?? "the new version"}`
-      : origin === "finish" ? `Setting up ${label}` : `Installing ${label}`;
+    heading = origin === "update" && updateFrom ? setupOnly ? t("plugins.flow.progress.updatingSetup", { label }) : t("plugins.flow.progress.updatingTo", { version: version ?? t("plugins.flow.newVersion") })
+      : origin === "finish" ? t("plugins.flow.progress.settingUp", { label }) : t("plugins.flow.progress.installing", { label });
     body = <>
-      <p className={s.sub}>Usually under a minute. Keep this page open — if you leave, finish later from Settings → Agents.</p>
+      <p className={s.sub}>{t("plugins.flow.progress.sub")}</p>
       <SetupBar name={label} version={version} phase={Math.min(phase, DONE - 1)} failed={false}
-        status={unknownOperation ? "Reading the server’s answer…" : operation?.state === "cleanup_pending" ? "Cleaning up…" : PHASE_STATUS[Math.min(phase, DONE - 1)]}
-        aside={updateFrom ? `${updateFrom} stays on until this passes` : undefined} />
+        status={unknownOperation ? t("plugins.flow.progress.reading") : operation?.state === "cleanup_pending" ? t("plugins.flow.progress.cleaning") : phaseStatus(t, Math.min(phase, DONE - 1))}
+        aside={updateFrom ? t("plugins.flow.progress.staysOn", { version: updateFrom }) : undefined} />
       {alert}
-      {unknownOperation && <div className={s.note}><p>The answer to this request hasn’t been read yet. Reloading this page only checks the same request; it never sends it again.</p>
-        <button type="button" className={button.ghost} onClick={() => void readOperation()} disabled={busy}>Check status</button></div>}
-      {operation?.state === "cleanup_pending" && <button type="button" className={button.ghost} disabled={busy} onClick={() => void recover()}>Retry cleanup</button>}
+      {unknownOperation && <div className={s.note}><p>{t("plugins.flow.progress.unread")}</p>
+        <button type="button" className={button.ghost} onClick={() => void readOperation()} disabled={busy}>{t("plugins.flow.progress.checkStatus")}</button></div>}
+      {operation?.state === "cleanup_pending" && <button type="button" className={button.ghost} disabled={busy} onClick={() => void recover()}>{t("plugins.flow.progress.retryCleanup")}</button>}
       <div className={s.row}>{exit}</div>
     </>;
   } else if (screen === "signin") {
-    heading = `Sign in to ${label}`;
+    heading = t("plugins.flow.signin.heading", { label });
     const opReady = operation?.kind === "signin" && operation.state === "ready";
     body = <>
-      <p className={s.sub}>{label} is installed. Sign in with your {review?.entry.manifest.identity.publisher ?? "vendor"} account{signinChain ? " — setup finishes by itself afterwards." : ", then finish setup."}</p>
+      <p className={s.sub}>{signinChain
+        ? t("plugins.flow.signin.subChain", { label, publisher: review?.entry.manifest.identity.publisher ?? t("plugins.flow.signin.vendor") })
+        : t("plugins.flow.signin.sub", { label, publisher: review?.entry.manifest.identity.publisher ?? t("plugins.flow.signin.vendor") })}</p>
       {alert}
-      <p className={s.quiet}>BattleLab doesn’t save what you type here or what the vendor prints; the vendor can keep its sign-in in its own files. If it asks whether to trust this folder, answer here: the check uses the same private workspace.</p>
+      <p className={s.quiet}>{t("plugins.flow.signin.privacy", { product })}</p>
       {connected && <SignInTerminal key={connected} target={pluginSignIn(connected)} onEnded={() => { setSigninEnded(connected); void readOperation(); }} />}
       <div className={s.row}>
         {opReady && !connected ? <>
-          <button type="button" className={button.primary} disabled={busy} onClick={() => setConnected(operation.id)}>Connect sign-in terminal</button>
-          <button type="button" className={button.ghost} disabled={busy} onClick={() => void run(async current => accept(await current(api.pluginCancel(operation.id))))}>Cancel sign-in attempt</button>
-        </> : signinLive ? <button type="button" className={button.ghost} onClick={closeSignin}>Cancel sign-in</button> : <>
-          <button type="button" className={button.primary} disabled={busy || pending} onClick={() => void signIn(signinChain)}>Start sign-in</button>
-          <button type="button" className={button.ghost} disabled={busy} onClick={closeSignin}>Not now</button>
+          <button type="button" className={button.primary} disabled={busy} onClick={() => setConnected(operation.id)}>{t("plugins.flow.signin.connect")}</button>
+          <button type="button" className={button.ghost} disabled={busy} onClick={() => void run(async current => accept(await current(api.pluginCancel(operation.id))))}>{t("plugins.flow.signin.cancelAttempt")}</button>
+        </> : signinLive ? <button type="button" className={button.ghost} onClick={closeSignin}>{t("plugins.flow.signin.cancel")}</button> : <>
+          <button type="button" className={button.primary} disabled={busy || pending} onClick={() => void signIn(signinChain)}>{t("plugins.flow.signin.start")}</button>
+          <button type="button" className={button.ghost} disabled={busy} onClick={closeSignin}>{t("plugins.flow.exit.notNow")}</button>
         </>}
         {exit}
       </div>
     </>;
   } else if (screen === "error") {
-    heading = origin === "update" && updateFrom ? "Update didn’t finish" : "Setup didn’t finish";
+    heading = origin === "update" && updateFrom ? t("plugins.flow.error.updateHeading") : t("plugins.flow.error.heading");
     const offerSignin = phase === 1 && canSignin;
     body = <>
       <p className={s.sub} data-testid={updateFrom ? "update-failed" : undefined}>{updateFrom
-        ? `Nothing was changed: ${updateFrom} stays on. Your sessions and sign-ins are as they were.`
-        : "Nothing was changed. Your sessions and sign-ins are as they were."}</p>
+        ? t("plugins.flow.error.unchangedFrom", { version: updateFrom })
+        : t("plugins.flow.error.unchanged")}</p>
       <SetupBar name={label} version={version} phase={Math.min(phase, DONE - 1)} failed status={failure} />
       {phase === 2 && versionsList}
       {refusalText && <p role="alert" className={`${s.note} ${s.error}`} data-testid="enable-refused">{refusalText}</p>}
       {phase === 2 && staleNote}
-      {offerSignin && <p>If {label} isn’t signed in on this host yet, <b>Sign in</b> and setup continues by itself. Otherwise <b>Try again</b>.</p>}
+      {offerSignin && <p>{rich(t("plugins.flow.error.offerSignin", protect({ label })), [(text) => <b>{text}</b>, (text) => <b>{text}</b>])}</p>}
       {phase === 1 && endpointCard && <>
-        {!endpointFrozen && <p>If its endpoint is wrong, correct it below and save, then <b>Try again</b>.</p>}
+        {!endpointFrozen && <p>{rich(t("plugins.flow.error.endpoint"), [(text) => <b>{text}</b>])}</p>}
         {endpointCard}</>}
-      {phase >= 1 && pinned?.verification && <details className={s.details}><summary>What went wrong — each check and its message</summary>
+      {phase >= 1 && pinned?.verification && <details className={s.details}><summary>{t("plugins.flow.error.checksSummary")}</summary>
         <ul className={s.checks}>{pinned.required_checks.map(check => {
           const result = pinned.verification?.results.find(r => r.check === check);
-          return <li key={check}><span>{check}<small>{result?.detail ?? "Not run."}</small></span><b>{result ? result.passed ? "Passed" : "Failed" : "Not run"}</b></li>;
+          return <li key={check}><span>{check}<small>{result?.detail ?? t("plugins.flow.error.notRunDetail")}</small></span><b>{result ? result.passed ? t("plugins.check.passed") : t("plugins.check.failed") : t("plugins.check.notRun")}</b></li>;
         })}</ul>
       </details>}
       <div className={s.row}>
-        <button type="button" className={button.primary} disabled={busy} onClick={tryAgain}>Try again</button>
-        {offerSignin && <button type="button" className={button.ghost} disabled={busy} onClick={() => void signIn(true)}>Sign in</button>}
-        {phase === 2 && staleEntry && <button type="button" className={button.ghost} disabled={busy} onClick={installInstead}>Install {staleVersion} instead</button>}
+        <button type="button" className={button.primary} disabled={busy} onClick={tryAgain}>{t("plugins.flow.tryAgain")}</button>
+        {offerSignin && <button type="button" className={button.ghost} disabled={busy} onClick={() => void signIn(true)}>{t("plugins.flow.error.signIn")}</button>}
+        {phase === 2 && staleEntry && <button type="button" className={button.ghost} disabled={busy} onClick={installInstead}>{t("plugins.flow.installInstead", { version: staleVersion })}</button>}
         {exit}
       </div>
     </>;
   } else if (screen === "resume") {
-    heading = `Finish setting up ${label}`;
+    heading = t("plugins.flow.resume.heading", { label });
     // The endpoint card sits second in both re-entry screens (resume, turnon), so saving it — which
     // moves a verified copy back to resume — keeps the same card and its "Saved" note.
     body = <><>
-      <p className={s.sub}>{isChat ? "It’s installed but not on yet. Set its endpoint, then Continue: setup checks that it answers and turns it on."
-        : "It’s installed but not on yet. Finish setup checks that it runs, then turns it on."}</p>
-      <SetupBar name={label} version={version} phase={1} failed={false} status="Not checked yet" />
+      <p className={s.sub}>{isChat ? t("plugins.flow.resume.subChat")
+        : t("plugins.flow.resume.sub")}</p>
+      <SetupBar name={label} version={version} phase={1} failed={false} status={t("plugins.flow.resume.status")} />
       {replacing && <p className={s.note} data-testid="setup-replaces">{installation?.enabled
-        ? `${label} ${replacing} is on now: this copy takes its place once it passes its check. Running sessions keep ${replacing} until they restart.`
-        : `${label} is off (last on ${replacing}): finishing setup turns it on again with this copy.`}</p>}
+        ? t("plugins.flow.resume.replacesOn", { label, version: replacing })
+        : t("plugins.flow.resume.replacesOff", { label, version: replacing })}</p>}
       {staleNote}
     </>{endpointCard}<>
       {providersNote}
       <div className={s.row}>
-        {staleEntry && <button type="button" className={button.primary} disabled={busy} onClick={installInstead}>Install {staleVersion} instead</button>}
+        {staleEntry && <button type="button" className={button.primary} disabled={busy} onClick={installInstead}>{t("plugins.flow.installInstead", { version: staleVersion })}</button>}
         <button type="button" className={staleEntry ? button.ghost : button.primary} disabled={busy || unresolved} onClick={() => void finishSetup()}>
-          {staleEntry ? `Finish setup with ${manifestVersion(review?.entry.manifest) ?? "this copy"} anyway` : isChat ? "Continue" : "Finish setup"}</button>
+          {staleEntry ? t("plugins.flow.resume.finishAnyway", { version: manifestVersion(review?.entry.manifest) ?? t("plugins.flow.resume.thisCopy") }) : isChat ? t("plugins.flow.resume.continue") : t("plugins.flow.finishSetup")}</button>
         {exit}
       </div>
     </></>;
   } else if (screen === "turnon") {
-    heading = activeHere ? `Turn on ${label}` : `Finish setting up ${label}`;
-    const thisVersion = manifestVersion(review?.entry.manifest) ?? "this version";
+    heading = activeHere ? t("plugins.flow.turnon.heading", { label }) : t("plugins.flow.resume.heading", { label });
+    const thisVersion = manifestVersion(review?.entry.manifest) ?? t("plugins.flow.thisVersion");
     body = <><>
-      <p className={s.sub}>{activeHere ? `${label} is off. Turning it on lets new sessions use it again.` : "It passed its check. Turning it on lets new sessions use it."}</p>
+      <p className={s.sub}>{activeHere ? t("plugins.flow.turnon.subOff", { label }) : t("plugins.flow.turnon.sub")}</p>
       {alert}
-      <SetupBar name={label} version={version} phase={2} failed={false} status="Ready to turn on" />
+      <SetupBar name={label} version={version} phase={2} failed={false} status={t("plugins.flow.turnon.status")} />
       {versionsList}
       {shownPreview && !shownPreview.value && <div className={s.note} role="alert" data-testid="enable-preview-unavailable">
-        <p>What turning it on changes couldn’t be read, so it can’t be turned on yet.</p>
-        <button type="button" className={button.ghost} disabled={busy} onClick={() => setPreviewTry(n => n + 1)}>Try again</button></div>}
+        <p>{t("plugins.flow.turnon.previewUnavailable")}</p>
+        <button type="button" className={button.ghost} disabled={busy} onClick={() => setPreviewTry(n => n + 1)}>{t("plugins.flow.tryAgain")}</button></div>}
       {staleNote}
     </>{endpointCard}<>
-      {reconfirm ? <section className={s.panel} aria-label="Confirm again" data-testid="update-reconfirm">
+      {reconfirm ? <section className={s.panel} aria-label={t("plugins.flow.reconfirm.aria")} data-testid="update-reconfirm">
         <p>{reconfirm.since
-          ? <>Since you confirmed this, {label} {!reconfirm.enabled ? "was disabled or removed" : `changed to ${reconfirm.version ?? "another version"}`}.</>
-          : <>{label} is {!reconfirm.enabled ? `disabled on this host (last on ${reconfirm.version ?? "another version"})` : `on ${reconfirm.version ?? "another version"}`}.</>}
+          ? !reconfirm.enabled ? t("plugins.flow.reconfirm.sinceDisabled", { label })
+            : t("plugins.flow.reconfirm.sinceChanged", { label, version: reconfirm.version ?? t("plugins.flow.reconfirm.anotherVersion") })
+          : !reconfirm.enabled ? t("plugins.flow.reconfirm.disabled", { label, version: reconfirm.version ?? t("plugins.flow.reconfirm.anotherVersion") })
+            : t("plugins.flow.reconfirm.on", { label, version: reconfirm.version ?? t("plugins.flow.reconfirm.anotherVersion") })}
           {" "}{!reconfirm.enabled
-            ? <b>Turning on {thisVersion} re-enables an agent that is disabled.</b>
-            : <>Turning on {thisVersion} replaces it; running sessions keep it until they restart.</>}</p>
+            ? <b>{t("plugins.flow.reconfirm.reenables", { version: thisVersion })}</b>
+            : t("plugins.flow.reconfirm.replaces", { version: thisVersion })}</p>
         <div className={s.row}>
-          <button type="button" className={button.ghost} disabled={busy} onClick={() => setReconfirm(null)}>Leave it as it is</button>
-          <button type="button" className={button.primary} disabled={busy || unresolved || !previewReady || refusals.length > 0} onClick={enableAgain}>Turn on {thisVersion} anyway</button>
+          <button type="button" className={button.ghost} disabled={busy} onClick={() => setReconfirm(null)}>{t("plugins.flow.reconfirm.leave")}</button>
+          <button type="button" className={button.primary} disabled={busy || unresolved || !previewReady || refusals.length > 0} onClick={enableAgain}>{t("plugins.flow.turnOnAnyway", { version: thisVersion })}</button>
         </div>
       </section> : <div className={s.row}>
-        {staleEntry && <button type="button" className={button.primary} disabled={busy} onClick={installInstead}>Install {staleVersion} instead</button>}
+        {staleEntry && <button type="button" className={button.primary} disabled={busy} onClick={installInstead}>{t("plugins.flow.installInstead", { version: staleVersion })}</button>}
         <button type="button" className={staleEntry ? button.ghost : button.primary} disabled={busy || unresolved || !previewReady || refusals.length > 0} onClick={() => void enableNow()}>
-          {staleEntry ? `Turn on ${thisVersion} anyway` : activeHere ? `Turn on ${label}` : "Finish setup"}</button>
+          {staleEntry ? t("plugins.flow.turnOnAnyway", { version: thisVersion }) : activeHere ? t("plugins.flow.turnon.heading", { label }) : t("plugins.flow.finishSetup")}</button>
         {exit}
       </div>}
     </></>;
   } else {
-    heading = `${label} is ready`;
+    heading = t("plugins.flow.done.heading", { label });
     body = <>
-      <p className={s.sub}>{updateFrom ? `New sessions use ${version ?? "the new version"} now. Running sessions keep ${updateFrom} until they restart.` : "New sessions can use it now."}</p>
-      <SetupBar name={label} version={version} phase={DONE} failed={false} status="Installed and on" />
+      <p className={s.sub}>{updateFrom ? t("plugins.flow.done.subUpdate", { version: version ?? t("plugins.flow.newVersion"), from: updateFrom }) : t("plugins.flow.done.sub")}</p>
+      <SetupBar name={label} version={version} phase={DONE} failed={false} status={t("plugins.flow.done.status")} />
       {providersNote}
       <div className={s.row}>
-        {exitTo && <Link className={button.primary} to={NEW_SESSION_PATH}>Start a session</Link>}
+        {exitTo && <Link className={button.primary} to={NEW_SESSION_PATH}>{t("plugins.flow.done.startSession")}</Link>}
         {exit}
       </div>
     </>;
   }
 
   return <Frame at={SCREENS.indexOf(screen)} heading={heading} dirty={dirty}
-    leaveTitle={signinLive ? "Leave sign-in?" : "Leave setup?"}
-    leaveMessage={signinLive ? "Leaving closes this temporary terminal and interrupts sign-in. Nothing is turned on; finish later from Settings → Agents."
-      : busy || unresolved || chainOn ? "Setup stops here and nothing is turned on. What already finished stays on this host: finish it later from Settings → Agents."
-      : "Nothing was installed. What you entered here will be lost."}
+    leaveTitle={signinLive ? t("plugins.flow.leave.signinTitle") : t("plugins.flow.leave.title")}
+    leaveMessage={signinLive ? t("plugins.flow.leave.signin")
+      : busy || unresolved || chainOn ? t("plugins.flow.leave.busy")
+      : t("plugins.flow.leave.idle")}
     enabled={isEnabled} body={<div className={s.stack}>{body}</div>} />;
 }
 

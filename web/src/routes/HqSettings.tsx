@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useBrand } from "../app/brand";
+import { useT } from "../lib/i18n/useT";
 import { HqContactGallery } from "../components/hq/HqContactGallery";
 import { HqContactsEditor } from "../components/hq/HqContactsEditor";
 import { ConnectorsSettings } from "./ConnectorsSettings";
@@ -21,14 +22,27 @@ import { PulseSettings } from "./PulseSettings";
 import { settingsPath } from "./settingsTabs";
 import styles from "./Settings.module.css";
 
-const GROUPS = [
-  ["hq-authority-h", "Authority"], ["hq-initiative-h", "On its own"], ["hq-proactive-h", "Looks for ways to help"], ["hq-safeguards-h", "Safeguards"], ["hq-contact", "Contact"], ["hq-models-h", "HQ models"], ["hq-route-h", "Question routing"],
-  ["memory-search-h", "Memory search"], ["orch-h", "Autonomy"],
-  ["hq-reports-h", "Reports"], ["pulse-h", "Recent window"], ["hq-forge", "Mission checks"],
-  ["hq-calls", "Calls"], ["hq-connectors", "Connectors"],
-] as const;
+type T = ReturnType<typeof useT>;
+
+const GROUPS: readonly (readonly [string, (t: T) => string])[] = [
+  ["hq-authority-h", (t) => t("hqSettings.groups.authority")],
+  ["hq-initiative-h", (t) => t("hqSettings.groups.initiative")],
+  ["hq-proactive-h", (t) => t("hqSettings.groups.proactive")],
+  ["hq-safeguards-h", (t) => t("hqSettings.groups.safeguards")],
+  ["hq-contact", (t) => t("hqSettings.groups.contact")],
+  ["hq-models-h", (t) => t("hqSettings.groups.models")],
+  ["hq-route-h", (t) => t("hqSettings.groups.route")],
+  ["memory-search-h", (t) => t("hqSettings.groups.memorySearch")],
+  ["orch-h", (t) => t("hqSettings.groups.autonomy")],
+  ["hq-reports-h", (t) => t("hqSettings.groups.reports")],
+  ["pulse-h", (t) => t("hqSettings.groups.pulse")],
+  ["hq-forge", (t) => t("hqSettings.groups.forge")],
+  ["hq-calls", (t) => t("hqSettings.groups.calls")],
+  ["hq-connectors", (t) => t("hqSettings.groups.connectors")],
+];
 
 export function HqSettings() {
+  const t = useT();
   const { hash } = useLocation();
   // The brand's own contacts and the Generals switch (#2634): the white-label edition only.
   const ownContacts = useBrand().edition === "whitelabel";
@@ -41,10 +55,10 @@ export function HqSettings() {
   }, [hash]);
   return (
     <>
-      <nav className={styles.hqGroups} aria-label="HQ settings groups">
+      <nav className={styles.hqGroups} aria-label={t("hqSettings.groups.label")}>
         {GROUPS.map(([id, label]) => (
           <Link className={styles.secBtnGhost} to={settingsPath("ai-hq", id)} key={id}>
-            {id === "hq-contact" && ownContacts ? "Contacts" : label}
+            {id === "hq-contact" && ownContacts ? t("hqSettings.groups.contacts") : label(t)}
           </Link>
         ))}
       </nav>
@@ -55,7 +69,7 @@ export function HqSettings() {
       <section className={styles.section} aria-labelledby="hq-contact-h">
         {ownContacts ? (
           <>
-            <h2 id="hq-contacts-h">Contacts</h2>
+            <h2 id="hq-contacts-h">{t("hqSettings.groups.contacts")}</h2>
             <HqContactsEditor />
           </>
         ) : null}

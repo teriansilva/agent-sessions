@@ -8,7 +8,11 @@
  *  visual only. */
 import { useCallback, useEffect, useState } from "react";
 
+import { useBrand } from "../app/brand";
 import { api, ApiError } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import type { ConformanceReport, VoiceLocal, VoiceSettings } from "../types/voice";
 import { ConformanceReportView } from "./HqCallsReport";
 import h from "./HqCallsSettings.module.css";
@@ -17,6 +21,8 @@ import styles from "./Settings.module.css";
 const SETUP = "agent-sessions voice setup";
 const START_UNIT = "systemctl --user start agent-sessions-speech";
 const SERVE = "agent-sessions voice serve";
+/** Where a failed setup leaves its details (data: the same path in every language). */
+const SETUP_LOG = "voice/setup.log";
 /** The models `voice/local/use` saves (`routes/voice.py`). */
 const LOCAL_MODELS = { stt: "faster-whisper", tts: "kokoro-v1.0" };
 
@@ -31,6 +37,7 @@ function localState(st: VoiceLocal): LocalState {
 }
 
 function Command({ cmd, label, testId }: { cmd: string; label: string; testId: string }) {
+  const t = useT();
   const [copied, setCopied] = useState<boolean | null>(null);
   const copy = async () => {
     try {
@@ -52,10 +59,10 @@ function Command({ cmd, label, testId }: { cmd: string; label: string; testId: s
         onClick={() => void copy()}
         data-testid={`${testId}-copy`}
       >
-        {copied ? "Copied" : "Copy"}
+        {copied ? t("hqCalls.local.copied") : t("hqCalls.local.copy")}
       </button>
       <span className="sr-only" role="status">
-        {copied ? "Copied to the clipboard." : copied === false ? "Couldn’t copy: select the command instead." : ""}
+        {copied ? t("hqCalls.local.copiedStatus") : copied === false ? t("hqCalls.local.copyFailed") : ""}
       </span>
     </div>
   );
@@ -68,11 +75,13 @@ export function HqCallsLocal({
    *  settings too); the page shows what it stored. */
   switchToLocal: () => Promise<{ settings: VoiceSettings; report: ConformanceReport }>;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const [st, setSt] = useState<VoiceLocal | null>(null);
   const [failedRead, setFailedRead] = useState(false);
   const [busy, setBusy] = useState<"use" | "test" | null>(null);
   const [report, setReport] = useState<ConformanceReport | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: Said } | null>(null);
 
   const load = useCallback(() => {
     api
@@ -88,9 +97,9 @@ export function HqCallsLocal({
   if (failedRead && !st) {
     return (
       <section className={styles.section} aria-labelledby="hq-calls-local-h" data-testid="hq-calls-local">
-        <h2 id="hq-calls-local-h">Speech on this machine</h2>
+        <h2 id="hq-calls-local-h">{t("hqCalls.local.title")}</h2>
         <p className={styles.err} role="alert">
-          Couldn’t read this machine’s speech setup.
+          {t("hqCalls.local.readFailed")}
         </p>
       </section>
     );
@@ -105,11 +114,11 @@ export function HqCallsLocal({
     try {
       const got = await switchToLocal();
       setReport(got.report);
-      setMsg({ ok: true, text: "Both speech services now use this machine." });
+      setMsg({ ok: true, text: keep("hqCalls.local.switched") });
     } catch (e) {
       const rec = e instanceof ApiError ? (e.record as { report?: ConformanceReport } | undefined) : undefined;
       if (rec?.report) setReport(rec.report);
-      setMsg({ ok: false, text: e instanceof ApiError && e.message ? e.message : "Couldn’t use this machine." });
+      setMsg({ ok: false, text: e instanceof ApiError && e.message ? e.message : keep("hqCalls.local.switchFailed") });
     } finally {
       setBusy(null);
       load();
@@ -129,7 +138,7 @@ export function HqCallsLocal({
         }),
       );
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof ApiError && e.message ? e.message : "The test could not run." });
+      setMsg({ ok: false, text: e instanceof ApiError && e.message ? e.message : keep("hqCalls.testFailed") });
     } finally {
       setBusy(null);
     }
@@ -142,84 +151,76 @@ export function HqCallsLocal({
       data-testid="hq-calls-local"
       data-state={state}
     >
-      <h2 id="hq-calls-local-h">Speech on this machine</h2>
-      <p className={styles.hint}>
-        Free and offline after one download. Or keep using your own speech server or OpenAI below —
-        nothing changes for them.
-      </p>
+      <h2 id="hq-calls-local-h">{t("hqCalls.local.title")}</h2>
+      <p className={styles.hint}>{t("hqCalls.local.hint")}</p>
       {state === "not_set_up" ? (
         <div className={h.local}>
           <p className={h.localHead}>
-            <span className="nj-stamp">Not set up</span>
-            <b>Run this once on the machine BattleLab runs on</b>
+            <span className="nj-stamp">{t("hqCalls.local.notSetUp")}</span>
+            <b>{t("hqCalls.local.runOnce", { product: brand.name })}</b>
           </p>
-          <Command cmd={SETUP} label="Copy the setup command" testId="hq-calls-local-cmd" />
-          <p className={styles.hint}>
-            Downloads about 700 MB after you confirm. Checksums are verified; nothing starts until it's
-            done.
-          </p>
+          <Command cmd={SETUP} label={t("hqCalls.local.copySetup")} testId="hq-calls-local-cmd" />
+          <p className={styles.hint}>{t("hqCalls.local.download")}</p>
         </div>
       ) : state === "failed" ? (
         <div className={h.local}>
           <p className={h.localHead}>
-            <span className="nj-stamp is-down">Setup failed</span>
+            <span className="nj-stamp is-down">{t("hqCalls.local.setupFailed")}</span>
             <b data-testid="hq-calls-local-error">{st.last_error}</b>
           </p>
           <p className={styles.hint}>
-            Nothing was changed: your previous setup (if any) is still in use. Run the command again;
-            the details are in <span className={h.mono}>voice/setup.log</span>.
+            {rich(t("hqCalls.local.failedHint", protect({ log: SETUP_LOG })), [(x) => <span className={h.mono}>{x}</span>])}
           </p>
-          <Command cmd={SETUP} label="Copy the setup command" testId="hq-calls-local-cmd" />
+          <Command cmd={SETUP} label={t("hqCalls.local.copySetup")} testId="hq-calls-local-cmd" />
         </div>
       ) : state === "stopped" ? (
         <div className={h.local}>
           <p className={h.localHead}>
-            <span className="nj-stamp is-warn">Stopped</span>
-            <b>Installed, but the speech service isn't running</b>
+            <span className="nj-stamp is-warn">{t("hqCalls.local.stopped")}</span>
+            <b>{t("hqCalls.local.stoppedHead")}</b>
           </p>
           <Command
             cmd={st.systemd ? START_UNIT : SERVE}
-            label="Copy the start command"
+            label={t("hqCalls.local.copyStart")}
             testId="hq-calls-local-cmd"
           />
           {st.systemd ? (
             <p className={styles.hint}>
-              No user service manager on this machine? Run <span className={h.mono}>{SERVE}</span> in a
-              terminal instead.
+              {rich(t("hqCalls.local.noManager", protect({ command: SERVE })), [(x) => <span className={h.mono}>{x}</span>])}
             </p>
           ) : (
-            <p className={styles.hint}>This machine has no user service manager: keep that terminal open during calls.</p>
+            <p className={styles.hint}>{t("hqCalls.local.keepTerminal")}</p>
           )}
         </div>
       ) : (
         <div className={h.local}>
           <p className={h.localHead}>
-            <span className="nj-stamp is-ok">Running</span>
-            <b>Ready on this machine · 127.0.0.1 only</b>
+            <span className="nj-stamp is-ok">{t("hqCalls.local.running")}</span>
+            <b>{t("hqCalls.local.runningHead")}</b>
             {st.in_use ? (
               <span className="nj-stamp is-hud" data-testid="hq-calls-local-in-use">
-                In use
+                {t("hqCalls.local.inUse")}
               </span>
             ) : null}
           </p>
           <dl className={h.facts}>
             <div>
-              <dt>Hears with</dt>
-              <dd>faster-whisper{st.stt ? ` ${st.stt}` : ""}</dd>
+              <dt>{t("hqCalls.local.hears")}</dt>
+              <dd>{st.stt ? t("hqCalls.local.hearsModelSize", { size: st.stt }) : t("hqCalls.local.hearsModel")}</dd>
             </div>
             <div>
-              <dt>Speaks with</dt>
-              <dd>Kokoro v1.0</dd>
+              <dt>{t("hqCalls.local.speaks")}</dt>
+              <dd>{t("hqCalls.local.speaksModel")}</dd>
             </div>
             <div>
-              <dt>Voices</dt>
+              <dt>{t("hqCalls.local.voices")}</dt>
               <dd>
                 {st.voices.woman} · {st.voices.man}
               </dd>
             </div>
             <div>
-              <dt>Budget</dt>
-              <dd>{st.limits === "soft" ? "Soft limits" : "2 CPUs · 3 GB"}</dd>
+              <dt>{t("hqCalls.local.budget")}</dt>
+              <dd>{st.limits === "soft" ? t("hqCalls.local.softLimits") : t("hqCalls.local.hardLimits")}</dd>
             </div>
           </dl>
           <div className={styles.cardActions}>
@@ -230,7 +231,7 @@ export function HqCallsLocal({
               disabled={busy !== null}
               data-testid="hq-calls-local-use"
             >
-              {busy === "use" ? "Checking…" : "Use this machine"}
+              {busy === "use" ? t("hqCalls.local.checking") : t("hqCalls.local.use")}
             </button>
             {st.in_use ? (
               <button
@@ -240,24 +241,21 @@ export function HqCallsLocal({
                 disabled={busy !== null}
                 data-testid="hq-calls-local-test"
               >
-                {busy === "test" ? "Testing…" : "Test both"}
+                {busy === "test" ? t("hqCalls.testing") : t("hqCalls.testBoth")}
               </button>
             ) : null}
           </div>
-          <p className={styles.hint}>
-            Fills in both endpoints and the Woman/Man voices. The access key stays on the server; it's
-            never shown here.
-          </p>
+          <p className={styles.hint}>{t("hqCalls.local.useHint")}</p>
           {st.limits === "soft" ? (
             <p className={styles.hint} data-testid="hq-calls-local-soft">
-              Soft limits only: no memory or CPU cap without the user service.
+              {t("hqCalls.local.softHint")}
             </p>
           ) : null}
         </div>
       )}
       {st.last_error && state !== "failed" ? (
         <p className={styles.hint} data-testid="hq-calls-local-last-error">
-          The last setup failed ({st.last_error}); the working one above is still in use.
+          {t("hqCalls.local.lastFailed", { error: st.last_error })}
         </p>
       ) : null}
       {msg ? (
@@ -266,7 +264,7 @@ export function HqCallsLocal({
           role={msg.ok ? "status" : "alert"}
           data-testid="hq-calls-local-msg"
         >
-          {msg.text}
+          {said(t, msg.text)}
         </p>
       ) : null}
       {report ? <ConformanceReportView report={report} testId="hq-calls-local-report" /> : null}

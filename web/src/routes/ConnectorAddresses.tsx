@@ -14,6 +14,8 @@
 import { useState } from "react";
 
 import { ApiError, api } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { sendOffLine, type ConnectorInstance } from "../lib/connectors";
 
 import styles from "./ConnectorsSettings.module.css";
@@ -26,21 +28,19 @@ const LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?";
 /** The server's rule (`store.ADDRESS_RE`), for words before a round trip; the server decides. */
 const ADDRESS = new RegExp(`^${ATOM}(?:\\.${ATOM})*@${LABEL}(?:\\.${LABEL})+$`);
 
-function message(e: unknown, fallback: string): string {
+/** The fields' examples: data, the same in every language. */
+const SENDER_EXAMPLE = "hq@example.com";
+const ADDRESS_EXAMPLE = "name@example.com";
+
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
 /** The address as the server stores it (the domain lower-cased), or why it is not one. */
-function checkAddress(raw: string): { address: string } | { why: string } {
-  if (!raw) return { why: "Enter an address, like name@example.com." };
-  if (/\s/.test(raw))
-    return {
-      why: `“${raw}” has a space or a line break in it: write it as name@example.com.`,
-    };
-  if (/[<>"(),;]/.test(raw))
-    return {
-      why: `“${raw}” isn’t one plain address: write it as name@example.com, without a name, quotes or a list.`,
-    };
+function checkAddress(raw: string): { address: string } | { why: Said } {
+  if (!raw) return { why: keep("connectors.addresses.whyEmpty") };
+  if (/\s/.test(raw)) return { why: keep("connectors.addresses.whySpace", { raw }) };
+  if (/[<>"(),;]/.test(raw)) return { why: keep("connectors.addresses.whyNotPlain", { raw }) };
   const at = raw.lastIndexOf("@");
   const address =
     at < 0 ? raw : raw.slice(0, at + 1) + raw.slice(at + 1).toLowerCase();
@@ -50,7 +50,7 @@ function checkAddress(raw: string): { address: string } | { why: string } {
     address.length > 254 ||
     !ADDRESS.test(address)
   )
-    return { why: `“${raw}” isn’t an address, like name@example.com.` };
+    return { why: keep("connectors.addresses.whyInvalid", { raw }) };
   return { address };
 }
 
@@ -71,6 +71,7 @@ export function ConnectorAddresses({
   busy: boolean;
   onChanged: () => Promise<void>;
 }) {
+  const t = useT();
   const ready = inst.status === "ready";
   const bound = inst.recipients_bound ?? false;
   const savedKey = JSON.stringify(
@@ -92,11 +93,11 @@ export function ConnectorAddresses({
   }
   const [draft, setDraft] = useState("");
   const [draftLabel, setDraftLabel] = useState("");
-  const [why, setWhy] = useState<string | null>(null);
+  const [why, setWhy] = useState<Said | null>(null);
   const [working, setWorking] = useState<null | "from" | "save" | "send">(
     null,
   );
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [pendingSend, setPendingSend] = useState<boolean | null>(null);
   const ids = {
     from: `${inst.id}-from`,
@@ -119,11 +120,11 @@ export function ConnectorAddresses({
       return;
     }
     if (rows.some((r) => r.address === got.address)) {
-      setWhy(`${got.address} is already in the list.`);
+      setWhy(keep("connectors.addresses.whyDuplicate", { address: got.address }));
       return;
     }
     if (rows.length >= 20) {
-      setWhy("HQ may write to at most 20 addresses.");
+      setWhy(keep("connectors.addresses.whyMax"));
       return;
     }
     setRows([
@@ -141,7 +142,7 @@ export function ConnectorAddresses({
     try {
       await fn();
     } catch (e) {
-      setError(message(e, "That didn’t work."));
+      setError(message(e, keep("connectors.common.failed")));
     } finally {
       await onChanged();
       setWorking(null);
@@ -153,7 +154,8 @@ export function ConnectorAddresses({
       await api.updateConnector(inst.id, { sender: draftSender });
       // A new From address puts the connector out of test: test it again at once.
       const r = await api.testConnector(inst.id);
-      if (r.status === "failed") setError(r.detail || "The test didn’t pass.");
+      if (r.status === "failed")
+        setError(r.detail || keep("connectors.addresses.testFailed"));
     });
 
   const saveRows = () =>
@@ -171,7 +173,7 @@ export function ConnectorAddresses({
     setError(null);
     void api
       .setConnectorSend(inst.id, on)
-      .catch((err: unknown) => setError(message(err, "That didn’t work.")))
+      .catch((err: unknown) => setError(message(err, keep("connectors.common.failed"))))
       .then(onChanged)
       .finally(() => {
         setWorking(null);
@@ -188,7 +190,7 @@ export function ConnectorAddresses({
     <div className={styles.read} data-testid="connector-recipients">
       <div className={settings.aiField}>
         <label className={settings.aiFieldLabel} htmlFor={ids.from}>
-          From address
+          {t("connectors.addresses.from")}
         </label>
         <div className={settings.aiKeyRow}>
           <input
@@ -198,7 +200,7 @@ export function ConnectorAddresses({
             spellCheck={false}
             autoComplete="off"
             autoCapitalize="off"
-            placeholder="hq@example.com"
+            placeholder={SENDER_EXAMPLE}
             value={sender}
             onChange={(e) => setSender(e.target.value)}
           />
@@ -214,26 +216,20 @@ export function ConnectorAddresses({
             onClick={() => void saveSender()}
             data-testid="connector-sender-save"
           >
-            {working === "from" ? "Saving…" : "Save"}
+            {working === "from" ? t("connectors.common.saving") : t("connectors.addresses.save")}
           </button>
         </div>
         {senderDirty && senderCheck && "why" in senderCheck ? (
           <p className={settings.err} role="alert">
-            {senderCheck.why}
+            {said(t, senderCheck.why)}
           </p>
         ) : (
-          <p className={settings.hint}>
-            The sender every message shows. Changing it puts any message
-            waiting for your tap out of date.
-          </p>
+          <p className={settings.hint}>{t("connectors.addresses.fromHint")}</p>
         )}
       </div>
 
-      <h4 className={settings.subhead}>Addresses HQ may write to</h4>
-      <p className={settings.hint}>
-        Mail has nothing to look up, so you type each address. HQ can only
-        propose mail to these, and every message waits for your tap.
-      </p>
+      <h4 className={settings.subhead}>{t("connectors.addresses.title")}</h4>
+      <p className={settings.hint}>{t("connectors.addresses.hint")}</p>
       {offLine && (
         <p
           className={`${settings.callout} ${settings.calloutWarn}`}
@@ -249,12 +245,12 @@ export function ConnectorAddresses({
           role="alert"
           data-testid="connector-recipients-error"
         >
-          {error}
+          {said(t, error)}
         </p>
       )}
       {rows.length === 0 ? (
         <p className={settings.hint} data-testid="connector-recipients-empty">
-          No addresses yet. Add one below.
+          {t("connectors.addresses.empty")}
         </p>
       ) : (
         <ul className={styles.recipients}>
@@ -269,9 +265,9 @@ export function ConnectorAddresses({
                 <b>{r.label || r.address}</b>
                 <span className={styles.meta}>
                   {r.label ? ` · ${r.address}` : ""}
-                  {!r.saved ? " · not saved yet" : ""}
+                  {!r.saved ? ` · ${t("connectors.addresses.notSaved")}` : ""}
                   {r.saved && !bound && inst.recipients_chosen_for
-                    ? ` · chosen for ${inst.recipients_chosen_for}`
+                    ? ` · ${t("connectors.common.chosenFor", { who: inst.recipients_chosen_for })}`
                     : ""}
                 </span>
               </span>
@@ -279,12 +275,12 @@ export function ConnectorAddresses({
                 type="button"
                 className={settings.secBtnGhost}
                 disabled={!idle}
-                aria-label={`Remove ${r.address}`}
+                aria-label={t("connectors.addresses.removeAria", { address: r.address })}
                 onClick={() =>
                   setRows(rows.filter((x) => x.address !== r.address))
                 }
               >
-                Remove
+                {t("connectors.common.remove")}
               </button>
             </li>
           ))}
@@ -293,7 +289,7 @@ export function ConnectorAddresses({
 
       <div className={settings.aiField}>
         <label className={settings.aiFieldLabel} htmlFor={ids.add}>
-          Add an address
+          {t("connectors.addresses.addLabel")}
         </label>
         <div className={settings.aiKeyRow}>
           <input
@@ -303,7 +299,7 @@ export function ConnectorAddresses({
             spellCheck={false}
             autoComplete="off"
             autoCapitalize="off"
-            placeholder="name@example.com"
+            placeholder={ADDRESS_EXAMPLE}
             value={draft}
             aria-invalid={why ? true : undefined}
             onChange={(e) => {
@@ -320,9 +316,9 @@ export function ConnectorAddresses({
           <input
             id={ids.label}
             className={settings.aiInput}
-            aria-label="Name for this address (optional)"
+            aria-label={t("connectors.addresses.nameAria")}
             autoComplete="off"
-            placeholder="Name (optional)"
+            placeholder={t("connectors.addresses.namePlaceholder")}
             maxLength={100}
             value={draftLabel}
             onChange={(e) => setDraftLabel(e.target.value)}
@@ -333,7 +329,7 @@ export function ConnectorAddresses({
             disabled={!idle || !draft.trim()}
             onClick={add}
           >
-            Add
+            {t("connectors.common.add")}
           </button>
         </div>
         {why && (
@@ -342,7 +338,7 @@ export function ConnectorAddresses({
             role="alert"
             data-testid="connector-address-invalid"
           >
-            {why}
+            {said(t, why)}
           </p>
         )}
       </div>
@@ -353,7 +349,7 @@ export function ConnectorAddresses({
           disabled={!canSave}
           onClick={() => void saveRows()}
         >
-          {working === "save" ? "Saving…" : "Save addresses"}
+          {working === "save" ? t("connectors.common.saving") : t("connectors.addresses.saveAll")}
         </button>
       </div>
 
@@ -364,12 +360,10 @@ export function ConnectorAddresses({
           disabled={!idle || (!canSend && !inst.send)}
           onChange={(e) => toggleSend(e.target.checked)}
         />
-        <span>Let HQ propose mail</span>
+        <span>{t("connectors.addresses.toggle")}</span>
       </label>
       <p className={canSend ? settings.callout : settings.hint}>
-        {canSend
-          ? "HQ never sends a proposed message on its own: each one waits for your tap on its card in HQ, goes only to the addresses above, and mail can’t be taken back once it’s sent. Notifications (below) are the only thing sent without a tap, and only to the one address you switch on."
-          : "Set a From address and save at least one address after a passing test to switch this on."}
+        {canSend ? t("connectors.addresses.on") : t("connectors.addresses.off")}
       </p>
     </div>
   );

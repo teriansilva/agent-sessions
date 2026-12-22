@@ -16,12 +16,16 @@
  *  front instead of letting the save be refused. */
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useBrand } from "../app/brand";
 import { ApiError, api } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import {
   failedNow,
   readsLabel,
   statusLine,
-  testFailure,
+  testFailureSaid,
   type ConnectorCatalog,
   type ConnectorInstance,
   type ConnectorManifest,
@@ -38,15 +42,23 @@ import settings from "./Settings.module.css";
  *  this many (`connectors/adapters/forgejo.py` `SEARCH_LIMIT`). A full page means "at least". */
 const REPO_PAGE = 20;
 
-function message(e: unknown, fallback: string): string {
+/** The publisher a bundled connector names: the team that ships it, data rather than this
+ *  instance's (possibly renamed) product name. */
+const BATTLELAB_PUBLISHER = "BattleLab";
+
+/** The address field's example, per transport: data, the same in every language. */
+const ORIGIN_EXAMPLE = { smtp: "smtps://mail.example.com", forge: "https://git.example.com" };
+
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
 export function ConnectorsSettings() {
+  const t = useT();
   const [data, setData] = useState<ConnectorCatalog | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
-  const [addError, setAddError] = useState<string | null>(null);
+  const [addError, setAddError] = useState<Said | null>(null);
   /** The card just added, whose address field takes focus once it renders. */
   const [fresh, setFresh] = useState<string | null>(null);
 
@@ -66,7 +78,7 @@ export function ConnectorsSettings() {
       })
       .catch((e: unknown) => {
         if (seq === latestRead.current)
-          setLoadError(message(e, "Couldn’t load your connectors."));
+          setLoadError(message(e, keep("connectors.page.loadFailed")));
       });
   }, []);
   useEffect(() => {
@@ -80,7 +92,7 @@ export function ConnectorsSettings() {
       const inst = await api.addConnector(m.id);
       setFresh(inst.id);
     } catch (e) {
-      setAddError(message(e, `Couldn’t add ${m.label}.`));
+      setAddError(message(e, keep("connectors.page.addFailed", { label: m.label })));
     } finally {
       setAdding(null);
       await reload();
@@ -95,19 +107,13 @@ export function ConnectorsSettings() {
       aria-labelledby="connectors-h"
       data-testid="connectors-settings"
     >
-      <h2 id="connectors-h">HQ connectors</h2>
+      <h2 id="connectors-h">{t("connectors.page.title")}</h2>
       <p className={settings.hint}>
-        Connectors let HQ read from your other services: ask it about an issue,
-        a pull request, a commit’s checks or a file in your cloud, and it looks
-        them up. Those connectors <b>only read</b>. A messenger connector can
-        let HQ <b>propose</b> a message to a recipient you allowed, sent only
-        when you tap it. You sign in with your own accounts, so HQ sees what
-        those accounts can see. A messenger can also carry your notifications to
-        one destination of your own.
+        {rich(t("connectors.page.intro"), [(s) => <b>{s}</b>, (s) => <b>{s}</b>])}
       </p>
       {loadError && (
         <p className={settings.err} role="alert">
-          {loadError}
+          {said(t, loadError)}
         </p>
       )}
 
@@ -121,10 +127,10 @@ export function ConnectorsSettings() {
         />
       )}
 
-      <h3 className={settings.subhead}>Your connectors</h3>
+      <h3 className={settings.subhead}>{t("connectors.page.yours")}</h3>
       {data && instances.length === 0 && (
         <p className={settings.hint} data-testid="connectors-empty">
-          No connectors yet, so HQ can’t read from any service. Add one below.
+          {t("connectors.page.empty")}
         </p>
       )}
       {instances.length > 0 && (
@@ -142,10 +148,10 @@ export function ConnectorsSettings() {
         </ul>
       )}
 
-      <h3 className={settings.subhead}>Add a connector</h3>
+      <h3 className={settings.subhead}>{t("connectors.page.add")}</h3>
       {addError && (
         <p className={settings.err} role="alert">
-          {addError}
+          {said(t, addError)}
         </p>
       )}
       <ul className={styles.catalog} data-testid="connectors-catalog">
@@ -154,10 +160,14 @@ export function ConnectorsSettings() {
             <div className={styles.entryText}>
               <b className={styles.name}>{m.label}</b>
               <span className={styles.meta}>
-                by {m.publisher === "battlelab" ? "BattleLab" : m.publisher} ·{" "}
                 {m.capabilities.read.length
-                  ? `reads ${readsLabel(m.capabilities.read)}`
-                  : "proposes messages you approve"}
+                  ? t("connectors.catalog.byReads", {
+                      publisher: m.publisher === "battlelab" ? BATTLELAB_PUBLISHER : m.publisher,
+                      reads: readsLabel(m.capabilities.read),
+                    })
+                  : t("connectors.catalog.byProposes", {
+                      publisher: m.publisher === "battlelab" ? BATTLELAB_PUBLISHER : m.publisher,
+                    })}
               </span>
             </div>
             <button
@@ -166,7 +176,9 @@ export function ConnectorsSettings() {
               disabled={adding !== null}
               onClick={() => void add(m)}
             >
-              {adding === m.id ? "Adding…" : `Add ${m.label}`}
+              {adding === m.id
+                ? t("connectors.catalog.adding")
+                : t("connectors.catalog.addOne", { label: m.label })}
             </button>
           </li>
         ))}
@@ -176,6 +188,23 @@ export function ConnectorsSettings() {
 }
 
 type Busy = null | "save" | "test" | "read" | "remove";
+
+/** What a passing test found: who it signed in as (or that the token was taken) and how many
+ *  items (a storage connector) or repositories it sees. */
+function testedLine(
+  t: (id: string, values?: Record<string, unknown>) => string,
+  login: boolean,
+  storage: boolean,
+  values: Record<string, unknown>,
+): string {
+  if (login)
+    return storage
+      ? t("connectors.card.testedLoginFiles", values)
+      : t("connectors.card.testedLoginRepos", values);
+  return storage
+    ? t("connectors.card.testedTokenFiles", values)
+    : t("connectors.card.testedTokenRepos", values);
+}
 
 /** One connector's card: its address, token, test and switches. Exported for the setup wizard's
  *  Connect HQ step (#1880), which shows this very card inline rather than a second form; there
@@ -195,11 +224,12 @@ export function ConnectorCard({
   onChanged: () => Promise<void>;
   onClose?: () => void;
 }) {
+  const t = useT();
+  const product = useBrand().name;
   const label = manifest?.label ?? inst.manifest_id;
   const fixed = !!manifest?.fixed_origin;
   /** A `basic` connector (#1829) signs in with an account name and an app password. */
   const basic = manifest?.auth.kind === "basic";
-  const secretName = basic ? "app password" : "token";
   const [account, setAccount] = useState(inst.account ?? "");
   const [baseAccount, setBaseAccount] = useState(inst.account ?? "");
   if ((inst.account ?? "") !== baseAccount) {
@@ -219,14 +249,14 @@ export function ConnectorCard({
   const tokenRef = useRef("");
   const [editingToken, setEditingToken] = useState(!inst.token_set);
   const [busy, setBusy] = useState<Busy>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   /** A failed test's own words, for the generation it tested. The stored `last_test` keeps only a
    *  code; the reply's `detail` names the host and status, so it is shown while still current. */
   const [failure, setFailure] = useState<{
     generation: number;
-    text: string;
+    text: Said;
   } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Said | null>(null);
   /** The last passing test's warning (a token wider than reading needs), for its generation. */
   const [warning, setWarning] = useState<{
     generation: number;
@@ -276,7 +306,7 @@ export function ConnectorCard({
     try {
       await fn();
     } catch (e) {
-      setError(message(e, "That didn’t work."));
+      setError(message(e, keep("connectors.common.failed")));
     } finally {
       // Busy until the refresh has landed: the controls stay locked while the page still shows
       // the state from before this action.
@@ -290,7 +320,7 @@ export function ConnectorCard({
     if (r.status === "failed")
       setFailure({
         generation: r.generation,
-        text: testFailure(r.code, r.detail),
+        text: testFailureSaid(r.code, r.detail),
       });
     else setFailure(null);
     setWarning(
@@ -299,9 +329,7 @@ export function ConnectorCard({
         : null,
     );
     if (r.status === "stale")
-      setNotice(
-        "The connector changed while it was being tested. Test it again.",
-      );
+      setNotice(keep("connectors.card.stale"));
   };
 
   const saveAndTest = () =>
@@ -323,9 +351,9 @@ export function ConnectorCard({
   const shown = statusLine(inst, manifest?.category);
   const failedText =
     failure && failure.generation === inst.generation
-      ? failure.text
+      ? said(t, failure.text)
       : failedNow(inst)
-        ? testFailure(inst.last_test?.code)
+        ? said(t, testFailureSaid(inst.last_test?.code))
         : null;
   const ready = inst.status === "ready";
   const repos = inst.tested
@@ -359,25 +387,24 @@ export function ConnectorCard({
 
       {error && (
         <p className={settings.err} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
       {notice && (
         <p className={settings.hint} role="status">
-          {notice}
+          {said(t, notice)}
         </p>
       )}
 
       {inst.status === "unavailable" ? (
         <p className={settings.hint}>
-          This BattleLab no longer ships the {label} connector, so HQ can’t read
-          through it. Remove it; its token is deleted with it.
+          {t("connectors.card.unavailable", { product, label })}
         </p>
       ) : (
         <>
           <div className={settings.aiField}>
             <label className={settings.aiFieldLabel} htmlFor={ids.origin}>
-              Address
+              {t("connectors.card.address")}
             </label>
             <input
               id={ids.origin}
@@ -388,9 +415,7 @@ export function ConnectorCard({
               spellCheck={false}
               autoComplete="off"
               placeholder={
-                manifest?.adapter === "smtp"
-                  ? "smtps://mail.example.com"
-                  : "https://git.example.com"
+                manifest?.adapter === "smtp" ? ORIGIN_EXAMPLE.smtp : ORIGIN_EXAMPLE.forge
               }
               value={fixed ? (manifest?.fixed_origin ?? "") : origin}
               disabled={fixed}
@@ -401,7 +426,7 @@ export function ConnectorCard({
           {basic && (
             <div className={settings.aiField}>
               <label className={settings.aiFieldLabel} htmlFor={ids.account}>
-                Account
+                {t("connectors.card.account")}
               </label>
               <input
                 id={ids.account}
@@ -409,7 +434,7 @@ export function ConnectorCard({
                 spellCheck={false}
                 autoComplete="off"
                 autoCapitalize="off"
-                placeholder="the name you sign in with"
+                placeholder={t("connectors.card.accountPlaceholder")}
                 value={account}
                 onChange={(e) => setAccount(e.target.value)}
               />
@@ -421,9 +446,9 @@ export function ConnectorCard({
               className={settings.aiFieldLabel}
               {...(editingToken ? { htmlFor: ids.token } : {})}
             >
-              {basic ? "App password" : "Access token"}
+              {basic ? t("connectors.card.appPassword") : t("connectors.card.accessToken")}
               {inst.token_set && (
-                <span className={settings.aiKeyBadge}>saved</span>
+                <span className={settings.aiKeyBadge}>{t("connectors.card.saved")}</span>
               )}
             </label>
             <div className={settings.aiKeyRow}>
@@ -448,18 +473,23 @@ export function ConnectorCard({
                   className={settings.secBtnGhost}
                   onClick={() => setEditingToken(true)}
                 >
-                  Replace {secretName}
+                  {basic ? t("connectors.card.replacePassword") : t("connectors.card.replaceToken")}
                 </button>
               )}
             </div>
             {editingToken && (
               <p className={settings.hint}>
-                {manifest?.setup ??
-                  "Create a read-only token for your account."}
+                {manifest?.setup ?? t("connectors.card.setupFallback")}
                 {manifest && manifest.auth.scopes.length > 0 && (
                   <>
                     {" "}
-                    Scopes: <code>{manifest.auth.scopes.join(", ")}</code>.
+                    {rich(
+                      t(
+                        "connectors.card.scopes",
+                        protect({ scopes: manifest.auth.scopes.join(", ") }),
+                      ),
+                      [(s) => <code>{s}</code>],
+                    )}
                   </>
                 )}
               </p>
@@ -470,8 +500,10 @@ export function ConnectorCard({
                 role="note"
               >
                 {accountDirty && !originDirty
-                  ? `A new account needs the app password again. The saved one is only ever sent for ${inst.account}.`
-                  : `A new address needs the ${secretName} again. The saved one is only ever sent to ${inst.origin}.`}
+                  ? t("connectors.card.accountAgain", { account: inst.account })
+                  : basic
+                    ? t("connectors.card.addressAgainPassword", { origin: inst.origin })
+                    : t("connectors.card.addressAgainToken", { origin: inst.origin })}
               </p>
             )}
           </div>
@@ -485,10 +517,10 @@ export function ConnectorCard({
                 onClick={() => void saveAndTest()}
               >
                 {busy === "save"
-                  ? "Saving…"
+                  ? t("connectors.common.saving")
                   : busy === "test"
-                    ? "Testing…"
-                    : "Save and test"}
+                    ? t("connectors.card.testing")
+                    : t("connectors.card.saveAndTest")}
               </button>
             ) : (
               <button
@@ -497,7 +529,11 @@ export function ConnectorCard({
                 disabled={!canTest}
                 onClick={() => void run("test", test)}
               >
-                {busy === "test" ? "Testing…" : ready ? "Test again" : "Test"}
+                {busy === "test"
+                  ? t("connectors.card.testing")
+                  : ready
+                    ? t("connectors.card.testAgain")
+                    : t("connectors.card.test")}
               </button>
             )}
           </div>
@@ -523,22 +559,23 @@ export function ConnectorCard({
 
           {ready && inst.tested && manifest?.category === "messenger" && (
             <p className={settings.ok} data-testid="connector-tested">
-              Signed in as <b>{inst.tested.login}</b>
+              {rich(
+                t("connectors.card.signedIn", protect({ login: inst.tested.login })),
+                [(s) => <b>{s}</b>],
+              )}
             </p>
           )}
           {ready && inst.tested && manifest?.category !== "messenger" && (
             <p className={settings.ok} data-testid="connector-tested">
-              {inst.tested.login ? (
-                <>
-                  Signed in as <b>{inst.tested.login}</b>
-                </>
-              ) : (
-                "Token accepted"
-              )}{" "}
-              · {repos}{" "}
-              {manifest?.category === "storage"
-                ? `${inst.tested.repos === 1 ? "item" : "items"} in your files`
-                : `${inst.tested.repos === 1 ? "repository" : "repositories"} visible`}
+              {rich(
+                testedLine(
+                  t,
+                  !!inst.tested.login,
+                  manifest?.category === "storage",
+                  protect({ login: inst.tested.login, repos, count: inst.tested.repos }),
+                ),
+                [(s) => <b>{s}</b>],
+              )}
             </p>
           )}
 
@@ -559,7 +596,7 @@ export function ConnectorCard({
               key={`${inst.id}:${inst.generation}:${inst.notify.enabled}:${inst.notify.audience ?? "private"}:${(inst.notify.only ?? []).map((e) => `${e.kind}-${e.id}-${e.gone ? "g" : e.unknown ? "u" : ""}`).join(",")}`}
               inst={inst}
               adapter={manifest?.adapter ?? ""}
-              connector={manifest?.label ?? "the service"}
+              connector={manifest?.label ?? t("connectors.card.theService")}
               busy={busy !== null}
               onChanged={onChanged}
             />
@@ -589,12 +626,10 @@ export function ConnectorCard({
                     }).finally(() => setPendingRead(null));
                   }}
                 />
-                <span>Let HQ read through this connector</span>
+                <span>{t("connectors.card.readToggle")}</span>
               </label>
               {!ready && (
-                <p className={settings.hint}>
-                  HQ can’t read through it until a test passes.
-                </p>
+                <p className={settings.hint}>{t("connectors.card.readNeedsTest")}</p>
               )}
               {ready && disclosure && (
                 <p
@@ -614,11 +649,9 @@ export function ConnectorCard({
           <div
             className={settings.confirmRow}
             role="group"
-            aria-label={`Confirm removing ${label}`}
+            aria-label={t("connectors.card.confirmRemoveAria", { label })}
           >
-            <span className={settings.confirmText}>
-              Remove this connector? Its token is deleted.
-            </span>
+            <span className={settings.confirmText}>{t("connectors.card.confirmRemove")}</span>
             <button
               type="button"
               className={settings.danger}
@@ -629,14 +662,16 @@ export function ConnectorCard({
                 })
               }
             >
-              {busy === "remove" ? "Removing…" : "Remove connector"}
+              {busy === "remove"
+                ? t("connectors.card.removing")
+                : t("connectors.card.removeConnector")}
             </button>
             <button
               type="button"
               className={settings.secBtnGhost}
               onClick={() => setConfirmRemove(false)}
             >
-              Keep it
+              {t("connectors.card.keep")}
             </button>
           </div>
         ) : (
@@ -647,7 +682,7 @@ export function ConnectorCard({
                 className={settings.secBtnGhost}
                 onClick={onClose}
               >
-                Close
+                {t("connectors.card.close")}
               </button>
             )}
             <button
@@ -656,7 +691,7 @@ export function ConnectorCard({
               disabled={busy !== null}
               onClick={() => setConfirmRemove(true)}
             >
-              Remove
+              {t("connectors.common.remove")}
             </button>
           </>
         )}

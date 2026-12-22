@@ -10,6 +10,9 @@ import {
   type ProviderSignin,
   type ProvidersOverview,
 } from "../../lib/api";
+import { useBrand } from "../../app/brand";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import button from "../ui/actionButton.module.css";
 import p from "../plugins/PluginSetup.module.css";
 import acc from "./AgentAccounts.module.css";
@@ -32,6 +35,8 @@ type Panel =
   | { kind: "remove"; provider: ConnectedProvider; credential: ProviderCredential };
 
 export function AgentProviders({ engine, label }: { engine: string; label: string }) {
+  const t = useT();
+  const product = useBrand().name;
   const [data, setData] = useState<ProvidersOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -89,7 +94,7 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
   return (
     <div className={p.stack} data-testid="agent-providers">
       <div className={s.head}>
-        <h2 id="agent-providers-h">Providers</h2>
+        <h2 id="agent-providers-h">{t("agents.providers.title")}</h2>
         {data && panel?.kind !== "connect" && (
           <button
             type="button"
@@ -97,15 +102,11 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
             disabled={busy}
             onClick={() => setPanel({ kind: "connect" })}
           >
-            Connect a provider
+            {t("agents.providers.connectOne")}
           </button>
         )}
       </div>
-      <p className={acc.lede}>
-        {label}&apos;s free models work without a provider. Connect one to use your own models and
-        plans. Terminal and API sessions of {label} both use these. Keys go to {label}&apos;s own
-        store; BattleLab does not keep, log or show them.
-      </p>
+      <p className={acc.lede}>{t("agents.providers.lede", { label, product })}</p>
       {error && (
         <p className={`${p.note} ${p.error}`} role="alert">
           {error}
@@ -113,13 +114,13 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
       )}
       {loading && !data && (
         <p className={acc.meta} role="status">
-          Reading {label}&apos;s providers — this starts its local service and takes a few seconds…
+          {t("agents.providers.reading", { label })}
         </p>
       )}
       {!loading && !data && error && (
         <div className={p.row}>
           <button type="button" className={button.ghost} onClick={load}>
-            Try again
+            {t("agents.providers.tryAgain")}
           </button>
         </div>
       )}
@@ -143,17 +144,20 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
       {data && panel?.kind === "remove" && (
         <div className={acc.card} data-testid="provider-remove">
           <span className={acc.name}>
-            Remove the {panel.provider.name} key “{panel.credential.label ?? "unnamed"}”?
+            {t("agents.providers.remove.title", {
+              provider: panel.provider.name,
+              key: panel.credential.label ?? t("agents.providers.unnamed"),
+            })}
           </span>
           <p className={acc.meta}>
-            {label} deletes it from its store.
+            {t("agents.providers.remove.body", { label })}
             {panel.credential.active && panel.provider.credentials.length > 1
-              ? " Another of its keys becomes the active one."
+              ? ` ${t("agents.providers.remove.another")}`
               : ""}
           </p>
           <div className={acc.actions}>
             <button type="button" className={button.ghost} disabled={busy} onClick={() => setPanel(null)}>
-              Keep it
+              {t("agents.providers.remove.keep")}
             </button>
             <button
               type="button"
@@ -161,26 +165,28 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
               disabled={busy}
               onClick={() => void write(() => api.agentProviderRemove(engine, panel.credential.id))}
             >
-              Remove key
+              {t("agents.providers.remove.confirm")}
             </button>
           </div>
         </div>
       )}
       {data && data.providers.length === 0 && panel?.kind !== "connect" && (
         <p className={p.note} data-testid="providers-empty">
-          No provider connected. New sessions use {label}&apos;s free models. Connect Anthropic,
-          OpenRouter, GitHub Copilot or another provider to use your own.
+          {t("agents.providers.empty", { label })}
         </p>
       )}
       {data && data.providers.length > 0 && (
-        <ul className={acc.list} aria-label={`${label} providers`}>
+        <ul className={acc.list} aria-label={t("agents.providers.list", { label })}>
           {data.providers.map((prov) => (
             <li key={prov.id} className={acc.row} data-testid={`provider-${prov.id}`}>
               <div className={acc.who}>
                 <span className={acc.name}>
                   {prov.name}{" "}
                   <span className={s.chip}>
-                    {prov.credentials.length} {prov.credentials.length === 1 ? "key" : "keys"}
+                    {t("agents.providers.keys", {
+                      count: prov.credentials.length,
+                      n: String(prov.credentials.length),
+                    })}
                   </span>
                 </span>
               </div>
@@ -191,18 +197,22 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
                   disabled={busy}
                   onClick={() => setPanel({ kind: "connect", integration: prov.id })}
                 >
-                  Add another
+                  {t("agents.providers.addAnother")}
                 </button>
               </div>
-              <ul className={s.creds} aria-label={`${prov.name} keys`}>
+              <ul className={s.creds} aria-label={t("agents.providers.keysList", { provider: prov.name })}>
                 {prov.credentials.map((c) => (
                   <li key={c.id} className={s.cred}>
                     <span className={c.active ? s.bullet : s.bulletOff} aria-hidden="true" />
                     <span className={s.credName}>
-                      <span>{c.label ?? "unnamed"}</span>
+                      <span>{c.label ?? t("agents.providers.unnamed")}</span>
                       <span className={acc.meta}>
-                        {c.active ? "Active" : "Not active"}
-                        {c.method === "oauth" ? " · signed in" : c.method === "key" ? " · API key" : ""}
+                        {c.active ? t("agents.providers.active") : t("agents.providers.notActive")}
+                        {c.method === "oauth"
+                          ? ` · ${t("agents.providers.signedIn")}`
+                          : c.method === "key"
+                            ? ` · ${t("agents.providers.apiKey")}`
+                            : ""}
                       </span>
                     </span>
                     <span className={acc.actions}>
@@ -213,17 +223,20 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
                           disabled={busy}
                           onClick={() => void write(() => api.agentProviderActivate(engine, c.id))}
                         >
-                          Make active
+                          {t("agents.providers.makeActive")}
                         </button>
                       )}
                       <button
                         type="button"
                         className={button.ghost}
                         disabled={busy}
-                        aria-label={`Remove ${prov.name} key ${c.label ?? "unnamed"}`}
+                        aria-label={t("agents.providers.removeLabel", {
+                          provider: prov.name,
+                          key: c.label ?? t("agents.providers.unnamed"),
+                        })}
                         onClick={() => setPanel({ kind: "remove", provider: prov, credential: c })}
                       >
-                        Remove
+                        {t("agents.common.remove")}
                       </button>
                     </span>
                   </li>
@@ -257,6 +270,8 @@ function DefaultModel({
   busy: boolean;
   onSave: (model: string) => void;
 }) {
+  const t = useT();
+  const product = useBrand().name;
   const [filter, setFilter] = useState("");
   const [draft, setDraft] = useState(data.default_model ?? "");
   const models = data.models;
@@ -274,13 +289,12 @@ function DefaultModel({
   return (
     <section className={p.stack} aria-labelledby="agent-providers-model-h" data-testid="provider-default-model">
       <h3 id="agent-providers-model-h" className={acc.name}>
-        Default model
+        {t("agents.providers.model.title")}
       </h3>
       {!data.default_model_editable ? (
         <p className={p.note}>
-          {label}&apos;s configuration file has comments or there are two of them, so BattleLab
-          leaves it alone. Set <code>model</code> there yourself.
-          {data.default_model ? ` It is set to ${data.default_model}.` : ""}
+          {rich(t("agents.providers.model.notEditable", protect({ label, product })), [(x) => <code>{x}</code>])}
+          {data.default_model ? ` ${t("agents.providers.model.setTo", { model: data.default_model })}` : ""}
         </p>
       ) : (
         <form
@@ -292,16 +306,16 @@ function DefaultModel({
         >
           <div className={p.row}>
             <label className={p.field}>
-              <span>Search models</span>
+              <span>{t("agents.providers.model.search")}</span>
               <input
                 className={p.input}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
-                placeholder="claude, gpt, free…"
+                placeholder={t("agents.providers.model.searchPlaceholder")}
               />
             </label>
             <label className={p.field}>
-              <span>New sessions use</span>
+              <span>{t("agents.providers.model.newSessions")}</span>
               <select
                 className={p.input}
                 value={known ? draft : ""}
@@ -309,14 +323,14 @@ function DefaultModel({
                 data-testid="provider-model-select"
               >
                 <option value="" disabled>
-                  {data.default_model ? data.default_model : `Not set — ${label} picks a free model`}
+                  {data.default_model ? data.default_model : t("agents.providers.model.notSet", { label })}
                 </option>
                 {groups.map(([provider, models]) => (
                   <optgroup key={provider} label={provider}>
                     {models.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.name}
-                        {m.free ? " (free)" : ""} — {m.id}
+                        {m.free ? ` ${t("agents.providers.model.free")}` : ""} — {m.id}
                       </option>
                     ))}
                   </optgroup>
@@ -330,12 +344,9 @@ function DefaultModel({
               className={button.primary}
               disabled={busy || !known || draft === data.default_model}
             >
-              Save default model
+              {t("agents.providers.model.save")}
             </button>
-            <span className={acc.meta}>
-              From the connected providers, plus {label}&apos;s free models. A session started with
-              a model picked keeps its own.
-            </span>
+            <span className={acc.meta}>{t("agents.providers.model.from", { label })}</span>
           </div>
         </form>
       )}
@@ -422,6 +433,8 @@ function ConnectPanel({
   onSignedIn: () => void;
   onCancel: () => void;
 }) {
+  const t = useT();
+  const product = useBrand().name;
   const [filter, setFilter] = useState("");
   const [chosen, setChosen] = useState<string | null>(initial ?? null);
   const [loaded, setLoaded] = useState<{ id: string; value: ProviderIntegration } | null>(null);
@@ -519,7 +532,9 @@ function ConnectPanel({
 
   return (
     <div className={acc.card} data-testid="provider-connect">
-      <span className={acc.name}>{detail ? `Connect ${detail.name}` : "Connect a provider"}</span>
+      <span className={acc.name}>
+        {detail ? t("agents.providers.connect.title", { provider: detail.name }) : t("agents.providers.connectOne")}
+      </span>
       {error && (
         <p className={`${p.note} ${p.error}`} role="alert">
           {error}
@@ -528,16 +543,16 @@ function ConnectPanel({
       {!chosen && (
         <>
           <label className={p.field}>
-            <span>Search providers</span>
+            <span>{t("agents.providers.connect.search")}</span>
             <input
               className={p.input}
               value={filter}
               autoFocus
               onChange={(e) => setFilter(e.target.value)}
-              placeholder="anthropic, openrouter, copilot…"
+              placeholder={t("agents.providers.connect.searchPlaceholder")}
             />
           </label>
-          <ul className={s.picker} aria-label="Providers">
+          <ul className={s.picker} aria-label={t("agents.providers.title")}>
             {shown.list.map((i) => (
               <li key={i.id}>
                 <button type="button" className={s.pick} onClick={() => setChosen(i.id)}>
@@ -548,24 +563,22 @@ function ConnectPanel({
             ))}
           </ul>
           {shown.more > 0 && (
-            <p className={acc.meta}>{shown.more} more — type to narrow the list.</p>
+            <p className={acc.meta}>{t("agents.providers.connect.more", { n: String(shown.more) })}</p>
           )}
-          <p className={acc.meta}>
-            The list and each provider&apos;s form come from the installed {label}.
-          </p>
+          <p className={acc.meta}>{t("agents.providers.connect.source", { label })}</p>
         </>
       )}
       {chosen && !detail && !error && (
         <p className={acc.meta} role="status">
-          Reading how {label} connects to it…
+          {t("agents.providers.connect.reading", { label })}
         </p>
       )}
       {detail && detail.methods.length === 0 && (
-        <p className={p.note}>BattleLab can&apos;t connect {detail.name} for you.</p>
+        <p className={p.note}>{t("agents.providers.connect.cannot", { product, provider: detail.name })}</p>
       )}
       {detail && detail.methods.length > 1 && (
         <fieldset className={acc.pick}>
-          <legend>How to connect</legend>
+          <legend>{t("agents.providers.connect.how")}</legend>
           {detail.methods.map((m, i) => (
             <label key={m.type === "oauth" ? m.id : "key"} className={p.check}>
               <input
@@ -577,7 +590,7 @@ function ConnectPanel({
                   setAnswers({});
                 }}
               />
-              <span>{m.type === "oauth" ? m.label : (m.label ?? "API key")}</span>
+              <span>{m.type === "oauth" ? m.label : (m.label ?? t("agents.providers.apiKeyLabel"))}</span>
             </label>
           ))}
         </fieldset>
@@ -586,20 +599,20 @@ function ConnectPanel({
         <form className={p.stack} onSubmit={method.type === "key" ? connectKey : startSignin}>
           <Fields fields={method.fields} answers={answers} onChange={setAnswers} />
           <label className={p.field}>
-            <span>Label (optional)</span>
+            <span>{t("agents.providers.connect.label")}</span>
             <input
               className={p.input}
               value={keyLabel}
               maxLength={80}
               onChange={(e) => setKeyLabel(e.target.value)}
-              placeholder="work, personal…"
+              placeholder={t("agents.providers.connect.labelPlaceholder")}
             />
           </label>
           {method.type === "key" && (
             <>
               <div className={p.row}>
                 <label className={p.field}>
-                  <span>API key</span>
+                  <span>{t("agents.providers.apiKeyLabel")}</span>
                   <input
                     className={p.input}
                     type={showKey ? "text" : "password"}
@@ -610,13 +623,10 @@ function ConnectPanel({
                   />
                 </label>
                 <button type="button" className={button.ghost} onClick={() => setShowKey((v) => !v)}>
-                  {showKey ? "Hide" : "Show"}
+                  {showKey ? t("agents.providers.connect.hide") : t("agents.providers.connect.show")}
                 </button>
               </div>
-              <p className={acc.meta}>
-                Handed to {label} only. {label} saves a key without checking it with the provider; a
-                wrong key shows up as an error in the first session that uses it.
-              </p>
+              <p className={acc.meta}>{t("agents.providers.connect.keyNote", { label })}</p>
             </>
           )}
           <div className={acc.actions}>
@@ -629,14 +639,14 @@ function ConnectPanel({
                 setError("");
               }}
             >
-              {initial || !chosen ? "Cancel" : "Back"}
+              {initial || !chosen ? t("agents.providers.cancel") : t("agents.providers.back")}
             </button>
             <button
               type="submit"
               className={button.primary}
               disabled={busy || missing(method.fields, answers) || (method.type === "key" && !key.trim())}
             >
-              {method.type === "key" ? "Connect" : "Start sign-in"}
+              {method.type === "key" ? t("agents.providers.connect.connect") : t("agents.providers.connect.startSignin")}
             </button>
           </div>
         </form>
@@ -652,11 +662,11 @@ function ConnectPanel({
                 setError("");
               }}
             >
-              Back
+              {t("agents.providers.back")}
             </button>
           )}
           <button type="button" className={button.ghost} onClick={onCancel}>
-            Cancel
+            {t("agents.providers.cancel")}
           </button>
         </div>
       )}
@@ -679,6 +689,7 @@ function SigninAttempt({
   onRestart: () => void;
   onCancel: () => void;
 }) {
+  const t = useT();
   const [state, setState] = useState<"pending" | "failed" | "expired">("pending");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -746,18 +757,16 @@ function SigninAttempt({
   if (state !== "pending") {
     return (
       <div className={acc.card} data-testid="provider-signin-ended">
-        <span className={acc.name}>Sign in to {provider}</span>
+        <span className={acc.name}>{t("agents.providers.signin.title", { provider })}</span>
         <p className={`${p.note} ${p.error}`} role="alert">
-          {state === "expired"
-            ? "The sign-in expired before it finished. Nothing was saved. Start again to get a new link."
-            : "The sign-in did not finish. Nothing was saved. Start again to get a new link."}
+          {state === "expired" ? t("agents.providers.signin.expired") : t("agents.providers.signin.failed")}
         </p>
         <div className={acc.actions}>
           <button type="button" className={button.ghost} onClick={onCancel}>
-            Close
+            {t("agents.providers.signin.close")}
           </button>
           <button type="button" className={button.primary} onClick={onRestart}>
-            Start again
+            {t("agents.providers.signin.again")}
           </button>
         </div>
       </div>
@@ -786,12 +795,10 @@ function SigninAttempt({
 
   return (
     <div className={acc.card} data-testid="provider-signin">
-      <span className={acc.name}>Sign in to {provider}</span>
+      <span className={acc.name}>{t("agents.providers.signin.title", { provider })}</span>
       <p className={acc.meta}>
-        Open the sign-in page and approve.
-        {signin.mode === "auto"
-          ? " This finishes on its own once you approve — from any device."
-          : " Then paste the code it shows you."}
+        {t("agents.providers.signin.open")}{" "}
+        {signin.mode === "auto" ? t("agents.providers.signin.auto") : t("agents.providers.signin.paste")}
       </p>
       {signin.instructions && (
         <p className={s.code} data-testid="provider-signin-instructions">
@@ -800,7 +807,7 @@ function SigninAttempt({
       )}
       <div className={acc.actions} style={{ justifyContent: "flex-start" }}>
         <a className={button.primary} href={signin.url} target="_blank" rel="noopener noreferrer">
-          Open sign-in page
+          {t("agents.providers.signin.openPage")}
         </a>
         <button
           type="button"
@@ -812,7 +819,7 @@ function SigninAttempt({
             )
           }
         >
-          {copied ? "Link copied" : "Copy link"}
+          {copied ? t("agents.providers.signin.copied") : t("agents.providers.signin.copy")}
         </button>
       </div>
       <p className={s.mono}>{signin.url}</p>
@@ -824,7 +831,7 @@ function SigninAttempt({
       {signin.mode === "code" && (
         <form className={p.row} onSubmit={send}>
           <label className={p.field}>
-            <span>Code</span>
+            <span>{t("agents.providers.signin.code")}</span>
             <input
               className={p.input}
               value={code}
@@ -834,12 +841,12 @@ function SigninAttempt({
             />
           </label>
           <button type="submit" className={button.primary} disabled={busy || !code.trim()}>
-            Send code
+            {t("agents.providers.signin.send")}
           </button>
         </form>
       )}
       <p className={acc.meta} role="status">
-        Waiting for the sign-in to finish · ends in {clock}
+        {t("agents.providers.signin.waiting", { clock })}
       </p>
       <div className={acc.actions}>
         <button
@@ -851,7 +858,7 @@ function SigninAttempt({
             onCancel();
           }}
         >
-          Cancel sign-in
+          {t("agents.providers.signin.cancel")}
         </button>
       </div>
     </div>

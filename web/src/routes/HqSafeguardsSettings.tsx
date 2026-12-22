@@ -5,16 +5,21 @@
  *  (409 when stale); HQ itself can never change them (the routes refuse HQ's in-process calls). */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { t as tr } from "../lib/i18n/runtime";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import type { HqLimit, HqSafeguards, HqSafeguardsPatch } from "../types/hq";
 import styles from "./Settings.module.css";
 
-const LIMIT_LABELS: { id: HqLimit; label: string }[] = [
-  { id: "turns_hour", label: "Turns it starts itself in an hour" },
-  { id: "sends_hour", label: "Messages it sends in an hour" },
-  { id: "starts_hour", label: "Sessions it starts or sends to in an hour" },
-  { id: "acts_10min", label: "Acts in 10 minutes" },
-  { id: "repeats_hour", label: "The same act in an hour" },
-  { id: "model_calls_day", label: "Model calls in a day" },
+// Labels are getters: read in the language active when shown, never frozen at import.
+const LIMIT_LABELS: { readonly id: HqLimit; readonly label: string }[] = [
+  { id: "turns_hour", get label() { return tr("hqSettings.safeguards.limit.turnsHour"); } },
+  { id: "sends_hour", get label() { return tr("hqSettings.safeguards.limit.sendsHour"); } },
+  { id: "starts_hour", get label() { return tr("hqSettings.safeguards.limit.startsHour"); } },
+  { id: "acts_10min", get label() { return tr("hqSettings.safeguards.limit.acts10min"); } },
+  { id: "repeats_hour", get label() { return tr("hqSettings.safeguards.limit.repeatsHour"); } },
+  { id: "model_calls_day", get label() { return tr("hqSettings.safeguards.limit.modelCallsDay"); } },
 ];
 
 const clock = (at: number) =>
@@ -33,11 +38,12 @@ const isSafeguards = (v: unknown): v is HqSafeguards => {
 };
 
 export function HqSafeguardsSettings() {
+  const t = useT();
   const live = useRef(true);
   const [state, setState] = useState<HqSafeguards | null>(null);
   const [readError, setReadError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [stale, setStale] = useState(false);
   const [saved, setSaved] = useState(false);
   const [limits, setLimits] = useState<Partial<Record<HqLimit, string>>>({});
@@ -76,7 +82,10 @@ export function HqSafeguardsSettings() {
     setSaved(false);
     try {
       const next = await call(state);
-      if (!isSafeguards(next)) throw new Error("The saved setting could not be read. Reload settings.");
+      if (!isSafeguards(next)) {
+        if (live.current) setError(keep("hqSettings.safeguards.savedUnreadable"));
+        return false;
+      }
       if (live.current) {
         setState(next);
         setLimits({});
@@ -87,8 +96,8 @@ export function HqSafeguardsSettings() {
       if (!live.current) return false;
       if (e instanceof ApiError && e.status === 409) {
         setStale(true);
-        setError("The safeguards were changed elsewhere. Reload to see the current setting.");
-      } else setError(e instanceof Error ? e.message : "That didn’t save. Try again.");
+        setError(keep("hqSettings.safeguards.stale"));
+      } else setError(e instanceof Error ? e.message : keep("hqSettings.safeguards.saveFailed"));
       return false;
     } finally {
       if (live.current) setBusy(false);
@@ -117,23 +126,19 @@ export function HqSafeguardsSettings() {
 
   return (
     <section className={styles.section} aria-labelledby="hq-safeguards-h" data-testid="hq-safeguards">
-      <h2 id="hq-safeguards-h">Safeguards</h2>
-      <p className={styles.hint}>
-        These cover HQ&rsquo;s own work: the turns it starts itself. What you type here, say on a
-        call or write in your Telegram chat with HQ is never counted or paused. None of them adds a
-        card.
-      </p>
+      <h2 id="hq-safeguards-h">{t("hqSettings.safeguards.title")}</h2>
+      <p className={styles.hint}>{t("hqSettings.safeguards.hint")}</p>
       {readError && (
         <div role="alert" className={styles.err}>
-          <p>The safeguards could not be read.</p>
+          <p>{t("hqSettings.safeguards.readFailed")}</p>
           <button type="button" className={styles.secBtnGhost} onClick={() => void load()}>
-            Reload
+            {t("hqSettings.safeguards.reload")}
           </button>
         </div>
       )}
       {state?.unreadable && (
         <p role="alert" className={styles.err} data-testid="hq-safeguards-unreadable">
-          The stored safeguards could not be read, so HQ does nothing on its own until they can be.
+          {t("hqSettings.safeguards.unreadable")}
         </p>
       )}
       {state && (
@@ -141,9 +146,12 @@ export function HqSafeguardsSettings() {
           {state.paused && (
             <div role="alert" className={styles.guardPaused} data-testid="hq-safeguards-paused">
               <p>
-                <b>Paused</b>
-                {state.paused.at ? ` at ${clock(state.paused.at)}` : ""}: {state.paused.reason}.
-                HQ does nothing on its own until you resume it.
+                {rich(
+                  state.paused.at
+                    ? t("hqSettings.safeguards.pausedAt", protect({ time: clock(state.paused.at), reason: state.paused.reason }))
+                    : t("hqSettings.safeguards.paused", protect({ reason: state.paused.reason })),
+                  [(s) => <b>{s}</b>],
+                )}
               </p>
               <button
                 type="button"
@@ -152,12 +160,12 @@ export function HqSafeguardsSettings() {
                 onClick={() => void run(() => api.resumeHq())}
                 data-testid="hq-safeguards-resume"
               >
-                Resume
+                {t("hqSettings.safeguards.resume")}
               </button>
             </div>
           )}
           <h3 className={styles.subhead} id="hq-safeguards-stop-h">
-            Stop
+            {t("hqSettings.safeguards.stopTitle")}
           </h3>
           <div className={styles.guardBar}>
             <button
@@ -172,21 +180,17 @@ export function HqSafeguardsSettings() {
               }
               data-testid="hq-safeguards-stop"
             >
-              Stop HQ
+              {t("hqSettings.safeguards.stop")}
             </button>
           </div>
           <p className={styles.hint}>
-            Ends every running HQ turn and command and pauses HQ&rsquo;s own work until you resume.
-            Writing just <b>stop</b> in your Telegram chat with HQ does the same.
+            {rich(t("hqSettings.safeguards.stopHint"), [(s) => <b>{s}</b>])}
           </p>
 
           <h3 className={styles.subhead} id="hq-safeguards-limits-h">
-            Runaway pause
+            {t("hqSettings.safeguards.limitsTitle")}
           </h3>
-          <p className={styles.hint}>
-            If HQ&rsquo;s own work goes past one of these, HQ pauses itself and tells you once. 0
-            turns a limit off.
-          </p>
+          <p className={styles.hint}>{t("hqSettings.safeguards.limitsHint")}</p>
           <form
             className={styles.guardLimits}
             onSubmit={(e) => {
@@ -199,7 +203,7 @@ export function HqSafeguardsSettings() {
                 <span>
                   {label}
                   {typeof state.usage?.[id] === "number" && (
-                    <span className={styles.guardNow}> · now {state.usage[id]}</span>
+                    <span className={styles.guardNow}> · {t("hqSettings.safeguards.now", { n: state.usage[id] })}</span>
                   )}
                 </span>
                 <input
@@ -223,36 +227,33 @@ export function HqSafeguardsSettings() {
                 disabled={off}
                 data-testid="hq-safeguards-limits-save"
               >
-                Save limits
+                {t("hqSettings.safeguards.saveLimits")}
               </button>
             )}
             {!limitsOk && (
               <p className={styles.err} role="alert">
-                Each limit is a whole number from 0 to {max}.
+                {t("hqSettings.safeguards.limitsInvalid", { max })}
               </p>
             )}
           </form>
 
           <h3 className={styles.subhead} id="hq-safeguards-ask-h">
-            Ask me before …
+            {t("hqSettings.safeguards.askTitle")}
           </h3>
-          <p className={styles.hint}>
-            Things HQ checks with you first, in plain words, in the conversation, on the call or in
-            the messenger. Everything else it just does. Empty by default.
-          </p>
+          <p className={styles.hint}>{t("hqSettings.safeguards.askHint")}</p>
           {state.ask_before.length > 0 && (
             <ul className={styles.guardList} data-testid="hq-safeguards-ask-list">
-              {state.ask_before.map((t) => (
-                <li key={t} className={styles.guardRow}>
-                  <span className={styles.guardValue}>{t}</span>
+              {state.ask_before.map((entry) => (
+                <li key={entry} className={styles.guardRow}>
+                  <span className={styles.guardValue}>{entry}</span>
                   <button
                     type="button"
                     className={styles.secBtnGhost}
                     disabled={off}
-                    aria-label={`Remove “${t}”`}
-                    onClick={() => void save({ ask_before: state.ask_before.filter((x) => x !== t) })}
+                    aria-label={t("hqSettings.safeguards.removeLabel", { entry })}
+                    onClick={() => void save({ ask_before: state.ask_before.filter((x) => x !== entry) })}
                   >
-                    Remove
+                    {t("hqSettings.safeguards.remove")}
                   </button>
                 </li>
               ))}
@@ -268,8 +269,8 @@ export function HqSafeguardsSettings() {
             >
               <input
                 className={`${styles.aiInput} ${styles.guardValue}`}
-                aria-label="Ask me before"
-                placeholder="sending to people outside"
+                aria-label={t("hqSettings.safeguards.askLabel")}
+                placeholder={t("hqSettings.safeguards.askPlaceholder")}
                 maxLength={state.ask_before_chars}
                 value={item}
                 disabled={off}
@@ -282,19 +283,19 @@ export function HqSafeguardsSettings() {
                 disabled={off || !item.trim()}
                 data-testid="hq-safeguards-ask-add"
               >
-                Add
+                {t("hqSettings.safeguards.add")}
               </button>
             </form>
           )}
 
           {error && (
             <p role="alert" className={styles.err}>
-              {error}
+              {said(t, error)}
             </p>
           )}
           {saved && !error && (
             <p className={styles.ok} role="status">
-              Saved.
+              {t("hqSettings.safeguards.saved")}
             </p>
           )}
         </>

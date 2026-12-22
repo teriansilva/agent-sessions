@@ -264,5 +264,19 @@
   "about.services.noFallback": "Ein Dienst, den die Marke nicht nennt, bleibt aus: Es wird nie auf einen anderen ausgewichen.",
   "about.services.unreadable": "Die Dienstliste konnte nicht gelesen werden.",
   "about.services.trustNote": "Die Vertrauensdateien der Marke (<0>trust/</0>) kann das Konto ändern, unter dem dieses Deck läuft – dieselbe Grenze wie bei den eingebauten Schlüsseln einer Standardinstallation. Um sie zu sperren, mach das Paket root-eigen und schreibgeschützt (<1>chown -R root:root</1>, <2>chmod -R a-w</2>) oder binde es schreibgeschützt ein.",
-  "about.services.trustNote_neutral": "Die Vertrauensdateien der Marke (<0>trust/</0>) kann das Konto ändern, unter dem dieser Arbeitsbereich läuft – dieselbe Grenze wie bei den eingebauten Schlüsseln einer Standardinstallation. Um sie zu sperren, mach das Paket root-eigen und schreibgeschützt (<1>chown -R root:root</1>, <2>chmod -R a-w</2>) oder binde es schreibgeschützt ein."
+  "about.services.trustNote_neutral": "Die Vertrauensdateien der Marke (<0>trust/</0>) kann das Konto ändern, unter dem dieser Arbeitsbereich läuft – dieselbe Grenze wie bei den eingebauten Schlüsseln einer Standardinstallation. Um sie zu sperren, mach das Paket root-eigen und schreibgeschützt (<1>chown -R root:root</1>, <2>chmod -R a-w</2>) oder binde es schreibgeschützt ein.",
+  "push.denied": "Benachrichtigungen sind für diese Seite blockiert. Nur die Einstellungen deines Browsers können das rückgängig machen – die App kann nicht erneut fragen.",
+  "push.notGranted": "Die Berechtigung wurde nicht erteilt.",
+  "push.noKey": "Auf dem Server ist noch kein Push-Schlüssel eingerichtet.",
+  "push.enableFailed": "Push konnte auf diesem Gerät nicht aktiviert werden.",
+  "push.removeFailed": "Dieses Gerät konnte nicht entfernt werden.",
+  "push.label": "Push-Benachrichtigungen",
+  "push.unsupported": "Dieser Browser unterstützt kein Web Push. Die Benachrichtigungsglocke funktioniert trotzdem – sie fragt regelmäßig nach. Auf iOS musst du die App für Push zuerst zum Home-Bildschirm hinzufügen.",
+  "push.hint": "Weckt dich, wenn der Tab geschlossen ist. Die Glocke funktioniert auch ohne.",
+  "push.working": "Läuft…",
+  "push.enable": "Auf diesem Gerät aktivieren",
+  "push.unknownDevice": "unbekanntes Gerät",
+  "push.removeAria": "{origin} entfernen",
+  "push.removeDeviceAria": "Gerät entfernen",
+  "push.remove": "Entfernen"
 }

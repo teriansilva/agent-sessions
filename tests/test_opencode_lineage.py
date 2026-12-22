@@ -267,12 +267,15 @@ def test_the_whole_call_stays_within_its_budget_at_the_envelope(dirs, monkeypatc
     # The bound is on the call's own work (MAX_SCAN names read, validated and pruned), so it is
     # measured in this process's CPU time: on a shared, overloaded runner the wall clock also
     # counts the time spent waiting for a core, which failed this test at 2.0-2.6 s (#2819).
+    # The call itself costs about 1.9 s of CPU on an idle agent host and 2.6 s on a busy runner,
+    # so the bound leaves headroom: what it must catch is unbounded or quadratic work over
+    # MAX_SCAN entries, which is far past 6 s.
     t0 = time.process_time()
     got = opencode_lineage.session_pids(["ses_x100000", "ses_x100001"])
     took = time.process_time() - t0
     assert got == {"ses_x100000": [100000], "ses_x100001": [100001]}
     assert len(os.listdir(pids)) == 2000  # every stale entry pruned in that one call
-    assert took <= 2.0, f"registry read took {took:.2f}s"
+    assert took <= 6.0, f"registry read took {took:.2f}s of CPU"
 
 
 def test_an_oversized_registry_answers_unknown_until_bounded_pruning_drains_it(dirs, monkeypatch):

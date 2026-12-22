@@ -11,6 +11,8 @@ import { ArrowDown, ArrowUp, Lock, Pencil, Plus, Upload, Volume2 } from "lucide-
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useConfigReload } from "../../app/config";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import { ApiError, api } from "../../lib/api";
 import { withSubject } from "../../lib/fieldSentence";
@@ -35,9 +37,11 @@ const speedWord = (n: number) => `${Number(n.toFixed(2))}×`;
 const cap = (w: string) => (w ? w[0].toUpperCase() + w.slice(1) : w);
 const mb = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
 
+type Translate = (id: string, values?: Record<string, unknown>) => string;
+
 /** One line about how a contact sounds: its voice (or the fallback group), style, speed. */
-function voiceLine(c: ContactFields): string {
-  const voice = c.voice || `${c.voice_group === "man" ? "Man" : "Woman"} (fallback)`;
+function voiceLine(t: Translate, c: ContactFields): string {
+  const voice = c.voice || t("hqCalls.contacts.fallbackGroup", { group: c.voice_group === "man" ? "man" : "woman" });
   return `${voice} · ${cap(c.call_style || "neutral")} · ${speedWord(c.call_speed || 1)}`;
 }
 
@@ -59,16 +63,16 @@ const ACCEPT: Record<ContactMedia, string[]> = {
 };
 
 /** A refusal for a picked file, or null when it may be staged. */
-async function checkMedia(kind: ContactMedia, file: File, ed: ContactsEditor): Promise<string | null> {
+async function checkMedia(kind: ContactMedia, file: File, ed: ContactsEditor): Promise<Said | null> {
   const max = kind === "portrait" ? ed.limits.portrait_max_bytes : ed.limits.loop_max_bytes;
   const type = await sniff(file);
   if (!type || !ACCEPT[kind].includes(type)) {
-    return kind === "portrait"
-      ? "That file isn't a JPEG, PNG or WebP image. The previous portrait is kept."
-      : "That file isn't an MP4 or WebM video. The previous video is kept.";
+    return kind === "portrait" ? keep("hqCalls.contacts.notImage") : keep("hqCalls.contacts.notVideo");
   }
   if (file.size > max) {
-    return `That file is larger than ${mb(max)}. The previous ${kind === "portrait" ? "portrait" : "video"} is kept.`;
+    return kind === "portrait"
+      ? keep("hqCalls.contacts.imageTooLarge", { max: mb(max) })
+      : keep("hqCalls.contacts.videoTooLarge", { max: mb(max) });
   }
   return null;
 }
@@ -79,13 +83,13 @@ function fieldOf(field: string | undefined): string {
   return FIELD_NAMES.includes(last) || last === "portrait" || last === "loop" ? last : "";
 }
 
-function problemOf(e: unknown): { field: string; message: string } {
+function problemOf(e: unknown): { field: string; message: Said } {
   if (e instanceof ApiError) {
     const rec = e.record as { field?: string; message?: string } | undefined;
     if (rec && typeof rec.message === "string") return { field: fieldOf(rec.field), message: rec.message };
     return { field: "", message: e.message };
   }
-  return { field: "", message: "Couldn’t save — please try again." };
+  return { field: "", message: keep("hqCalls.saveFailed") };
 }
 
 function Face({ src, className }: { src: string | null; className: string }) {
@@ -95,7 +99,7 @@ function Face({ src, className }: { src: string | null; className: string }) {
 export function HqContactsEditor() {
   const [editor, setEditor] = useState<ContactsEditor | null>(null);
   const [loadErr, setLoadErr] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Said | null>(null);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<{ kind: "list" } | { kind: "new" } | { kind: "edit"; id: string }>({
     kind: "list",
@@ -130,7 +134,7 @@ export function HqContactsEditor() {
   const took = (saved: ContactsSaved) => {
     setEditor(saved.editor);
     applyHqRoster(saved.roster);
-    if (saved.install_error) setErr(`Saved, but it didn't load: ${saved.install_error}`);
+    if (saved.install_error) setErr(keep("hqCalls.contacts.installError", { error: saved.install_error }));
     void reload?.();
   };
 
@@ -151,7 +155,7 @@ export function HqContactsEditor() {
   if (loadErr) {
     return (
       <p className={settings.err} role="alert" data-testid="hq-contacts-load-error">
-        Couldn’t load your contacts. Reload the page to try again.
+        {t("hqCalls.contacts.loadFailed")}
       </p>
     );
   }
@@ -192,8 +196,7 @@ export function HqContactsEditor() {
     <div className={s.editor} data-testid="hq-contacts-editor">
       {editor.managed ? (
         <p className={s.lockline} data-testid="hq-contacts-managed">
-          <Lock size={14} aria-hidden="true" /> Managed by the brand pack “{editor.pack_id}”. Contacts
-          can't be changed here.
+          <Lock size={14} aria-hidden="true" /> {t("hqCalls.contacts.managed", { pack: editor.pack_id })}
         </p>
       ) : null}
 
@@ -213,17 +216,16 @@ export function HqContactsEditor() {
             onChange={(on) => void run(() => api.setGenerals(on))}
             testId="hq-generals-switch"
           />
-          {editor.generals ? "On" : "Off"}
+          {editor.generals ? t("hqCalls.on") : t("hqCalls.off")}
         </label>
       </div>
 
       <h3 className={s.subhead} id="hq-own-h">
-        Your contacts <span className={s.count}>{contacts.length}</span>
+        {rich(t("hqCalls.contacts.title", protect({ n: String(contacts.length) })), [
+          (x) => <span className={s.count}>{x}</span>,
+        ])}
       </h3>
-      <p className={settings.hint}>
-        People HQ can speak as. Each has a face, a role and a character; facts, tools and approvals
-        always follow HQ's own rules.
-      </p>
+      <p className={settings.hint}>{t("hqCalls.contacts.intro")}</p>
       {contacts.length ? (
         <ul className={s.list} aria-labelledby="hq-own-h" data-testid="hq-own-contacts">
           {contacts.map((c, i) => (
@@ -249,13 +251,13 @@ export function HqContactsEditor() {
       ) : (
         <p className={s.empty} data-testid="hq-own-empty">
           {editor.generals
-            ? "No contacts of your own yet."
+            ? t("hqCalls.contacts.empty")
             : t("hq.generals.none")}
         </p>
       )}
       {err ? (
         <p className={settings.err} role="alert" data-testid="hq-contacts-error">
-          {err}
+          {said(t, err)}
         </p>
       ) : null}
       {!ro ? (
@@ -267,12 +269,12 @@ export function HqContactsEditor() {
             onClick={() => setMode({ kind: "new" })}
             data-testid="hq-contact-new"
           >
-            <Plus size={15} aria-hidden="true" /> New contact
+            <Plus size={15} aria-hidden="true" /> {t("hqCalls.contacts.new")}
           </button>
           <span className={s.meta}>
             {full
-              ? `${editor.limits.contacts_max} contacts is the most a brand can have.`
-              : `${contacts.length} of ${editor.limits.contacts_max} · ↑↓ sets the order`}
+              ? t("hqCalls.contacts.full", { max: String(editor.limits.contacts_max) })
+              : t("hqCalls.contacts.meta", { n: String(contacts.length), max: String(editor.limits.contacts_max) })}
           </span>
         </div>
       ) : null}
@@ -309,8 +311,13 @@ function ContactRow({
 }) {
   // A pack's contact is reset to the pack's, never deleted; without in-app changes there is
   // nothing to reset.
+  const t = useT();
   const removable = c.source === "state" || c.overridden;
-  const removeWord = c.source === "pack" ? "Reset to pack" : "Remove";
+  const pack = c.source === "pack";
+  const removeWord = pack ? t("hqCalls.contacts.resetToPack") : t("hqCalls.contacts.remove");
+  const removeNamed = pack
+    ? t("hqCalls.contacts.resetToPackNamed", { name: c.name })
+    : t("hqCalls.contacts.removeNamed", { name: c.name });
   return (
     <li className={s.row} data-testid="hq-contact-row" data-contact={c.id}>
       <Face src={c.media.poster} className={s.face} />
@@ -319,7 +326,7 @@ function ContactRow({
         {c.role ? <span className={s.role}>{c.role}</span> : null}
         <span className={s.voice}>
           <Volume2 size={13} aria-hidden="true" />
-          {voiceLine(c)}
+          {voiceLine(t, c)}
         </span>
       </span>
       {!ro ? (
@@ -333,10 +340,10 @@ function ContactRow({
                 onClick={onConfirm}
                 data-testid="hq-contact-remove-confirm"
               >
-                {removeWord} {c.name}
+                {removeNamed}
               </button>
               <button type="button" className={settings.secBtnGhost} onClick={onKeep}>
-                Keep
+                {t("hqCalls.contacts.keep")}
               </button>
             </>
           ) : (
@@ -344,7 +351,7 @@ function ContactRow({
               <button
                 type="button"
                 className={`${settings.secBtnGhost} ${s.mv}`}
-                aria-label={`Move ${c.name} up`}
+                aria-label={t("hqCalls.contacts.moveUp", { name: c.name })}
                 aria-disabled={first || busy}
                 onClick={() => !first && !busy && onUp()}
                 data-testid="hq-contact-up"
@@ -354,7 +361,7 @@ function ContactRow({
               <button
                 type="button"
                 className={`${settings.secBtnGhost} ${s.mv}`}
-                aria-label={`Move ${c.name} down`}
+                aria-label={t("hqCalls.contacts.moveDown", { name: c.name })}
                 aria-disabled={last || busy}
                 onClick={() => !last && !busy && onDown()}
                 data-testid="hq-contact-down"
@@ -364,18 +371,18 @@ function ContactRow({
               <button
                 type="button"
                 className={settings.secBtnGhost}
-                aria-label={`Edit ${c.name}`}
+                aria-label={t("hqCalls.contacts.editNamed", { name: c.name })}
                 disabled={busy}
                 onClick={onEdit}
                 data-testid="hq-contact-edit"
               >
-                <Pencil size={14} aria-hidden="true" /> <span className={s.word}>Edit</span>
+                <Pencil size={14} aria-hidden="true" /> <span className={s.word}>{t("hqCalls.contacts.edit")}</span>
               </button>
               {removable ? (
                 <button
                   type="button"
                   className={settings.danger}
-                  aria-label={`${removeWord} ${c.name}`}
+                  aria-label={removeNamed}
                   disabled={busy}
                   onClick={onRemove}
                   data-testid="hq-contact-remove"
@@ -400,10 +407,11 @@ function Field({
 }: {
   label: string;
   hint?: ReactNode;
-  error?: string;
+  error?: Said;
   wide?: boolean;
   children: ReactNode;
 }) {
+  const t = useT();
   return (
     <label className={`${settings.aiField} ${s.field} ${wide ? s.wide : ""}`}>
       <span className={settings.aiFieldLabel}>{label}</span>
@@ -411,7 +419,7 @@ function Field({
       {hint ? <span className={settings.hint}>{hint}</span> : null}
       {error ? (
         <span className={settings.err} role="alert">
-          {withSubject(label, error)}
+          {withSubject(label, said(t, error))}
         </span>
       ) : null}
     </label>
@@ -430,6 +438,7 @@ function ContactForm({
   onCancel: () => void;
   onSaved: (saved: ContactsSaved) => void;
 }) {
+  const t = useT();
   const uid = useId();
   const limits = editor.limits;
   const [f, setF] = useState<ContactFields>(() => ({
@@ -443,8 +452,8 @@ function ContactForm({
   }));
   const [staged, setStaged] = useState<Partial<Record<ContactMedia, File>>>({});
   const [removed, setRemoved] = useState<ContactMedia[]>([]);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [formErr, setFormErr] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, Said>>({});
+  const [formErr, setFormErr] = useState<Said | null>(null);
   const [busy, setBusy] = useState(false);
   const [voices, setVoices] = useState<string[]>([]);
   const [styles, setStyles] = useState<string[]>(STYLES);
@@ -520,7 +529,7 @@ function ContactForm({
 
   const save = async () => {
     if (!f.name.trim()) {
-      setErrors((prev) => ({ ...prev, name: "A contact needs a name." }));
+      setErrors((prev) => ({ ...prev, name: keep("hqCalls.contacts.needsName") }));
       return;
     }
     setBusy(true);
@@ -553,12 +562,14 @@ function ContactForm({
         void save();
       }}
     >
-      <h3 className={s.subhead}>{contact ? `Edit ${contact.name}` : "New contact"}</h3>
+      <h3 className={s.subhead}>
+        {contact ? t("hqCalls.contacts.editNamed", { name: contact.name }) : t("hqCalls.contacts.new")}
+      </h3>
       <div className={s.formGrid}>
         <div className={s.media}>
           <Face src={poster} className={s.bigFace} />
           <label className={`${settings.secBtnGhost} ${s.upload}`}>
-            <Upload size={15} aria-hidden="true" /> {poster ? "Replace image" : "Upload image"}
+            <Upload size={15} aria-hidden="true" /> {poster ? t("hqCalls.contacts.replaceImage") : t("hqCalls.contacts.uploadImage")}
             <input
               type="file"
               className={s.hiddenInput}
@@ -572,11 +583,11 @@ function ContactForm({
           </label>
           {poster ? (
             <button type="button" className={settings.secBtnGhost} onClick={() => drop("portrait")}>
-              Remove image
+              {t("hqCalls.contacts.removeImage")}
             </button>
           ) : null}
           <label className={`${settings.secBtnGhost} ${s.upload}`}>
-            <Upload size={15} aria-hidden="true" /> {hasLoop ? "Replace video" : "Upload looping video"}
+            <Upload size={15} aria-hidden="true" /> {hasLoop ? t("hqCalls.contacts.replaceVideo") : t("hqCalls.contacts.uploadVideo")}
             <input
               type="file"
               className={s.hiddenInput}
@@ -590,30 +601,30 @@ function ContactForm({
           </label>
           {hasLoop ? (
             <button type="button" className={settings.secBtnGhost} onClick={() => drop("loop")}>
-              Remove video
+              {t("hqCalls.contacts.removeVideo")}
             </button>
           ) : null}
           {errors.portrait ? (
             <p className={settings.err} role="alert" data-testid="hq-contact-portrait-error">
-              {withSubject("Image", errors.portrait)}
+              {withSubject(t("hqCalls.contacts.image"), said(t, errors.portrait))}
             </p>
           ) : null}
           {errors.loop ? (
             <p className={settings.err} role="alert" data-testid="hq-contact-loop-error">
-              {withSubject("Video", errors.loop)}
+              {withSubject(t("hqCalls.contacts.video"), said(t, errors.loop))}
             </p>
           ) : null}
           <p className={settings.hint}>
-            Image: JPEG, PNG or WebP, 3:4, ≤{mb(limits.portrait_max_bytes)}. Video optional: MP4 or
-            WebM, muted loop, ≤{mb(limits.loop_max_bytes)}.
+            {t("hqCalls.contacts.mediaHint", {
+              portraitMax: mb(limits.portrait_max_bytes),
+              loopMax: mb(limits.loop_max_bytes),
+            })}
           </p>
-          <p className={settings.hint}>
-            Shown wherever this contact speaks, including shared rooms and public links.
-          </p>
+          <p className={settings.hint}>{t("hqCalls.contacts.mediaShown")}</p>
         </div>
 
         <div className={s.fields}>
-          <Field label="Name" error={errors.name}>
+          <Field label={t("hqCalls.contacts.name")} error={errors.name}>
             <input
               className={settings.aiInput}
               value={f.name}
@@ -623,7 +634,7 @@ function ContactForm({
               data-testid="hq-contact-name"
             />
           </Field>
-          <Field label="Role" hint="Shown under the name in the gallery." error={errors.role}>
+          <Field label={t("hqCalls.contacts.role")} hint={t("hqCalls.contacts.roleHint")} error={errors.role}>
             <input
               className={settings.aiInput}
               value={f.role}
@@ -633,13 +644,15 @@ function ContactForm({
             />
           </Field>
           <Field
-            label="Personality"
+            label={t("hqCalls.contacts.personality")}
             wide
             error={errors.personality}
             hint={
               <>
-                This text is the contact's character. Facts, tools and approvals always follow HQ's
-                own rules. <code>{"{name}"}</code> and <code>{"{user}"}</code> are filled in for you.
+                {rich(t("hqCalls.contacts.personalityHint", protect({ nameToken: "{name}", userToken: "{user}" })), [
+                  (x) => <code>{x}</code>,
+                  (x) => <code>{x}</code>,
+                ])}
               </>
             }
           >
@@ -656,15 +669,15 @@ function ContactForm({
             </span>
           </Field>
           <Field
-            label="Voice"
-            hint="From your speech server. Without one: the Woman / Man fallback."
+            label={t("hqCalls.contacts.voice")}
+            hint={t("hqCalls.contacts.voiceHint")}
             error={errors.voice}
           >
             <input
               className={settings.aiInput}
               value={f.voice}
               list={voices.length ? `${uid}-voices` : undefined}
-              placeholder={voices.length ? "Pick or type a voice" : "A voice name on your speech server"}
+              placeholder={voices.length ? t("hqCalls.contacts.voicePick") : t("hqCalls.contacts.voiceType")}
               spellCheck={false}
               onChange={(e) => set({ voice: e.target.value })}
               data-testid="hq-contact-voice"
@@ -677,18 +690,18 @@ function ContactForm({
               </datalist>
             ) : null}
           </Field>
-          <Field label="Fallback voice" error={errors.voice_group}>
+          <Field label={t("hqCalls.contacts.fallbackVoice")} error={errors.voice_group}>
             <select
               className={settings.aiInput}
               value={f.voice_group}
               onChange={(e) => set({ voice_group: e.target.value === "man" ? "man" : "woman" })}
               data-testid="hq-contact-voice-group"
             >
-              <option value="woman">Woman</option>
-              <option value="man">Man</option>
+              <option value="woman">{t("hqCalls.group.woman")}</option>
+              <option value="man">{t("hqCalls.group.man")}</option>
             </select>
           </Field>
-          <Field label="Speaking style" error={errors.call_style}>
+          <Field label={t("hqCalls.contacts.style")} error={errors.call_style}>
             <select
               className={settings.aiInput}
               value={f.call_style}
@@ -702,7 +715,7 @@ function ContactForm({
               ))}
             </select>
           </Field>
-          <Field label="Speed" error={errors.call_speed}>
+          <Field label={t("hqCalls.contacts.speed")} error={errors.call_speed}>
             <select
               className={settings.aiInput}
               value={String(f.call_speed)}
@@ -722,15 +735,15 @@ function ContactForm({
       </div>
       {formErr ? (
         <p className={settings.err} role="alert" data-testid="hq-contact-form-error">
-          {formErr}
+          {said(t, formErr)}
         </p>
       ) : null}
       <div className={s.formActs}>
         <button type="button" className={settings.secBtnGhost} onClick={onCancel} disabled={busy}>
-          Cancel
+          {t("hqCalls.contacts.cancel")}
         </button>
         <button type="submit" className={settings.secBtn} disabled={busy} data-testid="hq-contact-save">
-          {contact ? "Save contact" : "Create contact"}
+          {contact ? t("hqCalls.contacts.save") : t("hqCalls.contacts.create")}
         </button>
       </div>
     </form>

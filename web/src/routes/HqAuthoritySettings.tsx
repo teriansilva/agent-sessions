@@ -8,6 +8,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Stamp } from "../components/hud/Meters";
 import { ApiError, api } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { t as tr } from "../lib/i18n/runtime";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import type {
   HqAct,
   HqAuthority,
@@ -19,101 +23,121 @@ import type {
 } from "../types/hq";
 import styles from "./Settings.module.css";
 
+type T = ReturnType<typeof useT>;
+
+// Labels are getters: read in the language active when shown, never frozen at import.
 /** The mode comes first (#2768, #2494 N1–N7). */
-const MODES: { id: HqAuthorityMode; label: string; detail: string }[] = [
+const MODES: { readonly id: HqAuthorityMode; readonly label: string; readonly detail: string }[] = [
   {
     id: "console",
-    label: "HQ does it",
-    detail:
-      "Like a console agent. HQ does what you ask directly: sessions, projects, missions, files, the shell, messages. No cards and no taps. When it is unsure, it asks you in words.",
+    get label() { return tr("hqSettings.authority.mode.console"); },
+    get detail() { return tr("hqSettings.authority.mode.consoleDetail"); },
   },
   {
     id: "advanced",
-    label: "Advanced",
-    detail:
-      "Choose per kind of change whether HQ asks first: Ask first, Standard, Full control or your own mix.",
+    get label() { return tr("hqSettings.authority.mode.advanced"); },
+    get detail() { return tr("hqSettings.authority.mode.advancedDetail"); },
   },
 ];
 /** What holds in "HQ does it" (#2494 N3, N6). */
-const ALWAYS_IN_PLACE = [
-  "HQ can never change its own settings: this page, its instructions, its pause.",
-  "Secrets by reference only. HQ never reads a value; it asks you to enter one.",
-  "Stop ends what HQ is doing, at once.",
-  "Every action is in Recent acts below and in its conversation, with Undo where it has one.",
+const ALWAYS_IN_PLACE = (t: T) => [
+  t("hqSettings.authority.inPlace.settings"),
+  t("hqSettings.authority.inPlace.secrets"),
+  t("hqSettings.authority.inPlace.stop"),
+  t("hqSettings.authority.inPlace.acts"),
 ];
 
-const PRESETS: { id: Exclude<HqAuthorityPreset, "custom">; label: string; detail: string }[] = [
-  { id: "ask_first", label: "Ask first", detail: "Every change is a card. Nothing happens until you confirm it." },
-  { id: "standard", label: "Standard", detail: "HQ makes reversible changes itself. Everything else asks." },
-  { id: "full", label: "Full control", detail: "Every class acts, the RISKY ones included." },
+const PRESETS: { readonly id: Exclude<HqAuthorityPreset, "custom">; readonly label: string; readonly detail: string }[] = [
+  {
+    id: "ask_first",
+    get label() { return tr("hqSettings.authority.preset.askFirst"); },
+    get detail() { return tr("hqSettings.authority.preset.askFirstDetail"); },
+  },
+  {
+    id: "standard",
+    get label() { return tr("hqSettings.authority.preset.standard"); },
+    get detail() { return tr("hqSettings.authority.preset.standardDetail"); },
+  },
+  {
+    id: "full",
+    get label() { return tr("hqSettings.authority.preset.full"); },
+    get detail() { return tr("hqSettings.authority.preset.fullDetail"); },
+  },
 ];
 
-const CLASSES: { id: HqAuthorityClass; label: string; examples: string }[] = [
+const CLASSES: { readonly id: HqAuthorityClass; readonly label: string; readonly examples: string }[] = [
   {
     id: "reversible",
-    label: "Reversible changes",
-    examples:
-      "Rename, tag, colour, favourite, move to a project, unarchive, a default project, Library saves kept switched off.",
+    get label() { return tr("hqSettings.authority.class.reversible"); },
+    get examples() { return tr("hqSettings.authority.class.reversibleExamples"); },
   },
   {
     id: "starts",
-    label: "Starts or sends",
-    examples:
-      "Start an API session, run an automation now, send a connector message, relay to a mission.",
+    get label() { return tr("hqSettings.authority.class.starts"); },
+    get examples() { return tr("hqSettings.authority.class.startsExamples"); },
   },
   {
     id: "destructive",
-    label: "Destructive",
-    examples:
-      "Archive or close a session (stops its agent), archive older sessions, archive or delete a project, save over a playbook, forget a memory note.",
+    get label() { return tr("hqSettings.authority.class.destructive"); },
+    get examples() { return tr("hqSettings.authority.class.destructiveExamples"); },
   },
   {
     id: "external",
-    label: "External",
-    examples: "Calls to your AI endpoint, git push, public shares, update now.",
+    get label() { return tr("hqSettings.authority.class.external"); },
+    get examples() { return tr("hqSettings.authority.class.externalExamples"); },
   },
   {
     id: "widens",
-    label: "Widens access",
-    examples: "Permission bypass, autonomy up, automations on, secret agent access, MCP servers on.",
+    get label() { return tr("hqSettings.authority.class.widens"); },
+    get examples() { return tr("hqSettings.authority.class.widensExamples"); },
   },
   {
     id: "runs_commands",
-    label: "Runs commands",
-    examples:
-      "Run a command or a script, write a file in a project folder. As your user, with your whole access.",
+    get label() { return tr("hqSettings.authority.class.runsCommands"); },
+    get examples() { return tr("hqSettings.authority.class.runsCommandsExamples"); },
   },
 ];
 
-const LOCKED = [
-  "This Authority setting",
-  "HQ's guarded conversation prompt",
-  "Your login: password, two-factor, sign-out, device links",
+const LOCKED = (t: T) => [
+  t("hqSettings.authority.locked.authority"),
+  t("hqSettings.authority.locked.prompt"),
+  t("hqSettings.authority.locked.login"),
 ];
 /** What stays a card whatever a row says (#2494): each such card says why it waits. */
-const ALWAYS_CARD = [
-  "A change that needs your input on its card: a new project, a folder to add, remove or make the default, a secret’s value or file",
-  "Creating or planning a mission, and keeping a chat file as a secret",
-  "Starting a terminal session, or relaying a message into one",
-  "Setting up a workflow",
-  "While a step list is open, any card but its current step’s",
-  "A card you asked for with Create the card",
+const ALWAYS_CARD = (t: T) => [
+  t("hqSettings.authority.alwaysCard.input"),
+  t("hqSettings.authority.alwaysCard.mission"),
+  t("hqSettings.authority.alwaysCard.terminal"),
+  t("hqSettings.authority.alwaysCard.workflow"),
+  t("hqSettings.authority.alwaysCard.stepList"),
+  t("hqSettings.authority.alwaysCard.asked"),
 ];
-const YOURS =
-  "Approving a mission plan, its consent, holds and budget; credentials and endpoints; who HQ " +
-  "may message; plugin installs; pairing; analytics and memory consent.";
 
-const OUTCOME: Record<string, string> = {
-  done: "Done",
-  partly_done: "Partly done",
-  failed: "Failed",
-  stale: "Out of date",
-  interrupted: "Interrupted",
-  unconfirmed: "Ran, unconfirmed",
-  started: "Started",
-  sent: "Sent",
-  deciding: "Running",
-};
+/** An act's recorded outcome in words; an outcome this version doesn't know shows as recorded. */
+function outcomeWords(t: T, state: string): string {
+  switch (state) {
+    case "done":
+      return t("hqSettings.authority.outcome.done");
+    case "partly_done":
+      return t("hqSettings.authority.outcome.partlyDone");
+    case "failed":
+      return t("hqSettings.authority.outcome.failed");
+    case "stale":
+      return t("hqSettings.authority.outcome.stale");
+    case "interrupted":
+      return t("hqSettings.authority.outcome.interrupted");
+    case "unconfirmed":
+      return t("hqSettings.authority.outcome.unconfirmed");
+    case "started":
+      return t("hqSettings.authority.outcome.started");
+    case "sent":
+      return t("hqSettings.authority.outcome.sent");
+    case "deciding":
+      return t("hqSettings.authority.outcome.deciding");
+    default:
+      return state;
+  }
+}
 
 const when = (ts: number) =>
   new Date(ts * 1000).toLocaleString(undefined, {
@@ -138,12 +162,19 @@ function isAuthority(v: unknown): v is HqAuthority {
 }
 
 /** What an "also after untrusted text" switch lets a hostile report do, per class (#2391, #2396,
- *  #2404). */
-const UNTRUSTED_ALLOWS: Partial<Record<HqAuthorityClass, string>> = {
-  starts: "start or send",
-  destructive: "archive or delete",
-  runs_commands: "run commands as you",
-};
+ *  #2404), as the switch's sentence while it is on. */
+function untrustedOn(t: T, id: HqAuthorityClass): string {
+  switch (id) {
+    case "starts":
+      return t("hqSettings.authority.untrusted.onStarts");
+    case "destructive":
+      return t("hqSettings.authority.untrusted.onDestructive");
+    case "runs_commands":
+      return t("hqSettings.authority.untrusted.onRunsCommands");
+    default:
+      return t("hqSettings.authority.untrusted.onOther");
+  }
+}
 
 /** D4 (#2391): "also after HQ read untrusted text" for one class. Off by default; on is RISKY and
  *  says what it allows. The whole row is the 44 px target; the switch is a real `role="switch"`. */
@@ -160,6 +191,7 @@ function UntrustedSwitch({
   disabled: boolean;
   onChange: (on: boolean) => void;
 }) {
+  const t = useT();
   const hint = `hq-authority-untrusted-${id}-hint`;
   return (
     <label
@@ -167,17 +199,9 @@ function UntrustedSwitch({
       data-testid={`hq-authority-untrusted-${id}`}
     >
       <span className={styles.authorityUntrustedText} id={hint}>
-        Also after HQ read text from a session, connector, file or command output in this
-        conversation
-        {on ? (
-          <>
-            : <b>on</b>. A hostile report can now get HQ to {UNTRUSTED_ALLOWS[id] ?? "act"}.
-          </>
-        ) : (
-          <>. Off: HQ asks first then.</>
-        )}
+        {on ? rich(untrustedOn(t, id), [(s) => <b>{s}</b>]) : t("hqSettings.authority.untrusted.off")}
       </span>
-      <Stamp tone="down">{on ? "RISKY · ON" : "RISKY"}</Stamp>
+      <Stamp tone="down">{on ? t("hqSettings.authority.riskyOn") : t("hqSettings.authority.risky")}</Stamp>
       <input
         type="checkbox"
         role="switch"
@@ -185,7 +209,7 @@ function UntrustedSwitch({
         checked={on}
         disabled={disabled}
         aria-describedby={hint}
-        aria-label={`${label}: also after untrusted text`}
+        aria-label={t("hqSettings.authority.untrusted.label", { label })}
         onChange={(e) => onChange(e.currentTarget.checked)}
       />
     </label>
@@ -193,11 +217,12 @@ function UntrustedSwitch({
 }
 
 export function HqAuthoritySettings() {
+  const t = useT();
   const live = useRef(true);
   const [state, setState] = useState<HqAuthority | null>(null);
   const [readError, setReadError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [stale, setStale] = useState(false);
   const [saved, setSaved] = useState(false);
   const [acts, setActs] = useState<HqAct[] | null>(null);
@@ -244,7 +269,10 @@ export function HqAuthoritySettings() {
     setSaved(false);
     try {
       const next = await api.setHqAuthority(patch);
-      if (!isAuthority(next)) throw new Error("The saved setting could not be read. Reload settings.");
+      if (!isAuthority(next)) {
+        if (live.current) setError(keep("hqSettings.authority.savedUnreadable"));
+        return;
+      }
       if (live.current) {
         setState(next);
         setSaved(true);
@@ -253,8 +281,8 @@ export function HqAuthoritySettings() {
       if (!live.current) return;
       if (e instanceof ApiError && e.status === 409) {
         setStale(true);
-        setError("Authority was changed elsewhere. Reload to see the current setting.");
-      } else setError(e instanceof Error ? e.message : "That didn’t save. Try again.");
+        setError(keep("hqSettings.authority.stale"));
+      } else setError(e instanceof Error ? e.message : keep("hqSettings.authority.saveFailed"));
     } finally {
       if (live.current) setBusy(false);
     }
@@ -277,24 +305,22 @@ export function HqAuthoritySettings() {
 
   return (
     <section className={styles.section} aria-labelledby="hq-authority-h" data-testid="hq-authority">
-      <h2 id="hq-authority-h">Authority</h2>
+      <h2 id="hq-authority-h">{t("hqSettings.authority.title")}</h2>
       <p className={styles.hint}>
-        How much HQ does on its own. <b>Ask</b>: HQ puts a card in the conversation and nothing
-        happens until you confirm it. <b>Act</b>: HQ does it at once, through the same button you
-        would press, and the conversation shows what it did.
+        {rich(t("hqSettings.authority.hint"), [(s) => <b>{s}</b>, (s) => <b>{s}</b>])}
       </p>
       {readError && (
         <div role="alert" className={styles.err}>
-          <p>Authority could not be read. HQ asks first until it can be.</p>
+          <p>{t("hqSettings.authority.readFailed")}</p>
           <button type="button" className={styles.secBtnGhost} onClick={() => void load()}>
-            Reload
+            {t("hqSettings.authority.reload")}
           </button>
         </div>
       )}
       {state && (
         <div className={styles.aiField}>
           <span className={styles.aiFieldLabel} id="hq-authority-mode-h">
-            Mode
+            {t("hqSettings.authority.mode.title")}
           </span>
           <div
             className={styles.authorityPresets}
@@ -319,16 +345,16 @@ export function HqAuthoritySettings() {
           </div>
           {consoleOff && (
             <p className={styles.hint} data-testid="hq-authority-mode-unavailable">
-              HQ does it is turned off in this release. HQ works in Advanced.
+              {t("hqSettings.authority.mode.unavailable")}
             </p>
           )}
         </div>
       )}
       {state && mode === "console" && (
         <div className={styles.authorityLocked} data-testid="hq-authority-in-place">
-          <span className={styles.authorityLockLabel}>Always in place</span>
+          <span className={styles.authorityLockLabel}>{t("hqSettings.authority.inPlace.title")}</span>
           <ul>
-            {ALWAYS_IN_PLACE.map((l) => (
+            {ALWAYS_IN_PLACE(t).map((l) => (
               <li key={l}>{l}</li>
             ))}
           </ul>
@@ -338,7 +364,7 @@ export function HqAuthoritySettings() {
         <>
           <div className={styles.aiField}>
             <span className={styles.aiFieldLabel} id="hq-authority-preset-h">
-              Preset{state.preset === "custom" ? " · Custom" : ""}
+              {state.preset === "custom" ? t("hqSettings.authority.preset.titleCustom") : t("hqSettings.authority.preset.title")}
             </span>
             <div
               className={styles.authorityPresets}
@@ -363,20 +389,20 @@ export function HqAuthoritySettings() {
             </div>
             {state.preset === "custom" && (
               <p className={styles.hint} data-testid="hq-authority-custom">
-                Your own mix of the rows below.
+                {t("hqSettings.authority.preset.custom")}
               </p>
             )}
           </div>
 
-          <ul className={styles.authorityRows} aria-label="Authority by class">
+          <ul className={styles.authorityRows} aria-label={t("hqSettings.authority.rowsLabel")}>
             <li className={styles.authorityRow} data-testid="hq-authority-row-screen">
               <div className={styles.authorityMain}>
-                <span className={styles.authorityName}>Screen</span>
+                <span className={styles.authorityName}>{t("hqSettings.authority.screen")}</span>
                 <span className={styles.authorityExamples}>
-                  Open, arrange and navigate what your screen shows. Changes nothing else.
+                  {t("hqSettings.authority.screenExamples")}
                 </span>
               </div>
-              <span className={styles.authorityFixed}>Always acts</span>
+              <span className={styles.authorityFixed}>{t("hqSettings.authority.alwaysActs")}</span>
             </li>
             {CLASSES.map((c) => {
               const value = state.classes[c.id] ?? "ask";
@@ -392,19 +418,17 @@ export function HqAuthoritySettings() {
                   <div className={styles.authorityMain}>
                     <span className={styles.authorityName} id={nameId}>
                       {c.label}
-                      {risky ? <Stamp tone="down">RISKY</Stamp> : null}
+                      {risky ? <Stamp tone="down">{t("hqSettings.authority.risky")}</Stamp> : null}
                     </span>
                     <span className={styles.authorityExamples}>{c.examples}</span>
                     {c.id === "runs_commands" && state.shell_host && !state.shell_host.available && (
                       <span className={styles.authorityUnavailable} data-testid="hq-authority-shell-unavailable">
-                        Unavailable on this host: {state.shell_host.reason}. HQ does not run commands here.
+                        {t("hqSettings.authority.shellUnavailable", { reason: state.shell_host.reason })}
                       </span>
                     )}
                     {later && (
                       <span className={styles.authorityLater} data-testid={`hq-authority-later-${c.id}`}>
-                        {value === "act"
-                          ? "Kept · HQ still asks for these until a later update lets it act."
-                          : "HQ can't act on these yet; a later update adds it."}
+                        {value === "act" ? t("hqSettings.authority.laterKept") : t("hqSettings.authority.later")}
                       </span>
                     )}
                     {state.untrusted_classes?.includes(c.id) && (
@@ -427,7 +451,7 @@ export function HqAuthoritySettings() {
                         disabled={off}
                         onClick={() => setClass(c.id, v)}
                       >
-                        {v === "ask" ? "Ask" : "Act"}
+                        {v === "ask" ? t("hqSettings.authority.ask") : t("hqSettings.authority.act")}
                       </button>
                     ))}
                   </div>
@@ -435,37 +459,31 @@ export function HqAuthoritySettings() {
               );
             })}
           </ul>
-          <p className={styles.hint}>
-            Screen and reversible changes act even after HQ has read text an agent or a website
-            wrote (a session&rsquo;s screen, a report, a file, a command&rsquo;s output). Starts,
-            sends and commands ask first after that, unless you switch them on above. HQ starts API sessions itself, never with
-            permission bypass; a terminal session is always started on its card. Messages HQ
-            types into sessions follow Autonomy below.
-          </p>
+          <p className={styles.hint}>{t("hqSettings.authority.untrustedNote")}</p>
         </>
       )}
       {error && (
         <div role="alert" className={styles.err}>
-          <p>{error}</p>
+          <p>{said(t, error)}</p>
           {stale && (
             <button type="button" className={styles.secBtnGhost} onClick={() => void load()}>
-              Reload
+              {t("hqSettings.authority.reload")}
             </button>
           )}
         </div>
       )}
       {saved && (
         <p role="status" className={styles.ok}>
-          Saved. It applies from your next question; lowering it also applies to a question HQ is working on now.
+          {t("hqSettings.authority.saved")}
         </p>
       )}
 
       {mode === "advanced" && (
         <div className={styles.authorityLocked} data-testid="hq-authority-always-card">
-          <span className={styles.authorityLockLabel}>Always a card</span>
-          <p>Whatever a row above says, these wait for your tap, and the card says why:</p>
+          <span className={styles.authorityLockLabel}>{t("hqSettings.authority.alwaysCard.title")}</span>
+          <p>{t("hqSettings.authority.alwaysCard.intro")}</p>
           <ul>
-            {ALWAYS_CARD.map((l) => (
+            {ALWAYS_CARD(t).map((l) => (
               <li key={l}>{l}</li>
             ))}
           </ul>
@@ -473,26 +491,26 @@ export function HqAuthoritySettings() {
       )}
 
       <div className={styles.authorityLocked} data-testid="hq-authority-locked">
-        <span className={styles.authorityLockLabel}>Locked</span>
-        <p>HQ never changes these, in either direction, at any level:</p>
+        <span className={styles.authorityLockLabel}>{t("hqSettings.authority.locked.title")}</span>
+        <p>{t("hqSettings.authority.locked.intro")}</p>
         <ul>
-          {LOCKED.map((l) => (
+          {LOCKED(t).map((l) => (
             <li key={l}>{l}</li>
           ))}
         </ul>
-        <p className={styles.hint}>Always yours, never HQ&rsquo;s: {YOURS}</p>
+        <p className={styles.hint}>{t("hqSettings.authority.yours")}</p>
       </div>
 
       <h3 className={styles.subhead} id="hq-acts-h">
-        Recent acts
+        {t("hqSettings.authority.acts.title")}
       </h3>
       {actsError ? (
         <p className={styles.hint} role="status">
-          The acts log could not be read just now.
+          {t("hqSettings.authority.acts.readFailed")}
         </p>
       ) : acts && acts.length === 0 ? (
         <p className={styles.hint} data-testid="hq-acts-empty">
-          HQ hasn&rsquo;t acted on its own yet. Every act shows here and in its conversation.
+          {t("hqSettings.authority.acts.empty")}
         </p>
       ) : acts ? (
         <ul className={styles.activityList} aria-labelledby="hq-acts-h" data-testid="hq-acts">
@@ -503,16 +521,18 @@ export function HqAuthoritySettings() {
                 {a.title ? ` · ${a.title}` : ""}
               </span>
               <span className={styles.authorityActMeta}>
-                {OUTCOME[a.state] ?? a.state} ·{" "}
-                {a.via === "call"
-                  ? "on a call"
-                  : a.proactive
-                    ? "looking for ways to help"
-                    : a.via === "initiative"
-                      ? "started by HQ"
-                      : "typed"}{" "}
-                ·{" "}
-                {when(a.ts)}
+                {t("hqSettings.authority.acts.meta", {
+                  outcome: outcomeWords(t, a.state),
+                  via:
+                    a.via === "call"
+                      ? t("hqSettings.authority.acts.viaCall")
+                      : a.proactive
+                        ? t("hqSettings.authority.acts.viaProactive")
+                        : a.via === "initiative"
+                          ? t("hqSettings.authority.acts.viaInitiative")
+                          : t("hqSettings.authority.acts.viaTyped"),
+                  when: when(a.ts),
+                })}
               </span>
             </li>
           ))}

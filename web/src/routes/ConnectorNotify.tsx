@@ -26,7 +26,10 @@
  *  hourly cap) stays in the bell and is never sent later; the deliveries list says so. */
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useBrand } from "../app/brand";
 import { ApiError, api } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import {
   NOTIFY_CLASSES,
   NOTIFY_CLASSES_DEFAULT,
@@ -53,7 +56,9 @@ import {
 import styles from "./ConnectorsSettings.module.css";
 import settings from "./Settings.module.css";
 
-function message(e: unknown, fallback: string): string {
+type Translate = (id: string, values?: Record<string, unknown>) => string;
+
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
@@ -65,21 +70,23 @@ function browserZone(): string {
   }
 }
 
-function windowLabel(s: number): string {
-  if (s === 0) return "No bundling: one message per event";
-  return s < 60 ? `${s} seconds` : `${s / 60} minute${s === 60 ? "" : "s"}`;
+function windowLabel(t: Translate, s: number): string {
+  if (s === 0) return t("connectors.notify.window.none");
+  return s < 60
+    ? t("connectors.notify.window.seconds", { s })
+    : t("connectors.notify.window.minutes", { count: s / 60, m: String(s / 60) });
 }
 
-const SOURCES_FAILED = "Couldn’t read your workflows and automations.";
+const SOURCES_FAILED = (): Said => keep("connectors.notify.sourcesFailed");
 
-function when(ts: number): string {
+function when(t: Translate, ts: number): string {
   const d = new Date(ts * 1000);
   const now = new Date();
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   if (d.toDateString() === now.toDateString()) return time;
   const y = new Date(now);
   y.setDate(now.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return `Yesterday ${time}`;
+  if (d.toDateString() === y.toDateString()) return t("connectors.notify.yesterday", { time });
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
@@ -97,6 +104,8 @@ export function ConnectorNotify({
   busy: boolean;
   onChanged: () => Promise<void>;
 }) {
+  const t = useT();
+  const product = useBrand().name;
   const n = inst.notify;
   const eligible = (inst.recipients ?? []).filter((r) =>
     notifyEligible(adapter, r.kind),
@@ -114,16 +123,16 @@ export function ConnectorNotify({
   const [cap, setCap] = useState(String(n?.cap_per_hour ?? 20));
   const [includeLine, setIncludeLine] = useState(!!n?.include_line);
   const [working, setWorking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [recent, setRecent] = useState<ConnectorDelivery[] | null>(null);
-  const [recentError, setRecentError] = useState<string | null>(null);
+  const [recentError, setRecentError] = useState<Said | null>(null);
   const matrixKind = adapter === "matrix-cs";
   const [audience, setAudience] = useState<"private" | "room">(
     matrixKind && n?.audience === "room" ? "room" : "private",
   );
   /** The rooms as the server reads them now; `null` until asked, or while it is being read. */
   const [rooms, setRooms] = useState<RecipientCandidate[] | null>(null);
-  const [roomsError, setRoomsError] = useState<string | null>(null);
+  const [roomsError, setRoomsError] = useState<Said | null>(null);
   /** The room and count the Commander ticked: `"<room id>:<count>"`. A changed count unticks. */
   const [confirmed, setConfirmed] = useState("");
 
@@ -134,7 +143,7 @@ export function ConnectorNotify({
       const r = await api.connectorCandidates(inst.id);
       setRooms(r.candidates);
     } catch (e) {
-      setRoomsError(message(e, "Couldn’t read the rooms."));
+      setRoomsError(message(e, keep("connectors.notify.roomsFailed")));
     }
   }, [inst.id]);
   const roomsWanted = matrixKind && audience === "room";
@@ -151,7 +160,7 @@ export function ConnectorNotify({
         setRoomsError(null);
       })
       .catch((e: unknown) => {
-        if (alive) setRoomsError(message(e, "Couldn’t read the rooms."));
+        if (alive) setRoomsError(message(e, keep("connectors.notify.roomsFailed")));
       });
     return () => {
       alive = false;
@@ -165,7 +174,7 @@ export function ConnectorNotify({
   const [sources, setSources] = useState<
     (NotifySource & { name: string })[] | null
   >(null);
-  const [sourcesError, setSourcesError] = useState<string | null>(null);
+  const [sourcesError, setSourcesError] = useState<Said | null>(null);
   /** The picker's choice, added only by the Add button: arrowing through a closed select must
    *  never change the list by itself. */
   const [adding, setAdding] = useState("");
@@ -187,7 +196,7 @@ export function ConnectorNotify({
       const r = await api.automations();
       setSources(notifySourceOptions(r.automations ?? []));
     } catch (e) {
-      setSourcesError(message(e, SOURCES_FAILED));
+      setSourcesError(message(e, SOURCES_FAILED()));
     }
   }, []);
   // Read when "Only these" is opened (and for a route that is already limited), never for a
@@ -203,7 +212,7 @@ export function ConnectorNotify({
         setSourcesError(null);
       })
       .catch((e: unknown) => {
-        if (alive) setSourcesError(message(e, SOURCES_FAILED));
+        if (alive) setSourcesError(message(e, SOURCES_FAILED()));
       });
     return () => {
       alive = false;
@@ -216,7 +225,7 @@ export function ConnectorNotify({
       setRecent(r.deliveries);
       setRecentError(null);
     } catch (e) {
-      setRecentError(message(e, "Couldn’t read the recent notifications."));
+      setRecentError(message(e, keep("connectors.notify.recentFailed")));
     }
   }, [inst.id]);
 
@@ -229,7 +238,7 @@ export function ConnectorNotify({
       })
       .catch((e: unknown) => {
         if (alive)
-          setRecentError(message(e, "Couldn’t read the recent notifications."));
+          setRecentError(message(e, keep("connectors.notify.recentFailed")));
       });
     return () => {
       alive = false;
@@ -251,14 +260,11 @@ export function ConnectorNotify({
   const roomOff = (id: string): string | null => {
     if (rooms === null) return null;
     const f = fact(id);
-    if (!f) return "the bot isn’t in this room any more";
+    if (!f) return t("connectors.notify.roomGone");
     if (f.unavailable) return f.unavailable;
-    return typeof f.members === "number"
-      ? null
-      : "its members couldn’t be checked";
+    return typeof f.members === "number" ? null : t("connectors.notify.roomUnchecked");
   };
   const count = room ? fact(dest)?.members : undefined;
-  const people = (c: number) => `${c} ${c === 1 ? "person" : "people"}`;
   /** Already on, to this room, as a room: nothing new is switched on by a save. */
   const roomKept =
     room && !!n.enabled && n.audience === "room" && n.destination === dest;
@@ -321,7 +327,7 @@ export function ConnectorNotify({
       await onChanged();
       await loadRecent();
     } catch (e) {
-      setError(message(e, "Couldn’t save the notifications."));
+      setError(message(e, keep("connectors.notify.saveFailed")));
       if (room && !roomKept) {
         // A refused room is a room that may have changed (someone joined, it became encrypted):
         // the tick is for a count that no longer holds, so it goes, and the rooms are read
@@ -335,16 +341,17 @@ export function ConnectorNotify({
   };
 
   const identityLine = (): string => {
-    if (email)
-      return `Mail to ${dest}. BattleLab can’t verify who reads that address, and mail can’t be taken back once it’s sent.`;
+    if (email) return t("connectors.notify.identity.email", { dest, product });
     if (pinned && matrix)
-      return `Matrix room “${pinned.label}”: just the bot and ${pinned.member}. Only switch this on if ${pinned.member} is you. If anyone else joins, nothing more is sent.`;
+      return t("connectors.notify.identity.matrixPinned", {
+        label: pinned.label,
+        member: pinned.member,
+      });
     if (pinned)
-      return `Telegram user ${pinned.label} (id ${pinned.id}). Only switch this on if that’s you: every notification will go to this chat.`;
-    if (matrix)
-      return "When you switch this on, BattleLab checks that the room holds just the bot and one person, and shows who that is.";
+      return t("connectors.notify.identity.telegram", { label: pinned.label, id: pinned.id });
+    if (matrix) return t("connectors.notify.identity.matrix", { product });
     return chosen
-      ? `Telegram user ${chosen.label} (id ${chosen.id}). Only switch this on if that’s you: every notification will go to this chat.`
+      ? t("connectors.notify.identity.telegram", { label: chosen.label, id: chosen.id })
       : "";
   };
 
@@ -366,16 +373,14 @@ export function ConnectorNotify({
         id={`${inst.id}-notify-h`}
         tabIndex={-1}
       >
-        Notifications
+        {t("connectors.notify.title")}
       </h4>
       <p className={settings.hint}>
-        Send a short copy of BattleLab’s notifications to{" "}
         {email
-          ? "an address of your own"
+          ? t("connectors.notify.hintEmail", { product })
           : matrix
-            ? "a room of just you and the bot, or to a room you pick"
-            : "one private chat you own"}
-        . The bell and your device notifications don’t change.
+            ? t("connectors.notify.hintMatrix", { product })
+            : t("connectors.notify.hintChat", { product })}
       </p>
       {off && (
         <p
@@ -399,14 +404,14 @@ export function ConnectorNotify({
           onChange={(e) => setEnabled(e.target.checked)}
           data-testid="connector-notify-enabled"
         />
-        <span>Send notifications here</span>
+        <span>{t("connectors.notify.enable")}</span>
       </label>
       {matrix && (
         <fieldset
           className={styles.notifySet}
           data-testid="connector-notify-audience"
         >
-          <legend className={settings.hint}>Send to</legend>
+          <legend className={settings.hint}>{t("connectors.notify.sendTo")}</legend>
           <label className={styles.choice}>
             <input
               type="radio"
@@ -415,10 +420,8 @@ export function ConnectorNotify({
               disabled={!idle}
               onChange={() => setAudience("private")}
             />
-            <span className={styles.choiceTitle}>Only me</span>
-            <span className={styles.choiceText}>
-              A private room with just you and the bot.
-            </span>
+            <span className={styles.choiceTitle}>{t("connectors.notify.onlyMe")}</span>
+            <span className={styles.choiceText}>{t("connectors.notify.onlyMeText")}</span>
           </label>
           <label className={styles.choice}>
             <input
@@ -428,10 +431,8 @@ export function ConnectorNotify({
               disabled={!idle}
               onChange={() => setAudience("room")}
             />
-            <span className={styles.choiceTitle}>A room</span>
-            <span className={styles.choiceText}>
-              Everyone in the room can read these notifications.
-            </span>
+            <span className={styles.choiceTitle}>{t("connectors.notify.aRoom")}</span>
+            <span className={styles.choiceText}>{t("connectors.notify.aRoomText")}</span>
           </label>
         </fieldset>
       )}
@@ -441,11 +442,9 @@ export function ConnectorNotify({
             className={styles.notifySet}
             data-testid="connector-notify-rooms"
           >
-            <legend className={settings.hint}>Your saved rooms</legend>
+            <legend className={settings.hint}>{t("connectors.notify.savedRooms")}</legend>
             {eligible.length === 0 && (
-              <p className={settings.hint}>
-                No saved room yet: save one as a recipient above first.
-              </p>
+              <p className={settings.hint}>{t("connectors.notify.noRoom")}</p>
             )}
             {eligible.map((r) => {
               const why = roomOff(r.id);
@@ -467,11 +466,20 @@ export function ConnectorNotify({
                   <span className={styles.choiceText}>
                     {rooms === null
                       ? roomsError
-                        ? "Not read"
-                        : "Reading who is in it…"
+                        ? t("connectors.notify.notRead")
+                        : t("connectors.notify.readingRoom")
                       : why
-                        ? `${typeof f?.members === "number" ? `${people(f.members)} · ` : ""}${why}, so it can’t be used`
-                        : `${people(f?.members ?? 0)} · not encrypted`}
+                        ? typeof f?.members === "number"
+                          ? t("connectors.notify.roomOffCounted", {
+                              count: f.members,
+                              n: String(f.members),
+                              why,
+                            })
+                          : t("connectors.notify.roomOff", { why })
+                        : t("connectors.notify.roomOk", {
+                            count: f?.members ?? 0,
+                            n: String(f?.members ?? 0),
+                          })}
                   </span>
                 </label>
               );
@@ -483,7 +491,7 @@ export function ConnectorNotify({
               role="alert"
               data-testid="connector-notify-rooms-error"
             >
-              {roomsError}
+              {said(t, roomsError)}
             </p>
           )}
           <div className={styles.actions}>
@@ -494,29 +502,27 @@ export function ConnectorNotify({
               onClick={() => void loadRooms()}
               data-testid="connector-notify-rooms-refresh"
             >
-              Read the rooms again
+              {t("connectors.notify.readRoomsAgain")}
             </button>
           </div>
           <p
             className={settings.callout}
             data-testid="connector-notify-room-copy"
           >
-            A copy sent to a room carries what happened, the source’s kind and
-            name, and a link into BattleLab. It never carries a session’s title,
-            an agent’s words or HQ’s line. The link shows this BattleLab’s
-            address to everyone in the room.
+            {t("connectors.notify.roomCopy", { product })}
           </p>
           {roomKept ? (
             <p
               className={settings.hint}
               data-testid="connector-notify-identity"
             >
-              Sending to the room “{chosen?.label ?? dest}”
               {typeof count === "number"
-                ? `: ${people(count)} ${count === 1 ? "is" : "are"} in it now.`
-                : "."}{" "}
-              The room is checked again before every message: if it becomes
-              encrypted or the bot leaves, nothing more is sent.
+                ? t("connectors.notify.roomKeptCounted", {
+                    room: chosen?.label ?? dest,
+                    count,
+                    n: String(count),
+                  })
+                : t("connectors.notify.roomKept", { room: chosen?.label ?? dest })}
             </p>
           ) : (
             typeof count === "number" &&
@@ -532,8 +538,11 @@ export function ConnectorNotify({
                   data-testid="connector-notify-room-confirm"
                 />
                 <span>
-                  {people(count)} in {chosen?.label ?? dest} will read these
-                  notifications
+                  {t("connectors.notify.roomConfirm", {
+                    count,
+                    n: String(count),
+                    room: chosen?.label ?? dest,
+                  })}
                 </span>
               </label>
             )
@@ -543,7 +552,7 @@ export function ConnectorNotify({
         <>
           <div className={styles.notifyRow}>
             <label htmlFor={`${inst.id}-notify-dest`}>
-              Send to (one of your saved recipients)
+              {t("connectors.notify.destLabel")}
             </label>
             <select
               id={`${inst.id}-notify-dest`}
@@ -554,11 +563,11 @@ export function ConnectorNotify({
               data-testid="connector-notify-destination"
             >
               {eligible.length === 0 && (
-                <option value="">No eligible recipient</option>
+                <option value="">{t("connectors.notify.noEligible")}</option>
               )}
               {eligible.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.label} · {r.kind === "email" ? "address" : r.kind}
+                  {r.label} · {r.kind === "email" ? t("connectors.notify.addressKind") : r.kind}
                 </option>
               ))}
             </select>
@@ -574,7 +583,7 @@ export function ConnectorNotify({
         </>
       )}
       <fieldset className={styles.notifySet}>
-        <legend className={settings.hint}>Which notifications</legend>
+        <legend className={settings.hint}>{t("connectors.notify.which")}</legend>
         {NOTIFY_CLASSES.map((c) => (
           <label key={c} className={settings.aiToggle}>
             <input
@@ -593,7 +602,7 @@ export function ConnectorNotify({
         ))}
       </fieldset>
       <fieldset className={styles.notifySet} data-testid="connector-notify-from">
-        <legend className={settings.hint}>From</legend>
+        <legend className={settings.hint}>{t("connectors.notify.from")}</legend>
         <label className={styles.choice}>
           <input
             type="radio"
@@ -602,7 +611,7 @@ export function ConnectorNotify({
             disabled={!idle}
             onChange={() => setLimited(false)}
           />
-          <span className={styles.choiceTitle}>Everything</span>
+          <span className={styles.choiceTitle}>{t("connectors.notify.everything")}</span>
         </label>
         <label className={styles.choice}>
           <input
@@ -613,17 +622,16 @@ export function ConnectorNotify({
             disabled={!idle}
             onChange={() => setLimited(true)}
           />
-          <span className={styles.choiceTitle}>Only these</span>
+          <span className={styles.choiceTitle}>{t("connectors.notify.onlyThese")}</span>
           <span className={styles.choiceText}>
-            A notification is sent here only when it comes from one of them. Up
-            to {NOTIFY_ONLY_MAX}.
+            {t("connectors.notify.onlyTheseText", { max: NOTIFY_ONLY_MAX })}
           </span>
         </label>
       </fieldset>
       {limited && (
         <div className={styles.sourcesBlock} data-testid="connector-notify-only">
           {picked.length > 0 && (
-            <ul className={styles.sources} aria-label="Chosen sources">
+            <ul className={styles.sources} aria-label={t("connectors.notify.chosenSources")}>
               {picked.map((e) => {
                 const kind = NOTIFY_SOURCE_KIND[e.kind];
                 const name = notifySourceName(e);
@@ -641,9 +649,9 @@ export function ConnectorNotify({
                       className={settings.secBtnGhost}
                       disabled={!idle}
                       onClick={() => removeSource(e)}
-                      aria-label={`Remove ${kind}: ${name}`}
+                      aria-label={t("connectors.notify.removeSourceAria", { kind, name })}
                     >
-                      Remove
+                      {t("connectors.common.remove")}
                     </button>
                   </li>
                 );
@@ -657,25 +665,35 @@ export function ConnectorNotify({
               value={adding}
               disabled={!idle || full || sources === null}
               onChange={(e) => setAdding(e.target.value)}
-              aria-label="Add a workflow or an automation"
+              aria-label={t("connectors.notify.pickAria")}
               data-testid="connector-notify-source-pick"
             >
               <option value="">
                 {sources === null
                   ? sourcesError
-                    ? "Not read"
-                    : "Reading your workflows and automations…"
+                    ? t("connectors.notify.notRead")
+                    : t("connectors.notify.readingSources")
                   : offered.length === 0
-                    ? "Nothing more to add"
-                    : "Add a workflow or an automation…"}
+                    ? t("connectors.notify.nothingMore")
+                    : t("connectors.notify.pick")}
               </option>
               {(["workflow", "automation"] as const).map((k) => {
                 const group = offered.filter((o) => o.kind === k);
                 return group.length ? (
-                  <optgroup key={k} label={`${NOTIFY_SOURCE_KIND[k]}s`}>
+                  <optgroup
+                    key={k}
+                    label={
+                      k === "workflow"
+                        ? t("connectors.notify.groupWorkflow")
+                        : t("connectors.notify.groupAutomation")
+                    }
+                  >
                     {group.map((o) => (
                       <option key={sourceKey(o)} value={sourceKey(o)}>
-                        {o.name || `${NOTIFY_SOURCE_KIND[k]} without a name`}
+                        {o.name ||
+                          (k === "workflow"
+                            ? t("connectors.notify.unnamedWorkflow")
+                            : t("connectors.notify.unnamedAutomation"))}
                       </option>
                     ))}
                   </optgroup>
@@ -689,13 +707,12 @@ export function ConnectorNotify({
               onClick={addSource}
               data-testid="connector-notify-source-add"
             >
-              Add
+              {t("connectors.common.add")}
             </button>
           </div>
           {full && (
             <p className={settings.hint} data-testid="connector-notify-source-full">
-              {NOTIFY_ONLY_MAX} is the most a connection can name. Remove one to
-              add another.
+              {t("connectors.notify.full", { max: NOTIFY_ONLY_MAX })}
             </p>
           )}
           {sourcesError && (
@@ -705,7 +722,7 @@ export function ConnectorNotify({
                 role="alert"
                 data-testid="connector-notify-sources-error"
               >
-                {sourcesError}
+                {said(t, sourcesError)}
               </p>
               <div className={styles.actions}>
                 <button
@@ -714,7 +731,7 @@ export function ConnectorNotify({
                   disabled={!idle}
                   onClick={() => void loadSources()}
                 >
-                  Read them again
+                  {t("connectors.notify.readAgain")}
                 </button>
               </div>
             </>
@@ -725,26 +742,19 @@ export function ConnectorNotify({
               role="note"
               data-testid="connector-notify-source-gone"
             >
-              Chosen sources that no longer exist: {goneCount}. Nothing is sent
-              for them.{" "}
-              If you remove the last one, choose Everything: an empty list is
-              never saved, and never means “everything”.
+              {t("connectors.notify.gone", { n: goneCount })}
             </p>
           )}
           {namesUnread && (
             <p className={settings.hint} data-testid="connector-notify-source-unknown">
-              The names couldn’t be read just now. Your chosen sources are kept
-              as they are.
+              {t("connectors.notify.namesUnread")}
             </p>
           )}
-          <p className={settings.hint}>
-            Sessions you start yourself, missions and HQ are not sent here while
-            “Only these” is chosen.
-          </p>
+          <p className={settings.hint}>{t("connectors.notify.onlyTheseOut")}</p>
         </div>
       )}
       <div className={styles.notifyRow}>
-        <label htmlFor={`${inst.id}-notify-window`}>Bundle events within</label>
+        <label htmlFor={`${inst.id}-notify-window`}>{t("connectors.notify.bundle")}</label>
         <select
           id={`${inst.id}-notify-window`}
           className={settings.aiInput}
@@ -754,7 +764,7 @@ export function ConnectorNotify({
         >
           {NOTIFY_WINDOWS.map((w) => (
             <option key={w} value={w}>
-              {windowLabel(w)}
+              {windowLabel(t, w)}
             </option>
           ))}
         </select>
@@ -768,7 +778,7 @@ export function ConnectorNotify({
             onChange={(e) => setQuietOn(e.target.checked)}
             data-testid="connector-notify-quiet"
           />
-          <span>Quiet hours</span>
+          <span>{t("connectors.notify.quiet")}</span>
         </label>
         <input
           type="time"
@@ -776,21 +786,21 @@ export function ConnectorNotify({
           value={from}
           disabled={!idle || !quietOn}
           onChange={(e) => setFrom(e.target.value)}
-          aria-label="Quiet hours start"
+          aria-label={t("connectors.notify.quietStart")}
         />
-        <span>to</span>
+        <span>{t("connectors.notify.quietTo")}</span>
         <input
           type="time"
           className={`${settings.aiInput} ${styles.notifyTime}`}
           value={to}
           disabled={!idle || !quietOn}
           onChange={(e) => setTo(e.target.value)}
-          aria-label="Quiet hours end"
+          aria-label={t("connectors.notify.quietEnd")}
         />
         <span className={styles.meta}>{tz}</span>
       </div>
       <div className={styles.notifyRow}>
-        <label htmlFor={`${inst.id}-notify-cap`}>At most</label>
+        <label htmlFor={`${inst.id}-notify-cap`}>{t("connectors.notify.atMost")}</label>
         <input
           id={`${inst.id}-notify-cap`}
           type="number"
@@ -803,7 +813,7 @@ export function ConnectorNotify({
           onChange={(e) => setCap(e.target.value)}
           data-testid="connector-notify-cap"
         />
-        <span>messages an hour</span>
+        <span>{t("connectors.notify.perHour")}</span>
       </div>
       {!room && (
         <>
@@ -815,22 +825,15 @@ export function ConnectorNotify({
               onChange={(e) => setIncludeLine(e.target.checked)}
               data-testid="connector-notify-line"
             />
-            <span>Include HQ’s line</span>
+            <span>{t("connectors.notify.includeLine")}</span>
           </label>
           <p className={settings.hint}>
-            Off: each message holds only what happened (“Waiting for your
-            approval”) and a link into BattleLab. On: HQ’s one-line note goes
-            too. It is written by your AI from project, mission and automation
-            names, and it leaves BattleLab for {connector}.
+            {t("connectors.notify.includeLineHint", { product, connector })}
           </p>
         </>
       )}
       <p className={settings.callout}>
-        Skipped notifications (quiet hours, over the hourly limit) stay in the
-        bell; they are never sent later.{" "}
-        {email
-          ? "Mail can’t be taken back: when you handle one in the app, the mail stays as it was."
-          : "When you handle one in the app, its message is edited to “✓ resolved”."}
+        {email ? t("connectors.notify.skippedEmail") : t("connectors.notify.skippedEdit")}
       </p>
       {error && (
         <p
@@ -838,7 +841,7 @@ export function ConnectorNotify({
           role="alert"
           data-testid="connector-notify-error"
         >
-          {error}
+          {said(t, error)}
         </p>
       )}
       {noSource && (
@@ -847,8 +850,7 @@ export function ConnectorNotify({
           id={`${inst.id}-notify-save-why`}
           data-testid="connector-notify-save-why"
         >
-          Choose at least one source, or choose Everything, to save. An empty
-          list is never saved as “everything”.
+          {t("connectors.notify.noSource")}
         </p>
       )}
       <div className={styles.actions}>
@@ -866,22 +868,22 @@ export function ConnectorNotify({
           data-testid="connector-notify-save"
         >
           {working
-            ? "Saving…"
+            ? t("connectors.common.saving")
             : room && enabled && !roomKept
-              ? "Send to this room"
-              : "Save notifications"}
+              ? t("connectors.notify.sendRoom")
+              : t("connectors.notify.save")}
         </button>
       </div>
-      <h4 className={settings.subhead}>Recent</h4>
+      <h4 className={settings.subhead}>{t("connectors.notify.recent")}</h4>
       {recentError ? (
         <p
           className={settings.hint}
           data-testid="connector-notify-recent-error"
         >
-          {recentError}
+          {said(t, recentError)}
         </p>
       ) : recent && recent.length === 0 ? (
-        <p className={settings.hint}>Nothing sent yet.</p>
+        <p className={settings.hint}>{t("connectors.notify.nothingSent")}</p>
       ) : (
         <ul className={styles.deliveries} data-testid="connector-notify-recent">
           {(recent ?? []).map((d) => {
@@ -889,7 +891,10 @@ export function ConnectorNotify({
             const labels = d.members.map((m) => m.label);
             const about =
               labels.length > 1
-                ? `${labels.length} events · ${[...new Set(labels)].join(", ")}`
+                ? t("connectors.notify.events", {
+                    n: labels.length,
+                    labels: [...new Set(labels)].join(", "),
+                  })
                 : (labels[0] ?? "");
             return (
               <li
@@ -900,9 +905,9 @@ export function ConnectorNotify({
                 <b>{what}</b>
                 <span className={styles.meta}>
                   {" · "}
-                  {when(d.at)}
+                  {when(t, d.at)}
                   {about ? ` · ${about}` : ""}
-                  {d.audience === "room" ? " · to a room" : ""}
+                  {d.audience === "room" ? ` · ${t("connectors.notify.toRoom")}` : ""}
                   {detail ? ` · ${detail}` : ""}
                 </span>
               </li>

@@ -10,6 +10,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Stamp } from "../components/hud/Meters";
 import { ApiError, api } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { t as tr } from "../lib/i18n/runtime";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import type { ProjectEntity } from "../types/api";
 import type {
   HqAuthorityValue,
@@ -26,41 +30,53 @@ import { HqFollowupsList } from "./HqFollowupsList";
 import { HqSetupsList } from "./HqSetupsList";
 import styles from "./Settings.module.css";
 
-const ROWS: { id: HqInitiativeClass; label: string; examples: string; risky?: boolean }[] = [
+type T = ReturnType<typeof useT>;
+
+// Labels are getters: read in the language active when shown, never frozen at import.
+const ROWS: { readonly id: HqInitiativeClass; readonly label: string; readonly examples: string; readonly risky?: boolean }[] = [
   {
     id: "reversible",
-    label: "Reversible changes",
-    examples: "Rename, tag or move a session inside the instruction's projects.",
+    get label() { return tr("hqSettings.initiative.row.reversible"); },
+    get examples() { return tr("hqSettings.initiative.row.reversibleExamples"); },
   },
   {
     id: "starts",
-    label: "Starts or sends",
-    examples: "Start or message an API session in the instruction's projects, hand it files.",
+    get label() { return tr("hqSettings.initiative.row.starts"); },
+    get examples() { return tr("hqSettings.initiative.row.startsExamples"); },
   },
   {
     id: "destructive",
-    label: "Destructive",
-    examples: "Archive or close a session, forget a memory note.",
+    get label() { return tr("hqSettings.initiative.row.destructive"); },
+    get examples() { return tr("hqSettings.initiative.row.destructiveExamples"); },
     risky: true,
   },
 ];
 
-const KINDS: { id: HqTriggerKind; label: string }[] = [
-  { id: "schedule", label: "On a schedule" },
-  { id: "session_finished", label: "A session finishes" },
-  { id: "session_needs_you", label: "A session asks for you" },
-  { id: "notification", label: "A notification" },
+const KINDS: { readonly id: HqTriggerKind; readonly label: string }[] = [
+  { id: "schedule", get label() { return tr("hqSettings.initiative.kind.schedule"); } },
+  { id: "session_finished", get label() { return tr("hqSettings.initiative.kind.sessionFinished"); } },
+  { id: "session_needs_you", get label() { return tr("hqSettings.initiative.kind.sessionNeedsYou"); } },
+  { id: "notification", get label() { return tr("hqSettings.initiative.kind.notification"); } },
 ];
 
-const EVERY: { id: HqScheduleEvery; label: string }[] = [
-  { id: "day", label: "Every day" },
-  { id: "weekday", label: "Every weekday" },
-  { id: "week", label: "Every week" },
-  { id: "month", label: "Every month" },
-  { id: "hours", label: "Every few hours" },
+const EVERY: { readonly id: HqScheduleEvery; readonly label: string }[] = [
+  { id: "day", get label() { return tr("hqSettings.initiative.every.day"); } },
+  { id: "weekday", get label() { return tr("hqSettings.initiative.every.weekday"); } },
+  { id: "week", get label() { return tr("hqSettings.initiative.every.week"); } },
+  { id: "month", get label() { return tr("hqSettings.initiative.every.month"); } },
+  { id: "hours", get label() { return tr("hqSettings.initiative.every.hours"); } },
 ];
 
-const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+/** The days of the week, Monday first (a trigger's `day` is 1 to 7). */
+const WEEKDAYS = (t: T) => [
+  t("hqSettings.initiative.weekday.mon"),
+  t("hqSettings.initiative.weekday.tue"),
+  t("hqSettings.initiative.weekday.wed"),
+  t("hqSettings.initiative.weekday.thu"),
+  t("hqSettings.initiative.weekday.fri"),
+  t("hqSettings.initiative.weekday.sat"),
+  t("hqSettings.initiative.weekday.sun"),
+];
 
 const when = (ts: number) =>
   new Date(ts * 1000).toLocaleString(undefined, {
@@ -83,15 +99,16 @@ function isInitiative(v: unknown): v is HqInitiative {
 }
 
 /** One trigger in words, for the list. */
-function triggerWords(t: HqTrigger): string {
-  if (t.kind === "session_finished") return "When a session finishes";
-  if (t.kind === "session_needs_you") return "When a session asks for you";
-  if (t.kind === "notification") return "On a notification";
-  if (t.every === "hours") return `Every ${t.hours ?? 1} h`;
-  if (t.every === "week") return `Every ${WEEKDAYS[(t.day ?? 1) - 1]}, ${t.at}`;
-  if (t.every === "month") return `Monthly on day ${t.day ?? 1}, ${t.at}`;
-  if (t.every === "weekday") return `Weekdays, ${t.at}`;
-  return `Every day, ${t.at}`;
+function triggerWords(t: T, x: HqTrigger): string {
+  if (x.kind === "session_finished") return t("hqSettings.initiative.trigger.sessionFinished");
+  if (x.kind === "session_needs_you") return t("hqSettings.initiative.trigger.sessionNeedsYou");
+  if (x.kind === "notification") return t("hqSettings.initiative.trigger.notification");
+  if (x.every === "hours") return t("hqSettings.initiative.trigger.hours", { hours: x.hours ?? 1 });
+  if (x.every === "week")
+    return t("hqSettings.initiative.trigger.week", { day: String(WEEKDAYS(t)[(x.day ?? 1) - 1]), at: String(x.at) });
+  if (x.every === "month") return t("hqSettings.initiative.trigger.month", { day: x.day ?? 1, at: String(x.at) });
+  if (x.every === "weekday") return t("hqSettings.initiative.trigger.weekday", { at: String(x.at) });
+  return t("hqSettings.initiative.trigger.day", { at: String(x.at) });
 }
 
 const EMPTY: HqInstructionDraft = {
@@ -126,6 +143,7 @@ function Editor({
   onSave: (draft: HqInstructionDraft) => void;
   onCancel: () => void;
 }) {
+  const t = useT();
   const [draft, setDraft] = useState<HqInstructionDraft>(initial);
   const sched = draft.triggers.find((t) => t.kind === "schedule");
   const has = (k: HqTriggerKind) => draft.triggers.some((t) => t.kind === k);
@@ -164,7 +182,7 @@ function Editor({
       }}
     >
       <label className={styles.aiField}>
-        <span className={styles.aiFieldLabel}>Name</span>
+        <span className={styles.aiFieldLabel}>{t("hqSettings.initiative.editor.name")}</span>
         <input
           className={styles.aiInput}
           value={draft.title}
@@ -174,7 +192,7 @@ function Editor({
         />
       </label>
       <label className={styles.aiField}>
-        <span className={styles.aiFieldLabel}>What HQ should do</span>
+        <span className={styles.aiFieldLabel}>{t("hqSettings.initiative.editor.text")}</span>
         <textarea
           className={`${styles.aiInput} ${styles.initiativeText}`}
           value={draft.text}
@@ -184,11 +202,11 @@ function Editor({
           data-testid="hq-instruction-text"
         />
         <span className={styles.fieldNote}>
-          In your words. Never put a password or key here; HQ refuses text that looks like one.
+          {t("hqSettings.initiative.editor.textNote")}
         </span>
       </label>
       <fieldset className={styles.initiativeSet}>
-        <legend className={styles.aiFieldLabel}>When</legend>
+        <legend className={styles.aiFieldLabel}>{t("hqSettings.initiative.editor.when")}</legend>
         <div className={styles.initiativeChips}>
           {KINDS.map((k) => (
             <label key={k.id} className={styles.initiativeChip} data-on={has(k.id) || undefined}>
@@ -205,7 +223,7 @@ function Editor({
         {sched && (
           <div className={styles.initiativeSchedule}>
             <label className={styles.aiField}>
-              <span className={styles.aiFieldLabel}>Schedule</span>
+              <span className={styles.aiFieldLabel}>{t("hqSettings.initiative.editor.schedule")}</span>
               <select
                 className={styles.aiInput}
                 value={sched.every ?? "day"}
@@ -221,7 +239,7 @@ function Editor({
             </label>
             {sched.every === "hours" ? (
               <label className={styles.aiField}>
-                <span className={styles.aiFieldLabel}>Hours between</span>
+                <span className={styles.aiFieldLabel}>{t("hqSettings.initiative.editor.hours")}</span>
                 <input
                   type="number"
                   min={1}
@@ -235,14 +253,14 @@ function Editor({
               <>
                 {sched.every === "week" && (
                   <label className={styles.aiField}>
-                    <span className={styles.aiFieldLabel}>Day</span>
+                    <span className={styles.aiFieldLabel}>{t("hqSettings.initiative.editor.day")}</span>
                     <select
                       className={styles.aiInput}
                       value={sched.day ?? 1}
                       onChange={(e) => setSchedule({ day: Number(e.currentTarget.value) })}
                     >
-                      {WEEKDAYS.map((d, i) => (
-                        <option key={d} value={i + 1}>
+                      {WEEKDAYS(t).map((d, i) => (
+                        <option key={i} value={i + 1}>
                           {d}
                         </option>
                       ))}
@@ -251,7 +269,7 @@ function Editor({
                 )}
                 {sched.every === "month" && (
                   <label className={styles.aiField}>
-                    <span className={styles.aiFieldLabel}>Day of the month (1 to 28)</span>
+                    <span className={styles.aiFieldLabel}>{t("hqSettings.initiative.editor.monthDay")}</span>
                     <input
                       type="number"
                       min={1}
@@ -263,7 +281,7 @@ function Editor({
                   </label>
                 )}
                 <label className={styles.aiField}>
-                  <span className={styles.aiFieldLabel}>At</span>
+                  <span className={styles.aiFieldLabel}>{t("hqSettings.initiative.editor.at")}</span>
                   <input
                     type="time"
                     className={styles.aiInput}
@@ -278,9 +296,9 @@ function Editor({
         )}
       </fieldset>
       <fieldset className={styles.initiativeSet}>
-        <legend className={styles.aiFieldLabel}>Projects it may work in</legend>
+        <legend className={styles.aiFieldLabel}>{t("hqSettings.initiative.editor.projects")}</legend>
         {projects.length === 0 ? (
-          <p className={styles.hint}>Create a project first: an instruction works only inside projects.</p>
+          <p className={styles.hint}>{t("hqSettings.initiative.editor.noProjects")}</p>
         ) : (
           <div className={styles.initiativeChips}>
             {projects.map((p) => (
@@ -301,7 +319,7 @@ function Editor({
           </div>
         )}
         <span className={styles.fieldNote}>
-          Up to {limits.projects}. What HQ watches; with stricter rules on, it acts only inside these.
+          {t("hqSettings.initiative.editor.projectsNote", { max: limits.projects })}
         </span>
       </fieldset>
       <label className={styles.initiativeChip} data-on={draft.paused || undefined}>
@@ -311,12 +329,12 @@ function Editor({
           onChange={(e) => setDraft({ ...draft, paused: e.currentTarget.checked })}
           data-testid="hq-instruction-paused"
         />
-        Paused
+        {t("hqSettings.initiative.editor.paused")}
       </label>
-      <p className={styles.hint}>Saving makes a new revision. A turn running on the old one stops acting.</p>
+      <p className={styles.hint}>{t("hqSettings.initiative.editor.revisionNote")}</p>
       <div className={styles.twofaActions}>
         <button type="button" className={styles.secBtnGhost} onClick={onCancel} disabled={busy}>
-          Cancel
+          {t("hqSettings.initiative.editor.cancel")}
         </button>
         <button
           type="submit"
@@ -324,7 +342,7 @@ function Editor({
           disabled={!ready || busy}
           data-testid="hq-instruction-save"
         >
-          Save
+          {t("hqSettings.initiative.editor.save")}
         </button>
       </div>
     </form>
@@ -332,12 +350,13 @@ function Editor({
 }
 
 export function HqInitiativeSettings() {
+  const t = useT();
   const live = useRef(true);
   const [state, setState] = useState<HqInitiative | null>(null);
   const [projects, setProjects] = useState<ProjectEntity[]>([]);
   const [readError, setReadError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [stale, setStale] = useState(false);
   const [editing, setEditing] = useState<HqInstruction | "new" | null>(null);
   const [digestOn, setDigestOn] = useState(false);
@@ -392,8 +411,8 @@ export function HqInitiativeSettings() {
       if (!live.current) return false;
       if (e instanceof ApiError && e.status === 409) {
         setStale(true);
-        setError("This was changed elsewhere. Reload to see the current setting.");
-      } else setError(e instanceof Error ? e.message : "That didn’t save. Try again.");
+        setError(keep("hqSettings.initiative.stale"));
+      } else setError(e instanceof Error ? e.message : keep("hqSettings.initiative.saveFailed"));
       return false;
     } finally {
       if (live.current) setBusy(false);
@@ -430,32 +449,28 @@ export function HqInitiativeSettings() {
 
   return (
     <section className={styles.section} aria-labelledby="hq-initiative-h" data-testid="hq-initiative">
-      <h2 id="hq-initiative-h">On its own</h2>
+      <h2 id="hq-initiative-h">{t("hqSettings.initiative.title")}</h2>
       <p className={styles.hint}>
-        HQ starts a turn itself only from a standing instruction you wrote below, or for a
-        follow-up it left itself (listed under them). What it reads
-        while it works is untrusted. Every turn it starts is a conversation marked{" "}
-        <b>started by HQ</b>, and every act lands in the acts log.
+        {rich(t("hqSettings.initiative.hint"), [(s) => <b>{s}</b>])}
       </p>
       {readError && (
         <div role="alert" className={styles.err}>
-          <p>This could not be read. HQ does nothing on its own until it can be.</p>
+          <p>{t("hqSettings.initiative.readFailed")}</p>
           <button type="button" className={styles.secBtnGhost} onClick={() => void load()}>
-            Reload
+            {t("hqSettings.initiative.reload")}
           </button>
         </div>
       )}
       {state?.unreadable && (
         <p role="alert" className={styles.err} data-testid="hq-initiative-unreadable">
-          The stored instructions could not be read, so HQ does nothing on its own and nothing can
-          be saved here.
+          {t("hqSettings.initiative.unreadable")}
         </p>
       )}
       {state && (
         <>
           {state.runs === false && (
             <p className={styles.authorityLater} data-testid="hq-initiative-later">
-              HQ doesn&rsquo;t start turns on its own in this version. What you set here is kept.
+              {t("hqSettings.initiative.later")}
             </p>
           )}
           <label
@@ -463,14 +478,20 @@ export function HqInitiativeSettings() {
             data-testid="hq-initiative-switch"
           >
             <span className={styles.authorityUntrustedText} id="hq-initiative-switch-hint">
-              <b>HQ acts on its own</b>
-              {state.state === "on" && ": on. Turning it off stops new turns at once."}
-              {state.state === "off" &&
-                ": off. Turning it on is your consent for the instructions below."}
-              {state.state === "needs_consent" &&
-                ": your password changed since you turned this on, so HQ does nothing on its own. Turn it off and on again to agree once more."}
+              {rich(
+                state.state === "on"
+                  ? t("hqSettings.initiative.switchOn")
+                  : state.state === "off"
+                    ? t("hqSettings.initiative.switchOff")
+                    : state.state === "needs_consent"
+                      ? t("hqSettings.initiative.switchNeedsConsent")
+                      : t("hqSettings.initiative.switchName"),
+                [(s) => <b>{s}</b>],
+              )}
             </span>
-            <Stamp tone={on ? "down" : undefined}>{on ? "ON" : state.state === "off" ? "OFF" : "HELD"}</Stamp>
+            <Stamp tone={on ? "down" : undefined}>
+              {on ? t("hqSettings.initiative.stampOn") : state.state === "off" ? t("hqSettings.initiative.stampOff") : t("hqSettings.initiative.stampHeld")}
+            </Stamp>
             <input
               type="checkbox"
               role="switch"
@@ -478,7 +499,7 @@ export function HqInitiativeSettings() {
               checked={state.enabled}
               disabled={off}
               aria-describedby="hq-initiative-switch-hint"
-              aria-label="HQ acts on its own"
+              aria-label={t("hqSettings.initiative.switchLabel")}
               onChange={(e) => save({ enabled: e.currentTarget.checked })}
             />
           </label>
@@ -491,7 +512,7 @@ export function HqInitiativeSettings() {
                 disabled={busy}
                 data-testid="hq-initiative-pause"
               >
-                Pause now
+                {t("hqSettings.initiative.pause")}
               </button>
             </div>
           )}
@@ -504,10 +525,10 @@ export function HqInitiativeSettings() {
                 onChange={(e) => setDigestOn(e.currentTarget.checked)}
                 data-testid="hq-initiative-digest-on"
               />
-              Daily digest
+              {t("hqSettings.initiative.digest")}
             </label>
             <label className={styles.aiField}>
-              <span className={styles.aiFieldLabel}>At</span>
+              <span className={styles.aiFieldLabel}>{t("hqSettings.initiative.editor.at")}</span>
               <input
                 type="time"
                 className={styles.aiInput}
@@ -528,23 +549,22 @@ export function HqInitiativeSettings() {
               onClick={() => save({ digest_at: digestOn ? digest : null })}
               data-testid="hq-initiative-digest-save"
             >
-              Save digest
+              {t("hqSettings.initiative.digestSave")}
             </button>
           </div>
           <p className={styles.hint}>
-            Without a digest HQ tells you when it has something to say, and stays quiet otherwise.
+            {t("hqSettings.initiative.digestNote")}
           </p>
 
-          <h3 className={styles.subhead}>What a turn HQ started may do</h3>
+          <h3 className={styles.subhead}>{t("hqSettings.initiative.strictTitle")}</h3>
           <label
             className={`${styles.authorityUntrusted} ${state.strict ? styles.authorityUntrustedOn : ""}`}
             data-testid="hq-initiative-strict"
           >
             <span className={styles.authorityUntrustedText} id="hq-initiative-strict-hint">
-              <b>Stricter rules for what HQ starts itself</b>
-              {state.strict
-                ? ": on. The row below applies, and HQ acts only inside the projects an instruction names."
-                : ": off. A turn HQ starts itself may do what the Authority setting above allows, like a turn you start."}
+              {rich(state.strict ? t("hqSettings.initiative.strictOn") : t("hqSettings.initiative.strictOff"), [
+                (s) => <b>{s}</b>,
+              ])}
             </span>
             <input
               type="checkbox"
@@ -553,12 +573,12 @@ export function HqInitiativeSettings() {
               checked={state.strict}
               disabled={off}
               aria-describedby="hq-initiative-strict-hint"
-              aria-label="Stricter rules for what HQ starts itself"
+              aria-label={t("hqSettings.initiative.strictLabel")}
               onChange={(e) => save({ strict: e.currentTarget.checked })}
             />
           </label>
           {state.strict && (
-            <ul className={styles.authorityRows} aria-label="Authority for turns HQ starts itself">
+            <ul className={styles.authorityRows} aria-label={t("hqSettings.initiative.rowsLabel")}>
               {ROWS.map((c) => {
                 const value: HqAuthorityValue = state.classes[c.id] ?? "ask";
                 const nameId = `hq-initiative-${c.id}`;
@@ -571,7 +591,7 @@ export function HqInitiativeSettings() {
                     <div className={styles.authorityMain}>
                       <span className={styles.authorityName} id={nameId}>
                         {c.label}
-                        {c.risky ? <Stamp tone="down">RISKY</Stamp> : null}
+                        {c.risky ? <Stamp tone="down">{t("hqSettings.initiative.risky")}</Stamp> : null}
                       </span>
                       <span className={styles.authorityExamples}>{c.examples}</span>
                     </div>
@@ -585,7 +605,7 @@ export function HqInitiativeSettings() {
                           disabled={off}
                           onClick={() => value !== v && save({ classes: { [c.id]: v } })}
                         >
-                          {v === "ask" ? "Ask" : "Act"}
+                          {v === "ask" ? t("hqSettings.initiative.ask") : t("hqSettings.initiative.act")}
                         </button>
                       ))}
                     </div>
@@ -594,42 +614,39 @@ export function HqInitiativeSettings() {
               })}
               <li className={styles.authorityRow} data-testid="hq-initiative-row-locked">
                 <div className={styles.authorityMain}>
-                  <span className={styles.authorityName}>External, widens access, runs commands</span>
+                  <span className={styles.authorityName}>{t("hqSettings.initiative.lockedRow")}</span>
                   <span className={styles.authorityExamples}>
-                    HQ never sends anything to another service, widens access or runs commands
-                    on a turn it started itself.
+                    {t("hqSettings.initiative.lockedRowExamples")}
                   </span>
                 </div>
-                <span className={styles.authorityFixed}>Always a card</span>
+                <span className={styles.authorityFixed}>{t("hqSettings.initiative.alwaysCard")}</span>
               </li>
             </ul>
           )}
           <p className={styles.hint}>
-            What HQ reads while it works (sessions, files, notifications) is untrusted, and the
-            safeguards for it apply on every turn HQ starts itself.
+            {t("hqSettings.initiative.untrustedNote")}
           </p>
 
-          <h3 className={styles.subhead}>Standing instructions</h3>
+          <h3 className={styles.subhead}>{t("hqSettings.initiative.instructions")}</h3>
           {state.instructions.length === 0 && editing === null && (
             <p className={styles.hint} data-testid="hq-instructions-empty">
-              No instructions yet. Without one, HQ starts a turn itself only for a follow-up it left
-              itself.
+              {t("hqSettings.initiative.instructionsEmpty")}
             </p>
           )}
-          <ul className={styles.initiativeList} aria-label="Standing instructions">
+          <ul className={styles.initiativeList} aria-label={t("hqSettings.initiative.instructions")}>
             {state.instructions.map((i) => (
               <li key={i.id} className={styles.initiativeItem} data-testid={`hq-instruction-${i.id}`}>
                 <span className={styles.authorityName}>
                   {i.title}
-                  {i.paused ? <Stamp>PAUSED</Stamp> : null}
-                  <span className={styles.initiativeMeta}>rev {i.revision}</span>
+                  {i.paused ? <Stamp>{t("hqSettings.initiative.stampPaused")}</Stamp> : null}
+                  <span className={styles.initiativeMeta}>{t("hqSettings.initiative.revision", { revision: i.revision })}</span>
                 </span>
                 <span className={styles.initiativeBody}>{i.text}</span>
                 <span className={styles.initiativeMeta}>
-                  {i.triggers.map(triggerWords).join(" · ")}
+                  {i.triggers.map((x) => triggerWords(t, x)).join(" · ")}
                   {" · "}
                   {i.projects.map((p) => names.get(p) ?? p).join(", ")}
-                  {i.next_due ? ` · next ${when(i.next_due)}` : ""}
+                  {i.next_due ? ` · ${t("hqSettings.initiative.nextDue", { when: when(i.next_due) })}` : ""}
                 </span>
                 {editing !== null && editing !== "new" && editing.id === i.id ? (
                   <Editor
@@ -655,7 +672,7 @@ export function HqInitiativeSettings() {
                       disabled={off || editing !== null}
                       onClick={() => setEditing(i)}
                     >
-                      Edit
+                      {t("hqSettings.initiative.edit")}
                     </button>
                     <button
                       type="button"
@@ -663,7 +680,7 @@ export function HqInitiativeSettings() {
                       disabled={off || editing !== null}
                       onClick={() => remove(i)}
                     >
-                      Delete
+                      {t("hqSettings.initiative.delete")}
                     </button>
                   </div>
                 )}
@@ -688,7 +705,7 @@ export function HqInitiativeSettings() {
                 onClick={() => setEditing("new")}
                 data-testid="hq-instruction-new"
               >
-                New instruction
+                {t("hqSettings.initiative.new")}
               </button>
             </div>
           )}
@@ -698,10 +715,10 @@ export function HqInitiativeSettings() {
       )}
       {error && (
         <div role="alert" className={styles.err}>
-          <p>{error}</p>
+          <p>{said(t, error)}</p>
           {stale && (
             <button type="button" className={styles.secBtnGhost} onClick={() => void load()}>
-              Reload
+              {t("hqSettings.initiative.reload")}
             </button>
           )}
         </div>

@@ -8,6 +8,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Stamp } from "../components/hud/Meters";
 import { ApiError, api } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { hqConversationPath } from "../lib/routes";
 import type { HqFollowup, HqFollowupRepeat, HqFollowups } from "../types/hq";
 import styles from "./Settings.module.css";
@@ -21,49 +23,71 @@ const when = (ts: number) =>
     minute: "2-digit",
   });
 
-const LAST: Record<string, string> = {
-  interrupted: "The look was interrupted by a restart. It isn't retried on its own",
-  stopped: "The look was stopped",
-  failed: "The look failed",
-};
+type T = ReturnType<typeof useT>;
 
-const DAY: Record<string, string> = {
-  mon: "Mon",
-  tue: "Tue",
-  wed: "Wed",
-  thu: "Thu",
-  fri: "Fri",
-  sat: "Sat",
-  sun: "Sun",
-};
+/** Why a one-shot follow-up has no next look; `at` is the time of its last look, if it had one. */
+function lastWhy(t: T, last: { outcome: string; at: string } | null): string {
+  if (!last) return t("hqSettings.followups.last.none");
+  switch (last.outcome) {
+    case "interrupted":
+      return t("hqSettings.followups.last.interrupted", { at: last.at });
+    case "stopped":
+      return t("hqSettings.followups.last.stopped", { at: last.at });
+    case "failed":
+      return t("hqSettings.followups.last.failed", { at: last.at });
+    default:
+      return t("hqSettings.followups.last.noneAt", { at: last.at });
+  }
+}
+
+function dayName(t: T, d: string): string {
+  switch (d) {
+    case "mon":
+      return t("hqSettings.followups.day.mon");
+    case "tue":
+      return t("hqSettings.followups.day.tue");
+    case "wed":
+      return t("hqSettings.followups.day.wed");
+    case "thu":
+      return t("hqSettings.followups.day.thu");
+    case "fri":
+      return t("hqSettings.followups.day.fri");
+    case "sat":
+      return t("hqSettings.followups.day.sat");
+    case "sun":
+      return t("hqSettings.followups.day.sun");
+    default:
+      return d;
+  }
+}
 
 /** A repeat in the Commander's words (the server's local time, as HQ set it). */
-function repeatLabel(r: HqFollowupRepeat | null | undefined): string {
-  if (!r) return "Once";
+function repeatLabel(t: T, r: HqFollowupRepeat | null | undefined): string {
+  if (!r) return t("hqSettings.followups.repeat.once");
   if ("every_days" in r)
-    return r.every_days > 1 ? `Every ${r.every_days} days at ${r.at}` : `Every day at ${r.at}`;
-  return `Every ${r.weekdays.map((d) => DAY[d] ?? d).join(", ")} at ${r.at}`;
+    return r.every_days > 1
+      ? t("hqSettings.followups.repeat.everyDays", { days: r.every_days, at: r.at })
+      : t("hqSettings.followups.repeat.everyDay", { at: r.at });
+  return t("hqSettings.followups.repeat.weekdays", { days: r.weekdays.map((d) => dayName(t, d)).join(", "), at: r.at });
 }
 
 function isFollowups(v: unknown): v is HqFollowups {
   return typeof v === "object" && v !== null && Array.isArray((v as HqFollowups).followups);
 }
 
-function stateLine(f: HqFollowup): string | null {
-  if (f.looking) return "HQ is looking at it now.";
-  if (f.next_look === null) {
-    const why = (f.last && LAST[f.last.outcome]) ?? "It has no next look";
-    return `${why}${f.last ? ` at ${when(f.last.at)}` : ""}. HQ's next turn sees it and sets a new look, or you cancel it.`;
-  }
-  if (f.late) return `Due since ${when(f.next_look)}. One look when HQ on its own is on again.`;
+function stateLine(t: T, f: HqFollowup): string | null {
+  if (f.looking) return t("hqSettings.followups.looking");
+  if (f.next_look === null) return lastWhy(t, f.last ? { outcome: f.last.outcome, at: when(f.last.at) } : null);
+  if (f.late) return t("hqSettings.followups.late", { when: when(f.next_look) });
   return null;
 }
 
 export function HqFollowupsList({ on, names }: { on: boolean; names: Map<string, string> }) {
+  const t = useT();
   const [data, setData] = useState<HqFollowups | null>(null);
   const [readError, setReadError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const live = useRef(true);
   useEffect(() => {
     // Set on setup too: StrictMode replays effects, and a ref left false would drop every read.
@@ -99,8 +123,8 @@ export function HqFollowupsList({ on, names }: { on: boolean; names: Map<string,
       if (live.current)
         setError(
           e instanceof ApiError && e.status === 409
-            ? "It changed meanwhile. The list was read again; cancel it again if you still want to."
-            : "It could not be cancelled. Nothing changed.",
+            ? keep("hqSettings.followups.changed")
+            : keep("hqSettings.followups.cancelFailed"),
         );
     } finally {
       await load();
@@ -112,49 +136,43 @@ export function HqFollowupsList({ on, names }: { on: boolean; names: Map<string,
   const rows = data?.followups ?? [];
   return (
     <div data-testid="hq-followups">
-      <h3 className={styles.subhead}>Follow-ups HQ left itself</h3>
-      <p className={styles.hint}>
-        When HQ says it will look at something again, it leaves itself a follow-up. At its next look
-        HQ starts a turn on it, like a standing instruction, under the same Authority. Recurring
-        work repeats at most once a day and moves to its next time after each look. Cancel stops
-        every later look; what HQ already did stays.
-      </p>
+      <h3 className={styles.subhead}>{t("hqSettings.followups.title")}</h3>
+      <p className={styles.hint}>{t("hqSettings.followups.hint")}</p>
       {unreadable ? (
         <div role="alert" className={styles.err} data-testid="hq-followups-unreadable">
-          <p>Couldn&rsquo;t read the follow-ups. None of them runs until they can be read again.</p>
+          <p>{t("hqSettings.followups.unreadable")}</p>
           <button type="button" className={styles.secBtnGhost} onClick={() => void load()}>
-            Retry
+            {t("hqSettings.followups.retry")}
           </button>
         </div>
       ) : data === null ? null : (
         <>
           {!on && rows.length > 0 && (
             <p className={styles.authorityLater} data-testid="hq-followups-paused">
-              HQ on its own is off. Follow-ups wait: one whose time passes gets one look when HQ on
-              its own is on again. Nothing is caught up in a burst.
+              {t("hqSettings.followups.paused")}
             </p>
           )}
           {rows.length === 0 ? (
             <p className={styles.hint} data-testid="hq-followups-empty">
-              No follow-ups. HQ leaves one when it tells you it will look again.
+              {t("hqSettings.followups.empty")}
             </p>
           ) : (
             <>
               <p className={styles.initiativeMeta}>
-                {rows.length} open of {data.open_max}
+                {t("hqSettings.followups.count", { open: rows.length, max: data.open_max })}
               </p>
-              <ul className={styles.initiativeList} aria-label="Follow-ups HQ left itself">
+              <ul className={styles.initiativeList} aria-label={t("hqSettings.followups.title")}>
                 {rows.map((f) => {
-                  const line = stateLine(f);
+                  const line = stateLine(t, f);
                   return (
                     <li key={f.id} className={styles.initiativeItem} data-testid={`hq-followup-${f.id}`}>
                       <span className={styles.authorityName}>
                         {f.title}
-                        {f.tainted ? <Stamp tone="warn">AFTER UNTRUSTED TEXT</Stamp> : null}
+                        {f.tainted ? <Stamp tone="warn">{t("hqSettings.followups.tainted")}</Stamp> : null}
                       </span>
                       {f.why ? (
                         <span className={styles.initiativeBody}>
-                          <b>HQ&rsquo;s note:</b> {f.why}
+                          <b>{t("hqSettings.followups.note")}</b> {f.why}
                         </span>
                       ) : null}
                       {line ? (
@@ -163,15 +181,17 @@ export function HqFollowupsList({ on, names }: { on: boolean; names: Map<string,
                         </span>
                       ) : null}
                       <span className={styles.initiativeMeta}>
-                        {f.next_look !== null ? `Next look ${when(f.next_look)}` : "No next look"}
-                        {` · ${repeatLabel(f.repeat)}`}
+                        {f.next_look !== null
+                          ? t("hqSettings.followups.nextLook", { when: when(f.next_look) })
+                          : t("hqSettings.followups.noNextLook")}
+                        {` · ${repeatLabel(t, f.repeat)}`}
                         {f.projects.length
-                          ? ` · ${f.projects.map((p) => names.get(p) ?? "a removed project").join(", ")}`
+                          ? ` · ${f.projects.map((p) => names.get(p) ?? t("hqSettings.followups.removedProject")).join(", ")}`
                           : ""}
                         {f.cid ? (
                           <>
                             {" · "}
-                            <Link to={hqConversationPath(f.cid)}>From its conversation</Link>
+                            <Link to={hqConversationPath(f.cid)}>{t("hqSettings.followups.conversation")}</Link>
                           </>
                         ) : null}
                       </span>
@@ -183,7 +203,7 @@ export function HqFollowupsList({ on, names }: { on: boolean; names: Map<string,
                           onClick={() => void cancel(f)}
                           data-testid="hq-followup-cancel"
                         >
-                          Cancel
+                          {t("hqSettings.followups.cancel")}
                         </button>
                       </div>
                     </li>
@@ -196,7 +216,7 @@ export function HqFollowupsList({ on, names }: { on: boolean; names: Map<string,
       )}
       {error && (
         <p role="alert" className={styles.err}>
-          {error}
+          {said(t, error)}
         </p>
       )}
     </div>

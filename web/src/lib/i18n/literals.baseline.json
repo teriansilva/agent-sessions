@@ -12,16 +12,13 @@
   "ago-literal": {
     "components/artifacts": 3,
     "components/mcp": 5,
-    "components/plugins": 1,
     "components/pulse": 4,
     "components/rooms": 3,
     "components/shares": 1,
-    "lib": 7,
-    "routes": 3
+    "lib": 7
   },
   "plural-ternary": {
     "artifact": 1,
-    "components/agents": 1,
     "components/artifacts": 9,
     "components/ask": 13,
     "components/brand": 1,
@@ -43,7 +40,7 @@
     "components/templates": 9,
     "components/variables": 1,
     "lib": 16,
-    "routes": 44,
+    "routes": 40,
     "share": 6
   }
 }

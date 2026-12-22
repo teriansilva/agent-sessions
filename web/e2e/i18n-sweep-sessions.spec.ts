@@ -110,6 +110,9 @@ const SCREENS: { name: string; path: string; ready: (page: Page) => Promise<void
     ready: async (page) => {
       const row = page.getByText(ROWS[0].title).first();
       await expect(page.locator("main")).toBeVisible();
+      // The list is hidden, never unmounted: once its rows are in, a row that isn't visible is in
+      // the closed drawer. Asked before they arrive, the toggle would collapse a desktop sidebar.
+      await expect(row).toBeAttached();
       if (!(await row.isVisible())) await page.locator("button.navToggle").click();
       await expect(row).toBeVisible();
     },

@@ -50,6 +50,10 @@ import {
 import { unavailableDefaultNotice } from "../lib/agentDefaults";
 import { stalenessNote, tone, usageCaption } from "../lib/agentUsage";
 import { api, ApiError } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
+import { useBrand } from "../app/brand";
 import type {
   AgentDefaults,
   AgentUsageResponse,
@@ -73,7 +77,7 @@ import { agentPath, settingsPath } from "./settingsTabs";
 function useAgentBudgets() {
   const [usage, setUsage] = useState<AgentUsageResponse | null>(null);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState<Said>("");
 
   useEffect(() => {
     let alive = true;
@@ -203,7 +207,7 @@ function useAgentBudgets() {
         } catch (e) {
           // The server names what it refused and why; showing "failed" instead would leave the
           // operator to guess which field it disliked (#834).
-          setErr(e instanceof Error ? e.message : "could not save");
+          setErr(e instanceof Error ? e.message : keep("agents.budget.saveFailed"));
         } finally {
           release(token, fields);
         }
@@ -249,7 +253,7 @@ function useAgentBudgets() {
             setUsage(await settledUsage());
           }
         } catch (e) {
-          setErr(e instanceof Error ? e.message : "could not refresh");
+          setErr(e instanceof Error ? e.message : keep("agents.budget.refreshFailed"));
         }
       },
       () => undefined,
@@ -318,19 +322,20 @@ function BudgetBar({ b }: { b: Budgets }) {
     refresh,
     busy,
   } = b;
+  const t = useT();
   return (
     <>
       {budgets && (
         <div className={styles.budgetBar}>
           <label className={styles.budgetField}>
-            Alert at
+            {t("agents.budget.alertAt")}
             <input
               type="number"
               min={1}
               max={100}
               value={fieldValue("threshold", threshold)}
               className={styles.budgetPct}
-              aria-label="Alert threshold, percent"
+              aria-label={t("agents.budget.thresholdLabel")}
               onChange={(e) => {
                 // Read the value BEFORE the updater runs: `currentTarget` is null by the time
                 // React invokes a deferred state updater.
@@ -378,7 +383,7 @@ function BudgetBar({ b }: { b: Budgets }) {
                 void save({ notify: next }, { notify: next ? 1 : 0 });
               }}
             />
-            Notify me
+            {t("agents.budget.notify")}
           </label>
           <button
             type="button"
@@ -386,7 +391,7 @@ function BudgetBar({ b }: { b: Budgets }) {
             onClick={() => void refresh()}
             disabled={busy}
           >
-            {busy ? "Asking…" : "Ask the agents"}
+            {busy ? t("agents.budget.asking") : t("agents.budget.ask")}
           </button>
         </div>
       )}
@@ -397,9 +402,10 @@ function BudgetBar({ b }: { b: Budgets }) {
 
 /** The error line of the last budget save or refresh — the server names what it refused. */
 function BudgetError({ b }: { b: Budgets }) {
+  const t = useT();
   return b.err ? (
     <p className={styles.budgetError} role="alert">
-      {b.err}
+      {said(t, b.err)}
     </p>
   ) : null;
 }
@@ -457,8 +463,9 @@ function AgentUsageMeter({
   intended: (key: string, stored: number) => number;
   setIntent: (key: string, value: number) => void;
 }) {
+  const t = useT();
   const pct = row.used_pct;
-  const t = tone(pct, threshold);
+  const level = tone(pct, threshold);
   const note = stalenessNote(row);
   const width = pct === null ? 0 : Math.max(0, Math.min(100, pct));
 
@@ -466,16 +473,16 @@ function AgentUsageMeter({
     <div className={styles.usage}>
       <div className={styles.usageRow}>
         <div
-          className={`${styles.meter} ${styles[`meter_${t}`]}`}
+          className={`${styles.meter} ${styles[`meter_${level}`]}`}
           role="meter"
           aria-valuenow={pct ?? undefined}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-label={`${row.engine} usage`}
+          aria-label={t("agents.meter.usage", { engine: row.engine })}
         >
           <span className={styles.meterFill} style={{ width: `${width}%` }} />
         </div>
-        <span className={`${styles.usagePct} ${styles[`pct_${t}`]}`}>
+        <span className={`${styles.usagePct} ${styles[`pct_${level}`]}`}>
           {pct === null ? "—" : `${Math.round(pct)}%`}
         </span>
         <span className={styles.usageSource}>{row.source}</span>
@@ -485,7 +492,7 @@ function AgentUsageMeter({
             Both halves are true: the rollouts on this host record real usage, and the binary
             isn't installed any more. Say which one the number came from. */}
         {!present && pct !== null && row.source !== "manual" && (
-          <span className={styles.usageStale}>from its stored history · </span>
+          <span className={styles.usageStale}>{t("agents.meter.storedHistory")} · </span>
         )}
         {usageCaption(row)}
         {note && <span className={styles.usageStale}> · {note}</span>}
@@ -493,15 +500,15 @@ function AgentUsageMeter({
       {row.source !== "plan" && (
         <div className={styles.usageInputs}>
           <label className={styles.budgetField}>
-            Limit
+            {t("agents.meter.limit")}
             <input
               type="number"
               min={0}
               step={1000}
               value={fieldValue(`${row.engine}:limit_tokens`, row.limit_tokens)}
-              placeholder="tokens"
+              placeholder={t("agents.meter.tokens")}
               className={styles.budgetTokens}
-              aria-label={`${row.engine} token limit`}
+              aria-label={t("agents.meter.limitLabel", { engine: row.engine })}
               onChange={(e) => {
                 const v = e.currentTarget.value;
                 setDraft((d) => ({ ...d, [`${row.engine}:limit_tokens`]: v }));
@@ -527,15 +534,15 @@ function AgentUsageMeter({
           </label>
           {row.source !== "tokens" && (
             <label className={styles.budgetField}>
-              Used
+              {t("agents.meter.used")}
               <input
                 type="number"
                 min={0}
                 step={1000}
                 value={fieldValue(`${row.engine}:manual_used`, row.manual_used)}
-                placeholder="tokens"
+                placeholder={t("agents.meter.tokens")}
                 className={styles.budgetTokens}
-                aria-label={`${row.engine} tokens used`}
+                aria-label={t("agents.meter.usedLabel", { engine: row.engine })}
                 onChange={(e) => {
                   const v = e.currentTarget.value;
                   setDraft((d) => ({ ...d, [`${row.engine}:manual_used`]: v }));
@@ -578,20 +585,31 @@ function refreshRoster(): Promise<void> {
 // ---- shared bits -----------------------------------------------------------------------------------
 
 /** `pty` is the one runtime this build has, and to an operator it is a terminal. */
-function runtimeLabel(runtime: string): string {
-  return runtime === "pty" ? "terminal" : runtime;
+function runtimeLabel(runtime: string, t: T): string {
+  return runtime === "pty" ? t("agents.detail.runtimeTerminal") : runtime;
 }
+
+type T = (id: string, values?: Record<string, unknown>) => string;
 
 /** The engine's accent as the `--eng` custom property its badge and rule read. */
 const accent = (id: string) => ({ "--eng": engineColor(id) }) as CSSProperties;
 
 // ---- /settings/agents — the roster (#1408) -----------------------------------------------------------
 
-const FILTERS: readonly RosterFilter[] = ["All", "Ready", "Needs attention"];
+/** The filters in order; the keys are the filter values, which are data. */
+const FILTERS = Object.keys({ All: 0, Ready: 0, "Needs attention": 0 } satisfies Record<RosterFilter, 0>) as RosterFilter[];
+
+const filterLabel = (f: RosterFilter, t: T) =>
+  f === "All"
+    ? t("agents.roster.filter.all")
+    : f === "Ready"
+      ? t("agents.roster.filter.ready")
+      : t("agents.roster.filter.needsAttention");
 
 /** One compact list: a row per CLI, its status, its modes, at most one action. The status of
  *  rows, chips, counts and filters is the one `agentStatus` presenter's. */
 export function AgentsRoster() {
+  const t = useT();
   const roster = useEngineRoster();
   const catalog = usePluginCatalog();
   const [query, setQuery] = useState("");
@@ -626,17 +644,20 @@ export function AgentsRoster() {
     <section className={`${styles.section} ${a.wide}`} aria-labelledby="agents-h">
       <div className={rr.head}>
         <div>
-          <h2 id="agents-h">Agents</h2>
+          <h2 id="agents-h">{t("agents.roster.title")}</h2>
           <p className={a.summary} data-testid="roster-summary">
-            <b>{ready}</b> ready · <b>{rows.length - ready}</b> need attention
+            {rich(t("agents.roster.summary", protect({ ready: String(ready), attention: String(rows.length - ready) })), [
+              (x) => <b>{x}</b>,
+              (x) => <b>{x}</b>,
+            ])}
           </p>
         </div>
         <div className={rr.headActions}>
           <Link to={settingsPath("agents-defaults")} state={location.state} className={a.headLink}>
-            Defaults →
+            {t("agents.roster.defaultsLink")}
           </Link>
           <Link className={button.primary} to={setupPath()}>
-            Add agent
+            {t("agents.roster.add")}
           </Link>
         </div>
       </div>
@@ -645,15 +666,15 @@ export function AgentsRoster() {
         <input
           className={rr.search}
           type="search"
-          aria-label="Search agents"
-          placeholder="Search agents"
+          aria-label={t("agents.roster.search")}
+          placeholder={t("agents.roster.search")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <div className={rr.seg} role="group" aria-label="Agent filters">
+        <div className={rr.seg} role="group" aria-label={t("agents.roster.filters")}>
           {FILTERS.map((f) => (
             <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>
-              {f}
+              {filterLabel(f, t)}
               <em aria-hidden="true">{counts[f]}</em>
             </button>
           ))}
@@ -663,24 +684,22 @@ export function AgentsRoster() {
       {roster.status === "failed" && (
         <div className={a.stale} role="alert">
           <span>
-            {roster.loaded
-              ? "Couldn’t refresh the agent list — showing the last one loaded."
-              : "Couldn’t load the agent list."}
+            {roster.loaded ? t("agents.roster.refreshFailed") : t("agents.roster.loadFailed")}
           </span>
           <button type="button" className={button.ghost} onClick={() => void retry()} disabled={retrying}>
-            {retrying ? "Retrying…" : "Retry"}
+            {retrying ? t("agents.roster.retrying") : t("agents.common.retry")}
           </button>
         </div>
       )}
       {!roster.loaded && roster.status === "loading" && (
         <p className={styles.hint} role="status">
-          Loading agents…
+          {t("agents.common.loadingAgents")}
         </p>
       )}
       {roster.loaded && engines.length === 0 && problems.length === 0 && (
         <div className={a.empty} role="status">
-          <b>No agents loaded</b>
-          The server answered with an empty roster: no agent manifest loaded on this host.
+          <b>{t("agents.roster.empty.title")}</b>
+          {t("agents.roster.empty.body")}
         </div>
       )}
 
@@ -694,7 +713,7 @@ export function AgentsRoster() {
       )}
       {visible.length === 0 && rows.length > 0 && (
         <p role="status" className={`${rr.list} ${rr.empty}`}>
-          {filter === "Needs attention" && !query ? "No agents need attention. " : "No agents match these filters. "}
+          {filter === "Needs attention" && !query ? t("agents.roster.noneNeedAttention") : t("agents.roster.noMatch")}{" "}
           <button
             type="button"
             className={button.ghost}
@@ -703,7 +722,7 @@ export function AgentsRoster() {
               setQuery("");
             }}
           >
-            Show all
+            {t("agents.roster.showAll")}
           </button>
         </p>
       )}
@@ -729,17 +748,19 @@ function Kv({ rows }: { rows: [string, ReactNode][] }) {
 }
 
 /** How the binary was found, in words. */
-function provenanceNote(d: EngineDetail): string {
+function provenanceNote(d: EngineDetail, t: T, product: string): string {
   const p = d.provenance;
   const via =
     p.via === "env"
-      ? `set by ${d.binary?.env_var ?? "its environment override"}`
+      ? d.binary?.env_var
+        ? t("agents.detail.via.env", { name: d.binary.env_var })
+        : t("agents.detail.via.envOverride")
       : p.via === "search_paths"
-        ? `found in its search paths (${d.binary?.search_paths.join(", ") ?? ""})`
+        ? t("agents.detail.via.searchPaths", { paths: d.binary?.search_paths.join(", ") ?? "" })
         : p.via === "install"
-          ? "installed by BattleLab"
+          ? t("agents.detail.via.install", { product })
           : p.state === "absent"
-            ? "not found on this host"
+            ? t("agents.detail.via.absent")
             : "";
   return [via, p.note].filter(Boolean).join(" — ");
 }
@@ -763,6 +784,7 @@ function AccountsSection({
   threshold: number;
   onChanged: () => void;
 }) {
+  const t = useT();
   const [listed, setListed] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -777,7 +799,7 @@ function AccountsSection({
   if (!listed) return null;
   return (
     <section className={`${styles.section} ${a.wide}`} aria-labelledby="agent-accounts-h">
-      <h2 id="agent-accounts-h">Accounts</h2>
+      <h2 id="agent-accounts-h">{t("agents.detail.accounts")}</h2>
       <AgentAccounts
         engine={engine}
         label={label}
@@ -790,6 +812,8 @@ function AccountsSection({
 }
 
 export function AgentDetail({ id }: { id: string }) {
+  const t = useT();
+  const product = useBrand().name;
   useEngineRoster();
   const catalog = usePluginCatalog();
   const location = useLocation();
@@ -825,7 +849,7 @@ export function AgentDetail({ id }: { id: string }) {
   // Installation, the same in every state: one line, evidence behind a disclosure (#1408).
   const installation = (fallback: ReactNode) => (
     <section className={`${styles.section} ${a.wide}`} aria-labelledby="agent-install-h">
-      <h2 id="agent-install-h">Installation</h2>
+      <h2 id="agent-install-h">{t("agents.detail.installation")}</h2>
       <InstallationSummary id={id} data={catalog.data} error={catalog.error} fallback={fallback} />
     </section>
   );
@@ -834,7 +858,7 @@ export function AgentDetail({ id }: { id: string }) {
     return (
       <section className={`${styles.section} ${a.wide}`} aria-busy="true">
         <p className={styles.hint} role="status">
-          Loading agent…
+          {t("agents.detail.loading")}
         </p>
       </section>
     );
@@ -845,7 +869,7 @@ export function AgentDetail({ id }: { id: string }) {
       <div className={a.detail}>
         <section className={`${styles.section} ${a.wide}`} aria-labelledby="agent-missing-h">
           <div className={a.head}>
-            <h2 id="agent-missing-h">{savedManifest?.identity.label ?? "No such agent"}</h2>
+            <h2 id="agent-missing-h">{savedManifest?.identity.label ?? t("agents.detail.missing.title")}</h2>
             {saved && (
               <div className={rr.heroActions}>
                 {st?.action && <Link className={button.primary} to={st.action.to}>{st.action.label}</Link>}
@@ -855,14 +879,14 @@ export function AgentDetail({ id }: { id: string }) {
           </div>
           {st && <p className={rr.heroMeta}><StatusWord status={st} /></p>}
           <p className={styles.hint}>
-            {saved ? <>This agent is not in the live roster. Its saved installation is below.</>
-              : <>No agent called <code>{id}</code> is loaded on this host. It may have been removed, or the link is wrong.</>}
+            {saved ? t("agents.detail.missing.saved")
+              : rich(t("agents.detail.missing.none", protect({ id })), [(x) => <code>{x}</code>])}
           </p>
           <Link to={roster} state={location.state} className={button.ghost}>
-            ← All agents
+            {t("agents.common.allAgents")}
           </Link>
         </section>
-        {(saved || savedManifest) && installation("No managed installation is saved for this agent.")}
+        {(saved || savedManifest) && installation(t("agents.detail.noManaged"))}
       </div>
     );
   }
@@ -875,13 +899,13 @@ export function AgentDetail({ id }: { id: string }) {
             <AgentMenu key={id} id={id} label={label} data={catalog.data} onChange={refreshDetails} />
           </div>
           <div className={a.stale} role="alert">
-            <span>Couldn’t load this agent’s details.</span>
+            <span>{t("agents.detail.loadFailed")}</span>
             <button type="button" className={button.ghost} onClick={() => setNonce((n) => n + 1)}>
-              Retry
+              {t("agents.common.retry")}
             </button>
           </div>
         </section>
-        {installation("No managed installation is saved for this agent.")}
+        {installation(t("agents.detail.noManaged"))}
       </div>
     );
   }
@@ -897,21 +921,23 @@ export function AgentDetail({ id }: { id: string }) {
       {d.models.map((m) => (
         <li key={m.id}>
           <b>{m.id}</b>
-          {m.context_window != null && <small>{m.context_window.toLocaleString()} tokens</small>}
-          {m.aliases.length > 0 && <small>aka {m.aliases.join(", ")}</small>}
+          {m.context_window != null && (
+            <small>{t("agents.detail.models.context", { tokens: m.context_window.toLocaleString() })}</small>
+          )}
+          {m.aliases.length > 0 && <small>{t("agents.detail.models.aka", { aliases: m.aliases.join(", ") })}</small>}
         </li>
       ))}
     </ul>
   ) : (
     <div className={a.empty}>
-      <b>None declared</b>
+      <b>{t("agents.detail.models.none")}</b>
       {d.runtime === "api"
-        ? `${d.label} offers the models its source agent lists; pick the default under New sessions.`
+        ? t("agents.detail.models.fromSource", { label: d.label })
         : d.model_select?.configured_elsewhere
           ? d.providers
-            ? `${d.label} takes its model from its own configuration, so a new session offers “default” only. Pick that default under Providers.`
-            : `${d.label} takes its model from its own configuration, so a new session offers “default” only.`
-          : `This manifest lists no models, so no model picker is shown. ${d.label} picks its own.`}
+            ? t("agents.detail.models.elsewhereProviders", { label: d.label })
+            : t("agents.detail.models.elsewhere", { label: d.label })
+          : t("agents.detail.models.noneListed", { label: d.label })}
     </div>
   );
 
@@ -943,20 +969,22 @@ export function AgentDetail({ id }: { id: string }) {
           {d.runtime === "api" && source ? (
             // No binary of its own (#1311): it drives an installed console agent.
             <span data-testid="api-client-status">
-              API client — uses your{" "}
-              <Link to={agentPath(source)} state={location.state}>
-                {engineLabel(source)}
-              </Link>{" "}
-              installation, sign-in, providers and MCP servers
+              {rich(t("agents.detail.head.apiClient", protect({ source: engineLabel(source) })), [
+                (x) => (
+                  <Link to={agentPath(source)} state={location.state}>
+                    {x}
+                  </Link>
+                ),
+              ])}
             </span>
           ) : d.runtime === "chat" ? (
-            <span>API agent — BattleLab talks to its endpoint and runs nothing on this host</span>
+            <span>{t("agents.detail.head.apiAgent", { product })}</span>
           ) : d.kind !== "agent" ? (
-            <span>Plain terminal, no agent behind it.</span>
+            <span>{t("agents.detail.head.plainTerminal")}</span>
           ) : d.provenance.path ? (
             <code>{d.provenance.path}</code>
           ) : (
-            <span>Not found on this host — Technical details lists where BattleLab looked.</span>
+            <span>{t("agents.detail.head.notFound", { product })}</span>
           )}
         </p>
         {st.reason && st.rank < READY_RANK && <p className={styles.hint}>{st.reason}</p>}
@@ -965,7 +993,7 @@ export function AgentDetail({ id }: { id: string }) {
       {d.runtime === "api" && (
         // What a new session of this API client starts with (#1407), first after the header.
         <section className={`${styles.section} ${a.wide}`} aria-labelledby="agent-new-sessions-h">
-          <h2 id="agent-new-sessions-h">New sessions</h2>
+          <h2 id="agent-new-sessions-h">{t("agents.detail.newSessions")}</h2>
           <SessionDefaults
             key={d.id}
             engine={d.id}
@@ -977,14 +1005,14 @@ export function AgentDetail({ id }: { id: string }) {
 
       {d.runtime === "chat" && (
         // An API agent (#1209): where its conversations go.
-        <section className={`${styles.section} ${a.wide}`} aria-label="Endpoint">
+        <section className={`${styles.section} ${a.wide}`} aria-label={t("agents.detail.endpoint")}>
           <AgentEndpointCard engine={d.id} readOnly={!!saved?.active} />
         </section>
       )}
 
       <section className={`${styles.section} ${a.wide}`} aria-labelledby="agent-usage-h">
         <div className={styles.sectionHead}>
-          <h2 id="agent-usage-h">Usage</h2>
+          <h2 id="agent-usage-h">{t("agents.detail.usage.title")}</h2>
           {d.kind === "agent" && (
             // Asks every agent and every account now (the background sweep's 15 min otherwise);
             // the Accounts rows below are from the same snapshot, so they follow.
@@ -994,7 +1022,7 @@ export function AgentDetail({ id }: { id: string }) {
               onClick={() => void b.refresh()}
               disabled={b.busy}
             >
-              {b.busy ? "Refreshing…" : "Refresh"}
+              {b.busy ? t("agents.detail.usage.refreshing") : t("agents.detail.usage.refresh")}
             </button>
           )}
         </div>
@@ -1009,17 +1037,14 @@ export function AgentDetail({ id }: { id: string }) {
             )}
             {usage.source === "plan" && (
               <p className={styles.hint}>
-                Plan usage is reported by the agent itself — there is no limit to set here. The
-                alert threshold is in Agents › Defaults.
-                {(b.accounts[id]?.length ?? 0) > 1
-                  ? " These are the figures of the account new sessions start on; every account's are under Accounts."
-                  : ""}
+                {t("agents.detail.usage.plan")}
+                {(b.accounts[id]?.length ?? 0) > 1 ? ` ${t("agents.detail.usage.pooled")}` : ""}
               </p>
             )}
           </>
         ) : (
           <p className={styles.hint}>
-            {d.kind === "agent" ? "No usage reported for this agent yet." : "Nothing to meter — no agent behind it."}
+            {d.kind === "agent" ? t("agents.detail.usage.none") : t("agents.detail.usage.nothing")}
           </p>
         )}
         <BudgetError b={b} />
@@ -1046,7 +1071,7 @@ export function AgentDetail({ id }: { id: string }) {
 
       {d.model_select?.supported && (
         <section className={`${styles.section} ${a.wide}`} aria-labelledby="agent-models-h">
-          <h2 id="agent-models-h">Models</h2>
+          <h2 id="agent-models-h">{t("agents.detail.models.title")}</h2>
           {modelsList}
           <AddedModels
             engine={d.id}
@@ -1062,125 +1087,139 @@ export function AgentDetail({ id }: { id: string }) {
       {/* #1693: which grade each model is — a specialist's grade derives from it. */}
       {d.kind === "agent" && (
         <section className={`${styles.section} ${a.wide}`} aria-labelledby="agent-grades-h">
-          <h2 id="agent-grades-h">Model grades</h2>
+          <h2 id="agent-grades-h">{t("agents.detail.grades")}</h2>
           <ModelGrades engine={d} />
         </section>
       )}
 
       {installation(
         d.runtime === "api"
-          ? "Included with BattleLab — it uses its source agent’s installation."
+          ? t("agents.detail.install.api", { product })
           : d.runtime === "chat"
-            ? "Included with BattleLab."
+            ? t("agents.detail.install.chat", { product })
             : d.provenance.path
-              ? "Not managed by BattleLab’s installer: found on this host."
-              : "Not installed by BattleLab.",
+              ? t("agents.detail.install.found", { product })
+              : t("agents.detail.install.none", { product }),
       )}
 
       <section className={`${styles.section} ${a.wide}`}>
         <details className={rr.disclosure} data-testid="technical-details">
           <summary className={rr.techSummary}>
-            Technical details <small>identity · binary · store · kinds · capabilities{d.model_select?.supported ? "" : " · models"}</small>
+            {t("agents.detail.tech.title")}{" "}
+            <small>{d.model_select?.supported ? t("agents.detail.tech.parts") : t("agents.detail.tech.partsModels")}</small>
           </summary>
           <div className={a.cols}>
             <section aria-labelledby="agent-identity-h">
-              <h3 id="agent-identity-h">Identity</h3>
+              <h3 id="agent-identity-h">{t("agents.detail.tech.identity")}</h3>
               <Kv
                 rows={[
-                  ["Id", d.id],
-                  ["Label", d.label],
-                  ["Publisher", d.publisher],
-                  ...(d.version ? [["Version", d.version] as [string, string]] : []),
-                  ["Manifest contract", String(d.contract)],
-                  ["Kind", d.kind],
-                  ["Runtime", runtimeLabel(d.runtime)],
+                  [t("agents.detail.tech.id"), d.id],
+                  [t("agents.detail.tech.label"), d.label],
+                  [t("agents.detail.tech.publisher"), d.publisher],
+                  ...(d.version ? [[t("agents.detail.tech.version"), d.version] as [string, string]] : []),
+                  [t("agents.detail.tech.contract"), String(d.contract)],
+                  [t("agents.detail.tech.kind"), d.kind],
+                  [t("agents.detail.tech.runtime"), runtimeLabel(d.runtime, t)],
                   [
-                    "Source",
+                    t("agents.detail.tech.source"),
                     <>
                       {d.source}
-                      {d.source === "in-tree" && <small>Shipped with BattleLab.</small>}
+                      {d.source === "in-tree" && <small>{t("agents.detail.tech.shipped", { product })}</small>}
                     </>,
                   ],
                 ]}
               />
             </section>
             <section aria-labelledby="agent-binary-h">
-              <h3 id="agent-binary-h">Binary &amp; provenance</h3>
+              <h3 id="agent-binary-h">{t("agents.detail.tech.binaryTitle")}</h3>
               {d.binary ? (
                 <Kv
                   rows={[
-                    ["Resolved path", d.provenance.path ?? "— not found"],
+                    [t("agents.detail.tech.resolvedPath"), d.provenance.path ?? t("agents.detail.tech.notFound")],
                     [
-                      "State",
+                      t("agents.detail.tech.state"),
                       <>
                         {d.provenance.state}
-                        {provenanceNote(d) && <small>{provenanceNote(d)}</small>}
+                        {provenanceNote(d, t, product) && <small>{provenanceNote(d, t, product)}</small>}
                       </>,
                     ],
-                    ["Binary", d.binary.name],
-                    ["Env override", d.binary.env_var ?? "none"],
-                    ["Search paths", d.binary.search_paths.length ? d.binary.search_paths.join(", ") : "none declared"],
+                    [t("agents.detail.tech.binary"), d.binary.name],
+                    [t("agents.detail.tech.envOverride"), d.binary.env_var ?? t("agents.detail.tech.none")],
+                    [
+                      t("agents.detail.tech.searchPaths"),
+                      d.binary.search_paths.length ? d.binary.search_paths.join(", ") : t("agents.detail.tech.noneDeclared"),
+                    ],
                   ]}
                 />
               ) : (
                 <div className={a.empty}>
-                  <b>No binary of its own</b>
+                  <b>{t("agents.detail.tech.noBinary")}</b>
                   {d.runtime === "api" && source
-                    ? `It drives the ${engineLabel(source)} CLI without a terminal.`
-                    : `BattleLab talks to its endpoint${d.endpoint ? ` (${d.endpoint.kind})` : ""} and runs nothing on this host.`}
+                    ? t("agents.detail.tech.drives", { source: engineLabel(source) })
+                    : d.endpoint
+                      ? t("agents.detail.tech.endpointKind", { product, kind: d.endpoint.kind })
+                      : t("agents.detail.tech.endpoint", { product })}
                 </div>
               )}
             </section>
             <section aria-labelledby="agent-store-h">
-              <h3 id="agent-store-h">Store</h3>
+              <h3 id="agent-store-h">{t("agents.detail.tech.store")}</h3>
               {d.store ? (
                 <Kv
                   rows={[
-                    ["Path", d.store.root],
+                    [t("agents.detail.tech.path"), d.store.root],
                     ...(d.store.resolved && d.store.resolved !== d.store.root
-                      ? [["Resolved", d.store.resolved] as [string, string]]
+                      ? [[t("agents.detail.tech.resolved"), d.store.resolved] as [string, string]]
                       : []),
-                    ["Layout", d.store.layout],
-                    ["Access", d.store.read_only ? "read-only" : "read-write"],
+                    [t("agents.detail.tech.layout"), d.store.layout],
+                    [
+                      t("agents.detail.tech.access"),
+                      d.store.read_only ? t("agents.detail.tech.readOnly") : t("agents.detail.tech.readWrite"),
+                    ],
                   ]}
                 />
               ) : (
                 <div className={a.empty}>
-                  <b>No store</b>
-                  This agent keeps no session store BattleLab reads.
+                  <b>{t("agents.detail.tech.noStore")}</b>
+                  {t("agents.detail.tech.noStoreBody", { product })}
                 </div>
               )}
             </section>
             <section aria-labelledby="agent-kinds-h">
-              <h3 id="agent-kinds-h">Kinds</h3>
+              <h3 id="agent-kinds-h">{t("agents.detail.tech.kinds")}</h3>
               <Kv
                 rows={[
                   ...(d.launch
                     ? ([
-                        ["Resume", d.launch.resume],
-                        ["New", d.launch.new ?? "not declared"],
-                        ...(d.launch.admission ? [["Admission", d.launch.admission] as [string, string]] : []),
+                        [t("agents.detail.tech.resume"), d.launch.resume],
+                        [t("agents.detail.tech.new"), d.launch.new ?? t("agents.detail.tech.notDeclared")],
+                        ...(d.launch.admission
+                          ? [[t("agents.detail.tech.admission"), d.launch.admission] as [string, string]]
+                          : []),
                       ] as [string, string][])
-                    : ([["Launch", "none — runs no process of its own"]] as [string, string][])),
-                  ["Transcript", `${d.transcript.kind ?? "none"}${d.transcript.strict ? " · strict" : ""}`],
-                  ["Usage", `${d.usage.source}${d.usage.kind ? ` · ${d.usage.kind}` : ""}`],
+                    : ([[t("agents.detail.tech.launch"), t("agents.detail.tech.noLaunch")]] as [string, string][])),
+                  [
+                    t("agents.detail.tech.transcript"),
+                    `${d.transcript.kind ?? t("agents.detail.tech.none")}${d.transcript.strict ? ` · ${t("agents.detail.tech.strict")}` : ""}`,
+                  ],
+                  [t("agents.detail.tech.usage"), `${d.usage.source}${d.usage.kind ? ` · ${d.usage.kind}` : ""}`],
                 ]}
               />
             </section>
             <section aria-labelledby="agent-caps-h">
-              <h3 id="agent-caps-h">Capabilities</h3>
+              <h3 id="agent-caps-h">{t("agents.detail.tech.capabilities")}</h3>
               <ul className={a.caps}>
                 {caps.map(([k, on]) => (
                   <li key={k} className={`${a.cap} ${on ? "" : a.capOff}`}>
                     <span>{k}</span>
-                    <span className={on ? a.on : a.off}>{on ? "on" : "off"}</span>
+                    <span className={on ? a.on : a.off}>{on ? t("agents.common.on") : t("agents.common.off")}</span>
                   </li>
                 ))}
               </ul>
             </section>
             {!d.model_select?.supported && (
               <section aria-labelledby="agent-models-h">
-                <h3 id="agent-models-h">Models</h3>
+                <h3 id="agent-models-h">{t("agents.detail.models.title")}</h3>
                 {modelsList}
               </section>
             )}
@@ -1213,8 +1252,9 @@ function AddedModels({
   ids: string[];
   onSaved: () => void;
 }) {
+  const t = useT();
   const [draft, setDraft] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [busy, setBusy] = useState(false);
   // What our last successful save stored; `null` until then (the prop is all we know).
   const [stored, setStored] = useState<string[] | null>(null);
@@ -1231,7 +1271,7 @@ function AddedModels({
       setDraft("");
       onSaved();
     } catch (e) {
-      setError(e instanceof ApiError && e.message ? e.message : "Couldn’t save the model list.");
+      setError(e instanceof ApiError && e.message ? e.message : keep("agents.models.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -1240,13 +1280,11 @@ function AddedModels({
   const add = () => {
     const id = draft.trim();
     if (!MODEL_ID_RE.test(id) || id.toLowerCase() === "default") {
-      setError(
-        "A model id is letters, digits and . _ : / - only, and starts with a letter or digit.",
-      );
+      setError(keep("agents.models.invalidId"));
       return;
     }
     if (list.includes(id)) {
-      setError(`${id} is already on the list.`);
+      setError(keep("agents.models.duplicate", { id }));
       return;
     }
     void save([...list, id]);
@@ -1254,7 +1292,7 @@ function AddedModels({
 
   return (
     <div className={a.addedModels} data-testid="added-models">
-      <h3 className={a.subhead}>Added by you</h3>
+      <h3 className={a.subhead}>{t("agents.models.addedTitle")}</h3>
       {list.length ? (
         <ul className={a.models}>
           {list.map((id) => (
@@ -1264,18 +1302,16 @@ function AddedModels({
                 type="button"
                 className={button.ghost}
                 disabled={busy}
-                aria-label={`Remove ${id}`}
+                aria-label={t("agents.models.removeLabel", { id })}
                 onClick={() => void save(list.filter((x) => x !== id))}
               >
-                Remove
+                {t("agents.common.remove")}
               </button>
             </li>
           ))}
         </ul>
       ) : (
-        <p className={styles.hint}>
-          None. Add a model id the vendor released after this build.
-        </p>
+        <p className={styles.hint}>{t("agents.models.none")}</p>
       )}
       {list.length < ADDED_MODELS_MAX && (
         <form
@@ -1287,8 +1323,8 @@ function AddedModels({
         >
           <input
             type="text"
-            aria-label="Model id to add"
-            placeholder="model id"
+            aria-label={t("agents.models.inputLabel")}
+            placeholder={t("agents.models.inputPlaceholder")}
             value={draft}
             maxLength={96}
             disabled={busy}
@@ -1298,13 +1334,13 @@ function AddedModels({
             onChange={(e) => setDraft(e.target.value)}
           />
           <button type="submit" className={button.ghost} disabled={busy || !draft.trim()}>
-            Add model
+            {t("agents.models.add")}
           </button>
         </form>
       )}
       {error && (
         <p className={styles.hint} role="alert" data-testid="added-models-error">
-          {error}
+          {said(t, error)}
         </p>
       )}
     </div>
@@ -1316,6 +1352,8 @@ function AddedModels({
 export function AgentDefaultsPage() {
   // The global usage alert (threshold, notify, "Ask the agents") lives here since #1408: it is a
   // default, not a property of any one agent. Each agent's own limit stays on its page.
+  const t = useT();
+  const product = useBrand().name;
   const b = useAgentBudgets();
   const config = useConfig();
   const refreshConfig = useConfigRefresh();
@@ -1373,7 +1411,7 @@ export function AgentDefaultsPage() {
   const engineDraft = engineEdit?.epoch === epoch ? engineEdit.v : undefined;
   const bypassDraft = bypassEdit?.epoch === epoch ? bypassEdit.v : undefined;
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: Said } | null>(null);
 
   const eligible = roster.engines.filter((e) => eligibleFor(e, "new"));
   const choice = resolveDefault(roster.engines, stored, "new");
@@ -1402,7 +1440,7 @@ export function AgentDefaultsPage() {
       setSaved({ d: r.agent_defaults, cfg: configRef.current });
       if ("default_engine" in sent) setEngineEdit(undefined);
       if ("bypass" in sent) setBypassEdit(undefined);
-      setMsg({ ok: true, text: "Saved." });
+      setMsg({ ok: true, text: keep("agents.defaults.saved") });
       // Every `useConfig()` consumer — the new-session form above all — reads the new values.
       // The config change this causes is ours, so it does not end the drafts' epoch.
       setOwnRefresh(r.agent_defaults);
@@ -1410,7 +1448,7 @@ export function AgentDefaultsPage() {
     } catch (e) {
       setMsg({
         ok: false,
-        text: e instanceof Error ? e.message : "Couldn’t save.",
+        text: e instanceof Error ? e.message : keep("agents.defaults.saveFailed"),
       });
     } finally {
       setSaving(false);
@@ -1439,7 +1477,7 @@ export function AgentDefaultsPage() {
         <small>
           {id}
           {unavailable &&
-            (engineInfo(id)?.present ? " · not available" : " · not installed")}
+            ` · ${engineInfo(id)?.present ? t("agents.defaults.notAvailable") : t("agents.defaults.notInstalled")}`}
         </small>
       </span>
     </label>
@@ -1453,18 +1491,15 @@ export function AgentDefaultsPage() {
     >
       <div className={a.head}>
         <div className={a.headText}>
-          <h2 id="agent-defaults-page-h">Defaults</h2>
-          <p className={styles.hint}>
-            What a new session starts with. Only installed agents can be
-            picked.
-          </p>
+          <h2 id="agent-defaults-page-h">{t("agents.defaults.title")}</h2>
+          <p className={styles.hint}>{t("agents.defaults.lede")}</p>
         </div>
         <Link
           to={settingsPath("agents")}
           state={location.state}
           className={a.headLink}
         >
-          ← All agents
+          {t("agents.common.allAgents")}
         </Link>
       </div>
 
@@ -1472,7 +1507,7 @@ export function AgentDefaultsPage() {
         <div className={a.warn} role="status">
           <span className="hud-led attention" aria-hidden="true" />
           <div>
-            <b>Default unavailable</b>
+            <b>{t("agents.defaults.unavailable")}</b>
             {unavailableDefaultNotice(choice.unavailableDefault, choice.engine)}
           </div>
         </div>
@@ -1480,10 +1515,10 @@ export function AgentDefaultsPage() {
 
       <div className={a.cols}>
         <fieldset className={a.pick}>
-          <legend className={a.label}>Default agent for new sessions</legend>
+          <legend className={a.label}>{t("agents.defaults.pickLegend")}</legend>
           {!roster.loaded ? (
             <p className={styles.hint} role="status">
-              Loading agents…
+              {t("agents.common.loadingAgents")}
             </p>
           ) : (
             <>
@@ -1491,9 +1526,8 @@ export function AgentDefaultsPage() {
               {eligible.map((e) => option(e.id, false))}
               {eligible.length === 0 && (
                 <div className={a.empty}>
-                  <b>No agent can start a session</b>
-                  None of the loaded agents is installed and able to start a
-                  new session.
+                  <b>{t("agents.defaults.noneEligible.title")}</b>
+                  {t("agents.defaults.noneEligible.body")}
                 </div>
               )}
             </>
@@ -1502,20 +1536,15 @@ export function AgentDefaultsPage() {
 
         <div className={a.side}>
           <p className={a.label} id="agent-perm-h">
-            Permissions
+            {t("agents.defaults.permissions")}
           </p>
           <label className={a.tog}>
             <span className={a.togText}>
-              <b>Permission bypass for new sessions and missions</b>
-              <small>
-                The starting value of the new-session form; each session can
-                still change it. Mission launches use it as set when each agent
-                starts — turning it off doesn&rsquo;t reach agents already
-                running. Scheduled mission automations always keep bypass off.
-              </small>
+              <b>{t("agents.defaults.bypass.title")}</b>
+              <small>{t("agents.defaults.bypass.body")}</small>
             </span>
             <span className={a.togState} aria-hidden="true">
-              {bypass ? "on" : "off"}
+              {bypass ? t("agents.common.on") : t("agents.common.off")}
             </span>
             <input
               type="checkbox"
@@ -1531,7 +1560,7 @@ export function AgentDefaultsPage() {
 
           {roster.loaded && choice.engine && (
             <>
-              <p className={a.label}>In effect now</p>
+              <p className={a.label}>{t("agents.defaults.inEffect")}</p>
               <div className={a.opt} style={accent(choice.engine)}>
                 <span className={`${a.badge} ${a.badgeSm}`} aria-hidden="true">
                   {engineBadge(choice.engine)}
@@ -1540,27 +1569,26 @@ export function AgentDefaultsPage() {
                   {engineLabel(choice.engine)}
                   <small>
                     {choice.engine}
-                    {choice.engine !== stored &&
-                      " · first engine eligible for new sessions"}
+                    {choice.engine !== stored && ` · ${t("agents.defaults.firstEligible")}`}
                   </small>
                 </span>
               </div>
             </>
           )}
 
-          <p className={a.label}>Where these apply</p>
+          <p className={a.label}>{t("agents.defaults.where.title")}</p>
           <dl className={a.where}>
             <div>
-              <dt>New-session form</dt>
-              <dd>preselected agent · bypass</dd>
+              <dt>{t("agents.defaults.where.form")}</dt>
+              <dd>{t("agents.defaults.where.formWhat")}</dd>
             </div>
             <div>
-              <dt>Mission launches</dt>
-              <dd>bypass</dd>
+              <dt>{t("agents.defaults.where.missions")}</dt>
+              <dd>{t("agents.defaults.where.missionsWhat")}</dd>
             </div>
             <div>
-              <dt>Handoff</dt>
-              <dd>default target</dd>
+              <dt>{t("agents.defaults.where.handoff")}</dt>
+              <dd>{t("agents.defaults.where.handoffWhat")}</dd>
             </div>
           </dl>
 
@@ -1571,14 +1599,14 @@ export function AgentDefaultsPage() {
               disabled={!dirty || saving}
               onClick={() => void save()}
             >
-              {saving ? "Saving…" : "Save defaults"}
+              {saving ? t("agents.defaults.saving") : t("agents.defaults.save")}
             </button>
             {msg && (
               <span
                 className={msg.ok ? a.saved : styles.budgetError}
                 role={msg.ok ? "status" : "alert"}
               >
-                {msg.text}
+                {said(t, msg.text)}
               </span>
             )}
           </div>
@@ -1586,11 +1614,8 @@ export function AgentDefaultsPage() {
       </div>
     </section>
     <section className={`${styles.section} ${a.wide}`} aria-labelledby="usage-alerts-h">
-      <h2 id="usage-alerts-h">Usage alerts</h2>
-      <p className={styles.hint}>
-        When an agent reaches this share of its plan or token limit, BattleLab tells you. Plan
-        percentages come from the agent; token limits are set on each agent’s page.
-      </p>
+      <h2 id="usage-alerts-h">{t("agents.defaults.alerts.title")}</h2>
+      <p className={styles.hint}>{t("agents.defaults.alerts.body", { product })}</p>
       <BudgetBar b={b} />
     </section>
     </>

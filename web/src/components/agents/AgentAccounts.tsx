@@ -1,5 +1,9 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { useBrand } from "../../app/brand";
 import { api, ApiError, type AgentAccount, type AgentAccountPool } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { SignInTerminal } from "../plugins/SignInTerminal";
 import { accountSignIn } from "./accountSignIn";
 import { UsageWindows } from "./UsageWindows";
@@ -25,8 +29,8 @@ const DEFAULT = "default";
 
 type Signed = boolean | null | "checking";
 
-function message(e: unknown): string {
-  return e instanceof ApiError || e instanceof Error ? e.message : "Something went wrong";
+function message(e: unknown): Said {
+  return e instanceof ApiError || e instanceof Error ? e.message : keep("agents.accounts.failed");
 }
 
 export function AgentAccounts({
@@ -46,8 +50,9 @@ export function AgentAccounts({
    *  have changed. */
   onChanged?: () => void;
 }) {
+  const t = useT();
   const [pool, setPool] = useState<AgentAccountPool | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [signed, setSigned] = useState<Record<string, Signed>>({});
   const [signingIn, setSigningIn] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -161,10 +166,7 @@ export function AgentAccounts({
 
   return (
     <div className={p.stack} data-testid="agent-accounts">
-      <p className={s.lede}>
-        Every new {label} session runs on an account you pick here and keeps it; a session that is
-        already running stays on its own account.
-      </p>
+      <p className={s.lede}>{t("agents.accounts.lede", { label })}</p>
       {pool.error && (
         <p className={`${p.note} ${p.error}`} role="alert">
           {pool.error}
@@ -172,25 +174,20 @@ export function AgentAccounts({
       )}
       {error && (
         <p className={`${p.note} ${p.error}`} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
       {adopted && (
         <p className={p.note} role="status" data-testid="adopted">
-          Adopted as “{adopted.label}”.{" "}
-          {adopted.signed === true
-            ? "Signed in: new sessions and the sessions from before accounts run on it."
-            : "The sign-in could not be confirmed: use Check on the account below."}
+          {t("agents.accounts.adopted.as", { label: adopted.label })}{" "}
+          {adopted.signed === true ? t("agents.accounts.adopted.signed") : t("agents.accounts.adopted.unconfirmed")}
         </p>
       )}
 
       {pool.adopting && (
         <div className={s.card} data-testid="adopt-unfinished">
-          <span className={s.name}>Adopting “{pool.adopting.label}” did not finish</span>
-          <p className={s.meta}>
-            Sessions from before accounts will not open until it does. Finishing moves whatever is
-            left of the current login into the account; it refuses while {label} runs on that login.
-          </p>
+          <span className={s.name}>{t("agents.accounts.unfinished.title", { label: pool.adopting.label })}</span>
+          <p className={s.meta}>{t("agents.accounts.unfinished.body", { agent: label })}</p>
           <div className={s.actions}>
             <button
               className={button.primary}
@@ -198,7 +195,7 @@ export function AgentAccounts({
               disabled={busy}
               onClick={() => void finish(pool.adopting!.label)}
             >
-              Finish adopting
+              {t("agents.accounts.unfinished.finish")}
             </button>
           </div>
         </div>
@@ -206,12 +203,10 @@ export function AgentAccounts({
 
       {empty ? (
         <div className={s.card} data-testid="accounts-empty">
-          <span className={s.name}>No {label} account yet</span>
+          <span className={s.name}>{t("agents.accounts.empty.title", { label })}</span>
           <p className={s.meta}>
-            New {label} sessions are refused until there is one.{" "}
-            {ownLogin
-              ? `Add ${label}'s own login below as an account, or add another and sign in.`
-              : "Add an account and sign in."}
+            {t("agents.accounts.empty.refused", { label })}{" "}
+            {ownLogin ? t("agents.accounts.empty.addOwn", { label }) : t("agents.accounts.empty.add")}
           </p>
           {/* With the own-login card below, its "Add as account" is the one primary action. */}
           {!ownLogin && (
@@ -222,17 +217,17 @@ export function AgentAccounts({
                 disabled={busy || full}
                 onClick={() => document.getElementById(`new-account-${engine}`)?.focus()}
               >
-                Add account
+                {t("agents.accounts.add.button")}
               </button>
             </div>
           )}
         </div>
       ) : (
         <fieldset className={s.pick} disabled={busy}>
-          <legend>New sessions start on</legend>
+          <legend>{t("agents.accounts.pick.legend")}</legend>
           {pick === null && (
             <p className={`${p.note} ${p.error}`} role="alert" data-testid="no-pick">
-              Nothing is picked: new {label} sessions are refused until you choose an account.
+              {t("agents.accounts.pick.none", { label })}
             </p>
           )}
           {pool.accounts.map((a) => (
@@ -256,7 +251,7 @@ export function AgentAccounts({
       )}
 
       {!empty && (
-        <ul className={s.list} aria-label={`${label} accounts`}>
+        <ul className={s.list} aria-label={t("agents.accounts.list", { label })}>
           {pool.accounts.map((a) => (
             <AccountRow
               key={a.id}
@@ -332,29 +327,30 @@ function OwnLoginCard({
   disabled: boolean;
   onAdd: (label: string) => Promise<void>;
 }) {
+  const t = useT();
+  const product = useBrand().name;
   const [name, setName] = useState<string | null>(null);
-  const value = name ?? ((email ?? "").slice(0, 40) || "Main");
+  const value = name ?? ((email ?? "").slice(0, 40) || t("agents.accounts.own.defaultName"));
   return (
     <div className={s.card} data-testid="own-login">
       <div className={s.who}>
-        <span className={s.name}>{label}&apos;s own login</span>
+        <span className={s.name}>{t("agents.accounts.own.title", { label })}</span>
         <span className={s.email}>
-          {email ?? `Signed in to ${label}`}
+          {email ?? t("agents.accounts.own.signedIn", { label })}
           {usage?.plan ? ` · ${usage.plan}` : ""}
         </span>
         <span className={s.meta}>
-          Older sessions and the <code>{engine}</code> command in a terminal run on it. It isn&apos;t one
-          of BattleLab&apos;s accounts, so new sessions can&apos;t start on it.
+          {rich(t("agents.accounts.own.body", protect({ engine, product })), [(x) => <code>{x}</code>])}
         </span>
         {twin ? (
           <span className={s.meta} data-testid="own-login-twin">
-            Also an account here as “{twin}”, with a sign-in of its own.
+            {t("agents.accounts.own.twin", { label: twin })}
           </span>
         ) : pending ? (
           <span className={s.meta} data-testid="own-login-pending">
             {pending.open
-              ? `Added as “${pending.label}”: finish its sign-in above.`
-              : `Added as “${pending.label}”: signed in, waiting for it to report who it is.`}
+              ? t("agents.accounts.own.pendingOpen", { label: pending.label })
+              : t("agents.accounts.own.pendingSigned", { label: pending.label })}
           </span>
         ) : null}
       </div>
@@ -366,7 +362,7 @@ function OwnLoginCard({
       {twin || pending ? null : (
         <form
           className={s.confirm}
-          aria-label={`Add ${label}'s own login as an account`}
+          aria-label={t("agents.accounts.own.formLabel", { label })}
           onSubmit={(e) => {
             e.preventDefault();
             void onAdd(value.trim());
@@ -374,22 +370,20 @@ function OwnLoginCard({
         >
           <div className={p.row}>
             <label className={p.field}>
-              <span>Account name</span>
+              <span>{t("agents.accounts.own.name")}</span>
               <input className={p.input} value={value} maxLength={40} onChange={(e) => setName(e.target.value)} />
             </label>
             <button className={button.primary} type="submit" disabled={disabled || !value.trim()}>
-              Add as account
+              {t("agents.accounts.own.add")}
             </button>
           </div>
           <p className={s.meta}>
-            Opens the sign-in for the new account
-            {email ? (
-              <>
-                : sign in as <strong>{email}</strong>
-              </>
-            ) : null}
-            . Nothing moves and nothing has to stop: the <code>{engine}</code> command stays signed
-            in, and older sessions keep running on this login.
+            {email
+              ? rich(t("agents.accounts.own.opensAs", protect({ email, engine })), [
+                  (x) => <strong>{x}</strong>,
+                  (x) => <code>{x}</code>,
+                ])
+              : rich(t("agents.accounts.own.opens", protect({ engine })), [(x) => <code>{x}</code>])}
           </p>
         </form>
       )}
@@ -433,6 +427,8 @@ function AccountRow({
   onRename: (label: string) => Promise<void>;
   onRemove: () => Promise<void>;
 }) {
+  const t = useT();
+  const product = useBrand().name;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(account.label);
   const [confirming, setConfirming] = useState(false);
@@ -450,7 +446,7 @@ function AccountRow({
         {editing ? (
           <form className={p.row} onSubmit={submit}>
             <label className={p.field}>
-              <span>Name</span>
+              <span>{t("agents.accounts.row.name")}</span>
               <input
                 className={p.input}
                 value={draft}
@@ -460,7 +456,7 @@ function AccountRow({
               />
             </label>
             <button className={button.primary} type="submit" disabled={busy || !draft.trim()}>
-              Save
+              {t("agents.accounts.row.save")}
             </button>
             <button
               className={button.ghost}
@@ -470,7 +466,7 @@ function AccountRow({
                 setEditing(false);
               }}
             >
-              Cancel
+              {t("agents.accounts.row.cancel")}
             </button>
           </form>
         ) : (
@@ -484,11 +480,9 @@ function AccountRow({
         ) : null}
         <SignedState signed={signed} broken={problems.length > 0} />
         {account.adopted && (
-          <span className={s.meta}>
-            {agentLabel}&apos;s former default login, adopted: sessions from before accounts run on it.
-          </span>
+          <span className={s.meta}>{t("agents.accounts.row.adopted", { agent: agentLabel })}</span>
         )}
-        {account.token && <span className={s.meta}>Signed in through BattleLab: kept for a year.</span>}
+        {account.token && <span className={s.meta}>{t("agents.accounts.row.token", { product })}</span>}
         {problems.length > 0 && (
           <ul className={s.problems}>
             {problems.map((x) => (
@@ -500,26 +494,26 @@ function AccountRow({
       {!editing && (
         <div className={s.actions}>
           <button className={button.primary} type="button" disabled={busy || signingIn || problems.length > 0} onClick={onSignIn}>
-            Sign in
+            {t("agents.accounts.row.signIn")}
           </button>
           <button className={button.ghost} type="button" disabled={busy || signed === "checking" || problems.length > 0} onClick={onCheck}>
-            Check
+            {t("agents.accounts.row.check")}
           </button>
           <button className={button.ghost} type="button" disabled={busy} onClick={() => setEditing(true)}>
-            Rename
+            {t("agents.accounts.row.rename")}
           </button>
           {confirming ? (
             <>
               <button className={`${button.ghost} ${s.danger}`} type="button" disabled={busy} onClick={() => void onRemove()}>
-                Forget account
+                {t("agents.accounts.row.forget")}
               </button>
               <button className={button.ghost} type="button" onClick={() => setConfirming(false)}>
-                Keep
+                {t("agents.accounts.row.keep")}
               </button>
             </>
           ) : (
             <button className={button.ghost} type="button" disabled={busy || signingIn} onClick={() => setConfirming(true)}>
-              Remove
+              {t("agents.common.remove")}
             </button>
           )}
         </div>
@@ -531,30 +525,24 @@ function AccountRow({
       ) : null}
       {confirming && (
         <p className={p.note} role="status">
-          Sessions started on this account will no longer open, and this cannot be undone here:
-          adding an account with the same name later creates a new account, which does not bring
-          them back. Its sign-in stays on this machine.
+          {t("agents.accounts.row.removeWarning")}
         </p>
       )}
       {signingIn && (
         <div className={s.signin}>
           <p className={s.meta}>
-            The vendor&apos;s own sign-in, for this account only.{" "}
-            {signInAs ? (
-              <>
-                Sign in as <strong>{signInAs}</strong>: this account gets a login of its own, and{" "}
-                {agentLabel}&apos;s own login stays as it is.
-              </>
-            ) : (
-              <>Choose the identity this account should use; it may be the one {agentLabel} already uses.</>
-            )}{" "}
-            Nothing in this terminal is kept or shown to HQ
-            {tokenSignin ? ", except the login itself, which BattleLab keeps encrypted." : "."}
+            {t("agents.accounts.signin.vendor")}{" "}
+            {signInAs
+              ? rich(t("agents.accounts.signin.as", protect({ who: signInAs, agent: agentLabel })), [
+                  (x) => <strong>{x}</strong>,
+                ])
+              : t("agents.accounts.signin.choose", { agent: agentLabel })}{" "}
+            {tokenSignin ? t("agents.accounts.signin.keptToken", { product }) : t("agents.accounts.signin.kept")}
           </p>
           <SignInTerminal target={accountSignIn(engine, account.id)} onEnded={onSignInEnded} />
           <div className={p.row}>
             <button className={button.ghost} type="button" onClick={onCloseSignIn}>
-              Close sign-in
+              {t("agents.accounts.signin.close")}
             </button>
           </div>
         </div>
@@ -565,15 +553,19 @@ function AccountRow({
 
 /** Whether a login is signed in, as its last Check answered. */
 function SignedState({ signed, broken = false }: { signed: Signed | undefined; broken?: boolean }) {
+  const t = useT();
   const state = broken
-    ? { tone: s.down, text: "Cannot be used" }
+    ? { tone: s.down, text: t("agents.accounts.state.broken") }
     : signed === true
-      ? { tone: s.up, text: "Signed in" }
+      ? { tone: s.up, text: t("agents.accounts.state.signedIn") }
       : signed === false
-        ? { tone: s.down, text: "Needs sign-in" }
+        ? { tone: s.down, text: t("agents.accounts.state.needsSignIn") }
         : signed === "checking"
-          ? { tone: s.unknown, text: "Checking…" }
-          : { tone: s.unknown, text: signed === null ? "Could not check" : "Not checked" };
+          ? { tone: s.unknown, text: t("agents.accounts.state.checking") }
+          : {
+              tone: s.unknown,
+              text: signed === null ? t("agents.accounts.state.checkFailed") : t("agents.accounts.state.notChecked"),
+            };
   return (
     <span className={s.state} role="status">
       <i className={`${s.dot} ${state.tone}`} aria-hidden="true" />
@@ -595,6 +587,7 @@ function AddAccount({
   max: number;
   onAdd: (label: string) => Promise<void>;
 }) {
+  const t = useT();
   const [name, setName] = useState("");
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -604,23 +597,23 @@ function AddAccount({
     setName("");
   };
   return (
-    <form className={p.row} onSubmit={submit} aria-label="Add an account">
+    <form className={p.row} onSubmit={submit} aria-label={t("agents.accounts.add.formLabel")}>
       <label className={p.field}>
-        <span>New account name</span>
+        <span>{t("agents.accounts.add.name")}</span>
         <input
           id={`new-account-${engine}`}
           className={p.input}
           value={name}
           maxLength={40}
-          placeholder="Max 2"
+          placeholder={t("agents.accounts.add.placeholder")}
           onChange={(e) => setName(e.target.value)}
           disabled={full}
         />
       </label>
       <button className={button.primary} type="submit" disabled={disabled || !name.trim()}>
-        Add account
+        {t("agents.accounts.add.button")}
       </button>
-      {full && <p className={s.meta}>An agent holds at most {max} accounts.</p>}
+      {full && <p className={s.meta}>{t("agents.accounts.add.full", { max: String(max) })}</p>}
     </form>
   );
 }

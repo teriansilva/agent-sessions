@@ -1,6 +1,9 @@
 import { useState } from "react";
+import { useBrand } from "../app/brand";
 import { useConfig, useConfigRefresh } from "../app/config";
 import { api } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import styles from "./Settings.module.css";
 
 /** Settings → HQ (#1882): whether sessions BattleLab starts can report to HQ. Off by default (#1882) until #1878 P1b. It
@@ -8,6 +11,8 @@ import styles from "./Settings.module.css";
  *  running agent keeps what it was started with. The tool can't act: a report the Commander
  *  needs to answer shows in Needs you, announced like any other. */
 export function HqReportsSettings() {
+  const t = useT();
+  const brand = useBrand();
   const config = useConfig();
   const refresh = useConfigRefresh();
   // What the last save stored, shown until the config it asks for arrives (`AnalyticsCard`'s rule).
@@ -18,7 +23,7 @@ export function HqReportsSettings() {
     if (override !== null) setOverride(null);
   }
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Said | null>(null);
   const on = override ?? config?.hq_reports ?? false;
 
   const save = async (value: boolean) => {
@@ -28,7 +33,7 @@ export function HqReportsSettings() {
       const r = await api.setPrefs({ hq_reports: value });
       setOverride(typeof r.hq_reports === "boolean" ? r.hq_reports : value);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "That didn’t save.");
+      setErr(e instanceof Error ? e.message : keep("hqSettings.reports.saveFailed"));
     } finally {
       setBusy(false);
       refresh();
@@ -37,7 +42,7 @@ export function HqReportsSettings() {
 
   return (
     <section className={styles.section} aria-labelledby="hq-reports-h">
-      <h2 id="hq-reports-h">Session reports</h2>
+      <h2 id="hq-reports-h">{t("hqSettings.reports.title")}</h2>
       <label className={styles.aiToggle}>
         <input
           type="checkbox"
@@ -46,25 +51,15 @@ export function HqReportsSettings() {
           onChange={(e) => void save(e.currentTarget.checked)}
           data-testid="hq-reports-toggle"
         />
-        <span>Sessions can report to HQ</span>
+        <span>{t("hqSettings.reports.toggle")}</span>
       </label>
       {err && (
         <p className={styles.err} role="alert">
-          {err}
+          {said(t, err)}
         </p>
       )}
-      <p className={styles.hint}>
-        Agents BattleLab starts, in a terminal or as an API session, get a tool
-        to tell you they are blocked, need you to decide, are making progress,
-        or are done. A blocked
-        agent or a question shows in Needs you, in the agent&rsquo;s own words;
-        progress shows on the session&rsquo;s row. The tool can&rsquo;t act on
-        anything: only your tap answers a question.
-      </p>
-      <p className={styles.hint}>
-        Applies to sessions started after you change it. Running sessions keep
-        the tool they were started with.
-      </p>
+      <p className={styles.hint}>{t("hqSettings.reports.hint", { product: brand.name })}</p>
+      <p className={styles.hint}>{t("hqSettings.reports.applies")}</p>
     </section>
   );
 }

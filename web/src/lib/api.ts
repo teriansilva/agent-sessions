@@ -17,6 +17,8 @@ import type {
   HqSafeguardsPatch,
 } from "../types/hq";
 import { appUrl } from "./appBase";
+import { t } from "./i18n/runtime";
+import { keep } from "./i18n/said";
 import { getRelaySnapshot, relayEnd, relaySignOut } from "../homefree/relayStatus";
 import type {
   SpecialistDetail,
@@ -1293,7 +1295,8 @@ const autoPath = (id: string) => `${AUTOMATIONS_API}/${encodeURIComponent(id)}`;
 async function pluginCatalog(path: string, refresh = false): Promise<PluginCatalog> {
   const value = await (refresh ? pluginPost<PluginCatalog>(path, {}) : getJsonWithDetail<PluginCatalog>(path));
   if (!value?.feed || !Array.isArray(value.catalog) || !Array.isArray(value.plugins) || !Array.isArray(value.operations)) {
-    throw new Error("The installer catalog is unavailable. Existing agents remain listed below.");
+    // Kept as its catalog id too (`said`, #2614): the plugin screens render it when they show it.
+    throw Object.assign(new Error(t("plugins.api.catalogUnavailable")), { said: keep("plugins.api.catalogUnavailable") });
   }
   return value;
 }

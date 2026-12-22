@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { PushSubscriptionInfo } from "../../types/api";
 import styles from "../../routes/Settings.module.css";
 
@@ -39,6 +41,7 @@ async function localDeviceId(endpoint: string): Promise<string> {
 }
 
 export function PushDevices() {
+  const t = useT();
   const [devices, setDevices] = useState<PushSubscriptionInfo[]>([]);
   const [supported] = useState(
     () =>
@@ -50,7 +53,7 @@ export function PushDevices() {
       typeof window.Notification !== "undefined",
   );
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState<Said>("");
   const [permission, setPermission] = useState<string>(() =>
     typeof Notification === "undefined" ? "default" : Notification.permission,
   );
@@ -74,16 +77,14 @@ export function PushDevices() {
       setPermission(perm);
       if (perm !== "granted") {
         setErr(
-          perm === "denied"
-            ? "Notifications are blocked for this site. Only your browser's settings can undo that — the app can't ask again."
-            : "Permission wasn't granted.",
+          perm === "denied" ? keep("settings.push.denied") : keep("settings.push.notGranted"),
         );
         return;
       }
       const reg = await navigator.serviceWorker.ready;
       const { public_key: key } = await api.pushKey();
       if (!key) {
-        setErr("The server has no push key configured yet.");
+        setErr(keep("settings.push.noKey"));
         return;
       }
       // An existing subscription is reused rather than replaced: re-subscribing would mint a
@@ -97,11 +98,7 @@ export function PushDevices() {
       await api.pushSubscribe(sub.toJSON());
       refresh();
     } catch (e) {
-      setErr(
-        e instanceof Error
-          ? e.message
-          : "Could not enable push on this device.",
-      );
+      setErr(e instanceof Error ? e.message : keep("settings.push.enableFailed"));
     } finally {
       setBusy(false);
     }
@@ -124,7 +121,7 @@ export function PushDevices() {
       }
       refresh();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not remove that device.");
+      setErr(e instanceof Error ? e.message : keep("settings.push.removeFailed"));
     } finally {
       setBusy(false);
     }
@@ -133,22 +130,16 @@ export function PushDevices() {
   if (!supported) {
     return (
       <div className={styles.aiField}>
-        <span className={styles.aiFieldLabel}>Push notifications</span>
-        <p className={styles.hint}>
-          This browser doesn't support Web Push. The notification bell still
-          works — it polls. On iOS, push requires adding the app to your home
-          screen first.
-        </p>
+        <span className={styles.aiFieldLabel}>{t("settings.push.label")}</span>
+        <p className={styles.hint}>{t("settings.push.unsupported")}</p>
       </div>
     );
   }
 
   return (
     <div className={styles.aiField}>
-      <span className={styles.aiFieldLabel}>Push notifications</span>
-      <p className={styles.hint}>
-        Wakes you when the tab is closed. The bell works without this.
-      </p>
+      <span className={styles.aiFieldLabel}>{t("settings.push.label")}</span>
+      <p className={styles.hint}>{t("settings.push.hint")}</p>
       <div className={styles.aiActions}>
         <button
           type="button"
@@ -156,23 +147,27 @@ export function PushDevices() {
           onClick={() => void enable()}
           disabled={busy || permission === "denied"}
         >
-          {busy ? "Working…" : "Enable on this device"}
+          {busy ? t("settings.push.working") : t("settings.push.enable")}
         </button>
       </div>
-      {err && <p className={styles.err}>{err}</p>}
+      {err && <p className={styles.err}>{said(t, err)}</p>}
       {devices.length > 0 && (
         <ul className={styles.hint}>
           {devices.map((d) => (
             <li key={d.id}>
-              {d.origin || "unknown device"}{" "}
+              {d.origin || t("settings.push.unknownDevice")}{" "}
               <button
                 type="button"
                 className={styles.secBtn}
                 onClick={() => void remove(d.id)}
                 disabled={busy}
-                aria-label={`Remove ${d.origin || "device"}`}
+                aria-label={
+                  d.origin
+                    ? t("settings.push.removeAria", { origin: d.origin })
+                    : t("settings.push.removeDeviceAria")
+                }
               >
-                Remove
+                {t("settings.push.remove")}
               </button>
             </li>
           ))}

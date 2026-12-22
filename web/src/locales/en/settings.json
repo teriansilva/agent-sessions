@@ -264,5 +264,19 @@
   "about.services.noFallback": "A service the brand doesn't name stays off: it never falls back to another one.",
   "about.services.unreadable": "The service list couldn't be read.",
   "about.services.trustNote": "The brand's trust files (<0>trust/</0>) can be changed by the account this deck runs as, the same boundary as a stock install's built-in keys. To lock them, make the pack root-owned and read-only (<1>chown -R root:root</1>, <2>chmod -R a-w</2>) or mount it read-only.",
-  "about.services.trustNote_neutral": "The brand's trust files (<0>trust/</0>) can be changed by the account this workspace runs as, the same boundary as a stock install's built-in keys. To lock them, make the pack root-owned and read-only (<1>chown -R root:root</1>, <2>chmod -R a-w</2>) or mount it read-only."
+  "about.services.trustNote_neutral": "The brand's trust files (<0>trust/</0>) can be changed by the account this workspace runs as, the same boundary as a stock install's built-in keys. To lock them, make the pack root-owned and read-only (<1>chown -R root:root</1>, <2>chmod -R a-w</2>) or mount it read-only.",
+  "push.denied": "Notifications are blocked for this site. Only your browser's settings can undo that — the app can't ask again.",
+  "push.notGranted": "Permission wasn't granted.",
+  "push.noKey": "The server has no push key configured yet.",
+  "push.enableFailed": "Could not enable push on this device.",
+  "push.removeFailed": "Could not remove that device.",
+  "push.label": "Push notifications",
+  "push.unsupported": "This browser doesn't support Web Push. The notification bell still works — it polls. On iOS, push requires adding the app to your home screen first.",
+  "push.hint": "Wakes you when the tab is closed. The bell works without this.",
+  "push.working": "Working…",
+  "push.enable": "Enable on this device",
+  "push.unknownDevice": "unknown device",
+  "push.removeAria": "Remove {origin}",
+  "push.removeDeviceAria": "Remove device",
+  "push.remove": "Remove"
 }

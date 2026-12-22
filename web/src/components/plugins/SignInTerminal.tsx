@@ -3,6 +3,10 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
+import { protect, rich } from "../../lib/i18n/rich";
+import { t as tr } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { openAppSocket } from "../../lib/termSocket";
 import { isPasteShortcut } from "../../lib/termKeys";
 import { useTheme } from "../../theme/themeStore";
@@ -52,6 +56,7 @@ const GRACE_MS = 300_000;
 const ENTER_AFTER_CODE_MS = 120;
 
 export function SignInTerminal({ target, onEnded }: { target: SignInTarget; onEnded: () => void }) {
+  const t = useT();
   const { socketPath } = target;
   const cancel = useRef(target.cancel);
   const callback = useRef(target.callback);
@@ -74,7 +79,7 @@ export function SignInTerminal({ target, onEnded }: { target: SignInTarget; onEn
   // Which link was copied, and how: a new link is a new thing to copy.
   const [copied, setCopied] = useState<{ link: string; how: "ok" | "manual" } | null>(null);
   const [address, setAddress] = useState("");
-  const [relay, setRelay] = useState<{ state: "idle" | "sending" | "sent" | "error"; message: string }>({ state: "idle", message: "" });
+  const [relay, setRelay] = useState<{ state: "idle" | "sending" | "sent" | "error"; message: Said }>({ state: "idle", message: "" });
   const { theme } = useTheme();
   const { scheme } = useTermScheme();
   const { size } = useTermSize();
@@ -155,7 +160,7 @@ export function SignInTerminal({ target, onEnded }: { target: SignInTarget; onEn
         lostAt = null;
         setReconnecting(false);
         // Keep the last screen: the vendor's exit message is the only record of why it ended.
-        term?.write("\r\n\x1b[2m— sign-in ended —\x1b[0m\r\n", scan);
+        term?.write(`\r\n\x1b[2m${tr("plugins.signin.endedMark")}\x1b[0m\r\n`, scan);
         setEnded(true);
         close.current();
       };
@@ -274,7 +279,7 @@ export function SignInTerminal({ target, onEnded }: { target: SignInTarget; onEn
       setAddress("");
       setLine("");
     } catch (err) {
-      setRelay({ state: "error", message: err instanceof Error && err.message ? err.message : "The address could not be delivered." });
+      setRelay({ state: "error", message: err instanceof Error && err.message ? err.message : keep("plugins.signin.notDelivered") });
     }
   };
   const submitAddress = (e: FormEvent) => {
@@ -288,12 +293,14 @@ export function SignInTerminal({ target, onEnded }: { target: SignInTarget; onEn
     if (isLoopbackAddress(text)) { void deliver(text); return; }
     if (text && sendLine.current(text)) setLine("");
   };
-  const keys: [string, string, string][] = [["↑", "Arrow up", "\x1b[A"], ["↓", "Arrow down", "\x1b[B"], ["Enter", "Enter", "\r"], ["Esc", "Escape", "\x1b"]];
+  // The glyphs are key caps (data); the names are what a screen reader says.
+  const keys: [string, string, string][] = [["↑", t("plugins.signin.key.up"), "\x1b[A"], ["↓", t("plugins.signin.key.down"), "\x1b[B"],
+    ["Enter", t("plugins.signin.key.enter"), "\r"], ["Esc", t("plugins.signin.key.escape"), "\x1b"]];
   const codeEntry = <form className={s.row} onSubmit={submit}>
-    <label className={s.field}><span>Code from the sign-in page</span>
+    <label className={s.field}><span>{t("plugins.signin.codeField")}</span>
       <input className={s.input} value={line} onChange={e => setLine(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} />
     </label>
-    <button className={button.ghost} type="submit" disabled={!line.trim()}>Send to sign-in</button>
+    <button className={button.ghost} type="submit" disabled={!line.trim()}>{t("plugins.signin.send")}</button>
   </form>;
   // A device sign-in (a code shown here, typed on the vendor's page) and a loopback one take no
   // pasted code, so the field folds into the details for them.
@@ -301,55 +308,55 @@ export function SignInTerminal({ target, onEnded }: { target: SignInTarget; onEn
   return <div className={s.stack}>
     {link && !ended && <div className={s.row}>
       <a className={button.primary} href={link} target="_blank" rel="noopener noreferrer">
-        Sign in at {new URL(link).host}
+        {t("plugins.signin.at", { host: new URL(link).host })}
       </a>
-      <button className={button.ghost} type="button" onClick={() => void copyLink()}>{copy === "ok" ? "✓ Copied" : "Copy link"}</button>
+      <button className={button.ghost} type="button" onClick={() => void copyLink()}>{copy === "ok" ? t("plugins.signin.copied") : t("plugins.signin.copy")}</button>
     </div>}
-    {link && !ended && copy === "manual" && <label className={s.field}><span>Copy the sign-in link from here</span>
+    {link && !ended && copy === "manual" && <label className={s.field}><span>{t("plugins.signin.copyField")}</span>
       <input ref={copyField} className={s.input} readOnly value={link} onFocus={e => e.currentTarget.select()} />
     </label>}
     {code && !ended && <p className={s.info} data-testid="signin-device-code">
-      Enter this code on that page: <b className={s.code}>{code}</b>
+      {rich(t("plugins.signin.deviceCode", protect({ code })), [(c) => <b className={s.code}>{c}</b>])}
     </p>}
     {!ended && loopback && <>
       <p className={s.info} data-testid="signin-loopback">
-        After you approve, your browser lands on a <code>127.0.0.1</code> page that won’t load. That’s expected: paste its address here.
+        {rich(t("plugins.signin.loopback"), [(c) => <code>{c}</code>])}
       </p>
       <form className={s.row} onSubmit={submitAddress}>
-        <label className={s.field}><span>Address your browser ended on</span>
-          <input className={s.input} value={address} onChange={e => setAddress(e.target.value)} placeholder="http://127.0.0.1:…/callback?code=…" autoComplete="off" autoCapitalize="off" spellCheck={false} inputMode="url" />
+        <label className={s.field}><span>{t("plugins.signin.addressField")}</span>
+          <input className={s.input} value={address} onChange={e => setAddress(e.target.value)} placeholder={t("plugins.signin.addressPlaceholder")} autoComplete="off" autoCapitalize="off" spellCheck={false} inputMode="url" />
         </label>
-        <button className={button.primary} type="submit" disabled={!address.trim() || relay.state === "sending"}>Finish sign-in</button>
+        <button className={button.primary} type="submit" disabled={!address.trim() || relay.state === "sending"}>{t("plugins.signin.finish")}</button>
       </form>
     </>}
     {codeUpFront && codeEntry}
-    {!ended && relay.state === "sent" && <p className={s.info} role="status">Handed to the sign-in. Waiting for it to finish…</p>}
-    {!ended && relay.state === "error" && <p className={`${s.note} ${s.error}`} role="alert">{relay.message}</p>}
-    {reconnecting && !ended && <p className={s.note} role="status" data-testid="signin-reconnecting">Connection lost. Reconnecting…</p>}
-    {ended && <p className={s.note} role="status">The sign-in ended.</p>}
+    {!ended && relay.state === "sent" && <p className={s.info} role="status">{t("plugins.signin.handed")}</p>}
+    {!ended && relay.state === "error" && <p className={`${s.note} ${s.error}`} role="alert">{said(t, relay.message)}</p>}
+    {reconnecting && !ended && <p className={s.note} role="status" data-testid="signin-reconnecting">{t("plugins.signin.reconnecting")}</p>}
+    {ended && <p className={s.note} role="status">{t("plugins.signin.ended")}</p>}
     <div className={s.output}>
       <button className={s.textButton} type="button" aria-expanded={detailsOpen} onClick={() => setDetails(!detailsOpen)}>
-        {detailsOpen ? "Hide details" : "Details"}
+        {detailsOpen ? t("plugins.signin.hideDetails") : t("plugins.signin.details")}
       </button>
       {detailsOpen && <>
-        {!showTerminal && <div className={s.outputText} role="log" aria-label="Sign-in output" data-testid="signin-output">
-          {lines.length === 0 ? <p className={s.quiet}>Starting the sign-in…</p>
+        {!showTerminal && <div className={s.outputText} role="log" aria-label={t("plugins.signin.outputAria")} data-testid="signin-output">
+          {lines.length === 0 ? <p className={s.quiet}>{t("plugins.signin.starting")}</p>
             : lines.map((text, i) => <p key={i}>{text === "" ? "\u00a0" : linkSegments(text).map((part, j) => part.href
               ? <a key={j} href={part.href} target="_blank" rel="noopener noreferrer">{part.text}</a>
               : <span key={j}>{part.text}</span>)}</p>)}
         </div>}
         {!ended && !codeUpFront && codeEntry}
         <div className={s.row}>
-          {!ended && <div className={s.keys} role="group" aria-label="Keys for the sign-in's menus">
-            {keys.map(([glyph, name, seq]) => <button key={name} className={button.ghost} type="button" aria-label={name} onClick={() => sendRaw.current(seq)}>{glyph}</button>)}
+          {!ended && <div className={s.keys} role="group" aria-label={t("plugins.signin.keysAria")}>
+            {keys.map(([glyph, name, seq]) => <button key={seq} className={button.ghost} type="button" aria-label={name} onClick={() => sendRaw.current(seq)}>{glyph}</button>)}
           </div>}
           <button className={s.textButton} type="button" aria-pressed={showTerminal} onClick={() => setShowTerminal(v => !v)}>
-            {showTerminal ? "Show as text" : "Show as terminal"}
+            {showTerminal ? t("plugins.signin.showText") : t("plugins.signin.showTerminal")}
           </button>
         </div>
       </>}
       {/* Always mounted: xterm is the emulator behind the text view, laid out off-screen. */}
-      <div ref={node} className={terminalShown ? s.terminal : s.terminalHidden} aria-hidden={!terminalShown} aria-label="Temporary vendor sign-in terminal" />
+      <div ref={node} className={terminalShown ? s.terminal : s.terminalHidden} aria-hidden={!terminalShown} aria-label={t("plugins.signin.terminalAria")} />
     </div>
   </div>;
 }

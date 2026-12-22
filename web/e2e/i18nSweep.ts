@@ -74,7 +74,7 @@ export function findOverflow(page: Page, root = "body"): Promise<Overflow[]> {
 export function findUntranslated(page: Page, root = "body", ignore: RegExp[] = []): Promise<string[]> {
   return page.evaluate(
     ({ sel, ignored }) => {
-      const res = ignored.map((s) => new RegExp(s));
+      const res = ignored.map(([source, flags]) => new RegExp(source, flags));
       const scope = document.querySelector(sel);
       if (!scope) return [];
       const out: string[] = [];
@@ -107,6 +107,7 @@ export function findUntranslated(page: Page, root = "body", ignore: RegExp[] = [
       }
       return [...new Set(out)];
     },
-    { sel: root, ignored: ignore.map((r) => r.source) },
+    // Each pattern crosses into the page as source AND flags: without `u`, `\p{L}` is no letter.
+    { sel: root, ignored: ignore.map((r) => [r.source, r.flags] as [string, string]) },
   );
 }

@@ -10,6 +10,8 @@
  *
  *  Nothing here names an engine: grouping reads the manifest's `api.source`. */
 import { isActive } from "../../app/engineRoster";
+import { t } from "../../lib/i18n/runtime";
+import english from "../../locales/en/agents.json" with { type: "json" };
 import type { EngineInfo, EngineProblem } from "../../types/api";
 import type { PluginCatalog, PluginGeneration, PluginInstallation, PluginManifest, PluginReview } from "../../types/plugins";
 import { pendingOperation, setupPath, verifiedGeneration } from "../plugins/model";
@@ -27,6 +29,9 @@ export interface Status {
   /** 1 (worst) … 8 (Ready): the matrix order. */
   rank: number;
   word: string;
+  /** The English word, for the `data-status` marker: the same in every language. A status built
+   *  elsewhere without one is marked with its word. */
+  marker?: string;
   tone: Tone;
   /** The one inline action a row or header offers, when the operator is needed. */
   action: StatusAction | null;
@@ -36,13 +41,33 @@ export interface Status {
 
 export const READY_RANK = 8;
 
+/** Each status's word, read in the UI language when the status is built. */
+const WORDS = {
+  invalid: () => t("agents.status.invalid"),
+  retiring: () => t("agents.status.retiring"),
+  settingUp: () => t("agents.status.settingUp"),
+  disabled: () => t("agents.status.disabled"),
+  needsSetup: () => t("agents.status.needsSetup"),
+  notInstalled: () => t("agents.status.notInstalled"),
+  unavailable: () => t("agents.status.unavailable"),
+  updateAvailable: () => t("agents.status.updateAvailable"),
+  ready: () => t("agents.status.ready"),
+} as const;
+
+/** The English catalog's text of `agents.<key>` (under Vite it arrives compiled: `["text"]`). */
+function englishText(key: string): string {
+  const source: unknown = (english as Record<string, unknown>)[key];
+  if (Array.isArray(source)) return source.join("");
+  return typeof source === "string" ? source : key;
+}
+
 const status = (
   rank: number,
-  word: string,
+  key: keyof typeof WORDS,
   tone: Tone,
   action: StatusAction | null = null,
   reason: string | null = null,
-): Status => ({ rank, word, tone, action, reason });
+): Status => ({ rank, word: WORDS[key](), marker: englishText(`status.${key}`), tone, action, reason });
 
 /** The installer's view of one id, shared by live and saved-only agents. */
 function installer(id: string, data: PluginCatalog | null) {
@@ -97,8 +122,8 @@ export function updateEligible(entry: CatalogEntry | undefined, active: PluginGe
 function installStatus(id: string, data: PluginCatalog | null): Status | null {
   const { row, candidate, active, entry, operation } = installer(id, data);
   if (operation) {
-    return status(3, "Setting up", "deg", {
-      label: "View operation",
+    return status(3, "settingUp", "deg", {
+      label: t("agents.status.action.viewOperation"),
       to: setupPath({ operation: operation.id }),
     });
   }
@@ -106,25 +131,25 @@ function installStatus(id: string, data: PluginCatalog | null): Status | null {
     // The way back is setup's one-button Turn on for that generation (#1408 matrix row 4, #2619).
     return status(
       4,
-      "Disabled",
+      "disabled",
       "idle",
-      candidate ? { label: "Enable", to: setupPath({ plugin: id, generation: candidate.id }) } : null,
+      candidate ? { label: t("agents.status.action.enable"), to: setupPath({ plugin: id, generation: candidate.id }) } : null,
     );
   }
   if (row && candidate && (!row.enabled || row.candidate !== row.active)) {
     // Finish setup (#2619) reopens the one bar on that copy: check it, then turn it on.
-    return status(5, "Needs setup", "deg", {
-      label: "Finish setup",
+    return status(5, "needsSetup", "deg", {
+      label: t("agents.status.action.finishSetup"),
       to: setupPath({ plugin: id, generation: candidate.id }),
     });
   }
   if (row && !candidate && !row.enabled) {
-    return status(5, "Needs setup", "deg", { label: "Set up", to: setupPath({ plugin: id }) });
+    return status(5, "needsSetup", "deg", { label: t("agents.status.action.setUp"), to: setupPath({ plugin: id }) });
   }
   if (updateEligible(entry, active)) {
     // One click (#1741): the setup flow opens on the one-confirmation update for this agent.
-    return status(7, "Update available", "deg", {
-      label: "Update",
+    return status(7, "updateAvailable", "deg", {
+      label: t("agents.status.action.update"),
       to: setupPath({ plugin: id, update: "1" }),
     });
   }
@@ -154,32 +179,41 @@ export function engineStatus(e: EngineInfo, data: PluginCatalog | null): Status 
   if (!isActive(e)) {
     return status(
       2,
-      "Retiring",
+      "retiring",
       "idle",
       null,
-      e.status_reason ||
-        "This agent is being removed; its running sessions stay attachable until they exit.",
+      e.status_reason || t("agents.status.reason.retiring"),
     );
   }
   const install = installStatus(e.id, data);
   if (install && install.rank < 6) return install;
   if (!e.present) {
     return e.runtime === "api"
-      ? status(6, "Unavailable", "deg", null, e.api?.unavailable_reason ?? "not ready")
-      : status(6, "Not installed", "deg", null, "No binary found on this host.");
+      ? status(6, "unavailable", "deg", null, e.api?.unavailable_reason ?? t("agents.status.reason.notReady"))
+      : status(6, "notInstalled", "deg", null, t("agents.status.reason.noBinary"));
   }
-  return install ?? status(READY_RANK, "Ready", "up");
+  return install ?? status(READY_RANK, "ready", "up");
 }
 
 /** An agent the installer knows but the live roster does not (saved, disabled, mid-setup). */
 export function savedStatus(id: string, data: PluginCatalog | null): Status {
   return (
     installStatus(id, data) ??
-    status(5, "Needs setup", "deg", { label: "Set up", to: setupPath({ plugin: id }) })
+    status(5, "needsSetup", "deg", { label: t("agents.status.action.setUp"), to: setupPath({ plugin: id }) })
   );
 }
 
-export const PROBLEM_STATUS = status(1, "Invalid", "down");
+/** An invalid manifest's status. Its word is a getter, read in the UI language at each use. */
+export const PROBLEM_STATUS: Status = {
+  rank: 1,
+  get word() {
+    return WORDS.invalid();
+  },
+  marker: englishText("status.invalid"),
+  tone: "down",
+  action: null,
+  reason: null,
+};
 
 export interface Mode {
   engine: EngineInfo;
@@ -194,7 +228,13 @@ export type RosterRow =
   | { kind: "problem"; id: string; label: string; problem: EngineProblem; status: Status };
 
 const modeLabel = (e: EngineInfo) =>
-  e.runtime === "pty" ? "Terminal" : e.runtime === "api" ? "API" : e.runtime === "chat" ? "Chat" : e.runtime;
+  e.runtime === "pty"
+    ? t("agents.mode.terminal")
+    : e.runtime === "api"
+      ? t("agents.mode.api")
+      : e.runtime === "chat"
+        ? t("agents.mode.chat")
+        : e.runtime;
 
 /** The directory name of an invalid manifest, from the path the loader reported. */
 export function problemName(source: string): string {
@@ -244,7 +284,7 @@ export function buildRows(
       kind: "saved",
       id,
       label: manifest?.identity.label ?? id,
-      status: row?.error ? status(5, "Needs setup", "deg", null, row.error) : savedStatus(id, data),
+      status: row?.error ? status(5, "needsSetup", "deg", null, row.error) : savedStatus(id, data),
     });
   }
   for (const p of problems) {
@@ -293,18 +333,19 @@ function stable(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-/** Operator-facing names for the manifest sections a setup-only update can change. */
-const SECTION_LABEL: Record<string, string> = {
-  tools: "BattleLab tools",
-  memory: "project memory",
-  models: "model list",
-  capabilities: "capabilities",
-  binary: "launch binary",
-  session_id: "session ids",
-  signin: "sign-in",
-  display: "display",
-  unattended: "unattended runs",
-  install: "install recipe",
+/** Operator-facing names for the manifest sections a setup-only update can change, read in the
+ *  UI language at use. */
+const SECTION_LABEL: Record<string, () => string> = {
+  tools: () => t("agents.setupChange.tools"),
+  memory: () => t("agents.setupChange.memory"),
+  models: () => t("agents.setupChange.models"),
+  capabilities: () => t("agents.setupChange.capabilities"),
+  binary: () => t("agents.setupChange.binary"),
+  session_id: () => t("agents.setupChange.sessionId"),
+  signin: () => t("agents.setupChange.signin"),
+  display: () => t("agents.setupChange.display"),
+  unattended: () => t("agents.setupChange.unattended"),
+  install: () => t("agents.setupChange.install"),
 };
 
 /** A SETUP-ONLY update: the catalog entry is an update for the active generation
@@ -319,9 +360,9 @@ export function setupChanges(entry: CatalogEntry | undefined, active: PluginGene
   const b = entry.manifest as unknown as Record<string, unknown>;
   const changed = [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .filter((k) => k !== "identity" && stable(a[k]) !== stable(b[k]))
-    .map((k) => SECTION_LABEL[k] ?? k.replace(/_/g, " "))
+    .map((k) => (Object.prototype.hasOwnProperty.call(SECTION_LABEL, k) ? SECTION_LABEL[k]() : k.replace(/_/g, " ")))
     .sort();
-  return changed.length ? changed : ["download recipe"];
+  return changed.length ? changed : [t("agents.setupChange.download")];
 }
 
 export interface Versions {

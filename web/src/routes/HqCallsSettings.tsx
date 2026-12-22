@@ -14,10 +14,12 @@
 import { Play } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { useBrand } from "../app/brand";
 import { useCall } from "../components/call/callContext";
 import { Seg, Switch } from "../components/hud/Controls";
 import { api, ApiError } from "../lib/api";
 import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
 import { useT } from "../lib/i18n/useT";
 import type {
   AnswerLength,
@@ -57,17 +59,27 @@ interface SideDraft {
   remove: boolean;
 }
 
-const SIDE_LABEL: Record<Side, string> = { stt: "Speech-to-text", tts: "Text-to-speech" };
-const SIDE_WHAT: Record<Side, string> = {
-  stt: "where your voice is transcribed",
-  tts: "where HQ's voice is made",
+type Translate = (id: string, values?: Record<string, unknown>) => string;
+
+const SIDE_LABEL: Record<Side, (t: Translate) => string> = {
+  stt: (t) => t("hqCalls.side.stt"),
+  tts: (t) => t("hqCalls.side.tts"),
 };
-const KIND_WORD: Record<HostKind, string> = {
-  loopback: "This machine",
-  lan: "LAN",
-  remote: "Remote",
-  invalid: "Not a valid URL",
+const SIDE_WHAT: Record<Side, (t: Translate) => string> = {
+  stt: (t) => t("hqCalls.side.sttWhat"),
+  tts: (t) => t("hqCalls.side.ttsWhat"),
 };
+const KIND_WORD: Record<HostKind, (t: Translate) => string> = {
+  loopback: (t) => t("hqCalls.dest.kind.loopback"),
+  lan: (t) => t("hqCalls.dest.kind.lan"),
+  remote: (t) => t("hqCalls.dest.kind.remote"),
+  invalid: (t) => t("hqCalls.dest.kind.invalid"),
+};
+/** Example values in the empty fields: data a typical self-hosted server answers to, never
+ *  translated. */
+const EXAMPLE_URL: Record<Side, string> = { stt: "http://gpu-1.lan:8000/v1", tts: "http://gpu-1.lan:8880/v1" };
+const EXAMPLE_MODEL: Record<Side, string> = { stt: "whisper-1", tts: "tts" };
+const EXAMPLE_VOICE: Record<VoiceGroup, string> = { woman: "aria", man: "atlas" };
 
 type ConvKey = "turn_taking" | "interrupt" | "mic" | "answers" | "captions";
 /** Runs one settings write after every earlier one (the page's single write queue). */
@@ -119,6 +131,7 @@ function TokenField({
   draft: SideDraft;
   onChange: (d: SideDraft) => void;
 }) {
+  const t = useT();
   const id = useId();
   const [editing, setEditing] = useState(false);
   // A typed token not saved yet keeps the field open, e.g. one typed while an earlier save was
@@ -128,7 +141,7 @@ function TokenField({
   return (
     <div className={styles.aiField}>
       <label className={styles.aiFieldLabel} {...(showInput ? { htmlFor: id } : {})}>
-        API token <span className={h.optional}>optional</span>
+        {t("hqCalls.token.label")} <span className={h.optional}>{t("hqCalls.token.optional")}</span>
       </label>
       <div className={styles.aiKeyRow}>
         {showInput && !draft.remove ? (
@@ -142,18 +155,18 @@ function TokenField({
             data-bwignore="true"
             data-form-type="other"
             spellCheck={false}
-            placeholder={set ? "new token" : "none — not needed by most self-hosted servers"}
+            placeholder={set ? t("hqCalls.token.newPlaceholder") : t("hqCalls.token.nonePlaceholder")}
             value={draft.token}
             onChange={(e) => onChange({ ...draft, token: e.target.value })}
             data-testid={`hq-calls-${side}-token`}
           />
         ) : draft.remove ? (
           <span className={styles.aiSecretReadout} data-testid={`hq-calls-${side}-token-state`}>
-            Removed on save
+            {t("hqCalls.token.removedOnSave")}
           </span>
         ) : (
           <span className={styles.aiSecretReadout} data-testid={`hq-calls-${side}-token-state`}>
-            Saved
+            {t("hqCalls.token.saved")}
           </span>
         )}
         {set && !replacing && !draft.remove ? (
@@ -164,7 +177,7 @@ function TokenField({
               onClick={() => setEditing(true)}
               data-testid={`hq-calls-${side}-token-replace`}
             >
-              Replace
+              {t("hqCalls.token.replace")}
             </button>
             <button
               type="button"
@@ -172,7 +185,7 @@ function TokenField({
               onClick={() => onChange({ ...draft, token: "", remove: true })}
               data-testid={`hq-calls-${side}-token-remove`}
             >
-              Remove
+              {t("hqCalls.token.remove")}
             </button>
           </>
         ) : set ? (
@@ -184,11 +197,11 @@ function TokenField({
               onChange({ ...draft, token: "", remove: false });
             }}
           >
-            Keep saved token
+            {t("hqCalls.token.keep")}
           </button>
         ) : null}
       </div>
-      <p className={styles.hint}>Sent only to this endpoint, and never shown again once saved.</p>
+      <p className={styles.hint}>{t("hqCalls.token.hint")}</p>
     </div>
   );
 }
@@ -210,22 +223,23 @@ function SideFields({
   onRead: () => void;
   reading: boolean;
 }) {
+  const t = useT();
   const id = useId();
   return (
     <fieldset className={h.side} data-testid={`hq-calls-${side}`}>
       <legend className={h.legend}>
-        {SIDE_LABEL[side]} <span className={h.what}>— {SIDE_WHAT[side]}</span>
+        {SIDE_LABEL[side](t)} <span className={h.what}>{SIDE_WHAT[side](t)}</span>
       </legend>
       <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor={`${id}-url`}>
-          Endpoint (OpenAI-compatible)
+          {t("hqCalls.side.endpoint")}
         </label>
         <input
           id={`${id}-url`}
           className={styles.aiInput}
           type="url"
           spellCheck={false}
-          placeholder={side === "stt" ? "http://gpu-1.lan:8000/v1" : "http://gpu-1.lan:8880/v1"}
+          placeholder={EXAMPLE_URL[side]}
           value={draft.base_url}
           onChange={(e) => onChange({ ...draft, base_url: e.target.value })}
           data-testid={`hq-calls-${side}-url`}
@@ -234,7 +248,7 @@ function SideFields({
       <TokenField side={side} set={settings[side].api_key_set} draft={draft} onChange={onChange} />
       <div className={styles.aiField}>
         <label className={styles.aiFieldLabel} htmlFor={`${id}-model`}>
-          Model
+          {t("hqCalls.side.model")}
         </label>
         <div className={styles.aiKeyRow}>
           <input
@@ -242,7 +256,7 @@ function SideFields({
             className={styles.aiInput}
             list={`${id}-models`}
             spellCheck={false}
-            placeholder={side === "stt" ? "whisper-1" : "tts"}
+            placeholder={EXAMPLE_MODEL[side]}
             value={draft.model}
             onChange={(e) => onChange({ ...draft, model: e.target.value })}
             data-testid={`hq-calls-${side}-model`}
@@ -254,7 +268,7 @@ function SideFields({
             disabled={reading || !draft.base_url.trim()}
             data-testid={`hq-calls-${side}-read`}
           >
-            {reading ? "Reading…" : "Read list"}
+            {reading ? t("hqCalls.side.reading") : t("hqCalls.side.readList")}
           </button>
         </div>
         <datalist id={`${id}-models`}>
@@ -263,7 +277,7 @@ function SideFields({
           ))}
         </datalist>
         {lists && lists.models === null ? (
-          <p className={styles.hint}>This endpoint publishes no model list: type the model.</p>
+          <p className={styles.hint}>{t("hqCalls.side.noModelList")}</p>
         ) : null}
       </div>
     </fieldset>
@@ -272,6 +286,7 @@ function SideFields({
 
 export function HqCallsSettings() {
   const t = useT();
+  const brand = useBrand();
   const [settings, setSettings] = useState<VoiceSettings | null>(null);
   const convSeq = useRef<Partial<Record<ConvKey, number>>>({});
   // ONE write queue for the whole page (#1640 reviews): conversation settings, the endpoints,
@@ -286,7 +301,7 @@ export function HqCallsSettings() {
     return run;
   }, []);
   const [caps, setCaps] = useState<VoiceCapabilities | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [draft, setDraft] = useState<Record<Side, SideDraft> | null>(null);
   const [voices, setVoices] = useState<Record<VoiceGroup, string>>({ woman: "", man: "" });
   const [lists, setLists] = useState<Record<Side, VoiceLists | null>>({ stt: null, tts: null });
@@ -295,12 +310,12 @@ export function HqCallsSettings() {
   const [reportSig, setReportSig] = useState<string | null>(null);
   const [reading, setReading] = useState<Side | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: Said } | null>(null);
   const [testing, setTesting] = useState(false);
   const [report, setReport] = useState<ConformanceReport | null>(null);
-  const [testError, setTestError] = useState<string | null>(null);
+  const [testError, setTestError] = useState<Said | null>(null);
   const [previewing, setPreviewing] = useState<VoiceGroup | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<Said | null>(null);
   const voicesId = useId();
 
   const adopt = useCallback((s: VoiceSettings) => {
@@ -327,14 +342,14 @@ export function HqCallsSettings() {
     api
       .voiceSettings()
       .then(adopt)
-      .catch(() => setLoadError("Couldn’t read the call settings — reload to try again."));
+      .catch(() => setLoadError(keep("hqCalls.settings.loadFailed")));
     refreshCaps();
   }, [adopt, refreshCaps]);
 
   if (loadError) {
     return (
       <p className={styles.err} role="alert">
-        {loadError}
+        {said(t, loadError)}
       </p>
     );
   }
@@ -375,11 +390,11 @@ export function HqCallsSettings() {
           }),
         { draft, voices },
       );
-      setSaveMsg({ ok: true, text: "Saved." });
+      setSaveMsg({ ok: true, text: keep("hqCalls.settings.saved") });
     } catch (e) {
       setSaveMsg({
         ok: false,
-        text: e instanceof ApiError && e.message ? e.message : "Couldn’t save — please try again.",
+        text: e instanceof ApiError && e.message ? e.message : keep("hqCalls.saveFailed"),
       });
     } finally {
       setSaving(false);
@@ -399,7 +414,7 @@ export function HqCallsSettings() {
     } catch (e) {
       setSaveMsg({
         ok: false,
-        text: e instanceof ApiError && e.message ? e.message : "Couldn’t save — please try again.",
+        text: e instanceof ApiError && e.message ? e.message : keep("hqCalls.saveFailed"),
       });
       const at = { ...convSeq.current };
       void write(() => api.voiceSettings())
@@ -483,7 +498,7 @@ export function HqCallsSettings() {
       );
       setReportSig(sig(draft.stt, draft.tts));
     } catch (e) {
-      setTestError(e instanceof ApiError && e.message ? e.message : "The test could not run.");
+      setTestError(e instanceof ApiError && e.message ? e.message : keep("hqCalls.testFailed"));
     } finally {
       setTesting(false);
     }
@@ -495,7 +510,7 @@ export function HqCallsSettings() {
     try {
       await playWav(await api.voicePreview(group, voices[group].trim() || undefined));
     } catch (e) {
-      setPreviewError(e instanceof ApiError && e.message ? e.message : "The preview could not play.");
+      setPreviewError(e instanceof ApiError && e.message ? e.message : keep("hqCalls.previewFailed"));
     } finally {
       setPreviewing(null);
     }
@@ -523,30 +538,28 @@ export function HqCallsSettings() {
     <div data-testid="hq-calls-settings">
       <div className={styles.endpointStrip} data-testid="hq-calls-status">
         <span>
-          Calls <b>{settings.configured ? "set up" : "not set up"}</b>
+          {rich(settings.configured ? t("hqCalls.settings.callsSetUp") : t("hqCalls.settings.callsNotSetUp"), [
+            (x) => <b>{x}</b>,
+          ])}
         </span>
         {caps ? (
           <span className={styles.endpointStripState}>
             <span className={`hud-led ${caps.available ? "up" : "att"}`} aria-hidden="true" />
-            {caps.available ? "Ready" : caps.reason || "Unavailable"}
+            {caps.available ? t("hqCalls.settings.ready") : caps.reason || t("hqCalls.settings.unavailable")}
           </span>
         ) : null}
       </div>
       {caps?.runtime_note ? (
         <p className={styles.hint} data-testid="hq-calls-runtime-note">
-          <span className="nj-stamp is-warn">Call runtime</span> {caps.runtime_note}
+          <span className="nj-stamp is-warn">{t("hqCalls.settings.runtime")}</span> {caps.runtime_note}
         </p>
       ) : null}
 
       <HqCallsLocal switchToLocal={switchToLocal} />
 
       <section className={styles.section} aria-labelledby="hq-calls-endpoints-h">
-        <h2 id="hq-calls-endpoints-h">Speech endpoints</h2>
-        <p className={styles.hint}>
-          Any OpenAI-compatible speech endpoint: OpenAI itself, or your own server (for example
-          Speaches with faster-whisper, or Kokoro-FastAPI). Turn-taking and interruptions run in
-          BattleLab’s voice worker either way.
-        </p>
+        <h2 id="hq-calls-endpoints-h">{t("hqCalls.settings.endpointsTitle")}</h2>
+        <p className={styles.hint}>{t("hqCalls.settings.endpointsHint", { product: brand.name })}</p>
         {(["stt", "tts"] as const).map((side) => (
           <SideFields
             key={side}
@@ -560,8 +573,8 @@ export function HqCallsSettings() {
           />
         ))}
         <div className={h.turnRow}>
-          <span className={styles.aiFieldLabel}>Turn detection</span>
-          <span className={h.fixed}>Silero VAD + Smart Turn · runs in the voice worker</span>
+          <span className={styles.aiFieldLabel}>{t("hqCalls.settings.turnDetection")}</span>
+          <span className={h.fixed}>{t("hqCalls.settings.turnDetectionValue")}</span>
         </div>
         <div className={styles.cardActions}>
           <button
@@ -571,29 +584,29 @@ export function HqCallsSettings() {
             disabled={testing || !canTest}
             data-testid="hq-calls-test"
           >
-            {testing ? "Testing…" : "Test both"}
+            {testing ? t("hqCalls.testing") : t("hqCalls.testBoth")}
           </button>
         </div>
         {!canTest ? (
-          <p className={styles.hint}>Fill in both endpoints and a voice to test them.</p>
+          <p className={styles.hint}>{t("hqCalls.settings.testNeeds")}</p>
         ) : null}
         {testError ? (
           <p className={styles.err} role="alert" data-testid="hq-calls-test-error">
-            {testError}
+            {said(t, testError)}
           </p>
         ) : null}
         {report ? <ConformanceReportView report={report} /> : null}
       </section>
 
       <section className={styles.section} aria-labelledby="hq-calls-voices-h">
-        <h2 id="hq-calls-voices-h">Voices</h2>
+        <h2 id="hq-calls-voices-h">{t("hqCalls.settings.voicesTitle")}</h2>
         <p className={styles.hint}>
           {rich(t("hq.calls.voicesHint"), [(x) => <b>{x}</b>, (x) => <b>{x}</b>])}
         </p>
         {(["woman", "man"] as const).map((g) => (
           <div className={styles.aiField} key={g}>
             <label className={styles.aiFieldLabel} htmlFor={`${voicesId}-${g}`}>
-              {g === "woman" ? "Woman" : "Man"}
+              {g === "woman" ? t("hqCalls.group.woman") : t("hqCalls.group.man")}
             </label>
             <div className={styles.aiKeyRow}>
               <VoicePicker
@@ -601,7 +614,7 @@ export function HqCallsSettings() {
                 voices={knownVoices}
                 typed={!voicesListed}
                 className={styles.aiInput}
-                placeholder={g === "woman" ? "aria" : "atlas"}
+                placeholder={EXAMPLE_VOICE[g]}
                 value={voices[g]}
                 onChange={(v) => setVoices({ ...voices, [g]: v })}
                 testId={`hq-calls-voice-${g}`}
@@ -613,20 +626,20 @@ export function HqCallsSettings() {
                 disabled={previewing !== null || !settings.tts.base_url}
                 data-testid={`hq-calls-preview-${g}`}
               >
-                <Play size={14} aria-hidden="true" /> {previewing === g ? "Playing…" : "Preview"}
+                <Play size={14} aria-hidden="true" /> {previewing === g ? t("hqCalls.settings.playing") : t("hqCalls.preview")}
               </button>
             </div>
           </div>
         ))}
         {lists.tts && voiceList === null ? (
-          <p className={styles.hint}>This endpoint publishes no voice list: type the voice.</p>
+          <p className={styles.hint}>{t("hqCalls.settings.noVoiceList")}</p>
         ) : null}
         {!settings.tts.base_url ? (
-          <p className={styles.hint}>Save a text-to-speech endpoint to preview voices.</p>
+          <p className={styles.hint}>{t("hqCalls.settings.previewNeeds")}</p>
         ) : null}
         {previewError ? (
           <p className={styles.err} role="alert">
-            {previewError}
+            {said(t, previewError)}
           </p>
         ) : null}
       </section>
@@ -640,7 +653,7 @@ export function HqCallsSettings() {
             disabled={saving}
             data-testid="hq-calls-save"
           >
-            {saving ? "Saving…" : "Save endpoints and voices"}
+            {saving ? t("hqCalls.settings.saving") : t("hqCalls.settings.save")}
           </button>
         </div>
         {saveMsg ? (
@@ -649,88 +662,88 @@ export function HqCallsSettings() {
             role={saveMsg.ok ? "status" : "alert"}
             data-testid="hq-calls-save-msg"
           >
-            {saveMsg.text}
+            {said(t, saveMsg.text)}
           </p>
         ) : null}
       </div>
 
       <section className={styles.section} aria-labelledby="hq-calls-conv-h">
-        <h2 id="hq-calls-conv-h">Conversation</h2>
+        <h2 id="hq-calls-conv-h">{t("hqCalls.conv.title")}</h2>
         <div className={h.row}>
           <div className={h.lab}>
-            <b>Turn-taking</b>
-            <span>how long HQ waits after you pause</span>
+            <b>{t("hqCalls.conv.turnTaking")}</b>
+            <span>{t("hqCalls.conv.turnTakingHint")}</span>
           </div>
           <Seg<TurnTaking>
-            label="Turn-taking"
+            label={t("hqCalls.conv.turnTaking")}
             value={settings.turn_taking}
             onChange={(v) => void saveOne({ turn_taking: v })}
             options={[
-              { value: "quick", label: "Quick" },
-              { value: "natural", label: "Natural" },
-              { value: "patient", label: "Patient" },
+              { value: "quick", label: t("hqCalls.conv.quick") },
+              { value: "natural", label: t("hqCalls.conv.natural") },
+              { value: "patient", label: t("hqCalls.conv.patient") },
             ]}
             testId="hq-calls-turn-taking"
           />
         </div>
         <div className={h.row}>
           <div className={h.lab}>
-            <b>Interrupt HQ</b>
-            <span>talk over HQ and it stops</span>
+            <b>{t("hqCalls.conv.interrupt")}</b>
+            <span>{t("hqCalls.conv.interruptHint")}</span>
           </div>
           <span className={h.switchRow}>
             <Switch
               checked={settings.interrupt}
               onChange={(v) => void saveOne({ interrupt: v })}
-              label="Interrupt HQ"
+              label={t("hqCalls.conv.interrupt")}
               testId="hq-calls-interrupt"
             />
-            {settings.interrupt ? "On" : "Off"}
+            {settings.interrupt ? t("hqCalls.on") : t("hqCalls.off")}
           </span>
         </div>
         <div className={h.row}>
           <div className={h.lab}>
-            <b>Microphone</b>
-            <span>push to talk comes in a later release</span>
+            <b>{t("hqCalls.conv.mic")}</b>
+            <span>{t("hqCalls.conv.micHint")}</span>
           </div>
           <Seg<MicMode>
-            label="Microphone"
+            label={t("hqCalls.conv.mic")}
             value={settings.mic}
             onChange={(v) => void saveOne({ mic: v })}
             options={[
-              { value: "open", label: "Open mic" },
-              { value: "push", label: "Push to talk", disabled: true },
+              { value: "open", label: t("hqCalls.conv.openMic") },
+              { value: "push", label: t("hqCalls.conv.pushToTalk"), disabled: true },
             ]}
             testId="hq-calls-mic"
           />
         </div>
         <div className={h.row}>
           <div className={h.lab}>
-            <b>Answers</b>
+            <b>{t("hqCalls.conv.answers")}</b>
           </div>
           <Seg<AnswerLength>
-            label="Answers"
+            label={t("hqCalls.conv.answers")}
             value={settings.answers}
             onChange={(v) => void saveOne({ answers: v })}
             options={[
-              { value: "brief", label: "Brief" },
-              { value: "detailed", label: "Detailed" },
+              { value: "brief", label: t("hqCalls.conv.brief") },
+              { value: "detailed", label: t("hqCalls.conv.detailed") },
             ]}
             testId="hq-calls-answers"
           />
         </div>
         <div className={h.row}>
           <div className={h.lab}>
-            <b>Captions</b>
+            <b>{t("hqCalls.conv.captions")}</b>
           </div>
           <span className={h.switchRow}>
             <Switch
               checked={settings.captions}
               onChange={(v) => void saveOne({ captions: v })}
-              label="Captions"
+              label={t("hqCalls.conv.captions")}
               testId="hq-calls-captions"
             />
-            {settings.captions ? "On" : "Off"}
+            {settings.captions ? t("hqCalls.on") : t("hqCalls.off")}
           </span>
         </div>
       </section>
@@ -749,25 +762,25 @@ export function HqCallsSettings() {
       />
 
       <section className={styles.section} aria-labelledby="hq-calls-dest-h">
-        <h2 id="hq-calls-dest-h">Where your call goes</h2>
+        <h2 id="hq-calls-dest-h">{t("hqCalls.dest.title")}</h2>
         <dl className={h.dest} data-testid="hq-calls-destinations">
-          <dt>Your voice</dt>
+          <dt>{t("hqCalls.dest.voice")}</dt>
           <dd>
-            <span className={h.host}>{dest?.stt_host || "not set"}</span>
-            {dest?.stt ? <span className={`nj-stamp ${dest.stt === "remote" ? "is-warn" : "is-ok"}`}>{KIND_WORD[dest.stt]}</span> : null}
+            <span className={h.host}>{dest?.stt_host || t("hqCalls.dest.notSet")}</span>
+            {dest?.stt ? <span className={`nj-stamp ${dest.stt === "remote" ? "is-warn" : "is-ok"}`}>{KIND_WORD[dest.stt](t)}</span> : null}
           </dd>
-          <dt>HQ’s spoken answers</dt>
+          <dt>{t("hqCalls.dest.answers")}</dt>
           <dd>
-            <span className={h.host}>{dest?.tts_host || "not set"}</span>
-            {dest?.tts ? <span className={`nj-stamp ${dest.tts === "remote" ? "is-warn" : "is-ok"}`}>{KIND_WORD[dest.tts]}</span> : null}
+            <span className={h.host}>{dest?.tts_host || t("hqCalls.dest.notSet")}</span>
+            {dest?.tts ? <span className={`nj-stamp ${dest.tts === "remote" ? "is-warn" : "is-ok"}`}>{KIND_WORD[dest.tts](t)}</span> : null}
           </dd>
-          <dt>HQ’s questions + fleet context</dt>
+          <dt>{t("hqCalls.dest.questions")}</dt>
           <dd>
-            <span className={h.host}>{dest?.ai_host ? `${dest.ai_host} (your AI endpoint)` : "not set"}</span>
-            {dest?.ai ? <span className={`nj-stamp ${dest.ai === "remote" ? "is-warn" : "is-ok"}`}>{KIND_WORD[dest.ai]}</span> : null}
+            <span className={h.host}>{dest?.ai_host ? t("hqCalls.dest.aiHost", { host: dest.ai_host }) : t("hqCalls.dest.notSet")}</span>
+            {dest?.ai ? <span className={`nj-stamp ${dest.ai === "remote" ? "is-warn" : "is-ok"}`}>{KIND_WORD[dest.ai](t)}</span> : null}
           </dd>
-          <dt>Kept by BattleLab</dt>
-          <dd>The HQ conversation text, like typing. Never audio.</dd>
+          <dt>{t("hqCalls.dest.kept", { product: brand.name })}</dt>
+          <dd>{t("hqCalls.dest.keptValue")}</dd>
         </dl>
       </section>
     </div>

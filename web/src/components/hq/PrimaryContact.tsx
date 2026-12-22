@@ -12,6 +12,7 @@
  *  (`Dashboard.module.css .top` shares the KPI strip's columns); ≤800px it is a full-width row. */
 import { Link } from "react-router-dom";
 
+import { useT } from "../../lib/i18n/useT";
 import { settingsPath } from "../../routes/settingsTabs";
 import { useAskPanel } from "../ask/askPanel";
 import { CallButton } from "../call/CallButton";
@@ -23,6 +24,7 @@ import s from "./PrimaryContact.module.css";
 export const HQ_GALLERY_ANCHOR = "hq-contact";
 
 export function PrimaryContact({ className = "" }: { className?: string }) {
+  const t = useT();
   const { ready, contact } = useHqContact();
   const { openAsk } = useAskPanel();
   if (!ready) return null;
@@ -50,8 +52,8 @@ export function PrimaryContact({ className = "" }: { className?: string }) {
           </svg>
         </span>
         <span className={s.text}>
-          <span className={s.name}>No HQ contact</span>
-          <span className={s.muted}>Choose who briefs you</span>
+          <span className={s.name}>{t("hqCalls.primary.none")}</span>
+          <span className={s.muted}>{t("hqCalls.primary.choose")}</span>
           <span className={s.acts}>
             <button
               type="button"
@@ -59,14 +61,14 @@ export function PrimaryContact({ className = "" }: { className?: string }) {
               onClick={openAsk}
               data-testid="hq-primary-open"
             >
-              Open HQ →
+              {t("hqCalls.primary.open")}
             </button>
             <Link
               className={s.ghost}
               to={settingsPath("ai-hq", HQ_GALLERY_ANCHOR)}
               data-testid="hq-select-contact"
             >
-              Select contact
+              {t("hqCalls.primary.select")}
             </Link>
           </span>
         </span>
@@ -79,7 +81,7 @@ export function PrimaryContact({ className = "" }: { className?: string }) {
     <button
       type="button"
       className={s.card}
-      aria-label={`Open HQ — ${contact.name}`}
+      aria-label={t("hqCalls.primary.openNamed", { name: contact.name })}
       onClick={openAsk}
       data-testid="hq-primary-contact"
       data-contact={contact.id}
@@ -92,9 +94,9 @@ export function PrimaryContact({ className = "" }: { className?: string }) {
       />
       <span className={s.text}>
         <span className={s.name}>{contact.name}</span>
-        <span className={s.label}>Primary HQ contact</span>
+        <span className={s.label}>{t("hqCalls.primary.label")}</span>
         <span className={s.open} data-testid="hq-primary-open">
-          Open HQ →
+          {t("hqCalls.primary.open")}
         </span>
       </span>
     </button>

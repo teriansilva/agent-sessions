@@ -1,5 +1,6 @@
 import type { AgentUsageRow } from "../../types/api";
 import { firstToRunOut, resetText, stalenessNote, tone } from "../../lib/agentUsage";
+import { useT } from "../../lib/i18n/useT";
 import s from "./UsageWindows.module.css";
 
 /** Every quota window of one account's figures, each with its own meter (#2331).
@@ -16,6 +17,7 @@ export function UsageWindows({
   threshold: number;
   compact?: boolean;
 }) {
+  const t = useT();
   const windows = row.windows || [];
   const first = windows.length > 1 ? firstToRunOut(row) : null;
   const note = stalenessNote(row);
@@ -23,29 +25,29 @@ export function UsageWindows({
     return (
       <p className={s.none} data-testid="usage-windows-none">
         {row.error
-          ? `No figures yet — ${row.error}`
+          ? t("agents.usage.noFigures", { error: row.error })
           : row.at
-            ? "The agent reported no quota windows."
-            : "Not asked yet — Refresh asks every account."}
+            ? t("agents.usage.noWindows")
+            : t("agents.usage.notAsked")}
       </p>
     );
   }
   return (
     <div className={compact ? s.compact : s.full} data-testid="usage-windows">
       {windows.map((w) => {
-        const t = tone(w.used_pct, threshold);
+        const level = tone(w.used_pct, threshold);
         const pct = Math.round(w.used_pct);
         const width = Math.max(0, Math.min(100, w.used_pct));
         const isFirst = first === w.label;
         const reset = resetText(w.resets_at);
         const meter = (
           <span
-            className={`${s.meter} ${s[`m_${t}`]}`}
+            className={`${s.meter} ${s[`m_${level}`]}`}
             role="meter"
             aria-valuenow={pct}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-label={`${w.label} used`}
+            aria-label={t("agents.usage.windowUsed", { label: w.label })}
           >
             <span className={s.fill} style={{ width: `${width}%` }} />
           </span>
@@ -53,7 +55,7 @@ export function UsageWindows({
         return compact ? (
           <div key={w.label} className={s.mini} data-window={w.label}>
             <span className={s.miniLabel}>
-              {w.label} <b className={s[`p_${t}`]}>{pct}%</b>
+              {w.label} <b className={s[`p_${level}`]}>{pct}%</b>
             </span>
             {meter}
           </div>
@@ -67,12 +69,12 @@ export function UsageWindows({
             <span className={s.label}>
               {w.label}
               <small>
-                {reset ? `resets ${reset}` : "no reset stated"}
-                {isFirst ? " · runs out first" : ""}
+                {reset ? t("agents.usage.resets", { when: reset }) : t("agents.usage.noReset")}
+                {isFirst ? ` · ${t("agents.usage.runsOutFirst")}` : ""}
               </small>
             </span>
             {meter}
-            <span className={`${s.pct} ${s[`p_${t}`]}`}>{pct}%</span>
+            <span className={`${s.pct} ${s[`p_${level}`]}`}>{pct}%</span>
           </div>
         );
       })}
@@ -84,11 +86,12 @@ export function UsageWindows({
 /** The Usage section's header: whose figures (the account's own name, then the email the vendor
  *  reports for it), which plan, and whether new sessions start there. Nothing to say → nothing. */
 export function UsageAccountHead({ row, pooled }: { row: AgentUsageRow; pooled: boolean }) {
+  const t = useT();
   const acc = row.account;
   // An agent on its only login has no name of its own worth a heading: the email says it.
   const label = acc && (pooled || acc.id !== "default") ? acc.label : "";
   const email = acc?.email && acc.email !== label ? acc.email : "";
-  const bits = [email, row.plan ? `${row.plan} plan` : ""].filter(Boolean);
+  const bits = [email, row.plan ? t("agents.usage.plan", { plan: row.plan }) : ""].filter(Boolean);
   if (!label && !bits.length) return null;
   return (
     <div className={s.head} data-testid="usage-account">
@@ -101,7 +104,7 @@ export function UsageAccountHead({ row, pooled }: { row: AgentUsageRow; pooled: 
           </span>
         ) : null}
       </span>
-      {pooled ? <span className={s.tag}>New sessions start here</span> : null}
+      {pooled ? <span className={s.tag}>{t("agents.usage.startsHere")}</span> : null}
     </div>
   );
 }

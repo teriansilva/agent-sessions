@@ -14,6 +14,8 @@
 import { useCallback, useState } from "react";
 
 import { ApiError, api } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import {
   sendOffLine,
   type ConnectorInstance,
@@ -25,7 +27,7 @@ import { ConnectorAddresses } from "./ConnectorAddresses";
 import styles from "./ConnectorsSettings.module.css";
 import settings from "./Settings.module.css";
 
-function message(e: unknown, fallback: string): string {
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
@@ -57,6 +59,7 @@ function ListedRecipients({
   busy: boolean;
   onChanged: () => Promise<void>;
 }) {
+  const t = useT();
   const saved = inst.recipients ?? [];
   const bound = inst.recipients_bound ?? false;
   const [candidates, setCandidates] = useState<RecipientCandidate[] | null>(
@@ -68,10 +71,9 @@ function ListedRecipients({
   const [working, setWorking] = useState<null | "refresh" | "save" | "send">(
     null,
   );
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [pendingSend, setPendingSend] = useState<boolean | null>(null);
   const ready = inst.status === "ready";
-  const things = matrix ? "rooms" : "chats";
 
   const refresh = useCallback(async () => {
     setWorking("refresh");
@@ -91,11 +93,18 @@ function ListedRecipients({
         return next;
       });
     } catch (e) {
-      setError(message(e, `Couldn’t list the ${things} this bot can see.`));
+      setError(
+        message(
+          e,
+          matrix
+            ? keep("connectors.recipients.listFailedRooms")
+            : keep("connectors.recipients.listFailedChats"),
+        ),
+      );
     } finally {
       setWorking(null);
     }
-  }, [inst.id, things, bound]);
+  }, [inst.id, matrix, bound]);
 
   const save = async () => {
     setWorking("save");
@@ -104,7 +113,7 @@ function ListedRecipients({
       await api.setConnectorRecipients(inst.id, [...chosen]);
       await onChanged();
     } catch (e) {
-      setError(message(e, "Couldn’t save the recipients."));
+      setError(message(e, keep("connectors.recipients.saveFailed")));
     } finally {
       setWorking(null);
     }
@@ -116,7 +125,7 @@ function ListedRecipients({
     setError(null);
     void api
       .setConnectorSend(inst.id, on)
-      .catch((err: unknown) => setError(message(err, "That didn’t work.")))
+      .catch((err: unknown) => setError(message(err, keep("connectors.common.failed"))))
       .then(onChanged)
       .finally(() => {
         setWorking(null);
@@ -133,9 +142,7 @@ function ListedRecipients({
         .map((r) => ({
           ...r,
           allowed: true,
-          unavailable: bound
-            ? undefined
-            : `this bot can’t see it, so saving removes it`,
+          unavailable: bound ? undefined : t("connectors.recipients.unseen"),
         }))
     : [];
   const shown: RecipientCandidate[] = candidates
@@ -158,11 +165,9 @@ function ListedRecipients({
 
   return (
     <div className={styles.read} data-testid="connector-recipients">
-      <h4 className={settings.subhead}>Recipients HQ may message</h4>
+      <h4 className={settings.subhead}>{t("connectors.recipients.title")}</h4>
       <p className={settings.hint}>
-        {matrix
-          ? "Invite the bot to a room, then Refresh. Encrypted rooms can’t be used yet."
-          : "Send any message to your bot from the chat you want, then Refresh."}
+        {matrix ? t("connectors.recipients.hintRooms") : t("connectors.recipients.hintChats")}
       </p>
       {offLine && (
         <p
@@ -179,16 +184,18 @@ function ListedRecipients({
           role="alert"
           data-testid="connector-recipients-error"
         >
-          {error}
+          {said(t, error)}
         </p>
       )}
       {shown.length === 0 ? (
         <p className={settings.hint} data-testid="connector-recipients-empty">
           {candidates
             ? matrix
-              ? "No rooms yet. Invite the bot to a room, then Refresh."
-              : "No chats yet. Send any message to your bot from the chat you want, then Refresh."
-            : `No recipients yet. Refresh to see the ${things} this bot can reach.`}
+              ? t("connectors.recipients.emptyRooms")
+              : t("connectors.recipients.emptyChats")
+            : matrix
+              ? t("connectors.recipients.unlistedRooms")
+              : t("connectors.recipients.unlistedChats")}
         </p>
       ) : (
         <ul className={styles.recipients}>
@@ -218,10 +225,12 @@ function ListedRecipients({
                   <span className={styles.meta}>
                     {" "}
                     · {c.kind}
-                    {c.members ? ` · ${c.members} people` : ""}
-                    {c.unavailable ? ` · can’t be used: ${c.unavailable}` : ""}
+                    {c.members ? ` · ${t("connectors.recipients.members", { n: c.members })}` : ""}
+                    {c.unavailable
+                      ? ` · ${t("connectors.recipients.cantUse", { why: c.unavailable })}`
+                      : ""}
                     {!bound && c.allowed && inst.recipients_chosen_for
-                      ? ` · chosen for ${inst.recipients_chosen_for}`
+                      ? ` · ${t("connectors.common.chosenFor", { who: inst.recipients_chosen_for })}`
                       : ""}
                   </span>
                 </span>
@@ -237,7 +246,9 @@ function ListedRecipients({
           disabled={!ready || working !== null || busy}
           onClick={() => void refresh()}
         >
-          {working === "refresh" ? "Looking…" : "Refresh"}
+          {working === "refresh"
+            ? t("connectors.recipients.looking")
+            : t("connectors.recipients.refresh")}
         </button>
         <button
           type="button"
@@ -245,7 +256,7 @@ function ListedRecipients({
           disabled={!canSave}
           onClick={() => void save()}
         >
-          {working === "save" ? "Saving…" : "Save recipients"}
+          {working === "save" ? t("connectors.common.saving") : t("connectors.recipients.saveAll")}
         </button>
       </div>
       <label className={settings.aiToggle}>
@@ -255,12 +266,10 @@ function ListedRecipients({
           disabled={working !== null || busy || (!canSend && !inst.send)}
           onChange={(e) => toggleSend(e.target.checked)}
         />
-        <span>Let HQ propose messages</span>
+        <span>{t("connectors.recipients.toggle")}</span>
       </label>
       <p className={canSend ? settings.callout : settings.hint}>
-        {canSend
-          ? "HQ never sends a proposed message on its own: each one waits for your tap on its card in HQ, and goes only to the recipients above. Notifications (below) are the only thing sent without a tap, and only to the one destination you switch on."
-          : "Save at least one recipient after a passing test to switch this on."}
+        {canSend ? t("connectors.recipients.on") : t("connectors.recipients.off")}
       </p>
     </div>
   );

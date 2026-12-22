@@ -16,6 +16,8 @@ import { useHqRoster } from "../components/hq/hqRoster";
 import { HqPlaceholder } from "../components/hq/HqPortrait";
 import b from "../components/ui/actionButton.module.css";
 import { api, ApiError } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
 import { useT } from "../lib/i18n/useT";
 import type { ContactDefaults, ContactVoice, VoiceSettings, VoiceSettingsPatch } from "../types/voice";
 import { languageName, playWav } from "./hqCallsAudio";
@@ -76,6 +78,7 @@ function ContactRow({
   previewable,
   onSave,
 }: RowProps) {
+  const t = useT();
   const uid = useId();
   const [voice, setVoice] = useState(saved?.voice ?? "");
   const [open, setOpen] = useState(false);
@@ -83,7 +86,7 @@ function ContactRow({
   const [addLang, setAddLang] = useState("");
   const [addVoice, setAddVoice] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Said | null>(null);
   // The last profile the SERVER confirmed for this row (undefined: follow the `saved` props), and
   // the edits queued on top of it.
   const confirmed = useRef<ContactVoice | null | undefined>(undefined);
@@ -116,7 +119,9 @@ function ContactRow({
   const ownDefault = !!def.voice && def.voice !== groupVoice;
   const ownVoice = saved?.voice && known(saved.voice) ? saved.voice : defaultVoice;
   const lvSaved = saved?.language_voices ?? {};
-  const groupWord = def.group === "man" ? "Man" : "Woman";
+  // The fallback group, as the messages' `select` names it: anything but "man" reads Woman.
+  const group = def.group === "man" ? "man" : "woman";
+  const groupVoiceWord = t("hqCalls.row.groupVoice", { group });
 
   // A profile is saved WHOLE (#1640 reviews). Each control queues an EDIT — "this voice", "drop
   // the French voice", "speed 1.1" — not a whole profile built at click time. Edits are sent one
@@ -135,7 +140,7 @@ function ContactRow({
       const ok = await onSave(c.id, next);
       queued.current.shift();
       if (ok) confirmed.current = next;
-      else setErr("Couldn’t save — please try again.");
+      else setErr(keep("hqCalls.saveFailed"));
       return ok;
     });
     chain.current = done.then(() => undefined);
@@ -180,7 +185,7 @@ function ContactRow({
     try {
       await playWav(await api.voicePreviewContact(c.id, v, language));
     } catch (e) {
-      setErr(e instanceof ApiError && e.message ? e.message : "The preview could not play.");
+      setErr(e instanceof ApiError && e.message ? e.message : keep("hqCalls.previewFailed"));
     } finally {
       setBusy(null);
     }
@@ -198,16 +203,16 @@ function ContactRow({
       {c.poster ? <img className={h.ppic} src={c.poster} alt="" /> : <HqPlaceholder className={h.ppic} />}
       <div className={h.pname}>
         <b>{c.name}</b>
-        <span data-testid="hq-calls-contact-kind">{custom ? "Custom" : "Default"}</span>
+        <span data-testid="hq-calls-contact-kind">{custom ? t("hqCalls.row.custom") : t("hqCalls.row.default")}</span>
       </div>
       <div className={`${h.pfield} ${h.pvoice}`}>
         <VoicePicker
           voices={voices}
           typed={typeVoices}
           className={styles.aiInput}
-          ariaLabel={`Voice for ${c.name}`}
-          emptyLabel={`Default · ${defaultVoice || `${groupWord} voice`}`}
-          placeholder={defaultVoice || `${groupWord} voice`}
+          ariaLabel={t("hqCalls.row.voiceFor", { name: c.name })}
+          emptyLabel={t("hqCalls.row.defaultValue", { value: defaultVoice || groupVoiceWord })}
+          placeholder={defaultVoice || groupVoiceWord}
           value={voice}
           onChange={(v) => {
             setVoice(v);
@@ -223,14 +228,14 @@ function ContactRow({
         />
         {voiceMissing ? (
           <span className="nj-stamp is-warn" data-testid="hq-calls-contact-missing">
-            Missing
+            {t("hqCalls.row.missing")}
           </span>
         ) : null}
       </div>
       {styleList.length ? (
         <select
           className={`${styles.aiInput} ${h.pfield} ${h.pstyle}`}
-          aria-label={`Style for ${c.name}`}
+          aria-label={t("hqCalls.row.styleFor", { name: c.name })}
           value={saved?.style ?? ""}
           onChange={(e) => {
             const style = e.target.value || undefined;
@@ -238,7 +243,7 @@ function ContactRow({
           }}
           data-testid="hq-calls-contact-style"
         >
-          <option value="">Default · {def.style}</option>
+          <option value="">{t("hqCalls.row.defaultValue", { value: def.style })}</option>
           {styleList.map((st) => (
             <option key={st} value={st}>
               {st}
@@ -248,7 +253,7 @@ function ContactRow({
       ) : null}
       <select
         className={`${styles.aiInput} ${h.pfield} ${h.pspeed}`}
-        aria-label={`Speed for ${c.name}`}
+        aria-label={t("hqCalls.row.speedFor", { name: c.name })}
         value={saved?.speed === undefined ? "" : String(saved.speed)}
         onChange={(e) => {
           const speed = e.target.value === "" ? undefined : Number(e.target.value);
@@ -256,7 +261,7 @@ function ContactRow({
         }}
         data-testid="hq-calls-contact-speed"
       >
-        <option value="">Default · {speedWord(def.speed)}</option>
+        <option value="">{t("hqCalls.row.defaultValue", { value: speedWord(def.speed) })}</option>
         {SPEEDS.map((n) => (
           <option key={n} value={String(n)}>
             {speedWord(n)}
@@ -267,8 +272,8 @@ function ContactRow({
         <button
           type="button"
           className={b.icon}
-          aria-label={`Preview ${c.name}`}
-          title="Preview"
+          aria-label={t("hqCalls.row.previewNamed", { name: c.name })}
+          title={t("hqCalls.preview")}
           disabled={busy !== null}
           onClick={() => void preview("own", previewVoice)}
           data-testid="hq-calls-contact-preview"
@@ -280,19 +285,19 @@ function ContactRow({
           className={b.ghost}
           aria-expanded={open}
           aria-controls={`${uid}-lv`}
-          aria-label={`Voices per language for ${c.name}`}
+          aria-label={t("hqCalls.row.languagesFor", { name: c.name })}
           onClick={() => setOpen(!open)}
           data-testid="hq-calls-contact-languages"
         >
-          Languages{langs.length ? ` · ${langs.length}` : ""}
+          {langs.length ? t("hqCalls.row.languagesCount", { n: String(langs.length) }) : t("hqCalls.row.languages")}
           {open ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
         </button>
         {custom ? (
           <button
             type="button"
             className={b.icon}
-            aria-label={`Reset ${c.name} to default`}
-            title="Reset to default"
+            aria-label={t("hqCalls.row.resetNamed", { name: c.name })}
+            title={t("hqCalls.row.reset")}
             onClick={() => void save(() => ({}))}
             data-testid="hq-calls-contact-reset"
           >
@@ -302,19 +307,21 @@ function ContactRow({
       </div>
       {voiceMissing ? (
         <p className={h.pnote} data-testid="hq-calls-contact-missing-note">
-          “{saved!.voice}” is no longer on your server — {shortName(c)} falls back to{" "}
-          {ownDefault ? `their own voice (${defaultVoice})` : `the ${groupWord} voice${groupVoice ? ` (${groupVoice})` : ""}`}{" "}
-          until you pick one.
+          {ownDefault
+            ? t("hqCalls.row.missingOwn", { voice: saved!.voice, name: shortName(c), own: defaultVoice })
+            : groupVoice
+              ? t("hqCalls.row.missingGroup", { voice: saved!.voice, name: shortName(c), group, groupVoice })
+              : t("hqCalls.row.missingGroupUnset", { voice: saved!.voice, name: shortName(c), group })}
         </p>
       ) : null}
       {err ? (
         <p className={`${styles.err} ${h.pnote}`} role="alert">
-          {err}
+          {said(t, err)}
         </p>
       ) : null}
       {open ? (
         <div className={h.lv} id={`${uid}-lv`} data-testid="hq-calls-contact-lv">
-          <span className={h.lvh}>Voice per language — speaks while the call is in that language</span>
+          <span className={h.lvh}>{t("hqCalls.row.lvTitle")}</span>
           {langs.map((lang) => {
             const name = languageName(lang);
             const missing = !known(lvSaved[lang]);
@@ -325,7 +332,7 @@ function ContactRow({
                   voices={voices}
                   typed={typeVoices}
                   className={styles.aiInput}
-                  ariaLabel={`${name} voice for ${c.name}`}
+                  ariaLabel={t("hqCalls.row.langVoiceFor", { language: name, name: c.name })}
                   value={langDraft[lang] ?? lvSaved[lang]}
                   onChange={(v) => {
                     setLangDraft((d) => ({ ...d, [lang]: v }));
@@ -346,8 +353,8 @@ function ContactRow({
                     <button
                       type="button"
                       className={b.icon}
-                      aria-label={`Preview ${c.name} in ${name}`}
-                      title={`Preview in ${name}`}
+                      aria-label={t("hqCalls.row.previewNamedIn", { name: c.name, language: name })}
+                      title={t("hqCalls.row.previewIn", { language: name })}
                       disabled={busy !== null}
                       onClick={() => void preview(lang, lvSaved[lang], lang)}
                     >
@@ -357,8 +364,8 @@ function ContactRow({
                   <button
                     type="button"
                     className={b.icon}
-                    aria-label={`Remove the ${name} voice for ${c.name}`}
-                    title="Remove"
+                    aria-label={t("hqCalls.row.removeLangVoice", { language: name, name: c.name })}
+                    title={t("hqCalls.row.remove")}
                     onClick={() => removeLang(lang)}
                   >
                     <X size={16} aria-hidden="true" />
@@ -367,14 +374,15 @@ function ContactRow({
                 {missing ? (
                   <p className={h.lvnote}>
                     <span className="nj-stamp is-warn" data-testid="hq-calls-lv-missing">
-                      Missing
+                      {t("hqCalls.row.missing")}
                     </span>{" "}
-                    “{lvSaved[lang]}” is no longer on your server: on {name} calls {shortName(c)} speaks
-                    with their own voice ({ownVoice || `the ${groupWord} voice`}) until you pick another.
+                    {ownVoice
+                      ? t("hqCalls.row.lvMissing", { voice: lvSaved[lang], language: name, name: shortName(c), own: ownVoice })
+                      : t("hqCalls.row.lvMissingGroup", { voice: lvSaved[lang], language: name, name: shortName(c), group })}
                   </p>
                 ) : !previewable.has(lang) ? (
                   <p className={h.lvnote} data-testid="hq-calls-lv-no-preview">
-                    There’s no preview sentence in {name} yet; {name} calls still use this voice.
+                    {t("hqCalls.row.noPreview", { language: name })}
                   </p>
                 ) : null}
               </div>
@@ -384,12 +392,12 @@ function ContactRow({
             <div className={h.lvadd}>
               <select
                 className={styles.aiInput}
-                aria-label={`Language to add for ${c.name}`}
+                aria-label={t("hqCalls.row.addLangFor", { name: c.name })}
                 value={addLang}
                 onChange={(e) => setAddLang(e.target.value)}
                 data-testid="hq-calls-lv-add-lang"
               >
-                <option value="">Add a language…</option>
+                <option value="">{t("hqCalls.row.addLang")}</option>
                 {addable.map((l) => (
                   <option key={l} value={l}>
                     {languageName(l)}
@@ -400,9 +408,9 @@ function ContactRow({
                 voices={voices}
                 typed={typeVoices}
                 className={styles.aiInput}
-                ariaLabel={`Voice for the new language for ${c.name}`}
-                emptyLabel="Voice…"
-                placeholder="voice"
+                ariaLabel={t("hqCalls.row.newLangVoiceFor", { name: c.name })}
+                emptyLabel={t("hqCalls.row.voiceEmpty")}
+                placeholder={t("hqCalls.row.voicePlaceholder")}
                 value={addVoice}
                 onChange={setAddVoice}
                 testId="hq-calls-lv-add-voice"
@@ -414,7 +422,7 @@ function ContactRow({
                 onClick={add}
                 data-testid="hq-calls-lv-add"
               >
-                <Plus size={14} aria-hidden="true" /> Add
+                <Plus size={14} aria-hidden="true" /> {t("hqCalls.row.add")}
               </button>
             </div>
           ) : null}
@@ -451,7 +459,7 @@ export function HqCallsProfiles({
   const roster = useHqRoster() ?? EMPTY_ROSTER;
   const onlyGenerals = roster.contacts.every((c) => c.builtin);
   const t = useT();
-  const [langErr, setLangErr] = useState<string | null>(null);
+  const [langErr, setLangErr] = useState<Said | null>(null);
   const previewLanguages = settings.preview_languages ?? ["en"];
   const previewable = new Set(previewLanguages);
   // Offered when the TTS server lists no languages: the ones a Preview can speak.
@@ -473,14 +481,14 @@ export function HqCallsProfiles({
     try {
       await saveBlock({ language });
     } catch (e) {
-      setLangErr(e instanceof ApiError && e.message ? e.message : "Couldn’t save — please try again.");
+      setLangErr(e instanceof ApiError && e.message ? e.message : keep("hqCalls.saveFailed"));
     }
   };
 
   return (
     <>
       <section className={styles.section} aria-labelledby="hq-calls-lang-h">
-        <h2 id="hq-calls-lang-h">Call language</h2>
+        <h2 id="hq-calls-lang-h">{t("hqCalls.lang.title")}</h2>
         <div className={styles.aiField}>
           <select
             className={styles.aiInput}
@@ -489,7 +497,7 @@ export function HqCallsProfiles({
             onChange={(e) => void saveLanguage(e.target.value)}
             data-testid="hq-calls-language"
           >
-            <option value="auto">Auto — follows you</option>
+            <option value="auto">{t("hqCalls.lang.auto")}</option>
             {callLanguages.map((l) => (
               <option key={l} value={l}>
                 {languageName(l)}
@@ -499,19 +507,19 @@ export function HqCallsProfiles({
         </div>
         <p className={styles.hint} data-testid="hq-calls-language-hint">
           {settings.language !== "auto"
-            ? `Calls are in ${languageName(settings.language)}, whatever you speak.`
+            ? t("hqCalls.lang.fixed", { language: languageName(settings.language) })
             : settings.stt_detects_language === true
-              ? "Auto: HQ answers in the language you speak (your speech server reports it)."
+              ? t("hqCalls.lang.autoDetects")
               : settings.stt_detects_language === false
-                ? "Auto: this speech server can't tell languages apart, so calls are English. Pick a language to change it."
-                : "Auto: calls are English until the speech server is tested."}{" "}
+                ? t("hqCalls.lang.autoNoDetect")
+                : t("hqCalls.lang.autoUntested")}{" "}
           {settings.stt_detects_language === null
-            ? "Saying “confirm” works once Test both has checked the speech server; until then, cards are confirmed on screen."
-            : "Saying “confirm” works on English calls only; on other languages, cards are confirmed on screen."}
+            ? t("hqCalls.lang.confirmUntested")
+            : t("hqCalls.lang.confirmEnglish")}
         </p>
         {langErr ? (
           <p className={styles.err} role="alert">
-            {langErr}
+            {said(t, langErr)}
           </p>
         ) : null}
       </section>
@@ -525,8 +533,7 @@ export function HqCallsProfiles({
         </p>
         {unsavedRead ? (
           <p className={styles.hint} data-testid="hq-calls-unsaved-read">
-            <b>Read list</b> found voices that aren’t saved yet. Press <b>Save</b> above to offer
-            them here.
+            {rich(t("hqCalls.profiles.unsavedRead"), [(x) => <b>{x}</b>, (x) => <b>{x}</b>])}
           </p>
         ) : null}
         <ul className={h.plist} data-testid="hq-calls-contacts">
@@ -558,20 +565,17 @@ export function HqCallsProfiles({
 
       {!settings.tts_styles.length || settings.stt_detects_language === false ? (
         <section className={styles.section} aria-labelledby="hq-calls-unsup-h" data-testid="hq-calls-unsupported">
-          <h2 id="hq-calls-unsup-h">When your server doesn't offer it</h2>
+          <h2 id="hq-calls-unsup-h">{t("hqCalls.unsup.title")}</h2>
           {!settings.tts_styles.length ? (
             <p className={h.unsup}>
-              <span className="nj-stamp">Styles</span>
-              <span>This server doesn't list speaking styles — the style column is hidden and nothing is sent.</span>
+              <span className="nj-stamp">{t("hqCalls.unsup.styles")}</span>
+              <span>{t("hqCalls.unsup.stylesHint")}</span>
             </p>
           ) : null}
           {settings.stt_detects_language === false ? (
             <p className={h.unsup}>
-              <span className="nj-stamp">Languages</span>
-              <span>
-                This server doesn't report the language it hears. On Auto, calls are in English; pick a
-                language above to change it.
-              </span>
+              <span className="nj-stamp">{t("hqCalls.unsup.languages")}</span>
+              <span>{t("hqCalls.unsup.languagesHint")}</span>
             </p>
           ) : null}
         </section>

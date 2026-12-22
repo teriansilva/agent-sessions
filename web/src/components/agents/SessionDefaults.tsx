@@ -2,6 +2,9 @@ import { useRef, useState } from "react";
 import { useConfig, useConfigReload } from "../../app/config";
 import { useStructuredModels } from "../../app/useStructuredModels";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { levelsOf, resolveSessionDefault } from "../../lib/sessionDefaults";
 import { structuredModelsStore } from "../../lib/structuredModelsStore";
 import button from "../ui/actionButton.module.css";
@@ -25,6 +28,7 @@ export function SessionDefaults({
   /** The console agent this client drives — the owner of the model list. */
   source: string;
 }) {
+  const t = useT();
   const config = useConfig();
   const reloadConfig = useConfigReload();
   const saved = config?.agent_defaults?.session_defaults?.[engine] ?? null;
@@ -41,9 +45,9 @@ export function SessionDefaults({
   const effort =
     form?.effort ?? (model === resolved.model ? resolved.effort : null) ?? "default";
   const [busy, setBusy] = useState(false);
-  const [shown, setShown] = useState<{ engine: string; ok: boolean; text: string } | null>(null);
+  const [shown, setShown] = useState<{ engine: string; ok: boolean; text: Said } | null>(null);
   const status = shown?.engine === engine ? shown : null;
-  const setStatus = (v: { ok: boolean; text: string } | null) =>
+  const setStatus = (v: { ok: boolean; text: Said } | null) =>
     setShown(v && { engine: savingFor.current, ...v });
   // The client a save in flight was made for; its result is filed under it, never the page's
   // current one.
@@ -78,18 +82,18 @@ export function SessionDefaults({
           ? {
               ok: true,
               text: clear
-                ? `Cleared — new ${label} sessions start with ${source}’s default.`
-                : `Saved — new ${label} sessions start with these.`,
+                ? keep("agents.defaults.session.cleared", { label, source })
+                : keep("agents.defaults.session.saved", { label }),
             }
           : {
               ok: false,
-              text: "Saved, but this page couldn’t reload your settings yet — reload before starting a session.",
+              text: keep("agents.defaults.session.reloadFailed"),
             },
       );
     } catch (e) {
       setStatus({
         ok: false,
-        text: e instanceof ApiError && e.message ? e.message : "Couldn’t save the defaults.",
+        text: e instanceof ApiError && e.message ? e.message : keep("agents.defaults.session.saveFailed"),
       });
     } finally {
       setBusy(false);
@@ -98,41 +102,43 @@ export function SessionDefaults({
 
   return (
     <div className={s.root} data-testid="session-defaults">
-      <p className={s.lead}>
-        What a new {label} session starts with. You can still change it for one session on the
-        new-session screen; running sessions keep what they started with.
-      </p>
+      <p className={s.lead}>{t("agents.defaults.session.lead", { label })}</p>
       {resolved.modelStale && (
         <p className={s.warn} role="status" data-testid="session-defaults-stale">
-          Saved model <code>{resolved.modelStale}</code> is no longer offered by {source}. New
-          sessions use {source}’s default until you pick another.
+          {rich(t("agents.defaults.session.modelStale", protect({ model: resolved.modelStale, source })), [
+            (x) => <code>{x}</code>,
+          ])}
         </p>
       )}
       {resolved.effortStale && (
         <p className={s.warn} role="status" data-testid="session-defaults-stale">
-          Saved reasoning effort <b>{resolved.effortStale}</b> is no longer offered for{" "}
-          <code>{model}</code>. New sessions use the model’s default level until you pick another.
+          {rich(t("agents.defaults.session.effortStale", protect({ effort: resolved.effortStale, model })), [
+            (x) => <b>{x}</b>,
+            (x) => <code>{x}</code>,
+          ])}
         </p>
       )}
       {list && !listOk && (
         <div className={s.error} role="alert" data-testid="session-defaults-unavailable">
           <span>
-            Couldn’t ask {source} for its models — {list.reason ?? "no answer"}. Only “{source}’s
-            default” can be saved.
+            {t("agents.defaults.session.listFailed", {
+              source,
+              reason: list.reason ?? t("agents.defaults.session.noAnswer"),
+            })}
           </span>
           <button
             type="button"
             className={button.ghost}
             onClick={() => void structuredModelsStore.revalidate(engine, { force: true })}
           >
-            Retry
+            {t("agents.defaults.session.retry")}
           </button>
         </div>
       )}
       <label className={s.field}>
-        <span>Default model</span>
+        <span>{t("agents.defaults.session.model")}</span>
         <select
-          aria-label="Default model"
+          aria-label={t("agents.defaults.session.model")}
           data-testid="session-defaults-model"
           value={model}
           disabled={busy || list === null}
@@ -144,7 +150,7 @@ export function SessionDefaults({
             setStatus(null);
           }}
         >
-          <option value="default">{source}’s default</option>
+          <option value="default">{t("agents.defaults.session.sourceDefault", { source })}</option>
           {(list?.models ?? []).map((m) => (
             <option key={m.id} value={m.id}>
               {m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id}
@@ -155,23 +161,23 @@ export function SessionDefaults({
               server would refuse — never a different option (#1503 PR review). */}
           {model !== "default" && !(list?.models ?? []).some((m) => m.id === model) && (
             <option value={model}>
-              {model} {list === null ? "(checking…)" : "(not offered now)"}
+              {model} {list === null ? t("agents.defaults.session.checking") : t("agents.defaults.session.notOffered")}
             </option>
           )}
         </select>
         <span className={s.hint}>
           {list === null
-            ? `Asking ${source} which models it offers…`
+            ? t("agents.defaults.session.asking", { source })
             : listOk
-              ? `From ${source}’s own model list · ${list.models.length} models`
+              ? t("agents.defaults.session.fromList", { source, n: String(list.models.length) })
               : ""}
         </span>
       </label>
       {listOk && (
         <label className={s.field}>
-          <span>Reasoning effort</span>
+          <span>{t("agents.defaults.session.effort")}</span>
           <select
-            aria-label="Default reasoning effort"
+            aria-label={t("agents.defaults.session.effortLabel")}
             data-testid="session-defaults-effort"
             value={effort}
             disabled={busy || model === "default" || (levels.length === 0 && effort === "default")}
@@ -180,22 +186,22 @@ export function SessionDefaults({
               setStatus(null);
             }}
           >
-            <option value="default">model’s default</option>
+            <option value="default">{t("agents.defaults.session.modelDefault")}</option>
             {levels.map((l) => (
               <option key={l} value={l}>
                 {l}
               </option>
             ))}
             {effort !== "default" && !levels.includes(effort) && (
-              <option value={effort}>{effort} (not offered now)</option>
+              <option value={effort}>{t("agents.defaults.session.effortNotOffered", { effort })}</option>
             )}
           </select>
           <span className={s.hint}>
             {model === "default"
-              ? "Pick a model first: levels belong to a model."
+              ? t("agents.defaults.session.pickModel")
               : levels.length
-                ? `Offered: ${levels.join(" · ")}`
-                : "This model offers no levels."}
+                ? t("agents.defaults.session.offered", { levels: levels.join(" · ") })
+                : t("agents.defaults.session.noLevels")}
           </span>
         </label>
       )}
@@ -206,7 +212,7 @@ export function SessionDefaults({
           disabled={busy || !dirty}
           onClick={() => void save()}
         >
-          {busy ? "Saving…" : "Save defaults"}
+          {busy ? t("agents.defaults.session.saving") : t("agents.defaults.session.save")}
         </button>
         {/* Clearing needs no model list (the server admits it without one), so it stays available
             while the list is loading or unavailable — the select alone could not express it then. */}
@@ -218,7 +224,7 @@ export function SessionDefaults({
             onClick={() => void save(true)}
             data-testid="session-defaults-clear"
           >
-            Clear default
+            {t("agents.defaults.session.clear")}
           </button>
         )}
         {status && (
@@ -227,7 +233,7 @@ export function SessionDefaults({
             role={status.ok ? "status" : "alert"}
             data-testid="session-defaults-status"
           >
-            {status.text}
+            {said(t, status.text)}
           </span>
         )}
       </div>
