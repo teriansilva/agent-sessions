@@ -2,7 +2,7 @@
 """Propose newer upstream versions for the pinned linux-x64 agent recipes (#1741).
 
 Each recipe's upstream rule lives HERE, never in the signed manifest. A version is proposed only
-once it has been public for the cool-down (72 h by default), and only after:
+once it has been public for the cool-down (24 h by default), and only after:
 
 - every downloaded npm tarball matched the registry's own `dist.integrity` (sha512);
 - the npm dependency closure was re-resolved (exact pins, optional dependencies skipped, no
@@ -50,7 +50,7 @@ from agent_sessions.plugins import artifacts, feed, npm_closure  # noqa: E402
 
 RECIPES = ROOT / "release/recipes/linux-x64"
 REGISTRY = "https://registry.npmjs.org"
-COOLDOWN_HOURS = 72
+COOLDOWN_HOURS = 24
 MAX_PACKUMENT = 64 * 1024 * 1024  # @openai/codex's full document is ~18 MB
 MAX_CLOSURE = 64
 _STABLE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
