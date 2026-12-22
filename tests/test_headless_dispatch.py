@@ -24,6 +24,7 @@ import time
 import pytest
 
 from agent_sessions import (
+    agent_tools,
     engines,
     handoff,
     headless_dispatch,
@@ -1599,7 +1600,9 @@ async def test_project_memory_reaches_the_headless_spawn_only_when_on(env, prov,
     assert {k: server["env"][k] for k in memory.ENV_KEYS} == {
         k: observed[1][k] for k in memory.ENV_KEYS
     }
-    assert len(argvs[1]) == len(argvs[0]) + 2
+    # Plus BattleLab's own tools, which never ask (operator, 2026-12-20), before the config.
+    assert argvs[1][-4:-2] == ["--allowedTools", agent_tools.claude_allowed_tools()]
+    assert len(argvs[1]) == len(argvs[0]) + 4
     # A dispatch refused before the spawn mints no inbox (#1445 review): binding is the last step.
     refused = await headless_dispatch.dispatch(
         registry=reg, engine="claude", cwd=str(env), brief="go", authorize=lambda epoch: "no"

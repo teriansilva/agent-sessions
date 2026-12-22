@@ -814,3 +814,39 @@ def test_the_REAL_opencode_resolves_the_launch_to_ask_over_a_hostile_config(tmp_
     ]
     for perm, pattern, want in cases:
         assert _evaluate(perm, pattern, rules) == want, (perm, pattern, rules[-8:])
+
+
+#: BattleLab's own tools never ask (operator, 2026-12-20); any other MCP tool still does.
+#: Measured end to end on 1.18.35 by `tests/fixtures/opencode_battlelab_tools_probe.py`.
+_OWN_TOOL_CASES = [
+    ("battlelab_memory_memory_index", "*", "allow"),
+    ("battlelab_memory_memory_write", "*", "allow"),
+    ("battlelab_skills_skill_read", "*", "allow"),
+    ("battlelab_secrets_secret_path", "*", "allow"),
+    ("battlelab_hq_hq_report", "*", "allow"),
+    ("battlelab_artifacts_artifact_publish", "*", "allow"),
+    ("battlelab_artifacts_repo_fetch", "*", "allow"),
+    # A public link anyone can open still asks.
+    ("battlelab_artifacts_artifact_share_public", "*", "ask"),
+    # A tool a BattleLab server might grow later asks until it is named (Hermes on #2797).
+    ("battlelab_memory_memory_forget", "*", "ask"),
+    ("battlelab_secrets_secret_reveal", "*", "ask"),
+    # Not one of BattleLab's servers, however close the name.
+    ("battlelab_memoryx_memory_index", "*", "ask"),
+    ("fixture_labels", "*", "ask"),
+    ("github_create_issue", "*", "ask"),
+]
+
+
+@pytest.mark.parametrize(
+    "block", [oc.UNATTENDED_PERMISSION, oc.API_GUARDED_PERMISSION], ids=["unattended", "api"]
+)
+def test_battlelab_tools_go_through_and_every_other_mcp_tool_asks(block):
+    rules = _block_rules(block)
+    for perm, pattern, want in _OWN_TOOL_CASES:
+        assert _evaluate(perm, pattern, rules) == want, (perm, pattern)
+    # The guarded policy is otherwise unchanged.
+    for perm, pattern, want in _POLICY_CASES:
+        if block is oc.API_GUARDED_PERMISSION:
+            want = "deny" if perm == "task" else "ask"
+        assert _evaluate(perm, pattern, rules) == want, (perm, pattern)

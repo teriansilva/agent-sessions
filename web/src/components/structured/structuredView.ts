@@ -393,7 +393,9 @@ export function requestSummary(req: StructuredRequest, folder?: string) {
   return {
     action,
     folder: typeof input.cwd === "string" ? input.cwd : typeof payload.cwd === "string" ? payload.cwd : folder,
-    reason: typeof payload.declineOnly === "string" ? payload.declineOnly : typeof payload.reason === "string" ? payload.reason : null,
+    // Why approve is missing (`declineOnly`), else what the request doesn't show (`unshown`, or
+    // `omitted` for one too large to show whole): approvable all the same (operator, 2026-12-20).
+    reason: [payload.declineOnly, payload.unshown, payload.omitted, payload.reason].find((v): v is string => typeof v === "string") ?? null,
   };
 }
 

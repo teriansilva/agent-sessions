@@ -1983,15 +1983,18 @@ def opencode():
                 prompt = None
                 continue
             if text.startswith("BLIND_"):
-                # A permission request missing the action it would approve (Hermes on #1336).
+                # A permission request missing the action it would approve (#1336), and one
+                # with no one-shot approval to give at all (operator, 2026-12-20).
                 tool = {
                     "BLIND_MISSING": {"kind": "execute", "title": "bash"},
                     "BLIND_EMPTY": {"kind": "execute", "title": "bash", "rawInput": {}},
                     "BLIND_EMPTYCMD": {"kind": "execute", "rawInput": {"command": "  "}},
                     "BLIND_NODIFF": {"kind": "edit", "rawInput": {"filepath": "/w/a.md"}},
+                    "BLIND_NOONCE": {"kind": "execute", "rawInput": {"command": "ls"}},
                 }[text]
                 tool["toolCallId"] = "call-b"
-                finish(rid, "blind:" + answer_to(ask(tool, [ALWAYS, ONCE, REJECT])))
+                options = [ALWAYS, REJECT] if text == "BLIND_NOONCE" else [ALWAYS, ONCE, REJECT]
+                finish(rid, "blind:" + answer_to(ask(tool, options)))
                 prompt = None
                 continue
             if text == "MODE_ESCAPE":

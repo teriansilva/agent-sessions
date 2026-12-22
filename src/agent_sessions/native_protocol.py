@@ -32,6 +32,10 @@ from .tool_text import result_text
 
 CODEX_MIN_VERSION = (0, 159, 3)
 CLAUDE_MIN_VERSION = (2, 1, 287)
+#: `ClaudeCodec.argv`'s ``allowed_tools``: named MCP tools only (``mcp__<server>__<tool>``),
+#: comma-separated; never a server-wide ``mcp__<server>`` (Hermes on #2797).
+_ALLOWED_TOOL = r"mcp__[a-z][a-z0-9]*(?:_[a-z0-9]+)*__[a-z][a-z0-9_]*"
+_ALLOWED_TOOLS = re.compile(rf"{_ALLOWED_TOOL}(?:,{_ALLOWED_TOOL})*")
 MAX_FRAME_BYTES = 1_048_576
 #: What BattleLab may WRITE to the agent in one frame: a turn's text plus up to four inlined
 #: 5 MiB pictures as base64 (``native_images``). Frames read FROM the agent keep the 1 MiB cap.
@@ -2537,6 +2541,7 @@ class ClaudeCodec(_Codec):
         mcp_config: str | None = None,
         add_dirs: tuple[str, ...] = (),
         scope_flags: tuple[str, ...] = (),
+        allowed_tools: str | None = None,
     ) -> list[str]:
         native_id = _uuid(session_id)
         argv = [
@@ -2572,6 +2577,13 @@ class ClaudeCodec(_Codec):
         # A specialist's scope (#2715, `specialist_scope.claude_flags`): `--strict-mcp-config`,
         # `--tools`, `--disallowedTools`, built only from closed names. Before `--mcp-config`.
         argv.extend(scope_flags)
+        # BattleLab's own tools run without a prompt (`agent_tools.claude_allowed_tools`, operator
+        # 2026-12-20). Only allows: a scope's `--disallowedTools` still wins, and under bypass
+        # nothing asks anyway. One comma-separated value of named MCP tools, never a server.
+        if allowed_tools is not None and bypass is not True:
+            if not _ALLOWED_TOOLS.fullmatch(allowed_tools):
+                raise ValueError("allowed_tools is a comma-separated list of mcp__ tool names")
+            argv.extend(["--allowedTools", allowed_tools])
         if mcp_config is not None:
             # The memory tool (#1506, `agent_tools.claude_mcp_config`). LAST: the flag takes
             # several values. Not `--strict-mcp-config` unless a specialist's scope says so: the
@@ -3961,20 +3973,26 @@ def _acp_edit_context(tool_call: dict) -> bool:
     )
 
 
-#: Tool kinds whose request can be approved, each with what must be presented for it. Any other
-#: kind (`think`, `switch_mode`, a kind a later opencode adds, none at all) is decline-only.
+#: Tool kinds and what a request for each should show. A request that doesn't show it can still
+#: be approved: it carries an honest note of what is missing instead (operator, 2026-12-20: "it
+#: makes no sense to have a choice without a choice"; before, it could only be declined). Any
+#: other kind (`think`, `switch_mode`, a kind a later opencode adds, none at all) gets a note too.
 _ACP_APPROVABLE = {
     "execute": (
         lambda call: isinstance(call.get("rawInput"), dict)
         and _nonempty(call["rawInput"].get("command")),
-        "the request does not say which command would run",
+        "The request does not say which command would run. Approving lets it run anyway.",
     ),
-    "edit": (_acp_edit_context, "the request does not carry the file and its diff"),
+    "edit": (
+        _acp_edit_context,
+        "The request does not carry the file and its diff. Approving lets the edit go ahead "
+        "unseen.",
+    ),
     **{
         kind: (
             lambda call: isinstance(call.get("rawInput"), dict) and bool(call["rawInput"]),
-            "OpenCode did not include this tool’s arguments, so BattleLab cannot show what "
-            "would be approved. Deny the request or stop the turn.",
+            "The agent sent no arguments with this request, so there is nothing more to show. "
+            "Approving runs the tool as the agent called it.",
         )
         for kind in ("read", "search", "fetch", "delete", "move", "other")
     },
@@ -3991,11 +4009,23 @@ _ACP_BORROWABLE = {
 }
 
 
+#: The note on a kind BattleLab has no rule for.
+_UNKNOWN_KIND_NOTE = (
+    "BattleLab doesn't know this kind of tool call, so it can't say more about it. Approving "
+    "lets it run as the agent asked."
+)
+#: The note on a request too large to show whole: shown in outline, approvable all the same.
+_OVERSIZED_NOTE = (
+    "The request is too large to show in full; only its outline is shown. Approving lets the "
+    "whole call run."
+)
+
+
 def _acp_unpresentable(tool_call: dict) -> str | None:
-    """Why a permission request cannot be approved as presented, or None when it can."""
+    """What a permission request does not show (a note beside it, never a refusal), or None."""
     rule = _ACP_APPROVABLE.get(tool_call.get("kind"))
     if rule is None:
-        return "this kind of tool call cannot be approved from BattleLab"
+        return _UNKNOWN_KIND_NOTE
     check, reason = rule
     return None if check(tool_call) else reason
 
@@ -4355,7 +4385,7 @@ class OpencodeAcpCodec(_Codec):
         self._tool_calls.clear()
 
     def _unpresentable(self, tool_call: dict) -> str | None:
-        """Why this permission request cannot be approved as presented (`_acp_unpresentable`)."""
+        """What this permission request does not show (`_acp_unpresentable`), or None."""
         return _acp_unpresentable(tool_call)
 
     def _offered(self, options: Any) -> None:
@@ -4563,27 +4593,29 @@ class OpencodeAcpCodec(_Codec):
         ):
             presented["toolContext"] = dict(context)
             effective = {**tool_call, "rawInput": context["rawInput"]}
-        # Approve needs the consequential action itself in what is presented (Hermes on #1336):
-        # an allow_once option alone would approve a blind request.
-        reason = self._unpresentable(effective)
-        if reason is None and "allow_once" not in once:
-            reason = "the agent offered no single one-shot approval"
+        # What the request does not show is said beside it, and the operator decides anyway
+        # (operator, 2026-12-20; it was decline-only since #1336). Only a request the agent gave
+        # no one-shot approval for can't be approved: there is no answer that would approve it.
+        unshown = self._unpresentable(effective)
+        if unshown is not None:
+            presented["unshown"] = unshown
+        reason = None if "allow_once" in once else "the agent offered no single one-shot approval"
         if reason is not None:
             presented["declineOnly"] = reason
         complete = reason is None
         if len(_summary(presented)) >= MAX_TEXT:
-            # Too large to present whole: shown in outline, and it can only be refused.
+            # Too large to present whole: shown in outline, with a note that it is.
             presented = {
                 "toolCall": {
                     k: tool_call[k]
                     for k in ("toolCallId", "title", "kind", "locations")
                     if k in tool_call
                 },
-                "omitted": "the request is too large to present in full; it can only be declined",
+                "omitted": _OVERSIZED_NOTE,
+                **({"declineOnly": reason} if reason is not None else {}),
             }
             if len(_summary(presented)) >= MAX_TEXT:
-                presented = {"omitted": "the request is too large to present"}
-            complete = False
+                presented = {"omitted": _OVERSIZED_NOTE}
         if self._no_room(frame["id"]):
             # More open at once than can be shown (#1725): refused, and the connection lives.
             return [
@@ -4910,38 +4942,45 @@ COPILOT_MIN_VERSION = (1, 0, 68)
 COPILOT_MODE = "https://agentclientprotocol.com/protocol/session-modes#agent"
 
 
-#: Tool kinds whose copilot request can be approved one-shot, each with the consequential input
-#: it must name (#1565). Everything else — `edit`, `delete`, `move`, a kind a later copilot adds,
-#: none at all — is decline-only, as is any of these without its input.
+#: Tool kinds of a copilot request and the consequential input each should name (#1565). One
+#: without it is approvable with a note of what is missing (operator, 2026-12-20), as is a kind
+#: a later copilot adds. `edit`, `delete` and `move` stay decline-only (`_COPILOT_DECLINE_ONLY`).
 _COPILOT_APPROVABLE = {
     "execute": (
         lambda call: isinstance(call.get("rawInput"), dict)
         and _nonempty(call["rawInput"].get("command")),
-        "the request does not say which command would run",
+        "The request does not say which command would run. Approving lets it run anyway.",
     ),
     "read": (
         lambda call: isinstance(call.get("rawInput"), dict)
         and _nonempty(call["rawInput"].get("path")),
-        "the request does not say which file would be read",
+        "The request does not say which file would be read. Approving lets it read anyway.",
     ),
     "fetch": (
         lambda call: isinstance(call.get("rawInput"), dict)
         and _nonempty(call["rawInput"].get("url")),
-        "the request does not say which URL would be fetched",
+        "The request does not say which URL would be fetched. Approving lets it fetch anyway.",
     ),
     "other": (
         lambda call: isinstance(call.get("rawInput"), dict) and bool(call["rawInput"]),
-        "Copilot did not include this tool’s arguments, so BattleLab cannot show what "
-        "would be approved. Deny the request or stop the turn.",
+        "The agent sent no arguments with this request, so there is nothing more to show. "
+        "Approving runs the tool as the agent called it.",
     ),
+}
+#: Copilot's `rawInput.fileName`/`diff` previews what it showed, not the bytes it writes after
+#: approval (#1565): nothing binds the two, so these stay decline-only. A separate decision.
+_COPILOT_DECLINE_ONLY = {
+    kind: "Copilot may write something other than the preview shown, so BattleLab can't approve "
+    "file changes for it. Decline it, or stop the turn."
+    for kind in ("edit", "delete", "move")
 }
 
 
 def _copilot_unpresentable(tool_call: dict) -> str | None:
-    """Why a permission request cannot be approved as presented, or None when it can."""
+    """What a permission request does not show (a note beside it, never a refusal), or None."""
     rule = _COPILOT_APPROVABLE.get(tool_call.get("kind"))
     if rule is None:
-        return "this kind of tool call cannot be approved from BattleLab"
+        return _UNKNOWN_KIND_NOTE
     check, reason = rule
     return None if check(tool_call) else reason
 
@@ -5321,27 +5360,31 @@ class CopilotAcpCodec(_Codec):
                 {"optionId": option_id, "kind": kind} for kind, option_id in sorted(once.items())
             ],
         }
-        # Approve needs the consequential action itself in what is presented: an allow_once
-        # option alone would approve a blind request. No borrowed context fills an empty one.
-        reason = _copilot_unpresentable(tool_call)
+        # What the request does not show is said beside it, and the operator decides anyway
+        # (operator, 2026-12-20). Decline-only: a file change (`_COPILOT_DECLINE_ONLY`), and a
+        # request with no one-shot approval to give. No borrowed context fills an empty one.
+        reason = _COPILOT_DECLINE_ONLY.get(tool_call.get("kind"))
+        unshown = None if reason is not None else _copilot_unpresentable(tool_call)
+        if unshown is not None:
+            presented["unshown"] = unshown
         if reason is None and "allow_once" not in once:
             reason = "the agent offered no single one-shot approval"
         if reason is not None:
             presented["declineOnly"] = reason
         complete = reason is None
         if len(_summary(presented)) >= MAX_TEXT:
-            # Too large to present whole: shown in outline, and it can only be refused.
+            # Too large to present whole: shown in outline, with a note that it is.
             presented = {
                 "toolCall": {
                     k: tool_call[k]
                     for k in ("toolCallId", "title", "kind", "locations")
                     if k in tool_call
                 },
-                "omitted": "the request is too large to present in full; it can only be declined",
+                "omitted": _OVERSIZED_NOTE,
+                **({"declineOnly": reason} if reason is not None else {}),
             }
             if len(_summary(presented)) >= MAX_TEXT:
-                presented = {"omitted": "the request is too large to present"}
-            complete = False
+                presented = {"omitted": _OVERSIZED_NOTE}
         if self._no_room(frame["id"]):
             # More open at once than can be shown (#1725): refused, and the connection lives.
             return [

@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 import test_native_opencode as oc
-from agent_sessions import native_grants, native_protocol, native_runtime
+from agent_sessions import agent_tools, native_grants, native_protocol, native_runtime
 from agent_sessions import structured_runtime as runtime
 
 host, project, anyio_backend = oc.host, oc.project, oc.anyio_backend
@@ -68,9 +68,11 @@ def test_a_different_or_incomplete_context_never_fills_permission_input(change):
     codec.submit("go", str(uuid.uuid4()))
     update(codec, **{**mcp(), "status": "in_progress", "rawInput": {"repo": "r"}, **change})
     [approval] = oc._ask(codec, tool_call=mcp())
-    assert not approval.data["complete"]
-    with pytest.raises(native_protocol.ProtocolError):
-        codec.decide(approval.data["request_id"], "approve")
+    # Never filled: no borrowed context, the note says nothing more is shown, and the operator
+    # may still approve (operator, 2026-12-20; decline-only before).
+    summary = json.loads(approval.data["summary"])
+    assert "toolContext" not in summary and summary["unshown"]
+    assert approval.data["complete"]
 
 
 def read():
@@ -136,10 +138,11 @@ def test_a_borrowed_read_must_name_its_file(running):
     codec.submit("go", str(uuid.uuid4()))
     update(codec, **{**read(), "status": "in_progress", "rawInput": running})
     [approval] = oc._ask(codec, tool_call=read())
-    assert not approval.data["complete"] and approval.data["choices"] == ["reject"]
-    assert "toolContext" not in json.loads(approval.data["summary"])
-    with pytest.raises(native_protocol.ProtocolError):
-        codec.decide(approval.data["request_id"], "approve")
+    # Never borrowed (Hermes on #1456); a note says the file isn't shown, and approve is the
+    # operator's call (operator, 2026-12-20; decline-only before).
+    summary = json.loads(approval.data["summary"])
+    assert "toolContext" not in summary and summary["unshown"]
+    assert approval.data["complete"] and approval.data["choices"] == ["approve", "reject"]
 
 
 @pytest.mark.parametrize(
@@ -160,19 +163,25 @@ def test_only_read_and_mcp_borrow_their_running_call_input(kind, running):
     codec.submit("go", str(uuid.uuid4()))
     update(codec, **{**call, "status": "in_progress", "rawInput": running})
     [approval] = oc._ask(codec, tool_call={**call, "status": "pending", "rawInput": {}})
-    assert not approval.data["complete"]
-    assert "toolContext" not in json.loads(approval.data["summary"])
+    # Nothing borrowed: approvable all the same, with a note that nothing more is shown.
+    assert approval.data["complete"]
+    summary = json.loads(approval.data["summary"])
+    assert "toolContext" not in summary and summary["unshown"]
 
 
-def test_missing_mcp_arguments_explain_why_only_decline_is_available():
+def test_missing_mcp_arguments_are_a_note_and_never_a_choice_without_a_choice():
+    """Operator, 2026-12-20: a zero-argument tool asked with `rawInput: {}` and could only be
+    denied. What is missing is said beside the request; approve is offered all the same."""
     codec = oc._codec()
     codec.submit("go", str(uuid.uuid4()))
     [approval] = oc._ask(codec, tool_call=mcp())
-    assert approval.data["choices"] == ["reject"]
-    assert not approval.data["complete"]
-    assert json.loads(approval.data["summary"])["declineOnly"] == (
-        "OpenCode did not include this tool’s arguments, so BattleLab cannot show what "
-        "would be approved. Deny the request or stop the turn."
+    assert approval.data["choices"] == ["approve", "reject"]
+    assert approval.data["complete"]
+    summary = json.loads(approval.data["summary"])
+    assert "declineOnly" not in summary
+    assert summary["unshown"] == (
+        "The agent sent no arguments with this request, so there is nothing more to show. "
+        "Approving runs the tool as the agent called it."
     )
 
 
@@ -346,7 +355,9 @@ async def test_opencode_create_and_resume_keep_mode(host, project, bypass):
             assert set(rules.values()) == {"allow"}
             assert set(config["permission"].values()) == {"allow"}  # subagents too (#1891)
         else:
-            # Everything asks; a subagent, whose asks never reach the operator, is denied (#1891).
-            assert {k: v for k, v in rules.items() if v != "ask"} == {"task": "deny"}
+            # Everything asks; a subagent, whose asks never reach the operator, is denied (#1891);
+            # BattleLab's own tools never ask (operator, 2026-12-20).
+            own = agent_tools.opencode_allow_rules()
+            assert {k: v for k, v in rules.items() if v != "ask"} == {"task": "deny", **own}
             assert config["permission"] == {"*": "ask"}
     assert (await runtime.snapshot(key))["bypass"] is bypass

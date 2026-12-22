@@ -68,6 +68,51 @@ SHELF_MODULE = "agent_sessions.shelf_mcp"
 ARTIFACTS_SERVER_NAME = "battlelab_artifacts"
 ARTIFACTS_MODULE = "agent_sessions.artifacts_mcp"
 
+#: BattleLab's own servers and the exact tools each answers `tools/list` with (#1565, pinned by
+#: `tests/test_agent_tools.py` against the servers themselves). Copilot is given exactly these,
+#: and `AUTO_ALLOWED_TOOLS` is drawn from them, so a tool a server grows asks until it is named.
+FIRST_PARTY_TOOLS: dict[str, list[str]] = {
+    SERVER_NAME: ["memory_index", "memory_read", "memory_search", "memory_write"],
+    SKILLS_SERVER_NAME: ["skill_read", "skills_list"],
+    SECRETS_SERVER_NAME: ["secret_list", "secret_path"],
+    HQ_SERVER_NAME: ["hq_report"],
+    SHELF_SERVER_NAME: ["shelf_add"],
+    ARTIFACTS_SERVER_NAME: [
+        "artifact_list",
+        "artifact_publish",
+        "artifact_share_public",
+        "repo_fetch",
+        "repo_list",
+    ],
+}
+
+#: BattleLab's own tools that run without a permission prompt in a session that otherwise asks
+#: (operator, 2026-12-20: "the battlelab tools should always work"). A CLOSED list of named tools,
+#: never a server-wide selector (Hermes on #2797): each is already confined by its own broker and
+#: per-launch capability. ``artifact_share_public`` is left out on purpose: it makes a link anyone
+#: can open, so it still asks. A project MCP server can't take one of these server names
+#: (`mcp_registry` reserves the ``battlelab_`` prefix).
+AUTO_ALLOWED_TOOLS: tuple[tuple[str, str], ...] = tuple(
+    (server, tool)
+    for server, tools in FIRST_PARTY_TOOLS.items()
+    for tool in tools
+    if (server, tool) != (ARTIFACTS_SERVER_NAME, "artifact_share_public")
+)
+
+
+def claude_allowed_tools() -> str:
+    """BattleLab's own tools as one ``--allowedTools`` value: ``mcp__<server>__<tool>`` each,
+    never the server-wide ``mcp__<server>`` (claude 2.1.318)."""
+    return ",".join(f"mcp__{s}__{t}" for s, t in AUTO_ALLOWED_TOOLS)
+
+
+def opencode_allow_rules() -> dict[str, str]:
+    """BattleLab's own tools as opencode 1.x permission keys: an MCP tool's permission is
+    ``<server>_<tool>``, each named exactly (no ``*``). Placed AFTER a catch-all: the last match
+    wins."""
+    return {f"{s}_{t}": "allow" for s, t in AUTO_ALLOWED_TOOLS}
+
+
 CLAUDE_FLAG = "claude-mcp-config-flag"  # `--mcp-config <json>`, claude 2.1.304
 CODEX_OVERRIDE = "codex-config-override"  # `-c mcp_servers.<name>.*`, codex-cli 0.162.0
 OPENCODE_CONTENT = "opencode-config-content"  # `OPENCODE_CONFIG_CONTENT.mcp`, opencode 1.18.35
@@ -478,24 +523,10 @@ def opencode2_config_content(
     return json.dumps({**cfg, "mcp": {**mcp, "servers": table}}, ensure_ascii=False)
 
 
-# The exact tool names each first-party server exposes — memory_mcp.TOOLS / skills_mcp.TOOLS,
-# pinned against those modules by tests/test_agent_tools.py. Never a wildcard: copilot's own
+# Copilot's per-server tool lists are `FIRST_PARTY_TOOLS`. Never a wildcard: copilot's own
 # default for a server is already "all tools", so only a named list is a real boundary, and a
-# new server fails closed here until its tools are named.
-_COPILOT_SERVER_TOOLS: dict[str, list[str]] = {
-    SERVER_NAME: ["memory_index", "memory_read", "memory_search", "memory_write"],
-    SKILLS_SERVER_NAME: ["skill_read", "skills_list"],
-    SECRETS_SERVER_NAME: ["secret_list", "secret_path"],
-    HQ_SERVER_NAME: ["hq_report"],
-    SHELF_SERVER_NAME: ["shelf_add"],
-    ARTIFACTS_SERVER_NAME: [
-        "artifact_list",
-        "artifact_publish",
-        "artifact_share_public",
-        "repo_fetch",
-        "repo_list",
-    ],
-}
+# new server fails closed until its tools are named.
+_COPILOT_SERVER_TOOLS = FIRST_PARTY_TOOLS
 
 
 def copilot_mcp_config(servers: Server | Sequence[Server]) -> str:
@@ -615,6 +646,7 @@ def terminal_launch(
             suffix=(
                 *claude_add_dirs(secrets_env),
                 *specialist_scope.claude_flags(scope),
+                *(("--allowedTools", claude_allowed_tools()) if servers else ()),
                 *config,
             )
         )
@@ -622,8 +654,15 @@ def terminal_launch(
         return NONE
     if kind == CLAUDE_FLAG:
         # At the END: `--mcp-config` takes several values, so nothing positional may follow it.
+        # BattleLab's own tools never ask (operator, 2026-12-20): `--allowedTools` only allows.
         return McpLaunch(
-            suffix=(*claude_add_dirs(secrets_env), "--mcp-config", claude_mcp_config(servers))
+            suffix=(
+                *claude_add_dirs(secrets_env),
+                "--allowedTools",
+                claude_allowed_tools(),
+                "--mcp-config",
+                claude_mcp_config(servers),
+            )
         )
     if kind == CODEX_OVERRIDE:
         return McpLaunch(prefix=codex_overrides(servers))

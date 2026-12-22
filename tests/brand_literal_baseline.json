@@ -49,7 +49,7 @@
  "mission_plan_library.py": 1,
  "mission_sorties.py": 1,
  "native_containment.py": 1,
- "native_protocol.py": 8,
+ "native_protocol.py": 6,
  "native_runtime.py": 8,
  "native_worker.py": 1,
  "notify_source.py": 1,

@@ -17,7 +17,7 @@
       "subagent_started": true
     }
   },
-  "guarded_permission_sha256": "272b80420c3ec603ada851cb5ff0e4bbfb18b00efed0845e87c5b452e3c9810d",
+  "guarded_permission_sha256": "2f70fb39c57b8e510af63507b0889e569142a8e425c4605fd6e5e8766ca275b9",
   "offered": [
     "bash",
     "edit",

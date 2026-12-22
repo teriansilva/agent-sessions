@@ -144,9 +144,11 @@ atomically; nothing was written"; the agent can still write the inbox directly w
 quietly starting without memory. Turn memory off for the project to launch without it until
 BattleLab supports the new version.
 
-**Permissions.** BattleLab never pre-approves the memory tool. With skip-permissions on (the
-default) the agent uses it like any other tool. In a guarded session the agent asks before each
-memory call, and a declined call writes nothing. Guarded Codex is the one widening: its sandbox
+**Permissions.** BattleLab's own tools don't ask. In a guarded Claude session (terminal or API) and
+a guarded OpenCode API session, the memory, skills, secrets, HQ report and shelf tools, and the
+artifact tools except **make public**, run without a permission prompt; every other tool still
+asks. Guarded Codex and OpenCode 2 sessions still ask before each memory call, and a declined call
+writes nothing. Guarded Codex is the one widening: its sandbox
 keeps its shell from writing the inbox, but the memory tool runs outside that sandbox, so after you
 approve it a `memory_write` lands in that session's inbox (size-capped, then the usual checks).
 In a guarded Codex API session the request appears as an approval card naming the tool, its

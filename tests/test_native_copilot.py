@@ -376,6 +376,22 @@ def test_approval_offers_one_shot_choices_and_allow_always_is_never_among_them()
         },
         {"toolCallId": "c", "kind": "delete", "rawInput": {"path": "/w/a.md"}},
         {"toolCallId": "c", "kind": "move", "rawInput": {"from": "/w/a", "to": "/w/b"}},
+    ],
+)
+def test_a_file_change_is_decline_only(tool_call):
+    codec = _codec()
+    codec.submit("go", str(uuid.uuid4()))
+    [approval] = _ask(codec, tool_call=tool_call)
+    assert approval.data["choices"] == ["reject"] and approval.data["complete"] is False
+    summary = json.loads(approval.data["summary"])
+    assert summary["declineOnly"] and "unshown" not in summary
+    with pytest.raises(ProtocolError):
+        codec.decide(approval.data["request_id"], "approve")
+
+
+@pytest.mark.parametrize(
+    "tool_call",
+    [
         {"toolCallId": "c", "kind": "switch_mode", "rawInput": {"mode": AUTOPILOT}},
         {"toolCallId": "c", "rawInput": {"command": "ls"}},  # no kind at all
         {"toolCallId": "c", "kind": "execute", "title": "bash"},  # no rawInput
@@ -387,14 +403,16 @@ def test_approval_offers_one_shot_choices_and_allow_always_is_never_among_them()
         {"toolCallId": "c", "kind": "other"},  # no arguments at all
     ],
 )
-def test_a_request_without_its_consequential_input_is_decline_only(tool_call):
+def test_a_request_without_its_consequential_input_is_approvable_with_a_note(tool_call):
+    """Operator, 2026-12-20: never a choice without a choice. What is missing is a note."""
     codec = _codec()
     codec.submit("go", str(uuid.uuid4()))
     [approval] = _ask(codec, tool_call=tool_call)
-    assert approval.data["choices"] == ["reject"] and approval.data["complete"] is False
-    assert json.loads(approval.data["summary"])["declineOnly"]
-    with pytest.raises(ProtocolError):
-        codec.decide(approval.data["request_id"], "approve")
+    assert approval.data["choices"] == ["approve", "reject"] and approval.data["complete"] is True
+    summary = json.loads(approval.data["summary"])
+    assert summary["unshown"] and "declineOnly" not in summary
+    reply = codec.decide(approval.data["request_id"], "approve")
+    assert reply["result"]["outcome"]["outcome"] == "selected"
 
 
 @pytest.mark.parametrize(
@@ -411,7 +429,8 @@ def test_a_request_presenting_its_action_is_approvable(tool_call):
     codec.submit("go", str(uuid.uuid4()))
     [approval] = _ask(codec, tool_call=tool_call)
     assert approval.data["choices"] == ["approve", "reject"] and approval.data["complete"]
-    assert "declineOnly" not in json.loads(approval.data["summary"])
+    summary = json.loads(approval.data["summary"])
+    assert "declineOnly" not in summary and "unshown" not in summary
 
 
 def test_reject_selects_reject_once_and_cancel_cancels():
@@ -472,7 +491,7 @@ def test_the_digest_binds_the_payload_and_a_changed_re_ask_is_refused():
         _ask(codec, 5, tool_call=changed)
 
 
-def test_an_oversized_request_is_outlined_and_decline_only():
+def test_an_oversized_request_is_outlined_with_a_note_and_approvable():
     codec = _codec()
     codec.submit("go", str(uuid.uuid4()))
     huge = {
@@ -482,7 +501,7 @@ def test_an_oversized_request_is_outlined_and_decline_only():
         "rawInput": {"blob": "x" * 30_000},
     }
     [approval] = _ask(codec, tool_call=huge)
-    assert approval.data["choices"] == ["reject"] and approval.data["complete"] is False
+    assert approval.data["choices"] == ["approve", "reject"] and approval.data["complete"]
     assert len(approval.data["summary"]) < native_protocol.MAX_TEXT
     assert "too large" in approval.data["summary"]
 

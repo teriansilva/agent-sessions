@@ -546,20 +546,38 @@ test.each([false, true])("a permission change disables approval controls and ope
   expect(api.structuredInterrupt).not.toHaveBeenCalled();
 });
 
-test("an incomplete tool request explains the missing arguments before Details", async () => {
+test("a tool request without its arguments says so beside an Allow button, not Deny alone", async () => {
+  // Operator, 2026-12-20: "it makes no sense to have a choice without a choice".
   const t = turn({ state: "awaiting_approval", reply: "" });
-  const reason = "OpenCode did not include this tool’s arguments, so BattleLab cannot show what would be approved. Deny the request or stop the turn.";
+  const note = "The agent sent no arguments with this request, so there is nothing more to show. Approving runs the tool as the agent called it.";
   vi.mocked(api.structuredSnapshot).mockResolvedValue(snap({
     state: "awaiting_approval", active_turn: t.turn_id, turns: [t],
     pending_requests: [{
-      request_id: "mcp", turn_id: t.turn_id, kind: "other", complete: false,
-      choices: ["reject"], payload: { toolCall: { title: "forgejo_list_issues", rawInput: {} }, declineOnly: reason },
+      request_id: "mcp", turn_id: t.turn_id, kind: "other", complete: true,
+      choices: ["approve", "reject"], payload: { toolCall: { title: "forgejo_list_issues", rawInput: {} }, unshown: note },
     }],
   }));
   renderPane("opencode-api");
   const card = await screen.findByTestId("structured-request");
-  const reasons = within(card).getAllByText(reason);
-  expect(reasons.some((node) => !node.closest("details"))).toBe(true);
+  const notes = within(card).getAllByText(note);
+  expect(notes.some((node) => !node.closest("details"))).toBe(true);
+  expect(within(card).getByRole("button", { name: /Allow/ })).toBeEnabled();
+  expect(within(card).getByRole("button", { name: "Deny" })).toBeEnabled();
+});
+
+test("a request with no one-shot approval still explains why only Deny is offered", async () => {
+  const t = turn({ state: "awaiting_approval", reply: "" });
+  const reason = "the agent offered no single one-shot approval";
+  vi.mocked(api.structuredSnapshot).mockResolvedValue(snap({
+    state: "awaiting_approval", active_turn: t.turn_id, turns: [t],
+    pending_requests: [{
+      request_id: "mcp", turn_id: t.turn_id, kind: "other", complete: false,
+      choices: ["reject"], payload: { toolCall: { title: "forgejo_list_issues", rawInput: { a: 1 } }, declineOnly: reason },
+    }],
+  }));
+  renderPane("opencode-api");
+  const card = await screen.findByTestId("structured-request");
+  expect(within(card).getAllByText(reason).some((node) => !node.closest("details"))).toBe(true);
   expect(within(card).queryByRole("button", { name: /Allow/ })).toBeNull();
   expect(within(card).getByRole("button", { name: "Deny" })).toBeEnabled();
 });

@@ -634,12 +634,15 @@ def test_capacity_a_codex_agent_turns_request_too_large_with_its_origin_is_refus
 
 
 @pytest.mark.parametrize("name", ["opencode", "copilot"])
-def test_capacity_an_acp_request_too_large_stays_decline_only(name):
-    """Already so (#1312, #1565): shown in outline, and it can only be refused."""
+def test_capacity_an_acp_request_too_large_is_outlined_with_a_note(name):
+    """Shown in outline (#1312, #1565) with a note that it is; approvable all the same since the
+    operator's direction of 2026-12-20 (it could only be refused before)."""
     codec = FACTORIES[name]()
     frame = acp_request(2, codec.native_id, rawInput={"command": "x" * native_protocol.MAX_TEXT})
     (event,) = codec.feed(frame)
-    assert event.kind == "approval" and event.data["choices"] == ["reject"]
+    assert event.kind == "approval" and event.data["choices"][:2] == ["approve", "reject"]
+    assert len(event.data["summary"]) < native_protocol.MAX_TEXT
+    assert "too large" in event.data["summary"]
 
 
 def test_effect_an_unknown_request_is_refused_and_ends_nothing():

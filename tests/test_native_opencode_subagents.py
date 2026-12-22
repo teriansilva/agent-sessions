@@ -24,7 +24,14 @@ import pytest
 
 import test_native_journal as journal_tests
 import test_native_runtime as rt
-from agent_sessions import native_events, native_ipc, native_journal, native_protocol, native_worker
+from agent_sessions import (
+    agent_tools,
+    native_events,
+    native_ipc,
+    native_journal,
+    native_protocol,
+    native_worker,
+)
 from agent_sessions import structured_runtime as runtime
 from agent_sessions.engines import opencode as opencode_engine
 from test_native_journal import conversation  # noqa: F401
@@ -58,7 +65,10 @@ def test_guarded_refuses_task_and_asks_everything_else():
     config = json.loads(opencode_engine.api_config_content(AGENT))
     own = config["agent"][AGENT]["permission"]
     assert own["task"] == "deny"
-    assert {k for k, v in own.items() if v != "ask"} == {"task"}
+    # And BattleLab's own tools, which never ask (operator, 2026-12-20).
+    allowed = agent_tools.opencode_allow_rules()
+    assert {k for k, v in own.items() if v != "ask"} == {"task", *allowed}
+    assert all(own[k] == "allow" for k in allowed)
     assert next(iter(own)) == "*" and own["*"] == "ask"
     assert config["permission"] == {"*": "ask"}  # unchanged: nothing else may allow
     # The shared template is not mutated by either build.

@@ -188,7 +188,8 @@ now, one request at a time. A standing rule is offered only under *Approve alway
 shown with their patch but can only be declined, because nothing guarantees Codex writes exactly
 the patch shown. **opencode — API** runs BattleLab's own opencode agent, which asks before
 **every** tool call — commands, edits, file reads, web fetches, subagents, MCP tools — whatever
-your own opencode config allows; it uses your default model and prompt, like `build`. An edit's
+your own opencode config allows, except BattleLab's own tools (memory, skills, secrets, HQ report,
+shelf, and the artifact tools except **make public**), which never ask; it uses your default model and prompt, like `build`. An edit's
 card shows the full diff, and **Approve once** applies exactly that request (opencode's "always
 allow" is never offered). A slash command that would start a subagent — `/review`, or a command
 you or the project route to a subagent agent — is refused before it is sent when **Skip permission
@@ -259,8 +260,9 @@ rule may cover every use of that tool; it lasts for this worker and folder and i
 worker restarts. The card states this before you select it.
 
 Approval cards show the action, folder and reason first; **Details** retains the complete request
-and identifiers. If OpenCode supplies no usable arguments for a tool, the card explains why it
-can only be denied or stopped. During a permission change, the approval buttons are disabled.
+and identifiers. If OpenCode or Copilot sends a request without its arguments (or one too large to
+show whole), the card says what isn't shown, and you can still allow it once or deny it. Only a
+request the agent offers no one-shot approval for (and a Copilot file change) can only be denied. During a permission change, the approval buttons are disabled.
 
 **Risk marks.** A command that matches a short, fixed list of risky shapes (recursive or forced
 deletes, `sudo`, force-push and other destructive git, recursive `chmod`/`chown`, `dd`/`mkfs`,

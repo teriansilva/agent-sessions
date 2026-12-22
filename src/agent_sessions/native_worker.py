@@ -929,6 +929,7 @@ class Worker:
             ),
             add_dirs=agent_tools.claude_add_dirs(secrets_environment(self.config)),
             scope_flags=specialist_scope.claude_flags(scope),
+            allowed_tools=agent_tools.claude_allowed_tools() if tools else None,
         )
 
     async def spawn(self) -> None:

@@ -334,13 +334,16 @@ def test_a_new_file_write_with_a_null_old_text_is_presentable():
         {"jsonrpc": "2.0", "id": 8, "method": "session/request_permission", "params": WRITE_ASK}
     )
     assert ask.data["complete"] is True
-    # Without the diff it stays decline-only, as for 1.x.
+    assert "unshown" not in json.loads(ask.data["summary"])
+    # Without the diff it carries a note of what isn't shown, and is approvable all the same
+    # (operator, 2026-12-20; decline-only before), as for 1.x.
     blind = {**WRITE_ASK, "toolCall": {**WRITE_ASK["toolCall"], "content": []}}
     blind["toolCall"]["rawInput"] = {"path": "marker_edit.txt"}
     [ask] = codec.feed(
         {"jsonrpc": "2.0", "id": 9, "method": "session/request_permission", "params": blind}
     )
-    assert ask.data["complete"] is False and ask.data["choices"] == ["reject"]
+    assert ask.data["complete"] is True and ask.data["choices"][:2] == ["approve", "reject"]
+    assert json.loads(ask.data["summary"])["unshown"]
     # 1.x keeps its stricter rule (a string old text).
     one_x = native_protocol.OpencodeAcpCodec(agent=AGENT)
     assert one_x._unpresentable(WRITE_ASK["toolCall"]) is not None

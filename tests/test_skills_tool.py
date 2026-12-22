@@ -248,8 +248,8 @@ def _manifest_for(kind: str | None):
 
 def _skills_entry_env(launch: agent_tools.McpLaunch, kind: str) -> dict:
     if kind == agent_tools.CLAUDE_FLAG:
-        flag, payload = launch.suffix
-        assert flag == "--mcp-config"
+        allow, _, flag, payload = launch.suffix
+        assert allow == "--allowedTools" and flag == "--mcp-config"
         servers = json.loads(payload)["mcpServers"]
         assert set(servers) == {agent_tools.SERVER_NAME, agent_tools.SKILLS_SERVER_NAME}
         return servers[agent_tools.SKILLS_SERVER_NAME]["env"]
@@ -294,7 +294,7 @@ def test_every_tool_channel_carries_the_skills_server_with_its_bundle(kind, tmp_
 def test_skills_without_memory_still_ride_alone(real_bundle):
     manifest = _manifest_for(agent_tools.CLAUDE_FLAG)
     launch = agent_tools.terminal_launch(manifest, None, {}, skills_bundle=real_bundle)
-    servers = json.loads(launch.suffix[1])["mcpServers"]
+    servers = json.loads(launch.suffix[-1])["mcpServers"]
     assert set(servers) == {agent_tools.SKILLS_SERVER_NAME}
 
 

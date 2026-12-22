@@ -74,7 +74,9 @@ def test_no_server_without_an_absolute_interpreter(monkeypatch):
 def test_claude_gets_one_mcp_config_flag_at_the_end():
     mcp = agent_tools.terminal_launch(manifest("claude-mcp-config-flag"), PATHS, {})
     assert mcp.prefix == () and dict(mcp.env) == {}
-    flag, payload = mcp.suffix
+    allow, allowed, flag, payload = mcp.suffix
+    # BattleLab's own tools never ask (operator, 2026-12-20), named before the variadic config.
+    assert (allow, allowed) == ("--allowedTools", agent_tools.claude_allowed_tools())
     assert flag == "--mcp-config"
     assert json.loads(payload) == {
         "mcpServers": {
@@ -88,7 +90,7 @@ def test_claude_gets_one_mcp_config_flag_at_the_end():
     }
     # LAST: the flag is variadic, so a positional after it would be swallowed as a config.
     launch = ["/bin/claude", "--resume", "x", "--dangerously-skip-permissions"]
-    assert mcp.argv(launch) == [*launch, "--mcp-config", payload]
+    assert mcp.argv(launch) == [*launch, "--allowedTools", allowed, "--mcp-config", payload]
 
 
 def test_copilot_server_tools_are_exactly_the_first_party_tool_names():
@@ -294,3 +296,44 @@ def test_a_valid_declaration_parses_and_absence_means_none():
         "codex-config-override"
     )
     assert _parse(_with_tools("gemini", "")).tools_mcp is None
+
+
+def test_battlelab_tools_that_skip_the_prompt_are_real_tools_and_never_the_public_link():
+    """The auto-allow list (operator, 2026-12-20) names tools the servers really answer
+    `tools/list` with, so a rename fails here instead of silently asking again."""
+    from agent_sessions import artifacts_mcp, native_protocol
+
+    names = {t["name"] for t in artifacts_mcp.TOOLS}
+    assert "artifact_share_public" in names
+    # A closed list (Hermes on #2797): every tool BattleLab's servers name, but the public link.
+    assert set(agent_tools.AUTO_ALLOWED_TOOLS) == {
+        (server, tool) for server, tools in agent_tools.FIRST_PARTY_TOOLS.items() for tool in tools
+    } - {(agent_tools.ARTIFACTS_SERVER_NAME, "artifact_share_public")}
+    allowed = agent_tools.claude_allowed_tools().split(",")
+    assert native_protocol._ALLOWED_TOOLS.fullmatch(",".join(allowed))
+    assert "mcp__battlelab_memory__memory_index" in allowed
+    assert "mcp__battlelab_artifacts__artifact_share_public" not in allowed
+    # Never a server-wide selector, in either agent's syntax.
+    assert all(a.count("__") == 2 for a in allowed)
+    assert not native_protocol._ALLOWED_TOOLS.fullmatch("mcp__battlelab_memory")
+    rules = agent_tools.opencode_allow_rules()
+    assert all(k.startswith("battlelab_") and "*" not in k for k in rules)
+    assert len(rules) == len(agent_tools.AUTO_ALLOWED_TOOLS)
+
+
+def test_claude_api_argv_allows_battlelab_tools_only_when_it_asks():
+    from agent_sessions import native_protocol
+
+    sid = "0b0b6b4e-0000-4000-8000-000000000001"
+    allowed = agent_tools.claude_allowed_tools()
+    argv = native_protocol.ClaudeCodec.argv(
+        "/bin/claude", sid, mcp_config="{}", allowed_tools=allowed
+    )
+    i = argv.index("--allowedTools")
+    assert argv[i + 1] == allowed and argv[-2] == "--mcp-config"
+    bypass = native_protocol.ClaudeCodec.argv(
+        "/bin/claude", sid, mcp_config="{}", allowed_tools=allowed, bypass=True
+    )
+    assert "--allowedTools" not in bypass
+    with pytest.raises(ValueError):
+        native_protocol.ClaudeCodec.argv("/bin/claude", sid, allowed_tools="Bash,mcp__x")

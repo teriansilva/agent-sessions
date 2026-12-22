@@ -95,8 +95,14 @@ def test_the_measurement_is_of_the_permission_block_in_the_code():
 
 
 def test_the_guarded_block_asks_for_everything_but_the_one_refused_route():
+    from agent_sessions import agent_tools
+
     assert oc.API_GUARDED_PERMISSION["*"] == "ask"
-    refused = {k for k, v in oc.API_GUARDED_PERMISSION.items() if v != "ask"}
+    # BattleLab's own tools are the only allows (operator, 2026-12-20), and they come LAST.
+    own = agent_tools.opencode_allow_rules()
+    assert list(oc.API_GUARDED_PERMISSION.items())[-len(own) :] == list(own.items())
+    assert all(k.startswith("battlelab_") for k in own)
+    refused = {k for k, v in oc.API_GUARDED_PERMISSION.items() if v != "ask" and k not in own}
     assert refused == {"task"}, refused
     assert oc.API_GUARDED_PERMISSION["task"] == "deny"
     # The bypass block is the only one that allows anything, and it is separate.

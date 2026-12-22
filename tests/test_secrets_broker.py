@@ -479,7 +479,8 @@ def test_a_launch_gets_exactly_its_own_copy_directory_and_claude_is_given_only_t
         tools_mcp = agent_tools.CLAUDE_FLAG
 
     suffix = agent_tools.terminal_launch(Manifest(), {}, {}, secrets_env=env).suffix
-    assert suffix[:2] == ("--add-dir", launch_dir) and suffix[2] == "--mcp-config"
+    assert suffix[:2] == ("--add-dir", launch_dir) and suffix[2] == "--allowedTools"
+    assert suffix[4] == "--mcp-config"
     from agent_sessions import native_protocol
 
     argv = native_protocol.ClaudeCodec.argv(

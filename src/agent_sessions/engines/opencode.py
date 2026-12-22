@@ -10,6 +10,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from .. import agent_tools
 from .. import metadata as _metadata
 from ..scanner import Session, is_ephemeral_cwd
 from . import base
@@ -236,6 +237,8 @@ UNATTENDED_PERMISSION: dict = {
     "glob": "allow",
     "list": "allow",
     "todowrite": "allow",
+    # BattleLab's own tools never ask (operator, 2026-12-20; `agent_tools.AUTO_ALLOWED_TOOLS`).
+    **agent_tools.opencode_allow_rules(),
 }
 
 
@@ -286,7 +289,12 @@ API_PERMISSION: dict = {
 #: runs in a child session whose permission requests opencode 1.18.35 never sends over ACP
 #: (measured on #1891), so the operator could never see, approve or refuse what it asks: it
 #: would wait for ever. Refused, the model does the work itself, where every call is asked.
-API_GUARDED_PERMISSION: dict = {**API_PERMISSION, "task": "deny"}
+API_GUARDED_PERMISSION: dict = {
+    **API_PERMISSION,
+    "task": "deny",
+    # BattleLab's own tools never ask (operator, 2026-12-20): after the catch-all, so they win.
+    **agent_tools.opencode_allow_rules(),
+}
 
 
 def mint_api_agent() -> str:

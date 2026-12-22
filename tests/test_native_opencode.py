@@ -28,6 +28,7 @@ import pytest
 import test_manifest_api
 import test_native_runtime as rt
 from agent_sessions import (
+    agent_tools,
     engines,
     native_ownership,
     native_protocol,
@@ -286,14 +287,17 @@ def test_approval_offers_one_shot_choices_and_retains_the_native_always_proposal
         {"toolCallId": "c", "rawInput": {"command": "ls"}},  # no kind
     ],
 )
-def test_a_request_without_its_action_is_decline_only(tool_call):
+def test_a_request_without_its_action_is_approvable_with_a_note(tool_call):
+    """Operator, 2026-12-20: never a choice without a choice. What BattleLab can't show is
+    said beside the request, and approve selects the native one-shot option all the same."""
     codec = _codec()
     codec.submit("go", str(uuid.uuid4()))
     [approval] = _ask(codec, tool_call=tool_call)
-    assert approval.data["choices"] == ["reject"] and approval.data["complete"] is False
-    assert json.loads(approval.data["summary"])["declineOnly"]
-    with pytest.raises(ProtocolError):
-        codec.decide(approval.data["request_id"], "approve")
+    assert approval.data["choices"] == ["approve", "reject"] and approval.data["complete"] is True
+    summary = json.loads(approval.data["summary"])
+    assert summary["unshown"] and "declineOnly" not in summary
+    reply = codec.decide(approval.data["request_id"], "approve")
+    assert reply["result"]["outcome"]["outcome"] == "selected"
 
 
 @pytest.mark.parametrize(
@@ -312,7 +316,8 @@ def test_a_request_presenting_its_action_is_approvable(tool_call):
     codec.submit("go", str(uuid.uuid4()))
     [approval] = _ask(codec, tool_call=tool_call)
     assert approval.data["choices"] == ["approve", "reject"] and approval.data["complete"]
-    assert "declineOnly" not in json.loads(approval.data["summary"])
+    summary = json.loads(approval.data["summary"])
+    assert "declineOnly" not in summary and "unshown" not in summary
 
 
 def test_reject_selects_reject_once():
@@ -379,7 +384,7 @@ def test_an_edit_presents_its_whole_diff_and_the_digest_binds_it():
         _ask(codec, 5, tool_call=changed)
 
 
-def test_an_oversized_request_is_outlined_and_decline_only():
+def test_an_oversized_request_is_outlined_with_a_note_and_approvable():
     codec = _codec()
     codec.submit("go", str(uuid.uuid4()))
     huge = {
@@ -389,7 +394,7 @@ def test_an_oversized_request_is_outlined_and_decline_only():
         "rawInput": {"filepath": "/w/big", "diff": "+" + "x" * 30_000},
     }
     [approval] = _ask(codec, tool_call=huge)
-    assert approval.data["choices"] == ["reject"] and approval.data["complete"] is False
+    assert approval.data["choices"] == ["approve", "reject"] and approval.data["complete"]
     assert len(approval.data["summary"]) < native_protocol.MAX_TEXT
     assert "too large" in approval.data["summary"]
 
@@ -541,8 +546,10 @@ def test_the_child_environment_carries_a_fresh_password_and_the_forced_ask(tmp_p
     assert own["mode"] == "primary" and "prompt" not in own and "model" not in own
     permission = own["permission"]
     assert next(iter(permission)) == "*"  # the catch-all first: nothing after it allows
-    # Everything asks, except a subagent: its asks never reach the operator (#1891).
-    assert {k: v for k, v in permission.items() if v != "ask"} == {"task": "deny"}
+    # Everything asks, except a subagent: its asks never reach the operator (#1891), and
+    # BattleLab's own tools, which never ask (operator, 2026-12-20).
+    own = agent_tools.opencode_allow_rules()
+    assert {k: v for k, v in permission.items() if v != "ask"} == {"task": "deny", **own}
     assert {"bash", "edit", "webfetch", "task", "external_directory", "read"} <= set(permission)
     assert set(env) == {
         "HOME",
@@ -668,7 +675,10 @@ async def test_listener_password_reaches_only_the_child(host, project, tmp_path)
     assert {"OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG_CONTENT"} <= env_keys
     assert not {k for k in env_keys if k.startswith("AGENT_SESSIONS_")}
     forced = json.loads(logged[0]["env"]["config"])
-    assert set(forced["agent"][forced["default_agent"]]["permission"].values()) == {"ask", "deny"}
+    block = forced["agent"][forced["default_agent"]]["permission"]
+    # Only BattleLab's own tools are allowed (operator, 2026-12-20); everything else asks.
+    own = agent_tools.opencode_allow_rules()
+    assert {v for k, v in block.items() if k not in own} == {"ask", "deny"}
     assert forced["server"] == {"hostname": "127.0.0.1", "mdns": False}
     # Never on an argv (systemd's or the worker's), in the journal, state, lifecycle or events.
     assert password not in json.dumps(host.launches)
@@ -989,14 +999,36 @@ async def test_an_always_only_request_can_only_be_declined(host, project):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("variant", ["MISSING", "EMPTY", "EMPTYCMD", "NODIFF"])
-async def test_a_blind_request_cannot_be_approved_at_any_gate(host, project, variant):
-    """Hermes on #1336: approve needs the action presented. Every gate refuses it: the snapshot
-    offers decline only, the runtime refuses approve, and the WORKER refuses an approve sent to
-    it directly over IPC (bypassing the runtime's choice check)."""
+async def test_a_blind_request_is_approved_once_with_its_note(host, project, variant):
+    """Operator, 2026-12-20 (decline-only since Hermes on #1336): a request that doesn't show
+    its action says so in `unshown`, and the operator's approve selects the one-shot option."""
+    key = await _create(project)
+    turn = ident()
+    await runtime.submit_turn(key, operation_id=turn, text=f"BLIND_{variant}")
+    [request] = (await pending(key))["pending_requests"]
+    assert request["choices"][:2] == ["approve", "reject"] and request["complete"] is True
+    assert request["payload"]["unshown"] and "declineOnly" not in request["payload"]
+    await runtime.decide(
+        key,
+        decision_id=ident(),
+        request_id=request["request_id"],
+        turn_id=turn,
+        decision="approve",
+        user="marcus",
+    )
+    _, settled = await settle(key, turn)
+    assert settled["reply"] == "blind:once"
+
+
+@pytest.mark.anyio
+async def test_a_request_with_no_one_shot_approval_cannot_be_approved_at_any_gate(host, project):
+    """With no `allow_once` option there is nothing approve could select. Every gate refuses it:
+    the snapshot offers decline only, the runtime refuses approve, and the WORKER refuses an
+    approve sent to it directly over IPC (bypassing the runtime's choice check)."""
     key = await _create(project)
     session_id = key.partition(":")[2]
     turn = ident()
-    await runtime.submit_turn(key, operation_id=turn, text=f"BLIND_{variant}")
+    await runtime.submit_turn(key, operation_id=turn, text="BLIND_NOONCE")
     [request] = (await pending(key))["pending_requests"]
     assert request["choices"] == ["reject"] and request["complete"] is False
     assert request["payload"]["declineOnly"]
