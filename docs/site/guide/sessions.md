@@ -132,6 +132,12 @@ If the terminal stops accepting input for 20 seconds during a send, BattleLab di
 viewer and leaves the agent running. When you reconnect, check the prompt before resending.
 Part of a paste may have arrived, and BattleLab discards any keystrokes queued behind it.
 
+When a session is slow to open or loses its link to BattleLab, an *Uplink* notice says so, with
+the time it has been waiting and the try count. A terminal, and an API session with nothing shown
+yet, gets it as a panel over the pane. An API session that already shows its conversation gets a
+single line across the top instead: the conversation stays readable, scrollable and clickable, and
+messages you send wait in the outbox and go out once the session has been read again.
+
 ## One writer, always
 
 The invariant is `{engine}:{id}` ⇒ one `dtach` master ⇒ one writer, arbitrated by a single-writer

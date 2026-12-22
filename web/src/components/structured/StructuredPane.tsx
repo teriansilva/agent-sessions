@@ -3400,7 +3400,11 @@ export function StructuredPane({
         : { kind: "connecting" };
   // #1570 follow-up: the same uplink veil as a terminal, from the same status, with the same rules.
   const veil = useUplinkVeil(status);
-  const veilUp = !!veil && veil.phase !== "restored";
+  // A pane that already shows a conversation announces a slow or lost read as a strip over the
+  // log's top edge, never a veil over it: what is shown stays readable and usable, and sends wait
+  // in the outbox exactly as under the veil (#2828). Nothing shown yet: the full veil.
+  const veilCompact = !!snap;
+  const veilUp = !!veil && veil.phase !== "restored" && !veilCompact;
   const onTermStatus = host.onTermStatus;
   const statusKind = status.kind;
   const statusReason = status.kind === "rejected" ? status.reason : "";
@@ -4399,7 +4403,7 @@ export function StructuredPane({
         </div>
         {/* Reading above while new content arrives (#1727): one plate over the log's foot (no
             layout shift), a 44 px target, the count in rows — never text flushes. */}
-        {follow.away && (follow.rows > 0 || follow.grew) && !veil && (
+        {follow.away && (follow.rows > 0 || follow.grew) && (!veil || veilCompact) && (
           <button
             ref={jumpRef}
             type="button"
@@ -4417,7 +4421,7 @@ export function StructuredPane({
             )}
           </button>
         )}
-        {veil && <TermUplinkVeil veil={veil} title={row?.title} input="outbox" />}
+        {veil && <TermUplinkVeil veil={veil} title={row?.title} input="outbox" compact={veilCompact} />}
       </div>
       </ReplyShareCtx.Provider>
       </OperatorAvatar.Provider>

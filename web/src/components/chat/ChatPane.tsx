@@ -395,7 +395,9 @@ export function ChatPane({
         ? { kind: "reconnecting", attempt: Math.max(1, failures) }
         : { kind: "connected" };
   const veil = useUplinkVeil(status);
-  const veilUp = !!veil && veil.phase !== "restored";
+  // A shown conversation is announced over, never veiled (#2828): see StructuredPane.
+  const veilCompact = !!session;
+  const veilUp = !!veil && veil.phase !== "restored" && !veilCompact;
   // The hold's re-read: at `until`, read; a failed read backs off again, so a waiting message is
   // never stranded once the other worker lets go, and reads stay bounded while the server is down.
   useEffect(() => {
@@ -626,7 +628,7 @@ export function ChatPane({
             </p>
           )}
         </div>
-        {veil && <TermUplinkVeil veil={veil} input="outbox" />}
+        {veil && <TermUplinkVeil veil={veil} input="outbox" compact={veilCompact} />}
       </div>
       {sendError && (
         <p className={styles.sendError} role="alert" data-testid="chat-send-error">

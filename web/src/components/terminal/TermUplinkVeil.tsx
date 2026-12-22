@@ -23,10 +23,16 @@ export function TermUplinkVeil({
   veil,
   title,
   input = "keys",
+  compact = false,
 }: {
   veil: UplinkVeil;
   title?: string | null;
   input?: VeilInput;
+  /** An API pane that already shows a conversation: the same announcement as one line across the
+   *  top of the log, which stays readable and usable underneath. Nothing there is lost by a slow
+   *  or failed read (the outbox holds sends until a fresh read), so nothing is covered either. The
+   *  full veil stays for a pane with nothing to show yet, and for every terminal. */
+  compact?: boolean;
 }) {
   const t = useT();
   // A 1 s ticker for the elapsed readout, only while an outage is on screen.
@@ -45,6 +51,37 @@ export function TermUplinkVeil({
       : veil.phase === "lost"
         ? t("terminal.veil.reestablishing")
         : t("terminal.veil.restored");
+
+  if (compact) {
+    const elapsed = clock(veil.phase === "restored" ? (veil.downMs ?? 0) : now - veil.since);
+    return (
+      <div
+        className={`${s.strip} ${veil.leaving ? s.leaving : "nj-fade-ok"}`}
+        data-testid="uplink-veil"
+        data-phase={veil.phase}
+        data-compact=""
+      >
+        <span className={s.stripHead} role="status" aria-live="polite" data-testid="uplink-head">
+          {veil.phase === "restored" ? <span className={s.ok}>✓</span> : <span className="nj-notch" />}
+          <span className={s.stripHeadText}>{head}</span>
+        </span>
+        <span className={s.stripFacts}>
+          {veil.phase === "lost" && <span className={s.lost}>▲</span>}
+          <span className={s.val} data-testid="uplink-elapsed">
+            {elapsed}
+          </span>
+          {veil.phase !== "restored" && (
+            <span>
+              {t("terminal.veil.attempt")} <span className={s.val}>{veil.attempt}</span>
+            </span>
+          )}
+        </span>
+        <span className={s.stripNote}>
+          {veil.phase === "restored" ? t("terminal.veil.live") : t("terminal.veil.outbox")}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div

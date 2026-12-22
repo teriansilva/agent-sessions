@@ -441,7 +441,9 @@ async function linkDown(page: Page, reads: RegExp) {
 test.describe("uplink veil on API sessions (#1570 follow-up)", () => {
   test.describe.configure({ timeout: 60_000 }); // real idle polls: 10 s, then the 5 s grace
 
-  test("structured (codex-api): a lost link shows the same veil, saying sends wait in the outbox; it clears", async ({ page }, info) => {
+  test("structured (codex-api): a lost link over a shown conversation is a strip, never a veil; it clears", async ({ page }) => {
+    // Red before #2828: the full veil covered the log, blurred it, marked it busy and
+    // swallowed every pointer, so a session that was really running read as "connecting".
     await mockApiPanes(page);
     await page.goto(STRUCTURED_PATH);
     await expect(page.getByTestId("structured-pane")).toBeVisible();
@@ -451,22 +453,50 @@ test.describe("uplink veil on API sessions (#1570 follow-up)", () => {
     await expect(veil(page)).toHaveAttribute("data-phase", "lost", { timeout: 20_000 });
     await expect(veil(page)).toContainText(/uplink \/\/ re-establishing/i);
     await expect(veil(page)).toContainText("wait in the outbox");
+    await page.waitForTimeout(400); // past the fade-in
+    // Every part of the strip is actually on screen, phone included: the outbox note is not clipped
+    // away (on a phone it has its own row), and neither are the clock and the try count.
+    const visible = await page.evaluate(() => {
+      const v = document.querySelector('[data-testid="uplink-veil"]')!.getBoundingClientRect();
+      return Array.from(document.querySelectorAll('[data-testid="uplink-veil"] > span')).map((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 8 && r.left >= v.left - 1 && r.right <= v.right + 1 && r.bottom <= v.bottom + 1;
+      });
+    });
+    expect(visible).toEqual([true, true, true]);
     const rel = await page.evaluate(() => {
       const v = document.querySelector('[data-testid="uplink-veil"]')!;
       const log = document.querySelector('[data-testid="api-log"]')!;
       const head = document.querySelector('[data-testid="uplink-head"]')!;
       const r = v.getBoundingClientRect(), l = log.getBoundingClientRect();
+      // What a tap on the conversation's middle, and on the strip itself, really lands on.
+      const mid = document.elementFromPoint(l.left + l.width / 2, l.top + l.height / 2);
+      const onStrip = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       return {
+        compact: v.hasAttribute("data-compact"),
         inLog: log.contains(v),
         logBusy: log.getAttribute("aria-busy"),
         headBusy: head.closest('[aria-busy="true"]') !== null,
-        covers: Math.abs(r.top - l.top) < 2 && Math.abs(r.height - l.height) < 2,
+        stripShort: r.height < 64 && r.height < l.height / 3,
+        midInLog: !!mid && log.contains(mid),
+        stripPassesThrough: !!onStrip && !v.contains(onStrip),
         blur: getComputedStyle(v).backdropFilter,
+        oneLine: r.width <= l.width + 1,
       };
     });
-    expect(rel).toMatchObject({ inLog: false, logBusy: "true", headBusy: false, covers: true });
-    expect(rel.blur).toBe(info.project.name === "mobile" ? "none" : "blur(3px) saturate(0.7)");
-    // The composer stays usable; a message sent now waits instead of being posted into the dead link.
+    expect(rel).toMatchObject({
+      compact: true,
+      inLog: false,
+      logBusy: null,
+      headBusy: false,
+      stripShort: true,
+      midInLog: true,
+      stripPassesThrough: true,
+      oneLine: true,
+    });
+    expect(rel.blur).toBe("none");
+    // The composer stays usable throughout; a message sent now waits in the outbox.
+    await expect(page.getByRole("textbox").last()).toBeEditable();
     link.up();
     await expect(veil(page)).toHaveCount(0, { timeout: 30_000 });
   });
@@ -478,9 +508,11 @@ test.describe("uplink veil on API sessions (#1570 follow-up)", () => {
     await page.goto(STRUCTURED_PATH);
     await expect(veil(page)).toHaveAttribute("data-phase", "establishing", { timeout: 8_000 });
     expect(Date.now() - t0).toBeGreaterThanOrEqual(2900);
+    // Nothing shown yet: the full veil, not the strip.
+    await expect(veil(page)).not.toHaveAttribute("data-compact");
   });
 
-  test("chat (apichat): an idle pane notices a lost link and shows the same veil; it clears", async ({ page }) => {
+  test("chat (apichat): an idle pane notices a lost link and shows the strip; it clears", async ({ page }) => {
     await mockApiPanes(page);
     await page.goto(CHAT_PATH);
     await expect(page.getByTestId("chat-pane")).toBeVisible();
@@ -489,7 +521,9 @@ test.describe("uplink veil on API sessions (#1570 follow-up)", () => {
     const link = await linkDown(page, CHAT_READS);
     await expect(veil(page)).toHaveAttribute("data-phase", "lost", { timeout: 20_000 });
     await expect(veil(page)).toContainText("wait in the outbox");
-    expect(await page.getByTestId("api-log").evaluate((log) => log.getAttribute("aria-busy"))).toBe("true");
+    // A shown conversation: the strip, and the log stays readable (#2828).
+    await expect(veil(page)).toHaveAttribute("data-compact", "");
+    expect(await page.getByTestId("api-log").evaluate((log) => log.getAttribute("aria-busy"))).toBeNull();
     link.up();
     await expect(veil(page)).toHaveCount(0, { timeout: 20_000 });
   });

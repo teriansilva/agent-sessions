@@ -574,7 +574,7 @@ test("a busy 409 while reads fail never loops: POSTs stay bounded, then it is de
 
 // ---- #1570 follow-up: the uplink veil covers chat sessions too — one veil, every session ----
 
-test("an idle chat pane re-reads, so a lost link shows the uplink veil after 5 s; it clears on recovery", async () => {
+test("an idle chat pane re-reads, so a lost link shows the uplink strip after 5 s; it clears on recovery", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.mocked(api.chatGet).mockResolvedValue(session([]));
   renderPane();
@@ -593,8 +593,10 @@ test("an idle chat pane re-reads, so a lost link shows the uplink veil after 5 s
   const veil = await screen.findByTestId("uplink-veil");
   expect(veil).toHaveAttribute("data-phase", "lost");
   expect(veil).toHaveTextContent("wait in the outbox");
+  // The conversation is shown, so it is the strip (#2828): the log stays readable, not busy.
+  expect(veil).toHaveAttribute("data-compact");
   expect(screen.getByTestId("api-log").contains(veil)).toBe(false);
-  expect(screen.getByTestId("api-log")).toHaveAttribute("aria-busy", "true");
+  expect(screen.getByTestId("api-log")).not.toHaveAttribute("aria-busy");
   expect(screen.getByTestId("chat-reconnecting")).not.toHaveAttribute("role"); // one announcement source
   vi.mocked(api.chatGet).mockResolvedValue(session([]));
   await act(async () => {

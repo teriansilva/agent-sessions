@@ -1699,7 +1699,7 @@ test("a Codex MCP tool approval names the tool, its server and its arguments, an
 
 // ---- #1570 follow-up: the uplink veil covers API sessions too — one veil, every session ----
 
-test("a lost link shows the terminal's uplink veil after 5 s of failed reads, saying sends wait in the outbox", async () => {
+test("a lost link over a shown conversation shows the uplink strip after 5 s of failed reads, saying sends wait in the outbox", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   renderPane();
   await screen.findByRole("textbox");
@@ -1717,10 +1717,12 @@ test("a lost link shows the terminal's uplink veil after 5 s of failed reads, sa
   expect(veil).toHaveAttribute("data-phase", "lost");
   expect(veil).toHaveTextContent(/uplink \/\/ re-establishing/i);
   expect(veil).toHaveTextContent("wait in the outbox");
-  // Over the conversation, never inside the log's own live region; the log is busy, the head is not.
+  // A conversation is shown, so it is the strip (#2828), never the veil over it: outside the
+  // log's own live region, and the log stays readable — not busy.
+  expect(veil).toHaveAttribute("data-compact");
   const log = screen.getByTestId("api-log");
   expect(log.contains(veil)).toBe(false);
-  expect(log).toHaveAttribute("aria-busy", "true");
+  expect(log).not.toHaveAttribute("aria-busy");
   expect(screen.getByTestId("uplink-head").closest('[aria-busy="true"]')).toBeNull();
   // One announcement source: the worker chip keeps its text but stands down as a live region.
   expect(screen.getByTestId("structured-worker")).not.toHaveAttribute("role");
